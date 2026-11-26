@@ -46,3 +46,10 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Secrets and local config (never commit)
+rclone.conf
+*.rclone.conf
+.env
+.env.*
+.claude/settings.local.json
