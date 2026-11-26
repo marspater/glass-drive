@@ -59,7 +59,7 @@ class GlassToolbar extends StatelessWidget {
         child: SizedBox(
           height: height,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final compact = constraints.maxWidth < 860;
@@ -72,7 +72,7 @@ class GlassToolbar extends StatelessWidget {
                         onSelectCrumb: controller.navigateToFolder,
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: GlassSpace.smPlus),
                     _SearchPill(
                       controller: searchController,
                       focusNode: searchFocusNode,
@@ -86,7 +86,7 @@ class GlassToolbar extends StatelessWidget {
                     ),
                     if (controller.query.scope ==
                         LibraryScope.myDrive) ...<Widget>[
-                      const SizedBox(width: 8),
+                      const SizedBox(width: GlassSpace.sm),
                       GlassPill(
                         key: const Key('toolbar_recursive_toggle'),
                         tooltip: 'Include videos from nested subfolders',
@@ -98,7 +98,7 @@ class GlassToolbar extends StatelessWidget {
                         onTap: controller.toggleRecursive,
                       ),
                     ],
-                    const SizedBox(width: 8),
+                    const SizedBox(width: GlassSpace.sm),
                     _SortDropdownButton(
                       currentSort: controller.query.sort,
                       compact: compact,
@@ -106,7 +106,7 @@ class GlassToolbar extends StatelessWidget {
                       onSelected: controller.setSort,
                     ),
                     if (constraints.maxWidth >= 540) ...<Widget>[
-                      const SizedBox(width: 8),
+                      const SizedBox(width: GlassSpace.sm),
                       _ThumbnailSizeSlider(
                         value: controller.cardMinWidth,
                         palette: palette,
@@ -114,7 +114,7 @@ class GlassToolbar extends StatelessWidget {
                         onChanged: controller.setCardMinWidth,
                       ),
                     ],
-                    const SizedBox(width: 8),
+                    const SizedBox(width: GlassSpace.sm),
                     _SyncButton(
                       status: controller.syncStatus,
                       compact: compact,
@@ -154,7 +154,7 @@ class _BreadcrumbBar extends StatelessWidget {
           for (var i = 0; i < crumbs.length; i++) ...<Widget>[
             if (i > 0)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
+                padding: const EdgeInsets.symmetric(horizontal: GlassSpace.xxs),
                 child: Icon(
                   Icons.chevron_right_rounded,
                   size: 14,
@@ -311,7 +311,7 @@ class _SearchPillState extends State<_SearchPill> {
       curve: GlassMotion.standard,
       width: focused ? widget.focusedWidth : widget.baseWidth,
       height: 33,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
       decoration: BoxDecoration(
         color: capsuleFill,
         borderRadius: BorderRadius.circular(GlassRadii.pill),
@@ -336,7 +336,7 @@ class _SearchPillState extends State<_SearchPill> {
             size: 15,
             color: focused ? palette.accent : palette.textSecondary,
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: GlassSpace.xsPlus),
           Expanded(
             child: TextField(
               key: const Key('toolbar_search_field'),
@@ -377,7 +377,7 @@ class _SearchPillState extends State<_SearchPill> {
                       key: const Key('toolbar_search_clear'),
                       onTap: widget.onClear,
                       child: Padding(
-                        padding: const EdgeInsets.only(left: 4),
+                        padding: const EdgeInsets.only(left: GlassSpace.xs),
                         child: Icon(
                           Icons.cancel_rounded,
                           size: 15,
@@ -390,8 +390,8 @@ class _SearchPillState extends State<_SearchPill> {
                       ? Container(
                           key: const ValueKey<String>('shortcut'),
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 5.5,
-                            vertical: 1.5,
+                            horizontal: GlassSpace.xsPlus,
+                            vertical: GlassSpace.xxs,
                           ),
                           decoration: BoxDecoration(
                             color: palette.controlSurface,
@@ -491,7 +491,7 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
               color: palette.textSecondary,
             ),
             if (!widget.compact) ...<Widget>[
-              const SizedBox(width: 6),
+              const SizedBox(width: GlassSpace.xsPlus),
               Text(
                 widget.currentSort.label,
                 style: TextStyle(
@@ -501,7 +501,7 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
                 ),
               ),
             ],
-            const SizedBox(width: 3),
+            const SizedBox(width: GlassSpace.xs),
             Icon(
               Icons.keyboard_arrow_down_rounded,
               size: 14,
@@ -532,8 +532,8 @@ class _ThumbnailSizeSlider extends StatelessWidget {
     return Tooltip(
       message: 'Thumbnail size (${value.round()}px)',
       child: Container(
-        height: 32,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        height: GlassControl.height,
+        padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
         decoration: BoxDecoration(
           color: palette.controlSurface,
           borderRadius: BorderRadius.circular(GlassRadii.pill),
@@ -650,7 +650,7 @@ class _SyncButtonState extends State<_SyncButton>
         children: <Widget>[
           syncIcon,
           if (!widget.compact || running) ...<Widget>[
-            const SizedBox(width: 6),
+            const SizedBox(width: GlassSpace.xsPlus),
             Text(
               running
                   ? (widget.status.totalToFetch > 0 ? '$pct%' : 'Syncing')

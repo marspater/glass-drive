@@ -16,7 +16,11 @@ class GlassOverlayScrollbar extends StatefulWidget {
     super.key,
     required this.controller,
     required this.child,
-    this.padding = const EdgeInsets.only(top: 12, bottom: 12, right: 3),
+    this.padding = const EdgeInsets.only(
+      top: GlassSpace.md,
+      bottom: GlassSpace.md,
+      right: GlassSpace.xs,
+    ),
     this.minThumbLength = 34.0,
   });
 
@@ -210,19 +214,9 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                   );
                   final thumbTop = trackScrollable * fraction;
 
-                  final thumbColor = palette.isDark
-                      ? p3Color(
-                          1.0,
-                          1.0,
-                          1.0,
-                          _dragging ? 0.58 : (_hovered ? 0.44 : 0.24),
-                        )
-                      : p3Color(
-                          0.0,
-                          0.0,
-                          0.0,
-                          _dragging ? 0.50 : (_hovered ? 0.36 : 0.20),
-                        );
+                  final thumbColor = palette.textPrimary.withValues(
+                    alpha: _dragging ? 0.54 : (_hovered ? 0.40 : 0.22),
+                  );
 
                   return MouseRegion(
                     onEnter: (_) {
@@ -265,9 +259,8 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                                     ),
                                     border: expanded
                                         ? Border.all(
-                                            color: palette.isDark
-                                                ? p3Color(1.0, 1.0, 1.0, 0.24)
-                                                : p3Color(0.0, 0.0, 0.0, 0.14),
+                                            color: palette.textPrimary
+                                                .withValues(alpha: 0.2),
                                             width: 0.6,
                                           )
                                         : null,

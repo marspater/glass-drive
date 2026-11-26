@@ -39,7 +39,7 @@ class VideoInspectorSheet extends StatelessWidget {
         variant: GlassVariant.popover,
         elevated: true,
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(GlassSpace.lgPlus),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -68,7 +68,7 @@ class VideoInspectorSheet extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: GlassSpace.sm),
               ClipRRect(
                 borderRadius: BorderRadius.circular(GlassRadii.menu),
                 child: AspectRatio(
@@ -82,7 +82,7 @@ class VideoInspectorSheet extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: GlassSpace.md),
               Text(
                 video.name,
                 style: TextStyle(
@@ -91,7 +91,7 @@ class VideoInspectorSheet extends StatelessWidget {
                   color: palette.textPrimary,
                 ),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: GlassSpace.xs),
               Text(
                 video.inMyDrive
                     ? 'Local Quick Look unavailable while RcloneDrive is offline.'
@@ -101,7 +101,7 @@ class VideoInspectorSheet extends StatelessWidget {
                   color: palette.statusAmber,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: GlassSpace.md),
               _MetaRow('Resolution', dimensions, palette),
               _MetaRow(
                 'Duration',
@@ -119,33 +119,24 @@ class VideoInspectorSheet extends StatelessWidget {
               _MetaRow('MIME Type', video.mimeType, palette),
               if (video.relPath.isNotEmpty)
                 _MetaRow('Path', video.relPath, palette),
-              const SizedBox(height: 14),
+              const SizedBox(height: GlassSpace.mdPlus),
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: GlassSpace.sm,
+                runSpacing: GlassSpace.sm,
                 children: <Widget>[
-                  FilledButton.icon(
-                    onPressed: () {
+                  GlassPill(
+                    prominent: true,
+                    onTap: () {
                       controller.closeInspector();
                       unawaited(controller.openInDriveWeb(video));
                     },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: palette.accent,
-                      foregroundColor: Colors.white,
-                    ),
-                    icon: const Icon(Icons.public_rounded, size: 15),
-                    label: const Text(
-                      'Open in Drive Web',
-                      style: TextStyle(fontSize: GlassType.body),
-                    ),
+                    icon: Icons.public_rounded,
+                    label: 'Open in Drive Web',
                   ),
-                  OutlinedButton.icon(
-                    onPressed: () => unawaited(controller.copyVideoPath(video)),
-                    icon: const Icon(Icons.content_copy_rounded, size: 14),
-                    label: const Text(
-                      'Copy Path',
-                      style: TextStyle(fontSize: GlassType.body),
-                    ),
+                  GlassPill(
+                    onTap: () => unawaited(controller.copyVideoPath(video)),
+                    icon: Icons.content_copy_rounded,
+                    label: 'Copy Path',
                   ),
                 ],
               ),
@@ -167,7 +158,7 @@ class _MetaRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[

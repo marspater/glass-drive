@@ -131,6 +131,7 @@ class GlassPill extends StatelessWidget {
     this.chip = false,
     this.borderless = false,
     this.radius = GlassRadii.pill,
+    this.tint,
   }) : assert(icon != null || label != null || child != null);
 
   final IconData? icon;
@@ -149,15 +150,21 @@ class GlassPill extends StatelessWidget {
   final bool borderless;
   final double radius;
 
+  /// Fill for a [prominent] pill instead of the accent (e.g. a status colour).
+  /// On a tonal pill it colours the label, icon and border instead, which is
+  /// how destructive secondary actions read.
+  final Color? tint;
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final fillColor = tint ?? palette.accent;
     final foreground = prominent
-        ? Colors.white
-        : (active ? palette.textPrimary : palette.textSecondary);
+        ? palette.onAccent
+        : (tint ?? (active ? palette.textPrimary : palette.textSecondary));
     final iconColor = prominent
-        ? Colors.white
-        : (active ? palette.accent : palette.textSecondary);
+        ? palette.onAccent
+        : (tint ?? (active ? palette.accent : palette.textSecondary));
     final iconSize = chip ? 12.5 : 14.5;
 
     final content =
@@ -170,7 +177,8 @@ class GlassPill extends StatelessWidget {
                 duration: GlassMotion.base,
                 child: Icon(icon, key: ValueKey<IconData?>(icon)),
               ),
-            if (icon != null && label != null) SizedBox(width: chip ? 5 : 6),
+            if (icon != null && label != null)
+              SizedBox(width: chip ? GlassSpace.xs : GlassSpace.xsPlus),
             if (label != null)
               Flexible(
                 child: Text(
@@ -191,9 +199,9 @@ class GlassPill extends StatelessWidget {
         final Color border;
         if (prominent) {
           fill = hovered
-              ? Color.lerp(palette.accent, Colors.white, 0.08)!
-              : palette.accent;
-          border = Colors.white.withValues(alpha: 0.22);
+              ? Color.lerp(fillColor, palette.onAccent, 0.08)!
+              : fillColor;
+          border = GlassMedia.hairline;
         } else if (active) {
           fill = palette.accentSoft;
           border = palette.accentBorder;
@@ -202,19 +210,21 @@ class GlassPill extends StatelessWidget {
           border = Colors.transparent;
         } else {
           fill = hovered ? palette.controlHoverSurface : palette.controlSurface;
-          border = hovered ? palette.strongHairline : palette.hairlineBorder;
+          border =
+              tint?.withValues(alpha: hovered ? 0.6 : 0.4) ??
+              (hovered ? palette.strongHairline : palette.hairlineBorder);
         }
         return AnimatedContainer(
           duration: GlassMotion.fast,
           curve: GlassMotion.standard,
           height: chip ? GlassControl.chipHeight : GlassControl.height,
-          padding: EdgeInsets.symmetric(horizontal: chip ? 9 : 10),
+          padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
           decoration: BoxDecoration(
             color: fill,
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(color: border, width: GlassControl.hairline),
             boxShadow: (prominent && hovered)
-                ? GlassElevation.glow(palette.accent)
+                ? GlassElevation.glow(fillColor)
                 : null,
           ),
           child: Center(

@@ -1,12 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 
-/// 4pt spacing grid. Use these for gaps and padding in new chrome.
+/// 2pt spacing grid for every gap and padding. `*Plus` steps sit 2pt above
+/// their base, matching AppKit's 6/10/14pt control insets.
 abstract final class GlassSpace {
   static const double xxs = 2.0;
   static const double xs = 4.0;
+  static const double xsPlus = 6.0;
   static const double sm = 8.0;
+  static const double smPlus = 10.0;
   static const double md = 12.0;
+  static const double mdPlus = 14.0;
   static const double lg = 16.0;
+  static const double lgPlus = 18.0;
   static const double xl = 24.0;
   static const double xxl = 32.0;
 
@@ -91,4 +96,26 @@ abstract final class GlassElevation {
       offset: const Offset(0, 3),
     ),
   ];
+}
+
+/// Colours drawn over thumbnails and video frames. Media is dark-agnostic, so
+/// these do not flip with the theme.
+abstract final class GlassMedia {
+  /// Badges and labels that must read over any frame.
+  static const Color scrimStrong = Color(0xB3000000); // 70%
+  /// Duration, resolution and progress chips.
+  static const Color scrim = Color(0x8A000000); // 54%
+  /// Gradients and dimming behind hover controls.
+  static const Color scrimSoft = Color(0x52000000); // 32%
+  /// Inner shade and subtle vignettes.
+  static const Color scrimFaint = Color(0x29000000); // 16%
+  static const Color onMedia = Color(0xFFFFFFFF);
+  static const Color onMediaSecondary = Color(0xC7FFFFFF); // 78%
+  /// Hairline around chips sitting on media.
+  static const Color hairline = Color(0x33FFFFFF); // 20%
+  /// Opaque backdrop behind letterboxed or pillarboxed frames.
+  static const Color matte = Color(0xFF0B0C0E);
+
+  /// Specular highlight on media.
+  static const Color highlight = Color(0x3DFFFFFF); // 24%
 }

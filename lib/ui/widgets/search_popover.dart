@@ -110,7 +110,7 @@ class SearchPopover extends StatelessWidget {
         variant: GlassVariant.popover,
         elevated: true,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(GlassSpace.mdPlus),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -120,8 +120,8 @@ class SearchPopover extends StatelessWidget {
                 children: <Widget>[
                   Flexible(
                     child: Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
+                      spacing: GlassSpace.sm,
+                      runSpacing: GlassSpace.xsPlus,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
                         _SearchScopeSegmented(
@@ -133,8 +133,8 @@ class SearchPopover extends StatelessWidget {
                           Container(
                             key: const Key('search_timing_pill'),
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
+                              horizontal: GlassSpace.sm,
+                              vertical: GlassSpace.xs,
                             ),
                             decoration: BoxDecoration(
                               color: palette.accentSoft,
@@ -160,7 +160,7 @@ class SearchPopover extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: GlassSpace.xsPlus),
                   Tooltip(
                     message: 'Close (Esc)',
                     child: GlassPressable(
@@ -174,7 +174,7 @@ class SearchPopover extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: GlassSpace.md),
               Text(
                 'QUICK FILTERS',
                 style: TextStyle(
@@ -184,10 +184,10 @@ class SearchPopover extends StatelessWidget {
                   color: palette.textTertiary,
                 ),
               ),
-              const SizedBox(height: 7),
+              const SizedBox(height: GlassSpace.sm),
               Wrap(
-                spacing: 6,
-                runSpacing: 6,
+                spacing: GlassSpace.xsPlus,
+                runSpacing: GlassSpace.xsPlus,
                 children: <Widget>[
                   for (final chip in _kQuickFilterChips)
                     GlassPill(
@@ -201,13 +201,13 @@ class SearchPopover extends StatelessWidget {
                 ],
               ),
               if (recents.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 12),
+                const SizedBox(height: GlassSpace.md),
                 Divider(
                   height: 1,
                   thickness: 0.7,
                   color: palette.hairlineBorder,
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: GlassSpace.smPlus),
                 Row(
                   children: <Widget>[
                     Text(
@@ -220,28 +220,24 @@ class SearchPopover extends StatelessWidget {
                       ),
                     ),
                     const Spacer(),
-                    MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        key: const Key('search_clear_history_button'),
-                        onTap: () =>
-                            unawaited(controller.clearRecentSearches()),
-                        child: Text(
-                          'Clear',
-                          style: TextStyle(
-                            fontSize: GlassType.caption,
-                            fontWeight: FontWeight.w500,
-                            color: palette.accent,
-                          ),
+                    GlassPressable(
+                      key: const Key('search_clear_history_button'),
+                      onTap: () => unawaited(controller.clearRecentSearches()),
+                      builder: (context, _, _) => Text(
+                        'Clear',
+                        style: TextStyle(
+                          fontSize: GlassType.caption,
+                          fontWeight: FontWeight.w500,
+                          color: palette.accent,
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: GlassSpace.xsPlus),
                 Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+                  spacing: GlassSpace.xsPlus,
+                  runSpacing: GlassSpace.xsPlus,
                   children: <Widget>[
                     for (final term in recents.take(6))
                       ConstrainedBox(
@@ -257,7 +253,7 @@ class SearchPopover extends StatelessWidget {
                   ],
                 ),
               ],
-              const SizedBox(height: 10),
+              const SizedBox(height: GlassSpace.smPlus),
               Text(
                 'Tip: "exact phrase" · -exclude · in:folder · ext:mov · year:2026',
                 style: TextStyle(
@@ -287,7 +283,7 @@ class _SearchScopeSegmented extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(2.5),
+      padding: const EdgeInsets.all(GlassSpace.xxs),
       decoration: BoxDecoration(
         color: palette.controlSurface,
         borderRadius: BorderRadius.circular(GlassRadii.pill),

@@ -103,6 +103,9 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
 
   bool get isDark => brightness == Brightness.dark;
 
+  /// Text and icons on an [accent] or status fill.
+  Color get onAccent => const Color(0xFFFFFFFF);
+
   /// Recessed well behind code and log text.
   Color get wellSurface =>
       isDark ? p3Color(0.04, 0.048, 0.068) : p3Color(0.92, 0.935, 0.96);

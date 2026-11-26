@@ -517,9 +517,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                               ),
                             ),
                           Positioned(
-                            top: 10,
-                            left: 14,
-                            right: 14,
+                            top: GlassSpace.windowInset,
+                            left: GlassSpace.mdPlus,
+                            right: GlassSpace.mdPlus,
                             child: GlassToolbar(
                               controller: controller,
                               hostBridge: widget.hostBridge,
@@ -532,8 +532,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                           // Floating Liquid Glass smart search popover.
                           if (controller.searchPopoverOpen)
                             Positioned(
-                              top: GlassToolbar.height + 18,
-                              right: 18,
+                              top: GlassToolbar.height + GlassSpace.lgPlus,
+                              right: GlassSpace.lgPlus,
                               child: SearchPopover(
                                 controller: controller,
                                 hostBridge: widget.hostBridge,
@@ -546,16 +546,16 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                               ),
                             ),
                           Positioned(
-                            right: 16,
-                            bottom: 16,
+                            right: GlassSpace.lg,
+                            bottom: GlassSpace.lg,
                             child: FloatingHud(
                               controller: controller,
                               hostBridge: widget.hostBridge,
                             ),
                           ),
                           Positioned(
-                            left: 16,
-                            bottom: 16,
+                            left: GlassSpace.lg,
+                            bottom: GlassSpace.lg,
                             child: _ToastStack(
                               toasts: controller.toasts,
                               palette: palette,
@@ -640,8 +640,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        const horizontalPadding = 18.0;
-        const gridSpacing = 14.0;
+        const horizontalPadding = GlassSpace.lgPlus;
+        const gridSpacing = GlassSpace.mdPlus;
         final availableWidth = math.max(
           200.0,
           constraints.maxWidth - (horizontalPadding * 2),
@@ -664,10 +664,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
 
         final folderCrossAxisCount = math.max(
           1,
-          ((availableWidth + 12.0) / (216.0 + 12.0)).floor(),
+          ((availableWidth + GlassSpace.md) / (216.0 + GlassSpace.md)).floor(),
         );
         final actualFolderCardWidth =
-            (availableWidth - 12.0 * (folderCrossAxisCount - 1)) /
+            (availableWidth - GlassSpace.md * (folderCrossAxisCount - 1)) /
             folderCrossAxisCount;
         final folderCardExtent = (actualFolderCardWidth * 9 / 16) + 42.0;
 
@@ -675,9 +675,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
           key: const Key('main_overlay_scrollbar'),
           controller: _scrollController,
           padding: EdgeInsets.only(
-            top: GlassToolbar.height + 16,
-            bottom: controller.showHud ? 92 : 18,
-            right: 4,
+            top: GlassToolbar.height + GlassSpace.lg,
+            bottom: controller.showHud ? 92 : GlassSpace.lgPlus,
+            right: GlassSpace.xs,
           ),
           child: CustomScrollView(
             key: const Key('gallery_scroll_view'),
@@ -685,7 +685,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
             scrollCacheExtent: const ScrollCacheExtent.pixels(600),
             slivers: <Widget>[
               const SliverToBoxAdapter(
-                child: SizedBox(height: GlassToolbar.height + 24),
+                child: SizedBox(height: GlassToolbar.height + GlassSpace.xl),
               ),
               if (controller.hasActionableRecoveryBanner)
                 SliverToBoxAdapter(
@@ -694,7 +694,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       horizontalPadding,
                       0,
                       horizontalPadding,
-                      14,
+                      GlassSpace.mdPlus,
                     ),
                     child: _RecoveryBanner(
                       controller: controller,
@@ -709,10 +709,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       horizontalPadding,
                       0,
                       horizontalPadding,
-                      14,
+                      GlassSpace.mdPlus,
                     ),
                     child: Container(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(GlassSpace.md),
                       decoration: BoxDecoration(
                         color: palette.statusRed.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(GlassRadii.menu),
@@ -738,7 +738,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         const CircularProgressIndicator(),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: GlassSpace.md),
                         Text(
                           'Loading Drive library…',
                           style: TextStyle(
@@ -764,13 +764,13 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       horizontalPadding,
                       0,
                       horizontalPadding,
-                      22,
+                      GlassSpace.xl,
                     ),
                     sliver: SliverGrid(
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: folderCrossAxisCount,
-                        mainAxisSpacing: 12,
-                        crossAxisSpacing: 12,
+                        mainAxisSpacing: GlassSpace.md,
+                        crossAxisSpacing: GlassSpace.md,
                         mainAxisExtent: folderCardExtent,
                       ),
                       delegate: SliverChildBuilderDelegate((context, index) {
@@ -801,8 +801,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                 Container(
                                   key: const Key('header_search_timing_pill'),
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 3,
+                                    horizontal: GlassSpace.sm,
+                                    vertical: GlassSpace.xs,
                                   ),
                                   decoration: BoxDecoration(
                                     color: palette.controlSurface,
@@ -824,7 +824,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                         ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: GlassSpace.sm),
                                 _FilterChipPill(
                                   label:
                                       'Search: "${controller.query.searchQuery}"',
@@ -934,7 +934,7 @@ class _RecoveryBanner extends StatelessWidget {
 
     return Container(
       key: Key(isOauth ? 'oauth_recovery_banner' : 'sync_recovery_banner'),
-      padding: const EdgeInsets.all(13),
+      padding: const EdgeInsets.all(GlassSpace.mdPlus),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(GlassRadii.card),
@@ -948,7 +948,7 @@ class _RecoveryBanner extends StatelessWidget {
             size: 18,
             color: color,
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: GlassSpace.smPlus),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -961,7 +961,7 @@ class _RecoveryBanner extends StatelessWidget {
                     color: palette.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: GlassSpace.xs),
                 Text(
                   detail,
                   style: TextStyle(
@@ -970,86 +970,39 @@ class _RecoveryBanner extends StatelessWidget {
                     color: palette.textSecondary,
                   ),
                 ),
-                const SizedBox(height: 9),
+                const SizedBox(height: GlassSpace.smPlus),
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
+                  spacing: GlassSpace.sm,
+                  runSpacing: GlassSpace.xsPlus,
                   children: <Widget>[
                     if (isOauth) ...<Widget>[
-                      FilledButton.icon(
+                      GlassPill(
                         key: const Key('oauth_open_terminal_button'),
-                        onPressed: () =>
+                        prominent: true,
+                        icon: Icons.terminal_rounded,
+                        label: 'Open Terminal',
+                        onTap: () =>
                             unawaited(controller.openOauthRecoveryTerminal()),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: palette.accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 7,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: const Icon(Icons.terminal_rounded, size: 14),
-                        label: const Text(
-                          'Open Terminal',
-                          style: TextStyle(fontSize: GlassType.caption),
-                        ),
                       ),
-                      OutlinedButton.icon(
+                      GlassPill(
                         key: const Key('oauth_copy_command_button'),
-                        onPressed: () =>
-                            unawaited(controller.copyOauthCommand()),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 7,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: const Icon(Icons.content_copy_rounded, size: 13),
-                        label: Text(
-                          'Copy `${controller.oauthReconnectCommand}`',
-                          style: const TextStyle(fontSize: GlassType.caption),
-                        ),
+                        icon: Icons.content_copy_rounded,
+                        label: 'Copy `${controller.oauthReconnectCommand}`',
+                        onTap: () => unawaited(controller.copyOauthCommand()),
                       ),
                     ] else if (missingConfig) ...<Widget>[
-                      FilledButton.icon(
-                        onPressed: controller.openSettings,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: palette.accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 7,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: const Icon(Icons.tune_rounded, size: 14),
-                        label: const Text(
-                          'Open Settings',
-                          style: TextStyle(fontSize: GlassType.caption),
-                        ),
+                      GlassPill(
+                        prominent: true,
+                        icon: Icons.tune_rounded,
+                        label: 'Open Settings',
+                        onTap: controller.openSettings,
                       ),
                     ],
-                    OutlinedButton.icon(
-                      onPressed: () =>
+                    GlassPill(
+                      icon: Icons.sync_rounded,
+                      label: 'Retry Sync',
+                      onTap: () =>
                           unawaited(controller.triggerSync(retryFailed: true)),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 7,
-                        ),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      icon: const Icon(Icons.sync_rounded, size: 13.5),
-                      label: const Text(
-                        'Retry Sync',
-                        style: TextStyle(fontSize: GlassType.caption),
-                      ),
                     ),
                   ],
                 ),
@@ -1088,7 +1041,12 @@ class _GridSectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 2, 18, 12),
+      padding: const EdgeInsets.fromLTRB(
+        GlassSpace.lgPlus,
+        GlassSpace.xxs,
+        GlassSpace.lgPlus,
+        GlassSpace.md,
+      ),
       child: Row(
         children: <Widget>[
           Text(
@@ -1100,9 +1058,12 @@ class _GridSectionHeader extends StatelessWidget {
               color: palette.textTertiary,
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: GlassSpace.sm),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            padding: const EdgeInsets.symmetric(
+              horizontal: GlassSpace.sm,
+              vertical: GlassSpace.xxs,
+            ),
             decoration: BoxDecoration(
               color: palette.controlSurface,
               borderRadius: BorderRadius.circular(GlassRadii.pill),
@@ -1117,7 +1078,7 @@ class _GridSectionHeader extends StatelessWidget {
             ),
           ),
           if (isLoading) ...<Widget>[
-            const SizedBox(width: 8),
+            const SizedBox(width: GlassSpace.sm),
             const SizedBox(
               width: 11,
               height: 11,
@@ -1146,7 +1107,12 @@ class _FilterChipPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(9, 3, 6, 3),
+      padding: const EdgeInsets.fromLTRB(
+        GlassSpace.smPlus,
+        GlassSpace.xs,
+        GlassSpace.xsPlus,
+        GlassSpace.xs,
+      ),
       decoration: BoxDecoration(
         color: palette.accentSoft,
         borderRadius: BorderRadius.circular(GlassRadii.pill),
@@ -1163,7 +1129,7 @@ class _FilterChipPill extends StatelessWidget {
               color: palette.textPrimary,
             ),
           ),
-          const SizedBox(width: 5),
+          const SizedBox(width: GlassSpace.xsPlus),
           GlassPressable(
             onTap: onClear,
             builder: (context, _, _) =>
@@ -1221,7 +1187,7 @@ class _EmptyGalleryState extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 380),
         child: Padding(
-          padding: const EdgeInsets.all(32),
+          padding: const EdgeInsets.all(GlassSpace.xxl),
           child: Column(
             key: const Key('empty_gallery_state'),
             mainAxisSize: MainAxisSize.min,
@@ -1243,7 +1209,7 @@ class _EmptyGalleryState extends StatelessWidget {
                 ),
                 child: Icon(icon, size: 28, color: palette.textSecondary),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: GlassSpace.lg),
               Text(
                 title,
                 textAlign: TextAlign.center,
@@ -1255,7 +1221,7 @@ class _EmptyGalleryState extends StatelessWidget {
                   color: palette.textPrimary,
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: GlassSpace.xsPlus),
               Text(
                 subtitle,
                 textAlign: TextAlign.center,
@@ -1265,42 +1231,36 @@ class _EmptyGalleryState extends StatelessWidget {
                   color: palette.textSecondary,
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: GlassSpace.lgPlus),
               Wrap(
                 alignment: WrapAlignment.center,
-                spacing: 10,
-                runSpacing: 8,
+                spacing: GlassSpace.smPlus,
+                runSpacing: GlassSpace.sm,
                 children: <Widget>[
                   if (hasSearch)
-                    FilledButton.icon(
+                    GlassPill(
                       key: const Key('empty_clear_search_button'),
-                      onPressed: onClearSearch,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: palette.accent,
-                        foregroundColor: Colors.white,
-                      ),
-                      icon: const Icon(Icons.close_rounded, size: 15),
-                      label: const Text('Clear Search'),
+                      prominent: true,
+                      icon: Icons.close_rounded,
+                      label: 'Clear Search',
+                      onTap: onClearSearch,
                     ),
                   if (canEnableRecursive && !hasSearch)
-                    FilledButton.icon(
-                      onPressed: () => controller.setRecursive(true),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: palette.accent,
-                        foregroundColor: Colors.white,
-                      ),
-                      icon: const Icon(Icons.layers_rounded, size: 15),
-                      label: const Text('Include Subfolders'),
+                    GlassPill(
+                      prominent: true,
+                      icon: Icons.layers_rounded,
+                      label: 'Include Subfolders',
+                      onTap: () => controller.setRecursive(true),
                     ),
                   if (!isAtMyDriveRoot)
-                    OutlinedButton.icon(
+                    GlassPill(
                       key: const Key('empty_browse_mydrive_button'),
-                      onPressed: () {
+                      icon: Icons.folder_rounded,
+                      label: 'Browse My Drive',
+                      onTap: () {
                         if (hasSearch) onClearSearch();
                         controller.selectScope(LibraryScope.myDrive);
                       },
-                      icon: const Icon(Icons.folder_rounded, size: 15),
-                      label: const Text('Browse My Drive'),
                     ),
                 ],
               ),
@@ -1330,14 +1290,14 @@ class _ModalScrim extends StatelessWidget {
             child: ClipRect(
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                child: ColoredBox(color: Colors.black.withValues(alpha: 0.36)),
+                child: const ColoredBox(color: GlassMedia.scrimSoft),
               ),
             ),
           ),
         ),
         Center(
           child: Padding(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(GlassSpace.xl),
             child: TweenAnimationBuilder<double>(
               tween: Tween<double>(begin: 0.94, end: 1.0),
               duration: GlassMotion.slow,
@@ -1374,14 +1334,14 @@ class _ToastStack extends StatelessWidget {
       children: <Widget>[
         for (final toast in toasts)
           Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(top: GlassSpace.xsPlus),
             child: GestureDetector(
               onTap: () => onDismiss(toast.id),
               child: Container(
                 constraints: const BoxConstraints(maxWidth: 380),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 9,
+                  horizontal: GlassSpace.md,
+                  vertical: GlassSpace.smPlus,
                 ),
                 decoration: BoxDecoration(
                   color: palette.overlaySurface,
@@ -1389,7 +1349,7 @@ class _ToastStack extends StatelessWidget {
                   border: Border.all(
                     color: toast.isError
                         ? palette.statusRed.withValues(alpha: 0.75)
-                        : p3Color(1.0, 1.0, 1.0, 0.15),
+                        : GlassMedia.hairline,
                   ),
                   boxShadow: GlassElevation.floating,
                 ),
@@ -1405,7 +1365,7 @@ class _ToastStack extends StatelessWidget {
                           ? palette.statusRed
                           : palette.statusGreen,
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: GlassSpace.sm),
                     Flexible(
                       child: Text(
                         toast.message,
@@ -1413,7 +1373,7 @@ class _ToastStack extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: GlassType.callout,
-                          color: Colors.white,
+                          color: GlassMedia.onMedia,
                         ),
                       ),
                     ),

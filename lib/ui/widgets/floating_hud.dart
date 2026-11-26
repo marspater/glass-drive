@@ -107,7 +107,7 @@ class _FloatingHudCard extends StatelessWidget {
         variant: GlassVariant.hud,
         elevated: true,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(GlassSpace.md),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -124,7 +124,9 @@ class _FloatingHudCard extends StatelessWidget {
                 ),
               if (showSync && downloads.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    vertical: GlassSpace.smPlus,
+                  ),
                   child: Divider(
                     height: 1,
                     thickness: 0.75,
@@ -139,7 +141,7 @@ class _FloatingHudCard extends StatelessWidget {
                       size: 15,
                       color: palette.accent,
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: GlassSpace.xsPlus),
                     Expanded(
                       child: Text(
                         'Downloads → ~/Downloads',
@@ -165,7 +167,7 @@ class _FloatingHudCard extends StatelessWidget {
                       ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: GlassSpace.sm),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 210),
                   child: SingleChildScrollView(
@@ -173,7 +175,7 @@ class _FloatingHudCard extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         for (var i = 0; i < downloads.length; i++) ...<Widget>[
-                          if (i > 0) const SizedBox(height: 8),
+                          if (i > 0) const SizedBox(height: GlassSpace.sm),
                           _DownloadJobRow(
                             job: downloads[i],
                             palette: palette,
@@ -258,7 +260,7 @@ class _SyncHudSection extends StatelessWidget {
                 size: 16,
                 color: color,
               ),
-            const SizedBox(width: 7),
+            const SizedBox(width: GlassSpace.sm),
             Expanded(
               child: Text(
                 headline,
@@ -280,7 +282,7 @@ class _SyncHudSection extends StatelessWidget {
             if (!status.running) ...<Widget>[
               if (isOauthExpired)
                 Padding(
-                  padding: const EdgeInsets.only(right: 8),
+                  padding: const EdgeInsets.only(right: GlassSpace.sm),
                   child: GlassPressable(
                     onTap: onReconnectOauth,
                     builder: (context, _, _) => Text(
@@ -295,7 +297,7 @@ class _SyncHudSection extends StatelessWidget {
                 )
               else if (isError)
                 Padding(
-                  padding: const EdgeInsets.only(right: 8),
+                  padding: const EdgeInsets.only(right: GlassSpace.sm),
                   child: GlassPressable(
                     onTap: onRetry,
                     builder: (context, _, _) => Text(
@@ -320,7 +322,7 @@ class _SyncHudSection extends StatelessWidget {
             ],
           ],
         ),
-        const SizedBox(height: 5),
+        const SizedBox(height: GlassSpace.xsPlus),
         Text(
           message,
           maxLines: 2,
@@ -331,7 +333,7 @@ class _SyncHudSection extends StatelessWidget {
           ),
         ),
         if (status.running) ...<Widget>[
-          const SizedBox(height: 7),
+          const SizedBox(height: GlassSpace.sm),
           _SheenProgressBar(
             progress: status.totalToFetch > 0 ? status.progress : null,
             color: palette.accent,
@@ -384,7 +386,10 @@ class _DownloadJobRow extends StatelessWidget {
     };
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.smPlus,
+        vertical: GlassSpace.sm,
+      ),
       decoration: BoxDecoration(
         color: palette.controlSurface,
         borderRadius: BorderRadius.circular(GlassRadii.control),
@@ -408,10 +413,10 @@ class _DownloadJobRow extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: GlassSpace.sm),
               if (isDownloading && pct.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.only(right: GlassSpace.xsPlus),
                   child: Text(
                     pct,
                     style: DriveGlassTheme.tabularStyle.copyWith(
@@ -454,8 +459,8 @@ class _DownloadJobRow extends StatelessWidget {
                     onTap: onRetry,
                     builder: (context, _, _) => Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
+                        horizontal: GlassSpace.sm,
+                        vertical: GlassSpace.xxs,
                       ),
                       decoration: BoxDecoration(
                         color: palette.accentSoft,
@@ -476,7 +481,7 @@ class _DownloadJobRow extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: GlassSpace.xsPlus),
                 Icon(
                   isError ? Icons.error_rounded : Icons.remove_circle_rounded,
                   size: 15,
@@ -486,7 +491,7 @@ class _DownloadJobRow extends StatelessWidget {
             ],
           ),
           if (isDownloading) ...<Widget>[
-            const SizedBox(height: 5),
+            const SizedBox(height: GlassSpace.xsPlus),
             _SheenProgressBar(
               progress: job.progress,
               color: palette.accent,
@@ -495,7 +500,7 @@ class _DownloadJobRow extends StatelessWidget {
             ),
           ],
           if (subtitle.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 4),
+            const SizedBox(height: GlassSpace.xs),
             Text(
               subtitle,
               maxLines: 1,
@@ -596,7 +601,7 @@ class _SheenProgressBarState extends State<_SheenProgressBar>
                                           widget.color,
                                           Color.lerp(
                                             widget.color,
-                                            Colors.white,
+                                            GlassMedia.onMedia,
                                             0.42,
                                           )!,
                                           widget.color,

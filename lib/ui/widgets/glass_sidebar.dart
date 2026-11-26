@@ -59,7 +59,12 @@ class _GlassSidebarState extends State<GlassSidebar> {
     final totalRecent = tree?.totalRecent ?? 0;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 10, 0, 10),
+      padding: const EdgeInsets.fromLTRB(
+        GlassSpace.windowInset,
+        GlassSpace.windowInset,
+        0,
+        GlassSpace.windowInset,
+      ),
       child: SizedBox(
         width: GlassSidebar.width,
         child: GlassSurface(
@@ -88,14 +93,16 @@ class _GlassSidebarState extends State<GlassSidebar> {
                   ],
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: GlassSpace.sm),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.smPlus,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     _SectionLabel(label: 'LIBRARY', palette: palette),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: GlassSpace.xs),
                     _ScopeTile(
                       key: const Key('scope_myDrive'),
                       icon: Icons.folder_rounded,
@@ -148,18 +155,20 @@ class _GlassSidebarState extends State<GlassSidebar> {
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: GlassSpace.md),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.smPlus,
+                ),
                 child: _SectionLabel(label: 'FOLDERS', palette: palette),
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: GlassSpace.xs),
               Expanded(
                 child: rootFolders.isEmpty
                     ? Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 12,
+                          horizontal: GlassSpace.lgPlus,
+                          vertical: GlassSpace.md,
                         ),
                         child: Text(
                           controller.isInitializing
@@ -175,14 +184,19 @@ class _GlassSidebarState extends State<GlassSidebar> {
                         key: const Key('sidebar_overlay_scrollbar'),
                         controller: _folderScrollController,
                         padding: const EdgeInsets.only(
-                          top: 4,
-                          bottom: 8,
-                          right: 3,
+                          top: GlassSpace.xs,
+                          bottom: GlassSpace.sm,
+                          right: GlassSpace.xs,
                         ),
                         child: ListView.builder(
                           key: const Key('sidebar_folder_tree'),
                           controller: _folderScrollController,
-                          padding: const EdgeInsets.fromLTRB(10, 0, 12, 12),
+                          padding: const EdgeInsets.fromLTRB(
+                            GlassSpace.smPlus,
+                            0,
+                            GlassSpace.md,
+                            GlassSpace.md,
+                          ),
                           itemCount: rootFolders.length,
                           itemBuilder: (context, index) {
                             return _FolderTreeBranch(
@@ -285,11 +299,16 @@ class _BrandHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+      padding: const EdgeInsets.fromLTRB(
+        GlassSpace.mdPlus,
+        0,
+        GlassSpace.mdPlus,
+        GlassSpace.xsPlus,
+      ),
       child: Row(
         children: <Widget>[
           const DrivePrismEmblem(key: Key('sidebar_prism_emblem')),
-          const SizedBox(width: 10),
+          const SizedBox(width: GlassSpace.smPlus),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -331,7 +350,7 @@ class _SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
       child: Text(
         label,
         style: TextStyle(
@@ -345,7 +364,7 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-class _ScopeTile extends StatefulWidget {
+class _ScopeTile extends StatelessWidget {
   const _ScopeTile({
     super.key,
     required this.icon,
@@ -366,110 +385,76 @@ class _ScopeTile extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_ScopeTile> createState() => _ScopeTileState();
-}
-
-class _ScopeTileState extends State<_ScopeTile> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
-    final palette = widget.palette;
-    final bgColor = widget.selected
-        ? palette.accentSoft
-        : (_hovered ? palette.controlSurface : Colors.transparent);
-    final iconColor = widget.selected
-        ? palette.accent
-        : (_hovered ? palette.textPrimary : palette.textSecondary);
-
-    return Tooltip(
-      message: '${widget.label} (${widget.shortcutHint})',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() {
-          _hovered = false;
-          _pressed = false;
-        }),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTap: widget.onTap,
-          child: AnimatedScale(
-            scale: _pressed ? 0.98 : 1.0,
-            duration: GlassMotion.fast,
-            curve: GlassMotion.standard,
-            child: AnimatedContainer(
-              duration: GlassMotion.fast,
-              curve: GlassMotion.standard,
-              height: 32,
-              margin: const EdgeInsets.symmetric(vertical: 1.5),
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              decoration: BoxDecoration(
-                color: bgColor,
-                borderRadius: BorderRadius.circular(GlassRadii.control),
-                border: Border.all(
-                  color: widget.selected
-                      ? palette.accentBorder.withValues(alpha: 0.52)
-                      : (_hovered
-                            ? palette.hairlineBorder
-                            : Colors.transparent),
-                  width: 0.75,
-                ),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Icon(widget.icon, size: 15, color: iconColor),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: GlassType.body,
-                        fontWeight: widget.selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: palette.textPrimary,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  AnimatedContainer(
-                    duration: GlassMotion.fast,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: widget.selected
-                          ? palette.accent.withValues(alpha: 0.16)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(GlassRadii.pill),
-                    ),
-                    child: Text(
-                      formatIntWithCommas(widget.count),
-                      style: DriveGlassTheme.tabularStyle.copyWith(
-                        fontSize: GlassType.caption,
-                        fontWeight: widget.selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: widget.selected
-                            ? palette.accent
-                            : palette.textTertiary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+    return GlassPressable(
+      tooltip: '$label ($shortcutHint)',
+      pressScale: 0.98,
+      onTap: onTap,
+      builder: (context, hovered, _) {
+        final bgColor = selected
+            ? palette.accentSoft
+            : (hovered ? palette.controlSurface : Colors.transparent);
+        final iconColor = selected
+            ? palette.accent
+            : (hovered ? palette.textPrimary : palette.textSecondary);
+        return AnimatedContainer(
+          duration: GlassMotion.fast,
+          curve: GlassMotion.standard,
+          height: GlassControl.height,
+          margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
+          padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(GlassRadii.control),
+            border: Border.all(
+              color: selected
+                  ? palette.accentBorder.withValues(alpha: 0.52)
+                  : (hovered ? palette.hairlineBorder : Colors.transparent),
+              width: 0.75,
             ),
           ),
-        ),
-      ),
+          child: Row(
+            children: <Widget>[
+              Icon(icon, size: 15, color: iconColor),
+              const SizedBox(width: GlassSpace.smPlus),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: GlassType.body,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: palette.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: GlassSpace.xsPlus),
+              AnimatedContainer(
+                duration: GlassMotion.fast,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.xsPlus,
+                  vertical: GlassSpace.xxs,
+                ),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? palette.accent.withValues(alpha: 0.16)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(GlassRadii.pill),
+                ),
+                child: Text(
+                  formatIntWithCommas(count),
+                  style: DriveGlassTheme.tabularStyle.copyWith(
+                    fontSize: GlassType.caption,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: selected ? palette.accent : palette.textTertiary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -526,7 +511,12 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
             duration: GlassMotion.fast,
             curve: GlassMotion.standard,
             height: 30,
-            padding: EdgeInsets.fromLTRB(4 + indent, 0, 8, 0),
+            padding: EdgeInsets.fromLTRB(
+              GlassSpace.xs + indent,
+              0,
+              GlassSpace.sm,
+              0,
+            ),
             decoration: BoxDecoration(
               color: bgColor,
               borderRadius: BorderRadius.circular(GlassRadii.small),
@@ -571,7 +561,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                       ? palette.accent
                       : palette.textSecondary,
                 ),
-                const SizedBox(width: 7),
+                const SizedBox(width: GlassSpace.sm),
                 Expanded(
                   child: Text(
                     widget.folder.name,
@@ -586,7 +576,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: GlassSpace.xsPlus),
                 Text(
                   formatIntWithCommas(widget.folder.totalCount),
                   style: DriveGlassTheme.tabularStyle.copyWith(
@@ -703,7 +693,7 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
   }
 }
 
-class _SidebarFooter extends StatefulWidget {
+class _SidebarFooter extends StatelessWidget {
   const _SidebarFooter({
     required this.palette,
     required this.mountStatus,
@@ -717,29 +707,23 @@ class _SidebarFooter extends StatefulWidget {
   final VoidCallback onOpenSettings;
 
   @override
-  State<_SidebarFooter> createState() => _SidebarFooterState();
-}
-
-class _SidebarFooterState extends State<_SidebarFooter> {
-  bool _pillHovered = false;
-  bool _pillPressed = false;
-  bool _gearHovered = false;
-  bool _gearPressed = false;
-
-  @override
   Widget build(BuildContext context) {
-    final palette = widget.palette;
-    final mounted = widget.mountStatus?.mounted ?? false;
-    final dotColor = widget.mountStatus == null
+    final mounted = mountStatus?.mounted ?? false;
+    final dotColor = mountStatus == null
         ? palette.textTertiary
         : (mounted ? palette.statusGreen : palette.statusAmber);
-    final statusLabel = widget.mountStatus == null
+    final statusLabel = mountStatus == null
         ? 'Checking mount…'
         : (mounted ? 'RcloneDrive Mounted' : 'Mount Offline');
-    final stats = widget.stats;
+    final stats = this.stats;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      padding: const EdgeInsets.fromLTRB(
+        GlassSpace.smPlus,
+        GlassSpace.sm,
+        GlassSpace.smPlus,
+        GlassSpace.smPlus,
+      ),
       decoration: BoxDecoration(
         border: Border(
           top: BorderSide(color: palette.hairlineBorder, width: 0.75),
@@ -750,7 +734,12 @@ class _SidebarFooterState extends State<_SidebarFooter> {
         children: <Widget>[
           if (stats != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+              padding: const EdgeInsets.fromLTRB(
+                GlassSpace.xs,
+                0,
+                GlassSpace.xs,
+                GlassSpace.sm,
+              ),
               child: Text(
                 '${formatIntWithCommas(stats.thumbsOk)} thumbs · ${formatBytes(stats.thumbDiskBytes)} permanent',
                 maxLines: 1,
@@ -764,110 +753,75 @@ class _SidebarFooterState extends State<_SidebarFooter> {
           Row(
             children: <Widget>[
               Expanded(
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  onEnter: (_) => setState(() => _pillHovered = true),
-                  onExit: (_) => setState(() {
-                    _pillHovered = false;
-                    _pillPressed = false;
-                  }),
-                  child: GestureDetector(
-                    key: const Key('sidebar_mount_status_pill'),
-                    onTapDown: (_) => setState(() => _pillPressed = true),
-                    onTapUp: (_) => setState(() => _pillPressed = false),
-                    onTapCancel: () => setState(() => _pillPressed = false),
-                    onTap: widget.onOpenSettings,
-                    child: AnimatedScale(
-                      scale: _pillPressed ? 0.97 : 1.0,
-                      duration: GlassMotion.fast,
-                      curve: GlassMotion.standard,
-                      child: AnimatedContainer(
-                        duration: GlassMotion.fast,
-                        height: 32,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: _pillHovered
-                              ? palette.controlHoverSurface
-                              : palette.controlSurface,
-                          borderRadius: BorderRadius.circular(GlassRadii.pill),
-                          border: Border.all(
-                            color: _pillHovered
-                                ? palette.strongHairline
-                                : palette.hairlineBorder,
-                            width: 0.75,
+                child: GlassPressable(
+                  key: const Key('sidebar_mount_status_pill'),
+                  pressScale: 0.97,
+                  onTap: onOpenSettings,
+                  builder: (context, hovered, _) => AnimatedContainer(
+                    duration: GlassMotion.fast,
+                    height: GlassControl.height,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: GlassSpace.smPlus,
+                    ),
+                    decoration: BoxDecoration(
+                      color: hovered
+                          ? palette.controlHoverSurface
+                          : palette.controlSurface,
+                      borderRadius: BorderRadius.circular(GlassRadii.pill),
+                      border: Border.all(
+                        color: hovered
+                            ? palette.strongHairline
+                            : palette.hairlineBorder,
+                        width: 0.75,
+                      ),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        _BreathingStatusDot(color: dotColor, pulsing: mounted),
+                        const SizedBox(width: GlassSpace.xsPlus),
+                        Expanded(
+                          child: Text(
+                            statusLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: GlassType.caption,
+                              fontWeight: FontWeight.w500,
+                              color: palette.textPrimary,
+                            ),
                           ),
                         ),
-                        child: Row(
-                          children: <Widget>[
-                            _BreathingStatusDot(
-                              color: dotColor,
-                              pulsing: mounted,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                statusLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: GlassType.caption,
-                                  fontWeight: FontWeight.w500,
-                                  color: palette.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
-              Tooltip(
-                message: 'Settings (⌘,)',
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  onEnter: (_) => setState(() => _gearHovered = true),
-                  onExit: (_) => setState(() {
-                    _gearHovered = false;
-                    _gearPressed = false;
-                  }),
-                  child: GestureDetector(
-                    key: const Key('sidebar_settings_button'),
-                    onTapDown: (_) => setState(() => _gearPressed = true),
-                    onTapUp: (_) => setState(() => _gearPressed = false),
-                    onTapCancel: () => setState(() => _gearPressed = false),
-                    onTap: widget.onOpenSettings,
-                    child: AnimatedScale(
-                      scale: _gearPressed ? 0.94 : 1.0,
-                      duration: GlassMotion.fast,
-                      curve: GlassMotion.standard,
-                      child: AnimatedContainer(
-                        duration: GlassMotion.fast,
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: _gearHovered
-                              ? palette.controlHoverSurface
-                              : palette.controlSurface,
-                          borderRadius: BorderRadius.circular(GlassRadii.pill),
-                          border: Border.all(
-                            color: _gearHovered
-                                ? palette.accentBorder.withValues(alpha: 0.45)
-                                : palette.hairlineBorder,
-                            width: 0.75,
-                          ),
-                        ),
-                        child: Icon(
-                          Icons.tune_rounded,
-                          size: 15,
-                          color: _gearHovered
-                              ? palette.accent
-                              : palette.textSecondary,
-                        ),
-                      ),
+              const SizedBox(width: GlassSpace.xsPlus),
+              GlassPressable(
+                key: const Key('sidebar_settings_button'),
+                tooltip: 'Settings (⌘,)',
+                pressScale: 0.94,
+                onTap: onOpenSettings,
+                builder: (context, hovered, _) => AnimatedContainer(
+                  duration: GlassMotion.fast,
+                  width: GlassControl.height,
+                  height: GlassControl.height,
+                  decoration: BoxDecoration(
+                    color: hovered
+                        ? palette.controlHoverSurface
+                        : palette.controlSurface,
+                    borderRadius: BorderRadius.circular(GlassRadii.pill),
+                    border: Border.all(
+                      color: hovered
+                          ? palette.accentBorder.withValues(alpha: 0.45)
+                          : palette.hairlineBorder,
+                      width: 0.75,
                     ),
+                  ),
+                  child: Icon(
+                    Icons.tune_rounded,
+                    size: 15,
+                    color: hovered ? palette.accent : palette.textSecondary,
                   ),
                 ),
               ),
