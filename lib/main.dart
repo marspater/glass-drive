@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/logging/app_logger.dart';
+import 'core/perf/perf_marks.dart';
 import 'ui/drive_glass_app.dart';
 
 export 'ui/drive_glass_app.dart'
@@ -17,6 +18,7 @@ void main() {
     () {
       WidgetsFlutterBinding.ensureInitialized();
       AppLogger.instance.initialize();
+      PerfMarks.mark('main');
 
       FlutterError.onError = (FlutterErrorDetails details) {
         AppLogger.instance.error(
