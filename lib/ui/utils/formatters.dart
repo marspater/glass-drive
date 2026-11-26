@@ -80,11 +80,11 @@ String parentFolderLabel(String relPath) {
 /// Human-friendly display title for a [LibraryScope].
 String scopeDisplayName(LibraryScope scope) {
   return switch (scope) {
-    LibraryScope.myDrive => 'My Drive',
-    LibraryScope.allVideos => 'All Videos',
-    LibraryScope.recentlyWatched => 'Recently Watched',
-    LibraryScope.sharedWebOnly => 'Shared (Web Only)',
-    LibraryScope.allFiles => 'All Files',
+    LibraryScope.myDrive => 'Home',
+    LibraryScope.allVideos => 'Videos',
+    LibraryScope.recentlyWatched => 'Recent',
+    LibraryScope.sharedWebOnly => 'Shared',
+    LibraryScope.allFiles => 'All files',
     LibraryScope.favorites => 'Favorites',
     LibraryScope.trash => 'Trash',
   };
@@ -93,12 +93,52 @@ String scopeDisplayName(LibraryScope scope) {
 /// Sidebar icon for a [LibraryScope].
 IconData scopeIcon(LibraryScope scope) {
   return switch (scope) {
-    LibraryScope.myDrive => Icons.folder_rounded,
+    LibraryScope.myDrive => Icons.home_rounded,
     LibraryScope.allVideos => Icons.video_library_rounded,
     LibraryScope.recentlyWatched => Icons.history_rounded,
     LibraryScope.sharedWebOnly => Icons.people_alt_rounded,
     LibraryScope.allFiles => Icons.description_rounded,
-    LibraryScope.favorites => Icons.star_rounded,
+    LibraryScope.favorites => Icons.favorite_rounded,
     LibraryScope.trash => Icons.delete_rounded,
   };
+}
+
+/// Scopes that list videos only; the others show every file type.
+bool isVideoScope(LibraryScope scope) =>
+    scope == LibraryScope.myDrive ||
+    scope == LibraryScope.allVideos ||
+    scope == LibraryScope.recentlyWatched;
+
+/// Library scopes in sidebar order; the menu shortcut is ⌃⌘ + (index + 1).
+const List<LibraryScope> sidebarScopes = <LibraryScope>[
+  LibraryScope.myDrive,
+  LibraryScope.allVideos,
+  LibraryScope.allFiles,
+  LibraryScope.recentlyWatched,
+  LibraryScope.favorites,
+  LibraryScope.sharedWebOnly,
+  LibraryScope.trash,
+];
+
+/// Type glyph for non-video files, picked by mime type.
+IconData fileTypeIcon(String mime) {
+  final m = mime.toLowerCase();
+  if (m.contains('pdf')) return Icons.picture_as_pdf_rounded;
+  if (m.contains('spreadsheet') || m.contains('excel') || m == 'text/csv') {
+    return Icons.table_chart_rounded;
+  }
+  if (m.contains('presentation') || m.contains('powerpoint')) {
+    return Icons.slideshow_rounded;
+  }
+  if (m.contains('zip') ||
+      m.contains('compressed') ||
+      m.contains('tar') ||
+      m.contains('archive')) {
+    return Icons.folder_zip_rounded;
+  }
+  if (m.startsWith('audio/')) return Icons.audiotrack_rounded;
+  if (m.contains('document') || m.contains('word') || m.startsWith('text/')) {
+    return Icons.description_rounded;
+  }
+  return Icons.insert_drive_file_rounded;
 }

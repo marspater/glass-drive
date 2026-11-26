@@ -102,21 +102,25 @@ class VideoInspectorSheet extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: GlassSpace.md),
-              _MetaRow('Resolution', dimensions, palette),
-              _MetaRow(
-                'Duration',
-                video.formattedDuration.isNotEmpty
-                    ? video.formattedDuration
-                    : '—',
-                palette,
-              ),
+              if (video.isVideo) ...<Widget>[
+                _MetaRow('Resolution', dimensions, palette),
+                _MetaRow(
+                  'Duration',
+                  video.formattedDuration.isNotEmpty
+                      ? video.formattedDuration
+                      : '—',
+                  palette,
+                ),
+              ],
               _MetaRow('Size', video.formattedSize, palette),
               _MetaRow(
                 'Modified',
                 formatIsoDateTime(video.modifiedTime),
                 palette,
               ),
-              _MetaRow('MIME Type', video.mimeType, palette),
+              _MetaRow('Type', video.mimeType, palette),
+              if (video.ownerEmail != null && video.ownerEmail!.isNotEmpty)
+                _MetaRow('Owner', video.ownerEmail!, palette),
               if (video.relPath.isNotEmpty)
                 _MetaRow('Path', video.relPath, palette),
               const SizedBox(height: GlassSpace.mdPlus),

@@ -25,6 +25,16 @@ import 'video_inspector_sheet.dart';
 /// ergonomics, Hybrid Liquid Glass chrome, smart search popover, actionable
 /// OAuth/mount recovery banners, single [GlassOverlayScrollbar], smooth top
 /// scroll scrim, 180ms cross-fade view transitions, and 120Hz virtualized grid.
+const List<LogicalKeyboardKey> _digitKeys = <LogicalKeyboardKey>[
+  LogicalKeyboardKey.digit1,
+  LogicalKeyboardKey.digit2,
+  LogicalKeyboardKey.digit3,
+  LogicalKeyboardKey.digit4,
+  LogicalKeyboardKey.digit5,
+  LogicalKeyboardKey.digit6,
+  LogicalKeyboardKey.digit7,
+];
+
 class DriveGlassShell extends StatefulWidget {
   const DriveGlassShell({
     super.key,
@@ -169,7 +179,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         key == LogicalKeyboardKey.numpadEnter) {
       final selected = controller.selectedVideo;
       if (selected != null) {
-        unawaited(controller.playVideo(selected));
+        unawaited(controller.openFile(selected));
         return KeyEventResult.handled;
       }
     }
@@ -234,7 +244,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           PlatformMenuItem(
             label: 'Play Selected in IINA',
             onSelected: selected != null
-                ? () => unawaited(controller.playVideo(selected))
+                ? () => unawaited(controller.openFile(selected))
                 : null,
           ),
           PlatformMenuItem(
@@ -324,40 +334,16 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       PlatformMenu(
         label: 'Library',
         menus: <PlatformMenuItem>[
-          PlatformMenuItem(
-            label: 'My Drive',
-            shortcut: const SingleActivator(
-              LogicalKeyboardKey.digit1,
-              meta: true,
+          for (final (i, scope) in sidebarScopes.indexed)
+            PlatformMenuItem(
+              label: scopeDisplayName(scope),
+              shortcut: SingleActivator(
+                _digitKeys[i],
+                meta: true,
+                control: true,
+              ),
+              onSelected: () => controller.selectScope(scope),
             ),
-            onSelected: () => controller.selectScope(LibraryScope.myDrive),
-          ),
-          PlatformMenuItem(
-            label: 'All Videos',
-            shortcut: const SingleActivator(
-              LogicalKeyboardKey.digit2,
-              meta: true,
-            ),
-            onSelected: () => controller.selectScope(LibraryScope.allVideos),
-          ),
-          PlatformMenuItem(
-            label: 'Recently Watched',
-            shortcut: const SingleActivator(
-              LogicalKeyboardKey.digit3,
-              meta: true,
-            ),
-            onSelected: () =>
-                controller.selectScope(LibraryScope.recentlyWatched),
-          ),
-          PlatformMenuItem(
-            label: 'Shared (Web Only)',
-            shortcut: const SingleActivator(
-              LogicalKeyboardKey.digit4,
-              meta: true,
-            ),
-            onSelected: () =>
-                controller.selectScope(LibraryScope.sharedWebOnly),
-          ),
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(
@@ -398,14 +384,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           unawaited(controller.triggerSync()),
       const SingleActivator(LogicalKeyboardKey.comma, meta: true):
           controller.toggleSettings,
-      const SingleActivator(LogicalKeyboardKey.digit1, meta: true): () =>
-          controller.selectScope(LibraryScope.myDrive),
-      const SingleActivator(LogicalKeyboardKey.digit2, meta: true): () =>
-          controller.selectScope(LibraryScope.allVideos),
-      const SingleActivator(LogicalKeyboardKey.digit3, meta: true): () =>
-          controller.selectScope(LibraryScope.recentlyWatched),
-      const SingleActivator(LogicalKeyboardKey.digit4, meta: true): () =>
-          controller.selectScope(LibraryScope.sharedWebOnly),
+      for (final (i, scope) in sidebarScopes.indexed)
+        SingleActivator(_digitKeys[i], meta: true, control: true): () =>
+            controller.selectScope(scope),
       const SingleActivator(LogicalKeyboardKey.equal, meta: true): () =>
           controller.adjustCardMinWidth(24),
       const SingleActivator(LogicalKeyboardKey.minus, meta: true): () =>
@@ -860,7 +841,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                           showFolderPath: showFolderPath,
                           matchedTerms: matchedTerms,
                           onSelect: () => controller.selectVideoIndex(index),
-                          onPlay: () => unawaited(controller.playVideo(video)),
+                          onPlay: () => unawaited(controller.openFile(video)),
                           onDownload: () =>
                               unawaited(controller.startDownload(video)),
                           onQuickLook: () =>

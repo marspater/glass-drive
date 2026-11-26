@@ -24,12 +24,15 @@ void main() {
     });
   }
 
-  Future<({
-    FakeDriveLibraryService library,
-    FakeHostPlatformBridge host,
-    FakeMountController mount,
-    int Function() materialAppBuilds,
-  })> pumpGlassDrive(
+  Future<
+    ({
+      FakeDriveLibraryService library,
+      FakeHostPlatformBridge host,
+      FakeMountController mount,
+      int Function() materialAppBuilds,
+    })
+  >
+  pumpGlassDrive(
     WidgetTester tester, {
     FakeDriveLibraryService? library,
     FakeHostPlatformBridge? host,
@@ -65,8 +68,7 @@ void main() {
     );
   }
 
-  group('Glass Drive Core Chrome, P3 Theme, Single Scrollbar & Root Isolation',
-      () {
+  group('Glass Drive Core Chrome, P3 Theme, Single Scrollbar & Root Isolation', () {
     testWidgets(
       'configures bounded image cache, enforces single GlassOverlayScrollbar, isolates MaterialApp rebuilds, and updates Display P3 accent',
       (tester) async {
@@ -100,10 +102,7 @@ void main() {
           find.byKey(const Key('sidebar_overlay_scrollbar')),
           findsOneWidget,
         );
-        expect(
-          find.byKey(const Key('main_overlay_scrollbar')),
-          findsOneWidget,
-        );
+        expect(find.byKey(const Key('main_overlay_scrollbar')), findsOneWidget);
 
         // Verify MaterialApp NEVER rebuilds on selection, scope changes, or sync ticks.
         final buildsBeforeInteractions = env.materialAppBuilds();
@@ -211,74 +210,89 @@ void main() {
     );
   });
 
-  group('Smart Search UX — Popover, Chips, All Drive Toggle, History & Highlights',
-      () {
-    testWidgets(
-      '⌘F opens SearchPopover with quick-filter chips, This Folder vs All Drive toggle, timing pill, history Clear, and highlighted matches',
-      (tester) async {
-        final env = await pumpGlassDrive(tester);
+  group(
+    'Smart Search UX — Popover, Chips, All Drive Toggle, History & Highlights',
+    () {
+      testWidgets(
+        '⌘F opens SearchPopover with quick-filter chips, This Folder vs All Drive toggle, timing pill, history Clear, and highlighted matches',
+        (tester) async {
+          final env = await pumpGlassDrive(tester);
 
-        // Trigger ⌘F to focus search and open SearchPopover.
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-        await tester.pumpAndSettle();
+          // Trigger ⌘F to focus search and open SearchPopover.
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('search_popover_surface')), findsOneWidget);
-        expect(find.byKey(const Key('search_chip_4K')), findsOneWidget);
-        expect(find.byKey(const Key('search_chip_1080p')), findsOneWidget);
-        expect(find.byKey(const Key('search_chip_Portrait')), findsOneWidget);
-        expect(find.byKey(const Key('search_chip_>10m')), findsOneWidget);
-        expect(find.byKey(const Key('search_chip_>500MB')), findsOneWidget);
-        expect(find.byKey(const Key('search_chip_Watched')), findsOneWidget);
+          expect(
+            find.byKey(const Key('search_popover_surface')),
+            findsOneWidget,
+          );
+          expect(find.byKey(const Key('search_chip_4K')), findsOneWidget);
+          expect(find.byKey(const Key('search_chip_1080p')), findsOneWidget);
+          expect(find.byKey(const Key('search_chip_Portrait')), findsOneWidget);
+          expect(find.byKey(const Key('search_chip_>10m')), findsOneWidget);
+          expect(find.byKey(const Key('search_chip_>500MB')), findsOneWidget);
+          expect(find.byKey(const Key('search_chip_Watched')), findsOneWidget);
 
-        // Toggle 'All Drive' scope.
-        await tester.tap(find.byKey(const Key('search_scope_all_drive')));
-        await tester.pumpAndSettle();
-        expect(env.library.recordedQueries.last.searchAllDrive, isTrue);
+          // Toggle 'All Drive' scope.
+          await tester.tap(find.byKey(const Key('search_scope_all_drive')));
+          await tester.pumpAndSettle();
+          expect(env.library.recordedQueries.last.searchAllDrive, isTrue);
 
-        // Tap 4K chip -> filters immediately and shows live timing pill.
-        await tester.tap(find.byKey(const Key('search_chip_4K')));
-        await tester.pumpAndSettle();
-        expect(env.library.recordedQueries.last.searchQuery, '4k');
-        expect(find.byKey(const Key('search_timing_pill')), findsOneWidget);
-        expect(find.textContaining('4ms'), findsWidgets);
+          // Tap 4K chip -> filters immediately and shows live timing pill.
+          await tester.tap(find.byKey(const Key('search_chip_4K')));
+          await tester.pumpAndSettle();
+          expect(env.library.recordedQueries.last.searchQuery, '4k');
+          expect(find.byKey(const Key('search_timing_pill')), findsOneWidget);
+          expect(find.textContaining('4ms'), findsWidgets);
 
-        // Clear recent search history.
-        expect(find.byKey(const Key('search_clear_history_button')),
-            findsOneWidget);
-        await tester.tap(find.byKey(const Key('search_clear_history_button')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('search_clear_history_button')),
-            findsNothing);
+          // Clear recent search history.
+          expect(
+            find.byKey(const Key('search_clear_history_button')),
+            findsOneWidget,
+          );
+          await tester.tap(
+            find.byKey(const Key('search_clear_history_button')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('search_clear_history_button')),
+            findsNothing,
+          );
 
-        // Type 'Sunrise' -> verifies highlighted matching span inside video title.
-        await tester.enterText(
-          find.byKey(const Key('toolbar_search_field')),
-          'Sunrise',
-        );
-        await tester.pump(const Duration(milliseconds: 220));
-        await tester.pumpAndSettle();
+          // Type 'Sunrise' -> verifies highlighted matching span inside video title.
+          await tester.enterText(
+            find.byKey(const Key('toolbar_search_field')),
+            'Sunrise',
+          );
+          await tester.pump(const Duration(milliseconds: 220));
+          await tester.pumpAndSettle();
 
-        final titleWidget = tester.widget<Text>(
-          find.byKey(const Key('video_title_vid_root_4k')),
-        );
-        final rootSpan = titleWidget.textSpan! as TextSpan;
-        final children = rootSpan.children ?? const <InlineSpan>[];
-        final highlighted = children
-            .whereType<TextSpan>()
-            .where((s) => s.text == 'Sunrise' && s.style?.fontWeight == FontWeight.w700)
-            .toList();
-        expect(highlighted, hasLength(1));
+          final titleWidget = tester.widget<Text>(
+            find.byKey(const Key('video_title_vid_root_4k')),
+          );
+          final rootSpan = titleWidget.textSpan! as TextSpan;
+          final children = rootSpan.children ?? const <InlineSpan>[];
+          final highlighted = children
+              .whereType<TextSpan>()
+              .where(
+                (s) =>
+                    s.text == 'Sunrise' &&
+                    s.style?.fontWeight == FontWeight.w700,
+              )
+              .toList();
+          expect(highlighted, hasLength(1));
 
-        // Esc clears search and closes popover.
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('search_popover_surface')), findsNothing);
-        expect(env.library.recordedQueries.last.searchQuery, isEmpty);
-      },
-    );
-  });
+          // Esc clears search and closes popover.
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('search_popover_surface')), findsNothing);
+          expect(env.library.recordedQueries.last.searchQuery, isEmpty);
+        },
+      );
+    },
+  );
 
   group('Expanded 4-Tab rclone Settings, Validation, Reset & Rollback', () {
     testWidgets(
@@ -343,7 +357,9 @@ void main() {
         await tester.pumpAndSettle();
 
         // Tab 2 (Transfers & Sync): edit bwLimit.
-        await tester.tap(find.byKey(const Key('settings_tab_transfersAndSync')));
+        await tester.tap(
+          find.byKey(const Key('settings_tab_transfersAndSync')),
+        );
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('settings_bwlimit_field')),
@@ -354,13 +370,18 @@ void main() {
         // Tab 3 (Command & Logs): preview reflects updated flags & logs render.
         await tester.tap(find.byKey(const Key('settings_tab_commandAndLogs')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('settings_command_preview')), findsOneWidget);
+        expect(
+          find.byKey(const Key('settings_command_preview')),
+          findsOneWidget,
+        );
         expect(find.textContaining('--vfs-cache-mode writes'), findsOneWidget);
         expect(find.textContaining('--bwlimit 50M'), findsOneWidget);
         expect(find.textContaining('NFS server ready'), findsOneWidget);
 
         // Apply & Remount persists settings and updates libraryService.
-        await tester.tap(find.byKey(const Key('settings_apply_remount_button')));
+        await tester.tap(
+          find.byKey(const Key('settings_apply_remount_button')),
+        );
         await tester.pumpAndSettle();
         expect(env.mount.appliedSettings, hasLength(1));
         expect(env.mount.appliedSettings.last.vfsCacheMode, 'writes');
@@ -370,12 +391,19 @@ void main() {
 
         // Simulate rollback failure on next apply -> displays rollback banner.
         env.mount.simulateRollbackOnApply = true;
-        await tester.tap(find.byKey(const Key('settings_apply_remount_button')));
+        await tester.tap(
+          find.byKey(const Key('settings_apply_remount_button')),
+        );
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('settings_rollback_banner')), findsOneWidget);
+        expect(
+          find.byKey(const Key('settings_rollback_banner')),
+          findsOneWidget,
+        );
 
         // Reset to Defaults calls resetSettingsToDefaults.
-        await tester.tap(find.byKey(const Key('settings_reset_defaults_button')));
+        await tester.tap(
+          find.byKey(const Key('settings_reset_defaults_button')),
+        );
         await tester.pumpAndSettle();
         expect(env.mount.resetDefaultsCalls, 1);
 
@@ -387,8 +415,7 @@ void main() {
     );
   });
 
-  group('Actionable Recovery UI — OAuth Expired, Player Fallback & Download Retry',
-      () {
+  group('Actionable Recovery UI — OAuth Expired, Player Fallback & Download Retry', () {
     testWidgets(
       'shows OAuth expired banner with Copy & Open Terminal, retries failed downloads in HUD, and falls back when preferred player missing',
       (tester) async {
@@ -415,10 +442,9 @@ void main() {
 
         await tester.tap(find.byKey(const Key('oauth_open_terminal_button')));
         await tester.pumpAndSettle();
-        expect(
-          env.host.openedTerminalCommands,
-          <String>['rclone config reconnect gdrive:'],
-        );
+        expect(env.host.openedTerminalCommands, <String>[
+          'rclone config reconnect gdrive:',
+        ]);
 
         // Emit a failed download job -> Retry button triggers retryDownload().
         env.library.emitDownloads(<DownloadJob>[
@@ -449,21 +475,14 @@ void main() {
         await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));
         await tester.pumpAndSettle();
         expect(env.host.openedInPlayerCalls, hasLength(2));
-        expect(
-          env.host.openedInPlayerCalls.first.$2,
-          '/Applications/IINA.app',
-        );
+        expect(env.host.openedInPlayerCalls.first.$2, '/Applications/IINA.app');
         expect(env.host.openedInPlayerCalls.last.$2, isNull);
-        expect(
-          find.textContaining('system default player'),
-          findsOneWidget,
-        );
+        expect(find.textContaining('system default player'), findsOneWidget);
       },
     );
   });
 
-  group('Navigation, Playback, Context Menu, Keyboard & Polish Regressions',
-      () {
+  group('Navigation, Playback, Context Menu, Keyboard & Polish Regressions', () {
     testWidgets(
       'navigates folders & breadcrumbs, plays videos, opens context menu, supports keyboard ergonomics, window drag, and empty states',
       (tester) async {
@@ -498,10 +517,7 @@ void main() {
         await tester.tap(find.byKey(const Key('folder_row_folder_kyoto')));
         await tester.pumpAndSettle();
         expect(find.text('Arashiyama Bamboo Grove.mov'), findsOneWidget);
-        expect(
-          env.host.windowTitles.last,
-          'Glass Drive — Kyoto 2026',
-        );
+        expect(env.host.windowTitles.last, 'Glass Drive — Kyoto 2026');
 
         // Return to My Drive root via breadcrumb.
         final breadcrumbs = find.byKey(const Key('toolbar_breadcrumbs'));
@@ -522,15 +538,16 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Reveal in Finder'));
         await tester.pumpAndSettle();
-        expect(
-          env.host.revealedPaths,
-          <String>['/Users/marspater/RcloneDrive/Alpine Sunrise 4K.mov'],
-        );
+        expect(env.host.revealedPaths, <String>[
+          '/Users/marspater/RcloneDrive/Alpine Sunrise 4K.mov',
+        ]);
 
-        // Keyboard ⌘4 -> Shared scope -> Space opens fallback Video Inspector.
+        // Keyboard ⌃⌘6 -> Shared scope -> Space opens fallback Video Inspector.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.digit4);
+        await tester.sendKeyEvent(LogicalKeyboardKey.digit6);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
         await tester.pumpAndSettle();
@@ -555,5 +572,112 @@ void main() {
         expect(find.byKey(const Key('video_card_vid_root_4k')), findsOneWidget);
       },
     );
+  });
+
+  group('Library scopes, non-video cards and quiet sync', () {
+    DriveFile file(String id, String name, String mime, {int dur = 0}) =>
+        DriveFile(
+          id: id,
+          name: name,
+          parentId: 'root',
+          relPath: name,
+          inMyDrive: true,
+          mimeType: mime,
+          size: 2048,
+          modifiedTime: '2026-11-24T10:15:00Z',
+          durationMs: dur,
+          width: dur > 0 ? 3840 : 0,
+          height: dur > 0 ? 2160 : 0,
+          thumbStatus: 'none',
+          lastOpened: 0,
+        );
+
+    testWidgets('each sidebar section selects its scope', (tester) async {
+      final env = await pumpGlassDrive(tester);
+      for (final scope in LibraryScope.values) {
+        await tester.tap(find.byKey(Key('scope_${scope.name}')));
+        await tester.pumpAndSettle();
+        expect(env.library.recordedQueries.last.scope, scope);
+      }
+    });
+
+    testWidgets('ctrl+cmd+digits switch scopes and cmd+1 does not', (
+      tester,
+    ) async {
+      final env = await pumpGlassDrive(tester);
+      await tester.tap(find.byKey(const Key('scope_allVideos')));
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.control);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.meta);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit7);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.meta);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.control);
+      await tester.pumpAndSettle();
+      expect(env.library.recordedQueries.last.scope, LibraryScope.trash);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.meta);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.meta);
+      await tester.pumpAndSettle();
+      expect(env.library.recordedQueries.last.scope, LibraryScope.trash);
+    });
+
+    testWidgets('image card has no video badges, pdf card shows a glyph', (
+      tester,
+    ) async {
+      final env = await pumpGlassDrive(
+        tester,
+        library: FakeDriveLibraryService(
+          videos: <DriveFile>[
+            file('img1', 'photo.jpg', 'image/jpeg', dur: 185000),
+            file('pdf1', 'paper.pdf', 'application/pdf'),
+          ],
+        ),
+      );
+      await tester.tap(find.byKey(const Key('scope_allFiles')));
+      await tester.pumpAndSettle();
+      expect(env.library.recordedQueries.last.scope, LibraryScope.allFiles);
+      expect(find.byKey(const Key('video_card_img1')), findsOneWidget);
+      expect(find.text('3:05'), findsNothing);
+      expect(find.text('4K'), findsNothing);
+      expect(find.byKey(const Key('file_glyph_pdf1')), findsOneWidget);
+      expect(find.byKey(const Key('file_glyph_img1')), findsNothing);
+    });
+
+    testWidgets('quiet sync with no rows shows no HUD and no re-query', (
+      tester,
+    ) async {
+      final env = await pumpGlassDrive(tester);
+      final before = env.library.recordedQueries.length;
+      env.library.emitSyncStatus(
+        const SyncStatus(
+          running: true,
+          phase: SyncPhase.downloading,
+          quiet: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('floating_hud_surface')), findsNothing);
+      env.library.emitSyncStatus(
+        const SyncStatus(phase: SyncPhase.done, quiet: true),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('floating_hud_surface')), findsNothing);
+      expect(env.library.recordedQueries.length, before);
+
+      env.library.emitSyncStatus(
+        const SyncStatus(
+          running: true,
+          phase: SyncPhase.downloading,
+          quiet: true,
+        ),
+      );
+      await tester.pump();
+      env.library.emitSyncStatus(
+        const SyncStatus(phase: SyncPhase.done, quiet: true, rowsWritten: 3),
+      );
+      await tester.pumpAndSettle();
+      expect(env.library.recordedQueries.length, greaterThan(before));
+    });
   });
 }
