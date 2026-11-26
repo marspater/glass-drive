@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
+import 'index_writer.dart';
 import 'library_database.dart';
 import 'path_utils.dart';
 import 'rclone_config.dart';
@@ -159,6 +160,9 @@ Map<String, dynamic> _statusToMap(SyncStatus s) => <String, dynamic>{
   'recoveryActionLabel': s.recoveryActionLabel,
   'recoveryCommand': s.recoveryCommand,
   'updatedThumbVideoIds': s.updatedThumbVideoIds,
+  'apiCalls': s.apiCalls,
+  'rowsWritten': s.rowsWritten,
+  'quiet': s.quiet,
 };
 
 SyncStatus _statusFromMap(Map<String, dynamic> m) => SyncStatus(
@@ -175,6 +179,9 @@ SyncStatus _statusFromMap(Map<String, dynamic> m) => SyncStatus(
   updatedThumbVideoIds:
       (m['updatedThumbVideoIds'] as List<dynamic>?)?.cast<String>() ??
       const <String>[],
+  apiCalls: m['apiCalls'] as int? ?? 0,
+  rowsWritten: m['rowsWritten'] as int? ?? 0,
+  quiet: m['quiet'] as bool? ?? false,
 );
 
 Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
@@ -318,20 +325,20 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
       );
     }
 
-    final existingVideos = <String, (String, String, int)>{};
+    final existingVideos = <String, (String, String)>{};
     withSqliteBusyRetry(() {
       for (final row in db!.select(
-        'SELECT id, thumb_status, thumb_modified, last_opened FROM videos',
+        'SELECT id, thumb_status, thumb_modified FROM videos',
       )) {
         existingVideos[row['id'] as String] = (
           (row['thumb_status'] as String?) ?? 'pending',
           (row['thumb_modified'] as String?) ?? '',
-          (row['last_opened'] as int?) ?? 0,
         );
       }
     });
 
-    final videoRows = <_VideoRow>[];
+    final fileRows = <Map<String, Object?>>[];
+    final thumbStates = <(String, String, String?)>[];
     final toDownload = <_ThumbTask>[];
     final seenVideoIds = <String>{};
 
@@ -358,10 +365,8 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
       final modTime = (v['modifiedTime'] as String?) ?? '';
       final thumbLink = (v['thumbnailLink'] as String?) ?? '';
 
-      final prev = existingVideos[vid] ?? const ('pending', '', 0);
-      final prevStatus = prev.$1;
-      final prevMod = prev.$2;
-      final lastOpened = prev.$3;
+      final (prevStatus, prevMod) =
+          existingVideos[vid] ?? const ('pending', '');
 
       final thumbFile = File(p.join(args.thumbsDirPath, '$vid.jpg'));
       final hasLocal = thumbFile.existsSync() && thumbFile.lengthSync() > 200;
@@ -384,86 +389,53 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
         thumbStatus = 'none';
       }
 
-      videoRows.add(
-        _VideoRow(
-          id: vid,
-          name: name,
-          parentId: parentId,
-          relPath: relPath,
-          inMyDrive: inMd ? 1 : 0,
-          mimeType: (v['mimeType'] as String?) ?? '',
-          size: size,
-          modifiedTime: modTime,
-          durationMs: durationMs,
-          width: width,
-          height: height,
-          thumbStatus: thumbStatus,
-          thumbModified: hasLocal ? prevMod : '',
-          lastOpened: lastOpened,
-        ),
-      );
+      fileRows.add(<String, Object?>{
+        'id': vid,
+        'name': name,
+        'parent_id': parentId,
+        'rel_path': relPath,
+        'in_my_drive': inMd ? 1 : 0,
+        'mime_type': (v['mimeType'] as String?) ?? '',
+        'size': size,
+        'modified_time': modTime,
+        'duration_ms': durationMs,
+        'width': width,
+        'height': height,
+      });
+      thumbStates.add((vid, thumbStatus, hasLocal ? prevMod : ''));
     }
 
+    // Upserts + delete-missing: unchanged rows cost no write, no FTS churn.
+    // shortcut: the listing is still video-only, so delete-missing on `files`
+    // assumes every row is a video; PR2's all-files listing lifts that.
+    var rowsWritten = 0;
     withSqliteBusyRetry(() {
       db!.execute('BEGIN IMMEDIATE;');
       try {
         db.execute(
-          "INSERT OR REPLACE INTO meta(key, value) VALUES('root_id', ?)",
+          "INSERT INTO meta(key, value) VALUES('root_id', ?) "
+          'ON CONFLICT(key) DO UPDATE SET value = excluded.value '
+          'WHERE value IS NOT excluded.value',
           [rootId],
         );
-        db.execute('DELETE FROM folders;');
-        final fStmt = db.prepare(
-          'INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, modified_time) '
-          'VALUES(?,?,?,?,?,?)',
-        );
-        try {
-          for (final f in folderRows) {
-            fStmt.execute([
-              f.id,
-              f.name,
-              f.parentId,
-              f.relPath,
-              f.inMyDrive,
-              f.modifiedTime,
-            ]);
-          }
-        } finally {
-          fStmt.close();
-        }
-
-        db.execute('DELETE FROM videos;');
-        final vStmt = db.prepare('''
-          INSERT INTO videos(
-            id, name, parent_id, rel_path, in_my_drive, mime_type,
-            size, modified_time, duration_ms, width, height,
-            thumb_status, thumb_modified, last_opened
-          ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ''');
-        try {
-          for (final v in videoRows) {
-            vStmt.execute([
-              v.id,
-              v.name,
-              v.parentId,
-              v.relPath,
-              v.inMyDrive,
-              v.mimeType,
-              v.size,
-              v.modifiedTime,
-              v.durationMs,
-              v.width,
-              v.height,
-              v.thumbStatus,
-              v.thumbModified,
-              v.lastOpened,
-            ]);
-          }
-        } finally {
-          vStmt.close();
-        }
-
-        rebuildVideosFts(db);
+        var written = db.updatedRows;
+        written += upsertFolders(db, [
+          for (final f in folderRows)
+            <String, Object?>{
+              'id': f.id,
+              'name': f.name,
+              'parent_id': f.parentId,
+              'rel_path': f.relPath,
+              'in_my_drive': f.inMyDrive,
+              'modified_time': f.modifiedTime,
+            },
+        ]);
+        written += deleteMissing(db, 'folders', folderMap.keys);
+        written += upsertFiles(db, fileRows);
+        written += deleteMissing(db, 'files', seenVideoIds);
+        written += upsertThumbStates(db, thumbStates);
         db.execute('COMMIT;');
+        rowsWritten = written;
       } catch (_) {
         db.execute('ROLLBACK;');
         rethrow;
@@ -508,25 +480,19 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
     );
 
     if (toDownload.isNotEmpty) {
-      final batchUpdates = <(String, String, String)>[];
+      final batchUpdates = <(String, String, String?)>[];
 
       void flushUpdates() {
         if (batchUpdates.isEmpty) return;
         withSqliteBusyRetry(() {
           db!.execute('BEGIN IMMEDIATE;');
-          final stmt = db.prepare(
-            'UPDATE videos SET thumb_status = ?, thumb_modified = ? WHERE id = ?',
-          );
           try {
-            for (final u in batchUpdates) {
-              stmt.execute([u.$1, u.$2, u.$3]);
-            }
+            rowsWritten += upsertThumbStates(db, batchUpdates);
             db.execute('COMMIT;');
           } catch (_) {
             db.execute('ROLLBACK;');
             rethrow;
           } finally {
-            stmt.close();
             batchUpdates.clear();
           }
         });
@@ -545,11 +511,11 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
             thumbnailLink: task.link,
           );
           if (ok) {
-            batchUpdates.add(('ok', task.modTime, task.id));
+            batchUpdates.add((task.id, 'ok', task.modTime));
             updatedThumbVideoIds.add(task.id);
             fetched++;
           } else {
-            batchUpdates.add(('failed', '', task.id));
+            batchUpdates.add((task.id, 'failed', ''));
             failed++;
           }
           if (batchUpdates.length >= 50) {
@@ -609,6 +575,7 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
         failed: failed,
         message: finalMsg,
         updatedThumbVideoIds: updatedThumbVideoIds,
+        rowsWritten: rowsWritten,
       ),
     );
   } catch (e) {
@@ -828,38 +795,4 @@ class _ThumbTask {
   final String id;
   final String link;
   final String modTime;
-}
-
-class _VideoRow {
-  const _VideoRow({
-    required this.id,
-    required this.name,
-    required this.parentId,
-    required this.relPath,
-    required this.inMyDrive,
-    required this.mimeType,
-    required this.size,
-    required this.modifiedTime,
-    required this.durationMs,
-    required this.width,
-    required this.height,
-    required this.thumbStatus,
-    required this.thumbModified,
-    required this.lastOpened,
-  });
-
-  final String id;
-  final String name;
-  final String? parentId;
-  final String relPath;
-  final int inMyDrive;
-  final String mimeType;
-  final int size;
-  final String modifiedTime;
-  final int durationMs;
-  final int width;
-  final int height;
-  final String thumbStatus;
-  final String thumbModified;
-  final int lastOpened;
 }

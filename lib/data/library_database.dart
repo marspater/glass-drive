@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/models/drive_models.dart';
+import 'index_writer.dart';
 import 'migrations.dart';
 import 'path_utils.dart';
 import 'smart_search_parser.dart';
@@ -57,11 +58,12 @@ T withSqliteBusyRetry<T>(
 /// existing data first. Throws [StateError] for a DB from a newer app.
 void ensureLibrarySchema(Database db) => runLibraryMigrations(db);
 
-/// Rebuilds `videos_fts` from `videos` inside the caller's transaction (or standalone).
-void rebuildVideosFts(Database db) {
-  db.execute('DELETE FROM videos_fts;');
+/// Rebuilds `files_fts` from `files` inside the caller's transaction (or
+/// standalone). Triggers keep it in sync normally; this repairs drift.
+void rebuildFilesFts(Database db) {
+  db.execute('DELETE FROM files_fts;');
   db.execute(
-    "INSERT INTO videos_fts(video_id, name, rel_path) SELECT id, name, COALESCE(rel_path, '') FROM videos;",
+    "INSERT INTO files_fts(rowid, name, rel_path) SELECT rid, name, COALESCE(rel_path, '') FROM files;",
   );
 }
 
@@ -94,18 +96,18 @@ class LibraryDatabase {
     });
   }
 
-  /// Automatically populates `videos_fts` if empty or out-of-sync with `videos`.
+  /// Rebuilds `files_fts` if its row count differs from `files`.
   void ensureFtsSynced([Database? database]) {
     final db = database ?? _conn;
     final counts = db.select(
-      'SELECT (SELECT COUNT(*) FROM videos) AS vc, (SELECT COUNT(*) FROM videos_fts) AS fc',
+      'SELECT (SELECT COUNT(*) FROM files) AS vc, (SELECT COUNT(*) FROM files_fts) AS fc',
     );
     final vc = (counts.first['vc'] as int?) ?? 0;
     final fc = (counts.first['fc'] as int?) ?? 0;
     if (vc != fc) {
       db.execute('BEGIN IMMEDIATE;');
       try {
-        rebuildVideosFts(db);
+        rebuildFilesFts(db);
         db.execute('COMMIT;');
       } catch (_) {
         db.execute('ROLLBACK;');
@@ -384,8 +386,11 @@ class LibraryDatabase {
           SELECT v.id, v.name, v.parent_id, v.rel_path, v.in_my_drive, v.mime_type, v.size,
                  v.modified_time, v.duration_ms, v.width, v.height, v.thumb_status, v.last_opened
           FROM videos v
-          JOIN videos_fts fts ON fts.video_id = v.id
-          WHERE $baseWhereClause AND videos_fts MATCH ?
+          WHERE $baseWhereClause AND v.id IN (
+            -- Subquery keeps FTS as the driving lookup without ANALYZE stats.
+            SELECT f.id FROM files_fts fts JOIN files f ON f.rid = fts.rowid
+            WHERE files_fts MATCH ?
+          )
           ORDER BY $sortSql
           ''',
           [...args, ftsQuery],
@@ -725,10 +730,7 @@ class LibraryDatabase {
   void markVideoOpened(String videoId) {
     withSqliteBusyRetry(() {
       final epochSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      _conn.execute('UPDATE videos SET last_opened = ? WHERE id = ?', [
-        epochSeconds,
-        videoId,
-      ]);
+      markFileOpened(_conn, videoId, epochSeconds);
     });
   }
 

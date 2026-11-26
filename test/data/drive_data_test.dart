@@ -306,14 +306,21 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       ''');
 
       db.execute('''
-        INSERT INTO videos(
+        INSERT INTO files(
           id, name, parent_id, rel_path, in_my_drive, mime_type, size,
-          modified_time, duration_ms, width, height, thumb_status, last_opened
+          modified_time, duration_ms, width, height
         ) VALUES
-        ('v1', 'Intro.mp4', 'root_1', 'Intro.mp4', 1, 'video/mp4', 1000, '2026-11-01T10:00:00Z', 10000, 1920, 1080, 'ok', 0),
-        ('v2', 'Shibuya_Walk.mp4', 'f_japan', 'Trips/Japan/Shibuya_Walk.mp4', 1, 'video/mp4', 2000000000, '2026-11-03T10:00:00Z', 900000, 3840, 2160, 'ok', 1700000000),
-        ('v3', 'Kyoto_Night_Teaser.mov', 'f_japan', 'Trips/Japan/Kyoto_Night_Teaser.mov', 1, 'video/quicktime', 300000000, '2025-11-02T10:00:00Z', 120000, 1080, 1920, 'failed', 0),
-        ('v4', 'Shared_Clip.mp4', 'other_root', '', 0, 'video/mp4', 2000, '2026-11-04T10:00:00Z', 20000, 1280, 720, 'none', 0)
+        ('v1', 'Intro.mp4', 'root_1', 'Intro.mp4', 1, 'video/mp4', 1000, '2026-11-01T10:00:00Z', 10000, 1920, 1080),
+        ('v2', 'Shibuya_Walk.mp4', 'f_japan', 'Trips/Japan/Shibuya_Walk.mp4', 1, 'video/mp4', 2000000000, '2026-11-03T10:00:00Z', 900000, 3840, 2160),
+        ('v3', 'Kyoto_Night_Teaser.mov', 'f_japan', 'Trips/Japan/Kyoto_Night_Teaser.mov', 1, 'video/quicktime', 300000000, '2025-11-02T10:00:00Z', 120000, 1080, 1920),
+        ('v4', 'Shared_Clip.mp4', 'other_root', '', 0, 'video/mp4', 2000, '2026-11-04T10:00:00Z', 20000, 1280, 720)
+      ''');
+      db.execute('''
+        INSERT INTO file_local(file_id, thumb_status, last_opened) VALUES
+        ('v1', 'ok', 0),
+        ('v2', 'ok', 1700000000),
+        ('v3', 'failed', 0),
+        ('v4', 'none', 0)
       ''');
       db.close();
 
@@ -402,17 +409,16 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       final db = openLibraryDatabase(dbPath);
       db.execute('BEGIN IMMEDIATE;');
       final stmt = db.prepare('''
-        INSERT INTO videos(
+        INSERT INTO files(
           id, name, parent_id, rel_path, in_my_drive, mime_type, size,
-          modified_time, duration_ms, width, height, thumb_status, last_opened
-        ) VALUES(?, ?, 'f_japan', ?, 1, 'video/mp4', 100000, '2026-11-01T00:00:00Z', 60000, 1920, 1080, 'ok', 0)
+          modified_time, duration_ms, width, height
+        ) VALUES(?, ?, 'f_japan', ?, 1, 'video/mp4', 100000, '2026-11-01T00:00:00Z', 60000, 1920, 1080)
       ''');
       for (var i = 0; i < 3700; i++) {
         final name = i == 2500 ? 'Tokyo_Special_Target.mp4' : 'Clip_$i.mp4';
         stmt.execute(['bulk_$i', name, 'Trips/Japan/$name']);
       }
       stmt.close();
-      rebuildVideosFts(db);
       db.execute('COMMIT;');
       db.close();
 

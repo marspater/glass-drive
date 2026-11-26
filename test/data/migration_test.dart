@@ -68,12 +68,15 @@ void main() {
   }
 
   const rowsSql = 'SELECT * FROM videos ORDER BY id';
+  // v2 appends trashed/drive_id to folders; the original columns must match.
+  const foldersSql =
+      'SELECT id, name, parent_id, rel_path, in_my_drive, modified_time FROM folders';
 
   test('legacy unversioned DB upgrades with data preserved and a backup', () {
     seedLegacy();
     final raw = sqlite3.open(dbPath);
     final before = _dump(raw, rowsSql);
-    final foldersBefore = _dump(raw, 'SELECT * FROM folders');
+    final foldersBefore = _dump(raw, foldersSql);
     raw.close();
 
     final db = openLibraryDatabase(dbPath);
@@ -81,13 +84,14 @@ void main() {
 
     expect(_version(db), latestLibrarySchemaVersion);
     expect(_dump(db, rowsSql), before);
-    expect(_dump(db, 'SELECT * FROM folders'), foldersBefore);
+    expect(_dump(db, foldersSql), foldersBefore);
     expect(
       db
           .select(
-            "SELECT video_id FROM videos_fts WHERE videos_fts MATCH 'tokyo'",
+            'SELECT f.id FROM files_fts JOIN files f ON f.rid = files_fts.rowid '
+            "WHERE files_fts MATCH 'tokyo'",
           )
-          .single['video_id'],
+          .single['id'],
       'v1',
     );
 
@@ -96,9 +100,93 @@ void main() {
     expect(names.single, matches(RegExp(r'^library\.db\.bak-v0-\d{14}$')));
     final bak = sqlite3.open(p.join(tmp.path, names.single));
     expect(_dump(bak, rowsSql), before);
-    expect(_dump(bak, 'SELECT * FROM folders'), foldersBefore);
+    expect(_dump(bak, foldersSql), foldersBefore);
     bak.close();
     db.close();
+  });
+
+  test('v2 keeps local state in file_local and indexes every file', () {
+    seedLegacy();
+    final db = openLibraryDatabase(dbPath);
+    ensureLibrarySchema(db);
+
+    expect(
+      _dump(
+        db,
+        'SELECT file_id, last_opened, thumb_status, thumb_modified '
+        'FROM file_local ORDER BY file_id',
+      ),
+      [
+        {
+          'file_id': 'v1',
+          'last_opened': 1700000000,
+          'thumb_status': 'ok',
+          'thumb_modified': '2026-01-03',
+        },
+        {
+          'file_id': 'v2',
+          'last_opened': 0,
+          'thumb_status': 'failed',
+          'thumb_modified': null,
+        },
+      ],
+    );
+    for (final t in [
+      'tags',
+      'file_tags',
+      'smart_folders',
+      'snapshots',
+      'operations',
+      'tasks',
+    ]) {
+      expect(db.select('SELECT COUNT(*) AS c FROM $t').first['c'], 0);
+    }
+    expect(
+      db
+          .select("SELECT type FROM sqlite_master WHERE name = 'videos'")
+          .single['type'],
+      'view',
+    );
+    final cols = {
+      for (final r in db.select('PRAGMA table_info(folders)')) r['name'],
+    };
+    expect(cols, containsAll(<String>['trashed', 'drive_id']));
+    expect(
+      db.select('SELECT COUNT(*) AS c FROM files_fts').first['c'],
+      db.select('SELECT COUNT(*) AS c FROM files').first['c'],
+    );
+    expect(
+      db
+          .select(
+            'SELECT f.id FROM files_fts JOIN files f ON f.rid = files_fts.rowid '
+            "WHERE files_fts MATCH 'other'",
+          )
+          .single['id'],
+      'v2',
+    );
+    db.close();
+  });
+
+  test('a v2 DB still gets a backup before a later migration', () {
+    seedLegacy();
+    var db = openLibraryDatabase(dbPath);
+    ensureLibrarySchema(db);
+    db.close();
+    expect(_backups(tmp), hasLength(1));
+
+    final extra = (toVersion: 3, apply: (Database _) {});
+    libraryMigrations.add(extra);
+    addTearDown(() => libraryMigrations.remove(extra));
+
+    db = openLibraryDatabase(dbPath);
+    ensureLibrarySchema(db);
+    expect(_version(db), 3);
+    db.close();
+    final v2 = _backups(tmp).where((n) => n.contains('.bak-v2-')).toList();
+    expect(v2, hasLength(1));
+    final bak = sqlite3.open(p.join(tmp.path, v2.single));
+    expect(_dump(bak, rowsSql), hasLength(2));
+    bak.close();
   });
 
   test('fresh DB goes straight to latest with no backup', () {
