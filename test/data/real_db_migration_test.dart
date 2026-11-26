@@ -19,7 +19,7 @@ void main() {
 
       final source = sqlite3.open(realPath!, mode: OpenMode.readOnly);
       source.execute('VACUUM INTO ?', [copy]);
-      source.dispose();
+      source.close();
 
       Map<String, Object?> fingerprint(Database db) => db.select('''
         SELECT (SELECT COUNT(*) FROM folders) AS folders,
@@ -31,13 +31,13 @@ void main() {
 
       final before = sqlite3.open(copy);
       final expected = fingerprint(before);
-      before.dispose();
+      before.close();
 
       final db = openLibraryDatabase(copy);
       ensureLibrarySchema(db);
       expect(fingerprint(db), expected);
       expect(db.select('PRAGMA user_version').first.values.first, isPositive);
-      db.dispose();
+      db.close();
     },
     skip: realPath == null ? 'set GD_REAL_DB to run' : false,
   );
