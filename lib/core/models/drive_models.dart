@@ -123,7 +123,6 @@ class SubfolderCard {
 }
 
 /// Kept until the PR6 rename so existing code compiles unchanged.
-typedef DriveVideo = DriveFile;
 
 /// Any indexed Drive file (video, image, document, ...).
 class DriveFile {
@@ -210,8 +209,8 @@ class BreadcrumbItem {
   final String name;
 }
 
-class VideoQuery {
-  const VideoQuery({
+class FileQuery {
+  const FileQuery({
     this.scope = LibraryScope.myDrive,
     this.folderId = '',
     this.recursive = false,
@@ -231,7 +230,7 @@ class VideoQuery {
   final int limit;
   final int offset;
 
-  VideoQuery copyWith({
+  FileQuery copyWith({
     LibraryScope? scope,
     String? folderId,
     bool? recursive,
@@ -241,7 +240,7 @@ class VideoQuery {
     int? limit,
     int? offset,
   }) {
-    return VideoQuery(
+    return FileQuery(
       scope: scope ?? this.scope,
       folderId: folderId ?? this.folderId,
       recursive: recursive ?? this.recursive,
@@ -254,11 +253,11 @@ class VideoQuery {
   }
 }
 
-class VideoQueryResult {
-  const VideoQueryResult({
+class FileQueryResult {
+  const FileQueryResult({
     required this.breadcrumbs,
     required this.subfolders,
-    required this.videos,
+    required this.files,
     required this.total,
     required this.limit,
     required this.offset,
@@ -268,7 +267,7 @@ class VideoQueryResult {
 
   final List<BreadcrumbItem> breadcrumbs;
   final List<SubfolderCard> subfolders;
-  final List<DriveVideo> videos;
+  final List<DriveFile> files;
   final int total;
   final int limit;
   final int offset;

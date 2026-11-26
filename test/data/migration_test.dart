@@ -68,6 +68,12 @@ void main() {
   }
 
   const rowsSql = 'SELECT * FROM videos ORDER BY id';
+  // The same columns after v2/v3, when `videos` is gone and rows live in files.
+  const filesSql = '''
+    SELECT f.id, f.name, f.parent_id, f.rel_path, f.in_my_drive, f.mime_type,
+           f.size, f.modified_time, f.duration_ms, f.width, f.height,
+           l.thumb_status, l.thumb_modified, l.last_opened
+    FROM files f JOIN file_local l ON l.file_id = f.id ORDER BY f.id''';
   // v2 appends trashed/drive_id to folders; the original columns must match.
   const foldersSql =
       'SELECT id, name, parent_id, rel_path, in_my_drive, modified_time FROM folders';
@@ -83,7 +89,7 @@ void main() {
     ensureLibrarySchema(db);
 
     expect(_version(db), latestLibrarySchemaVersion);
-    expect(_dump(db, rowsSql), before);
+    expect(_dump(db, filesSql), before);
     expect(_dump(db, foldersSql), foldersBefore);
     expect(
       db
@@ -142,10 +148,8 @@ void main() {
       expect(db.select('SELECT COUNT(*) AS c FROM $t').first['c'], 0);
     }
     expect(
-      db
-          .select("SELECT type FROM sqlite_master WHERE name = 'videos'")
-          .single['type'],
-      'view',
+      db.select("SELECT type FROM sqlite_master WHERE name = 'videos'"),
+      isEmpty,
     );
     final cols = {
       for (final r in db.select('PRAGMA table_info(folders)')) r['name'],
@@ -167,25 +171,25 @@ void main() {
     db.close();
   });
 
-  test('a v2 DB still gets a backup before a later migration', () {
+  test('a v3 DB still gets a backup before a later migration', () {
     seedLegacy();
     var db = openLibraryDatabase(dbPath);
     ensureLibrarySchema(db);
     db.close();
     expect(_backups(tmp), hasLength(1));
 
-    final extra = (toVersion: 3, apply: (Database _) {});
+    final extra = (toVersion: 4, apply: (Database _) {});
     libraryMigrations.add(extra);
     addTearDown(() => libraryMigrations.remove(extra));
 
     db = openLibraryDatabase(dbPath);
     ensureLibrarySchema(db);
-    expect(_version(db), 3);
+    expect(_version(db), 4);
     db.close();
-    final v2 = _backups(tmp).where((n) => n.contains('.bak-v2-')).toList();
+    final v2 = _backups(tmp).where((n) => n.contains('.bak-v3-')).toList();
     expect(v2, hasLength(1));
     final bak = sqlite3.open(p.join(tmp.path, v2.single));
-    expect(_dump(bak, rowsSql), hasLength(2));
+    expect(_dump(bak, filesSql), hasLength(2));
     bak.close();
   });
 

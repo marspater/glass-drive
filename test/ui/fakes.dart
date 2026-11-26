@@ -309,19 +309,19 @@ class FakeMountController implements MountController {
 /// playback marking, incremental sync stream, and download start/retry/cancel.
 class FakeDriveLibraryService implements DriveLibraryService {
   FakeDriveLibraryService({
-    List<DriveVideo>? videos,
+    List<DriveFile>? videos,
     List<DriveFolder>? folders,
     List<String>? initialRecentSearches,
     this.thumbsDirPath = '',
     this.mountDirPath = '/Users/marspater/RcloneDrive',
     this.resolvePaths = true,
-  }) : _videos = List<DriveVideo>.of(videos ?? sampleVideos),
+  }) : _videos = List<DriveFile>.of(videos ?? sampleVideos),
        _folders = List<DriveFolder>.of(folders ?? sampleFolders),
        _recentSearches = List<String>.of(
          initialRecentSearches ?? <String>['Kyoto', '4k'],
        );
 
-  final List<DriveVideo> _videos;
+  final List<DriveFile> _videos;
   final List<DriveFolder> _folders;
   final List<String> _recentSearches;
   final bool resolvePaths;
@@ -335,7 +335,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
   final List<DownloadJob> _downloads = <DownloadJob>[];
   RcloneBackendSettings? lastUpdatedSettings;
 
-  final List<VideoQuery> recordedQueries = <VideoQuery>[];
+  final List<FileQuery> recordedQueries = <FileQuery>[];
   final List<String> markedOpenedIds = <String>[];
   final List<String> startedDownloadVideoIds = <String>[];
   final List<String> retriedDownloadVideoIds = <String>[];
@@ -385,13 +385,13 @@ class FakeDriveLibraryService implements DriveLibraryService {
   }
 
   @override
-  Future<VideoQueryResult> queryVideos(VideoQuery query) async {
+  Future<FileQueryResult> queryFiles(FileQuery query) async {
     recordedQueries.add(query);
 
     final breadcrumbs = _buildBreadcrumbs(query);
     final subfolders = _buildSubfolders(query);
 
-    Iterable<DriveVideo> filtered = _videos;
+    Iterable<DriveFile> filtered = _videos;
     final ignoreFolderScope =
         query.searchQuery.isNotEmpty && query.searchAllDrive;
 
@@ -481,10 +481,10 @@ class FakeDriveLibraryService implements DriveLibraryService {
       },
     );
 
-    return VideoQueryResult(
+    return FileQueryResult(
       breadcrumbs: breadcrumbs,
       subfolders: subfolders,
-      videos: list,
+      files: list,
       total: list.length,
       limit: query.limit,
       offset: query.offset,
@@ -493,7 +493,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
     );
   }
 
-  List<BreadcrumbItem> _buildBreadcrumbs(VideoQuery query) {
+  List<BreadcrumbItem> _buildBreadcrumbs(FileQuery query) {
     if (query.scope != LibraryScope.myDrive) {
       return <BreadcrumbItem>[
         BreadcrumbItem(
@@ -521,7 +521,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
     return crumbs;
   }
 
-  List<SubfolderCard> _buildSubfolders(VideoQuery query) {
+  List<SubfolderCard> _buildSubfolders(FileQuery query) {
     if (query.scope != LibraryScope.myDrive || query.searchQuery.isNotEmpty) {
       return const <SubfolderCard>[];
     }
@@ -593,12 +593,12 @@ class FakeDriveLibraryService implements DriveLibraryService {
   }
 
   @override
-  Future<void> markVideoOpened(String videoId) async {
+  Future<void> markFileOpened(String videoId) async {
     markedOpenedIds.add(videoId);
     final idx = _videos.indexWhere((v) => v.id == videoId);
     if (idx != -1) {
       final v = _videos[idx];
-      _videos[idx] = DriveVideo(
+      _videos[idx] = DriveFile(
         id: v.id,
         name: v.name,
         parentId: v.parentId,
@@ -617,7 +617,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
   }
 
   @override
-  Future<String?> resolveLocalVideoPath(String relPath) async {
+  Future<String?> resolveLocalFilePath(String relPath) async {
     if (!resolvePaths || relPath.isEmpty) return null;
     return '$mountDirPath/$relPath';
   }
@@ -650,7 +650,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
   List<DownloadJob> get currentDownloads => List<DownloadJob>.of(_downloads);
 
   @override
-  Future<DownloadJob> startDownload(DriveVideo video) async {
+  Future<DownloadJob> startDownload(DriveFile video) async {
     startedDownloadVideoIds.add(video.id);
     final job = DownloadJob(
       id: video.id,
@@ -671,7 +671,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
   }
 
   @override
-  Future<DownloadJob> retryDownload(DriveVideo video) async {
+  Future<DownloadJob> retryDownload(DriveFile video) async {
     retriedDownloadVideoIds.add(video.id);
     return startDownload(video);
   }
@@ -755,8 +755,8 @@ class FakeDriveLibraryService implements DriveLibraryService {
     ),
   ];
 
-  static const List<DriveVideo> sampleVideos = <DriveVideo>[
-    DriveVideo(
+  static const List<DriveFile> sampleVideos = <DriveFile>[
+    DriveFile(
       id: 'vid_root_4k',
       name: 'Alpine Sunrise 4K.mov',
       parentId: 'root',
@@ -771,7 +771,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
       thumbStatus: 'ok',
       lastOpened: 1764100000,
     ),
-    DriveVideo(
+    DriveFile(
       id: 'vid_root_portrait',
       name: 'Vertical Espresso Pour.mp4',
       parentId: 'root',
@@ -786,7 +786,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
       thumbStatus: 'ok',
       lastOpened: 0,
     ),
-    DriveVideo(
+    DriveFile(
       id: 'vid_trips_main',
       name: 'Shinkansen Arrival.mp4',
       parentId: 'folder_trips',
@@ -801,7 +801,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
       thumbStatus: 'ok',
       lastOpened: 0,
     ),
-    DriveVideo(
+    DriveFile(
       id: 'vid_kyoto_bamboo',
       name: 'Arashiyama Bamboo Grove.mov',
       parentId: 'folder_kyoto',
@@ -816,7 +816,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
       thumbStatus: 'ok',
       lastOpened: 0,
     ),
-    DriveVideo(
+    DriveFile(
       id: 'vid_studio_reel',
       name: 'Product Launch Teaser.mp4',
       parentId: 'folder_studio',
@@ -831,7 +831,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
       thumbStatus: 'ok',
       lastOpened: 0,
     ),
-    DriveVideo(
+    DriveFile(
       id: 'vid_shared_web',
       name: 'Shared Keynote Recording.mp4',
       parentId: null,

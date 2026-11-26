@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/models/drive_models.dart';
-import 'index_writer.dart';
+import 'index_writer.dart' as iw;
 import 'migrations.dart';
 import 'path_utils.dart';
 import 'smart_search_parser.dart';
@@ -82,7 +82,7 @@ bool _hasFuzzyTerms(ParsedSmartSearch parsed) =>
     parsed.freeTerms.any((t) => t.length >= 3);
 
 /// True when [query] can reach the fuzzy fallback, which scans every row.
-bool needsFuzzy(VideoQuery query) {
+bool needsFuzzy(FileQuery query) {
   final parsed = SmartSearchParser.parse(query.searchQuery);
   return parsed.buildFtsMatchQuery() != null && _hasFuzzyTerms(parsed);
 }
@@ -273,7 +273,7 @@ class LibraryDatabase {
   }
 
   /// [fuzzy] false skips the slow typo-tolerant fallback (see [needsFuzzy]).
-  VideoQueryResult queryVideos(VideoQuery query, {bool fuzzy = true}) {
+  FileQueryResult queryFiles(FileQuery query, {bool fuzzy = true}) {
     final stopwatch = Stopwatch()..start();
     return withSqliteBusyRetry(() {
       final db = _conn;
@@ -446,7 +446,7 @@ class LibraryDatabase {
       final baseWhereClause = where.isEmpty ? '1=1' : where.join(' AND ');
       final ftsQuery = parsed.buildFtsMatchQuery();
 
-      List<DriveVideo> videos;
+      List<DriveFile> videos;
       int total;
 
       if (ftsQuery != null) {
@@ -465,7 +465,7 @@ class LibraryDatabase {
           [...args, ftsQuery],
         );
 
-        final matched = <({DriveVideo video, int score})>[
+        final matched = <({DriveFile video, int score})>[
           for (final r in ftsRows)
             () {
               final v = _videoFromRow(r);
@@ -522,8 +522,8 @@ class LibraryDatabase {
         total = matched.length;
         final end = math.min(offset + limit, total);
         videos = offset < total
-            ? <DriveVideo>[for (var i = offset; i < end; i++) matched[i].video]
-            : const <DriveVideo>[];
+            ? <DriveFile>[for (var i = offset; i < end; i++) matched[i].video]
+            : const <DriveFile>[];
       } else if (parsed.exactPhrases.isNotEmpty) {
         final rows = db.select('''
           SELECT $_fileCols
@@ -531,7 +531,7 @@ class LibraryDatabase {
           WHERE $baseWhereClause
           ORDER BY $sortSql
           ''', args);
-        final matched = <({DriveVideo video, int score})>[
+        final matched = <({DriveFile video, int score})>[
           for (final r in rows)
             () {
               final v = _videoFromRow(r);
@@ -549,8 +549,8 @@ class LibraryDatabase {
         total = matched.length;
         final end = math.min(offset + limit, total);
         videos = offset < total
-            ? <DriveVideo>[for (var i = offset; i < end; i++) matched[i].video]
-            : const <DriveVideo>[];
+            ? <DriveFile>[for (var i = offset; i < end; i++) matched[i].video]
+            : const <DriveFile>[];
       } else {
         total =
             (db
@@ -572,14 +572,14 @@ class LibraryDatabase {
           ''',
           [...args, limit, offset],
         );
-        videos = <DriveVideo>[for (final r in rows) _videoFromRow(r)];
+        videos = <DriveFile>[for (final r in rows) _videoFromRow(r)];
       }
 
       stopwatch.stop();
-      return VideoQueryResult(
+      return FileQueryResult(
         breadcrumbs: breadcrumbs,
         subfolders: subfolders,
-        videos: videos,
+        files: videos,
         total: total,
         limit: limit,
         offset: offset,
@@ -783,10 +783,10 @@ class LibraryDatabase {
     });
   }
 
-  void markVideoOpened(String videoId) {
+  void markFileOpened(String videoId) {
     withSqliteBusyRetry(() {
       final epochSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      markFileOpened(_conn, videoId, epochSeconds);
+      iw.markFileOpened(_conn, videoId, epochSeconds);
     });
   }
 

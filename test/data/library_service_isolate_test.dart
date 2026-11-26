@@ -57,11 +57,11 @@ void main() {
         '',
       ]) {
         expect(
-          await service.resolveLocalVideoPath(rel),
-          resolveLocalVideoPathSync(mount, rel),
+          await service.resolveLocalFilePath(rel),
+          resolveLocalFilePathSync(mount, rel),
         );
       }
-      expect(await service.resolveLocalVideoPath('Docs/Notes.PDF'), isNotNull);
+      expect(await service.resolveLocalFilePath('Docs/Notes.PDF'), isNotNull);
     },
   );
 
@@ -78,13 +78,13 @@ void main() {
   });
 
   test('fuzzy fallback in the isolate equals the synchronous result', () async {
-    const q = VideoQuery(scope: LibraryScope.allVideos, searchQuery: 'tokio');
-    final off = await service.queryVideos(q);
+    const q = FileQuery(scope: LibraryScope.allVideos, searchQuery: 'tokio');
+    final off = await service.queryFiles(q);
     final direct = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbs);
-    final sync = direct.queryVideos(q);
+    final sync = direct.queryFiles(q);
     direct.close();
     expect(needsFuzzy(q), isTrue);
-    expect(off.videos.map((v) => v.id), sync.videos.map((v) => v.id));
+    expect(off.files.map((v) => v.id), sync.files.map((v) => v.id));
     expect(off.total, sync.total);
   });
 

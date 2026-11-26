@@ -41,7 +41,7 @@ class VideoGridCard extends StatefulWidget {
     required this.onSelect,
   });
 
-  final DriveVideo video;
+  final DriveFile video;
   final String thumbsDirPath;
   final double targetCardWidth;
   final bool selected;

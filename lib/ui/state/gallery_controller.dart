@@ -88,8 +88,8 @@ class GalleryController extends ChangeNotifier {
 
   FolderTreeResult? _folderTree;
   final Set<String> _expandedFolderIds = <String>{};
-  VideoQuery _query = const VideoQuery();
-  VideoQueryResult? _queryResult;
+  FileQuery _query = const FileQuery();
+  FileQueryResult? _queryResult;
   LibraryStats? _stats;
   MountStatus? _mountStatus;
   SyncStatus _syncStatus;
@@ -113,7 +113,7 @@ class GalleryController extends ChangeNotifier {
   bool _isLoadingVideos = false;
   bool _isLoadingLogs = false;
   bool _settingsOpen = false;
-  DriveVideo? _inspectorVideo;
+  DriveFile? _inspectorVideo;
   String? _loadError;
   final List<GalleryToast> _toasts = <GalleryToast>[];
 
@@ -121,8 +121,8 @@ class GalleryController extends ChangeNotifier {
   FolderTreeResult? get folderTree => _folderTree;
   Set<String> get expandedFolderIds =>
       Set<String>.unmodifiable(_expandedFolderIds);
-  VideoQuery get query => _query;
-  VideoQueryResult? get queryResult => _queryResult;
+  FileQuery get query => _query;
+  FileQueryResult? get queryResult => _queryResult;
   LibraryStats? get stats => _stats;
   MountStatus? get mountStatus => _mountStatus;
   SyncStatus get syncStatus => _syncStatus;
@@ -146,11 +146,11 @@ class GalleryController extends ChangeNotifier {
   bool get isApplyingSettings => _isApplyingSettings;
   bool get isResettingSettings => _isResettingSettings;
   bool get settingsOpen => _settingsOpen;
-  DriveVideo? get inspectorVideo => _inspectorVideo;
+  DriveFile? get inspectorVideo => _inspectorVideo;
   String? get loadError => _loadError;
   List<GalleryToast> get toasts => List<GalleryToast>.unmodifiable(_toasts);
 
-  List<DriveVideo> get videos => _queryResult?.videos ?? const <DriveVideo>[];
+  List<DriveFile> get videos => _queryResult?.files ?? const <DriveFile>[];
   List<SubfolderCard> get subfolders =>
       _queryResult?.subfolders ?? const <SubfolderCard>[];
   List<BreadcrumbItem> get breadcrumbs =>
@@ -159,7 +159,7 @@ class GalleryController extends ChangeNotifier {
       _queryResult?.matchedTerms ?? const <String>[];
   int get queryElapsedMs => _queryResult?.queryElapsedMs ?? 0;
 
-  DriveVideo? get selectedVideo {
+  DriveFile? get selectedVideo {
     final idx = _selectedVideoIndex;
     final list = videos;
     if (idx == null || idx < 0 || idx >= list.length) return null;
@@ -476,7 +476,7 @@ class GalleryController extends ChangeNotifier {
 
     try {
       final perf = PerfMarks.stopwatch();
-      final result = await libraryService.queryVideos(_query);
+      final result = await libraryService.queryFiles(_query);
       if (perf != null) {
         PerfMarks.mark(
           'query',
@@ -487,10 +487,10 @@ class GalleryController extends ChangeNotifier {
       if (_disposed || token != _queryToken) return;
       _queryResult = result;
       if (_selectedVideoIndex != null &&
-          _selectedVideoIndex! >= result.videos.length) {
-        _selectedVideoIndex = result.videos.isEmpty
+          _selectedVideoIndex! >= result.files.length) {
+        _selectedVideoIndex = result.files.isEmpty
             ? null
-            : result.videos.length - 1;
+            : result.files.length - 1;
       }
       _updateWindowTitle(result);
     } catch (e, st) {
@@ -505,7 +505,7 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  void _updateWindowTitle(VideoQueryResult result) {
+  void _updateWindowTitle(FileQueryResult result) {
     final title = result.breadcrumbs.isNotEmpty
         ? result.breadcrumbs.last.name
         : scopeDisplayName(_query.scope);
@@ -742,7 +742,7 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  Future<void> playVideo(DriveVideo video) async {
+  Future<void> playVideo(DriveFile video) async {
     if (!video.inMyDrive) {
       final opened = await hostBridge.openUrl(video.driveWebUrl);
       if (_disposed) return;
@@ -768,7 +768,7 @@ class GalleryController extends ChangeNotifier {
       return;
     }
 
-    final localPath = await libraryService.resolveLocalVideoPath(video.relPath);
+    final localPath = await libraryService.resolveLocalFilePath(video.relPath);
     if (_disposed) return;
     if (localPath == null || localPath.isEmpty) {
       showToast(
@@ -790,7 +790,7 @@ class GalleryController extends ChangeNotifier {
       usedFallback = launched;
     }
 
-    await libraryService.markVideoOpened(video.id);
+    await libraryService.markFileOpened(video.id);
     if (_disposed) return;
 
     if (usedFallback) {
@@ -823,7 +823,7 @@ class GalleryController extends ChangeNotifier {
     if (file.isVideo) return playVideo(file);
     final native = file.mimeType.startsWith('application/vnd.google-apps');
     if (!native && file.inMyDrive && await mountController.ensureMounted()) {
-      final path = await libraryService.resolveLocalVideoPath(file.relPath);
+      final path = await libraryService.resolveLocalFilePath(file.relPath);
       if (_disposed) return;
       if (path != null && path.isNotEmpty) {
         await hostBridge.showQuickLook(path);
@@ -833,7 +833,7 @@ class GalleryController extends ChangeNotifier {
     await openInDriveWeb(file);
   }
 
-  Future<void> quickLookVideo(DriveVideo video) async {
+  Future<void> quickLookVideo(DriveFile video) async {
     if (!video.inMyDrive) {
       openInspector(video);
       return;
@@ -847,7 +847,7 @@ class GalleryController extends ChangeNotifier {
       return;
     }
 
-    final localPath = await libraryService.resolveLocalVideoPath(video.relPath);
+    final localPath = await libraryService.resolveLocalFilePath(video.relPath);
     if (_disposed) return;
     if (localPath == null || localPath.isEmpty) {
       openInspector(video);
@@ -857,7 +857,7 @@ class GalleryController extends ChangeNotifier {
     await hostBridge.showQuickLook(localPath);
   }
 
-  Future<void> revealVideoInFinder(DriveVideo video) async {
+  Future<void> revealVideoInFinder(DriveFile video) async {
     if (!video.inMyDrive) {
       showToast(
         'Shared web-only videos are not mounted locally.',
@@ -877,7 +877,7 @@ class GalleryController extends ChangeNotifier {
       return;
     }
 
-    final localPath = await libraryService.resolveLocalVideoPath(video.relPath);
+    final localPath = await libraryService.resolveLocalFilePath(video.relPath);
     if (_disposed) return;
     if (localPath == null || localPath.isEmpty) {
       showToast('File not found on RcloneDrive.', isError: true);
@@ -890,12 +890,10 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  Future<void> copyVideoPath(DriveVideo video) async {
+  Future<void> copyVideoPath(DriveFile video) async {
     String text;
     if (video.inMyDrive) {
-      final resolved = await libraryService.resolveLocalVideoPath(
-        video.relPath,
-      );
+      final resolved = await libraryService.resolveLocalFilePath(video.relPath);
       if (resolved != null && resolved.isNotEmpty) {
         text = resolved;
       } else {
@@ -914,7 +912,7 @@ class GalleryController extends ChangeNotifier {
     showToast('Copied path to clipboard');
   }
 
-  Future<void> openInDriveWeb(DriveVideo video) async {
+  Future<void> openInDriveWeb(DriveFile video) async {
     final ok = await hostBridge.openUrl(video.driveWebUrl);
     if (_disposed) return;
     if (ok) {
@@ -924,7 +922,7 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  Future<void> startDownload(DriveVideo video) async {
+  Future<void> startDownload(DriveFile video) async {
     if (!video.inMyDrive) {
       showToast(
         'Direct download is only supported for My Drive videos.',
@@ -961,7 +959,7 @@ class GalleryController extends ChangeNotifier {
       final matching = videos.where((v) => v.id == job.id).firstOrNull;
       final video =
           matching ??
-          DriveVideo(
+          DriveFile(
             id: job.id,
             name: job.name,
             parentId: null,
@@ -1039,7 +1037,7 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  void openInspector(DriveVideo video) {
+  void openInspector(DriveFile video) {
     _inspectorVideo = video;
     _settingsOpen = false;
     _searchPopoverOpen = false;

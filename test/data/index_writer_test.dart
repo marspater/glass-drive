@@ -103,7 +103,9 @@ void main() {
     sync(listing());
     expect(
       db
-          .select("SELECT last_opened, thumb_status FROM videos WHERE id = 'a'")
+          .select(
+            "SELECT last_opened, thumb_status FROM file_local WHERE file_id = 'a'",
+          )
           .single,
       {'last_opened': 1700000000, 'thumb_status': 'ok'},
     );

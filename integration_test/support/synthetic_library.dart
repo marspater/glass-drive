@@ -18,7 +18,7 @@ const List<String> _words = <String>[
 
 /// Deterministic synthetic library: 3 root videos, 7 root folders, one of
 /// them holding [kLargeFolderCount] videos and the others 40 each.
-({List<DriveFolder> folders, List<DriveVideo> videos}) buildSyntheticLibrary() {
+({List<DriveFolder> folders, List<DriveFile> videos}) buildSyntheticLibrary() {
   final folders = <DriveFolder>[
     for (var f = 0; f < 7; f++)
       DriveFolder(
@@ -30,7 +30,7 @@ const List<String> _words = <String>[
         totalCount: f == 0 ? kLargeFolderCount : _otherFolderCount,
       ),
   ];
-  final videos = <DriveVideo>[
+  final videos = <DriveFile>[
     for (var i = 0; i < 3; i++) _video(i, 'root', ''),
     for (final f in folders)
       for (var i = 0; i < f.directCount; i++) _video(i, f.id, '${f.relPath}/'),
@@ -38,13 +38,13 @@ const List<String> _words = <String>[
   return (folders: folders, videos: videos);
 }
 
-DriveVideo _video(int i, String parentId, String dir) {
+DriveFile _video(int i, String parentId, String dir) {
   final portrait = i % 9 == 4;
   final uhd = i % 4 == 0;
   final name =
       '${_words[i % 10]} ${_words[(i * 7) % 10]} '
       '${i.toString().padLeft(4, '0')}.${i % 3 == 0 ? 'mov' : 'mp4'}';
-  return DriveVideo(
+  return DriveFile(
     id: '${parentId}_v$i',
     name: name,
     parentId: parentId,
@@ -67,7 +67,7 @@ DriveVideo _video(int i, String parentId, String dir) {
 /// Writes `<id>.jpg` for every video into a per-version temp dir, reusing it
 /// on later runs. Thumbnails are 480x360 JPEGs like the real sync output,
 /// encoded with macOS `sips` because dart:ui only encodes PNG.
-Future<String> ensureSyntheticThumbs(List<DriveVideo> videos) async {
+Future<String> ensureSyntheticThumbs(List<DriveFile> videos) async {
   final dir = Directory(
     p.join(Directory.systemTemp.path, 'glass_drive_perf_thumbs_v1'),
   );

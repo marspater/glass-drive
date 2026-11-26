@@ -75,7 +75,7 @@ class RcloneDownloader {
   final Map<String, DownloadJob> _jobs = <String, DownloadJob>{};
   final Map<String, Process> _processes = <String, Process>{};
   final Set<String> _activeIds = <String>{};
-  final Queue<DriveVideo> _queue = Queue<DriveVideo>();
+  final Queue<DriveFile> _queue = Queue<DriveFile>();
   final Set<String> _queuedIds = <String>{};
   final Set<String> _cancelledIds = <String>{};
   bool _disposed = false;
@@ -99,7 +99,7 @@ class RcloneDownloader {
     _pumpQueue();
   }
 
-  Future<DownloadJob> startDownload(DriveVideo video) async {
+  Future<DownloadJob> startDownload(DriveFile video) async {
     if (_disposed) {
       return DownloadJob(
         id: video.id,
@@ -142,7 +142,7 @@ class RcloneDownloader {
     return initialJob;
   }
 
-  Future<DownloadJob> retryDownload(DriveVideo video) async {
+  Future<DownloadJob> retryDownload(DriveFile video) async {
     final existing = _jobs[video.id];
     if (existing != null && existing.state == DownloadState.downloading) {
       return existing;
@@ -164,7 +164,7 @@ class RcloneDownloader {
     }
   }
 
-  Future<void> _runProcess(DriveVideo video, DownloadJob initialJob) async {
+  Future<void> _runProcess(DriveFile video, DownloadJob initialJob) async {
     final errorLines = <String>[];
     StreamSubscription<String>? stdoutSub;
     StreamSubscription<String>? stderrSub;

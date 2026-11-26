@@ -107,17 +107,17 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
-  Future<VideoQueryResult> queryVideos(VideoQuery query) async {
-    if (!needsFuzzy(query)) return _db.queryVideos(query);
+  Future<FileQueryResult> queryFiles(FileQuery query) async {
+    if (!needsFuzzy(query)) return _db.queryFiles(query);
     // FTS hits are cheap here; only an empty result needs the full-table fuzzy
     // scan, which runs in an isolate with its own connection.
-    final fast = _db.queryVideos(query, fuzzy: false);
+    final fast = _db.queryFiles(query, fuzzy: false);
     if (fast.total > 0) return fast;
     final dbPath = _dbPath, thumbsDir = _thumbsDirPath;
     return Isolate.run(() {
       final db = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbsDir);
       try {
-        return db.queryVideos(query);
+        return db.queryFiles(query);
       } finally {
         db.close();
       }
@@ -132,15 +132,15 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
-  Future<void> markVideoOpened(String videoId) async {
-    _db.markVideoOpened(videoId);
+  Future<void> markFileOpened(String videoId) async {
+    _db.markFileOpened(videoId);
   }
 
   @override
-  Future<String?> resolveLocalVideoPath(String relPath) async {
+  Future<String?> resolveLocalFilePath(String relPath) async {
     // The mount can be an NFS share that stalls, so never stat it on the UI isolate.
     final mount = _mountDirPath;
-    return Isolate.run(() => resolveLocalVideoPathSync(mount, relPath));
+    return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
   }
 
   @override
@@ -236,12 +236,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   List<DownloadJob> get currentDownloads => _downloader.currentDownloads;
 
   @override
-  Future<DownloadJob> startDownload(DriveVideo video) {
+  Future<DownloadJob> startDownload(DriveFile video) {
     return _downloader.startDownload(video);
   }
 
   @override
-  Future<DownloadJob> retryDownload(DriveVideo video) {
+  Future<DownloadJob> retryDownload(DriveFile video) {
     return _downloader.retryDownload(video);
   }
 

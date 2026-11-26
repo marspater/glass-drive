@@ -26,7 +26,7 @@ bool isValidJpegBytes(List<int> bytes) {
 
 /// Resolves a relative Drive path inside [mountDir] with path-traversal protection
 /// and case-insensitive fallback in the parent directory.
-String? resolveLocalVideoPathSync(String mountDir, String relPath) {
+String? resolveLocalFilePathSync(String mountDir, String relPath) {
   if (relPath.isEmpty || p.isAbsolute(relPath)) {
     return null;
   }

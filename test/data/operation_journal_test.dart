@@ -82,7 +82,10 @@ void main() {
     j.applyLocal(id);
     expect(j.get(id).state, OpState.appliedLocal);
     expect(
-      db.select('SELECT state FROM operations WHERE id = ?', [id]).single[0],
+      db
+          .select('SELECT state FROM operations WHERE id = ?', [id])
+          .single
+          .columnAt(0),
       'applied_local',
     );
     expect(file('a')['name'], 'z.mp4');
@@ -265,7 +268,10 @@ void main() {
     expect([for (final id in again) j.get(id).undoOf], [ids.last]);
 
     // A bad op rolls back the whole batch.
-    final before = db.select('SELECT COUNT(*) FROM operations').single[0];
+    final before = db
+        .select('SELECT COUNT(*) FROM operations')
+        .single
+        .columnAt(0);
     expect(
       () => j.recordBatch('C', [
         (
@@ -278,7 +284,10 @@ void main() {
       ]),
       throwsArgumentError,
     );
-    expect(db.select('SELECT COUNT(*) FROM operations').single[0], before);
+    expect(
+      db.select('SELECT COUNT(*) FROM operations').single.columnAt(0),
+      before,
+    );
   });
 
   group('recover after a crash mid-move', () {
@@ -386,7 +395,10 @@ void main() {
     await j.execute(notMade, (op) async => usedId = op.newId);
     expect(usedId, 'b2');
     expect(
-      db.select("SELECT COUNT(*) FROM files WHERE id = 'b2'").single[0],
+      db
+          .select("SELECT COUNT(*) FROM files WHERE id = 'b2'")
+          .single
+          .columnAt(0),
       1,
     );
 

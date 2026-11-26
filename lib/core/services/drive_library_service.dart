@@ -6,10 +6,10 @@ abstract class DriveLibraryService {
 
   Future<void> initialize();
   Future<FolderTreeResult> getFolderTree();
-  Future<VideoQueryResult> queryVideos(VideoQuery query);
+  Future<FileQueryResult> queryFiles(FileQuery query);
   Future<LibraryStats> getLibraryStats();
-  Future<void> markVideoOpened(String videoId);
-  Future<String?> resolveLocalVideoPath(String relPath);
+  Future<void> markFileOpened(String videoId);
+  Future<String?> resolveLocalFilePath(String relPath);
 
   void updateBackendSettings(RcloneBackendSettings settings);
 
@@ -19,8 +19,8 @@ abstract class DriveLibraryService {
 
   Stream<List<DownloadJob>> get downloadsStream;
   List<DownloadJob> get currentDownloads;
-  Future<DownloadJob> startDownload(DriveVideo video);
-  Future<DownloadJob> retryDownload(DriveVideo video);
+  Future<DownloadJob> startDownload(DriveFile video);
+  Future<DownloadJob> retryDownload(DriveFile video);
   Future<void> cancelDownload(String videoId);
   void clearFinishedDownloads();
 

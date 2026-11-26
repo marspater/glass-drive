@@ -140,10 +140,16 @@ cp "$REPO/lib/data/rclone_rc_client.dart" "$T/src/lib/data/"
 
 /usr/bin/sqlite3 -readonly "$LIBRARY_DB" "VACUUM INTO '$T/lib.db'"
 SAFE="in_my_drive=1 AND rel_path<>'' AND instr(rel_path, char(9))=0 AND instr(rel_path, char(10))=0"
+# Works on the legacy videos table and on schema v2+ files.
+if [[ -n "$(/usr/bin/sqlite3 "$T/lib.db" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='files'")" ]]; then
+  SRC="files WHERE mime_type LIKE 'video/%' AND trashed=0"
+else
+  SRC="videos WHERE 1"
+fi
 /usr/bin/sqlite3 -noheader -separator $'\t' "$T/lib.db" \
-  "SELECT size, rel_path FROM videos WHERE $SAFE AND size BETWEEN 20000000 AND 60000000 ORDER BY abs(size-$BIG_TARGET) LIMIT 10" > "$T/big.tsv"
+  "SELECT size, rel_path FROM $SRC AND $SAFE AND size BETWEEN 20000000 AND 60000000 ORDER BY abs(size-$BIG_TARGET) LIMIT 10" > "$T/big.tsv"
 /usr/bin/sqlite3 -noheader -separator $'\t' "$T/lib.db" \
-  "SELECT size, rel_path FROM videos WHERE $SAFE AND size BETWEEN 1 AND 2000000 ORDER BY size LIMIT 140" > "$T/small.tsv"
+  "SELECT size, rel_path FROM $SRC AND $SAFE AND size BETWEEN 1 AND 2000000 ORDER BY size LIMIT 140" > "$T/small.tsv"
 
 start_serve
 
