@@ -52,7 +52,8 @@ String? resolveLocalVideoPathSync(String mountDir, String relPath) {
   final targetLower = p.basename(candidate).toLowerCase();
   try {
     for (final entity in parentDir.listSync(followLinks: false)) {
-      if (entity is File && p.basename(entity.path).toLowerCase() == targetLower) {
+      if (entity is File &&
+          p.basename(entity.path).toLowerCase() == targetLower) {
         return entity.path;
       }
     }

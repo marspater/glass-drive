@@ -57,8 +57,7 @@ class AppLogger {
     String message, [
     Object? error,
     StackTrace? stackTrace,
-  ]) =>
-      _write('ERROR', tag, message, error: error, stackTrace: stackTrace);
+  ]) => _write('ERROR', tag, message, error: error, stackTrace: stackTrace);
 
   void _write(
     String level,

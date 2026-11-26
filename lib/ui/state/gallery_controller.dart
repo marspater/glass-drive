@@ -35,8 +35,8 @@ class GalleryController extends ChangeNotifier {
     required this.libraryService,
     required this.hostBridge,
     required this.mountController,
-  })  : _syncStatus = libraryService.currentSyncStatus,
-        _downloads = List<DownloadJob>.of(libraryService.currentDownloads);
+  }) : _syncStatus = libraryService.currentSyncStatus,
+       _downloads = List<DownloadJob>.of(libraryService.currentDownloads);
 
   final DriveLibraryService libraryService;
   final HostPlatformBridge hostBridge;
@@ -50,8 +50,9 @@ class GalleryController extends ChangeNotifier {
 
   /// Dedicated Display P3 accent notifier — consumed ONLY at the `MaterialApp`
   /// root so selection, search, scroll, or sync updates never rebuild themes.
-  final ValueNotifier<Color> accentColorNotifier =
-      ValueNotifier<Color>(DriveGlassPalette.defaultAccentP3);
+  final ValueNotifier<Color> accentColorNotifier = ValueNotifier<Color>(
+    DriveGlassPalette.defaultAccentP3,
+  );
 
   StreamSubscription<P3ColorData>? _accentP3Sub;
   StreamSubscription<int>? _accentArgbSub;
@@ -129,8 +130,7 @@ class GalleryController extends ChangeNotifier {
       List<String>.unmodifiable(_availableRemotes);
   String get recentMountLogs => _recentMountLogs;
   MountApplyResult? get lastApplyResult => _lastApplyResult;
-  List<String> get recentSearches =>
-      List<String>.unmodifiable(_recentSearches);
+  List<String> get recentSearches => List<String>.unmodifiable(_recentSearches);
   bool get searchPopoverOpen => _searchPopoverOpen;
   double get cardMinWidth => _cardMinWidth;
   int? get selectedVideoIndex => _selectedVideoIndex;
@@ -223,7 +223,11 @@ class GalleryController extends ChangeNotifier {
       final p3 = await hostBridge.getAccentColorP3();
       _applyAccentColor(colorFromP3Data(p3));
     } catch (e, st) {
-      AppLogger.instance.warn('GalleryController', 'P3 accent lookup failed', e);
+      AppLogger.instance.warn(
+        'GalleryController',
+        'P3 accent lookup failed',
+        e,
+      );
       try {
         final argb = await hostBridge.getAccentColorArgb();
         _applyAccentColor(Color(argb));
@@ -252,7 +256,12 @@ class GalleryController extends ChangeNotifier {
         unawaited(triggerSync());
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Initialization error', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Initialization error',
+        e,
+        st,
+      );
       _loadError = e.toString();
     } finally {
       _isInitializing = false;
@@ -390,7 +399,9 @@ class GalleryController extends ChangeNotifier {
     _isLoadingLogs = true;
     _notify();
     try {
-      final logs = await mountController.readRecentMountLogs(maxLines: maxLines);
+      final logs = await mountController.readRecentMountLogs(
+        maxLines: maxLines,
+      );
       if (_disposed || token != _logsToken) return;
       _recentMountLogs = logs;
     } catch (e) {
@@ -449,8 +460,9 @@ class GalleryController extends ChangeNotifier {
       _queryResult = result;
       if (_selectedVideoIndex != null &&
           _selectedVideoIndex! >= result.videos.length) {
-        _selectedVideoIndex =
-            result.videos.isEmpty ? null : result.videos.length - 1;
+        _selectedVideoIndex = result.videos.isEmpty
+            ? null
+            : result.videos.length - 1;
       }
       _updateWindowTitle(result);
     } catch (e, st) {
@@ -474,11 +486,7 @@ class GalleryController extends ChangeNotifier {
 
   void selectScope(LibraryScope scope) {
     _searchPopoverOpen = false;
-    _query = _query.copyWith(
-      scope: scope,
-      folderId: '',
-      offset: 0,
-    );
+    _query = _query.copyWith(scope: scope, folderId: '', offset: 0);
     _selectedVideoIndex = null;
     unawaited(_runVideoQuery());
   }
@@ -486,7 +494,9 @@ class GalleryController extends ChangeNotifier {
   void navigateToFolder(String folderId) {
     _searchPopoverOpen = false;
     final normalizedId =
-        (_folderTree != null && folderId == _folderTree!.rootId) ? '' : folderId;
+        (_folderTree != null && folderId == _folderTree!.rootId)
+        ? ''
+        : folderId;
     if (normalizedId.isNotEmpty) {
       _expandAncestorsOf(normalizedId);
     }
@@ -622,8 +632,9 @@ class GalleryController extends ChangeNotifier {
 
   void selectVideoIndex(int? index) {
     final list = videos;
-    final next =
-        (index != null && index >= 0 && index < list.length) ? index : null;
+    final next = (index != null && index >= 0 && index < list.length)
+        ? index
+        : null;
     if (_selectedVideoIndex == next) return;
     _selectedVideoIndex = next;
     _notify();
@@ -659,7 +670,12 @@ class GalleryController extends ChangeNotifier {
         showToast('Sync is already running or unavailable.');
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Trigger sync failed', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Trigger sync failed',
+        e,
+        st,
+      );
       showToast('Sync failed: $e', isError: true);
     } finally {
       _isSyncTriggerBusy = false;
@@ -800,8 +816,10 @@ class GalleryController extends ChangeNotifier {
 
   Future<void> revealVideoInFinder(DriveVideo video) async {
     if (!video.inMyDrive) {
-      showToast('Shared web-only videos are not mounted locally.',
-          isError: true);
+      showToast(
+        'Shared web-only videos are not mounted locally.',
+        isError: true,
+      );
       return;
     }
 
@@ -809,8 +827,10 @@ class GalleryController extends ChangeNotifier {
     await refreshMountStatus();
     if (_disposed) return;
     if (!mounted) {
-      showToast('RcloneDrive is offline. Start mount in Settings.',
-          isError: true);
+      showToast(
+        'RcloneDrive is offline. Start mount in Settings.',
+        isError: true,
+      );
       return;
     }
 
@@ -830,7 +850,9 @@ class GalleryController extends ChangeNotifier {
   Future<void> copyVideoPath(DriveVideo video) async {
     String text;
     if (video.inMyDrive) {
-      final resolved = await libraryService.resolveLocalVideoPath(video.relPath);
+      final resolved = await libraryService.resolveLocalVideoPath(
+        video.relPath,
+      );
       if (resolved != null && resolved.isNotEmpty) {
         text = resolved;
       } else {
@@ -872,10 +894,17 @@ class GalleryController extends ChangeNotifier {
     try {
       await libraryService.startDownload(video);
       if (!_disposed) {
-        showToast('Downloading "${video.name}" to ${_backendSettings.downloadsDir}');
+        showToast(
+          'Downloading "${video.name}" to ${_backendSettings.downloadsDir}',
+        );
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Start download error', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Start download error',
+        e,
+        st,
+      );
       showToast('Download failed: $e', isError: true);
     } finally {
       _inFlightDownloadIds.remove(video.id);
@@ -887,7 +916,8 @@ class GalleryController extends ChangeNotifier {
     _inFlightDownloadIds.add(job.id);
     try {
       final matching = videos.where((v) => v.id == job.id).firstOrNull;
-      final video = matching ??
+      final video =
+          matching ??
           DriveVideo(
             id: job.id,
             name: job.name,
@@ -908,7 +938,12 @@ class GalleryController extends ChangeNotifier {
         showToast('Retrying download: ${job.name}');
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Retry download error', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Retry download error',
+        e,
+        st,
+      );
       showToast('Retry download failed: $e', isError: true);
     } finally {
       _inFlightDownloadIds.remove(job.id);
@@ -989,7 +1024,12 @@ class GalleryController extends ChangeNotifier {
         isError: !status.mounted,
       );
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Mount restart error', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Mount restart error',
+        e,
+        st,
+      );
       showToast('Mount error: $e', isError: true);
     } finally {
       if (!_disposed) {

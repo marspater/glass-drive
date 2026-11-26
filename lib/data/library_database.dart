@@ -112,10 +112,7 @@ void rebuildVideosFts(Database db) {
 
 /// SQLite repository for querying and updating the Drive video library.
 class LibraryDatabase {
-  LibraryDatabase({
-    required this.dbPath,
-    required this.thumbsDirPath,
-  });
+  LibraryDatabase({required this.dbPath, required this.thumbsDirPath});
 
   final String dbPath;
   final String thumbsDirPath;
@@ -188,17 +185,29 @@ class LibraryDatabase {
       }
 
       final totalMyDrive =
-          (db.select('SELECT COUNT(*) AS c FROM videos WHERE in_my_drive = 1')
-                  .first['c'] as int?) ??
-              0;
+          (db
+                  .select(
+                    'SELECT COUNT(*) AS c FROM videos WHERE in_my_drive = 1',
+                  )
+                  .first['c']
+              as int?) ??
+          0;
       final totalShared =
-          (db.select('SELECT COUNT(*) AS c FROM videos WHERE in_my_drive = 0')
-                  .first['c'] as int?) ??
-              0;
+          (db
+                  .select(
+                    'SELECT COUNT(*) AS c FROM videos WHERE in_my_drive = 0',
+                  )
+                  .first['c']
+              as int?) ??
+          0;
       final totalRecent =
-          (db.select('SELECT COUNT(*) AS c FROM videos WHERE last_opened > 0')
-                  .first['c'] as int?) ??
-              0;
+          (db
+                  .select(
+                    'SELECT COUNT(*) AS c FROM videos WHERE last_opened > 0',
+                  )
+                  .first['c']
+              as int?) ??
+          0;
 
       final childrenMap = <String, List<_FolderStub>>{};
       for (final row in folderRows) {
@@ -207,7 +216,9 @@ class LibraryDatabase {
         final parentId = row['parent_id'] as String?;
         final relPath = (row['rel_path'] as String?) ?? '';
         final key = (parentId == null || parentId.isEmpty) ? rootId : parentId;
-        childrenMap.putIfAbsent(key, () => <_FolderStub>[]).add(
+        childrenMap
+            .putIfAbsent(key, () => <_FolderStub>[])
+            .add(
               _FolderStub(
                 id: id,
                 name: name,
@@ -308,8 +319,9 @@ class LibraryDatabase {
             ];
           case LibraryScope.myDrive:
             where.add('v.in_my_drive = 1');
-            final targetFolder =
-                query.folderId.trim().isEmpty ? rootId : query.folderId.trim();
+            final targetFolder = query.folderId.trim().isEmpty
+                ? rootId
+                : query.folderId.trim();
             var folderRelPath = '';
 
             if (targetFolder == rootId) {
@@ -440,19 +452,15 @@ class LibraryDatabase {
         ];
 
         // Typo-tolerant fuzzy fallback when FTS5 yields 0 hits
-        if (matched.isEmpty &&
-            parsed.freeTerms.any((t) => t.length >= 3)) {
+        if (matched.isEmpty && parsed.freeTerms.any((t) => t.length >= 3)) {
           final seenIds = <String>{for (final m in matched) m.video.id};
-          final candidateRows = db.select(
-            '''
+          final candidateRows = db.select('''
             SELECT v.id, v.name, v.parent_id, v.rel_path, v.in_my_drive, v.mime_type, v.size,
                    v.modified_time, v.duration_ms, v.width, v.height, v.thumb_status, v.last_opened
             FROM videos v
             WHERE $baseWhereClause
             ORDER BY $sortSql
-            ''',
-            args,
-          );
+            ''', args);
 
           for (final r in candidateRows) {
             final vid = r['id'] as String;
@@ -486,21 +494,16 @@ class LibraryDatabase {
         total = matched.length;
         final end = math.min(offset + limit, total);
         videos = offset < total
-            ? <DriveVideo>[
-                for (var i = offset; i < end; i++) matched[i].video,
-              ]
+            ? <DriveVideo>[for (var i = offset; i < end; i++) matched[i].video]
             : const <DriveVideo>[];
       } else if (parsed.exactPhrases.isNotEmpty) {
-        final rows = db.select(
-          '''
+        final rows = db.select('''
           SELECT v.id, v.name, v.parent_id, v.rel_path, v.in_my_drive, v.mime_type, v.size,
                  v.modified_time, v.duration_ms, v.width, v.height, v.thumb_status, v.last_opened
           FROM videos v
           WHERE $baseWhereClause
           ORDER BY $sortSql
-          ''',
-          args,
-        );
+          ''', args);
         final matched = <({DriveVideo video, int score})>[
           for (final r in rows)
             () {
@@ -519,15 +522,17 @@ class LibraryDatabase {
         total = matched.length;
         final end = math.min(offset + limit, total);
         videos = offset < total
-            ? <DriveVideo>[
-                for (var i = offset; i < end; i++) matched[i].video,
-              ]
+            ? <DriveVideo>[for (var i = offset; i < end; i++) matched[i].video]
             : const <DriveVideo>[];
       } else {
-        total = (db.select(
-              'SELECT COUNT(*) AS c FROM videos v WHERE $baseWhereClause',
-              args,
-            ).first['c'] as int?) ??
+        total =
+            (db
+                    .select(
+                      'SELECT COUNT(*) AS c FROM videos v WHERE $baseWhereClause',
+                      args,
+                    )
+                    .first['c']
+                as int?) ??
             0;
 
         final rows = db.select(
@@ -665,47 +670,65 @@ class LibraryDatabase {
   }
 
   DriveVideo _videoFromRow(Row r) => DriveVideo(
-        id: r['id'] as String,
-        name: r['name'] as String,
-        parentId: r['parent_id'] as String?,
-        relPath: (r['rel_path'] as String?) ?? '',
-        inMyDrive: ((r['in_my_drive'] as int?) ?? 0) == 1,
-        mimeType: (r['mime_type'] as String?) ?? '',
-        size: (r['size'] as int?) ?? 0,
-        modifiedTime: (r['modified_time'] as String?) ?? '',
-        durationMs: (r['duration_ms'] as int?) ?? 0,
-        width: (r['width'] as int?) ?? 0,
-        height: (r['height'] as int?) ?? 0,
-        thumbStatus: (r['thumb_status'] as String?) ?? 'pending',
-        lastOpened: (r['last_opened'] as int?) ?? 0,
-      );
+    id: r['id'] as String,
+    name: r['name'] as String,
+    parentId: r['parent_id'] as String?,
+    relPath: (r['rel_path'] as String?) ?? '',
+    inMyDrive: ((r['in_my_drive'] as int?) ?? 0) == 1,
+    mimeType: (r['mime_type'] as String?) ?? '',
+    size: (r['size'] as int?) ?? 0,
+    modifiedTime: (r['modified_time'] as String?) ?? '',
+    durationMs: (r['duration_ms'] as int?) ?? 0,
+    width: (r['width'] as int?) ?? 0,
+    height: (r['height'] as int?) ?? 0,
+    thumbStatus: (r['thumb_status'] as String?) ?? 'pending',
+    lastOpened: (r['last_opened'] as int?) ?? 0,
+  );
 
   LibraryStats getLibraryStats() {
     return withSqliteBusyRetry(() {
       final db = _conn;
       final total =
           (db.select('SELECT COUNT(*) AS c FROM videos').first['c'] as int?) ??
-              0;
+          0;
       final myDrive =
-          (db.select('SELECT COUNT(*) AS c FROM videos WHERE in_my_drive = 1')
-                  .first['c'] as int?) ??
-              0;
+          (db
+                  .select(
+                    'SELECT COUNT(*) AS c FROM videos WHERE in_my_drive = 1',
+                  )
+                  .first['c']
+              as int?) ??
+          0;
       final thumbsOk =
-          (db.select("SELECT COUNT(*) AS c FROM videos WHERE thumb_status = 'ok'")
-                  .first['c'] as int?) ??
-              0;
-      final thumbsFailed = (db
-              .select("SELECT COUNT(*) AS c FROM videos WHERE thumb_status = 'failed'")
-              .first['c'] as int?) ??
+          (db
+                  .select(
+                    "SELECT COUNT(*) AS c FROM videos WHERE thumb_status = 'ok'",
+                  )
+                  .first['c']
+              as int?) ??
           0;
-      final thumbsNone = (db
-              .select("SELECT COUNT(*) AS c FROM videos WHERE thumb_status = 'none'")
-              .first['c'] as int?) ??
+      final thumbsFailed =
+          (db
+                  .select(
+                    "SELECT COUNT(*) AS c FROM videos WHERE thumb_status = 'failed'",
+                  )
+                  .first['c']
+              as int?) ??
           0;
-      final lastSyncRows =
-          db.select("SELECT value FROM meta WHERE key = 'last_sync'");
-      final lastSync =
-          lastSyncRows.isNotEmpty ? lastSyncRows.first['value'] as String? : null;
+      final thumbsNone =
+          (db
+                  .select(
+                    "SELECT COUNT(*) AS c FROM videos WHERE thumb_status = 'none'",
+                  )
+                  .first['c']
+              as int?) ??
+          0;
+      final lastSyncRows = db.select(
+        "SELECT value FROM meta WHERE key = 'last_sync'",
+      );
+      final lastSync = lastSyncRows.isNotEmpty
+          ? lastSyncRows.first['value'] as String?
+          : null;
 
       var thumbFiles = 0;
       var thumbDiskBytes = 0;
@@ -747,10 +770,10 @@ class LibraryDatabase {
   void markVideoOpened(String videoId) {
     withSqliteBusyRetry(() {
       final epochSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      _conn.execute(
-        'UPDATE videos SET last_opened = ? WHERE id = ?',
-        [epochSeconds, videoId],
-      );
+      _conn.execute('UPDATE videos SET last_opened = ? WHERE id = ?', [
+        epochSeconds,
+        videoId,
+      ]);
     });
   }
 

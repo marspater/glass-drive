@@ -34,11 +34,8 @@ class _SyncIsolateArgs {
 }
 
 /// Classifies a sync exception into a structured [SyncErrorKind] and optional recovery command.
-({
-  SyncErrorKind kind,
-  String? recoveryActionLabel,
-  String? recoveryCommand,
-}) classifySyncError(Object error, {String remoteName = 'gdrive'}) {
+({SyncErrorKind kind, String? recoveryActionLabel, String? recoveryCommand})
+classifySyncError(Object error, {String remoteName = 'gdrive'}) {
   if (error is OAuthExpiredException) {
     return (
       kind: SyncErrorKind.oauthExpired,
@@ -150,34 +147,34 @@ Future<void> runDriveSyncInIsolate({
 }
 
 Map<String, dynamic> _statusToMap(SyncStatus s) => <String, dynamic>{
-      'running': s.running,
-      'phase': s.phase.index,
-      'message': s.message,
-      'totalToFetch': s.totalToFetch,
-      'fetched': s.fetched,
-      'failed': s.failed,
-      'error': s.error,
-      'errorKind': s.errorKind.index,
-      'recoveryActionLabel': s.recoveryActionLabel,
-      'recoveryCommand': s.recoveryCommand,
-      'updatedThumbVideoIds': s.updatedThumbVideoIds,
-    };
+  'running': s.running,
+  'phase': s.phase.index,
+  'message': s.message,
+  'totalToFetch': s.totalToFetch,
+  'fetched': s.fetched,
+  'failed': s.failed,
+  'error': s.error,
+  'errorKind': s.errorKind.index,
+  'recoveryActionLabel': s.recoveryActionLabel,
+  'recoveryCommand': s.recoveryCommand,
+  'updatedThumbVideoIds': s.updatedThumbVideoIds,
+};
 
 SyncStatus _statusFromMap(Map<String, dynamic> m) => SyncStatus(
-      running: m['running'] as bool? ?? false,
-      phase: SyncPhase.values[(m['phase'] as int?) ?? 0],
-      message: m['message'] as String? ?? '',
-      totalToFetch: m['totalToFetch'] as int? ?? 0,
-      fetched: m['fetched'] as int? ?? 0,
-      failed: m['failed'] as int? ?? 0,
-      error: m['error'] as String?,
-      errorKind: SyncErrorKind.values[(m['errorKind'] as int?) ?? 0],
-      recoveryActionLabel: m['recoveryActionLabel'] as String?,
-      recoveryCommand: m['recoveryCommand'] as String?,
-      updatedThumbVideoIds:
-          (m['updatedThumbVideoIds'] as List<dynamic>?)?.cast<String>() ??
-              const <String>[],
-    );
+  running: m['running'] as bool? ?? false,
+  phase: SyncPhase.values[(m['phase'] as int?) ?? 0],
+  message: m['message'] as String? ?? '',
+  totalToFetch: m['totalToFetch'] as int? ?? 0,
+  fetched: m['fetched'] as int? ?? 0,
+  failed: m['failed'] as int? ?? 0,
+  error: m['error'] as String?,
+  errorKind: SyncErrorKind.values[(m['errorKind'] as int?) ?? 0],
+  recoveryActionLabel: m['recoveryActionLabel'] as String?,
+  recoveryCommand: m['recoveryCommand'] as String?,
+  updatedThumbVideoIds:
+      (m['updatedThumbVideoIds'] as List<dynamic>?)?.cast<String>() ??
+      const <String>[],
+);
 
 Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
   void emit(SyncStatus status) {
@@ -193,11 +190,13 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
   Database? db;
 
   try {
-    emit(const SyncStatus(
-      running: true,
-      phase: SyncPhase.listing,
-      message: 'Fetching folder & video list from Google Drive...',
-    ));
+    emit(
+      const SyncStatus(
+        running: true,
+        phase: SyncPhase.listing,
+        message: 'Fetching folder & video list from Google Drive...',
+      ),
+    );
 
     final thumbsDir = Directory(args.thumbsDirPath);
     if (!thumbsDir.existsSync()) {
@@ -215,11 +214,13 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
     );
     final rootId = root['id'] as String;
 
-    emit(const SyncStatus(
-      running: true,
-      phase: SyncPhase.listing,
-      message: 'Indexing folders...',
-    ));
+    emit(
+      const SyncStatus(
+        running: true,
+        phase: SyncPhase.listing,
+        message: 'Indexing folders...',
+      ),
+    );
 
     final rawFolders = await _listAllDriveItems(
       client,
@@ -228,12 +229,14 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
       'id,name,parents,modifiedTime',
     );
 
-    emit(SyncStatus(
-      running: true,
-      phase: SyncPhase.listing,
-      message:
-          'Found ${_formatInt(rawFolders.length)} folders. Indexing videos...',
-    ));
+    emit(
+      SyncStatus(
+        running: true,
+        phase: SyncPhase.listing,
+        message:
+            'Found ${_formatInt(rawFolders.length)} folders. Indexing videos...',
+      ),
+    );
 
     final rawVideos = await _listAllDriveItems(
       client,
@@ -302,14 +305,16 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
     final folderRows = <_FolderRow>[];
     for (final entry in folderMap.entries) {
       final (inMd, relPath) = resolveFolder(entry.key);
-      folderRows.add(_FolderRow(
-        id: entry.key,
-        name: entry.value.name,
-        parentId: entry.value.parentId,
-        relPath: relPath,
-        inMyDrive: inMd ? 1 : 0,
-        modifiedTime: entry.value.modifiedTime,
-      ));
+      folderRows.add(
+        _FolderRow(
+          id: entry.key,
+          name: entry.value.name,
+          parentId: entry.value.parentId,
+          relPath: relPath,
+          inMyDrive: inMd ? 1 : 0,
+          modifiedTime: entry.value.modifiedTime,
+        ),
+      );
     }
 
     final existingVideos = <String, (String, String, int)>{};
@@ -344,7 +349,7 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
 
       final vmeta =
           (v['videoMediaMetadata'] as Map<String, dynamic>?) ??
-              const <String, dynamic>{};
+          const <String, dynamic>{};
       final size = int.tryParse('${v['size'] ?? 0}') ?? 0;
       final durationMs = int.tryParse('${vmeta['durationMillis'] ?? 0}') ?? 0;
       final width = (vmeta['width'] as num?)?.toInt() ?? 0;
@@ -378,22 +383,24 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
         thumbStatus = 'none';
       }
 
-      videoRows.add(_VideoRow(
-        id: vid,
-        name: name,
-        parentId: parentId,
-        relPath: relPath,
-        inMyDrive: inMd ? 1 : 0,
-        mimeType: (v['mimeType'] as String?) ?? '',
-        size: size,
-        modifiedTime: modTime,
-        durationMs: durationMs,
-        width: width,
-        height: height,
-        thumbStatus: thumbStatus,
-        thumbModified: hasLocal ? prevMod : '',
-        lastOpened: lastOpened,
-      ));
+      videoRows.add(
+        _VideoRow(
+          id: vid,
+          name: name,
+          parentId: parentId,
+          relPath: relPath,
+          inMyDrive: inMd ? 1 : 0,
+          mimeType: (v['mimeType'] as String?) ?? '',
+          size: size,
+          modifiedTime: modTime,
+          durationMs: durationMs,
+          width: width,
+          height: height,
+          thumbStatus: thumbStatus,
+          thumbModified: hasLocal ? prevMod : '',
+          lastOpened: lastOpened,
+        ),
+      );
     }
 
     withSqliteBusyRetry(() {
@@ -488,14 +495,16 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
     var failed = 0;
     final updatedThumbVideoIds = <String>[];
 
-    emit(SyncStatus(
-      running: true,
-      phase: SyncPhase.downloading,
-      totalToFetch: totalToFetch,
-      message: totalToFetch > 0
-          ? 'Downloading ${_formatInt(totalToFetch)} new thumbnails (0 video bytes)...'
-          : 'All thumbnails are already cached permanently!',
-    ));
+    emit(
+      SyncStatus(
+        running: true,
+        phase: SyncPhase.downloading,
+        totalToFetch: totalToFetch,
+        message: totalToFetch > 0
+            ? 'Downloading ${_formatInt(totalToFetch)} new thumbnails (0 video bytes)...'
+            : 'All thumbnails are already cached permanently!',
+      ),
+    );
 
     if (toDownload.isNotEmpty) {
       final batchUpdates = <(String, String, String)>[];
@@ -545,20 +554,25 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
           if (batchUpdates.length >= 50) {
             flushUpdates();
             final done = fetched + failed;
-            emit(SyncStatus(
-              running: true,
-              phase: SyncPhase.downloading,
-              totalToFetch: totalToFetch,
-              fetched: fetched,
-              failed: failed,
-              message:
-                  'Cached ${_formatInt(done)} / ${_formatInt(totalToFetch)} thumbnails...',
-            ));
+            emit(
+              SyncStatus(
+                running: true,
+                phase: SyncPhase.downloading,
+                totalToFetch: totalToFetch,
+                fetched: fetched,
+                failed: failed,
+                message:
+                    'Cached ${_formatInt(done)} / ${_formatInt(totalToFetch)} thumbnails...',
+              ),
+            );
           }
         }
       }
 
-      final concurrency = math.min(toDownload.length, args.thumbSyncConcurrency);
+      final concurrency = math.min(
+        toDownload.length,
+        args.thumbSyncConcurrency,
+      );
       await Future.wait(<Future<void>>[
         for (var i = 0; i < concurrency; i++) worker(),
       ]);
@@ -566,7 +580,8 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
     }
 
     final now = DateTime.now();
-    final nowIso = '${now.year.toString().padLeft(4, '0')}-'
+    final nowIso =
+        '${now.year.toString().padLeft(4, '0')}-'
         '${now.month.toString().padLeft(2, '0')}-'
         '${now.day.toString().padLeft(2, '0')} '
         '${now.hour.toString().padLeft(2, '0')}:'
@@ -585,24 +600,28 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
         ? 'Synced $totalVideosStr videos (${_formatInt(fetched)} new thumbnails saved).'
         : 'Up to date — $totalVideosStr videos indexed (no new thumbnails needed).';
 
-    emit(SyncStatus(
-      phase: SyncPhase.done,
-      totalToFetch: totalToFetch,
-      fetched: fetched,
-      failed: failed,
-      message: finalMsg,
-      updatedThumbVideoIds: updatedThumbVideoIds,
-    ));
+    emit(
+      SyncStatus(
+        phase: SyncPhase.done,
+        totalToFetch: totalToFetch,
+        fetched: fetched,
+        failed: failed,
+        message: finalMsg,
+        updatedThumbVideoIds: updatedThumbVideoIds,
+      ),
+    );
   } catch (e) {
     final classified = classifySyncError(e, remoteName: args.remoteName);
-    emit(SyncStatus(
-      phase: SyncPhase.error,
-      error: e.toString(),
-      errorKind: classified.kind,
-      recoveryActionLabel: classified.recoveryActionLabel,
-      recoveryCommand: classified.recoveryCommand,
-      message: 'Sync error: $e',
-    ));
+    emit(
+      SyncStatus(
+        phase: SyncPhase.error,
+        error: e.toString(),
+        errorKind: classified.kind,
+        recoveryActionLabel: classified.recoveryActionLabel,
+        recoveryCommand: classified.recoveryCommand,
+        message: 'Sync error: $e',
+      ),
+    );
   } finally {
     db?.close();
     client.close();
@@ -619,10 +638,9 @@ Future<Map<String, dynamic>> _driveApiGet(
   final rng = math.Random();
   for (var attempt = 0; attempt < 4; attempt++) {
     final token = await tokenMgr.getToken(forceRefresh: attempt == 1);
-    final resp = await client.get(
-      uri,
-      headers: <String, String>{'Authorization': 'Bearer $token'},
-    ).timeout(const Duration(seconds: 30));
+    final resp = await client
+        .get(uri, headers: <String, String>{'Authorization': 'Bearer $token'})
+        .timeout(const Duration(seconds: 30));
 
     if (resp.statusCode == 200) {
       return jsonDecode(resp.body) as Map<String, dynamic>;
@@ -630,7 +648,8 @@ Future<Map<String, dynamic>> _driveApiGet(
     if (resp.statusCode == 401 && attempt == 0) {
       continue;
     }
-    final isRateOrServer = resp.statusCode == 429 ||
+    final isRateOrServer =
+        resp.statusCode == 429 ||
         resp.statusCode >= 500 ||
         (resp.statusCode == 403 && resp.body.contains('rateLimitExceeded'));
     if (isRateOrServer) {
@@ -705,13 +724,15 @@ Future<bool> _downloadThumbnail({
     for (var attempt = 0; attempt < 3; attempt++) {
       try {
         final token = await tokenMgr.getToken(forceRefresh: attempt == 1);
-        final resp = await client.get(
-          Uri.parse(url),
-          headers: <String, String>{
-            'Authorization': 'Bearer $token',
-            'User-Agent': 'GlassDrive/1.0',
-          },
-        ).timeout(const Duration(seconds: 20));
+        final resp = await client
+            .get(
+              Uri.parse(url),
+              headers: <String, String>{
+                'Authorization': 'Bearer $token',
+                'User-Agent': 'GlassDrive/1.0',
+              },
+            )
+            .timeout(const Duration(seconds: 20));
 
         if (resp.statusCode == 200) {
           final bytes = resp.bodyBytes;

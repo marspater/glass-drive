@@ -245,10 +245,7 @@ class RcloneDownloader {
           .listen(handleLine);
 
       final exitCode = await proc.exitCode;
-      await Future.wait(<Future<void>>[
-        stdoutSub.cancel(),
-        stderrSub.cancel(),
-      ]);
+      await Future.wait(<Future<void>>[stdoutSub.cancel(), stderrSub.cancel()]);
       _processes.remove(video.id);
 
       final current = _jobs[video.id] ?? initialJob;
