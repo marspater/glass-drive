@@ -1,0 +1,393 @@
+import 'package:drive_glass/core/platform/power_source.dart';
+import 'package:drive_glass/core/tasks/task_models.dart';
+import 'package:drive_glass/data/drive_rate_gate.dart';
+import 'package:drive_glass/data/migrations.dart';
+import 'package:drive_glass/data/task_centre.dart';
+import 'package:drive_glass/data/task_store.dart';
+// fake_async ships with flutter_test but is not listed in dev_dependencies.
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import 'fakes.dart';
+
+final _t0 = DateTime.utc(2026);
+
+/// Runs [body] on a fake clock with a centre wired to it.
+void _withCentre(
+  void Function(FakeAsync async, TaskCentre centre, FakeRunner runner) body, {
+  TaskStore? store,
+  DriveRateGate? gate,
+  List<double> random = const [0.5],
+}) {
+  fakeAsync((async) {
+    final runner = FakeRunner();
+    final centre = TaskCentre(
+      runners: [runner],
+      store: store,
+      rateGate: gate,
+      now: () => _t0.add(async.elapsed),
+      random: SeqRandom(random),
+    );
+    body(async, centre, runner);
+    centre.dispose();
+  });
+}
+
+TaskRecord _add(
+  TaskCentre c,
+  String key,
+  TaskClass cls, {
+  int priority = 0,
+  bool persistent = false,
+}) => c.enqueue(
+  'fake',
+  key: key,
+  cls: cls,
+  priority: priority,
+  persistent: persistent,
+);
+
+Database _db() {
+  final db = sqlite3.openInMemory();
+  runLibraryMigrations(db);
+  return db;
+}
+
+void main() {
+  test('an Interactive task overtakes 500 queued Maintenance tasks', () {
+    _withCentre((async, centre, runner) {
+      for (var i = 0; i < 500; i++) {
+        _add(centre, 'thumb:$i', TaskClass.maintenance);
+      }
+      async.flushMicrotasks();
+      expect(runner.started, hasLength(2));
+
+      final visible = _add(centre, 'thumb:visible', TaskClass.interactive);
+      async.flushMicrotasks();
+      expect(runner.started.last, visible.id);
+
+      // A queued Maintenance task promoted by a visible thumbnail starts too.
+      final promoted = _add(centre, 'thumb:400', TaskClass.interactive);
+      async.flushMicrotasks();
+      expect(promoted.cls, TaskClass.interactive);
+      expect(runner.started.last, promoted.id);
+      expect(runner.runningIn(TaskClass.maintenance), 2);
+    });
+  });
+
+  test('per-class caps 4/2/1/2 are reached and never exceeded', () {
+    _withCentre((async, centre, runner) {
+      var n = 0;
+      runner.body = (t, ctx) =>
+          Future<void>.delayed(Duration(milliseconds: 100 + (n++ * 37) % 400));
+      for (final cls in TaskClass.values) {
+        for (var i = 0; i < 30; i++) {
+          _add(centre, '${cls.name}:$i', cls);
+        }
+      }
+      async.elapse(const Duration(minutes: 2));
+      expect(runner.completed, 120);
+      for (final cls in TaskClass.values) {
+        expect(runner.maxRunning[cls], cls.cap, reason: cls.name);
+      }
+    });
+  });
+
+  test('Maintenance cap is 1 on battery', () {
+    _withCentre((async, centre, runner) {
+      centre.setOnBattery(true);
+      for (var i = 0; i < 5; i++) {
+        _add(centre, 'm$i', TaskClass.maintenance);
+      }
+      async.flushMicrotasks();
+      expect(runner.runningIn(TaskClass.maintenance), 1);
+      centre.setOnBattery(false);
+      async.flushMicrotasks();
+      expect(runner.runningIn(TaskClass.maintenance), 2);
+    });
+  });
+
+  test(
+    'Maintenance gets 0 new starts while scrolling, resumes 250 ms after',
+    () {
+      _withCentre((async, centre, runner) {
+        final first = _add(centre, 'm0', TaskClass.maintenance);
+        async.flushMicrotasks();
+        centre.setScrolling(true);
+        for (var i = 1; i < 5; i++) {
+          _add(centre, 'm$i', TaskClass.maintenance);
+        }
+        final interactive = _add(centre, 'i0', TaskClass.interactive);
+        async.flushMicrotasks();
+        // A task already running keeps running; Interactive still starts.
+        expect(runner.started, [first.id, interactive.id]);
+
+        runner.complete(first.id);
+        async.flushMicrotasks();
+        expect(runner.runningIn(TaskClass.maintenance), 0);
+
+        centre.setScrolling(false);
+        async.elapse(const Duration(milliseconds: 249));
+        expect(runner.runningIn(TaskClass.maintenance), 0);
+        // A new scroll before the settle time restarts the wait.
+        centre.setScrolling(true);
+        centre.setScrolling(false);
+        async.elapse(const Duration(milliseconds: 249));
+        expect(runner.runningIn(TaskClass.maintenance), 0);
+        async.elapse(const Duration(milliseconds: 1));
+        expect(runner.runningIn(TaskClass.maintenance), 2);
+      });
+    },
+  );
+
+  test('dedupe by key returns the live task, promoted', () {
+    _withCentre((async, centre, runner) {
+      centre.pauseQueue(); // keep the Maintenance task queued
+      final a = _add(centre, 'thumb:1', TaskClass.maintenance, priority: 1);
+      final b = _add(centre, 'thumb:1', TaskClass.transfer, priority: 5);
+      expect(identical(a, b), isTrue);
+      expect(centre.live, hasLength(1));
+      expect(a.cls, TaskClass.transfer);
+      expect(a.priority, 5);
+      // A lower class or priority never demotes.
+      _add(centre, 'thumb:1', TaskClass.maintenance, priority: 2);
+      expect((a.cls, a.priority), (TaskClass.transfer, 5));
+
+      // Priority orders within a class.
+      final low = _add(centre, 'x', TaskClass.metadata);
+      final high = _add(centre, 'y', TaskClass.metadata, priority: 9);
+      centre.resumeQueue();
+      async.flushMicrotasks();
+      expect(runner.started, contains(high.id));
+      expect(runner.started, isNot(contains(low.id)));
+
+      // A running task keeps its class (slot counts stay right).
+      _add(centre, 'y', TaskClass.interactive, priority: 20);
+      expect(high.cls, TaskClass.metadata);
+      expect(high.priority, 20);
+    });
+  });
+
+  test('retry backoff: jitter bounds, max 5 attempts, then failed', () {
+    for (final (r, factor) in [(0.0, 0.5), (0.999, 1.499)]) {
+      _withCentre(random: [r], (async, centre, runner) {
+        final t = _add(centre, 'dl', TaskClass.transfer);
+        final delays = <Duration>[];
+        for (var attempt = 1; attempt <= 5; attempt++) {
+          async.flushMicrotasks();
+          expect(t.state, TaskState.running);
+          expect(t.attempts, attempt);
+          runner.fail(t.id, const TaskError('net', retryable: true));
+          async.flushMicrotasks();
+          if (attempt == 5) break;
+          expect(t.state, TaskState.retrying);
+          final d = t.notBefore!.difference(_t0.add(async.elapsed));
+          delays.add(d);
+          // Not started before notBefore.
+          async.elapse(d - const Duration(milliseconds: 1));
+          expect(t.state, TaskState.retrying);
+          async.elapse(const Duration(milliseconds: 1));
+        }
+        expect(t.state, TaskState.failed);
+        expect(t.error, 'net');
+        expect(centre.live, [t]); // failed stays for "Needs attention"
+        expect(delays, [
+          for (final s in [2, 4, 8, 16])
+            Duration(milliseconds: (s * 1000 * factor).round()),
+        ]);
+      });
+    }
+  });
+
+  test('backoff is capped at 300 s and non-retryable errors fail at once', () {
+    _withCentre(random: [0.999], (async, centre, runner) {
+      expect(centre.retryDelay(20).inMilliseconds, (300000 * 1.499).round());
+      final t = _add(centre, 'dl', TaskClass.transfer);
+      async.flushMicrotasks();
+      runner.fail(t.id, const TaskError('403 forbidden'));
+      async.flushMicrotasks();
+      expect((t.state, t.attempts), (TaskState.failed, 1));
+      centre.retry(t.id);
+      async.flushMicrotasks();
+      expect((t.state, t.attempts), (TaskState.running, 1));
+    });
+  });
+
+  test('a rate-limited error cools the rate gate down', () {
+    fakeAsync((async) {
+      DateTime now() => _t0.add(async.elapsed);
+      final gate = DriveRateGate(now: now);
+      final runner = FakeRunner();
+      final centre = TaskCentre(
+        runners: [runner],
+        rateGate: gate,
+        now: now,
+        random: SeqRandom([0.5]),
+      );
+      final t = _add(centre, 'w', TaskClass.metadata);
+      async.flushMicrotasks();
+      runner.fail(t.id, const TaskError('429', rateLimited: true));
+      async.flushMicrotasks();
+      expect(t.state, TaskState.retrying);
+      var granted = false;
+      gate.acquire().then((_) => granted = true).ignore();
+      async.elapse(const Duration(milliseconds: 1999));
+      expect(granted, isFalse);
+      async.elapse(const Duration(milliseconds: 1));
+      expect(granted, isTrue);
+      centre.dispose();
+    });
+  });
+
+  test('pause and resume queued work; queue-wide pause spares Interactive', () {
+    _withCentre((async, centre, runner) {
+      centre.pauseQueue();
+      final tr = _add(centre, 'tr', TaskClass.transfer);
+      final md = _add(centre, 'md', TaskClass.metadata);
+      final mt = _add(centre, 'mt', TaskClass.maintenance);
+      final ia = _add(centre, 'ia', TaskClass.interactive);
+      async.flushMicrotasks();
+      expect(runner.started, [ia.id]);
+
+      centre.pause(tr.id);
+      expect(tr.state, TaskState.paused);
+      centre.resumeQueue();
+      async.flushMicrotasks();
+      expect(runner.started, unorderedEquals([ia.id, md.id, mt.id]));
+      expect(tr.state, TaskState.paused);
+
+      centre.resume(tr.id);
+      async.flushMicrotasks();
+      expect(tr.state, TaskState.running);
+
+      // Pausing a running task stops it; a resume while it settles does not
+      // start a second run.
+      centre.pause(tr.id);
+      expect(runner.cancelled, [tr.id]);
+      centre.resume(tr.id);
+      async.flushMicrotasks();
+      expect(runner.started.where((id) => id == tr.id), hasLength(2));
+      expect(tr.state, TaskState.running);
+      expect(tr.attempts, 1);
+    });
+  });
+
+  test('cancel queued and running tasks', () {
+    _withCentre((async, centre, runner) {
+      final a = _add(centre, 'a', TaskClass.metadata);
+      final b = _add(centre, 'b', TaskClass.metadata);
+      async.flushMicrotasks();
+      expect(runner.started, [a.id]);
+
+      centre.cancel(b.id);
+      expect(b.state, TaskState.cancelled);
+
+      centre.cancel(a.id);
+      expect(runner.cancelled, [a.id]);
+      async.flushMicrotasks();
+      expect(a.state, TaskState.cancelled);
+      expect(centre.live, isEmpty);
+      // The key is free again.
+      final again = _add(centre, 'a', TaskClass.metadata);
+      expect(again.id, isNot(a.id));
+    });
+  });
+
+  test('restore reloads live rows, reattaches running ones, prunes history', () {
+    final db = _db();
+    final store = TaskStore(db);
+    late int keptRunning, interrupted, queued, paused, recentDone;
+    _withCentre(store: store, (async, centre, runner) {
+      final r1 = _add(centre, 'r1', TaskClass.transfer, persistent: true);
+      final r2 = _add(centre, 'r2', TaskClass.transfer, persistent: true);
+      final q = _add(centre, 'q', TaskClass.transfer, persistent: true);
+      final p = _add(centre, 'p', TaskClass.transfer, persistent: true);
+      final d = _add(centre, 'd', TaskClass.interactive, persistent: true);
+      _add(centre, 'mem', TaskClass.maintenance); // not persistent
+      centre.pause(p.id);
+      async.flushMicrotasks();
+      runner.complete(d.id);
+      async.flushMicrotasks();
+      (keptRunning, interrupted, queued, paused, recentDone) = (
+        r1.id,
+        r2.id,
+        q.id,
+        p.id,
+        d.id,
+      );
+      // The app quits here with r1 and r2 running.
+    });
+    final day = const Duration(days: 1).inMilliseconds;
+    final old = _t0.millisecondsSinceEpoch - 31 * day;
+    db.execute(
+      "INSERT INTO tasks(kind, state, payload, created_at, updated_at) "
+      "VALUES ('fake', 'done', '{\"cls\":\"transfer\",\"key\":\"old\"}', ?, ?)",
+      [old, old],
+    );
+    final oldId = db.lastInsertRowId;
+
+    _withCentre(store: store, (async, centre, runner) {
+      runner.reattachResults[keptRunning] = TaskState.running;
+      centre.restore().ignore();
+      async.flushMicrotasks();
+
+      final byId = {for (final t in centre.live) t.id: t};
+      expect(
+        byId.keys,
+        unorderedEquals([keptRunning, interrupted, queued, paused]),
+      );
+      expect(byId[keptRunning]!.state, TaskState.running);
+      expect(byId[keptRunning]!.attempts, 1); // reattach is not a new attempt
+      expect(byId[interrupted]!.state, TaskState.paused);
+      expect(byId[interrupted]!.error, interruptedMessage);
+      expect(byId[paused]!.state, TaskState.paused);
+      // r1 holds one Transfer slot, so the queued row takes the other.
+      expect(runner.started, [keptRunning, queued]);
+
+      final ids = [for (final r in db.select('SELECT id FROM tasks')) r['id']];
+      expect(ids, isNot(contains(oldId)));
+      expect(ids, contains(recentDone));
+      List<TaskRecord>? history;
+      centre.history().then((h) => history = h).ignore();
+      async.flushMicrotasks();
+      expect(history!.map((t) => t.id), [recentDone]);
+    });
+    db.close();
+  });
+
+  for (final (name, cls, priority) in [
+    ('Interactive', TaskClass.interactive, 0),
+    ('priority-9 Transfer', TaskClass.transfer, 9),
+  ]) {
+    test('a listener enqueueing a $name task mid-pump keeps caps', () {
+      _withCentre((async, centre, runner) {
+        centre.pauseQueue();
+        final a = _add(centre, 'a', TaskClass.transfer);
+        _add(centre, 'b', TaskClass.transfer);
+        var fired = false;
+        centre.addListener(() {
+          if (fired || a.state != TaskState.running) return;
+          fired = true;
+          _add(centre, 'c', cls, priority: priority);
+        });
+        centre.resumeQueue();
+        async.flushMicrotasks();
+        expect(fired, isTrue);
+        expect(runner.maxRunning[TaskClass.transfer], 2);
+        expect(runner.started.toSet(), hasLength(runner.started.length));
+      });
+    });
+  }
+
+  test('pmset output parses to battery state', () {
+    expect(
+      parsePmsetOnBattery(
+        "Now drawing from 'Battery Power'\n -InternalBattery",
+      ),
+      isTrue,
+    );
+    expect(parsePmsetOnBattery("Now drawing from 'AC Power'\n"), isFalse);
+    expect(parsePmsetOnBattery(''), isNull);
+  });
+}
