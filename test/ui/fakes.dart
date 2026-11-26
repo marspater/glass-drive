@@ -59,6 +59,21 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   }
 
   @override
+  Future<P3ColorData> getAccentColorP3() async =>
+      P3ColorData.fromArgb(initialAccentArgb);
+
+  @override
+  Stream<P3ColorData> get accentColorP3Changes =>
+      accentController.stream.map(P3ColorData.fromArgb);
+
+  @override
+  Future<bool> openInPlayer(String filePath, {String? playerAppPath}) =>
+      openInIina(filePath);
+
+  @override
+  Future<bool> openTerminalWithCommand(String command) async => true;
+
+  @override
   Future<bool> revealInFinder(String filePath) async {
     revealedPaths.add(filePath);
     return true;
@@ -188,6 +203,35 @@ class FakeMountController implements MountController {
     );
     return true;
   }
+
+  RcloneBackendSettings _settings = RcloneBackendSettings.defaults();
+
+  @override
+  Future<RcloneBackendSettings> loadSettings() async => _settings;
+
+  @override
+  Future<MountApplyResult> applySettingsAndRemount(
+    RcloneBackendSettings settings,
+  ) async {
+    _settings = settings;
+    return MountApplyResult(success: true, status: status);
+  }
+
+  @override
+  Future<RcloneBackendSettings> resetSettingsToDefaults() async {
+    _settings = RcloneBackendSettings.defaults();
+    return _settings;
+  }
+
+  @override
+  Future<List<String>> listRemotes({
+    String? rcloneBinaryPath,
+    String? rcloneConfigPath,
+  }) async =>
+      const <String>['gdrive'];
+
+  @override
+  Future<String> readRecentMountLogs({int maxLines = 40}) async => '';
 }
 
 /// Lightweight in-memory [DriveLibraryService] supporting folders, scopes,
@@ -498,6 +542,21 @@ class FakeDriveLibraryService implements DriveLibraryService {
     _downloadsController.add(List<DownloadJob>.of(_downloads));
     return job;
   }
+
+  @override
+  void updateBackendSettings(RcloneBackendSettings settings) {}
+
+  @override
+  Future<DownloadJob> retryDownload(DriveVideo video) => startDownload(video);
+
+  @override
+  Future<List<String>> getRecentSearches() async => const <String>[];
+
+  @override
+  Future<void> saveRecentSearch(String query) async {}
+
+  @override
+  Future<void> clearRecentSearches() async {}
 
   @override
   Future<void> cancelDownload(String videoId) async {

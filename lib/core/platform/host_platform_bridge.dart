@@ -12,14 +12,18 @@ enum GlassVariant {
 abstract class HostPlatformBridge {
   Future<int> getAccentColorArgb();
   Stream<int> get accentColorChanges;
+  Future<P3ColorData> getAccentColorP3();
+  Stream<P3ColorData> get accentColorP3Changes;
   Future<bool> supportsLiquidGlass();
   Future<void> showQuickLook(String filePath);
   Future<bool> openInIina(String filePath);
+  Future<bool> openInPlayer(String filePath, {String? playerAppPath});
   Future<bool> revealInFinder(String filePath);
   Future<bool> openUrl(String url);
+  Future<bool> openTerminalWithCommand(String command);
   Future<void> copyToClipboard(String text);
   Future<void> setWindowTitle(String title);
-  Future<void> performWindowDrag() async {}
+  Future<void> performWindowDrag();
 
   Widget buildGlassSurface({
     required GlassVariant variant,
@@ -34,4 +38,14 @@ abstract class MountController {
   Future<MountStatus> startOrRestartMount();
   Future<int> clearVfsStreamingCache();
   Future<bool> updateMountHost(String newHost);
+  Future<RcloneBackendSettings> loadSettings();
+  Future<MountApplyResult> applySettingsAndRemount(
+    RcloneBackendSettings settings,
+  );
+  Future<RcloneBackendSettings> resetSettingsToDefaults();
+  Future<List<String>> listRemotes({
+    String? rcloneBinaryPath,
+    String? rcloneConfigPath,
+  });
+  Future<String> readRecentMountLogs({int maxLines = 40});
 }

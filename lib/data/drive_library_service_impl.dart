@@ -169,6 +169,21 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
+  void updateBackendSettings(RcloneBackendSettings settings) {}
+
+  @override
+  Future<DownloadJob> retryDownload(DriveVideo video) => startDownload(video);
+
+  @override
+  Future<List<String>> getRecentSearches() async => const <String>[];
+
+  @override
+  Future<void> saveRecentSearch(String query) async {}
+
+  @override
+  Future<void> clearRecentSearches() async {}
+
+  @override
   Future<void> cancelDownload(String videoId) {
     return _downloader.cancelDownload(videoId);
   }

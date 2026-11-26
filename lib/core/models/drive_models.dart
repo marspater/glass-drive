@@ -32,11 +32,56 @@ enum SyncPhase {
   error,
 }
 
+enum SyncErrorKind {
+  none,
+  oauthExpired,
+  networkOffline,
+  rateLimited,
+  configMissing,
+  sqliteBusy,
+  unknown,
+}
+
 enum DownloadState {
   downloading,
   done,
   error,
   cancelled,
+}
+
+/// Floating-point Display P3 (or sRGB fallback) color payload bridged from macOS AppKit.
+class P3ColorData {
+  const P3ColorData({
+    required this.r,
+    required this.g,
+    required this.b,
+    this.a = 1.0,
+    this.isDisplayP3 = true,
+  });
+
+  factory P3ColorData.fromArgb(int argb, {bool isDisplayP3 = false}) {
+    return P3ColorData(
+      a: ((argb >> 24) & 0xFF) / 255.0,
+      r: ((argb >> 16) & 0xFF) / 255.0,
+      g: ((argb >> 8) & 0xFF) / 255.0,
+      b: (argb & 0xFF) / 255.0,
+      isDisplayP3: isDisplayP3,
+    );
+  }
+
+  final double r;
+  final double g;
+  final double b;
+  final double a;
+  final bool isDisplayP3;
+
+  int toArgb() {
+    final ia = (a.clamp(0.0, 1.0) * 255.0).round() & 0xFF;
+    final ir = (r.clamp(0.0, 1.0) * 255.0).round() & 0xFF;
+    final ig = (g.clamp(0.0, 1.0) * 255.0).round() & 0xFF;
+    final ib = (b.clamp(0.0, 1.0) * 255.0).round() & 0xFF;
+    return (ia << 24) | (ir << 16) | (ig << 8) | ib;
+  }
 }
 
 class DriveFolder {
@@ -47,7 +92,7 @@ class DriveFolder {
     required this.relPath,
     required this.directCount,
     required this.totalCount,
-    this.children = const [],
+    this.children = const <DriveFolder>[],
   });
 
   final String id;
@@ -65,7 +110,7 @@ class SubfolderCard {
     required this.name,
     required this.relPath,
     required this.videoCount,
-    this.previewVideoIds = const [],
+    this.previewVideoIds = const <String>[],
   });
 
   final String id;
@@ -149,6 +194,7 @@ class VideoQuery {
     this.folderId = '',
     this.recursive = false,
     this.searchQuery = '',
+    this.searchAllDrive = false,
     this.sort = VideoSort.modifiedDesc,
     this.limit = 5000,
     this.offset = 0,
@@ -158,6 +204,7 @@ class VideoQuery {
   final String folderId;
   final bool recursive;
   final String searchQuery;
+  final bool searchAllDrive;
   final VideoSort sort;
   final int limit;
   final int offset;
@@ -167,6 +214,7 @@ class VideoQuery {
     String? folderId,
     bool? recursive,
     String? searchQuery,
+    bool? searchAllDrive,
     VideoSort? sort,
     int? limit,
     int? offset,
@@ -176,6 +224,7 @@ class VideoQuery {
       folderId: folderId ?? this.folderId,
       recursive: recursive ?? this.recursive,
       searchQuery: searchQuery ?? this.searchQuery,
+      searchAllDrive: searchAllDrive ?? this.searchAllDrive,
       sort: sort ?? this.sort,
       limit: limit ?? this.limit,
       offset: offset ?? this.offset,
@@ -191,6 +240,8 @@ class VideoQueryResult {
     required this.total,
     required this.limit,
     required this.offset,
+    this.matchedTerms = const <String>[],
+    this.queryElapsedMs = 0,
   });
 
   final List<BreadcrumbItem> breadcrumbs;
@@ -199,6 +250,8 @@ class VideoQueryResult {
   final int total;
   final int limit;
   final int offset;
+  final List<String> matchedTerms;
+  final int queryElapsedMs;
 }
 
 class FolderTreeResult {
@@ -252,6 +305,10 @@ class SyncStatus {
     this.fetched = 0,
     this.failed = 0,
     this.error,
+    this.errorKind = SyncErrorKind.none,
+    this.recoveryActionLabel,
+    this.recoveryCommand,
+    this.updatedThumbVideoIds = const <String>[],
   });
 
   final bool running;
@@ -261,6 +318,10 @@ class SyncStatus {
   final int fetched;
   final int failed;
   final String? error;
+  final SyncErrorKind errorKind;
+  final String? recoveryActionLabel;
+  final String? recoveryCommand;
+  final List<String> updatedThumbVideoIds;
 
   double get progress {
     if (totalToFetch <= 0) return running ? 0 : 1;
@@ -310,6 +371,11 @@ class MountStatus {
     required this.vfsCachePolicy,
     required this.launchAgentLoaded,
     this.error,
+    this.freeDiskBytes = 0,
+    this.availableRemotes = const <String>['gdrive'],
+    this.recentLogTail,
+    this.rcloneBinaryExists = true,
+    this.rcloneConfigExists = true,
   });
 
   final bool mounted;
@@ -319,11 +385,306 @@ class MountStatus {
   final String vfsCachePolicy;
   final bool launchAgentLoaded;
   final String? error;
+  final int freeDiskBytes;
+  final List<String> availableRemotes;
+  final String? recentLogTail;
+  final bool rcloneBinaryExists;
+  final bool rcloneConfigExists;
+}
+
+class RcloneBackendSettings {
+  const RcloneBackendSettings({
+    required this.remoteName,
+    required this.rcloneBinaryPath,
+    required this.rcloneConfigPath,
+    required this.mountDir,
+    required this.mountHost,
+    required this.downloadsDir,
+    required this.preferredPlayerApp,
+    required this.vfsCacheMode,
+    required this.vfsCacheMaxAge,
+    required this.vfsCacheMaxSize,
+    required this.vfsCacheMinFreeSpace,
+    required this.vfsReadChunkSize,
+    required this.vfsReadChunkSizeLimit,
+    required this.vfsReadAhead,
+    required this.bufferSize,
+    required this.dirCacheTime,
+    required this.pollInterval,
+    required this.readOnly,
+    required this.bwLimit,
+    required this.multiThreadStreams,
+    required this.maxConcurrentDownloads,
+    required this.thumbSyncConcurrency,
+    required this.autoSyncOnLaunch,
+  });
+
+  factory RcloneBackendSettings.defaults({String homeDir = '/Users/marspater'}) {
+    return RcloneBackendSettings(
+      remoteName: 'gdrive',
+      rcloneBinaryPath: '/opt/homebrew/bin/rclone',
+      rcloneConfigPath: '$homeDir/.config/rclone/rclone.conf',
+      mountDir: '$homeDir/RcloneDrive',
+      mountHost: 'totally-homework.localhost',
+      downloadsDir: '$homeDir/Downloads',
+      preferredPlayerApp: '/Applications/IINA.app',
+      vfsCacheMode: 'full',
+      vfsCacheMaxAge: '24h',
+      vfsCacheMaxSize: '4G',
+      vfsCacheMinFreeSpace: '10G',
+      vfsReadChunkSize: '1M',
+      vfsReadChunkSizeLimit: '64M',
+      vfsReadAhead: '16M',
+      bufferSize: '16M',
+      dirCacheTime: '15m',
+      pollInterval: '1m',
+      readOnly: false,
+      bwLimit: '',
+      multiThreadStreams: 8,
+      maxConcurrentDownloads: 2,
+      thumbSyncConcurrency: 16,
+      autoSyncOnLaunch: false,
+    );
+  }
+
+  factory RcloneBackendSettings.fromJson(
+    Map<String, dynamic> json, {
+    String homeDir = '/Users/marspater',
+  }) {
+    final d = RcloneBackendSettings.defaults(homeDir: homeDir);
+    return RcloneBackendSettings(
+      remoteName: (json['remoteName'] as String?) ?? d.remoteName,
+      rcloneBinaryPath:
+          (json['rcloneBinaryPath'] as String?) ?? d.rcloneBinaryPath,
+      rcloneConfigPath:
+          (json['rcloneConfigPath'] as String?) ?? d.rcloneConfigPath,
+      mountDir: (json['mountDir'] as String?) ?? d.mountDir,
+      mountHost: (json['mountHost'] as String?) ?? d.mountHost,
+      downloadsDir: (json['downloadsDir'] as String?) ?? d.downloadsDir,
+      preferredPlayerApp:
+          (json['preferredPlayerApp'] as String?) ?? d.preferredPlayerApp,
+      vfsCacheMode: (json['vfsCacheMode'] as String?) ?? d.vfsCacheMode,
+      vfsCacheMaxAge: (json['vfsCacheMaxAge'] as String?) ?? d.vfsCacheMaxAge,
+      vfsCacheMaxSize: (json['vfsCacheMaxSize'] as String?) ?? d.vfsCacheMaxSize,
+      vfsCacheMinFreeSpace:
+          (json['vfsCacheMinFreeSpace'] as String?) ?? d.vfsCacheMinFreeSpace,
+      vfsReadChunkSize:
+          (json['vfsReadChunkSize'] as String?) ?? d.vfsReadChunkSize,
+      vfsReadChunkSizeLimit:
+          (json['vfsReadChunkSizeLimit'] as String?) ?? d.vfsReadChunkSizeLimit,
+      vfsReadAhead: (json['vfsReadAhead'] as String?) ?? d.vfsReadAhead,
+      bufferSize: (json['bufferSize'] as String?) ?? d.bufferSize,
+      dirCacheTime: (json['dirCacheTime'] as String?) ?? d.dirCacheTime,
+      pollInterval: (json['pollInterval'] as String?) ?? d.pollInterval,
+      readOnly: (json['readOnly'] as bool?) ?? d.readOnly,
+      bwLimit: (json['bwLimit'] as String?) ?? d.bwLimit,
+      multiThreadStreams:
+          (json['multiThreadStreams'] as int?) ?? d.multiThreadStreams,
+      maxConcurrentDownloads:
+          (json['maxConcurrentDownloads'] as int?) ?? d.maxConcurrentDownloads,
+      thumbSyncConcurrency:
+          (json['thumbSyncConcurrency'] as int?) ?? d.thumbSyncConcurrency,
+      autoSyncOnLaunch:
+          (json['autoSyncOnLaunch'] as bool?) ?? d.autoSyncOnLaunch,
+    );
+  }
+
+  final String remoteName;
+  final String rcloneBinaryPath;
+  final String rcloneConfigPath;
+  final String mountDir;
+  final String mountHost;
+  final String downloadsDir;
+  final String preferredPlayerApp;
+  final String vfsCacheMode;
+  final String vfsCacheMaxAge;
+  final String vfsCacheMaxSize;
+  final String vfsCacheMinFreeSpace;
+  final String vfsReadChunkSize;
+  final String vfsReadChunkSizeLimit;
+  final String vfsReadAhead;
+  final String bufferSize;
+  final String dirCacheTime;
+  final String pollInterval;
+  final bool readOnly;
+  final String bwLimit;
+  final int multiThreadStreams;
+  final int maxConcurrentDownloads;
+  final int thumbSyncConcurrency;
+  final bool autoSyncOnLaunch;
+
+  RcloneBackendSettings copyWith({
+    String? remoteName,
+    String? rcloneBinaryPath,
+    String? rcloneConfigPath,
+    String? mountDir,
+    String? mountHost,
+    String? downloadsDir,
+    String? preferredPlayerApp,
+    String? vfsCacheMode,
+    String? vfsCacheMaxAge,
+    String? vfsCacheMaxSize,
+    String? vfsCacheMinFreeSpace,
+    String? vfsReadChunkSize,
+    String? vfsReadChunkSizeLimit,
+    String? vfsReadAhead,
+    String? bufferSize,
+    String? dirCacheTime,
+    String? pollInterval,
+    bool? readOnly,
+    String? bwLimit,
+    int? multiThreadStreams,
+    int? maxConcurrentDownloads,
+    int? thumbSyncConcurrency,
+    bool? autoSyncOnLaunch,
+  }) {
+    return RcloneBackendSettings(
+      remoteName: remoteName ?? this.remoteName,
+      rcloneBinaryPath: rcloneBinaryPath ?? this.rcloneBinaryPath,
+      rcloneConfigPath: rcloneConfigPath ?? this.rcloneConfigPath,
+      mountDir: mountDir ?? this.mountDir,
+      mountHost: mountHost ?? this.mountHost,
+      downloadsDir: downloadsDir ?? this.downloadsDir,
+      preferredPlayerApp: preferredPlayerApp ?? this.preferredPlayerApp,
+      vfsCacheMode: vfsCacheMode ?? this.vfsCacheMode,
+      vfsCacheMaxAge: vfsCacheMaxAge ?? this.vfsCacheMaxAge,
+      vfsCacheMaxSize: vfsCacheMaxSize ?? this.vfsCacheMaxSize,
+      vfsCacheMinFreeSpace: vfsCacheMinFreeSpace ?? this.vfsCacheMinFreeSpace,
+      vfsReadChunkSize: vfsReadChunkSize ?? this.vfsReadChunkSize,
+      vfsReadChunkSizeLimit:
+          vfsReadChunkSizeLimit ?? this.vfsReadChunkSizeLimit,
+      vfsReadAhead: vfsReadAhead ?? this.vfsReadAhead,
+      bufferSize: bufferSize ?? this.bufferSize,
+      dirCacheTime: dirCacheTime ?? this.dirCacheTime,
+      pollInterval: pollInterval ?? this.pollInterval,
+      readOnly: readOnly ?? this.readOnly,
+      bwLimit: bwLimit ?? this.bwLimit,
+      multiThreadStreams: multiThreadStreams ?? this.multiThreadStreams,
+      maxConcurrentDownloads:
+          maxConcurrentDownloads ?? this.maxConcurrentDownloads,
+      thumbSyncConcurrency: thumbSyncConcurrency ?? this.thumbSyncConcurrency,
+      autoSyncOnLaunch: autoSyncOnLaunch ?? this.autoSyncOnLaunch,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'remoteName': remoteName,
+        'rcloneBinaryPath': rcloneBinaryPath,
+        'rcloneConfigPath': rcloneConfigPath,
+        'mountDir': mountDir,
+        'mountHost': mountHost,
+        'downloadsDir': downloadsDir,
+        'preferredPlayerApp': preferredPlayerApp,
+        'vfsCacheMode': vfsCacheMode,
+        'vfsCacheMaxAge': vfsCacheMaxAge,
+        'vfsCacheMaxSize': vfsCacheMaxSize,
+        'vfsCacheMinFreeSpace': vfsCacheMinFreeSpace,
+        'vfsReadChunkSize': vfsReadChunkSize,
+        'vfsReadChunkSizeLimit': vfsReadChunkSizeLimit,
+        'vfsReadAhead': vfsReadAhead,
+        'bufferSize': bufferSize,
+        'dirCacheTime': dirCacheTime,
+        'pollInterval': pollInterval,
+        'readOnly': readOnly,
+        'bwLimit': bwLimit,
+        'multiThreadStreams': multiThreadStreams,
+        'maxConcurrentDownloads': maxConcurrentDownloads,
+        'thumbSyncConcurrency': thumbSyncConcurrency,
+        'autoSyncOnLaunch': autoSyncOnLaunch,
+      };
+
+  static final RegExp _hostRegex = RegExp(r'^[a-zA-Z0-9.-]+$');
+  static final RegExp _sizeRegex = RegExp(r'^\d+(\.\d+)?[KMGTP]?$', caseSensitive: false);
+  static final RegExp _durRegex = RegExp(r'^\d+[smhdw]$', caseSensitive: false);
+
+  String? validate() {
+    if (remoteName.trim().isEmpty || remoteName.contains(':')) {
+      return 'Remote name must be non-empty without a trailing colon.';
+    }
+    final host = mountHost.trim();
+    if (host.isEmpty ||
+        host.length > 253 ||
+        host.startsWith('-') ||
+        host.startsWith('.') ||
+        host.endsWith('.') ||
+        !_hostRegex.hasMatch(host)) {
+      return 'Invalid MOUNT_HOST hostname.';
+    }
+    if (!<String>{'full', 'writes', 'minimal', 'off'}.contains(vfsCacheMode)) {
+      return 'VFS cache mode must be full, writes, minimal, or off.';
+    }
+    if (!_durRegex.hasMatch(vfsCacheMaxAge.trim())) {
+      return 'VFS max age must look like 6h, 24h, 72h, or 7d.';
+    }
+    if (!_sizeRegex.hasMatch(vfsCacheMaxSize.trim()) ||
+        !_sizeRegex.hasMatch(vfsCacheMinFreeSpace.trim()) ||
+        !_sizeRegex.hasMatch(vfsReadChunkSize.trim()) ||
+        !_sizeRegex.hasMatch(vfsReadChunkSizeLimit.trim()) ||
+        !_sizeRegex.hasMatch(vfsReadAhead.trim()) ||
+        !_sizeRegex.hasMatch(bufferSize.trim())) {
+      return 'Size fields must be valid rclone sizes (e.g. 1M, 64M, 4G).';
+    }
+    if (!_durRegex.hasMatch(dirCacheTime.trim()) ||
+        !_durRegex.hasMatch(pollInterval.trim())) {
+      return 'Dir cache time and poll interval must be valid durations (e.g. 15m, 1m).';
+    }
+    if (bwLimit.trim().isNotEmpty && !_sizeRegex.hasMatch(bwLimit.trim())) {
+      return 'Bandwidth limit must be empty or a valid size/s (e.g. 50M).';
+    }
+    if (multiThreadStreams < 1 || multiThreadStreams > 16) {
+      return 'Multi-thread streams must be between 1 and 16.';
+    }
+    if (maxConcurrentDownloads < 1 || maxConcurrentDownloads > 4) {
+      return 'Max concurrent downloads must be between 1 and 4.';
+    }
+    if (thumbSyncConcurrency < 4 || thumbSyncConcurrency > 24) {
+      return 'Thumbnail sync concurrency must be between 4 and 24.';
+    }
+    return null;
+  }
+
+  String buildServeNfsCommandPreview() {
+    final parts = <String>[
+      rcloneBinaryPath,
+      'serve nfs ${remoteName.trim()}:',
+      '--addr 127.0.0.1:\${PORT}',
+      '--vfs-cache-mode $vfsCacheMode',
+      '--vfs-cache-max-size $vfsCacheMaxSize',
+      '--vfs-cache-min-free-space $vfsCacheMinFreeSpace',
+      '--vfs-cache-max-age $vfsCacheMaxAge',
+      '--vfs-cache-poll-interval 1m',
+      '--vfs-read-chunk-size $vfsReadChunkSize',
+      '--vfs-read-chunk-size-limit $vfsReadChunkSizeLimit',
+      '--vfs-read-ahead $vfsReadAhead',
+      '--buffer-size $bufferSize',
+      '--dir-cache-time $dirCacheTime',
+      '--poll-interval $pollInterval',
+      '--vfs-fast-fingerprint',
+      if (readOnly) '--read-only',
+      if (bwLimit.trim().isNotEmpty) '--bwlimit ${bwLimit.trim()}',
+      '--log-level NOTICE',
+    ];
+    return parts.join(' \\\n  ');
+  }
+}
+
+class MountApplyResult {
+  const MountApplyResult({
+    required this.success,
+    required this.status,
+    this.rolledBack = false,
+    this.error,
+  });
+
+  final bool success;
+  final MountStatus status;
+  final bool rolledBack;
+  final String? error;
 }
 
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const units = <String>['B', 'KB', 'MB', 'GB', 'TB'];
   var value = bytes.toDouble();
   var idx = 0;
   while (value >= 1024 && idx < units.length - 1) {

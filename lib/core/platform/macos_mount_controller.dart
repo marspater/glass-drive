@@ -213,6 +213,32 @@ class MacosMountController implements MountController {
     return status.mounted && status.mountHost == trimmed;
   }
 
+  @override
+  Future<RcloneBackendSettings> loadSettings() async =>
+      RcloneBackendSettings.defaults(homeDir: _homeDir);
+
+  @override
+  Future<MountApplyResult> applySettingsAndRemount(
+    RcloneBackendSettings settings,
+  ) async {
+    final status = await getStatus();
+    return MountApplyResult(success: status.mounted, status: status);
+  }
+
+  @override
+  Future<RcloneBackendSettings> resetSettingsToDefaults() async =>
+      RcloneBackendSettings.defaults(homeDir: _homeDir);
+
+  @override
+  Future<List<String>> listRemotes({
+    String? rcloneBinaryPath,
+    String? rcloneConfigPath,
+  }) async =>
+      const <String>['gdrive'];
+
+  @override
+  Future<String> readRecentMountLogs({int maxLines = 40}) async => '';
+
   Future<bool> _pollUntilMounted({int maxAttempts = 25}) async {
     for (var i = 0; i < maxAttempts; i++) {
       if (await _isMounted()) {

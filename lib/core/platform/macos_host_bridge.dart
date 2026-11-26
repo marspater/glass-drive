@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';
 
 class MacosHostBridge implements HostPlatformBridge {
@@ -92,6 +93,23 @@ class MacosHostBridge implements HostPlatformBridge {
       return false;
     }
   }
+
+  @override
+  Future<P3ColorData> getAccentColorP3() async {
+    final argb = await getAccentColorArgb();
+    return P3ColorData.fromArgb(argb);
+  }
+
+  @override
+  Stream<P3ColorData> get accentColorP3Changes =>
+      accentColorChanges.map(P3ColorData.fromArgb);
+
+  @override
+  Future<bool> openInPlayer(String filePath, {String? playerAppPath}) =>
+      openInIina(filePath);
+
+  @override
+  Future<bool> openTerminalWithCommand(String command) async => false;
 
   @override
   Future<bool> revealInFinder(String filePath) async {
