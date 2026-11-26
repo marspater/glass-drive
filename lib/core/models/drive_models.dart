@@ -1,4 +1,13 @@
+import 'dart:io' show Platform;
 import 'dart:math' as math;
+
+/// POSIX single-quote [value] so a shell reads it as one literal word.
+String shellQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
+
+/// `$HOME`, or a StateError (this is a personal macOS app; HOME always exists).
+String requireHomeDir() =>
+    Platform.environment['HOME'] ??
+    (throw StateError('HOME environment variable is not set.'));
 
 enum LibraryScope { myDrive, allVideos, recentlyWatched, sharedWebOnly }
 
@@ -403,9 +412,8 @@ class RcloneBackendSettings {
     required this.autoSyncOnLaunch,
   });
 
-  factory RcloneBackendSettings.defaults({
-    String homeDir = '/Users/marspater',
-  }) {
+  factory RcloneBackendSettings.defaults({String? homeDir}) {
+    homeDir ??= requireHomeDir();
     return RcloneBackendSettings(
       remoteName: 'gdrive',
       rcloneBinaryPath: '/opt/homebrew/bin/rclone',
@@ -435,8 +443,9 @@ class RcloneBackendSettings {
 
   factory RcloneBackendSettings.fromJson(
     Map<String, dynamic> json, {
-    String homeDir = '/Users/marspater',
+    String? homeDir,
   }) {
+    homeDir ??= requireHomeDir();
     final d = RcloneBackendSettings.defaults(homeDir: homeDir);
     return RcloneBackendSettings(
       remoteName: (json['remoteName'] as String?) ?? d.remoteName,
@@ -587,9 +596,13 @@ class RcloneBackendSettings {
   );
   static final RegExp _durRegex = RegExp(r'^\d+[smhdw]$', caseSensitive: false);
 
+  static final RegExp remoteNameRegex = RegExp(
+    r'^[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,63}$',
+  );
+
   String? validate() {
-    if (remoteName.trim().isEmpty || remoteName.contains(':')) {
-      return 'Remote name must be non-empty without a trailing colon.';
+    if (!remoteNameRegex.hasMatch(remoteName.trim())) {
+      return 'Remote name must be 1-64 letters, digits, or _ . + @ - (no colon or spaces).';
     }
     final host = mountHost.trim();
     if (host.isEmpty ||

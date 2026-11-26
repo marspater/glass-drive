@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import '../core/logging/app_logger.dart';
+
 /// Thrown when Google OAuth returns `invalid_grant` (e.g. 7-day Testing-mode refresh token expiry).
 class OAuthExpiredException implements Exception {
   const OAuthExpiredException(this.message, {required this.remoteName});
@@ -105,6 +107,20 @@ class RcloneOAuthConfig {
     );
   }
 
+  /// chmod 600 [confPath] if group/other can access it.
+  static void _tightenPermissions(String confPath) {
+    try {
+      if (tightenFilePermissions(confPath)) {
+        AppLogger.instance.warn(
+          'RcloneConfig',
+          'rclone.conf was readable by others; permissions set to 0600',
+        );
+      }
+    } catch (_) {
+      // Best effort; never block reading the config.
+    }
+  }
+
   /// Reads `[remoteName]` from [confPath] in read-only mode.
   static RcloneOAuthConfig loadFromFile(
     String confPath, {
@@ -114,6 +130,7 @@ class RcloneOAuthConfig {
     if (!file.existsSync()) {
       throw ConfigMissingException('rclone.conf not found at $confPath');
     }
+    _tightenPermissions(confPath);
     try {
       return RcloneOAuthConfig.parseIni(
         file.readAsStringSync(),
@@ -200,7 +217,7 @@ class GoogleTokenManager {
         );
       }
       throw HttpException(
-        'OAuth token refresh failed (${resp.statusCode}): ${resp.body}',
+        'OAuth token refresh failed (${resp.statusCode}): ${redactAndCap(resp.body)}',
       );
     }
 
@@ -215,4 +232,12 @@ class GoogleTokenManager {
     _expiresAt = DateTime.now().add(Duration(seconds: expiresIn));
     return token;
   }
+}
+
+/// Sets [path] to 0600 when its mode has any group/other bits. Returns true if changed.
+bool tightenFilePermissions(String path) {
+  final mode = File(path).statSync().mode & 0x1ff;
+  if (mode & 0x3f == 0) return false;
+  final r = Process.runSync('/bin/chmod', <String>['600', path]);
+  return r.exitCode == 0;
 }

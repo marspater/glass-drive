@@ -166,7 +166,7 @@ class GalleryController extends ChangeNotifier {
 
   String get oauthReconnectCommand =>
       _syncStatus.recoveryCommand ??
-      'rclone config reconnect ${_backendSettings.remoteName}:';
+      'rclone config reconnect ${shellQuote('${_backendSettings.remoteName}:')}';
 
   bool get hasOauthExpiredError =>
       _syncStatus.phase == SyncPhase.error &&

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Local pre-push gate: flutter analyze, then flutter test. Bypass only with `git push --no-verify`.
+# Enable per clone: git config core.hooksPath tool/hooks
+
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+echo "pre-push: flutter analyze"
+if ! flutter analyze; then
+  echo "pre-push: flutter analyze failed, push aborted. Fix the issues, or bypass with: git push --no-verify" >&2
+  exit 1
+fi
+
+echo "pre-push: flutter test"
+if ! flutter test; then
+  echo "pre-push: flutter test failed, push aborted. Fix the tests, or bypass with: git push --no-verify" >&2
+  exit 1
+fi
+
+echo "pre-push: analyze and tests passed"

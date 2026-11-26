@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/models/drive_models.dart';
+import 'migrations.dart';
 import 'path_utils.dart';
 import 'smart_search_parser.dart';
 
@@ -52,55 +53,9 @@ T withSqliteBusyRetry<T>(
   throw StateError('Unreachable');
 }
 
-/// Ensures the permanent schema, indexes, and FTS5 table exist without dropping existing data.
-void ensureLibrarySchema(Database db) {
-  db.execute('''
-    CREATE TABLE IF NOT EXISTS meta (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS folders (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      parent_id TEXT,
-      rel_path TEXT,
-      in_my_drive INTEGER NOT NULL DEFAULT 0,
-      modified_time TEXT
-    );
-
-    CREATE TABLE IF NOT EXISTS videos (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      parent_id TEXT,
-      rel_path TEXT,
-      in_my_drive INTEGER NOT NULL DEFAULT 0,
-      mime_type TEXT,
-      size INTEGER DEFAULT 0,
-      modified_time TEXT,
-      duration_ms INTEGER DEFAULT 0,
-      width INTEGER DEFAULT 0,
-      height INTEGER DEFAULT 0,
-      thumb_status TEXT DEFAULT 'pending',
-      thumb_modified TEXT,
-      last_opened INTEGER DEFAULT 0
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id);
-    CREATE INDEX IF NOT EXISTS idx_videos_parent ON videos(parent_id);
-    CREATE INDEX IF NOT EXISTS idx_videos_rel_path ON videos(rel_path);
-    CREATE INDEX IF NOT EXISTS idx_videos_in_my_drive ON videos(in_my_drive);
-    CREATE INDEX IF NOT EXISTS idx_videos_modified ON videos(modified_time DESC);
-    CREATE INDEX IF NOT EXISTS idx_videos_last_opened ON videos(last_opened DESC);
-
-    CREATE VIRTUAL TABLE IF NOT EXISTS videos_fts USING fts5(
-      video_id UNINDEXED,
-      name,
-      rel_path,
-      tokenize='unicode61 remove_diacritics 2'
-    );
-  ''');
-}
+/// Brings the schema to the latest version (see migrations.dart), backing up
+/// existing data first. Throws [StateError] for a DB from a newer app.
+void ensureLibrarySchema(Database db) => runLibraryMigrations(db);
 
 /// Rebuilds `videos_fts` from `videos` inside the caller's transaction (or standalone).
 void rebuildVideosFts(Database db) {

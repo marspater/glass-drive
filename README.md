@@ -1,17 +1,52 @@
-# drive_glass
+# Glass Drive
 
-A new Flutter project.
+A personal macOS app, written in Dart and Flutter: a visual browser, streamer and fast downloader for a Google Drive mounted through rclone.
 
-## Getting Started
+Google Drive's power, macOS Liquid Glass craft.
 
-This project is a starting point for a Flutter application.
+## Requirements
 
-A few resources to get you started if this is your first Flutter project:
+- macOS 27
+- Xcode 27
+- Flutter 3.50.1, Dart 3.14
+- rclone at `/opt/homebrew/bin/rclone`, with the Drive remote configured in `~/.config/rclone/rclone.conf`
+- IINA (optional, for playback)
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Build and run
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```sh
+flutter pub get
+flutter run -d macos        # debug run
+flutter build macos         # release build
+```
+
+## Tests
+
+```sh
+flutter analyze
+flutter test
+```
+
+A local pre-push gate runs both before every push. It lives in `tool/hooks/pre-push`. Enable it once per clone (a symlink, so a global `core.hooksPath` that chains to `.git/hooks` keeps working):
+
+```sh
+ln -sf ../../tool/hooks/pre-push .git/hooks/pre-push
+```
+
+To skip it for a single push, use git's own bypass: `git push --no-verify`.
+
+## Project rules
+
+- No CocoaPods. macOS plugins use Flutter Swift Package Manager.
+- App Sandbox is disabled. This is a personal app and it needs `rclone.conf`, `~/RcloneDrive` and `~/Library/Application Support/DriveGallery/`.
+- No hosted CI. Checks run locally, through the pre-push hook.
+- File operations go to the Trash only. Nothing is permanently deleted.
+
+## Layout
+
+- `lib/core`: logging, models, platform bridges (macOS mount and host), services
+- `lib/data`: library database, Drive sync, rclone config and downloader
+- `lib/ui`: app shell, state, theme, widgets and utils
+- `lib/main.dart`: app entry point
+- `macos/Runner`: macOS host app, entitlements and Swift plugin glue
+- `tool/hooks`: local git hooks
