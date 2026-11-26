@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
@@ -8,10 +11,10 @@ import '../utils/formatters.dart';
 
 /// Liquid Glass Settings sheet/popover (`GlassVariant.popover`).
 ///
-/// Surfaces live RcloneDrive mount diagnostics, one-click Start/Restart/Remount,
-/// clear separation of the Permanent Thumbnail Store vs Temporary rclone VFS
-/// Streaming Cache (with 24h sliding cache policy and safe cache clear), and a
-/// `MOUNT_HOST` viewer/editor.
+/// Surfaces live RcloneDrive mount diagnostics, one-click Start/Restart/Remount
+/// with completion checkmark feedback, a sleek segmented storage comparison bar
+/// contrasting the Permanent Thumbnail Store vs Temporary VFS Streaming Cache
+/// (24h sliding policy + confirmation-gated clear), and a `MOUNT_HOST` editor.
 class SettingsSheet extends StatefulWidget {
   const SettingsSheet({
     super.key,
@@ -31,6 +34,14 @@ class _SettingsSheetState extends State<SettingsSheet> {
   String? _hostValidationError;
   bool _confirmingClearCache = false;
   bool _hostDirty = false;
+
+  bool _remountCompleted = false;
+  bool _clearCacheCompleted = false;
+  bool _saveHostCompleted = false;
+
+  Timer? _remountFeedbackTimer;
+  Timer? _clearFeedbackTimer;
+  Timer? _saveHostFeedbackTimer;
 
   @override
   void initState() {
@@ -62,8 +73,34 @@ class _SettingsSheetState extends State<SettingsSheet> {
   @override
   void dispose() {
     widget.controller.removeListener(_syncHostFieldFromStatus);
+    _remountFeedbackTimer?.cancel();
+    _clearFeedbackTimer?.cancel();
+    _saveHostFeedbackTimer?.cancel();
     _hostController.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleRemount() async {
+    await widget.controller.startOrRestartMount();
+    if (!mounted) return;
+    if (widget.controller.mountStatus?.mounted ?? false) {
+      _remountFeedbackTimer?.cancel();
+      setState(() => _remountCompleted = true);
+      _remountFeedbackTimer = Timer(const Duration(milliseconds: 1800), () {
+        if (mounted) setState(() => _remountCompleted = false);
+      });
+    }
+  }
+
+  Future<void> _handleConfirmClearCache() async {
+    setState(() => _confirmingClearCache = false);
+    await widget.controller.clearVfsStreamingCache();
+    if (!mounted) return;
+    _clearFeedbackTimer?.cancel();
+    setState(() => _clearCacheCompleted = true);
+    _clearFeedbackTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted) setState(() => _clearCacheCompleted = false);
+    });
   }
 
   Future<void> _saveMountHost() async {
@@ -78,7 +115,14 @@ class _SettingsSheetState extends State<SettingsSheet> {
     setState(() => _hostValidationError = null);
     final ok = await widget.controller.updateMountHost(trimmed);
     if (ok && mounted) {
-      setState(() => _hostDirty = false);
+      _saveHostFeedbackTimer?.cancel();
+      setState(() {
+        _hostDirty = false;
+        _saveHostCompleted = true;
+      });
+      _saveHostFeedbackTimer = Timer(const Duration(milliseconds: 1800), () {
+        if (mounted) setState(() => _saveHostCompleted = false);
+      });
     }
   }
 
@@ -89,20 +133,20 @@ class _SettingsSheetState extends State<SettingsSheet> {
     final mount = controller.mountStatus;
     final stats = controller.stats;
     final borderRadius = BorderRadius.circular(GlassRadii.popover);
-    final mounted = mount?.mounted ?? false;
+    final isMounted = mount?.mounted ?? false;
+    final thumbBytes = stats?.thumbDiskBytes ?? 0;
+    final vfsBytes = mount?.vfsCacheBytes ?? 0;
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 680, maxHeight: 760),
       child: widget.hostBridge.buildGlassSurface(
         variant: GlassVariant.popover,
         borderRadius: borderRadius,
-        child: DecoratedBox(
+        child: SpecularGlassFrame(
           key: const Key('settings_sheet_surface'),
-          decoration: glassChromeDecoration(
-            palette: palette,
-            borderRadius: borderRadius,
-            elevated: true,
-          ),
+          palette: palette,
+          borderRadius: borderRadius,
+          elevated: true,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -118,6 +162,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       decoration: BoxDecoration(
                         color: palette.accentSoft,
                         borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: palette.accentBorder.withValues(alpha: 0.45),
+                          width: 0.75,
+                        ),
                       ),
                       child: Icon(
                         Icons.tune_rounded,
@@ -195,8 +243,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                         title: 'RcloneDrive Mount',
                         palette: palette,
                         trailing: _StatusBadge(
-                          label: mounted ? 'Mounted' : 'Offline',
-                          color: mounted
+                          label: isMounted ? 'Mounted' : 'Offline',
+                          color: isMounted
                               ? palette.statusGreen
                               : palette.statusAmber,
                         ),
@@ -253,9 +301,11 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                   key: const Key('settings_remount_button'),
                                   onPressed: controller.isMountBusy
                                       ? null
-                                      : controller.startOrRestartMount,
+                                      : _handleRemount,
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: palette.accent,
+                                    backgroundColor: _remountCompleted
+                                        ? palette.statusGreen
+                                        : palette.accent,
                                     foregroundColor: Colors.white,
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 14,
@@ -265,27 +315,40 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                   ),
-                                  icon: controller.isMountBusy
-                                      ? const SizedBox(
-                                          width: 13,
-                                          height: 13,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Colors.white,
+                                  icon: AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 160),
+                                    child: controller.isMountBusy
+                                        ? const SizedBox(
+                                            key: ValueKey<String>('loading'),
+                                            width: 13,
+                                            height: 13,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        : Icon(
+                                            _remountCompleted
+                                                ? Icons.check_rounded
+                                                : (isMounted
+                                                    ? Icons.refresh_rounded
+                                                    : Icons.play_arrow_rounded),
+                                            key: ValueKey<String>(
+                                              _remountCompleted
+                                                  ? 'done'
+                                                  : 'idle',
+                                            ),
+                                            size: 16,
                                           ),
-                                        )
-                                      : Icon(
-                                          mounted
-                                              ? Icons.refresh_rounded
-                                              : Icons.play_arrow_rounded,
-                                          size: 16,
-                                        ),
+                                  ),
                                   label: Text(
                                     controller.isMountBusy
                                         ? 'Working…'
-                                        : (mounted
-                                            ? 'Restart / Remount'
-                                            : 'Start Mount'),
+                                        : (_remountCompleted
+                                            ? 'Remounted'
+                                            : (isMounted
+                                                ? 'Restart / Remount'
+                                                : 'Start Mount')),
                                     style: const TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w600,
@@ -298,7 +361,15 @@ class _SettingsSheetState extends State<SettingsSheet> {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      // 2. Permanent Thumbnail Store vs Temporary VFS Streaming Cache
+                      // 2. Segmented Storage Comparison Bar
+                      _SegmentedStorageBar(
+                        key: const Key('settings_storage_comparison_bar'),
+                        permanentThumbBytes: thumbBytes,
+                        vfsStreamingBytes: vfsBytes,
+                        palette: palette,
+                      ),
+                      const SizedBox(height: 12),
+                      // 3. Permanent Thumbnail Store vs Temporary VFS Streaming Cache
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
@@ -314,7 +385,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
                                   Text(
-                                    formatBytes(stats?.thumbDiskBytes ?? 0),
+                                    formatBytes(thumbBytes),
                                     key: const Key('settings_thumb_store_size'),
                                     style: DriveGlassTheme.tabularStyle
                                         .copyWith(
@@ -367,7 +438,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: <Widget>[
                                   Text(
-                                    formatBytes(mount?.vfsCacheBytes ?? 0),
+                                    formatBytes(vfsBytes),
                                     key: const Key('settings_vfs_cache_size'),
                                     style: DriveGlassTheme.tabularStyle
                                         .copyWith(
@@ -408,10 +479,14 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                                     true,
                                               ),
                                       style: OutlinedButton.styleFrom(
-                                        foregroundColor: palette.statusRed,
+                                        foregroundColor: _clearCacheCompleted
+                                            ? palette.statusGreen
+                                            : palette.statusRed,
                                         side: BorderSide(
-                                          color: palette.statusRed
-                                              .withValues(alpha: 0.45),
+                                          color: (_clearCacheCompleted
+                                                  ? palette.statusGreen
+                                                  : palette.statusRed)
+                                              .withValues(alpha: 0.48),
                                         ),
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 11,
@@ -422,13 +497,40 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                               BorderRadius.circular(9),
                                         ),
                                       ),
-                                      icon: const Icon(
-                                        Icons.delete_outline_rounded,
-                                        size: 15,
+                                      icon: AnimatedSwitcher(
+                                        duration:
+                                            const Duration(milliseconds: 160),
+                                        child: controller.isClearingCache
+                                            ? SizedBox(
+                                                key: const ValueKey<String>(
+                                                  'clearing',
+                                                ),
+                                                width: 13,
+                                                height: 13,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 1.8,
+                                                  color: palette.statusRed,
+                                                ),
+                                              )
+                                            : Icon(
+                                                _clearCacheCompleted
+                                                    ? Icons.check_rounded
+                                                    : Icons
+                                                        .delete_outline_rounded,
+                                                key: ValueKey<bool>(
+                                                  _clearCacheCompleted,
+                                                ),
+                                                size: 15,
+                                              ),
                                       ),
-                                      label: const Text(
-                                        'Clear Streaming Cache',
-                                        style: TextStyle(
+                                      label: Text(
+                                        controller.isClearingCache
+                                            ? 'Clearing…'
+                                            : (_clearCacheCompleted
+                                                ? 'Cache Cleared'
+                                                : 'Clear Streaming Cache'),
+                                        style: const TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
                                         ),
@@ -471,15 +573,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                                 onPressed:
                                                     controller.isClearingCache
                                                         ? null
-                                                        : () async {
-                                                            setState(
-                                                              () =>
-                                                                  _confirmingClearCache =
-                                                                      false,
-                                                            );
-                                                            await controller
-                                                                .clearVfsStreamingCache();
-                                                          },
+                                                        : _handleConfirmClearCache,
                                                 style: FilledButton.styleFrom(
                                                   backgroundColor:
                                                       palette.statusRed,
@@ -539,7 +633,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                         ],
                       ),
                       const SizedBox(height: 14),
-                      // 3. MOUNT_HOST Editor
+                      // 4. MOUNT_HOST Editor
                       _SettingsSectionCard(
                         title: 'MOUNT_HOST Configuration',
                         palette: palette,
@@ -564,6 +658,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                       setState(() {
                                         _hostDirty = true;
                                         _hostValidationError = null;
+                                        _saveHostCompleted = false;
                                       });
                                     },
                                     onSubmitted: (_) => _saveMountHost(),
@@ -607,13 +702,15 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                   ),
                                 ),
                                 const SizedBox(width: 10),
-                                FilledButton(
+                                FilledButton.icon(
                                   key: const Key('settings_save_host_button'),
                                   onPressed: controller.isUpdatingHost
                                       ? null
                                       : _saveMountHost,
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: palette.accent,
+                                    backgroundColor: _saveHostCompleted
+                                        ? palette.statusGreen
+                                        : palette.accent,
                                     foregroundColor: Colors.white,
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 14,
@@ -623,10 +720,27 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                       borderRadius: BorderRadius.circular(9),
                                     ),
                                   ),
-                                  child: Text(
+                                  icon: controller.isUpdatingHost
+                                      ? const SizedBox(
+                                          width: 13,
+                                          height: 13,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: Colors.white,
+                                          ),
+                                        )
+                                      : Icon(
+                                          _saveHostCompleted
+                                              ? Icons.check_rounded
+                                              : Icons.save_rounded,
+                                          size: 15,
+                                        ),
+                                  label: Text(
                                     controller.isUpdatingHost
                                         ? 'Saving…'
-                                        : 'Save & Remount',
+                                        : (_saveHostCompleted
+                                            ? 'Saved'
+                                            : 'Save & Remount'),
                                     style: const TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w600,
@@ -656,6 +770,179 @@ class _SettingsSheetState extends State<SettingsSheet> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Visual segmented comparison bar contrasting Permanent Thumbnail Store
+/// (protected, emerald green) against Temporary VFS Streaming Cache (accent).
+class _SegmentedStorageBar extends StatelessWidget {
+  const _SegmentedStorageBar({
+    super.key,
+    required this.permanentThumbBytes,
+    required this.vfsStreamingBytes,
+    required this.palette,
+  });
+
+  final int permanentThumbBytes;
+  final int vfsStreamingBytes;
+  final DriveGlassPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = permanentThumbBytes + vfsStreamingBytes;
+    final permRatio = total > 0 ? permanentThumbBytes / total : 0.0;
+    final vfsRatio = total > 0 ? vfsStreamingBytes / total : 0.0;
+
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: palette.controlSurface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: palette.hairlineBorder, width: 0.75),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(
+                'Local Disk Footprint',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: palette.textPrimary,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                formatBytes(total),
+                style: DriveGlassTheme.tabularStyle.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: palette.textSecondary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: SizedBox(
+              height: 9,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: palette.controlHoverSurface),
+                child: total <= 0
+                    ? const SizedBox.shrink()
+                    : LayoutBuilder(
+                        builder: (context, constraints) {
+                          final width = constraints.maxWidth;
+                          final permWidth = permanentThumbBytes > 0
+                              ? math.max(6.0, width * permRatio)
+                              : 0.0;
+                          final vfsWidth = vfsStreamingBytes > 0
+                              ? math.max(
+                                  6.0,
+                                  math.min(
+                                    width - permWidth,
+                                    width * vfsRatio,
+                                  ),
+                                )
+                              : 0.0;
+                          return Row(
+                            children: <Widget>[
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 280),
+                                curve: Curves.easeOutCubic,
+                                width: permWidth.clamp(0.0, width),
+                                color: palette.statusGreen,
+                              ),
+                              if (permWidth > 0 && vfsWidth > 0)
+                                const SizedBox(width: 2),
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 280),
+                                curve: Curves.easeOutCubic,
+                                width: math.max(
+                                  0.0,
+                                  math.min(
+                                    vfsWidth,
+                                    width - permWidth - (permWidth > 0 ? 2 : 0),
+                                  ),
+                                ),
+                                color: palette.accent,
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 14,
+            runSpacing: 4,
+            children: <Widget>[
+              _StorageLegendItem(
+                color: palette.statusGreen,
+                label: 'Permanent Thumbs',
+                value: formatBytes(permanentThumbBytes),
+                palette: palette,
+              ),
+              _StorageLegendItem(
+                color: palette.accent,
+                label: 'VFS Streaming Cache',
+                value: formatBytes(vfsStreamingBytes),
+                palette: palette,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StorageLegendItem extends StatelessWidget {
+  const _StorageLegendItem({
+    required this.color,
+    required this.label,
+    required this.value,
+    required this.palette,
+  });
+
+  final Color color;
+  final String label;
+  final String value;
+  final DriveGlassPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: color,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          '$label · ',
+          style: TextStyle(fontSize: 11, color: palette.textSecondary),
+        ),
+        Text(
+          value,
+          style: DriveGlassTheme.tabularStyle.copyWith(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: palette.textPrimary,
+          ),
+        ),
+      ],
     );
   }
 }

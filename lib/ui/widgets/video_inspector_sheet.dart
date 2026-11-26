@@ -34,13 +34,11 @@ class VideoInspectorSheet extends StatelessWidget {
       child: hostBridge.buildGlassSurface(
         variant: GlassVariant.popover,
         borderRadius: borderRadius,
-        child: DecoratedBox(
+        child: SpecularGlassFrame(
           key: const Key('video_inspector_sheet'),
-          decoration: glassChromeDecoration(
-            palette: palette,
-            borderRadius: borderRadius,
-            elevated: true,
-          ),
+          palette: palette,
+          borderRadius: borderRadius,
+          elevated: true,
           child: Padding(
             padding: const EdgeInsets.all(18),
             child: Column(

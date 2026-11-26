@@ -1,16 +1,16 @@
 {
   "fill": {
     "linear-gradient": [
-      "display-p3:0.06,0.22,0.54,1.0",
-      "display-p3:0.02,0.08,0.24,1.0"
+      "display-p3:0.08,0.28,0.68,1.0",
+      "display-p3:0.02,0.09,0.28,1.0"
     ],
     "orientation": {
       "start": {
-        "x": 0.15,
+        "x": 0.12,
         "y": 0.0
       },
       "stop": {
-        "x": 0.85,
+        "x": 0.88,
         "y": 1.0
       }
     }
@@ -20,16 +20,16 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "display-p3:0.03,0.09,0.22,1.0",
+          "display-p3:0.04,0.10,0.24,1.0",
           "display-p3:0.01,0.03,0.09,1.0"
         ],
         "orientation": {
           "start": {
-            "x": 0.15,
+            "x": 0.12,
             "y": 0.0
           },
           "stop": {
-            "x": 0.85,
+            "x": 0.88,
             "y": 1.0
           }
         }
@@ -41,23 +41,176 @@
       "layers": [
         {
           "fill": {
-            "solid": "display-p3:1.0,1.0,1.0,0.98"
+            "solid": "display-p3:1.0,1.0,1.0,0.44"
           },
           "fill-specializations": [
             {
               "appearance": "dark",
               "value": {
-                "automatic-gradient": "display-p3:0.28,0.68,1.0,1.0"
+                "solid": "display-p3:0.86,0.94,1.0,0.34"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "display-p3:1.0,1.0,1.0,0.42"
               }
             }
           ],
           "glass": true,
-          "image-name": "play-symbol.svg",
-          "name": "play-symbol"
+          "image-name": "specular-top-edge.svg",
+          "name": "top-specular-sheen"
+        },
+        {
+          "fill": {
+            "solid": "display-p3:0.94,0.98,1.0,0.50"
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "display-p3:0.74,0.88,1.0,0.32"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "display-p3:0.94,0.97,1.0,0.42"
+              }
+            }
+          ],
+          "glass": true,
+          "image-name": "inner-crystal-ring.svg",
+          "name": "inner-crystal-ring"
+        },
+        {
+          "fill": {
+            "automatic-gradient": "display-p3:0.72,0.90,1.0,0.44"
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "automatic-gradient": "display-p3:0.38,0.68,1.0,0.34"
+              }
+            }
+          ],
+          "glass": true,
+          "image-name": "inner-glass-core.svg",
+          "name": "inner-glass-core"
         }
       ],
       "lighting": "individual",
-      "name": "play-foreground",
+      "name": "crystal-inner-bevel",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.3
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.68
+      }
+    },
+    {
+      "layers": [
+        {
+          "fill": {
+            "automatic-gradient": "display-p3:0.06,0.60,0.50,1.0"
+          },
+          "glass": true,
+          "image-name": "fold-top-teal.svg",
+          "name": "fold-top-teal"
+        },
+        {
+          "fill": {
+            "automatic-gradient": "display-p3:0.10,0.34,0.92,1.0"
+          },
+          "glass": true,
+          "image-name": "fold-left-cobalt.svg",
+          "name": "fold-left-cobalt"
+        },
+        {
+          "fill": {
+            "automatic-gradient": "display-p3:1.00,0.28,0.24,1.0"
+          },
+          "glass": true,
+          "image-name": "fold-right-coral.svg",
+          "name": "fold-right-coral"
+        }
+      ],
+      "lighting": "individual",
+      "name": "drive-folded-corners",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.42
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.34
+      }
+    },
+    {
+      "layers": [
+        {
+          "fill": {
+            "automatic-gradient": "display-p3:0.20,0.58,1.00,1.0"
+          },
+          "glass": true,
+          "image-name": "ribbon-left-blue.svg",
+          "name": "ribbon-left-blue"
+        },
+        {
+          "fill": {
+            "automatic-gradient": "display-p3:0.14,0.82,0.52,1.0"
+          },
+          "glass": true,
+          "image-name": "ribbon-right-green.svg",
+          "name": "ribbon-right-green"
+        },
+        {
+          "fill": {
+            "automatic-gradient": "display-p3:1.00,0.76,0.16,1.0"
+          },
+          "glass": true,
+          "image-name": "ribbon-bottom-gold.svg",
+          "name": "ribbon-bottom-gold"
+        }
+      ],
+      "lighting": "individual",
+      "name": "drive-ribbons-base",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.48
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.3
+      }
+    },
+    {
+      "layers": [
+        {
+          "fill": {
+            "solid": "display-p3:0.84,0.92,1.0,0.28"
+          },
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "display-p3:0.55,0.78,1.0,0.18"
+              }
+            }
+          ],
+          "glass": true,
+          "image-name": "prism-backplate-halo.svg",
+          "name": "prism-backplate-halo"
+        }
+      ],
+      "lighting": "individual",
+      "name": "prism-backplate-halo",
       "shadow": {
         "kind": "neutral",
         "opacity": 0.34
@@ -65,77 +218,7 @@
       "specular": true,
       "translucency": {
         "enabled": true,
-        "value": 0.15
-      }
-    },
-    {
-      "layers": [
-        {
-          "fill": {
-            "solid": "display-p3:0.96,0.98,1.0,0.46"
-          },
-          "fill-specializations": [
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "display-p3:0.86,0.93,1.0,0.22"
-              }
-            }
-          ],
-          "glass": true,
-          "image-name": "glass-lens.svg",
-          "name": "glass-lens"
-        }
-      ],
-      "lighting": "individual",
-      "name": "frosted-lens",
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
-      },
-      "specular": true,
-      "translucency": {
-        "enabled": true,
-        "value": 0.72
-      }
-    },
-    {
-      "layers": [
-        {
-          "fill": {
-            "automatic-gradient": "display-p3:0.20,0.56,1.00,1.0"
-          },
-          "glass": true,
-          "image-name": "drive-facet-left.svg",
-          "name": "drive-facet-left"
-        },
-        {
-          "fill": {
-            "automatic-gradient": "display-p3:0.15,0.80,0.52,1.0"
-          },
-          "glass": true,
-          "image-name": "drive-facet-right.svg",
-          "name": "drive-facet-right"
-        },
-        {
-          "fill": {
-            "automatic-gradient": "display-p3:1.00,0.75,0.16,1.0"
-          },
-          "glass": true,
-          "image-name": "drive-facet-bottom.svg",
-          "name": "drive-facet-bottom"
-        }
-      ],
-      "lighting": "combined",
-      "name": "drive-prism",
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.45
-      },
-      "specular": true,
-      "translucency": {
-        "enabled": true,
-        "value": 0.42
+        "value": 0.78
       }
     }
   ],

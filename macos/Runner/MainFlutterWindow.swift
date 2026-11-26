@@ -4,6 +4,19 @@ import Quartz
 
 class MainFlutterWindow: NSWindow {
   private var hostBridgePlugin: HostBridgePlugin?
+  private(set) var lastLeftMouseEvent: NSEvent?
+
+  override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown, .leftMouseDragged:
+      lastLeftMouseEvent = event
+    case .leftMouseUp:
+      lastLeftMouseEvent = nil
+    default:
+      break
+    }
+    super.sendEvent(event)
+  }
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()

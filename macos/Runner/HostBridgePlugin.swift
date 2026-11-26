@@ -171,8 +171,22 @@ final class HostBridgePlugin: NSObject {
 
     case "performWindowDrag":
       DispatchQueue.main.async { [weak self] in
-        if let event = NSApp.currentEvent {
-          self?.window?.performDrag(with: event)
+        guard let window = self?.window else {
+          result(nil)
+          return
+        }
+        let current = NSApp.currentEvent
+        let dragEvent: NSEvent?
+        if let e = current, e.type == .leftMouseDown || e.type == .leftMouseDragged {
+          dragEvent = e
+        } else if let tracked = (window as? MainFlutterWindow)?.lastLeftMouseEvent,
+                  tracked.type == .leftMouseDown || tracked.type == .leftMouseDragged {
+          dragEvent = tracked
+        } else {
+          dragEvent = nil
+        }
+        if let event = dragEvent {
+          window.performDrag(with: event)
         }
         result(nil)
       }

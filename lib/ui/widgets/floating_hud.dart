@@ -8,8 +8,10 @@ import '../utils/formatters.dart';
 
 /// Floating bottom-right Liquid Glass HUD pill (`GlassVariant.hud`).
 ///
-/// Displays live incremental [SyncStatus] progress and active/recent
-/// multi-stream [DownloadJob]s with speed (MB/s), ETA, and cancel controls.
+/// Animates in/out with a spring slide-up + fade + scale transition, renders
+/// live incremental [SyncStatus] progress (auto-dismissed after 4s on
+/// completion) and active/recent multi-stream [DownloadJob]s with a subtle
+/// moving sheen progress bar, MB/s speed, ETA, and cancel controls.
 class FloatingHud extends StatelessWidget {
   const FloatingHud({
     super.key,
@@ -22,8 +24,73 @@ class FloatingHud extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!controller.showHud) return const SizedBox.shrink();
+    final visible = controller.showHud;
 
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 240),
+      reverseDuration: const Duration(milliseconds: 180),
+      switchInCurve: Curves.linear,
+      switchOutCurve: Curves.linear,
+      transitionBuilder: (child, animation) {
+        final opacity = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOut,
+          reverseCurve: Curves.easeIn,
+        );
+        final slide = Tween<Offset>(
+          begin: const Offset(0, 0.16),
+          end: Offset.zero,
+        ).animate(
+          CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+            reverseCurve: Curves.easeInCubic,
+          ),
+        );
+        final scale = Tween<double>(begin: 0.94, end: 1.0).animate(
+          CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutBack,
+            reverseCurve: Curves.easeInCubic,
+          ),
+        );
+        return FadeTransition(
+          opacity: opacity,
+          child: SlideTransition(
+            position: slide,
+            child: ScaleTransition(
+              scale: scale,
+              alignment: Alignment.bottomRight,
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: visible
+          ? _FloatingHudCard(
+              key: const ValueKey<String>('floating_hud_visible'),
+              controller: controller,
+              hostBridge: hostBridge,
+            )
+          : const SizedBox.shrink(
+              key: ValueKey<String>('floating_hud_hidden'),
+            ),
+    );
+  }
+}
+
+class _FloatingHudCard extends StatelessWidget {
+  const _FloatingHudCard({
+    super.key,
+    required this.controller,
+    required this.hostBridge,
+  });
+
+  final GalleryController controller;
+  final HostPlatformBridge hostBridge;
+
+  @override
+  Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final borderRadius = BorderRadius.circular(GlassRadii.hud);
     final showSync = controller.showSyncInHud;
@@ -32,17 +99,15 @@ class FloatingHud extends StatelessWidget {
         downloads.any((d) => d.state != DownloadState.downloading);
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 380, minWidth: 280),
+      constraints: const BoxConstraints(maxWidth: 384, minWidth: 286),
       child: hostBridge.buildGlassSurface(
         variant: GlassVariant.hud,
         borderRadius: borderRadius,
-        child: DecoratedBox(
+        child: SpecularGlassFrame(
           key: const Key('floating_hud_surface'),
-          decoration: glassChromeDecoration(
-            palette: palette,
-            borderRadius: borderRadius,
-            elevated: true,
-          ),
+          palette: palette,
+          borderRadius: borderRadius,
+          elevated: true,
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
@@ -253,14 +318,10 @@ class _SyncHudSection extends StatelessWidget {
         ),
         if (status.running) ...<Widget>[
           const SizedBox(height: 7),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(99),
-            child: LinearProgressIndicator(
-              minHeight: 4,
-              value: status.totalToFetch > 0 ? status.progress : null,
-              backgroundColor: palette.controlHoverSurface,
-              valueColor: AlwaysStoppedAnimation<Color>(palette.accent),
-            ),
+          _SheenProgressBar(
+            progress: status.totalToFetch > 0 ? status.progress : null,
+            color: palette.accent,
+            trackColor: palette.controlHoverSurface,
           ),
         ],
       ],
@@ -297,7 +358,7 @@ class _DownloadJobRow extends StatelessWidget {
             formatBytes(job.bytesTransferred),
           if (job.speedBytesPerSec > 0) formatSpeed(job.speedBytesPerSec),
           if (eta.isNotEmpty) 'ETA $eta',
-        ].join(' • '),
+        ].join(' · '),
       DownloadState.done => 'Saved to ~/Downloads',
       DownloadState.cancelled => 'Cancelled',
       DownloadState.error => job.error ?? 'Download failed',
@@ -374,9 +435,7 @@ class _DownloadJobRow extends StatelessWidget {
                 )
               else
                 Icon(
-                  isError
-                      ? Icons.error_rounded
-                      : Icons.remove_circle_rounded,
+                  isError ? Icons.error_rounded : Icons.remove_circle_rounded,
                   size: 15,
                   color: isError ? palette.statusRed : palette.textTertiary,
                 ),
@@ -384,14 +443,11 @@ class _DownloadJobRow extends StatelessWidget {
           ),
           if (isDownloading) ...<Widget>[
             const SizedBox(height: 5),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(99),
-              child: LinearProgressIndicator(
-                minHeight: 3.5,
-                value: job.progress,
-                backgroundColor: palette.controlHoverSurface,
-                valueColor: AlwaysStoppedAnimation<Color>(palette.accent),
-              ),
+            _SheenProgressBar(
+              progress: job.progress,
+              color: palette.accent,
+              trackColor: palette.controlHoverSurface,
+              height: 4,
             ),
           ],
           if (subtitle.isNotEmpty) ...<Widget>[
@@ -407,6 +463,110 @@ class _DownloadJobRow extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Smooth animated progress bar with a moving translucent sheen during active
+/// downloads or incremental thumbnail sync.
+class _SheenProgressBar extends StatefulWidget {
+  const _SheenProgressBar({
+    required this.progress,
+    required this.color,
+    required this.trackColor,
+    this.height = 4.5,
+  });
+
+  final double? progress;
+  final Color color;
+  final Color trackColor;
+  final double height;
+
+  @override
+  State<_SheenProgressBar> createState() => _SheenProgressBarState();
+}
+
+class _SheenProgressBarState extends State<_SheenProgressBar>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _sheenController;
+
+  @override
+  void initState() {
+    super.initState();
+    if (isAmbientMotionEnabled) {
+      _sheenController = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1450),
+      )..repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _sheenController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = widget.progress;
+    final controller = _sheenController;
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(99),
+      child: SizedBox(
+        height: widget.height,
+        child: DecoratedBox(
+          decoration: BoxDecoration(color: widget.trackColor),
+          child: progress == null
+              ? LinearProgressIndicator(
+                  minHeight: widget.height,
+                  backgroundColor: Colors.transparent,
+                  valueColor: AlwaysStoppedAnimation<Color>(widget.color),
+                )
+              : TweenAnimationBuilder<double>(
+                  tween: Tween<double>(end: progress.clamp(0.0, 1.0)),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, value, _) {
+                    return Align(
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: value,
+                        heightFactor: 1.0,
+                        child: controller == null
+                            ? ColoredBox(color: widget.color)
+                            : AnimatedBuilder(
+                                animation: controller,
+                                builder: (context, _) {
+                                  final x = -1.2 + (controller.value * 2.4);
+                                  return DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: widget.color,
+                                      gradient: LinearGradient(
+                                        begin: Alignment(x - 0.45, 0),
+                                        end: Alignment(x + 0.45, 0),
+                                        colors: <Color>[
+                                          widget.color,
+                                          Color.lerp(
+                                            widget.color,
+                                            Colors.white,
+                                            0.42,
+                                          )!,
+                                          widget.color,
+                                        ],
+                                        stops: const <double>[0.0, 0.5, 1.0],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    );
+                  },
+                ),
+        ),
       ),
     );
   }
