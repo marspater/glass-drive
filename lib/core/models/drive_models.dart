@@ -9,7 +9,15 @@ String requireHomeDir() =>
     Platform.environment['HOME'] ??
     (throw StateError('HOME environment variable is not set.'));
 
-enum LibraryScope { myDrive, allVideos, recentlyWatched, sharedWebOnly }
+enum LibraryScope {
+  myDrive,
+  allVideos,
+  recentlyWatched,
+  sharedWebOnly,
+  allFiles,
+  favorites,
+  trash,
+}
 
 enum VideoSort {
   modifiedDesc('modified_desc', 'Newest'),

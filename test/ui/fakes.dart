@@ -15,8 +15,9 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     P3ColorData? initialAccentP3,
     this.liquidGlassSupported = true,
     this.failPreferredPlayer = false,
-  }) : initialAccentP3 = initialAccentP3 ??
-            P3ColorData.fromArgb(initialAccentArgb, isDisplayP3: true);
+  }) : initialAccentP3 =
+           initialAccentP3 ??
+           P3ColorData.fromArgb(initialAccentArgb, isDisplayP3: true);
 
   final int initialAccentArgb;
   final P3ColorData initialAccentP3;
@@ -160,19 +161,20 @@ class FakeMountController implements MountController {
     this.ensureMountedResult = true,
     this.clearCacheFreedBytes = 512 * 1024 * 1024,
     this.simulateRollbackOnApply = false,
-  })  : status = initialStatus ??
-            const MountStatus(
-              mounted: true,
-              mountDir: '/Users/marspater/RcloneDrive',
-              mountHost: 'totally-homework.localhost',
-              vfsCacheBytes: 512 * 1024 * 1024,
-              vfsCachePolicy: '24h sliding',
-              launchAgentLoaded: true,
-              freeDiskBytes: 128 * 1024 * 1024 * 1024,
-              availableRemotes: <String>['gdrive', 'workdrive'],
-              recentLogTail: '2026/11/26 20:40:00 NOTICE: NFS server ready',
-            ),
-        settings = initialSettings ?? RcloneBackendSettings.defaults();
+  }) : status =
+           initialStatus ??
+           const MountStatus(
+             mounted: true,
+             mountDir: '/Users/marspater/RcloneDrive',
+             mountHost: 'totally-homework.localhost',
+             vfsCacheBytes: 512 * 1024 * 1024,
+             vfsCachePolicy: '24h sliding',
+             launchAgentLoaded: true,
+             freeDiskBytes: 128 * 1024 * 1024 * 1024,
+             availableRemotes: <String>['gdrive', 'workdrive'],
+             recentLogTail: '2026/11/26 20:40:00 NOTICE: NFS server ready',
+           ),
+       settings = initialSettings ?? RcloneBackendSettings.defaults();
 
   MountStatus status;
   RcloneBackendSettings settings;
@@ -313,11 +315,11 @@ class FakeDriveLibraryService implements DriveLibraryService {
     this.thumbsDirPath = '',
     this.mountDirPath = '/Users/marspater/RcloneDrive',
     this.resolvePaths = true,
-  })  : _videos = List<DriveVideo>.of(videos ?? sampleVideos),
-        _folders = List<DriveFolder>.of(folders ?? sampleFolders),
-        _recentSearches = List<String>.of(
-          initialRecentSearches ?? <String>['Kyoto', '4k'],
-        );
+  }) : _videos = List<DriveVideo>.of(videos ?? sampleVideos),
+       _folders = List<DriveFolder>.of(folders ?? sampleFolders),
+       _recentSearches = List<String>.of(
+         initialRecentSearches ?? <String>['Kyoto', '4k'],
+       );
 
   final List<DriveVideo> _videos;
   final List<DriveFolder> _folders;
@@ -419,7 +421,16 @@ class FakeDriveLibraryService implements DriveLibraryService {
           filtered = filtered.where((v) => v.lastOpened > 0);
         case LibraryScope.sharedWebOnly:
           filtered = filtered.where((v) => !v.inMyDrive);
+        case LibraryScope.allFiles:
+          break;
+        case LibraryScope.favorites:
+          filtered = filtered.where((v) => v.starred);
+        case LibraryScope.trash:
+          break;
       }
+      filtered = filtered.where(
+        (v) => v.trashed == (query.scope == LibraryScope.trash),
+      );
     }
 
     final matchedTerms = <String>[];
@@ -453,19 +464,22 @@ class FakeDriveLibraryService implements DriveLibraryService {
     }
 
     final list = filtered.toList();
-    list.sort((a, b) => switch (query.sort) {
-          VideoSort.modifiedDesc => b.modifiedTime.compareTo(a.modifiedTime),
-          VideoSort.modifiedAsc => a.modifiedTime.compareTo(b.modifiedTime),
-          VideoSort.nameAsc => a.name.compareTo(b.name),
-          VideoSort.nameDesc => b.name.compareTo(a.name),
-          VideoSort.durationDesc => b.durationMs.compareTo(a.durationMs),
-          VideoSort.durationAsc => a.durationMs.compareTo(b.durationMs),
-          VideoSort.sizeDesc => b.size.compareTo(a.size),
-          VideoSort.sizeAsc => a.size.compareTo(b.size),
-          VideoSort.resolutionDesc =>
-            (b.width * b.height).compareTo(a.width * a.height),
-          VideoSort.openedDesc => b.lastOpened.compareTo(a.lastOpened),
-        });
+    list.sort(
+      (a, b) => switch (query.sort) {
+        VideoSort.modifiedDesc => b.modifiedTime.compareTo(a.modifiedTime),
+        VideoSort.modifiedAsc => a.modifiedTime.compareTo(b.modifiedTime),
+        VideoSort.nameAsc => a.name.compareTo(b.name),
+        VideoSort.nameDesc => b.name.compareTo(a.name),
+        VideoSort.durationDesc => b.durationMs.compareTo(a.durationMs),
+        VideoSort.durationAsc => a.durationMs.compareTo(b.durationMs),
+        VideoSort.sizeDesc => b.size.compareTo(a.size),
+        VideoSort.sizeAsc => a.size.compareTo(b.size),
+        VideoSort.resolutionDesc => (b.width * b.height).compareTo(
+          a.width * a.height,
+        ),
+        VideoSort.openedDesc => b.lastOpened.compareTo(a.lastOpened),
+      },
+    );
 
     return VideoQueryResult(
       breadcrumbs: breadcrumbs,
@@ -488,6 +502,9 @@ class FakeDriveLibraryService implements DriveLibraryService {
             LibraryScope.allVideos => 'All Videos',
             LibraryScope.recentlyWatched => 'Recently Watched',
             LibraryScope.sharedWebOnly => 'Shared (Web Only)',
+            LibraryScope.allFiles => 'All Files',
+            LibraryScope.favorites => 'Favorites',
+            LibraryScope.trash => 'Trash',
             LibraryScope.myDrive => 'My Drive',
           },
         ),

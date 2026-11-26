@@ -340,7 +340,7 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       tempDir.deleteSync(recursive: true);
     });
 
-    test('getFolderTree builds nested tree and prunes empty folders', () async {
+    test('getFolderTree builds nested tree and keeps folders with no videos', () async {
       final tree = await service.getFolderTree();
       expect(tree.rootId, 'root_1');
       expect(tree.rootDirectCount, 1);
@@ -348,8 +348,9 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       expect(tree.totalShared, 1);
       expect(tree.totalRecent, 1);
 
-      expect(tree.folders.length, 1);
-      final trips = tree.folders.first;
+      expect(tree.folders.map((f) => f.id), <String>['f_empty', 'f_travel']);
+      expect(tree.folders.first.totalCount, 0);
+      final trips = tree.folders.last;
       expect(trips.id, 'f_travel');
       expect(trips.totalCount, 2);
       expect(trips.children.first.id, 'f_japan');
@@ -405,7 +406,7 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       expect(await service.getRecentSearches(), isEmpty);
     });
 
-    test('FTS5 search resolves in <20ms across 3,700+ videos', () async {
+    test('FTS5 search resolves in <20ms across 5,000+ files', () async {
       final db = openLibraryDatabase(dbPath);
       db.execute('BEGIN IMMEDIATE;');
       final stmt = db.prepare('''
@@ -414,7 +415,7 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
           modified_time, duration_ms, width, height
         ) VALUES(?, ?, 'f_japan', ?, 1, 'video/mp4', 100000, '2026-11-01T00:00:00Z', 60000, 1920, 1080)
       ''');
-      for (var i = 0; i < 3700; i++) {
+      for (var i = 0; i < 5000; i++) {
         final name = i == 2500 ? 'Tokyo_Special_Target.mp4' : 'Clip_$i.mp4';
         stmt.execute(['bulk_$i', name, 'Trips/Japan/$name']);
       }
@@ -430,6 +431,66 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       );
       expect(res.videos.map((v) => v.id), <String>['bulk_2500']);
       expect(res.queryElapsedMs, lessThan(20));
+    });
+
+    group('scopes', () {
+      Future<List<String>> ids(VideoQuery q) async => <String>[
+        for (final v in (await service.queryVideos(q)).videos) v.id,
+      ]..sort();
+
+      void seedExtra() {
+        final db = openLibraryDatabase(dbPath);
+        db.execute("""
+          INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type,
+                            starred, trashed) VALUES
+          ('img1', 'Photo.jpg', 'root_1', 'Photo.jpg', 1, 'image/jpeg', 1, 0),
+          ('doc1', 'Notes.pdf', 'root_1', 'Notes.pdf', 1, 'application/pdf', 0, 0),
+          ('old1', 'Old.mp4', 'root_1', 'Old.mp4', 1, 'video/mp4', 1, 1),
+          ('old2', 'Old.png', 'root_1', 'Old.png', 1, 'image/png', 0, 1),
+          ('sh_img', 'Shared.png', 'other_root', '', 0, 'image/png', 0, 0)
+        """);
+        db.execute("UPDATE files SET starred = 1 WHERE id = 'v1'");
+        db.close();
+      }
+
+      test('Home excludes images and trash; All files has every live type', () async {
+        seedExtra();
+        expect(await ids(const VideoQuery()), <String>['v1']);
+        expect(await ids(const VideoQuery(scope: LibraryScope.allVideos)), <String>['v1', 'v2', 'v3']);
+        expect(
+          await ids(const VideoQuery(scope: LibraryScope.allFiles, limit: 100)),
+          <String>['doc1', 'img1', 'sh_img', 'v1', 'v2', 'v3', 'v4'],
+        );
+      });
+
+      test('favorites, trash and shared scopes', () async {
+        seedExtra();
+        expect(await ids(const VideoQuery(scope: LibraryScope.favorites)), <String>['img1', 'v1']);
+        expect(await ids(const VideoQuery(scope: LibraryScope.trash)), <String>['old1', 'old2']);
+        expect(await ids(const VideoQuery(scope: LibraryScope.sharedWebOnly)), <String>['sh_img', 'v4']);
+        final r = await service.queryVideos(const VideoQuery(scope: LibraryScope.favorites));
+        expect(r.videos.firstWhere((v) => v.id == 'v1').starred, isTrue);
+      });
+
+      test('search stays inside the scope and ignores trash', () async {
+        seedExtra();
+        expect(await ids(const VideoQuery(scope: LibraryScope.allFiles, searchQuery: 'Old')), isEmpty);
+        expect(await ids(const VideoQuery(scope: LibraryScope.trash, searchQuery: 'Old')), <String>['old1', 'old2']);
+        // Video-only filters do not match non-videos.
+        expect(await ids(const VideoQuery(scope: LibraryScope.allFiles, searchQuery: '4k')), <String>['v2']);
+      });
+
+      test('trashed folders are hidden and subfolder cards keep empty folders', () async {
+        final db = openLibraryDatabase(dbPath);
+        db.execute("UPDATE folders SET trashed = 1 WHERE id = 'f_japan'");
+        db.close();
+        final tree = await service.getFolderTree();
+        expect(tree.folders.map((f) => f.id), <String>['f_empty', 'f_travel']);
+        expect(tree.folders.last.children, isEmpty);
+        final home = await service.queryVideos(const VideoQuery());
+        expect(home.subfolders.map((s) => s.id), <String>['f_empty', 'f_travel']);
+        expect(home.subfolders.first.videoCount, 0);
+      });
     });
   });
 }

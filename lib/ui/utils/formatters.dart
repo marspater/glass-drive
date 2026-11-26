@@ -1,3 +1,5 @@
+import 'package:material_ui/material_ui.dart';
+
 import '../../core/models/drive_models.dart';
 
 const List<String> _months = <String>[
@@ -82,5 +84,21 @@ String scopeDisplayName(LibraryScope scope) {
     LibraryScope.allVideos => 'All Videos',
     LibraryScope.recentlyWatched => 'Recently Watched',
     LibraryScope.sharedWebOnly => 'Shared (Web Only)',
+    LibraryScope.allFiles => 'All Files',
+    LibraryScope.favorites => 'Favorites',
+    LibraryScope.trash => 'Trash',
+  };
+}
+
+/// Sidebar icon for a [LibraryScope].
+IconData scopeIcon(LibraryScope scope) {
+  return switch (scope) {
+    LibraryScope.myDrive => Icons.folder_rounded,
+    LibraryScope.allVideos => Icons.video_library_rounded,
+    LibraryScope.recentlyWatched => Icons.history_rounded,
+    LibraryScope.sharedWebOnly => Icons.people_alt_rounded,
+    LibraryScope.allFiles => Icons.description_rounded,
+    LibraryScope.favorites => Icons.star_rounded,
+    LibraryScope.trash => Icons.delete_rounded,
   };
 }
