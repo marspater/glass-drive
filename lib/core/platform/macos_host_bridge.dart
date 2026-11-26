@@ -1,35 +1,129 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 import 'host_platform_bridge.dart';
 
 class MacosHostBridge implements HostPlatformBridge {
-  final StreamController<int> _accentController =
-      StreamController<int>.broadcast();
+  static const MethodChannel _methodChannel =
+      MethodChannel('drive_glass/host_bridge');
+  static const EventChannel _accentEventChannel =
+      EventChannel('drive_glass/accent_color');
+  static const String _glassViewType = 'drive_glass/glass_surface';
+
+  Stream<int>? _accentColorStream;
+
+  bool get _isFlutterTest =>
+      Platform.environment.containsKey('FLUTTER_TEST') ||
+      WidgetsBinding.instance.runtimeType.toString().contains('Test');
+
+  bool get _useNativePlatformViews =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS && !_isFlutterTest;
 
   @override
-  Future<int> getAccentColorArgb() async => 0xFF007AFF;
+  Future<int> getAccentColorArgb() async {
+    if (!_useNativePlatformViews) return 0xFF007AFF;
+    try {
+      final result = await _methodChannel.invokeMethod<int>('getAccentColorArgb');
+      return result ?? 0xFF007AFF;
+    } on MissingPluginException {
+      return 0xFF007AFF;
+    } on PlatformException {
+      return 0xFF007AFF;
+    }
+  }
 
   @override
-  Stream<int> get accentColorChanges => _accentController.stream;
+  Stream<int> get accentColorChanges {
+    if (!_useNativePlatformViews) {
+      return const Stream<int>.empty();
+    }
+    _accentColorStream ??= _accentEventChannel
+        .receiveBroadcastStream()
+        .where((event) => event is num)
+        .map((event) => (event as num).toInt())
+        .asBroadcastStream();
+    return _accentColorStream!;
+  }
 
   @override
-  Future<bool> supportsLiquidGlass() async => false;
+  Future<bool> supportsLiquidGlass() async {
+    if (!_useNativePlatformViews) return false;
+    try {
+      final supported =
+          await _methodChannel.invokeMethod<bool>('supportsLiquidGlass');
+      return supported ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   @override
-  Future<void> showQuickLook(String filePath) async {}
+  Future<void> showQuickLook(String filePath) async {
+    if (!_useNativePlatformViews || filePath.isEmpty) return;
+    try {
+      await _methodChannel.invokeMethod<void>('showQuickLook', <String, dynamic>{
+        'filePath': filePath,
+      });
+    } on MissingPluginException {
+      return;
+    }
+  }
 
   @override
-  Future<bool> openInIina(String filePath) async => false;
+  Future<bool> openInIina(String filePath) async {
+    if (!_useNativePlatformViews || filePath.isEmpty) return false;
+    try {
+      final opened = await _methodChannel.invokeMethod<bool>(
+        'openInIina',
+        <String, dynamic>{'filePath': filePath},
+      );
+      return opened ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   @override
-  Future<bool> revealInFinder(String filePath) async => false;
+  Future<bool> revealInFinder(String filePath) async {
+    if (!_useNativePlatformViews || filePath.isEmpty) return false;
+    try {
+      final revealed = await _methodChannel.invokeMethod<bool>(
+        'revealInFinder',
+        <String, dynamic>{'filePath': filePath},
+      );
+      return revealed ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   @override
-  Future<bool> openUrl(String url) async => false;
+  Future<bool> openUrl(String url) async {
+    if (!_useNativePlatformViews || url.isEmpty) return false;
+    try {
+      final opened = await _methodChannel.invokeMethod<bool>(
+        'openUrl',
+        <String, dynamic>{'url': url},
+      );
+      return opened ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   @override
   Future<void> copyToClipboard(String text) async {
@@ -37,7 +131,17 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<void> setWindowTitle(String title) async {}
+  Future<void> setWindowTitle(String title) async {
+    if (!_useNativePlatformViews) return;
+    try {
+      await _methodChannel.invokeMethod<void>(
+        'setWindowTitle',
+        <String, dynamic>{'title': title},
+      );
+    } on MissingPluginException {
+      return;
+    }
+  }
 
   @override
   Widget buildGlassSurface({
@@ -45,16 +149,84 @@ class MacosHostBridge implements HostPlatformBridge {
     required BorderRadius borderRadius,
     Widget? child,
   }) {
-    final isDark = PlatformDispatcher.instance.platformBrightness == Brightness.dark;
+    if (!_useNativePlatformViews) {
+      return _buildFallbackGlassSurface(
+        variant: variant,
+        borderRadius: borderRadius,
+        child: child,
+      );
+    }
+
+    final double cornerRadius = borderRadius.topLeft.x;
+    final bool hasUniformCorners = borderRadius.topLeft == borderRadius.topRight &&
+        borderRadius.topLeft == borderRadius.bottomLeft &&
+        borderRadius.topLeft == borderRadius.bottomRight;
+
+    final Widget nativeGlass = AppKitView(
+      key: ValueKey<String>(
+        'glass_${variant.name}_${cornerRadius.toStringAsFixed(1)}',
+      ),
+      viewType: _glassViewType,
+      hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+      creationParams: <String, dynamic>{
+        'variant': variant.name,
+        'cornerRadius': cornerRadius,
+      },
+      creationParamsCodec: const StandardMessageCodec(),
+    );
+
+    final Widget layered = Stack(
+      fit: StackFit.passthrough,
+      children: <Widget>[
+        Positioned.fill(child: nativeGlass),
+        ?child,
+      ],
+    );
+
+    if (hasUniformCorners) {
+      return layered;
+    }
+
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: layered,
+    );
+  }
+
+  Widget _buildFallbackGlassSurface({
+    required GlassVariant variant,
+    required BorderRadius borderRadius,
+    Widget? child,
+  }) {
+    final isDark =
+        PlatformDispatcher.instance.platformBrightness == Brightness.dark;
+    final double sigma = switch (variant) {
+      GlassVariant.sidebar => 26,
+      GlassVariant.toolbar => 24,
+      GlassVariant.hud => 22,
+      GlassVariant.popover => 28,
+    };
+    final double opacity = switch (variant) {
+      GlassVariant.sidebar => isDark ? 0.68 : 0.72,
+      GlassVariant.toolbar => isDark ? 0.72 : 0.78,
+      GlassVariant.hud => isDark ? 0.76 : 0.80,
+      GlassVariant.popover => isDark ? 0.84 : 0.88,
+    };
+    final baseColor =
+        isDark ? const Color(0xFF1C1C1E) : const Color(0xFFF5F5F7);
+    final borderColor =
+        (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF000000))
+            .withValues(alpha: isDark ? 0.12 : 0.08);
+
     return ClipRRect(
       borderRadius: borderRadius,
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: (isDark ? const Color(0xFF1C1C1E) : const Color(0xFFF5F5F7))
-                .withValues(alpha: 0.72),
+            color: baseColor.withValues(alpha: opacity),
             borderRadius: borderRadius,
+            border: Border.all(color: borderColor, width: 0.75),
           ),
           child: child,
         ),
