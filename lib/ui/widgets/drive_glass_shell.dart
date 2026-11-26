@@ -11,16 +11,19 @@ import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'floating_hud.dart';
+import 'glass_overlay_scrollbar.dart';
 import 'glass_sidebar.dart';
 import 'glass_toolbar.dart';
+import 'search_popover.dart';
 import 'settings_sheet.dart';
 import 'subfolder_card.dart';
 import 'video_card.dart';
 import 'video_inspector_sheet.dart';
 
 /// Main workspace shell integrating native macOS `PlatformMenuBar`, keyboard
-/// ergonomics, Hybrid Liquid Glass chrome, smooth top scroll scrim, 180ms
-/// cross-fade view transitions, spring modal overlays, and 120Hz virtualized grid.
+/// ergonomics, Hybrid Liquid Glass chrome, smart search popover, actionable
+/// OAuth/mount recovery banners, single [GlassOverlayScrollbar], smooth top
+/// scroll scrim, 180ms cross-fade view transitions, and 120Hz virtualized grid.
 class DriveGlassShell extends StatefulWidget {
   const DriveGlassShell({
     super.key,
@@ -51,6 +54,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   void _focusSearch() {
     widget.controller.closeSettings();
     widget.controller.closeInspector();
+    widget.controller.openSearchPopover();
     _searchFocusNode.requestFocus();
     _searchController.selection = TextSelection(
       baseOffset: 0,
@@ -58,9 +62,31 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     );
   }
 
+  void _applySearchQuery(String query, {bool saveHistory = false}) {
+    _searchController.value = TextEditingValue(
+      text: query,
+      selection: TextSelection.collapsed(offset: query.length),
+    );
+    widget.controller.setSearchQueryImmediate(query, saveHistory: saveHistory);
+  }
+
+  void _submitSearch(String value) {
+    widget.controller.setSearchQueryImmediate(value, saveHistory: true);
+    widget.controller.closeSearchPopover();
+    _workspaceFocusNode.requestFocus();
+  }
+
   void _clearSearch() {
     _searchController.clear();
     widget.controller.clearSearchImmediately();
+    widget.controller.closeSearchPopover();
+    if (_searchFocusNode.hasFocus) {
+      _workspaceFocusNode.requestFocus();
+    }
+  }
+
+  void _closeSearchPopover() {
+    widget.controller.closeSearchPopover();
     if (_searchFocusNode.hasFocus) {
       _workspaceFocusNode.requestFocus();
     }
@@ -76,6 +102,12 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     if (controller.inspectorVideo != null) {
       controller.closeInspector();
       _workspaceFocusNode.requestFocus();
+      return;
+    }
+    if (controller.searchPopoverOpen &&
+        _searchController.text.isEmpty &&
+        controller.query.searchQuery.isEmpty) {
+      _closeSearchPopover();
       return;
     }
     if (_searchController.text.isNotEmpty ||
@@ -177,7 +209,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
     return <PlatformMenu>[
       PlatformMenu(
-        label: 'Drive Glass',
+        label: 'Glass Drive',
         menus: <PlatformMenuItem>[
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
@@ -390,7 +422,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
     Widget? activeModal;
     VoidCallback? modalDismiss;
-    String modalKey = 'none';
+    var modalKey = 'none';
     if (controller.settingsOpen) {
       modalKey = 'settings';
       modalDismiss = controller.closeSettings;
@@ -471,6 +503,15 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                               ),
                             ),
                           ),
+                          // Tap-outside detector to close smart search popover cleanly.
+                          if (controller.searchPopoverOpen)
+                            Positioned.fill(
+                              child: GestureDetector(
+                                key: const Key('search_popover_backdrop'),
+                                behavior: HitTestBehavior.translucent,
+                                onTap: _closeSearchPopover,
+                              ),
+                            ),
                           Positioned(
                             top: 10,
                             left: 14,
@@ -481,8 +522,25 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                               searchController: _searchController,
                               searchFocusNode: _searchFocusNode,
                               onClearSearch: _clearSearch,
+                              onSubmitSearch: _submitSearch,
                             ),
                           ),
+                          // Floating Liquid Glass smart search popover.
+                          if (controller.searchPopoverOpen)
+                            Positioned(
+                              top: GlassToolbar.height + 18,
+                              right: 18,
+                              child: SearchPopover(
+                                controller: controller,
+                                hostBridge: widget.hostBridge,
+                                searchController: _searchController,
+                                onApplyQuery: (q) => _applySearchQuery(
+                                  q,
+                                  saveHistory: q.isNotEmpty,
+                                ),
+                                onClose: _closeSearchPopover,
+                              ),
+                            ),
                           Positioned(
                             right: 16,
                             bottom: 16,
@@ -510,8 +568,6 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 220),
                     reverseDuration: const Duration(milliseconds: 160),
-                    switchInCurve: Curves.linear,
-                    switchOutCurve: Curves.linear,
                     transitionBuilder: (child, animation) {
                       return FadeTransition(
                         opacity: CurvedAnimation(
@@ -572,6 +628,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
     final subfolders = controller.subfolders;
     final videos = controller.videos;
     final total = controller.queryResult?.total ?? videos.length;
+    final matchedTerms = controller.matchedTerms;
     final showFolderPath = controller.query.scope != LibraryScope.myDrive ||
         controller.query.recursive ||
         controller.query.searchQuery.isNotEmpty;
@@ -607,27 +664,37 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                 folderCrossAxisCount;
         final folderCardExtent = (actualFolderCardWidth * 9 / 16) + 42.0;
 
-        return RawScrollbar(
+        return GlassOverlayScrollbar(
+          key: const Key('main_overlay_scrollbar'),
           controller: _scrollController,
-          thickness: 6,
-          radius: const Radius.circular(99),
-          crossAxisMargin: 3,
-          mainAxisMargin: GlassToolbar.height + 16,
-          thumbColor: palette.isDark
-              ? Colors.white.withValues(alpha: 0.24)
-              : Colors.black.withValues(alpha: 0.22),
-          fadeDuration: const Duration(milliseconds: 220),
-          timeToFade: const Duration(milliseconds: 900),
+          padding: EdgeInsets.only(
+            top: GlassToolbar.height + 16,
+            bottom: controller.showHud ? 92 : 18,
+            right: 4,
+          ),
           child: CustomScrollView(
             key: const Key('gallery_scroll_view'),
             controller: _scrollController,
             scrollCacheExtent: const ScrollCacheExtent.pixels(600),
             slivers: <Widget>[
-              // Spacer so initial content clears the floating GlassToolbar while
-              // scrolling smoothly beneath the top scrim.
               const SliverToBoxAdapter(
                 child: SizedBox(height: GlassToolbar.height + 24),
               ),
+              if (controller.hasActionableRecoveryBanner)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      horizontalPadding,
+                      0,
+                      horizontalPadding,
+                      14,
+                    ),
+                    child: _RecoveryBanner(
+                      controller: controller,
+                      palette: palette,
+                    ),
+                  ),
+                ),
               if (controller.loadError != null)
                 SliverToBoxAdapter(
                   child: Padding(
@@ -727,10 +794,43 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       palette: palette,
                       isLoading: controller.isLoadingVideos,
                       trailing: controller.query.searchQuery.isNotEmpty
-                          ? _FilterChipPill(
-                              label: 'Search: "${controller.query.searchQuery}"',
-                              palette: palette,
-                              onClear: widget.onClearSearch,
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Container(
+                                  key: const Key('header_search_timing_pill'),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: palette.controlSurface,
+                                    borderRadius: BorderRadius.circular(
+                                      GlassRadii.pill,
+                                    ),
+                                    border: Border.all(
+                                      color: palette.hairlineBorder,
+                                      width: 0.7,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${controller.queryElapsedMs}ms',
+                                    style: DriveGlassTheme.tabularStyle
+                                        .copyWith(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: palette.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                _FilterChipPill(
+                                  label:
+                                      'Search: "${controller.query.searchQuery}"',
+                                  palette: palette,
+                                  onClear: widget.onClearSearch,
+                                ),
+                              ],
                             )
                           : null,
                     ),
@@ -758,6 +858,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                             targetCardWidth: actualVideoCardWidth,
                             selected: controller.selectedVideoIndex == index,
                             showFolderPath: showFolderPath,
+                            matchedTerms: matchedTerms,
                             onSelect: () => controller.selectVideoIndex(index),
                             onPlay: () =>
                                 unawaited(controller.playVideo(video)),
@@ -793,6 +894,186 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Actionable recovery banner for expired OAuth tokens, missing rclone config,
+/// or offline/rate-limit sync failures.
+class _RecoveryBanner extends StatelessWidget {
+  const _RecoveryBanner({
+    required this.controller,
+    required this.palette,
+  });
+
+  final GalleryController controller;
+  final DriveGlassPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final sync = controller.syncStatus;
+    final mount = controller.mountStatus;
+    final isOauth = controller.hasOauthExpiredError;
+    final missingConfig = sync.errorKind == SyncErrorKind.configMissing ||
+        (mount != null &&
+            (!mount.rcloneBinaryExists || !mount.rcloneConfigExists));
+    final color = isOauth || missingConfig
+        ? palette.statusAmber
+        : palette.statusRed;
+
+    final String title;
+    final String detail;
+    if (isOauth) {
+      title = 'Google Drive OAuth Token Expired';
+      detail =
+          'Your Google OAuth refresh token expired. Re-authenticate with `${controller.oauthReconnectCommand}` and retry sync.';
+    } else if (missingConfig) {
+      title = 'rclone Configuration Needs Attention';
+      detail = sync.error ??
+          'Check that rclone and rclone.conf paths are configured correctly in Settings (⌘,).';
+    } else if (sync.errorKind == SyncErrorKind.networkOffline) {
+      title = 'Offline — Cannot Reach Google Drive';
+      detail = sync.error ??
+          'Your cached local thumbnails remain browsable. Retry sync once online.';
+    } else {
+      title = 'Library Sync Interrupted';
+      detail = sync.error ?? sync.message;
+    }
+
+    return Container(
+      key: Key(isOauth ? 'oauth_recovery_banner' : 'sync_recovery_banner'),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: color.withValues(alpha: 0.42), width: 0.9),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(
+            isOauth ? Icons.key_off_rounded : Icons.warning_amber_rounded,
+            size: 18,
+            color: color,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  detail,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.35,
+                    color: palette.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 9),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: <Widget>[
+                    if (isOauth) ...<Widget>[
+                      FilledButton.icon(
+                        key: const Key('oauth_open_terminal_button'),
+                        onPressed: () =>
+                            unawaited(controller.openOauthRecoveryTerminal()),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: palette.accent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 7,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.terminal_rounded, size: 14),
+                        label: const Text(
+                          'Open Terminal',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('oauth_copy_command_button'),
+                        onPressed: () =>
+                            unawaited(controller.copyOauthCommand()),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 7,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.content_copy_rounded, size: 13),
+                        label: Text(
+                          'Copy `${controller.oauthReconnectCommand}`',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ] else if (missingConfig) ...<Widget>[
+                      FilledButton.icon(
+                        onPressed: controller.openSettings,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: palette.accent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 7,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.tune_rounded, size: 14),
+                        label: const Text(
+                          'Open Settings',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          unawaited(controller.triggerSync(retryFailed: true)),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 7,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.sync_rounded, size: 13.5),
+                      label: const Text(
+                        'Retry Sync',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: controller.dismissSyncRecoveryBanner,
+            icon: Icon(
+              Icons.close_rounded,
+              size: 15,
+              color: palette.textTertiary,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1124,20 +1405,20 @@ class _ToastStack extends StatelessWidget {
             child: GestureDetector(
               onTap: () => onDismiss(toast.id),
               child: Container(
-                constraints: const BoxConstraints(maxWidth: 360),
+                constraints: const BoxConstraints(maxWidth: 380),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 9,
                 ),
                 decoration: BoxDecoration(
                   color: palette.isDark
-                      ? const Color(0xFF1F232D).withValues(alpha: 0.95)
-                      : const Color(0xFF1A1D24).withValues(alpha: 0.93),
+                      ? p3Color(0.12, 0.135, 0.175, 0.95)
+                      : p3Color(0.10, 0.11, 0.14, 0.93),
                   borderRadius: BorderRadius.circular(11),
                   border: Border.all(
                     color: toast.isError
                         ? palette.statusRed.withValues(alpha: 0.75)
-                        : Colors.white.withValues(alpha: 0.14),
+                        : p3Color(1.0, 1.0, 1.0, 0.15),
                   ),
                   boxShadow: <BoxShadow>[
                     BoxShadow(

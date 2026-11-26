@@ -6,25 +6,35 @@ import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/host_platform_bridge.dart';
 import 'package:drive_glass/core/services/drive_library_service.dart';
 
-/// Lightweight fake [HostPlatformBridge] that records every platform call and
-/// every [GlassVariant] surface mounted so tests can verify the Hybrid Liquid
-/// Glass rule (chrome-only glass, zero per-card glass).
+/// Lightweight fake [HostPlatformBridge] recording every platform call, Display
+/// P3 accent update, player launch, Terminal recovery command, and mounted
+/// [GlassVariant] surface.
 class FakeHostPlatformBridge implements HostPlatformBridge {
   FakeHostPlatformBridge({
     this.initialAccentArgb = 0xFF007AFF,
+    P3ColorData? initialAccentP3,
     this.liquidGlassSupported = true,
-  });
+    this.failPreferredPlayer = false,
+  }) : initialAccentP3 = initialAccentP3 ??
+            P3ColorData.fromArgb(initialAccentArgb, isDisplayP3: true);
 
   final int initialAccentArgb;
+  final P3ColorData initialAccentP3;
   final bool liquidGlassSupported;
+  bool failPreferredPlayer;
 
   final StreamController<int> accentController =
       StreamController<int>.broadcast();
+  final StreamController<P3ColorData> accentP3Controller =
+      StreamController<P3ColorData>.broadcast();
 
   final List<String> quickLookPaths = <String>[];
   final List<String> openedInIinaPaths = <String>[];
+  final List<(String filePath, String? playerAppPath)> openedInPlayerCalls =
+      <(String, String?)>[];
   final List<String> revealedPaths = <String>[];
   final List<String> openedUrls = <String>[];
+  final List<String> openedTerminalCommands = <String>[];
   final List<String> copiedTexts = <String>[];
   final List<String> windowTitles = <String>[];
   final List<GlassVariant> builtGlassVariants = <GlassVariant>[];
@@ -32,6 +42,10 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
 
   void emitAccentColor(int argb) {
     accentController.add(argb);
+  }
+
+  void emitAccentColorP3(P3ColorData p3) {
+    accentP3Controller.add(p3);
   }
 
   void clearRecordedGlassBuilds() {
@@ -43,6 +57,12 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
 
   @override
   Stream<int> get accentColorChanges => accentController.stream;
+
+  @override
+  Future<P3ColorData> getAccentColorP3() async => initialAccentP3;
+
+  @override
+  Stream<P3ColorData> get accentColorP3Changes => accentP3Controller.stream;
 
   @override
   Future<bool> supportsLiquidGlass() async => liquidGlassSupported;
@@ -59,19 +79,18 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<P3ColorData> getAccentColorP3() async =>
-      P3ColorData.fromArgb(initialAccentArgb);
-
-  @override
-  Stream<P3ColorData> get accentColorP3Changes =>
-      accentController.stream.map(P3ColorData.fromArgb);
-
-  @override
-  Future<bool> openInPlayer(String filePath, {String? playerAppPath}) =>
-      openInIina(filePath);
-
-  @override
-  Future<bool> openTerminalWithCommand(String command) async => true;
+  Future<bool> openInPlayer(String filePath, {String? playerAppPath}) async {
+    openedInPlayerCalls.add((filePath, playerAppPath));
+    if (failPreferredPlayer &&
+        playerAppPath != null &&
+        playerAppPath.isNotEmpty) {
+      return false;
+    }
+    if (playerAppPath == null || playerAppPath.contains('IINA')) {
+      openedInIinaPaths.add(filePath);
+    }
+    return true;
+  }
 
   @override
   Future<bool> revealInFinder(String filePath) async {
@@ -82,6 +101,12 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   @override
   Future<bool> openUrl(String url) async {
     openedUrls.add(url);
+    return true;
+  }
+
+  @override
+  Future<bool> openTerminalWithCommand(String command) async {
+    openedTerminalCommands.add(command);
     return true;
   }
 
@@ -122,17 +147,20 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
 
   Future<void> dispose() async {
     await accentController.close();
+    await accentP3Controller.close();
   }
 }
 
 /// Lightweight fake [MountController] for testing mount recovery, VFS cache
-/// clearing, and `MOUNT_HOST` updates.
+/// clearing, customizable [RcloneBackendSettings], rollback handling, and logs.
 class FakeMountController implements MountController {
   FakeMountController({
     MountStatus? initialStatus,
+    RcloneBackendSettings? initialSettings,
     this.ensureMountedResult = true,
     this.clearCacheFreedBytes = 512 * 1024 * 1024,
-  }) : status = initialStatus ??
+    this.simulateRollbackOnApply = false,
+  })  : status = initialStatus ??
             const MountStatus(
               mounted: true,
               mountDir: '/Users/marspater/RcloneDrive',
@@ -140,16 +168,24 @@ class FakeMountController implements MountController {
               vfsCacheBytes: 512 * 1024 * 1024,
               vfsCachePolicy: '24h sliding',
               launchAgentLoaded: true,
-            );
+              freeDiskBytes: 128 * 1024 * 1024 * 1024,
+              availableRemotes: <String>['gdrive', 'workdrive'],
+              recentLogTail: '2026/11/26 20:40:00 NOTICE: NFS server ready',
+            ),
+        settings = initialSettings ?? RcloneBackendSettings.defaults();
 
   MountStatus status;
+  RcloneBackendSettings settings;
   bool ensureMountedResult;
   int clearCacheFreedBytes;
+  bool simulateRollbackOnApply;
 
   int ensureMountedCalls = 0;
   int startOrRestartCalls = 0;
   int clearVfsCalls = 0;
+  int resetDefaultsCalls = 0;
   final List<String> updatedHosts = <String>[];
+  final List<RcloneBackendSettings> appliedSettings = <RcloneBackendSettings>[];
 
   @override
   Future<MountStatus> getStatus() async => status;
@@ -170,6 +206,9 @@ class FakeMountController implements MountController {
       vfsCacheBytes: status.vfsCacheBytes,
       vfsCachePolicy: status.vfsCachePolicy,
       launchAgentLoaded: true,
+      freeDiskBytes: status.freeDiskBytes,
+      availableRemotes: status.availableRemotes,
+      recentLogTail: status.recentLogTail,
     );
     ensureMountedResult = true;
     return status;
@@ -186,6 +225,9 @@ class FakeMountController implements MountController {
       vfsCacheBytes: 0,
       vfsCachePolicy: status.vfsCachePolicy,
       launchAgentLoaded: status.launchAgentLoaded,
+      freeDiskBytes: status.freeDiskBytes,
+      availableRemotes: status.availableRemotes,
+      recentLogTail: status.recentLogTail,
     );
     return freed;
   }
@@ -193,6 +235,7 @@ class FakeMountController implements MountController {
   @override
   Future<bool> updateMountHost(String newHost) async {
     updatedHosts.add(newHost);
+    settings = settings.copyWith(mountHost: newHost);
     status = MountStatus(
       mounted: true,
       mountDir: status.mountDir,
@@ -200,54 +243,85 @@ class FakeMountController implements MountController {
       vfsCacheBytes: status.vfsCacheBytes,
       vfsCachePolicy: status.vfsCachePolicy,
       launchAgentLoaded: true,
+      freeDiskBytes: status.freeDiskBytes,
+      availableRemotes: status.availableRemotes,
+      recentLogTail: status.recentLogTail,
     );
     return true;
   }
 
-  RcloneBackendSettings _settings = RcloneBackendSettings.defaults();
-
   @override
-  Future<RcloneBackendSettings> loadSettings() async => _settings;
+  Future<RcloneBackendSettings> loadSettings() async => settings;
 
   @override
   Future<MountApplyResult> applySettingsAndRemount(
-    RcloneBackendSettings settings,
+    RcloneBackendSettings nextSettings,
   ) async {
-    _settings = settings;
+    appliedSettings.add(nextSettings);
+    if (simulateRollbackOnApply) {
+      return MountApplyResult(
+        success: false,
+        status: status,
+        rolledBack: true,
+        error: 'Mount timed out — rolled back to previous script.',
+      );
+    }
+    settings = nextSettings;
+    status = MountStatus(
+      mounted: true,
+      mountDir: nextSettings.mountDir,
+      mountHost: nextSettings.mountHost,
+      vfsCacheBytes: status.vfsCacheBytes,
+      vfsCachePolicy: '${nextSettings.vfsCacheMaxAge} sliding',
+      launchAgentLoaded: true,
+      freeDiskBytes: status.freeDiskBytes,
+      availableRemotes: status.availableRemotes,
+      recentLogTail: status.recentLogTail,
+    );
     return MountApplyResult(success: true, status: status);
   }
 
   @override
   Future<RcloneBackendSettings> resetSettingsToDefaults() async {
-    _settings = RcloneBackendSettings.defaults();
-    return _settings;
+    resetDefaultsCalls++;
+    settings = RcloneBackendSettings.defaults();
+    return settings;
   }
 
   @override
   Future<List<String>> listRemotes({
     String? rcloneBinaryPath,
     String? rcloneConfigPath,
-  }) async =>
-      const <String>['gdrive'];
+  }) async {
+    return status.availableRemotes;
+  }
 
   @override
-  Future<String> readRecentMountLogs({int maxLines = 40}) async => '';
+  Future<String> readRecentMountLogs({int maxLines = 40}) async {
+    return status.recentLogTail ?? '';
+  }
 }
 
 /// Lightweight in-memory [DriveLibraryService] supporting folders, scopes,
-/// search, sorting, playback marking, incremental sync stream, and downloads.
+/// smart search operators + match highlighting, recent search history, sorting,
+/// playback marking, incremental sync stream, and download start/retry/cancel.
 class FakeDriveLibraryService implements DriveLibraryService {
   FakeDriveLibraryService({
     List<DriveVideo>? videos,
     List<DriveFolder>? folders,
+    List<String>? initialRecentSearches,
     this.thumbsDirPath = '',
     this.mountDirPath = '/Users/marspater/RcloneDrive',
     this.resolvePaths = true,
   })  : _videos = List<DriveVideo>.of(videos ?? sampleVideos),
-        _folders = List<DriveFolder>.of(folders ?? sampleFolders);
+        _folders = List<DriveFolder>.of(folders ?? sampleFolders),
+        _recentSearches = List<String>.of(
+          initialRecentSearches ?? <String>['Kyoto', '4k'],
+        );
 
   final List<DriveVideo> _videos;
   final List<DriveFolder> _folders;
+  final List<String> _recentSearches;
   final bool resolvePaths;
 
   final StreamController<SyncStatus> _syncController =
@@ -257,10 +331,12 @@ class FakeDriveLibraryService implements DriveLibraryService {
 
   SyncStatus _currentSync = const SyncStatus();
   final List<DownloadJob> _downloads = <DownloadJob>[];
+  RcloneBackendSettings? lastUpdatedSettings;
 
   final List<VideoQuery> recordedQueries = <VideoQuery>[];
   final List<String> markedOpenedIds = <String>[];
   final List<String> startedDownloadVideoIds = <String>[];
+  final List<String> retriedDownloadVideoIds = <String>[];
   final List<String> cancelledDownloadIds = <String>[];
   int startSyncCalls = 0;
   int clearFinishedDownloadsCalls = 0;
@@ -287,6 +363,11 @@ class FakeDriveLibraryService implements DriveLibraryService {
   Future<void> initialize() async {}
 
   @override
+  void updateBackendSettings(RcloneBackendSettings settings) {
+    lastUpdatedSettings = settings;
+  }
+
+  @override
   Future<FolderTreeResult> getFolderTree() async {
     final myDriveCount = _videos.where((v) => v.inMyDrive).length;
     final sharedCount = _videos.where((v) => !v.inMyDrive).length;
@@ -309,39 +390,66 @@ class FakeDriveLibraryService implements DriveLibraryService {
     final subfolders = _buildSubfolders(query);
 
     Iterable<DriveVideo> filtered = _videos;
-    switch (query.scope) {
-      case LibraryScope.myDrive:
-        filtered = filtered.where((v) => v.inMyDrive);
-        if (query.folderId.isEmpty) {
-          if (!query.recursive && query.searchQuery.isEmpty) {
-            filtered = filtered.where((v) => v.parentId == 'root');
-          }
-        } else {
-          final folder = _findFolder(_folders, query.folderId);
-          if (query.recursive && folder != null) {
-            filtered = filtered.where(
-              (v) =>
-                  v.parentId == folder.id ||
-                  v.relPath.startsWith('${folder.relPath}/'),
-            );
+    final ignoreFolderScope =
+        query.searchQuery.isNotEmpty && query.searchAllDrive;
+
+    if (!ignoreFolderScope) {
+      switch (query.scope) {
+        case LibraryScope.myDrive:
+          filtered = filtered.where((v) => v.inMyDrive);
+          if (query.folderId.isEmpty) {
+            if (!query.recursive && query.searchQuery.isEmpty) {
+              filtered = filtered.where((v) => v.parentId == 'root');
+            }
           } else {
-            filtered = filtered.where((v) => v.parentId == query.folderId);
+            final folder = _findFolder(_folders, query.folderId);
+            if (query.recursive && folder != null) {
+              filtered = filtered.where(
+                (v) =>
+                    v.parentId == folder.id ||
+                    v.relPath.startsWith('${folder.relPath}/'),
+              );
+            } else {
+              filtered = filtered.where((v) => v.parentId == query.folderId);
+            }
           }
-        }
-      case LibraryScope.allVideos:
-        break;
-      case LibraryScope.recentlyWatched:
-        filtered = filtered.where((v) => v.lastOpened > 0);
-      case LibraryScope.sharedWebOnly:
-        filtered = filtered.where((v) => !v.inMyDrive);
+        case LibraryScope.allVideos:
+          break;
+        case LibraryScope.recentlyWatched:
+          filtered = filtered.where((v) => v.lastOpened > 0);
+        case LibraryScope.sharedWebOnly:
+          filtered = filtered.where((v) => !v.inMyDrive);
+      }
     }
 
+    final matchedTerms = <String>[];
     if (query.searchQuery.isNotEmpty) {
-      final tokens = query.searchQuery.toLowerCase().split(RegExp(r'\s+'));
-      filtered = filtered.where((v) {
-        final haystack = '${v.name} ${v.relPath}'.toLowerCase();
-        return tokens.every(haystack.contains);
-      });
+      final tokens = query.searchQuery
+          .trim()
+          .split(RegExp(r'\s+'))
+          .where((t) => t.isNotEmpty);
+      for (final rawToken in tokens) {
+        final lower = rawToken.toLowerCase();
+        if (lower == '4k') {
+          filtered = filtered.where((v) => v.resolutionLabel == '4K');
+        } else if (lower == '1080p') {
+          filtered = filtered.where((v) => v.resolutionLabel == '1080p');
+        } else if (lower == 'portrait' || lower == 'vertical') {
+          filtered = filtered.where((v) => v.isPortrait);
+        } else if (lower == 'watched') {
+          filtered = filtered.where((v) => v.lastOpened > 0);
+        } else if (lower == '>10m') {
+          filtered = filtered.where((v) => v.durationMs > 10 * 60 * 1000);
+        } else if (lower == 'size:>500mb') {
+          filtered = filtered.where((v) => v.size > 500 * 1024 * 1024);
+        } else {
+          matchedTerms.add(rawToken);
+          filtered = filtered.where((v) {
+            final haystack = '${v.name} ${v.relPath}'.toLowerCase();
+            return haystack.contains(lower);
+          });
+        }
+      }
     }
 
     final list = filtered.toList();
@@ -366,6 +474,8 @@ class FakeDriveLibraryService implements DriveLibraryService {
       total: list.length,
       limit: query.limit,
       offset: query.offset,
+      matchedTerms: matchedTerms,
+      queryElapsedMs: 4,
     );
   }
 
@@ -544,19 +654,10 @@ class FakeDriveLibraryService implements DriveLibraryService {
   }
 
   @override
-  void updateBackendSettings(RcloneBackendSettings settings) {}
-
-  @override
-  Future<DownloadJob> retryDownload(DriveVideo video) => startDownload(video);
-
-  @override
-  Future<List<String>> getRecentSearches() async => const <String>[];
-
-  @override
-  Future<void> saveRecentSearch(String query) async {}
-
-  @override
-  Future<void> clearRecentSearches() async {}
+  Future<DownloadJob> retryDownload(DriveVideo video) async {
+    retriedDownloadVideoIds.add(video.id);
+    return startDownload(video);
+  }
 
   @override
   Future<void> cancelDownload(String videoId) async {
@@ -583,6 +684,23 @@ class FakeDriveLibraryService implements DriveLibraryService {
     clearFinishedDownloadsCalls++;
     _downloads.removeWhere((d) => d.state != DownloadState.downloading);
     _downloadsController.add(List<DownloadJob>.of(_downloads));
+  }
+
+  @override
+  Future<List<String>> getRecentSearches() async =>
+      List<String>.of(_recentSearches);
+
+  @override
+  Future<void> saveRecentSearch(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    _recentSearches.remove(trimmed);
+    _recentSearches.insert(0, trimmed);
+  }
+
+  @override
+  Future<void> clearRecentSearches() async {
+    _recentSearches.clear();
   }
 
   @override

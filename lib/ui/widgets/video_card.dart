@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
@@ -16,10 +18,10 @@ enum _VideoContextAction {
 
 /// Pure GPU-accelerated Flutter (Impeller) video grid card.
 ///
-/// Features physics-driven hover/press choreography (`1.022` hover / `0.985`
-/// press + `-2px` lift), luminous frosted glass play pill, bottom contrast
-/// vignette, tiered tabular resolution badges, subtle watched indicator dot,
-/// concentric macOS accent keyboard focus ring, and full right-click menu.
+/// Features physics-driven hover/press choreography, luminous frosted glass play
+/// pill, bottom contrast vignette, Display P3 tiered resolution badges, subtle
+/// watched indicator dot, highlighted search match spans, concentric macOS
+/// accent focus ring, and full macOS right-click context menu.
 class VideoGridCard extends StatefulWidget {
   const VideoGridCard({
     super.key,
@@ -28,6 +30,7 @@ class VideoGridCard extends StatefulWidget {
     required this.targetCardWidth,
     required this.selected,
     required this.showFolderPath,
+    this.matchedTerms = const <String>[],
     required this.onPlay,
     required this.onDownload,
     required this.onQuickLook,
@@ -42,6 +45,7 @@ class VideoGridCard extends StatefulWidget {
   final double targetCardWidth;
   final bool selected;
   final bool showFolderPath;
+  final List<String> matchedTerms;
   final VoidCallback onPlay;
   final VoidCallback onDownload;
   final VoidCallback onQuickLook;
@@ -170,6 +174,57 @@ class _VideoGridCardState extends State<VideoGridCard> {
     );
   }
 
+  TextSpan _buildHighlightedSpan({
+    required String text,
+    required List<String> terms,
+    required TextStyle baseStyle,
+    required DriveGlassPalette palette,
+  }) {
+    final cleaned = terms
+        .map((t) => t.trim())
+        .where((t) => t.isNotEmpty)
+        .toSet()
+        .toList();
+    if (cleaned.isEmpty) {
+      return TextSpan(text: text, style: baseStyle);
+    }
+
+    cleaned.sort((a, b) => b.length.compareTo(a.length));
+    final pattern = RegExp(
+      cleaned.map(RegExp.escape).join('|'),
+      caseSensitive: false,
+    );
+    final matches = pattern.allMatches(text);
+    if (matches.isEmpty) {
+      return TextSpan(text: text, style: baseStyle);
+    }
+
+    final highlightStyle = baseStyle.copyWith(
+      fontWeight: FontWeight.w700,
+      color: palette.accent,
+      backgroundColor: palette.accentSoft,
+    );
+
+    final spans = <TextSpan>[];
+    var cursor = 0;
+    for (final m in matches) {
+      if (m.start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, m.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: text.substring(m.start, m.end),
+          style: highlightStyle,
+        ),
+      );
+      cursor = m.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor)));
+    }
+    return TextSpan(style: baseStyle, children: spans);
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
@@ -185,6 +240,18 @@ class _VideoGridCardState extends State<VideoGridCard> {
     final metadataLine = formattedDate.isNotEmpty
         ? '${video.formattedSize} · $formattedDate'
         : video.formattedSize;
+
+    final titleStyle = TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w500,
+      height: 1.28,
+      letterSpacing: -0.1,
+      color: palette.textPrimary,
+    );
+    final folderPathStyle = TextStyle(
+      fontSize: 10.5,
+      color: palette.textTertiary,
+    );
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -202,7 +269,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
           widget.onPlay();
         },
         onSecondaryTapDown: (details) =>
-            _showContextMenu(details.globalPosition),
+            unawaited(_showContextMenu(details.globalPosition)),
         child: AnimatedScale(
           scale: scale,
           duration: const Duration(milliseconds: 160),
@@ -219,7 +286,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                     ? palette.accent
                     : (_hovered
                         ? (palette.isDark
-                            ? Colors.white.withValues(alpha: 0.24)
+                            ? p3Color(1.0, 1.0, 1.0, 0.25)
                             : palette.accentBorder)
                         : palette.hairlineBorder),
                 width: widget.selected ? 2.0 : (_hovered ? 1.05 : 0.8),
@@ -227,7 +294,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
               boxShadow: <BoxShadow>[
                 if (widget.selected)
                   BoxShadow(
-                    color: palette.accent.withValues(alpha: 0.32),
+                    color: palette.accent.withValues(alpha: 0.34),
                     blurRadius: 16,
                     spreadRadius: 1.0,
                   ),
@@ -302,9 +369,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                 decoration: BoxDecoration(
                                   gradient: LinearGradient(
                                     colors: <Color>[
-                                      Colors.white.withValues(alpha: 0.04),
-                                      Colors.white.withValues(alpha: 0.34),
-                                      Colors.white.withValues(alpha: 0.04),
+                                      p3Color(1.0, 1.0, 1.0, 0.04),
+                                      p3Color(1.0, 1.0, 1.0, 0.38),
+                                      p3Color(1.0, 1.0, 1.0, 0.04),
                                     ],
                                   ),
                                 ),
@@ -334,7 +401,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                             ),
                           ),
                         ),
-                        // Top-left tiered resolution & portrait badge.
+                        // Top-left Display P3 tiered resolution & portrait badge.
                         if (resLabel.isNotEmpty)
                           Positioned(
                             top: 7,
@@ -344,6 +411,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                   ? '$resLabel ▯'
                                   : resLabel,
                               rawResolution: resLabel,
+                              goldColor: palette.badge4kGold,
                             ),
                           ),
                         // Bottom-left Web Only pill for shared videos.
@@ -413,17 +481,16 @@ class _VideoGridCardState extends State<VideoGridCard> {
                           Tooltip(
                             message: video.name,
                             waitDuration: const Duration(milliseconds: 700),
-                            child: Text(
-                              video.name,
+                            child: Text.rich(
+                              _buildHighlightedSpan(
+                                text: video.name,
+                                terms: widget.matchedTerms,
+                                baseStyle: titleStyle,
+                                palette: palette,
+                              ),
+                              key: Key('video_title_${video.id}'),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
-                                height: 1.28,
-                                letterSpacing: -0.1,
-                                color: palette.textPrimary,
-                              ),
                             ),
                           ),
                           Column(
@@ -436,7 +503,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                     Tooltip(
                                       message: 'Recently watched',
                                       child: Container(
-                                        key: Key('video_watched_dot_${video.id}'),
+                                        key: Key(
+                                          'video_watched_dot_${video.id}',
+                                        ),
                                         width: 6,
                                         height: 6,
                                         margin: const EdgeInsets.only(right: 6),
@@ -471,14 +540,15 @@ class _VideoGridCardState extends State<VideoGridCard> {
                               if (widget.showFolderPath &&
                                   video.relPath.isNotEmpty) ...<Widget>[
                                 const SizedBox(height: 2),
-                                Text(
-                                  parentFolderLabel(video.relPath),
+                                Text.rich(
+                                  _buildHighlightedSpan(
+                                    text: parentFolderLabel(video.relPath),
+                                    terms: widget.matchedTerms,
+                                    baseStyle: folderPathStyle,
+                                    palette: palette,
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    color: palette.textTertiary,
-                                  ),
                                 ),
                               ],
                             ],
@@ -497,7 +567,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
   }
 }
 
-/// Luminous frosted glass circular play pill (replaces flat solid blue circle).
+/// Luminous frosted glass circular play pill.
 class _FrostedPlayPill extends StatelessWidget {
   const _FrostedPlayPill({required this.inMyDrive});
 
@@ -514,14 +584,14 @@ class _FrostedPlayPill extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: <Color>[
-            Colors.white.withValues(alpha: 0.34),
-            Colors.white.withValues(alpha: 0.14),
+            p3Color(1.0, 1.0, 1.0, 0.36),
+            p3Color(1.0, 1.0, 1.0, 0.14),
             Colors.black.withValues(alpha: 0.32),
           ],
           stops: const <double>[0.0, 0.45, 1.0],
         ),
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.56),
+          color: p3Color(1.0, 1.0, 1.0, 0.58),
           width: 1.15,
         ),
         boxShadow: <BoxShadow>[
@@ -531,7 +601,7 @@ class _FrostedPlayPill extends StatelessWidget {
             offset: const Offset(0, 6),
           ),
           BoxShadow(
-            color: Colors.white.withValues(alpha: 0.18),
+            color: p3Color(1.0, 1.0, 1.0, 0.18),
             blurRadius: 4,
             spreadRadius: -1,
           ),
@@ -554,18 +624,17 @@ class _FrostedPlayPill extends StatelessWidget {
   }
 }
 
-/// Tiered resolution badge:
-/// - `4K`: luminous warm amber-gold glass pill
-/// - `1440p` / `1080p`: crisp high-clarity frosted pill
-/// - `720p` / lower: understated muted translucent pill
+/// Display P3 tiered resolution badge.
 class _ResolutionBadge extends StatelessWidget {
   const _ResolutionBadge({
     required this.label,
     required this.rawResolution,
+    required this.goldColor,
   });
 
   final String label;
   final String rawResolution;
+  final Color goldColor;
 
   @override
   Widget build(BuildContext context) {
@@ -577,16 +646,16 @@ class _ResolutionBadge extends StatelessWidget {
     final Color textColor;
 
     if (is4k) {
-      bgColor = const Color(0xFF2B2108).withValues(alpha: 0.80);
-      borderColor = const Color(0xFFFFD60A).withValues(alpha: 0.58);
-      textColor = const Color(0xFFFFE04A);
+      bgColor = p3Color(0.16, 0.12, 0.02, 0.82);
+      borderColor = goldColor.withValues(alpha: 0.62);
+      textColor = goldColor;
     } else if (isHd) {
       bgColor = Colors.black.withValues(alpha: 0.68);
-      borderColor = Colors.white.withValues(alpha: 0.30);
+      borderColor = p3Color(1.0, 1.0, 1.0, 0.32);
       textColor = Colors.white;
     } else {
       bgColor = Colors.black.withValues(alpha: 0.54);
-      borderColor = Colors.white.withValues(alpha: 0.14);
+      borderColor = p3Color(1.0, 1.0, 1.0, 0.15);
       textColor = Colors.white.withValues(alpha: 0.78);
     }
 

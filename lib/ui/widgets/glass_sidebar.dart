@@ -8,13 +8,15 @@ import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'drive_prism_emblem.dart';
+import 'glass_overlay_scrollbar.dart';
 
 /// Left translucent Liquid Glass sidebar (`GlassVariant.sidebar`).
 ///
-/// Includes 44px traffic-light clearance, draggable window header, custom-painted
-/// Drive triangle prism emblem, 4 smart scopes, smooth animated collapsible folder
-/// tree, and bottom breathing mount-status pill + Settings trigger (`⌘,`).
-class GlassSidebar extends StatelessWidget {
+/// Uses 52pt top clearance aligned with the concentrically inset macOS traffic
+/// lights (~22pt left inset), draggable window header, Display P3 triangle prism
+/// emblem, 4 smart scopes, smooth animated collapsible folder tree with a single
+/// [GlassOverlayScrollbar], and bottom mount-status pill + Settings trigger (`⌘,`).
+class GlassSidebar extends StatefulWidget {
   const GlassSidebar({
     super.key,
     required this.controller,
@@ -25,10 +27,25 @@ class GlassSidebar extends StatelessWidget {
   final HostPlatformBridge hostBridge;
 
   static const double width = 264.0;
-  static const double trafficLightTopClearance = 44.0;
+  static const double trafficLightTopClearance = 52.0;
+
+  @override
+  State<GlassSidebar> createState() => _GlassSidebarState();
+}
+
+class _GlassSidebarState extends State<GlassSidebar> {
+  final ScrollController _folderScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _folderScrollController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final hostBridge = widget.hostBridge;
     final palette = DriveGlassPalette.of(context);
     final borderRadius = BorderRadius.circular(GlassRadii.panel);
     final tree = controller.folderTree;
@@ -44,7 +61,7 @@ class GlassSidebar extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 10, 0, 10),
       child: SizedBox(
-        width: width,
+        width: GlassSidebar.width,
         child: hostBridge.buildGlassSurface(
           variant: GlassVariant.sidebar,
           borderRadius: borderRadius,
@@ -54,7 +71,7 @@ class GlassSidebar extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                // Draggable traffic-light safe header region.
+                // Draggable traffic-light safe header region (~52pt clearance).
                 GestureDetector(
                   key: const Key('sidebar_drag_region'),
                   behavior: HitTestBehavior.translucent,
@@ -64,7 +81,7 @@ class GlassSidebar extends StatelessWidget {
                     children: <Widget>[
                       const SizedBox(
                         key: Key('sidebar_traffic_light_spacer'),
-                        height: trafficLightTopClearance,
+                        height: GlassSidebar.trafficLightTopClearance,
                       ),
                       _BrandHeader(
                         palette: palette,
@@ -157,18 +174,28 @@ class GlassSidebar extends StatelessWidget {
                             ),
                           ),
                         )
-                      : ListView.builder(
-                          key: const Key('sidebar_folder_tree'),
-                          padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
-                          itemCount: rootFolders.length,
-                          itemBuilder: (context, index) {
-                            return _FolderTreeBranch(
-                              folder: rootFolders[index],
-                              depth: 0,
-                              controller: controller,
-                              palette: palette,
-                            );
-                          },
+                      : GlassOverlayScrollbar(
+                          key: const Key('sidebar_overlay_scrollbar'),
+                          controller: _folderScrollController,
+                          padding: const EdgeInsets.only(
+                            top: 4,
+                            bottom: 8,
+                            right: 3,
+                          ),
+                          child: ListView.builder(
+                            key: const Key('sidebar_folder_tree'),
+                            controller: _folderScrollController,
+                            padding: const EdgeInsets.fromLTRB(10, 0, 12, 12),
+                            itemCount: rootFolders.length,
+                            itemBuilder: (context, index) {
+                              return _FolderTreeBranch(
+                                folder: rootFolders[index],
+                                depth: 0,
+                                controller: controller,
+                                palette: palette,
+                              );
+                            },
+                          ),
                         ),
                 ),
                 _SidebarFooter(
@@ -266,7 +293,6 @@ class _BrandHeader extends StatelessWidget {
         children: <Widget>[
           const DrivePrismEmblem(
             key: Key('sidebar_prism_emblem'),
-            size: 32,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -274,7 +300,7 @@ class _BrandHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  'Drive Glass',
+                  'Glass Drive',
                   style: TextStyle(
                     fontFamily: DriveGlassTheme.displayFont,
                     fontSize: 14.5,
@@ -619,7 +645,7 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
         duration: const Duration(milliseconds: 2200),
       );
       if (!_controller!.isAnimating) {
-        _controller!.repeat();
+        unawaited(_controller!.repeat());
       }
     } else {
       _controller?.stop();

@@ -2,11 +2,13 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-/// Custom-painted multi-facet Drive Glass triangle prism emblem.
+import '../theme/drive_glass_theme.dart';
+
+/// Custom-painted multi-facet Glass Drive Display P3 triangle prism emblem.
 ///
-/// Mirrors the redesigned macOS 27 Liquid Glass AppIcon (three interlocking
-/// translucent Drive ribbons, elevated corner fold facets, crystalline inner
-/// aperture, and top-left specular sheen — no YouTube play button).
+/// Mirrors the macOS 27 Liquid Glass AppIcon (three interlocking Display P3
+/// Drive ribbons, elevated corner fold facets, crystalline inner aperture, and
+/// top-left specular sheen — no YouTube play button).
 class DrivePrismEmblem extends StatelessWidget {
   const DrivePrismEmblem({
     super.key,
@@ -39,14 +41,20 @@ class _DrivePrismPainter extends CustomPainter {
     final rect = Offset.zero & Size.square(s);
     final rRect = RRect.fromRectAndRadius(rect, Radius.circular(s * 0.27));
 
-    // Luminous deep sapphire-cobalt / obsidian glass squircle backplate.
+    // Luminous Display P3 sapphire-cobalt / obsidian glass squircle backplate.
     final bgPaint = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: isDark
-            ? const <Color>[Color(0xFF172342), Color(0xFF0A1021)]
-            : const <Color>[Color(0xFF21469A), Color(0xFF0F2152)],
+            ? <Color>[
+                p3Color(0.08, 0.14, 0.29),
+                p3Color(0.03, 0.055, 0.13),
+              ]
+            : <Color>[
+                p3Color(0.11, 0.28, 0.66),
+                p3Color(0.05, 0.13, 0.35),
+              ],
       ).createShader(rect);
     canvas.drawRRect(rRect, bgPaint);
 
@@ -56,7 +64,7 @@ class _DrivePrismPainter extends CustomPainter {
         center: const Alignment(0, -0.1),
         radius: 0.72,
         colors: <Color>[
-          const Color(0xFF66B2FF).withValues(alpha: isDark ? 0.28 : 0.34),
+          p3Color(0.35, 0.72, 1.0, isDark ? 0.30 : 0.38),
           Colors.transparent,
         ],
       ).createShader(rect);
@@ -86,7 +94,7 @@ class _DrivePrismPainter extends CustomPainter {
 
     final ribbonStroke = s * 0.175;
 
-    // 1. Left Blue Ribbon (top -> bottom-left)
+    // 1. Left Display P3 Blue Ribbon (top -> bottom-left)
     final leftPath = Path()
       ..moveTo(top.dx, top.dy)
       ..lineTo(bl.dx, bl.dy)
@@ -99,11 +107,14 @@ class _DrivePrismPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomLeft,
-          colors: const <Color>[Color(0xFF54A4FF), Color(0xFF296BFF)],
+          colors: <Color>[
+            p3Color(0.28, 0.66, 1.0),
+            p3Color(0.11, 0.42, 1.0),
+          ],
         ).createShader(rect),
     );
 
-    // 2. Right Emerald-Green Ribbon (top -> bottom-right)
+    // 2. Right Display P3 Emerald-Green Ribbon (top -> bottom-right)
     final rightPath = Path()
       ..moveTo(top.dx, top.dy)
       ..lineTo(br.dx, br.dy)
@@ -116,11 +127,14 @@ class _DrivePrismPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topRight,
           end: Alignment.bottomRight,
-          colors: const <Color>[Color(0xFF3CD483), Color(0xFF17A863)],
+          colors: <Color>[
+            p3Color(0.18, 0.87, 0.52),
+            p3Color(0.06, 0.68, 0.38),
+          ],
         ).createShader(rect),
     );
 
-    // 3. Bottom Amber-Gold Ribbon (bottom-left -> bottom-right)
+    // 3. Bottom Display P3 Amber-Gold Ribbon (bottom-left -> bottom-right)
     final bottomPath = Path()
       ..moveTo(bl.dx, bl.dy)
       ..lineTo(br.dx, br.dy)
@@ -131,14 +145,14 @@ class _DrivePrismPainter extends CustomPainter {
       bottomPath,
       Paint()
         ..shader = LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          colors: const <Color>[Color(0xFFFFCA3A), Color(0xFFFFA81C)],
+          colors: <Color>[
+            p3Color(1.0, 0.82, 0.16),
+            p3Color(1.0, 0.65, 0.06),
+          ],
         ).createShader(rect),
     );
 
     // 4. Folded Corner Overlap Facets for layered prism depth.
-    // Top apex teal-blue facet
     final topFacet = Path()
       ..moveTo(top.dx, top.dy)
       ..lineTo(Offset.lerp(top, br, 0.28)!.dx, Offset.lerp(top, br, 0.28)!.dy)
@@ -147,10 +161,9 @@ class _DrivePrismPainter extends CustomPainter {
       ..close();
     canvas.drawPath(
       topFacet,
-      Paint()..color = const Color(0xFF29B8A6).withValues(alpha: 0.72),
+      Paint()..color = p3Color(0.12, 0.76, 0.68, 0.78),
     );
 
-    // Bottom-left deep royal-cobalt fold
     final blFacet = Path()
       ..moveTo(bl.dx, bl.dy)
       ..lineTo(Offset.lerp(bl, br, 0.26)!.dx, Offset.lerp(bl, br, 0.26)!.dy)
@@ -159,10 +172,9 @@ class _DrivePrismPainter extends CustomPainter {
       ..close();
     canvas.drawPath(
       blFacet,
-      Paint()..color = const Color(0xFF1A4FD9).withValues(alpha: 0.78),
+      Paint()..color = p3Color(0.08, 0.30, 0.90, 0.82),
     );
 
-    // Bottom-right warm coral-vermilion fold
     final brFacet = Path()
       ..moveTo(br.dx, br.dy)
       ..lineTo(Offset.lerp(br, bl, 0.26)!.dx, Offset.lerp(br, bl, 0.26)!.dy)
@@ -171,7 +183,7 @@ class _DrivePrismPainter extends CustomPainter {
       ..close();
     canvas.drawPath(
       brFacet,
-      Paint()..color = const Color(0xFFEC5E45).withValues(alpha: 0.78),
+      Paint()..color = p3Color(0.98, 0.34, 0.24, 0.82),
     );
 
     // 5. Crystalline inner triangle aperture + frosted sheen.
@@ -187,8 +199,8 @@ class _DrivePrismPainter extends CustomPainter {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: <Color>[
-            Colors.white.withValues(alpha: 0.30),
-            const Color(0xFF142240).withValues(alpha: 0.72),
+            p3Color(1.0, 1.0, 1.0, 0.34),
+            p3Color(0.06, 0.13, 0.26, 0.74),
           ],
         ).createShader(rect),
     );
@@ -197,7 +209,7 @@ class _DrivePrismPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = math.max(0.75, ribbonStroke * 0.14)
-        ..color = Colors.white.withValues(alpha: 0.48),
+        ..color = p3Color(1.0, 1.0, 1.0, 0.52),
     );
 
     // 6. Upper-left Liquid Glass specular edge ridge on the prism.
@@ -216,15 +228,15 @@ class _DrivePrismPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomLeft,
           colors: <Color>[
-            Colors.white.withValues(alpha: 0.85),
-            Colors.white.withValues(alpha: 0.18),
+            p3Color(1.0, 1.0, 1.0, 0.90),
+            p3Color(1.0, 1.0, 1.0, 0.20),
           ],
         ).createShader(rect),
     );
 
     canvas.restore();
 
-    // Top-lit outer specular hairline rim on the emblem squircle.
+    // Top-lit outer Display P3 specular hairline rim on the emblem squircle.
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.9
@@ -232,9 +244,9 @@ class _DrivePrismPainter extends CustomPainter {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[
-          Colors.white.withValues(alpha: 0.55),
-          Colors.white.withValues(alpha: 0.12),
-          Colors.white.withValues(alpha: 0.24),
+          p3Color(1.0, 1.0, 1.0, 0.62),
+          p3Color(1.0, 1.0, 1.0, 0.14),
+          p3Color(1.0, 1.0, 1.0, 0.26),
         ],
       ).createShader(rect);
     canvas.drawRRect(rRect.deflate(0.45), borderPaint);

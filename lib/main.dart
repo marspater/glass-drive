@@ -1,14 +1,53 @@
+import 'dart:async';
+import 'dart:ui';
+
 import 'package:material_ui/material_ui.dart';
 
+import 'core/logging/app_logger.dart';
 import 'ui/drive_glass_app.dart';
 
-export 'ui/drive_glass_app.dart' show DriveGlassApp, configureDriveGlassImageCache;
+export 'ui/drive_glass_app.dart'
+    show DriveGlassApp, configureDriveGlassImageCache;
 
 /// Preserves symbol compatibility with Flutter's generated smoke test file.
 typedef MyApp = DriveGlassApp;
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  configureDriveGlassImageCache();
-  runApp(const DriveGlassApp());
+  runZonedGuarded<void>(
+    () {
+      WidgetsFlutterBinding.ensureInitialized();
+      AppLogger.instance.initialize();
+
+      FlutterError.onError = (FlutterErrorDetails details) {
+        AppLogger.instance.error(
+          'FlutterError',
+          details.exceptionAsString(),
+          details.exception,
+          details.stack,
+        );
+        FlutterError.presentError(details);
+      };
+
+      PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+        AppLogger.instance.error(
+          'PlatformDispatcher',
+          'Uncaught platform error',
+          error,
+          stack,
+        );
+        return true;
+      };
+
+      configureDriveGlassImageCache();
+      runApp(const DriveGlassApp());
+    },
+    (Object error, StackTrace stack) {
+      AppLogger.instance.error(
+        'Zone',
+        'Uncaught zoned error',
+        error,
+        stack,
+      );
+    },
+  );
 }

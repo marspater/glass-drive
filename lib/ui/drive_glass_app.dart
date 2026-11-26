@@ -18,10 +18,13 @@ void configureDriveGlassImageCache() {
   cache.maximumSizeBytes = 180 << 20;
 }
 
-/// Root widget for Drive Glass.
+/// Root widget for Glass Drive.
 ///
-/// Accepts optional injected service dependencies for widget testing; in
-/// production it instantiates the platform & data factories automatically.
+/// Wraps [MaterialApp] strictly in a [ValueListenableBuilder] listening to
+/// [GalleryController.accentColorNotifier] so video selection, search typing,
+/// scrolling, or sync progress ticks NEVER rebuild [MaterialApp] or [ThemeData].
+/// Uses [GlassDriveScrollBehavior] to disable Flutter's implicit desktop
+/// scrollbars globally.
 class DriveGlassApp extends StatefulWidget {
   const DriveGlassApp({
     super.key,
@@ -29,12 +32,16 @@ class DriveGlassApp extends StatefulWidget {
     this.hostBridge,
     this.mountController,
     this.themeMode = ThemeMode.system,
+    this.onMaterialAppBuild,
   });
 
   final DriveLibraryService? libraryService;
   final HostPlatformBridge? hostBridge;
   final MountController? mountController;
   final ThemeMode themeMode;
+
+  /// Optional test hook invoked whenever [MaterialApp] itself rebuilds.
+  final VoidCallback? onMaterialAppBuild;
 
   @override
   State<DriveGlassApp> createState() => _DriveGlassAppState();
@@ -74,13 +81,14 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _controller,
-      builder: (context, _) {
-        final accent = _controller.accentColor;
+    return ValueListenableBuilder<Color>(
+      valueListenable: _controller.accentColorNotifier,
+      builder: (context, accent, shell) {
+        widget.onMaterialAppBuild?.call();
         return MaterialApp(
-          title: 'Drive Glass',
+          title: 'Glass Drive',
           debugShowCheckedModeBanner: false,
+          scrollBehavior: const GlassDriveScrollBehavior(),
           themeMode: widget.themeMode,
           theme: DriveGlassTheme.build(
             brightness: Brightness.light,
@@ -90,12 +98,18 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
             brightness: Brightness.dark,
             accentColor: accent,
           ),
-          home: DriveGlassShell(
-            controller: _controller,
-            hostBridge: _hostBridge,
-          ),
+          home: shell,
         );
       },
+      child: ListenableBuilder(
+        listenable: _controller,
+        builder: (context, _) {
+          return DriveGlassShell(
+            controller: _controller,
+            hostBridge: _hostBridge,
+          );
+        },
+      ),
     );
   }
 }

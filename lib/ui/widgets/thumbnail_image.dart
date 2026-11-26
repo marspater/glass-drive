@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -28,6 +29,47 @@ class ThumbnailImage extends StatelessWidget {
   final bool isPortrait;
   final bool compact;
 
+  /// Tracks recent [ResizeImage] providers by video ID so refreshed thumbnails
+  /// emitted by `SyncStatus.updatedThumbVideoIds` can be evicted cleanly.
+  static final Map<String, Set<ImageProvider<Object>>> _activeProviders =
+      <String, Set<ImageProvider<Object>>>{};
+
+  static void _registerProvider(
+    String videoId,
+    ImageProvider<Object> provider,
+  ) {
+    if (_activeProviders.length > 900 && !_activeProviders.containsKey(videoId)) {
+      _activeProviders.remove(_activeProviders.keys.first);
+    }
+    final set = _activeProviders.putIfAbsent(
+      videoId,
+      () => <ImageProvider<Object>>{},
+    );
+    if (set.length > 4) {
+      set.remove(set.first);
+    }
+    set.add(provider);
+  }
+
+  /// Evicts both the base [FileImage] and any active [ResizeImage] keys for
+  /// [videoId] from Flutter's [ImageCache].
+  static void evictFromCache({
+    required String thumbsDirPath,
+    required String videoId,
+  }) {
+    final cache = PaintingBinding.instance.imageCache;
+    if (thumbsDirPath.isNotEmpty) {
+      final file = File(p.join(thumbsDirPath, '$videoId.jpg'));
+      cache.evict(FileImage(file));
+    }
+    final providers = _activeProviders.remove(videoId);
+    if (providers != null) {
+      for (final provider in providers) {
+        cache.evict(provider);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
@@ -41,13 +83,12 @@ class ThumbnailImage extends StatelessWidget {
     final provider = ResizeImage(
       FileImage(file),
       width: cacheWidth,
-      policy: ResizeImagePolicy.fit,
     );
+    _registerProvider(videoId, provider);
 
     final image = Image(
       image: provider,
       fit: isPortrait ? BoxFit.contain : BoxFit.cover,
-      filterQuality: FilterQuality.medium,
       gaplessPlayback: true,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
         if (wasSynchronouslyLoaded) return child;
@@ -74,8 +115,8 @@ class ThumbnailImage extends StatelessWidget {
     if (!isPortrait) {
       return ColoredBox(
         color: palette.isDark
-            ? const Color(0xFF0A0C10)
-            : const Color(0xFFE2E6EE),
+            ? p3Color(0.04, 0.048, 0.065)
+            : p3Color(0.885, 0.902, 0.935),
         child: image,
       );
     }
@@ -84,11 +125,16 @@ class ThumbnailImage extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: RadialGradient(
-          center: Alignment.center,
           radius: 0.95,
           colors: palette.isDark
-              ? const <Color>[Color(0xFF1F2430), Color(0xFF090A0E)]
-              : const <Color>[Color(0xFF282D38), Color(0xFF14171F)],
+              ? <Color>[
+                  p3Color(0.12, 0.14, 0.19),
+                  p3Color(0.035, 0.04, 0.055),
+                ]
+              : <Color>[
+                  p3Color(0.16, 0.18, 0.22),
+                  p3Color(0.08, 0.09, 0.12),
+                ],
         ),
       ),
       child: Center(
@@ -125,7 +171,8 @@ class _ShimmerPlaceholderState extends State<_ShimmerPlaceholder>
       _controller = AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 1350),
-      )..repeat();
+      );
+      unawaited(_controller!.repeat());
     }
   }
 
@@ -139,11 +186,11 @@ class _ShimmerPlaceholderState extends State<_ShimmerPlaceholder>
   Widget build(BuildContext context) {
     final palette = widget.palette;
     final baseA = palette.isDark
-        ? const Color(0xFF161A23)
-        : const Color(0xFFE7ECF4);
+        ? p3Color(0.085, 0.10, 0.135)
+        : p3Color(0.905, 0.925, 0.955);
     final baseB = palette.isDark
-        ? const Color(0xFF222836)
-        : const Color(0xFFF3F6FB);
+        ? p3Color(0.135, 0.155, 0.21)
+        : p3Color(0.955, 0.968, 0.985);
 
     final controller = _controller;
     if (controller == null) {
@@ -186,8 +233,14 @@ class _PlaceholderThumb extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: palette.isDark
-              ? const <Color>[Color(0xFF181C26), Color(0xFF0D1017)]
-              : const <Color>[Color(0xFFE7EBF3), Color(0xFFD6DCE8)],
+              ? <Color>[
+                  p3Color(0.095, 0.11, 0.15),
+                  p3Color(0.05, 0.06, 0.09),
+                ]
+              : <Color>[
+                  p3Color(0.905, 0.922, 0.952),
+                  p3Color(0.84, 0.865, 0.91),
+                ],
         ),
       ),
       child: Center(
