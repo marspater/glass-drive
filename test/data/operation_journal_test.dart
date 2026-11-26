@@ -1,0 +1,402 @@
+import 'dart:io';
+
+import 'package:drive_glass/data/index_writer.dart';
+import 'package:drive_glass/data/library_database.dart';
+import 'package:drive_glass/data/operation_journal.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+class FakeProbe implements DriveItemProbe {
+  final Map<String, DriveItemState> items = {};
+  @override
+  Future<DriveItemState?> get(String fileId) async => items[fileId];
+}
+
+DriveItemState remote({
+  String name = 'a.mp4',
+  List<String> parents = const ['p1'],
+  bool trashed = false,
+  bool starred = false,
+}) => DriveItemState(
+  name: name,
+  parents: parents,
+  trashed: trashed,
+  starred: starred,
+);
+
+void main() {
+  late Directory tmp;
+  late String dbPath;
+  late Database db;
+  late OperationJournal j;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('dg_journal_');
+    dbPath = p.join(tmp.path, 'library.db');
+    db = openLibraryDatabase(dbPath);
+    ensureLibrarySchema(db);
+    upsertFiles(db, [
+      {'id': 'a', 'name': 'a.mp4', 'parent_id': 'p1', 'mime_type': 'video/mp4'},
+      {'id': 'b', 'name': 'b.mp4', 'parent_id': 'p1', 'mime_type': 'video/mp4'},
+    ]);
+    j = OperationJournal(db);
+  });
+  tearDown(() {
+    try {
+      db.close();
+    } catch (_) {}
+    tmp.deleteSync(recursive: true);
+  });
+
+  Map<String, Object?> file(String id) {
+    final rows = db.select(
+      'SELECT name, parent_id, trashed, starred FROM files WHERE id = ?',
+      [id],
+    );
+    return rows.isEmpty ? {} : Map.of(rows.single);
+  }
+
+  /// Simulates a crash: drop the connection, reopen the same file.
+  void crash() {
+    db.close();
+    db = openLibraryDatabase(dbPath);
+    j = OperationJournal(db);
+  }
+
+  void backdate(int id, Duration by) => db.execute(
+    'UPDATE operations SET created_at = created_at - ? WHERE id = ?',
+    [by.inSeconds, id],
+  );
+
+  test('state machine: pending -> appliedLocal -> done, files row follows', () {
+    final id = j.record(
+      OpKind.rename,
+      'a',
+      before: {'name': 'a.mp4'},
+      after: {'name': 'z.mp4'},
+    );
+    expect(j.get(id).state, OpState.pending);
+    expect(file('a')['name'], 'a.mp4');
+
+    j.applyLocal(id);
+    expect(j.get(id).state, OpState.appliedLocal);
+    expect(
+      db.select('SELECT state FROM operations WHERE id = ?', [id]).single[0],
+      'applied_local',
+    );
+    expect(file('a')['name'], 'z.mp4');
+
+    // Sync clobbers the row; complete re-applies after.
+    db.execute("UPDATE files SET name = 'a.mp4' WHERE id = 'a'");
+    j.complete(id);
+    expect(j.get(id).state, OpState.done);
+    expect(file('a')['name'], 'z.mp4');
+    expect(() => j.applyLocal(id), throwsStateError);
+  });
+
+  test('revert restores before; fail leaves the row', () {
+    final t = j.record(
+      OpKind.trash,
+      'a',
+      before: {'trashed': 0},
+      after: {'trashed': 1},
+    );
+    j.applyLocal(t);
+    expect(file('a')['trashed'], 1);
+    j.revert(t, 'forbidden');
+    expect(j.get(t).state, OpState.reverted);
+    expect(j.get(t).error, 'forbidden');
+    expect(file('a')['trashed'], 0);
+
+    final s = j.record(
+      OpKind.star,
+      'b',
+      before: {'starred': false},
+      after: {'starred': true},
+    );
+    j.applyLocal(s);
+    j.fail(s, 'boom');
+    expect(j.get(s).state, OpState.failed);
+    expect(file('b')['starred'], 1);
+    expect(j.unfinished(), isEmpty);
+  });
+
+  test('execute: success, retryable and non-retryable errors', () async {
+    OpRow? seen;
+    final ok = j.record(
+      OpKind.move,
+      'a',
+      before: {'parent_id': 'p1'},
+      after: {'parent_id': 'p2'},
+    );
+    expect(await j.execute(ok, (op) async => seen = op), OpState.done);
+    expect(seen!.state, OpState.appliedLocal);
+    expect(file('a')['parent_id'], 'p2');
+
+    final retry = j.record(
+      OpKind.rename,
+      'b',
+      before: {'name': 'b.mp4'},
+      after: {'name': 'c.mp4'},
+    );
+    expect(
+      await j.execute(
+        retry,
+        (_) async => throw OpExecutionError('429', retryable: true),
+      ),
+      OpState.appliedLocal,
+    );
+    expect(file('b')['name'], 'c.mp4');
+    expect(
+      await j.execute(
+        retry,
+        (_) async => throw OpExecutionError('403', retryable: false),
+      ),
+      OpState.reverted,
+    );
+    expect(file('b')['name'], 'b.mp4');
+  });
+
+  test('batch is one transaction; undoBatch inverts newest first', () async {
+    final ids = j.recordBatch('B', [
+      (
+        kind: OpKind.rename,
+        fileId: 'a',
+        before: {'name': 'a.mp4'},
+        after: {'name': 'x.mp4'},
+      ),
+      (
+        kind: OpKind.move,
+        fileId: 'a',
+        before: {'parent_id': 'p1'},
+        after: {'parent_id': 'p2'},
+      ),
+      (
+        kind: OpKind.trash,
+        fileId: 'b',
+        before: {'trashed': 0},
+        after: {'trashed': 1},
+      ),
+      (
+        kind: OpKind.restore,
+        fileId: 'b',
+        before: {'trashed': 1},
+        after: {'trashed': 0},
+      ),
+      (
+        kind: OpKind.star,
+        fileId: 'a',
+        before: {'starred': 0},
+        after: {'starred': 1},
+      ),
+      (
+        kind: OpKind.copy,
+        fileId: 'a',
+        before: <String, Object?>{},
+        after: {'newId': 'a2', 'name': 'a copy.mp4'},
+      ),
+    ]);
+    expect(ids, hasLength(6));
+    for (final id in ids) {
+      j.applyLocal(id);
+      j.complete(id);
+    }
+    expect(file('a2'), {
+      'name': 'a copy.mp4',
+      'parent_id': 'p2', // cloned from the moved source
+      'trashed': 0,
+      'starred': 0,
+    });
+
+    final undo = j.undoBatch('B');
+    final inv = [for (final id in undo) j.get(id)];
+    expect([for (final o in inv) o.undoOf], ids.reversed.toList());
+    expect([for (final o in inv) o.batchId], everyElement('undo:B'));
+    expect(
+      [
+        for (final o in inv) [o.kind, o.fileId, o.after],
+      ],
+      [
+        [
+          OpKind.trash,
+          'a2',
+          {'trashed': 1},
+        ],
+        [
+          OpKind.star,
+          'a',
+          {'starred': 0},
+        ],
+        [
+          OpKind.trash,
+          'b',
+          {'trashed': 1},
+        ],
+        [
+          OpKind.restore,
+          'b',
+          {'trashed': 0},
+        ],
+        [
+          OpKind.move,
+          'a',
+          {'parent_id': 'p1'},
+        ],
+        [
+          OpKind.rename,
+          'a',
+          {'name': 'a.mp4'},
+        ],
+      ],
+    );
+    expect(inv[4].before, {'parent_id': 'p2'});
+    expect(j.undoBatch('B'), isEmpty, reason: 'already undone');
+
+    // A failed undo can be undone again; finished ops never reach Drive.
+    j.revert(undo.first, 'forbidden');
+    var called = false;
+    expect(
+      await j.execute(undo.first, (_) async => called = true),
+      OpState.reverted,
+    );
+    expect(called, isFalse);
+    final again = j.undoBatch('B');
+    expect([for (final id in again) j.get(id).undoOf], [ids.last]);
+
+    // A bad op rolls back the whole batch.
+    final before = db.select('SELECT COUNT(*) FROM operations').single[0];
+    expect(
+      () => j.recordBatch('C', [
+        (
+          kind: OpKind.star,
+          fileId: 'a',
+          before: {'starred': 1},
+          after: {'starred': 0},
+        ),
+        (kind: OpKind.copy, fileId: 'a', before: {}, after: {}),
+      ]),
+      throwsArgumentError,
+    );
+    expect(db.select('SELECT COUNT(*) FROM operations').single[0], before);
+  });
+
+  group('recover after a crash mid-move', () {
+    late int pending, applied;
+    final probe = FakeProbe();
+
+    setUp(() {
+      probe.items.clear();
+      pending = j.record(
+        OpKind.move,
+        'a',
+        before: {'parent_id': 'p1'},
+        after: {'parent_id': 'p2'},
+      );
+      applied = j.record(
+        OpKind.rename,
+        'b',
+        before: {'name': 'b.mp4'},
+        after: {'name': 'n.mp4'},
+      );
+      j.applyLocal(applied);
+      crash();
+    });
+
+    test('remote == after: done, after re-applied locally', () async {
+      probe.items['a'] = remote(parents: ['p2']);
+      probe.items['b'] = remote(name: 'n.mp4');
+      db.execute("UPDATE files SET name = 'b.mp4' WHERE id = 'b'"); // sync
+      final r = await j.recover(probe);
+      expect(r.completed, [pending, applied]);
+      expect(j.get(pending).state, OpState.done);
+      expect(file('a')['parent_id'], 'p2');
+      expect(file('b')['name'], 'n.mp4');
+    });
+
+    test('remote == before inside the window: requeue and replay', () async {
+      probe.items['a'] = remote(parents: ['p1']);
+      probe.items['b'] = remote(name: 'b.mp4');
+      final r = await j.recover(probe);
+      expect(r.requeued, [pending]);
+      expect(r.replay, [applied]);
+      expect(j.get(pending).state, OpState.pending);
+      expect(j.get(applied).state, OpState.appliedLocal);
+      expect(file('b')['name'], 'n.mp4');
+    });
+
+    test('remote == before outside the window: applied op reverted', () async {
+      probe.items['a'] = remote(parents: ['p1']);
+      probe.items['b'] = remote(name: 'b.mp4');
+      backdate(applied, const Duration(hours: 25));
+      final r = await j.recover(probe);
+      expect(r.requeued, [pending]);
+      expect(r.reverted, [applied]);
+      expect(j.get(applied).state, OpState.reverted);
+      expect(file('b')['name'], 'b.mp4');
+    });
+
+    test('neither: failed conflict, local row from remote', () async {
+      probe.items['a'] = remote(parents: ['p9'], starred: true);
+      probe.items['b'] = remote(name: 'other.mp4');
+      final r = await j.recover(probe);
+      expect(r.conflicts, [pending, applied]);
+      expect(j.get(applied).error, 'conflict');
+      expect(j.get(applied).state, OpState.failed);
+      expect(file('a'), {
+        'name': 'a.mp4',
+        'parent_id': 'p9',
+        'trashed': 0,
+        'starred': 1,
+      });
+      expect(file('b')['name'], 'other.mp4');
+    });
+
+    test('404: failed gone', () async {
+      final r = await j.recover(probe);
+      expect(r.gone, [pending, applied]);
+      expect(j.get(pending).error, 'gone');
+      expect(j.unfinished(), isEmpty);
+    });
+  });
+
+  test('copy recovery probes the pre-generated newId', () async {
+    final probe = FakeProbe()..items['a'] = remote();
+    final made = j.record(OpKind.copy, 'a', before: {}, after: {'newId': 'a2'});
+    j.applyLocal(made);
+    final notMade = j.record(
+      OpKind.copy,
+      'b',
+      before: {},
+      after: {'newId': 'b2'},
+    );
+    j.applyLocal(notMade);
+    crash();
+    probe.items['a2'] = remote(); // first copy landed before the crash
+    probe.items['b'] = remote(name: 'b.mp4');
+
+    final r = await j.recover(probe);
+    expect(r.completed, [made]);
+    expect(r.replay, [notMade]);
+    expect(j.get(notMade).newId, 'b2', reason: 'replay reuses the same id');
+    expect(file('a2')['name'], 'a.mp4');
+
+    // Replay with the same id: executor sees b2, row is not duplicated.
+    String? usedId;
+    await j.execute(notMade, (op) async => usedId = op.newId);
+    expect(usedId, 'b2');
+    expect(
+      db.select("SELECT COUNT(*) FROM files WHERE id = 'b2'").single[0],
+      1,
+    );
+
+    // Source gone and copy absent: gone.
+    final orphan = j.record(
+      OpKind.copy,
+      'zz',
+      before: {},
+      after: {'newId': 'zz2'},
+    );
+    expect((await j.recover(probe)).gone, [orphan]);
+  });
+}
