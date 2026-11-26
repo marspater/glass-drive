@@ -82,7 +82,7 @@ class AppLogger {
       if (!file.parent.existsSync()) {
         file.parent.createSync(recursive: true);
       }
-      file.writeAsStringSync(buf.toString(), mode: FileMode.append, flush: false);
+      file.writeAsStringSync(buf.toString(), mode: FileMode.append);
     } catch (_) {
       // Swallow logging I/O failures.
     }
