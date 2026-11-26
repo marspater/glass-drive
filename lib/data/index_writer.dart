@@ -27,15 +27,16 @@ const Map<String, Object?> fileColumnDefaults = <String, Object?>{
   'head_revision_id': null,
 };
 
-/// Synced `folders` columns (besides `id`). `trashed`/`drive_id` are left
-/// alone until the listing supplies them.
-const List<String> folderColumns = <String>[
-  'name',
-  'parent_id',
-  'rel_path',
-  'in_my_drive',
-  'modified_time',
-];
+/// Synced `folders` columns (besides `id`) and their defaults.
+const Map<String, Object?> folderColumnDefaults = <String, Object?>{
+  'name': 'Untitled',
+  'parent_id': null,
+  'rel_path': null,
+  'in_my_drive': 0,
+  'modified_time': null,
+  'trashed': 0,
+  'drive_id': null,
+};
 
 /// `INSERT … ON CONFLICT DO UPDATE … WHERE (old) IS NOT (new)`: an unchanged
 /// row is not written at all, so it fires no trigger and dirties no page.
@@ -68,23 +69,48 @@ int _runEach(Database db, String sql, Iterable<List<Object?>> params) {
   return written;
 }
 
-/// Upserts `files` rows keyed by `id`; keys missing from a row take
-/// [fileColumnDefaults]. Returns rows written.
-int upsertFiles(Database db, Iterable<Map<String, Object?>> rows) {
-  final cols = fileColumnDefaults.keys.toList();
-  return _runEach(db, upsertSql('files', 'id', cols), [
+int _upsertRows(
+  Database db,
+  String table,
+  Map<String, Object?> defaults,
+  Iterable<Map<String, Object?>> rows,
+) {
+  final cols = defaults.keys.toList();
+  return _runEach(db, upsertSql(table, 'id', cols), [
     for (final r in rows)
-      [
-        r['id'],
-        for (final c in cols) r.containsKey(c) ? r[c] : fileColumnDefaults[c],
-      ],
+      [r['id'], for (final c in cols) r.containsKey(c) ? r[c] : defaults[c]],
   ]);
 }
 
-/// Upserts `folders` rows keyed by `id` with [folderColumns]. Returns rows written.
+/// Upserts `files` rows keyed by `id`; keys missing from a row take
+/// [fileColumnDefaults]. Returns rows written.
+int upsertFiles(Database db, Iterable<Map<String, Object?>> rows) =>
+    _upsertRows(db, 'files', fileColumnDefaults, rows);
+
+/// Upserts `folders` rows keyed by `id`; keys missing from a row take
+/// [folderColumnDefaults]. Returns rows written.
 int upsertFolders(Database db, Iterable<Map<String, Object?>> rows) =>
-    _runEach(db, upsertSql('folders', 'id', folderColumns), [
-      for (final r in rows) [r['id'], for (final c in folderColumns) r[c]],
+    _upsertRows(db, 'folders', folderColumnDefaults, rows);
+
+/// Sets `rel_path`/`in_my_drive` on [table] rows where they differ, e.g.
+/// after a folder rename or move. Returns rows written.
+int updatePaths(
+  Database db,
+  String table,
+  Iterable<(String id, String relPath, int inMyDrive)> rows,
+) => _runEach(
+  db,
+  'UPDATE $table SET rel_path = ?2, in_my_drive = ?3 '
+  'WHERE id = ?1 AND (rel_path, in_my_drive) IS NOT (?2, ?3)',
+  [
+    for (final (id, relPath, inMyDrive) in rows) [id, relPath, inMyDrive],
+  ],
+);
+
+/// Sets `meta` keys, writing only values that differ. Returns rows written.
+int upsertMeta(Database db, Map<String, String> values) =>
+    _runEach(db, upsertSql('meta', 'key', ['value']), [
+      for (final e in values.entries) [e.key, e.value],
     ]);
 
 /// Sets thumbnail state per file id; never touches `last_opened`.
@@ -109,13 +135,19 @@ void markFileOpened(Database db, String fileId, int epochSeconds) {
   );
 }
 
+/// Deletes rows of [table] by `id`. Returns rows deleted.
+int deleteIds(Database db, String table, Iterable<String> ids) =>
+    _runEach(db, 'DELETE FROM $table WHERE id = ?', [
+      for (final id in ids) [id],
+    ]);
+
 /// Deletes rows of [table] whose `id` is not in [keep]. The diff is done in
 /// Dart (not a temp `seen` table) so an unchanged listing writes nothing,
 /// not even to temp. Returns rows deleted.
 int deleteMissing(Database db, String table, Iterable<String> keep) {
   final keepSet = keep.toSet();
-  return _runEach(db, 'DELETE FROM $table WHERE id = ?', [
+  return deleteIds(db, table, [
     for (final r in db.select('SELECT id FROM $table'))
-      if (!keepSet.contains(r['id'])) [r['id']],
+      if (!keepSet.contains(r['id'])) r['id'] as String,
   ]);
 }

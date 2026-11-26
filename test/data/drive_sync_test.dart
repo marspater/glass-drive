@@ -1,0 +1,362 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/data/drive_sync_isolate.dart';
+import 'package:drive_glass/data/library_database.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+const _folderMime = 'application/vnd.google-apps.folder';
+final _jpeg = <int>[0xFF, 0xD8, ...List<int>.filled(300, 7), 0xFF, 0xD9];
+
+Map<String, dynamic> _item(
+  String id,
+  String name, {
+  String mime = 'video/mp4',
+  String parent = 'root',
+  String modified = '2026-01-01T00:00:00Z',
+  bool trashed = false,
+  String? driveId,
+  bool thumb = true,
+  Map<String, dynamic>? extra,
+}) => <String, dynamic>{
+  'id': id,
+  'name': name,
+  'mimeType': mime,
+  'parents': [parent],
+  'modifiedTime': modified,
+  'trashed': trashed,
+  'driveId': ?driveId,
+  if (thumb && mime != _folderMime)
+    'thumbnailLink': 'https://lh3.example.com/$id=s220',
+  ...?extra,
+};
+
+void main() {
+  late Directory tmp;
+  late Database db;
+  late String thumbs;
+  late String conf;
+  late List<http.BaseRequest> requests;
+  late List<Map<String, dynamic>> listing;
+  late String startToken;
+  // Response for /changes: status code and JSON body.
+  late (int, Object) Function(String pageToken) changes;
+  late Set<String> badThumbs; // served as non-JPEG bytes
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('gd_sync_');
+    db = openLibraryDatabase(p.join(tmp.path, 'library.db'));
+    ensureLibrarySchema(db);
+    thumbs = p.join(tmp.path, 'thumbs');
+    conf = p.join(tmp.path, 'rclone.conf');
+    File(conf).writeAsStringSync(
+      '[gdrive]\ntype = drive\nclient_id = cid\nclient_secret = cs\n'
+      'token = {"access_token":"a","refresh_token":"r"}\n',
+    );
+    Process.runSync('/bin/chmod', ['600', conf]);
+    requests = [];
+    badThumbs = {};
+    startToken = 'tok1';
+    changes = (_) => (200, {'newStartPageToken': 'tok1', 'changes': []});
+    listing = [
+      _item('f1', 'Trips', mime: _folderMime),
+      _item('v1', 'clip.mp4', parent: 'f1'),
+      _item(
+        'i1',
+        'photo.jpg',
+        mime: 'image/jpeg',
+        extra: {
+          'imageMediaMetadata': {'width': 4000, 'height': 3000},
+        },
+      ),
+      _item('s1', 'team.mov', parent: 'd1', driveId: 'd1'),
+      _item('t1', 'old.mp4', trashed: true, thumb: false),
+    ];
+  });
+
+  tearDown(() {
+    db.close();
+    tmp.deleteSync(recursive: true);
+  });
+
+  final client = MockClient((req) async {
+    requests.add(req);
+    final path = req.url.path;
+    if (req.url.host == 'oauth2.googleapis.com') {
+      return http.Response(
+        jsonEncode({'access_token': 'at', 'expires_in': 3600}),
+        200,
+      );
+    }
+    if (req.url.host == 'lh3.example.com') {
+      final bad = badThumbs.any((id) => req.url.path.startsWith('/$id='));
+      return http.Response.bytes(bad ? List<int>.filled(300, 1) : _jpeg, 200);
+    }
+    final (int, Object) out = switch (path) {
+      '/drive/v3/files/root' => (200, {'id': 'root'}),
+      '/drive/v3/changes/startPageToken' => (
+        200,
+        {'startPageToken': startToken},
+      ),
+      '/drive/v3/files' => (200, {'files': listing}),
+      '/drive/v3/changes' => changes(req.url.queryParameters['pageToken']!),
+      _ => (404, 'unexpected $path'),
+    };
+    return http.Response(
+      out.$2 is String ? out.$2 as String : jsonEncode(out.$2),
+      out.$1,
+    );
+  });
+
+  Future<SyncStatus> sync({bool retryFailed = false}) async {
+    requests.clear();
+    final s = await runDriveSync(
+      db: db,
+      client: client,
+      rcloneConfPath: conf,
+      thumbsDirPath: thumbs,
+      retryFailed: retryFailed,
+    );
+    expect(s.phase, SyncPhase.done, reason: s.message);
+    return s;
+  }
+
+  Iterable<http.BaseRequest> thumbGets() =>
+      requests.where((r) => r.url.host == 'lh3.example.com');
+  bool listedFiles() => requests.any((r) => r.url.path == '/drive/v3/files');
+  Row file(String id) =>
+      db.select('SELECT * FROM files WHERE id = ?', [id]).single;
+  File thumb(String id) => File(p.join(thumbs, '$id.jpg'));
+  int totalChanges() =>
+      db.select('SELECT total_changes() AS c').first['c'] as int;
+  List<String> ftsHits(String q) => [
+    for (final r in db.select(
+      'SELECT f.id FROM files_fts JOIN files f ON f.rid = files_fts.rowid '
+      'WHERE files_fts MATCH ? ORDER BY f.id',
+      [q],
+    ))
+      r['id'] as String,
+  ];
+  void feed(List<Map<String, dynamic>> list, {String next = 'tok2'}) =>
+      changes = (_) => (200, {'newStartPageToken': next, 'changes': list});
+  Map<String, dynamic> fileChange(Map<String, dynamic> f) => {
+    'changeType': 'file',
+    'fileId': f['id'],
+    'removed': false,
+    'file': f,
+  };
+
+  test('full run indexes every type and stores the changes token', () async {
+    final s = await sync();
+    final nonThumb = requests.length - thumbGets().length;
+    expect(s.apiCalls, nonThumb); // refresh + root + token + 1 page
+    expect(s.apiCalls, 4);
+
+    expect(file('v1')['rel_path'], 'Trips/clip.mp4');
+    expect(file('i1')['width'], 4000);
+    expect(file('i1')['rel_path'], 'photo.jpg');
+    expect(file('s1')['drive_id'], 'd1');
+    expect(file('s1')['in_my_drive'], 0);
+    expect(file('t1')['trashed'], 1);
+    expect(
+      db.select('SELECT rel_path FROM folders').single['rel_path'],
+      'Trips',
+    );
+    final meta = {
+      for (final r in db.select('SELECT key, value FROM meta'))
+        r['key']: r['value'],
+    };
+    expect(meta['changes_token'], 'tok1');
+    expect(meta['root_id'], 'root');
+    expect(thumbGets().length, 3); // v1, i1, s1; t1 has no link
+    expect(thumb('i1').existsSync(), isTrue);
+  });
+
+  test('unchanged poll: one call plus refresh, no writes, no thumbs', () async {
+    await sync();
+    final before = totalChanges();
+    final s = await sync();
+    expect(s.apiCalls, lessThanOrEqualTo(3));
+    expect(s.apiCalls, requests.length);
+    expect(s.rowsWritten, 0);
+    expect(totalChanges(), before);
+    expect(thumbGets(), isEmpty);
+    expect(listedFiles(), isFalse);
+  });
+
+  test('a second full listing of unchanged data writes nothing', () async {
+    await sync();
+    db.execute("DELETE FROM meta WHERE key = 'changes_token'");
+    final before = totalChanges();
+    final s = await sync();
+    expect(listedFiles(), isTrue);
+    expect(s.rowsWritten, 0);
+    // Meta only: the re-added token, plus last_full_sync unless same second.
+    expect(totalChanges(), inInclusiveRange(before + 1, before + 2));
+    expect(thumbGets(), isEmpty);
+  });
+
+  test('folder rename rewrites the paths of its contents', () async {
+    await sync();
+    feed([fileChange(_item('f1', 'Travel', mime: _folderMime))]);
+    final s = await sync();
+    expect(s.rowsWritten, 2); // folder + child path
+    expect(file('v1')['rel_path'], 'Travel/clip.mp4');
+    expect(ftsHits('Travel'), ['v1']);
+    expect(thumbGets(), isEmpty);
+  });
+
+  test('file renamed via the changes feed updates name and FTS', () async {
+    await sync();
+    feed([
+      fileChange(
+        _item('v1', 'sunset.mp4', parent: 'f1', modified: '2026-02-01'),
+      ),
+    ]);
+    await sync();
+    expect(file('v1')['name'], 'sunset.mp4');
+    expect(ftsHits('sunset'), ['v1']);
+    expect(ftsHits('clip'), isEmpty);
+    expect(thumbGets().length, 1); // modifiedTime changed
+  });
+
+  test('removed deletes the row and its thumbnail', () async {
+    await sync();
+    expect(thumb('v1').existsSync(), isTrue);
+    feed([
+      {'changeType': 'file', 'fileId': 'v1', 'removed': true},
+    ]);
+    await sync();
+    expect(db.select("SELECT 1 FROM files WHERE id = 'v1'"), isEmpty);
+    expect(thumb('v1').existsSync(), isFalse);
+  });
+
+  test('trashed keeps the row and its thumbnail', () async {
+    await sync();
+    feed([
+      fileChange(
+        _item(
+          'i1',
+          'photo.jpg',
+          mime: 'image/jpeg',
+          trashed: true,
+          extra: {
+            'imageMediaMetadata': {'width': 4000, 'height': 3000},
+          },
+        ),
+      ),
+    ]);
+    final s = await sync();
+    expect(s.rowsWritten, 1);
+    expect(file('i1')['trashed'], 1);
+    expect(thumb('i1').existsSync(), isTrue);
+  });
+
+  test('shared drive changes are ignored', () async {
+    await sync();
+    feed([
+      {'changeType': 'drive', 'fileId': 'd1', 'driveId': 'd1'},
+    ], next: 'tok1');
+    final s = await sync();
+    expect(s.rowsWritten, 0);
+    expect(db.select("SELECT 1 FROM files WHERE id = 'd1'"), isEmpty);
+  });
+
+  for (final (status, body) in [
+    (410, 'gone'),
+    (404, 'not found'),
+    (400, '{"error":{"message":"Invalid pageToken"}}'),
+  ]) {
+    test('$status on changes falls back to a full listing', () async {
+      await sync();
+      changes = (_) => (status, body);
+      startToken = 'tok9';
+      listing.removeWhere((f) => f['id'] == 'v1');
+      final s = await sync();
+      expect(listedFiles(), isTrue);
+      expect(db.select("SELECT 1 FROM files WHERE id = 'v1'"), isEmpty);
+      expect(thumb('v1').existsSync(), isFalse); // pruned after full listing
+      expect(
+        db
+            .select("SELECT value FROM meta WHERE key = 'changes_token'")
+            .single
+            .values
+            .single,
+        'tok9',
+      );
+      expect(s.apiCalls, requests.length - thumbGets().length);
+    });
+  }
+
+  test('trashing a folder falls back to a full listing', () async {
+    await sync();
+    feed([fileChange(_item('f1', 'Trips', mime: _folderMime, trashed: true))]);
+    listing[0] = _item('f1', 'Trips', mime: _folderMime, trashed: true);
+    listing[1] = _item('v1', 'clip.mp4', parent: 'f1', trashed: true);
+    await sync();
+    expect(listedFiles(), isTrue);
+    expect(file('v1')['trashed'], 1);
+    expect(
+      db
+          .select("SELECT trashed FROM folders WHERE id = 'f1'")
+          .single['trashed'],
+      1,
+    );
+  });
+
+  test(
+    'other changes-feed errors are reported, not hidden by a re-list',
+    () async {
+      await sync();
+      changes = (_) => (403, 'forbidden');
+      requests.clear();
+      final s = await runDriveSync(
+        db: db,
+        client: client,
+        rcloneConfPath: conf,
+        thumbsDirPath: thumbs,
+      );
+      expect(s.phase, SyncPhase.error);
+      expect(listedFiles(), isFalse);
+    },
+  );
+
+  test('a change for the root folder is ignored', () async {
+    await sync();
+    feed([fileChange(_item('root', 'My Drive', mime: _folderMime))]);
+    final s = await sync();
+    expect(s.rowsWritten, 0);
+    expect(db.select("SELECT 1 FROM folders WHERE id = 'root'"), isEmpty);
+  });
+
+  test('a failed thumbnail is retried only on change or request', () async {
+    badThumbs = {'i1'};
+    final first = await sync();
+    expect(first.failed, 1);
+    db.execute("DELETE FROM meta WHERE key = 'changes_token'");
+    await sync(); // full listing, same modifiedTime
+    expect(thumbGets(), isEmpty);
+    db.execute("DELETE FROM meta WHERE key = 'changes_token'");
+    badThumbs = {};
+    final retried = await sync(retryFailed: true);
+    expect(thumbGets().length, 1);
+    expect(retried.fetched, 1);
+    expect(thumb('i1').existsSync(), isTrue);
+  });
+
+  test('hasChangesToken reads a WAL library, open or closed', () async {
+    final path = p.join(tmp.path, 'library.db');
+    expect(hasChangesToken(path), isFalse);
+    expect(hasChangesToken(p.join(tmp.path, 'missing.db')), isFalse);
+    await sync();
+    expect(hasChangesToken(path), isTrue); // another connection open
+    db.close();
+    expect(hasChangesToken(path), isTrue); // closed, WAL checkpointed away
+    db = openLibraryDatabase(path);
+  });
+}

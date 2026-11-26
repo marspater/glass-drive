@@ -48,6 +48,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   bool _syncRunning = false;
   bool _disposed = false;
   Isolate? _activeSyncIsolate;
+  Timer? _pollTimer;
+  bool _hasChangesToken = false;
 
   static String get _home => requireHomeDir();
 
@@ -122,23 +124,39 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   SyncStatus get currentSyncStatus => _currentSyncStatus;
 
+  /// [quiet] marks a background poll, whose statuses the UI keeps silent.
   @override
-  Future<bool> startSync({bool retryFailed = false}) async {
+  Future<bool> startSync({bool retryFailed = false, bool quiet = false}) async {
     if (_disposed || _syncRunning) return false;
     _syncRunning = true;
+    // Polls start with the first sync, so a session that never syncs
+    // (auto-sync off, benchmarks) never polls Drive.
+    _pollTimer ??= Timer.periodic(const Duration(seconds: 60), (_) => _poll());
 
-    const initial = SyncStatus(
-      running: true,
-      phase: SyncPhase.listing,
-      message: 'Fetching folder & video list from Google Drive...',
+    _emitSyncStatus(
+      SyncStatus(
+        running: true,
+        phase: SyncPhase.listing,
+        message: 'Syncing with Google Drive...',
+        quiet: quiet,
+      ),
     );
-    _emitSyncStatus(initial);
 
-    unawaited(_runSync(retryFailed: retryFailed));
+    unawaited(_runSync(retryFailed: retryFailed, quiet: quiet));
     return true;
   }
 
-  Future<void> _runSync({required bool retryFailed}) async {
+  /// Quiet changes-feed check, once a full sync has stored a changes token.
+  void _poll() {
+    if (_disposed || _syncRunning) return;
+    _hasChangesToken = _hasChangesToken || hasChangesToken(_dbPath);
+    if (_hasChangesToken) unawaited(startSync(quiet: true));
+  }
+
+  Future<void> _runSync({
+    required bool retryFailed,
+    required bool quiet,
+  }) async {
     try {
       await runDriveSyncInIsolate(
         dbPath: _dbPath,
@@ -147,6 +165,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         remoteName: _remoteName,
         thumbSyncConcurrency: _thumbSyncConcurrency,
         retryFailed: retryFailed,
+        quiet: quiet,
         onStatus: _emitSyncStatus,
         onIsolateSpawned: (isolate) {
           _activeSyncIsolate = isolate;
@@ -159,16 +178,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         e,
         st,
       );
-      final classified = classifySyncError(e, remoteName: _remoteName);
       _emitSyncStatus(
-        SyncStatus(
-          phase: SyncPhase.error,
-          error: e.toString(),
-          errorKind: classified.kind,
-          recoveryActionLabel: classified.recoveryActionLabel,
-          recoveryCommand: classified.recoveryCommand,
-          message: 'Sync error: $e',
-        ),
+        syncErrorStatus(e, remoteName: _remoteName, quiet: quiet),
       );
     } finally {
       _activeSyncIsolate = null;
@@ -227,6 +238,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   Future<void> dispose() async {
     _disposed = true;
+    _pollTimer?.cancel();
     _activeSyncIsolate?.kill();
     _activeSyncIsolate = null;
     _db.close();
