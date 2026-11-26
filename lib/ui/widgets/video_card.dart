@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
 import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
 import '../utils/formatters.dart';
 import 'thumbnail_image.dart';
 
@@ -159,14 +160,20 @@ class _VideoGridCardState extends State<VideoGridCard> {
           Expanded(
             child: Text(
               label,
-              style: TextStyle(fontSize: 12.5, color: palette.textPrimary),
+              style: TextStyle(
+                fontSize: GlassType.body,
+                color: palette.textPrimary,
+              ),
             ),
           ),
           if (trailing != null) ...<Widget>[
             const SizedBox(width: 12),
             Text(
               trailing,
-              style: TextStyle(fontSize: 11, color: palette.textTertiary),
+              style: TextStyle(
+                fontSize: GlassType.caption,
+                color: palette.textTertiary,
+              ),
             ),
           ],
         ],
@@ -212,10 +219,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
         spans.add(TextSpan(text: text.substring(cursor, m.start)));
       }
       spans.add(
-        TextSpan(
-          text: text.substring(m.start, m.end),
-          style: highlightStyle,
-        ),
+        TextSpan(text: text.substring(m.start, m.end), style: highlightStyle),
       );
       cursor = m.end;
     }
@@ -242,14 +246,14 @@ class _VideoGridCardState extends State<VideoGridCard> {
         : video.formattedSize;
 
     final titleStyle = TextStyle(
-      fontSize: 12.5,
+      fontSize: GlassType.body,
       fontWeight: FontWeight.w500,
       height: 1.28,
       letterSpacing: -0.1,
       color: palette.textPrimary,
     );
     final folderPathStyle = TextStyle(
-      fontSize: 10.5,
+      fontSize: GlassType.caption,
       color: palette.textTertiary,
     );
 
@@ -272,11 +276,11 @@ class _VideoGridCardState extends State<VideoGridCard> {
             unawaited(_showContextMenu(details.globalPosition)),
         child: AnimatedScale(
           scale: scale,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
+          duration: GlassMotion.base,
+          curve: GlassMotion.standard,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
+            duration: GlassMotion.base,
+            curve: GlassMotion.standard,
             transform: Matrix4.translationValues(0, liftY, 0),
             decoration: BoxDecoration(
               color: _hovered ? palette.cardHoverSurface : palette.cardSurface,
@@ -285,10 +289,10 @@ class _VideoGridCardState extends State<VideoGridCard> {
                 color: widget.selected
                     ? palette.accent
                     : (_hovered
-                        ? (palette.isDark
-                            ? p3Color(1.0, 1.0, 1.0, 0.25)
-                            : palette.accentBorder)
-                        : palette.hairlineBorder),
+                          ? (palette.isDark
+                                ? p3Color(1.0, 1.0, 1.0, 0.25)
+                                : palette.accentBorder)
+                          : palette.hairlineBorder),
                 width: widget.selected ? 2.0 : (_hovered ? 1.05 : 0.8),
               ),
               boxShadow: <BoxShadow>[
@@ -298,13 +302,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                     blurRadius: 16,
                     spreadRadius: 1.0,
                   ),
-                BoxShadow(
-                  color: palette.cardShadow.withValues(
-                    alpha: _hovered ? 0.56 : 0.22,
-                  ),
-                  blurRadius: _hovered ? 22 : 10,
-                  offset: Offset(0, _hovered ? 10 : 3),
-                ),
+                ...GlassElevation.card(palette.cardShadow, lifted: _hovered),
                 if (_hovered)
                   BoxShadow(
                     color: Colors.black.withValues(
@@ -327,8 +325,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                       children: <Widget>[
                         AnimatedScale(
                           scale: _hovered ? 1.035 : 1.0,
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
+                          duration: GlassMotion.slow,
+                          curve: GlassMotion.standard,
                           child: ThumbnailImage(
                             thumbsDirPath: widget.thumbsDirPath,
                             videoId: video.id,
@@ -382,8 +380,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                         IgnorePointer(
                           child: AnimatedOpacity(
                             opacity: showOverlays ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 160),
-                            curve: Curves.easeOut,
+                            duration: GlassMotion.base,
+                            curve: GlassMotion.standard,
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 color: Colors.black.withValues(alpha: 0.16),
@@ -391,8 +389,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                               child: Center(
                                 child: AnimatedScale(
                                   scale: showOverlays ? 1.0 : 0.84,
-                                  duration: const Duration(milliseconds: 180),
-                                  curve: Curves.easeOutBack,
+                                  duration: GlassMotion.base,
+                                  curve: GlassMotion.spring,
                                   child: _FrostedPlayPill(
                                     inMyDrive: video.inMyDrive,
                                   ),
@@ -440,7 +438,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                           right: 7,
                           child: AnimatedOpacity(
                             opacity: showOverlays ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 150),
+                            duration: GlassMotion.fast,
                             child: IgnorePointer(
                               ignoring: !showOverlays,
                               child: Row(
@@ -449,8 +447,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                   if (video.inMyDrive)
                                     _CardQuickActionButton(
                                       key: Key('video_download_${video.id}'),
-                                      tooltip:
-                                          'Fast multi-stream download to ~/Downloads',
+                                      tooltip: 'Fast multi-stream download to ~/Downloads',
                                       icon: Icons.download_rounded,
                                       accentColor: palette.accent,
                                       onTap: widget.onDownload,
@@ -514,8 +511,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                           color: palette.accent,
                                           boxShadow: <BoxShadow>[
                                             BoxShadow(
-                                              color: palette.accent
-                                                  .withValues(alpha: 0.5),
+                                              color: palette.accent.withValues(
+                                                alpha: 0.5,
+                                              ),
                                               blurRadius: 4,
                                             ),
                                           ],
@@ -530,9 +528,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                       overflow: TextOverflow.ellipsis,
                                       style: DriveGlassTheme.tabularStyle
                                           .copyWith(
-                                        fontSize: 11,
-                                        color: palette.textSecondary,
-                                      ),
+                                            fontSize: GlassType.caption,
+                                            color: palette.textSecondary,
+                                          ),
                                     ),
                                   ),
                                 ],
@@ -590,10 +588,7 @@ class _FrostedPlayPill extends StatelessWidget {
           ],
           stops: const <double>[0.0, 0.45, 1.0],
         ),
-        border: Border.all(
-          color: p3Color(1.0, 1.0, 1.0, 0.58),
-          width: 1.15,
-        ),
+        border: Border.all(color: p3Color(1.0, 1.0, 1.0, 0.58), width: 1.15),
         boxShadow: <BoxShadow>[
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.44),
@@ -669,7 +664,7 @@ class _ResolutionBadge extends StatelessWidget {
       child: Text(
         label,
         style: DriveGlassTheme.tabularStyle.copyWith(
-          fontSize: 10,
+          fontSize: GlassType.micro,
           fontWeight: is4k ? FontWeight.w700 : FontWeight.w600,
           letterSpacing: 0.25,
           color: textColor,
@@ -711,15 +706,13 @@ class _TranslucentOverlayPill extends StatelessWidget {
           ],
           Text(
             text,
-            style: (tabular
-                    ? DriveGlassTheme.tabularStyle
-                    : const TextStyle())
+            style: (tabular ? DriveGlassTheme.tabularStyle : const TextStyle())
                 .copyWith(
-              fontSize: 10.5,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.15,
-              color: Colors.white,
-            ),
+                  fontSize: GlassType.caption,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.15,
+                  color: Colors.white,
+                ),
           ),
         ],
       ),
@@ -727,7 +720,7 @@ class _TranslucentOverlayPill extends StatelessWidget {
   }
 }
 
-class _CardQuickActionButton extends StatefulWidget {
+class _CardQuickActionButton extends StatelessWidget {
   const _CardQuickActionButton({
     super.key,
     required this.tooltip,
@@ -742,51 +735,24 @@ class _CardQuickActionButton extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_CardQuickActionButton> createState() => _CardQuickActionButtonState();
-}
-
-class _CardQuickActionButtonState extends State<_CardQuickActionButton> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() {
-          _hovered = false;
-          _pressed = false;
-        }),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          onTap: widget.onTap,
-          child: AnimatedScale(
-            scale: _pressed ? 0.90 : 1.0,
-            duration: const Duration(milliseconds: 100),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: _hovered
-                    ? widget.accentColor
-                    : Colors.black.withValues(alpha: 0.68),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: _hovered ? 0.55 : 0.26),
-                  width: 0.75,
-                ),
-              ),
-              child: Icon(widget.icon, size: 14, color: Colors.white),
-            ),
+    return GlassPressable(
+      tooltip: tooltip,
+      onTap: onTap,
+      pressScale: 0.9,
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: GlassMotion.fast,
+        width: 28,
+        height: 28,
+        decoration: BoxDecoration(
+          color: hovered ? accentColor : Colors.black.withValues(alpha: 0.68),
+          borderRadius: BorderRadius.circular(GlassRadii.small),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: hovered ? 0.55 : 0.26),
+            width: GlassControl.hairline,
           ),
         ),
+        child: Icon(icon, size: 14, color: Colors.white),
       ),
     );
   }

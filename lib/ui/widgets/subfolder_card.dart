@@ -52,11 +52,11 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
         onTap: widget.onTap,
         child: AnimatedScale(
           scale: scale,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
+          duration: GlassMotion.base,
+          curve: GlassMotion.standard,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
+            duration: GlassMotion.base,
+            curve: GlassMotion.standard,
             transform: Matrix4.translationValues(0, liftY, 0),
             decoration: BoxDecoration(
               color: _hovered ? palette.cardHoverSurface : palette.cardSurface,
@@ -64,20 +64,15 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
               border: Border.all(
                 color: _hovered
                     ? (palette.isDark
-                        ? Colors.white.withValues(alpha: 0.24)
-                        : palette.accentBorder)
+                          ? Colors.white.withValues(alpha: 0.24)
+                          : palette.accentBorder)
                     : palette.hairlineBorder,
                 width: _hovered ? 1.05 : 0.8,
               ),
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: palette.cardShadow.withValues(
-                    alpha: _hovered ? 0.50 : 0.20,
-                  ),
-                  blurRadius: _hovered ? 20 : 9,
-                  offset: Offset(0, _hovered ? 9 : 3),
-                ),
-              ],
+              boxShadow: GlassElevation.card(
+                palette.cardShadow,
+                lifted: _hovered,
+              ),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(GlassRadii.card - 0.8),
@@ -91,8 +86,8 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                       children: <Widget>[
                         AnimatedScale(
                           scale: _hovered ? 1.04 : 1.0,
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
+                          duration: GlassMotion.slow,
+                          curve: GlassMotion.standard,
                           child: _FolderMosaicGrid(
                             previews: previews,
                             thumbsDirPath: widget.thumbsDirPath,
@@ -113,7 +108,9 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                             ),
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: 0.68),
-                              borderRadius: BorderRadius.circular(GlassRadii.pill),
+                              borderRadius: BorderRadius.circular(
+                                GlassRadii.pill,
+                              ),
                               border: Border.all(
                                 color: Colors.white.withValues(alpha: 0.24),
                                 width: 0.65,
@@ -122,7 +119,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                             child: Text(
                               '${formatIntWithCommas(widget.folder.videoCount)} ${widget.folder.videoCount == 1 ? 'video' : 'videos'}',
                               style: DriveGlassTheme.tabularStyle.copyWith(
-                                fontSize: 10,
+                                fontSize: GlassType.micro,
                                 fontWeight: FontWeight.w600,
                                 color: Colors.white,
                               ),
@@ -175,7 +172,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: GlassType.body,
                                   fontWeight: FontWeight.w600,
                                   letterSpacing: -0.1,
                                   color: palette.textPrimary,

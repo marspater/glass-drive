@@ -8,6 +8,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
 import '../utils/formatters.dart';
 
 enum _SettingsTab {
@@ -89,8 +90,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
     _vfsMaxSizeCtrl = TextEditingController(text: _draft.vfsCacheMaxSize);
     _vfsMinFreeCtrl = TextEditingController(text: _draft.vfsCacheMinFreeSpace);
     _vfsChunkSizeCtrl = TextEditingController(text: _draft.vfsReadChunkSize);
-    _vfsChunkLimitCtrl =
-        TextEditingController(text: _draft.vfsReadChunkSizeLimit);
+    _vfsChunkLimitCtrl = TextEditingController(
+      text: _draft.vfsReadChunkSizeLimit,
+    );
     _vfsReadAheadCtrl = TextEditingController(text: _draft.vfsReadAhead);
     _bufferSizeCtrl = TextEditingController(text: _draft.bufferSize);
     _dirCacheTimeCtrl = TextEditingController(text: _draft.dirCacheTime);
@@ -202,7 +204,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
   }
 
   Future<void> _handleApplyAndRemount() async {
-    final result = await widget.controller.applyBackendSettingsAndRemount(_draft);
+    final result = await widget.controller.applyBackendSettingsAndRemount(
+      _draft,
+    );
     if (!mounted || result == null) return;
     if (result.success) {
       _applyFeedbackTimer?.cancel();
@@ -232,264 +236,259 @@ class _SettingsSheetState extends State<SettingsSheet> {
     final controller = widget.controller;
     final mount = controller.mountStatus;
     final stats = controller.stats;
-    final borderRadius = BorderRadius.circular(GlassRadii.popover);
     final validationError = _draft.validate();
     final applyResult = controller.lastApplyResult;
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 740, maxHeight: 740),
-      child: widget.hostBridge.buildGlassSurface(
+      child: GlassSurface(
+        key: const Key('settings_sheet_surface'),
+        hostBridge: widget.hostBridge,
         variant: GlassVariant.popover,
-        borderRadius: borderRadius,
-        child: SpecularGlassFrame(
-          key: const Key('settings_sheet_surface'),
-          palette: palette,
-          borderRadius: borderRadius,
-          elevated: true,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              // Top header
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 15, 14, 10),
-                child: Row(
-                  children: <Widget>[
-                    Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        color: palette.accentSoft,
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(
-                          color: palette.accentBorder.withValues(alpha: 0.45),
-                          width: 0.75,
-                        ),
-                      ),
-                      child: Icon(
-                        Icons.tune_rounded,
-                        size: 16,
-                        color: palette.accent,
+        elevated: true,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            // Top header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 15, 14, 10),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: palette.accentSoft,
+                      borderRadius: BorderRadius.circular(GlassRadii.control),
+                      border: Border.all(
+                        color: palette.accentBorder.withValues(alpha: 0.45),
+                        width: 0.75,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            'Glass Drive Settings',
-                            style: TextStyle(
-                              fontFamily: DriveGlassTheme.displayFont,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: -0.3,
-                              color: palette.textPrimary,
-                            ),
-                          ),
-                          Text(
-                            'rclone NFS backend, VFS streaming cache, transfers, and diagnostics',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: palette.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
+                    child: Icon(
+                      Icons.tune_rounded,
+                      size: 16,
+                      color: palette.accent,
                     ),
-                    Tooltip(
-                      message: 'Refresh diagnostics',
-                      child: IconButton(
-                        onPressed: () {
-                          unawaited(controller.refreshMountStatus());
-                          unawaited(controller.refreshStats());
-                          unawaited(controller.refreshRecentMountLogs());
-                        },
-                        icon: Icon(
-                          Icons.refresh_rounded,
-                          size: 16,
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                    ),
-                    Tooltip(
-                      message: 'Close (Esc)',
-                      child: IconButton(
-                        key: const Key('settings_close_button'),
-                        onPressed: controller.closeSettings,
-                        icon: Icon(
-                          Icons.cancel_rounded,
-                          size: 19,
-                          color: palette.textTertiary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              // Segmented Tab Bar
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-                child: Container(
-                  key: const Key('settings_tab_bar'),
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: palette.controlSurface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: palette.hairlineBorder, width: 0.75),
                   ),
-                  child: Row(
-                    children: <Widget>[
-                      for (final tab in _SettingsTab.values)
-                        Expanded(
-                          child: _SettingsTabPill(
-                            key: Key('settings_tab_${tab.name}'),
-                            tab: tab,
-                            active: _activeTab == tab,
-                            palette: palette,
-                            onTap: () {
-                              setState(() => _activeTab = tab);
-                              if (tab == _SettingsTab.commandAndLogs) {
-                                unawaited(controller.refreshRecentMountLogs());
-                              }
-                            },
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              Divider(
-                height: 1,
-                thickness: 0.75,
-                color: palette.hairlineBorder,
-              ),
-              // Tab body
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(18),
-                  child: switch (_activeTab) {
-                    _SettingsTab.mountAndPaths => _buildMountAndPathsTab(
-                        palette: palette,
-                        mount: mount,
-                        controller: controller,
-                      ),
-                    _SettingsTab.vfsCache => _buildVfsCacheTab(
-                        palette: palette,
-                        mount: mount,
-                        stats: stats,
-                        controller: controller,
-                      ),
-                    _SettingsTab.transfersAndSync =>
-                      _buildTransfersAndSyncTab(palette: palette),
-                    _SettingsTab.commandAndLogs => _buildCommandAndLogsTab(
-                        palette: palette,
-                        controller: controller,
-                      ),
-                  },
-                ),
-              ),
-              Divider(
-                height: 1,
-                thickness: 0.75,
-                color: palette.hairlineBorder,
-              ),
-              // Persistent validation / rollback & Apply / Reset footer
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    if (validationError != null) ...<Widget>[
-                      _InlineNoticeBanner(
-                        key: const Key('settings_validation_error'),
-                        message: validationError,
-                        color: palette.statusRed,
-                        icon: Icons.error_outline_rounded,
-                      ),
-                      const SizedBox(height: 10),
-                    ] else if (applyResult != null &&
-                        applyResult.rolledBack) ...<Widget>[
-                      _InlineNoticeBanner(
-                        key: const Key('settings_rollback_banner'),
-                        message: applyResult.error ??
-                            'Remount failed — automatically rolled back to previous working mount script.',
-                        color: palette.statusAmber,
-                        icon: Icons.restore_rounded,
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    Row(
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        OutlinedButton.icon(
-                          key: const Key('settings_reset_defaults_button'),
-                          onPressed: controller.isResettingSettings ||
-                                  controller.isApplyingSettings
-                              ? null
-                              : () => unawaited(_handleResetDefaults()),
-                          icon: const Icon(Icons.restart_alt_rounded, size: 15),
-                          label: Text(
-                            controller.isResettingSettings
-                                ? 'Resetting…'
-                                : 'Reset to Defaults',
-                            style: const TextStyle(fontSize: 12.5),
+                        Text(
+                          'Glass Drive Settings',
+                          style: TextStyle(
+                            fontFamily: DriveGlassTheme.displayFont,
+                            fontSize: GlassType.headline,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.3,
+                            color: palette.textPrimary,
                           ),
                         ),
-                        const Spacer(),
-                        FilledButton.icon(
-                          key: const Key('settings_apply_remount_button'),
-                          onPressed: validationError != null ||
-                                  controller.isApplyingSettings
-                              ? null
-                              : () => unawaited(_handleApplyAndRemount()),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: _applyCompleted
-                                ? palette.statusGreen
-                                : palette.accent,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 11,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          icon: controller.isApplyingSettings
-                              ? const SizedBox(
-                                  width: 13,
-                                  height: 13,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : Icon(
-                                  _applyCompleted
-                                      ? Icons.check_rounded
-                                      : Icons.save_rounded,
-                                  size: 15,
-                                ),
-                          label: Text(
-                            controller.isApplyingSettings
-                                ? 'Applying & Remounting…'
-                                : (_applyCompleted
-                                    ? 'Applied'
-                                    : 'Apply & Remount'),
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                            ),
+                        Text(
+                          'rclone NFS backend, VFS streaming cache, transfers, and diagnostics',
+                          style: TextStyle(
+                            fontSize: GlassType.caption,
+                            color: palette.textSecondary,
                           ),
                         ),
                       ],
                     ),
+                  ),
+                  Tooltip(
+                    message: 'Refresh diagnostics',
+                    child: IconButton(
+                      onPressed: () {
+                        unawaited(controller.refreshMountStatus());
+                        unawaited(controller.refreshStats());
+                        unawaited(controller.refreshRecentMountLogs());
+                      },
+                      icon: Icon(
+                        Icons.refresh_rounded,
+                        size: 16,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Tooltip(
+                    message: 'Close (Esc)',
+                    child: IconButton(
+                      key: const Key('settings_close_button'),
+                      onPressed: controller.closeSettings,
+                      icon: Icon(
+                        Icons.cancel_rounded,
+                        size: 19,
+                        color: palette.textTertiary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // Segmented Tab Bar
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+              child: Container(
+                key: const Key('settings_tab_bar'),
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: palette.controlSurface,
+                  borderRadius: BorderRadius.circular(GlassRadii.menu),
+                  border: Border.all(
+                    color: palette.hairlineBorder,
+                    width: 0.75,
+                  ),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    for (final tab in _SettingsTab.values)
+                      Expanded(
+                        child: GlassPill(
+                          key: Key('settings_tab_${tab.name}'),
+                          borderless: true,
+                          radius: GlassRadii.control,
+                          icon: tab.icon,
+                          label: tab.label,
+                          active: _activeTab == tab,
+                          onTap: () {
+                            setState(() => _activeTab = tab);
+                            if (tab == _SettingsTab.commandAndLogs) {
+                              unawaited(controller.refreshRecentMountLogs());
+                            }
+                          },
+                        ),
+                      ),
                   ],
                 ),
               ),
-            ],
-          ),
+            ),
+            Divider(height: 1, thickness: 0.75, color: palette.hairlineBorder),
+            // Tab body
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(18),
+                child: switch (_activeTab) {
+                  _SettingsTab.mountAndPaths => _buildMountAndPathsTab(
+                    palette: palette,
+                    mount: mount,
+                    controller: controller,
+                  ),
+                  _SettingsTab.vfsCache => _buildVfsCacheTab(
+                    palette: palette,
+                    mount: mount,
+                    stats: stats,
+                    controller: controller,
+                  ),
+                  _SettingsTab.transfersAndSync => _buildTransfersAndSyncTab(
+                    palette: palette,
+                  ),
+                  _SettingsTab.commandAndLogs => _buildCommandAndLogsTab(
+                    palette: palette,
+                    controller: controller,
+                  ),
+                },
+              ),
+            ),
+            Divider(height: 1, thickness: 0.75, color: palette.hairlineBorder),
+            // Persistent validation / rollback & Apply / Reset footer
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (validationError != null) ...<Widget>[
+                    _InlineNoticeBanner(
+                      key: const Key('settings_validation_error'),
+                      message: validationError,
+                      color: palette.statusRed,
+                      icon: Icons.error_outline_rounded,
+                    ),
+                    const SizedBox(height: 10),
+                  ] else if (applyResult != null &&
+                      applyResult.rolledBack) ...<Widget>[
+                    _InlineNoticeBanner(
+                      key: const Key('settings_rollback_banner'),
+                      message: applyResult.error ?? 'Remount failed — automatically rolled back to previous working mount script.',
+                      color: palette.statusAmber,
+                      icon: Icons.restore_rounded,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  Row(
+                    children: <Widget>[
+                      OutlinedButton.icon(
+                        key: const Key('settings_reset_defaults_button'),
+                        onPressed:
+                            controller.isResettingSettings ||
+                                controller.isApplyingSettings
+                            ? null
+                            : () => unawaited(_handleResetDefaults()),
+                        icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                        label: Text(
+                          controller.isResettingSettings
+                              ? 'Resetting…'
+                              : 'Reset to Defaults',
+                          style: const TextStyle(fontSize: GlassType.body),
+                        ),
+                      ),
+                      const Spacer(),
+                      FilledButton.icon(
+                        key: const Key('settings_apply_remount_button'),
+                        onPressed:
+                            validationError != null ||
+                                controller.isApplyingSettings
+                            ? null
+                            : () => unawaited(_handleApplyAndRemount()),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _applyCompleted
+                              ? palette.statusGreen
+                              : palette.accent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 11,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              GlassRadii.control,
+                            ),
+                          ),
+                        ),
+                        icon: controller.isApplyingSettings
+                            ? const SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Icon(
+                                _applyCompleted
+                                    ? Icons.check_rounded
+                                    : Icons.save_rounded,
+                                size: 15,
+                              ),
+                        label: Text(
+                          controller.isApplyingSettings
+                              ? 'Applying & Remounting…'
+                              : (_applyCompleted
+                                    ? 'Applied'
+                                    : 'Apply & Remount'),
+                          style: const TextStyle(
+                            fontSize: GlassType.body,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -587,7 +586,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                         vertical: 10,
                       ),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(GlassRadii.control),
                       ),
                     ),
                     icon: controller.isMountBusy
@@ -595,7 +594,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
                             width: 13,
                             height: 13,
                             child: CircularProgressIndicator(
-                              strokeWidth: 2,
                               color: Colors.white,
                             ),
                           )
@@ -603,20 +601,20 @@ class _SettingsSheetState extends State<SettingsSheet> {
                             _remountCompleted
                                 ? Icons.check_rounded
                                 : (isMounted
-                                    ? Icons.refresh_rounded
-                                    : Icons.play_arrow_rounded),
+                                      ? Icons.refresh_rounded
+                                      : Icons.play_arrow_rounded),
                             size: 16,
                           ),
                     label: Text(
                       controller.isMountBusy
                           ? 'Working…'
                           : (_remountCompleted
-                              ? 'Remounted'
-                              : (isMounted
-                                  ? 'Restart / Remount'
-                                  : 'Start Mount')),
+                                ? 'Remounted'
+                                : (isMounted
+                                      ? 'Restart / Remount'
+                                      : 'Start Mount')),
                       style: const TextStyle(
-                        fontSize: 12.5,
+                        fontSize: GlassType.body,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -648,7 +646,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                           decoration: _fieldDecoration(palette),
                           dropdownColor: palette.cardSurface,
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: GlassType.body,
                             color: palette.textPrimary,
                           ),
                           items: remotes
@@ -677,9 +675,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       controller: _mountHostCtrl,
                       hintText: 'totally-homework.localhost',
                       palette: palette,
-                      onChanged: (v) => _updateDraft(
-                        _draft.copyWith(mountHost: v.trim()),
-                      ),
+                      onChanged: (v) =>
+                          _updateDraft(_draft.copyWith(mountHost: v.trim())),
                     ),
                   ),
                 ],
@@ -754,10 +751,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     ('QuickTime', '/System/Applications/QuickTime Player.app'),
                     ('System Default', ''),
                   ])
-                    _ChoicePill(
+                    GlassPill(
+                      chip: true,
                       label: preset.$1,
-                      active: _draft.preferredPlayerApp == preset.$2,
-                      palette: palette,
+                      prominent: _draft.preferredPlayerApp == preset.$2,
                       onTap: () {
                         _setText(_playerAppCtrl, preset.$2);
                         _updateDraft(
@@ -774,9 +771,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 controller: _playerAppCtrl,
                 hintText: '/Applications/IINA.app',
                 palette: palette,
-                onChanged: (v) => _updateDraft(
-                  _draft.copyWith(preferredPlayerApp: v.trim()),
-                ),
+                onChanged: (v) =>
+                    _updateDraft(_draft.copyWith(preferredPlayerApp: v.trim())),
               ),
             ],
           ),
@@ -825,7 +821,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       key: const Key('settings_thumb_store_size'),
                       style: DriveGlassTheme.tabularStyle.copyWith(
                         fontFamily: DriveGlassTheme.displayFont,
-                        fontSize: 21,
+                        fontSize: GlassType.display,
                         fontWeight: FontWeight.w600,
                         letterSpacing: -0.5,
                         color: palette.textPrimary,
@@ -835,7 +831,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     Text(
                       '${formatIntWithCommas(stats?.thumbsOk ?? 0)} / ${formatIntWithCommas(stats?.totalVideos ?? 0)} videos cached permanently',
                       style: DriveGlassTheme.tabularStyle.copyWith(
-                        fontSize: 11.5,
+                        fontSize: GlassType.caption,
                         color: palette.textSecondary,
                       ),
                     ),
@@ -843,7 +839,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     Text(
                       'Last sync: ${formatIsoDateTime(stats?.lastSync)}',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: GlassType.caption,
                         color: palette.textTertiary,
                       ),
                     ),
@@ -851,7 +847,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     Text(
                       'Never touched by VFS cache clearing.',
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: GlassType.caption,
                         color: palette.statusGreen,
                       ),
                     ),
@@ -865,7 +861,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 title: 'VFS Streaming Cache',
                 palette: palette,
                 trailing: _StatusBadge(
-                  label: mount?.vfsCachePolicy ?? '${_draft.vfsCacheMaxAge} sliding',
+                  label:
+                      mount?.vfsCachePolicy ??
+                      '${_draft.vfsCacheMaxAge} sliding',
                   color: palette.accent,
                 ),
                 child: Column(
@@ -876,7 +874,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       key: const Key('settings_vfs_cache_size'),
                       style: DriveGlassTheme.tabularStyle.copyWith(
                         fontFamily: DriveGlassTheme.displayFont,
-                        fontSize: 21,
+                        fontSize: GlassType.display,
                         fontWeight: FontWeight.w600,
                         letterSpacing: -0.5,
                         color: palette.textPrimary,
@@ -887,7 +885,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       'Policy: ${mount?.vfsCachePolicy ?? '${_draft.vfsCacheMaxAge} sliding'}',
                       key: const Key('settings_vfs_policy_label'),
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: GlassType.caption,
                         color: palette.textSecondary,
                       ),
                     ),
@@ -898,23 +896,26 @@ class _SettingsSheetState extends State<SettingsSheet> {
                         onPressed: controller.isClearingCache
                             ? null
                             : () =>
-                                setState(() => _confirmingClearCache = true),
+                                  setState(() => _confirmingClearCache = true),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: _clearCacheCompleted
                               ? palette.statusGreen
                               : palette.statusRed,
                           side: BorderSide(
-                            color: (_clearCacheCompleted
-                                    ? palette.statusGreen
-                                    : palette.statusRed)
-                                .withValues(alpha: 0.48),
+                            color:
+                                (_clearCacheCompleted
+                                        ? palette.statusGreen
+                                        : palette.statusRed)
+                                    .withValues(alpha: 0.48),
                           ),
                           padding: const EdgeInsets.symmetric(
                             horizontal: 11,
                             vertical: 8,
                           ),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(9),
+                            borderRadius: BorderRadius.circular(
+                              GlassRadii.control,
+                            ),
                           ),
                         ),
                         icon: Icon(
@@ -927,10 +928,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
                           controller.isClearingCache
                               ? 'Clearing…'
                               : (_clearCacheCompleted
-                                  ? 'Cache Cleared'
-                                  : 'Clear Streaming Cache'),
+                                    ? 'Cache Cleared'
+                                    : 'Clear Streaming Cache'),
                           style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: GlassType.callout,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -940,7 +941,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
                         padding: const EdgeInsets.all(9),
                         decoration: BoxDecoration(
                           color: palette.statusRed.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(
+                            GlassRadii.control,
+                          ),
                           border: Border.all(
                             color: palette.statusRed.withValues(alpha: 0.35),
                           ),
@@ -951,7 +954,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                             Text(
                               'Delete temporary VFS chunks? Permanent thumbnails are untouched.',
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: GlassType.caption,
                                 color: palette.textPrimary,
                               ),
                             ),
@@ -967,8 +970,9 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                   ),
                                   onPressed: controller.isClearingCache
                                       ? null
-                                      : () =>
-                                          unawaited(_handleConfirmClearCache()),
+                                      : () => unawaited(
+                                          _handleConfirmClearCache(),
+                                        ),
                                   style: FilledButton.styleFrom(
                                     backgroundColor: palette.statusRed,
                                     foregroundColor: Colors.white,
@@ -983,7 +987,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                   child: const Text(
                                     'Confirm Clear',
                                     style: TextStyle(
-                                      fontSize: 11.5,
+                                      fontSize: GlassType.caption,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -1004,7 +1008,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                   child: Text(
                                     'Cancel',
                                     style: TextStyle(
-                                      fontSize: 11.5,
+                                      fontSize: GlassType.caption,
                                       color: palette.textSecondary,
                                     ),
                                   ),
@@ -1039,11 +1043,11 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     'minimal',
                     'off',
                   ])
-                    _ChoicePill(
+                    GlassPill(
                       key: Key('settings_vfs_mode_$mode'),
+                      chip: true,
                       label: mode,
-                      active: _draft.vfsCacheMode == mode,
-                      palette: palette,
+                      prominent: _draft.vfsCacheMode == mode,
                       onTap: () =>
                           _updateDraft(_draft.copyWith(vfsCacheMode: mode)),
                     ),
@@ -1118,9 +1122,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       label: 'Read Ahead',
                       controller: _vfsReadAheadCtrl,
                       palette: palette,
-                      onChanged: (v) => _updateDraft(
-                        _draft.copyWith(vfsReadAhead: v.trim()),
-                      ),
+                      onChanged: (v) =>
+                          _updateDraft(_draft.copyWith(vfsReadAhead: v.trim())),
                     ),
                   ),
                 ],
@@ -1133,9 +1136,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       label: 'Buffer Size',
                       controller: _bufferSizeCtrl,
                       palette: palette,
-                      onChanged: (v) => _updateDraft(
-                        _draft.copyWith(bufferSize: v.trim()),
-                      ),
+                      onChanged: (v) =>
+                          _updateDraft(_draft.copyWith(bufferSize: v.trim())),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1144,9 +1146,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       label: 'Dir Cache Time',
                       controller: _dirCacheTimeCtrl,
                       palette: palette,
-                      onChanged: (v) => _updateDraft(
-                        _draft.copyWith(dirCacheTime: v.trim()),
-                      ),
+                      onChanged: (v) =>
+                          _updateDraft(_draft.copyWith(dirCacheTime: v.trim())),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -1155,9 +1156,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       label: 'Poll Interval',
                       controller: _pollIntervalCtrl,
                       palette: palette,
-                      onChanged: (v) => _updateDraft(
-                        _draft.copyWith(pollInterval: v.trim()),
-                      ),
+                      onChanged: (v) =>
+                          _updateDraft(_draft.copyWith(pollInterval: v.trim())),
                     ),
                   ),
                 ],
@@ -1165,7 +1165,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
               const SizedBox(height: 10),
               _SettingsSwitchRow(
                 title: 'Read-Only Mount (--read-only)',
-                subtitle: 'Prevent accidental writes or deletes on mounted Drive',
+                subtitle:
+                    'Prevent accidental writes or deletes on mounted Drive',
                 value: _draft.readOnly,
                 palette: palette,
                 onChanged: (v) => _updateDraft(_draft.copyWith(readOnly: v)),
@@ -1238,8 +1239,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
           palette: palette,
           child: _SettingsSwitchRow(
             title: 'Auto-Sync Library on Launch',
-            subtitle:
-                'Run incremental metadata & missing thumbnail sync automatically at startup',
+            subtitle: 'Run incremental metadata & missing thumbnail sync automatically at startup',
             value: _draft.autoSyncOnLaunch,
             palette: palette,
             onChanged: (v) =>
@@ -1272,7 +1272,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   controller.showToast('Copied rclone command preview');
                 },
                 icon: const Icon(Icons.content_copy_rounded, size: 13),
-                label: const Text('Copy', style: TextStyle(fontSize: 11.5)),
+                label: const Text(
+                  'Copy',
+                  style: TextStyle(fontSize: GlassType.caption),
+                ),
               ),
               IconButton(
                 onPressed: () => setState(
@@ -1296,14 +1299,14 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     color: palette.isDark
                         ? p3Color(0.04, 0.048, 0.068)
                         : p3Color(0.92, 0.935, 0.96),
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(GlassRadii.control),
                     border: Border.all(color: palette.hairlineBorder),
                   ),
                   child: SelectableText(
                     preview,
                     style: TextStyle(
                       fontFamily: 'Menlo',
-                      fontSize: 11,
+                      fontSize: GlassType.caption,
                       height: 1.4,
                       color: palette.textPrimary,
                     ),
@@ -1311,7 +1314,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 )
               : Text(
                   'Collapsed — click expand to inspect generated rclone flags.',
-                  style: TextStyle(fontSize: 11.5, color: palette.textTertiary),
+                  style: TextStyle(
+                    fontSize: GlassType.caption,
+                    color: palette.textTertiary,
+                  ),
                 ),
         ),
         const SizedBox(height: 12),
@@ -1325,7 +1331,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
             icon: const Icon(Icons.refresh_rounded, size: 13),
             label: Text(
               controller.isLoadingLogs ? 'Loading…' : 'Refresh',
-              style: const TextStyle(fontSize: 11.5),
+              style: const TextStyle(fontSize: GlassType.caption),
             ),
           ),
           child: Column(
@@ -1339,7 +1345,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   color: palette.isDark
                       ? p3Color(0.04, 0.048, 0.068)
                       : p3Color(0.92, 0.935, 0.96),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(GlassRadii.control),
                   border: Border.all(color: palette.hairlineBorder),
                 ),
                 child: SingleChildScrollView(
@@ -1349,7 +1355,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                         : 'No recent mount log lines recorded yet.',
                     style: TextStyle(
                       fontFamily: 'Menlo',
-                      fontSize: 10.5,
+                      fontSize: GlassType.caption,
                       height: 1.4,
                       color: logs.isNotEmpty
                           ? palette.textSecondary
@@ -1361,7 +1367,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
               const SizedBox(height: 8),
               Text(
                 'App diagnostics log: ~/Library/Logs/glass-drive.log',
-                style: TextStyle(fontSize: 11, color: palette.textTertiary),
+                style: TextStyle(
+                  fontSize: GlassType.caption,
+                  color: palette.textTertiary,
+                ),
               ),
             ],
           ),
@@ -1374,137 +1383,36 @@ class _SettingsSheetState extends State<SettingsSheet> {
     DriveGlassPalette palette, {
     String? hintText,
   }) {
-    final srgbFill =
-        palette.controlSurface.withValues(colorSpace: ColorSpace.sRGB);
-    final srgbBorder =
-        palette.hairlineBorder.withValues(colorSpace: ColorSpace.sRGB);
-    final srgbAccentBorder =
-        palette.accentBorder.withValues(colorSpace: ColorSpace.sRGB);
+    final srgbFill = palette.controlSurface.withValues(
+      colorSpace: ColorSpace.sRGB,
+    );
+    final srgbBorder = palette.hairlineBorder.withValues(
+      colorSpace: ColorSpace.sRGB,
+    );
+    final srgbAccentBorder = palette.accentBorder.withValues(
+      colorSpace: ColorSpace.sRGB,
+    );
     return InputDecoration(
       isDense: true,
       hintText: hintText,
-      hintStyle: TextStyle(color: palette.textTertiary, fontSize: 12),
+      hintStyle: TextStyle(
+        color: palette.textTertiary,
+        fontSize: GlassType.callout,
+      ),
       filled: true,
       fillColor: srgbFill,
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(GlassRadii.control),
         borderSide: BorderSide(color: srgbBorder),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(GlassRadii.control),
         borderSide: BorderSide(color: srgbBorder),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(GlassRadii.control),
         borderSide: BorderSide(color: srgbAccentBorder, width: 1.2),
-      ),
-    );
-  }
-}
-
-class _SettingsTabPill extends StatelessWidget {
-  const _SettingsTabPill({
-    super.key,
-    required this.tab,
-    required this.active,
-    required this.palette,
-    required this.onTap,
-  });
-
-  final _SettingsTab tab;
-  final bool active;
-  final DriveGlassPalette palette;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-          decoration: BoxDecoration(
-            color: active ? palette.accentSoft : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(
-              color: active
-                  ? palette.accentBorder.withValues(alpha: 0.5)
-                  : Colors.transparent,
-              width: 0.75,
-            ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Icon(
-                tab.icon,
-                size: 13.5,
-                color: active ? palette.accent : palette.textSecondary,
-              ),
-              const SizedBox(width: 5),
-              Flexible(
-                child: Text(
-                  tab.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: active ? palette.textPrimary : palette.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ChoicePill extends StatelessWidget {
-  const _ChoicePill({
-    super.key,
-    required this.label,
-    required this.active,
-    required this.palette,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool active;
-  final DriveGlassPalette palette;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 130),
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: BoxDecoration(
-            color: active ? palette.accent : palette.controlSurface,
-            borderRadius: BorderRadius.circular(GlassRadii.pill),
-            border: Border.all(
-              color: active ? palette.accent : palette.hairlineBorder,
-              width: 0.8,
-            ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              color: active ? Colors.white : palette.textSecondary,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -1538,35 +1446,47 @@ class _LabeledTextField extends StatelessWidget {
           key: fieldKey,
           controller: controller,
           onChanged: onChanged,
-          style: TextStyle(fontSize: 12.5, color: palette.textPrimary),
+          style: TextStyle(
+            fontSize: GlassType.body,
+            color: palette.textPrimary,
+          ),
           decoration: InputDecoration(
             isDense: true,
             hintText: hintText,
-            hintStyle: TextStyle(color: palette.textTertiary, fontSize: 12),
+            hintStyle: TextStyle(
+              color: palette.textTertiary,
+              fontSize: GlassType.callout,
+            ),
             filled: true,
-            fillColor:
-                palette.controlSurface.withValues(colorSpace: ColorSpace.sRGB),
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            fillColor: palette.controlSurface.withValues(
+              colorSpace: ColorSpace.sRGB,
+            ),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 9,
+            ),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(GlassRadii.control),
               borderSide: BorderSide(
-                color: palette.hairlineBorder
-                    .withValues(colorSpace: ColorSpace.sRGB),
+                color: palette.hairlineBorder.withValues(
+                  colorSpace: ColorSpace.sRGB,
+                ),
               ),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(GlassRadii.control),
               borderSide: BorderSide(
-                color: palette.hairlineBorder
-                    .withValues(colorSpace: ColorSpace.sRGB),
+                color: palette.hairlineBorder.withValues(
+                  colorSpace: ColorSpace.sRGB,
+                ),
               ),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(9),
+              borderRadius: BorderRadius.circular(GlassRadii.control),
               borderSide: BorderSide(
-                color: palette.accentBorder
-                    .withValues(colorSpace: ColorSpace.sRGB),
+                color: palette.accentBorder.withValues(
+                  colorSpace: ColorSpace.sRGB,
+                ),
                 width: 1.2,
               ),
             ),
@@ -1588,7 +1508,7 @@ class _FieldLabel extends StatelessWidget {
     return Text(
       text,
       style: TextStyle(
-        fontSize: 11,
+        fontSize: GlassType.caption,
         fontWeight: FontWeight.w500,
         color: palette.textSecondary,
       ),
@@ -1626,7 +1546,7 @@ class _IntSliderRow extends StatelessWidget {
               child: Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: GlassType.callout,
                   fontWeight: FontWeight.w500,
                   color: palette.textPrimary,
                 ),
@@ -1635,7 +1555,7 @@ class _IntSliderRow extends StatelessWidget {
             Text(
               '$value $suffix',
               style: DriveGlassTheme.tabularStyle.copyWith(
-                fontSize: 11.5,
+                fontSize: GlassType.caption,
                 fontWeight: FontWeight.w600,
                 color: palette.accent,
               ),
@@ -1680,7 +1600,7 @@ class _SettingsSwitchRow extends StatelessWidget {
               Text(
                 title,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: GlassType.body,
                   fontWeight: FontWeight.w500,
                   color: palette.textPrimary,
                 ),
@@ -1688,7 +1608,10 @@ class _SettingsSwitchRow extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 subtitle,
-                style: TextStyle(fontSize: 11, color: palette.textSecondary),
+                style: TextStyle(
+                  fontSize: GlassType.caption,
+                  color: palette.textSecondary,
+                ),
               ),
             ],
           ),
@@ -1722,7 +1645,7 @@ class _InlineNoticeBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(GlassRadii.control),
         border: Border.all(color: color.withValues(alpha: 0.40)),
       ),
       child: Row(
@@ -1732,7 +1655,7 @@ class _InlineNoticeBanner extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: TextStyle(fontSize: 11.5, color: color),
+              style: TextStyle(fontSize: GlassType.caption, color: color),
             ),
           ),
         ],
@@ -1768,7 +1691,7 @@ class _SegmentedStorageBar extends StatelessWidget {
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
         color: palette.controlSurface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(GlassRadii.card),
         border: Border.all(color: palette.hairlineBorder, width: 0.75),
       ),
       child: Column(
@@ -1779,7 +1702,7 @@ class _SegmentedStorageBar extends StatelessWidget {
               Text(
                 'Local Disk Footprint',
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: GlassType.callout,
                   fontWeight: FontWeight.w600,
                   color: palette.textPrimary,
                 ),
@@ -1792,7 +1715,7 @@ class _SegmentedStorageBar extends StatelessWidget {
                     '${formatBytes(freeDiskBytes)} free on Mac',
                     key: const Key('settings_free_disk_space'),
                     style: DriveGlassTheme.tabularStyle.copyWith(
-                      fontSize: 11,
+                      fontSize: GlassType.caption,
                       color: palette.textTertiary,
                     ),
                   ),
@@ -1800,7 +1723,7 @@ class _SegmentedStorageBar extends StatelessWidget {
               Text(
                 formatBytes(total),
                 style: DriveGlassTheme.tabularStyle.copyWith(
-                  fontSize: 11.5,
+                  fontSize: GlassType.caption,
                   fontWeight: FontWeight.w600,
                   color: palette.textSecondary,
                 ),
@@ -1809,7 +1732,7 @@ class _SegmentedStorageBar extends StatelessWidget {
           ),
           const SizedBox(height: 9),
           ClipRRect(
-            borderRadius: BorderRadius.circular(99),
+            borderRadius: BorderRadius.circular(GlassRadii.pill),
             child: SizedBox(
               height: 9,
               child: DecoratedBox(
@@ -1825,25 +1748,22 @@ class _SegmentedStorageBar extends StatelessWidget {
                           final vfsWidth = vfsStreamingBytes > 0
                               ? math.max(
                                   6.0,
-                                  math.min(
-                                    width - permWidth,
-                                    width * vfsRatio,
-                                  ),
+                                  math.min(width - permWidth, width * vfsRatio),
                                 )
                               : 0.0;
                           return Row(
                             children: <Widget>[
                               AnimatedContainer(
-                                duration: const Duration(milliseconds: 280),
-                                curve: Curves.easeOutCubic,
+                                duration: GlassMotion.slow,
+                                curve: GlassMotion.standard,
                                 width: permWidth.clamp(0.0, width),
                                 color: palette.statusGreen,
                               ),
                               if (permWidth > 0 && vfsWidth > 0)
                                 const SizedBox(width: 2),
                               AnimatedContainer(
-                                duration: const Duration(milliseconds: 280),
-                                curve: Curves.easeOutCubic,
+                                duration: GlassMotion.slow,
+                                curve: GlassMotion.standard,
                                 width: math.max(
                                   0.0,
                                   math.min(
@@ -1906,20 +1826,20 @@ class _StorageLegendItem extends StatelessWidget {
         Container(
           width: 8,
           height: 8,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: color,
-          ),
+          decoration: BoxDecoration(shape: BoxShape.circle, color: color),
         ),
         const SizedBox(width: 6),
         Text(
           '$label · ',
-          style: TextStyle(fontSize: 11, color: palette.textSecondary),
+          style: TextStyle(
+            fontSize: GlassType.caption,
+            color: palette.textSecondary,
+          ),
         ),
         Text(
           value,
           style: DriveGlassTheme.tabularStyle.copyWith(
-            fontSize: 11,
+            fontSize: GlassType.caption,
             fontWeight: FontWeight.w600,
             color: palette.textPrimary,
           ),
@@ -1948,7 +1868,7 @@ class _SettingsSectionCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: palette.controlSurface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(GlassRadii.card),
         border: Border.all(color: palette.hairlineBorder, width: 0.75),
       ),
       child: Column(
@@ -1960,7 +1880,7 @@ class _SettingsSectionCard extends StatelessWidget {
                 child: Text(
                   title,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: GlassType.body,
                     fontWeight: FontWeight.w600,
                     color: palette.textPrimary,
                   ),
@@ -1995,7 +1915,7 @@ class _StatusBadge extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 10.5,
+          fontSize: GlassType.caption,
           fontWeight: FontWeight.w600,
           color: color,
         ),
@@ -2023,7 +1943,10 @@ class _KeyValueRow extends StatelessWidget {
           width: 96,
           child: Text(
             label,
-            style: TextStyle(fontSize: 11.5, color: palette.textTertiary),
+            style: TextStyle(
+              fontSize: GlassType.caption,
+              color: palette.textTertiary,
+            ),
           ),
         ),
         Expanded(
@@ -2032,7 +1955,7 @@ class _KeyValueRow extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: GlassType.callout,
               fontWeight: FontWeight.w500,
               color: palette.textPrimary,
             ),

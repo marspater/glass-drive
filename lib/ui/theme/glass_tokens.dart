@@ -1,0 +1,94 @@
+import 'package:material_ui/material_ui.dart';
+
+/// 4pt spacing grid. Use these for gaps and padding in new chrome.
+abstract final class GlassSpace {
+  static const double xxs = 2.0;
+  static const double xs = 4.0;
+  static const double sm = 8.0;
+  static const double md = 12.0;
+  static const double lg = 16.0;
+  static const double xl = 24.0;
+  static const double xxl = 32.0;
+
+  /// Outer margin between the window edge and floating glass chrome.
+  static const double windowInset = 10.0;
+}
+
+/// Concentric corner radii following Apple macOS 27 Liquid Glass geometry.
+abstract final class GlassRadii {
+  static const double panel = 18.0;
+  static const double popover = 20.0;
+  static const double toolbar = 16.0;
+  static const double hud = 18.0;
+  static const double card = 14.0;
+  static const double menu = 12.0;
+  static const double cardInner = 10.0;
+  static const double control = 10.0;
+  static const double small = 8.0;
+  static const double badge = 6.0;
+  static const double pill = 999.0;
+}
+
+/// macOS type scale (points). Body is 13, as in AppKit.
+abstract final class GlassType {
+  static const double micro = 10.0;
+  static const double caption = 11.0;
+  static const double callout = 12.0;
+  static const double body = 13.0;
+  static const double title = 15.0;
+  static const double headline = 17.0;
+  static const double display = 22.0;
+}
+
+/// Interaction motion. Ambient loops (shimmer, breathing, spin) keep their own
+/// periods next to the animation they drive.
+abstract final class GlassMotion {
+  /// Hover and press feedback.
+  static const Duration fast = Duration(milliseconds: 120);
+
+  /// Selection and state changes.
+  static const Duration base = Duration(milliseconds: 180);
+
+  /// Surfaces entering or leaving.
+  static const Duration slow = Duration(milliseconds: 240);
+
+  static const Curve standard = Curves.easeOutCubic;
+  static const Curve spring = Curves.easeOutBack;
+  static const Curve exit = Curves.easeInCubic;
+
+  static const double pressScale = 0.96;
+}
+
+/// Control metrics shared by toolbar pills, chips and icon buttons.
+abstract final class GlassControl {
+  static const double height = 32.0;
+  static const double chipHeight = 26.0;
+  static const double hairline = 0.75;
+}
+
+/// Shadow tiers. Pass the palette's `cardShadow` so light and dark stay tuned.
+abstract final class GlassElevation {
+  /// Grid cards: resting, or lifted on hover.
+  static List<BoxShadow> card(Color shadow, {bool lifted = false}) =>
+      <BoxShadow>[
+        BoxShadow(
+          color: shadow.withValues(alpha: lifted ? 0.52 : 0.21),
+          blurRadius: lifted ? 22 : 10,
+          offset: Offset(0, lifted ? 10 : 3),
+        ),
+      ];
+
+  /// Toasts and other small floating layers.
+  static const List<BoxShadow> floating = <BoxShadow>[
+    BoxShadow(color: Color(0x59000000), blurRadius: 16, offset: Offset(0, 6)),
+  ];
+
+  /// Accent glow under a hovered prominent control.
+  static List<BoxShadow> glow(Color accent) => <BoxShadow>[
+    BoxShadow(
+      color: accent.withValues(alpha: 0.32),
+      blurRadius: 12,
+      offset: const Offset(0, 3),
+    ),
+  ];
+}

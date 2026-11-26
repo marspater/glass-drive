@@ -6,6 +6,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
 import '../utils/formatters.dart';
 import 'thumbnail_image.dart';
 
@@ -26,134 +27,129 @@ class VideoInspectorSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final borderRadius = BorderRadius.circular(GlassRadii.popover);
     final dimensions = (video.width > 0 && video.height > 0)
         ? '${video.width} × ${video.height} (${video.resolutionLabel}${video.isPortrait ? ', Portrait' : ''})'
         : 'Unknown';
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 500),
-      child: hostBridge.buildGlassSurface(
+      child: GlassSurface(
+        key: const Key('video_inspector_sheet'),
+        hostBridge: hostBridge,
         variant: GlassVariant.popover,
-        borderRadius: borderRadius,
-        child: SpecularGlassFrame(
-          key: const Key('video_inspector_sheet'),
-          palette: palette,
-          borderRadius: borderRadius,
-          elevated: true,
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        'Video Inspector',
-                        style: TextStyle(
-                          fontFamily: DriveGlassTheme.displayFont,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: palette.textPrimary,
-                        ),
+        elevated: true,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      'Video Inspector',
+                      style: TextStyle(
+                        fontFamily: DriveGlassTheme.displayFont,
+                        fontSize: GlassType.title,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
                       ),
-                    ),
-                    IconButton(
-                      key: const Key('inspector_close_button'),
-                      onPressed: controller.closeInspector,
-                      icon: Icon(
-                        Icons.cancel_rounded,
-                        size: 19,
-                        color: palette.textTertiary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: ThumbnailImage(
-                      thumbsDirPath: controller.libraryService.thumbsDirPath,
-                      videoId: video.id,
-                      hasThumb: video.hasThumb,
-                      isPortrait: video.isPortrait,
-                      targetLogicalWidth: 420,
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  video.name,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: palette.textPrimary,
+                  IconButton(
+                    key: const Key('inspector_close_button'),
+                    onPressed: controller.closeInspector,
+                    icon: Icon(
+                      Icons.cancel_rounded,
+                      size: 19,
+                      color: palette.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(GlassRadii.menu),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: ThumbnailImage(
+                    thumbsDirPath: controller.libraryService.thumbsDirPath,
+                    videoId: video.id,
+                    hasThumb: video.hasThumb,
+                    isPortrait: video.isPortrait,
+                    targetLogicalWidth: 420,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  video.inMyDrive
-                      ? 'Local Quick Look unavailable while RcloneDrive is offline.'
-                      : 'Shared (Web Only) — streams via Google Drive Web.',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: palette.statusAmber,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                video.name,
+                style: TextStyle(
+                  fontSize: GlassType.body,
+                  fontWeight: FontWeight.w600,
+                  color: palette.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                video.inMyDrive
+                    ? 'Local Quick Look unavailable while RcloneDrive is offline.'
+                    : 'Shared (Web Only) — streams via Google Drive Web.',
+                style: TextStyle(
+                  fontSize: GlassType.caption,
+                  color: palette.statusAmber,
+                ),
+              ),
+              const SizedBox(height: 12),
+              _MetaRow('Resolution', dimensions, palette),
+              _MetaRow(
+                'Duration',
+                video.formattedDuration.isNotEmpty
+                    ? video.formattedDuration
+                    : '—',
+                palette,
+              ),
+              _MetaRow('Size', video.formattedSize, palette),
+              _MetaRow(
+                'Modified',
+                formatIsoDateTime(video.modifiedTime),
+                palette,
+              ),
+              _MetaRow('MIME Type', video.mimeType, palette),
+              if (video.relPath.isNotEmpty)
+                _MetaRow('Path', video.relPath, palette),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  FilledButton.icon(
+                    onPressed: () {
+                      controller.closeInspector();
+                      unawaited(controller.openInDriveWeb(video));
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: palette.accent,
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.public_rounded, size: 15),
+                    label: const Text(
+                      'Open in Drive Web',
+                      style: TextStyle(fontSize: GlassType.body),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                _MetaRow('Resolution', dimensions, palette),
-                _MetaRow(
-                  'Duration',
-                  video.formattedDuration.isNotEmpty
-                      ? video.formattedDuration
-                      : '—',
-                  palette,
-                ),
-                _MetaRow('Size', video.formattedSize, palette),
-                _MetaRow(
-                  'Modified',
-                  formatIsoDateTime(video.modifiedTime),
-                  palette,
-                ),
-                _MetaRow('MIME Type', video.mimeType, palette),
-                if (video.relPath.isNotEmpty)
-                  _MetaRow('Path', video.relPath, palette),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: <Widget>[
-                    FilledButton.icon(
-                      onPressed: () {
-                        controller.closeInspector();
-                        unawaited(controller.openInDriveWeb(video));
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: palette.accent,
-                        foregroundColor: Colors.white,
-                      ),
-                      icon: const Icon(Icons.public_rounded, size: 15),
-                      label: const Text(
-                        'Open in Drive Web',
-                        style: TextStyle(fontSize: 12.5),
-                      ),
+                  OutlinedButton.icon(
+                    onPressed: () => unawaited(controller.copyVideoPath(video)),
+                    icon: const Icon(Icons.content_copy_rounded, size: 14),
+                    label: const Text(
+                      'Copy Path',
+                      style: TextStyle(fontSize: GlassType.body),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: () => unawaited(controller.copyVideoPath(video)),
-                      icon: const Icon(Icons.content_copy_rounded, size: 14),
-                      label: const Text(
-                        'Copy Path',
-                        style: TextStyle(fontSize: 12.5),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -179,7 +175,10 @@ class _MetaRow extends StatelessWidget {
             width: 84,
             child: Text(
               label,
-              style: TextStyle(fontSize: 11.5, color: palette.textTertiary),
+              style: TextStyle(
+                fontSize: GlassType.caption,
+                color: palette.textTertiary,
+              ),
             ),
           ),
           Expanded(
@@ -188,7 +187,7 @@ class _MetaRow extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: DriveGlassTheme.tabularStyle.copyWith(
-                fontSize: 12,
+                fontSize: GlassType.callout,
                 color: palette.textPrimary,
               ),
             ),

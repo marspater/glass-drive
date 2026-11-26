@@ -6,6 +6,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
 import '../utils/formatters.dart';
 import 'drive_prism_emblem.dart';
 import 'glass_overlay_scrollbar.dart';
@@ -47,7 +48,6 @@ class _GlassSidebarState extends State<GlassSidebar> {
     final controller = widget.controller;
     final hostBridge = widget.hostBridge;
     final palette = DriveGlassPalette.of(context);
-    final borderRadius = BorderRadius.circular(GlassRadii.panel);
     final tree = controller.folderTree;
     final stats = controller.stats;
     final mount = controller.mountStatus;
@@ -62,150 +62,146 @@ class _GlassSidebarState extends State<GlassSidebar> {
       padding: const EdgeInsets.fromLTRB(10, 10, 0, 10),
       child: SizedBox(
         width: GlassSidebar.width,
-        child: hostBridge.buildGlassSurface(
+        child: GlassSurface(
+          hostBridge: hostBridge,
           variant: GlassVariant.sidebar,
-          borderRadius: borderRadius,
-          child: SpecularGlassFrame(
-            palette: palette,
-            borderRadius: borderRadius,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                // Draggable traffic-light safe header region (~52pt clearance).
-                GestureDetector(
-                  key: const Key('sidebar_drag_region'),
-                  behavior: HitTestBehavior.translucent,
-                  onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      const SizedBox(
-                        key: Key('sidebar_traffic_light_spacer'),
-                        height: GlassSidebar.trafficLightTopClearance,
-                      ),
-                      _BrandHeader(
-                        palette: palette,
-                        totalVideos: totalAll,
-                        isSyncing: controller.syncStatus.running,
-                      ),
-                    ],
-                  ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              // Draggable traffic-light safe header region (~52pt clearance).
+              GestureDetector(
+                key: const Key('sidebar_drag_region'),
+                behavior: HitTestBehavior.translucent,
+                onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    const SizedBox(
+                      key: Key('sidebar_traffic_light_spacer'),
+                      height: GlassSidebar.trafficLightTopClearance,
+                    ),
+                    _BrandHeader(
+                      palette: palette,
+                      totalVideos: totalAll,
+                      isSyncing: controller.syncStatus.running,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      _SectionLabel(label: 'LIBRARY', palette: palette),
-                      const SizedBox(height: 4),
-                      _ScopeTile(
-                        key: const Key('scope_myDrive'),
-                        icon: Icons.folder_rounded,
-                        label: 'My Drive',
-                        count: totalMyDrive,
-                        shortcutHint: '⌘1',
-                        selected: controller.query.scope ==
-                                LibraryScope.myDrive &&
-                            controller.query.folderId.isEmpty,
-                        palette: palette,
-                        onTap: () =>
-                            controller.selectScope(LibraryScope.myDrive),
-                      ),
-                      _ScopeTile(
-                        key: const Key('scope_allVideos'),
-                        icon: Icons.video_library_rounded,
-                        label: 'All Videos',
-                        count: totalAll,
-                        shortcutHint: '⌘2',
-                        selected:
-                            controller.query.scope == LibraryScope.allVideos,
-                        palette: palette,
-                        onTap: () =>
-                            controller.selectScope(LibraryScope.allVideos),
-                      ),
-                      _ScopeTile(
-                        key: const Key('scope_recentlyWatched'),
-                        icon: Icons.history_rounded,
-                        label: 'Recently Watched',
-                        count: totalRecent,
-                        shortcutHint: '⌘3',
-                        selected: controller.query.scope ==
-                            LibraryScope.recentlyWatched,
-                        palette: palette,
-                        onTap: () => controller
-                            .selectScope(LibraryScope.recentlyWatched),
-                      ),
-                      _ScopeTile(
-                        key: const Key('scope_sharedWebOnly'),
-                        icon: Icons.people_alt_rounded,
-                        label: 'Shared (Web Only)',
-                        count: totalShared,
-                        shortcutHint: '⌘4',
-                        selected: controller.query.scope ==
-                            LibraryScope.sharedWebOnly,
-                        palette: palette,
-                        onTap: () =>
-                            controller.selectScope(LibraryScope.sharedWebOnly),
-                      ),
-                    ],
-                  ),
+              ),
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _SectionLabel(label: 'LIBRARY', palette: palette),
+                    const SizedBox(height: 4),
+                    _ScopeTile(
+                      key: const Key('scope_myDrive'),
+                      icon: Icons.folder_rounded,
+                      label: 'My Drive',
+                      count: totalMyDrive,
+                      shortcutHint: '⌘1',
+                      selected:
+                          controller.query.scope == LibraryScope.myDrive &&
+                          controller.query.folderId.isEmpty,
+                      palette: palette,
+                      onTap: () => controller.selectScope(LibraryScope.myDrive),
+                    ),
+                    _ScopeTile(
+                      key: const Key('scope_allVideos'),
+                      icon: Icons.video_library_rounded,
+                      label: 'All Videos',
+                      count: totalAll,
+                      shortcutHint: '⌘2',
+                      selected:
+                          controller.query.scope == LibraryScope.allVideos,
+                      palette: palette,
+                      onTap: () =>
+                          controller.selectScope(LibraryScope.allVideos),
+                    ),
+                    _ScopeTile(
+                      key: const Key('scope_recentlyWatched'),
+                      icon: Icons.history_rounded,
+                      label: 'Recently Watched',
+                      count: totalRecent,
+                      shortcutHint: '⌘3',
+                      selected:
+                          controller.query.scope ==
+                          LibraryScope.recentlyWatched,
+                      palette: palette,
+                      onTap: () =>
+                          controller.selectScope(LibraryScope.recentlyWatched),
+                    ),
+                    _ScopeTile(
+                      key: const Key('scope_sharedWebOnly'),
+                      icon: Icons.people_alt_rounded,
+                      label: 'Shared (Web Only)',
+                      count: totalShared,
+                      shortcutHint: '⌘4',
+                      selected:
+                          controller.query.scope == LibraryScope.sharedWebOnly,
+                      palette: palette,
+                      onTap: () =>
+                          controller.selectScope(LibraryScope.sharedWebOnly),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: _SectionLabel(label: 'FOLDERS', palette: palette),
-                ),
-                const SizedBox(height: 4),
-                Expanded(
-                  child: rootFolders.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 12,
-                          ),
-                          child: Text(
-                            controller.isInitializing
-                                ? 'Loading folders…'
-                                : 'No folders indexed',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: palette.textTertiary,
-                            ),
-                          ),
-                        )
-                      : GlassOverlayScrollbar(
-                          key: const Key('sidebar_overlay_scrollbar'),
-                          controller: _folderScrollController,
-                          padding: const EdgeInsets.only(
-                            top: 4,
-                            bottom: 8,
-                            right: 3,
-                          ),
-                          child: ListView.builder(
-                            key: const Key('sidebar_folder_tree'),
-                            controller: _folderScrollController,
-                            padding: const EdgeInsets.fromLTRB(10, 0, 12, 12),
-                            itemCount: rootFolders.length,
-                            itemBuilder: (context, index) {
-                              return _FolderTreeBranch(
-                                folder: rootFolders[index],
-                                depth: 0,
-                                controller: controller,
-                                palette: palette,
-                              );
-                            },
+              ),
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: _SectionLabel(label: 'FOLDERS', palette: palette),
+              ),
+              const SizedBox(height: 4),
+              Expanded(
+                child: rootFolders.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 12,
+                        ),
+                        child: Text(
+                          controller.isInitializing
+                              ? 'Loading folders…'
+                              : 'No folders indexed',
+                          style: TextStyle(
+                            fontSize: GlassType.callout,
+                            color: palette.textTertiary,
                           ),
                         ),
-                ),
-                _SidebarFooter(
-                  palette: palette,
-                  mountStatus: mount,
-                  stats: stats,
-                  onOpenSettings: controller.openSettings,
-                ),
-              ],
-            ),
+                      )
+                    : GlassOverlayScrollbar(
+                        key: const Key('sidebar_overlay_scrollbar'),
+                        controller: _folderScrollController,
+                        padding: const EdgeInsets.only(
+                          top: 4,
+                          bottom: 8,
+                          right: 3,
+                        ),
+                        child: ListView.builder(
+                          key: const Key('sidebar_folder_tree'),
+                          controller: _folderScrollController,
+                          padding: const EdgeInsets.fromLTRB(10, 0, 12, 12),
+                          itemCount: rootFolders.length,
+                          itemBuilder: (context, index) {
+                            return _FolderTreeBranch(
+                              folder: rootFolders[index],
+                              depth: 0,
+                              controller: controller,
+                              palette: palette,
+                            );
+                          },
+                        ),
+                      ),
+              ),
+              _SidebarFooter(
+                palette: palette,
+                mountStatus: mount,
+                stats: stats,
+                onOpenSettings: controller.openSettings,
+              ),
+            ],
           ),
         ),
       ),
@@ -229,7 +225,8 @@ class _FolderTreeBranch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final expanded = controller.expandedFolderIds.contains(folder.id);
-    final selected = controller.query.scope == LibraryScope.myDrive &&
+    final selected =
+        controller.query.scope == LibraryScope.myDrive &&
         controller.query.folderId == folder.id;
 
     return Column(
@@ -249,8 +246,8 @@ class _FolderTreeBranch extends StatelessWidget {
         if (folder.children.isNotEmpty)
           ClipRect(
             child: AnimatedSize(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
+              duration: GlassMotion.base,
+              curve: GlassMotion.standard,
               alignment: Alignment.topCenter,
               child: expanded
                   ? Column(
@@ -291,9 +288,7 @@ class _BrandHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
       child: Row(
         children: <Widget>[
-          const DrivePrismEmblem(
-            key: Key('sidebar_prism_emblem'),
-          ),
+          const DrivePrismEmblem(key: Key('sidebar_prism_emblem')),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -303,7 +298,7 @@ class _BrandHeader extends StatelessWidget {
                   'Glass Drive',
                   style: TextStyle(
                     fontFamily: DriveGlassTheme.displayFont,
-                    fontSize: 14.5,
+                    fontSize: GlassType.title,
                     fontWeight: FontWeight.w600,
                     letterSpacing: -0.3,
                     color: palette.textPrimary,
@@ -314,7 +309,7 @@ class _BrandHeader extends StatelessWidget {
                       ? 'Syncing library…'
                       : '${formatIntWithCommas(totalVideos)} videos',
                   style: DriveGlassTheme.tabularStyle.copyWith(
-                    fontSize: 11,
+                    fontSize: GlassType.caption,
                     color: isSyncing ? palette.accent : palette.textSecondary,
                   ),
                 ),
@@ -340,7 +335,7 @@ class _SectionLabel extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 10.5,
+          fontSize: GlassType.caption,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.7,
           color: palette.textTertiary,
@@ -405,11 +400,11 @@ class _ScopeTileState extends State<_ScopeTile> {
           onTap: widget.onTap,
           child: AnimatedScale(
             scale: _pressed ? 0.98 : 1.0,
-            duration: const Duration(milliseconds: 110),
-            curve: Curves.easeOutCubic,
+            duration: GlassMotion.fast,
+            curve: GlassMotion.standard,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              curve: Curves.easeOutCubic,
+              duration: GlassMotion.fast,
+              curve: GlassMotion.standard,
               height: 32,
               margin: const EdgeInsets.symmetric(vertical: 1.5),
               padding: const EdgeInsets.symmetric(horizontal: 9),
@@ -420,8 +415,8 @@ class _ScopeTileState extends State<_ScopeTile> {
                   color: widget.selected
                       ? palette.accentBorder.withValues(alpha: 0.52)
                       : (_hovered
-                          ? palette.hairlineBorder
-                          : Colors.transparent),
+                            ? palette.hairlineBorder
+                            : Colors.transparent),
                   width: 0.75,
                 ),
               ),
@@ -435,16 +430,17 @@ class _ScopeTileState extends State<_ScopeTile> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
-                        fontWeight:
-                            widget.selected ? FontWeight.w600 : FontWeight.w500,
+                        fontSize: GlassType.body,
+                        fontWeight: widget.selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
                         color: palette.textPrimary,
                       ),
                     ),
                   ),
                   const SizedBox(width: 6),
                   AnimatedContainer(
-                    duration: const Duration(milliseconds: 140),
+                    duration: GlassMotion.fast,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 6,
                       vertical: 1.5,
@@ -458,7 +454,7 @@ class _ScopeTileState extends State<_ScopeTile> {
                     child: Text(
                       formatIntWithCommas(widget.count),
                       style: DriveGlassTheme.tabularStyle.copyWith(
-                        fontSize: 11,
+                        fontSize: GlassType.caption,
                         fontWeight: widget.selected
                             ? FontWeight.w600
                             : FontWeight.w500,
@@ -527,13 +523,13 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onSelect,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            curve: Curves.easeOutCubic,
+            duration: GlassMotion.fast,
+            curve: GlassMotion.standard,
             height: 30,
             padding: EdgeInsets.fromLTRB(4 + indent, 0, 8, 0),
             decoration: BoxDecoration(
               color: bgColor,
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(GlassRadii.small),
               border: Border.all(
                 color: widget.selected
                     ? palette.accentBorder.withValues(alpha: 0.45)
@@ -553,8 +549,8 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                           onTap: widget.onToggleExpand,
                           child: Center(
                             child: AnimatedRotation(
-                              duration: const Duration(milliseconds: 180),
-                              curve: Curves.easeOutCubic,
+                              duration: GlassMotion.base,
+                              curve: GlassMotion.standard,
                               turns: widget.expanded ? 0.25 : 0.0,
                               child: Icon(
                                 Icons.chevron_right_rounded,
@@ -571,8 +567,9 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                       ? Icons.folder_open_rounded
                       : Icons.folder_outlined,
                   size: 15,
-                  color:
-                      widget.selected ? palette.accent : palette.textSecondary,
+                  color: widget.selected
+                      ? palette.accent
+                      : palette.textSecondary,
                 ),
                 const SizedBox(width: 7),
                 Expanded(
@@ -581,9 +578,10 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight:
-                          widget.selected ? FontWeight.w600 : FontWeight.w400,
+                      fontSize: GlassType.body,
+                      fontWeight: widget.selected
+                          ? FontWeight.w600
+                          : FontWeight.w400,
                       color: palette.textPrimary,
                     ),
                   ),
@@ -592,7 +590,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                 Text(
                   formatIntWithCommas(widget.folder.totalCount),
                   style: DriveGlassTheme.tabularStyle.copyWith(
-                    fontSize: 11,
+                    fontSize: GlassType.caption,
                     color: widget.selected
                         ? palette.accent
                         : palette.textTertiary,
@@ -608,10 +606,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
 }
 
 class _BreathingStatusDot extends StatefulWidget {
-  const _BreathingStatusDot({
-    required this.color,
-    required this.pulsing,
-  });
+  const _BreathingStatusDot({required this.color, required this.pulsing});
 
   final Color color;
   final bool pulsing;
@@ -672,7 +667,7 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
             AnimatedBuilder(
               animation: controller,
               builder: (context, _) {
-                final t = Curves.easeOut.transform(controller.value);
+                final t = GlassMotion.standard.transform(controller.value);
                 final scale = 0.9 + (t * 0.95);
                 final alpha = (1.0 - t) * 0.50;
                 return Transform.scale(
@@ -761,7 +756,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: DriveGlassTheme.tabularStyle.copyWith(
-                  fontSize: 10.5,
+                  fontSize: GlassType.caption,
                   color: palette.textTertiary,
                 ),
               ),
@@ -784,10 +779,10 @@ class _SidebarFooterState extends State<_SidebarFooter> {
                     onTap: widget.onOpenSettings,
                     child: AnimatedScale(
                       scale: _pillPressed ? 0.97 : 1.0,
-                      duration: const Duration(milliseconds: 110),
-                      curve: Curves.easeOutCubic,
+                      duration: GlassMotion.fast,
+                      curve: GlassMotion.standard,
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 140),
+                        duration: GlassMotion.fast,
                         height: 32,
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(
@@ -815,7 +810,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: GlassType.caption,
                                   fontWeight: FontWeight.w500,
                                   color: palette.textPrimary,
                                 ),
@@ -846,10 +841,10 @@ class _SidebarFooterState extends State<_SidebarFooter> {
                     onTap: widget.onOpenSettings,
                     child: AnimatedScale(
                       scale: _gearPressed ? 0.94 : 1.0,
-                      duration: const Duration(milliseconds: 110),
-                      curve: Curves.easeOutCubic,
+                      duration: GlassMotion.fast,
+                      curve: GlassMotion.standard,
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 140),
+                        duration: GlassMotion.fast,
                         width: 32,
                         height: 32,
                         decoration: BoxDecoration(

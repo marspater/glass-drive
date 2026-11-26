@@ -4,6 +4,9 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
+import 'glass_tokens.dart';
+
+export 'glass_tokens.dart';
 
 /// Enables continuous ambient motion (breathing mount pulse, loading shimmer,
 /// progress sheen) in the live app while keeping `flutter test` deterministic
@@ -46,19 +49,6 @@ class GlassDriveScrollBehavior extends MaterialScrollBehavior {
   ) {
     return child;
   }
-}
-
-/// Concentric corner radii following Apple macOS 27 Liquid Glass geometry.
-abstract final class GlassRadii {
-  static const double panel = 18.0;
-  static const double popover = 20.0;
-  static const double toolbar = 16.0;
-  static const double hud = 18.0;
-  static const double card = 14.0;
-  static const double cardInner = 10.0;
-  static const double control = 10.0;
-  static const double pill = 999.0;
-  static const double badge = 6.0;
 }
 
 /// Semantic Display P3 color and elevation tokens for Glass Drive in Light & Dark modes.
@@ -237,16 +227,28 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       accentBorder: Color.lerp(accentBorder, other.accentBorder, t)!,
       windowTint: Color.lerp(windowTint, other.windowTint, t)!,
-      canvasBackground:
-          Color.lerp(canvasBackground, other.canvasBackground, t)!,
+      canvasBackground: Color.lerp(
+        canvasBackground,
+        other.canvasBackground,
+        t,
+      )!,
       cardSurface: Color.lerp(cardSurface, other.cardSurface, t)!,
-      cardHoverSurface:
-          Color.lerp(cardHoverSurface, other.cardHoverSurface, t)!,
-      cardInsetSurface:
-          Color.lerp(cardInsetSurface, other.cardInsetSurface, t)!,
+      cardHoverSurface: Color.lerp(
+        cardHoverSurface,
+        other.cardHoverSurface,
+        t,
+      )!,
+      cardInsetSurface: Color.lerp(
+        cardInsetSurface,
+        other.cardInsetSurface,
+        t,
+      )!,
       controlSurface: Color.lerp(controlSurface, other.controlSurface, t)!,
-      controlHoverSurface:
-          Color.lerp(controlHoverSurface, other.controlHoverSurface, t)!,
+      controlHoverSurface: Color.lerp(
+        controlHoverSurface,
+        other.controlHoverSurface,
+        t,
+      )!,
       hairlineBorder: Color.lerp(hairlineBorder, other.hairlineBorder, t)!,
       strongHairline: Color.lerp(strongHairline, other.strongHairline, t)!,
       specularEdge: Color.lerp(specularEdge, other.specularEdge, t)!,
@@ -287,8 +289,9 @@ abstract final class DriveGlassTheme {
         : DriveGlassPalette.light(accentColor);
 
     final srgbAccent = accentColor.withValues(colorSpace: ColorSpace.sRGB);
-    final srgbSurface =
-        palette.canvasBackground.withValues(colorSpace: ColorSpace.sRGB);
+    final srgbSurface = palette.canvasBackground.withValues(
+      colorSpace: ColorSpace.sRGB,
+    );
     final colorScheme = ColorScheme.fromSeed(
       seedColor: srgbAccent,
       brightness: brightness,
@@ -297,11 +300,20 @@ abstract final class DriveGlassTheme {
     );
 
     final baseTextTheme = ThemeData(brightness: brightness).textTheme.apply(
-          fontFamily: textFont,
-          fontFamilyFallback: fontFallback,
-          bodyColor: palette.textPrimary,
-          displayColor: palette.textPrimary,
-        );
+      fontFamily: textFont,
+      fontFamilyFallback: fontFallback,
+      bodyColor: palette.textPrimary,
+      displayColor: palette.textPrimary,
+    );
+
+    final controlShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(GlassRadii.control),
+    );
+    const buttonText = TextStyle(
+      fontFamily: textFont,
+      fontSize: GlassType.callout,
+      fontWeight: FontWeight.w600,
+    );
 
     return ThemeData(
       useMaterial3: true,
@@ -313,15 +325,17 @@ abstract final class DriveGlassTheme {
       fontFamilyFallback: fontFallback,
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.transparent,
-      hoverColor:
-          palette.controlHoverSurface.withValues(colorSpace: ColorSpace.sRGB),
-      dividerColor:
-          palette.hairlineBorder.withValues(colorSpace: ColorSpace.sRGB),
+      hoverColor: palette.controlHoverSurface.withValues(
+        colorSpace: ColorSpace.sRGB,
+      ),
+      dividerColor: palette.hairlineBorder.withValues(
+        colorSpace: ColorSpace.sRGB,
+      ),
       textTheme: baseTextTheme.copyWith(
         headlineSmall: TextStyle(
           fontFamily: displayFont,
           fontFamilyFallback: fontFallback,
-          fontSize: 20,
+          fontSize: GlassType.display,
           fontWeight: FontWeight.w600,
           letterSpacing: -0.45,
           color: palette.textPrimary,
@@ -329,7 +343,7 @@ abstract final class DriveGlassTheme {
         titleMedium: TextStyle(
           fontFamily: displayFont,
           fontFamilyFallback: fontFallback,
-          fontSize: 15,
+          fontSize: GlassType.title,
           fontWeight: FontWeight.w600,
           letterSpacing: -0.25,
           color: palette.textPrimary,
@@ -337,7 +351,7 @@ abstract final class DriveGlassTheme {
         titleSmall: TextStyle(
           fontFamily: textFont,
           fontFamilyFallback: fontFallback,
-          fontSize: 13,
+          fontSize: GlassType.body,
           fontWeight: FontWeight.w600,
           letterSpacing: -0.1,
           color: palette.textPrimary,
@@ -345,21 +359,21 @@ abstract final class DriveGlassTheme {
         bodyMedium: TextStyle(
           fontFamily: textFont,
           fontFamilyFallback: fontFallback,
-          fontSize: 13,
+          fontSize: GlassType.body,
           fontWeight: FontWeight.w400,
           color: palette.textPrimary,
         ),
         bodySmall: TextStyle(
           fontFamily: textFont,
           fontFamilyFallback: fontFallback,
-          fontSize: 11.5,
+          fontSize: GlassType.caption,
           fontWeight: FontWeight.w400,
           color: palette.textSecondary,
         ),
         labelSmall: TextStyle(
           fontFamily: textFont,
           fontFamilyFallback: fontFallback,
-          fontSize: 11,
+          fontSize: GlassType.caption,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.4,
           color: palette.textTertiary,
@@ -372,15 +386,12 @@ abstract final class DriveGlassTheme {
           color: palette.isDark
               ? p3Color(0.14, 0.16, 0.20, 0.96)
               : p3Color(0.10, 0.11, 0.14, 0.92),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: p3Color(1.0, 1.0, 1.0, 0.16),
-            width: 0.75,
-          ),
+          borderRadius: BorderRadius.circular(GlassRadii.small),
+          border: Border.all(color: p3Color(1.0, 1.0, 1.0, 0.16), width: 0.75),
         ),
         textStyle: const TextStyle(
           fontFamily: textFont,
-          fontSize: 11.5,
+          fontSize: GlassType.caption,
           fontWeight: FontWeight.w500,
           color: Colors.white,
         ),
@@ -390,18 +401,57 @@ abstract final class DriveGlassTheme {
             ? p3Color(0.12, 0.135, 0.175, 0.97)
             : p3Color(0.99, 0.995, 1.0, 0.98),
         elevation: 16,
-        shadowColor:
-            Colors.black.withValues(alpha: palette.isDark ? 0.55 : 0.18),
+        shadowColor: Colors.black.withValues(
+          alpha: palette.isDark ? 0.55 : 0.18,
+        ),
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(GlassRadii.menu),
           side: BorderSide(color: palette.strongHairline, width: 0.8),
         ),
         textStyle: TextStyle(
           fontFamily: textFont,
-          fontSize: 13,
+          fontSize: GlassType.body,
           color: palette.textPrimary,
         ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: accentColor,
+          foregroundColor: Colors.white,
+          shape: controlShape,
+          textStyle: buttonText,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: palette.textPrimary,
+          side: BorderSide(
+            color: palette.strongHairline,
+            width: GlassControl.hairline,
+          ),
+          shape: controlShape,
+          textStyle: buttonText,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: accentColor,
+          shape: controlShape,
+          textStyle: buttonText,
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          foregroundColor: palette.textSecondary,
+          hoverColor: palette.controlHoverSurface,
+          shape: controlShape,
+        ),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: accentColor,
+        strokeWidth: 2,
+        strokeCap: StrokeCap.round,
       ),
       sliderTheme: SliderThemeData(
         trackHeight: 3,
