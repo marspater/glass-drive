@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../logging/app_logger.dart';
 import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';
 
@@ -12,56 +14,102 @@ class MacosMountController implements MountController {
     this.mountBinary = '/sbin/mount',
     this.launchctlBinary = '/bin/launchctl',
     this.idBinary = '/usr/bin/id',
+    this.dfBinary = '/bin/df',
   }) : _homeDir = homeDir ?? Platform.environment['HOME'] ?? '/Users/marspater';
 
   static const String launchAgentLabel = 'com.marspater.rclone-gdrive';
-  static const String _defaultMountHost = 'totally-homework.localhost';
-  static const String _defaultPolicy = '24h sliding';
 
+  static final RegExp _mountDirLineRegex = RegExp(
+    r'''^MOUNT_DIR=(?:"([^"]*)"|'([^']*)'|([^\s#]+))''',
+    multiLine: true,
+  );
   static final RegExp _mountHostLineRegex = RegExp(
     r'''^MOUNT_HOST=(?:"([^"]*)"|'([^']*)'|([^\s#]+))''',
     multiLine: true,
   );
+  static final RegExp _serveNfsRegex = RegExp(
+    r'''^([^\s\\]+)\s+serve\s+nfs\s+([^\s:]+):''',
+    multiLine: true,
+  );
   static final RegExp _validHostRegex = RegExp(r'^[a-zA-Z0-9.-]+$');
+  static final RegExp _iniSectionRegex = RegExp(r'^\[([^\]]+)\]\s*$');
 
   final String _homeDir;
   final String mountBinary;
   final String launchctlBinary;
   final String idBinary;
+  final String dfBinary;
 
   String? _cachedUid;
+  Future<MountStatus>? _restartInFlight;
+  Future<MountApplyResult>? _applyInFlight;
+  Future<int>? _clearCacheInFlight;
 
-  String get mountDir => p.join(_homeDir, 'RcloneDrive');
+  String get defaultMountDir => p.join(_homeDir, 'RcloneDrive');
   String get mountScriptPath =>
       p.join(_homeDir, '.local', 'bin', 'rclone-gdrive-mount.sh');
   String get launchAgentPlistPath =>
       p.join(_homeDir, 'Library', 'LaunchAgents', '$launchAgentLabel.plist');
   String get vfsCacheDirPath =>
       p.normalize(p.join(_homeDir, 'Library', 'Caches', 'rclone', 'vfs'));
+  String get settingsFilePath => p.join(
+        _homeDir,
+        'Library',
+        'Application Support',
+        'DriveGallery',
+        'glass_drive_settings.json',
+      );
+  String get mountLogPath =>
+      p.join(_homeDir, 'Library', 'Logs', 'rclone-gdrive.log');
 
   @override
   Future<MountStatus> getStatus({String? error}) async {
-    final results = await Future.wait<dynamic>([
-      _isMounted(),
-      _readMountHost(),
+    final settings = await loadSettings();
+    return _collectStatus(settings: settings, error: error);
+  }
+
+  Future<MountStatus> _collectStatus({
+    required RcloneBackendSettings settings,
+    String? error,
+  }) async {
+    final activeMountDir = settings.mountDir.trim().isNotEmpty
+        ? settings.mountDir.trim()
+        : defaultMountDir;
+    final results = await Future.wait<dynamic>(<Future<dynamic>>[
+      _isMounted(mountDir: activeMountDir),
       _computeVfsCacheBytes(),
       _isLaunchAgentLoaded(),
+      _computeLocalFreeDiskBytes(),
+      listRemotes(
+        rcloneBinaryPath: settings.rcloneBinaryPath,
+        rcloneConfigPath: settings.rcloneConfigPath,
+      ),
+      readRecentMountLogs(maxLines: 30),
+      File(settings.rcloneBinaryPath).exists(),
+      File(settings.rcloneConfigPath).exists(),
     ]);
 
     return MountStatus(
       mounted: results[0] as bool,
-      mountDir: mountDir,
-      mountHost: results[1] as String,
-      vfsCacheBytes: results[2] as int,
-      vfsCachePolicy: _defaultPolicy,
-      launchAgentLoaded: results[3] as bool,
+      mountDir: activeMountDir,
+      mountHost: settings.mountHost,
+      vfsCacheBytes: results[1] as int,
+      vfsCachePolicy: '${settings.vfsCacheMaxAge} sliding',
+      launchAgentLoaded: results[2] as bool,
       error: error,
+      freeDiskBytes: results[3] as int,
+      availableRemotes: results[4] as List<String>,
+      recentLogTail: results[5] as String,
+      rcloneBinaryExists: results[6] as bool,
+      rcloneConfigExists: results[7] as bool,
     );
   }
 
   @override
   Future<bool> ensureMounted() async {
-    if (await _isMounted()) {
+    final settings = await loadSettings();
+    final targetMountDir = settings.mountDir;
+    if (await _isMounted(mountDir: targetMountDir)) {
       return true;
     }
 
@@ -88,21 +136,44 @@ class MacosMountController implements MountController {
       );
     }
 
-    return _pollUntilMounted();
+    return _pollUntilMounted(mountDir: targetMountDir);
   }
 
   @override
-  Future<MountStatus> startOrRestartMount() async {
+  Future<MountStatus> startOrRestartMount() {
+    final existing = _restartInFlight;
+    if (existing != null) {
+      return existing;
+    }
+    final future = _performStartOrRestart();
+    _restartInFlight = future;
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_restartInFlight, future)) {
+          _restartInFlight = null;
+        }
+      }),
+    );
+    return future;
+  }
+
+  Future<MountStatus> _performStartOrRestart() async {
+    final settings = await loadSettings();
+    final err = await _restartLaunchAgentAndWait(mountDir: settings.mountDir);
+    return _collectStatus(settings: settings, error: err);
+  }
+
+  Future<String?> _restartLaunchAgentAndWait({
+    required String mountDir,
+  }) async {
     final plistFile = File(launchAgentPlistPath);
     if (!await plistFile.exists()) {
-      return getStatus(
-        error: 'LaunchAgent plist not found at $launchAgentPlistPath',
-      );
+      return 'LaunchAgent plist not found at $launchAgentPlistPath';
     }
 
     final uid = await _getUid();
     if (uid == null) {
-      return getStatus(error: 'Failed to determine current user UID');
+      return 'Failed to determine current user UID';
     }
 
     final loaded = await _isLaunchAgentLoaded();
@@ -112,7 +183,7 @@ class MacosMountController implements MountController {
         launchctlBinary,
         <String>['kickstart', '-k', 'gui/$uid/$launchAgentLabel'],
       );
-      // Give the previous process's cleanup trap a brief moment to umount before polling.
+      // Give the previous process cleanup trap time to umount cleanly.
       await Future<void>.delayed(const Duration(milliseconds: 450));
     } else {
       res = await Process.run(
@@ -123,23 +194,44 @@ class MacosMountController implements MountController {
 
     if (res.exitCode != 0) {
       final stderrText = (res.stderr as String? ?? '').trim();
-      return getStatus(
-        error: stderrText.isNotEmpty
-            ? stderrText
-            : 'launchctl exited with code ${res.exitCode}',
-      );
+      final msg = stderrText.isNotEmpty
+          ? stderrText
+          : 'launchctl exited with code ${res.exitCode}';
+      AppLogger.instance.warn('MountController', 'Restart failed: $msg');
+      return msg;
     }
 
-    final mounted = await _pollUntilMounted(maxAttempts: 35);
-    return getStatus(
-      error: mounted
-          ? null
-          : 'Timed out waiting for RcloneDrive mount at $mountDir',
+    final mounted = await _pollUntilMounted(
+      mountDir: mountDir,
+      maxAttempts: 35,
     );
+    if (!mounted) {
+      final msg = 'Timed out waiting for RcloneDrive mount at $mountDir';
+      AppLogger.instance.warn('MountController', msg);
+      return msg;
+    }
+    return null;
   }
 
   @override
-  Future<int> clearVfsStreamingCache() async {
+  Future<int> clearVfsStreamingCache() {
+    final existing = _clearCacheInFlight;
+    if (existing != null) {
+      return existing;
+    }
+    final future = _performClearVfsStreamingCache();
+    _clearCacheInFlight = future;
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_clearCacheInFlight, future)) {
+          _clearCacheInFlight = null;
+        }
+      }),
+    );
+    return future;
+  }
+
+  Future<int> _performClearVfsStreamingCache() async {
     final targetPath = vfsCacheDirPath;
     // Hard safety guard: strictly restrict deletion to .../Library/Caches/rclone/vfs
     // and never allow any path touching DriveGallery application support.
@@ -159,7 +251,8 @@ class MacosMountController implements MountController {
     try {
       await for (final entity in dir.list(followLinks: false)) {
         try {
-          final type = FileSystemEntity.typeSync(entity.path, followLinks: false);
+          final type =
+              FileSystemEntity.typeSync(entity.path, followLinks: false);
           if (type == FileSystemEntityType.link) {
             await Link(entity.path).delete();
           } else {
@@ -190,66 +283,522 @@ class MacosMountController implements MountController {
       return false;
     }
 
-    final scriptFile = File(mountScriptPath);
-    if (!await scriptFile.exists()) {
-      return false;
-    }
-
-    final original = await scriptFile.readAsString();
-    final updatedLine = 'MOUNT_HOST="$trimmed"';
-    final String updated;
-    if (_mountHostLineRegex.hasMatch(original)) {
-      updated = original.replaceFirst(_mountHostLineRegex, updatedLine);
-    } else {
-      return false;
-    }
-
-    final tmpFile = File('$mountScriptPath.tmp');
-    await tmpFile.writeAsString(updated);
-    await Process.run('/bin/chmod', <String>['0755', tmpFile.path]);
-    await tmpFile.rename(scriptFile.path);
-
-    final status = await startOrRestartMount();
-    return status.mounted && status.mountHost == trimmed;
+    final current = await loadSettings();
+    final updated = current.copyWith(mountHost: trimmed);
+    final result = await applySettingsAndRemount(updated);
+    return result.success && result.status.mountHost == trimmed;
   }
 
   @override
-  Future<RcloneBackendSettings> loadSettings() async =>
-      RcloneBackendSettings.defaults(homeDir: _homeDir);
+  Future<RcloneBackendSettings> loadSettings() async {
+    final defaults = RcloneBackendSettings.defaults(homeDir: _homeDir);
+    var settings = defaults;
+
+    final scriptFile = File(mountScriptPath);
+    if (await scriptFile.exists()) {
+      try {
+        final scriptText = await scriptFile.readAsString();
+        settings = _mergeFromMountScript(settings, scriptText);
+      } on FileSystemException {
+        // Ignore transient read issues.
+      }
+    }
+
+    final jsonFile = File(settingsFilePath);
+    if (await jsonFile.exists()) {
+      try {
+        final raw = await jsonFile.readAsString();
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          settings = RcloneBackendSettings.fromJson(decoded, homeDir: _homeDir);
+        }
+      } catch (e, st) {
+        AppLogger.instance.warn(
+          'MountController',
+          'Failed parsing $settingsFilePath: $e',
+          st,
+        );
+      }
+    }
+
+    return settings;
+  }
 
   @override
   Future<MountApplyResult> applySettingsAndRemount(
     RcloneBackendSettings settings,
+  ) {
+    final existing = _applyInFlight;
+    if (existing != null) {
+      return existing;
+    }
+    final future = _performApplySettingsAndRemount(settings);
+    _applyInFlight = future;
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_applyInFlight, future)) {
+          _applyInFlight = null;
+        }
+      }),
+    );
+    return future;
+  }
+
+  Future<MountApplyResult> _performApplySettingsAndRemount(
+    RcloneBackendSettings settings,
   ) async {
-    final status = await getStatus();
-    return MountApplyResult(success: status.mounted, status: status);
+    final validationError = settings.validate();
+    if (validationError != null) {
+      return MountApplyResult(
+        success: false,
+        status: await getStatus(),
+        error: validationError,
+      );
+    }
+
+    final normalizedMountDir = p.normalize(settings.mountDir.trim());
+    if (normalizedMountDir.isEmpty ||
+        normalizedMountDir == '/' ||
+        normalizedMountDir.startsWith('/System') ||
+        normalizedMountDir.contains('DriveGallery')) {
+      return MountApplyResult(
+        success: false,
+        status: await getStatus(),
+        error: 'Invalid mount directory: ${settings.mountDir}',
+      );
+    }
+
+    final normalizedSettings = settings.copyWith(
+      remoteName: settings.remoteName.trim(),
+      rcloneBinaryPath: settings.rcloneBinaryPath.trim(),
+      rcloneConfigPath: settings.rcloneConfigPath.trim(),
+      mountDir: normalizedMountDir,
+      mountHost: settings.mountHost.trim(),
+      downloadsDir: settings.downloadsDir.trim(),
+      preferredPlayerApp: settings.preferredPlayerApp.trim(),
+      vfsCacheMode: settings.vfsCacheMode.trim(),
+      vfsCacheMaxAge: settings.vfsCacheMaxAge.trim(),
+      vfsCacheMaxSize: settings.vfsCacheMaxSize.trim(),
+      vfsCacheMinFreeSpace: settings.vfsCacheMinFreeSpace.trim(),
+      vfsReadChunkSize: settings.vfsReadChunkSize.trim(),
+      vfsReadChunkSizeLimit: settings.vfsReadChunkSizeLimit.trim(),
+      vfsReadAhead: settings.vfsReadAhead.trim(),
+      bufferSize: settings.bufferSize.trim(),
+      dirCacheTime: settings.dirCacheTime.trim(),
+      pollInterval: settings.pollInterval.trim(),
+      bwLimit: settings.bwLimit.trim(),
+    );
+
+    if (!await File(normalizedSettings.rcloneBinaryPath).exists()) {
+      return MountApplyResult(
+        success: false,
+        status: await getStatus(),
+        error:
+            'rclone binary not found at ${normalizedSettings.rcloneBinaryPath}',
+      );
+    }
+
+    final scriptFile = File(mountScriptPath);
+    final backupFile = File('$mountScriptPath.bak');
+    final jsonFile = File(settingsFilePath);
+
+    final bool hadScript = await scriptFile.exists();
+    final String? originalScript =
+        hadScript ? await scriptFile.readAsString() : null;
+    final bool hadJson = await jsonFile.exists();
+    final String? originalJson = hadJson ? await jsonFile.readAsString() : null;
+
+    if (originalScript != null) {
+      await backupFile.parent.create(recursive: true);
+      await backupFile.writeAsString(originalScript);
+      await Process.run('/bin/chmod', <String>['0755', backupFile.path]);
+    }
+
+    try {
+      final newScript = _renderMountScript(normalizedSettings);
+      await _writeFileAtomically(
+        scriptFile,
+        newScript,
+        executable: true,
+      );
+      await _writeFileAtomically(
+        jsonFile,
+        const JsonEncoder.withIndent('  ').convert(normalizedSettings.toJson()),
+      );
+
+      final mountErr = await _restartLaunchAgentAndWait(
+        mountDir: normalizedSettings.mountDir,
+      );
+      if (mountErr == null) {
+        if (await backupFile.exists()) {
+          try {
+            await backupFile.delete();
+          } on FileSystemException {
+            // Best-effort cleanup.
+          }
+        }
+        return MountApplyResult(
+          success: true,
+          status: await _collectStatus(settings: normalizedSettings),
+        );
+      }
+
+      // Automatic rollback on remount failure.
+      AppLogger.instance.warn(
+        'MountController',
+        'Remount failed ($mountErr); rolling back mount configuration.',
+      );
+      if (originalScript != null) {
+        await _writeFileAtomically(scriptFile, originalScript, executable: true);
+      }
+      if (originalJson != null) {
+        await _writeFileAtomically(jsonFile, originalJson);
+      } else if (await jsonFile.exists()) {
+        await jsonFile.delete();
+      }
+
+      final prevSettings = await loadSettings();
+      await _restartLaunchAgentAndWait(mountDir: prevSettings.mountDir);
+      return MountApplyResult(
+        success: false,
+        status: await _collectStatus(settings: prevSettings, error: mountErr),
+        rolledBack: true,
+        error: 'Remount failed ($mountErr). Rolled back to previous settings.',
+      );
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'MountController',
+        'applySettingsAndRemount threw exception; attempting rollback',
+        e,
+        st,
+      );
+      if (originalScript != null) {
+        await _writeFileAtomically(scriptFile, originalScript, executable: true);
+      }
+      if (originalJson != null) {
+        await _writeFileAtomically(jsonFile, originalJson);
+      } else if (await jsonFile.exists()) {
+        await jsonFile.delete();
+      }
+      final prevSettings = await loadSettings();
+      return MountApplyResult(
+        success: false,
+        status: await _collectStatus(settings: prevSettings, error: e.toString()),
+        rolledBack: originalScript != null,
+        error: e.toString(),
+      );
+    }
   }
 
   @override
-  Future<RcloneBackendSettings> resetSettingsToDefaults() async =>
-      RcloneBackendSettings.defaults(homeDir: _homeDir);
+  Future<RcloneBackendSettings> resetSettingsToDefaults() async {
+    final defaults = RcloneBackendSettings.defaults(homeDir: _homeDir);
+    await _writeFileAtomically(
+      File(settingsFilePath),
+      const JsonEncoder.withIndent('  ').convert(defaults.toJson()),
+    );
+    return defaults;
+  }
 
   @override
   Future<List<String>> listRemotes({
     String? rcloneBinaryPath,
     String? rcloneConfigPath,
-  }) async =>
-      const <String>['gdrive'];
+  }) async {
+    final configPath =
+        (rcloneConfigPath != null && rcloneConfigPath.trim().isNotEmpty)
+            ? rcloneConfigPath.trim()
+            : p.join(_homeDir, '.config', 'rclone', 'rclone.conf');
+    final remotes = <String>[];
+
+    final confFile = File(configPath);
+    if (await confFile.exists()) {
+      try {
+        final lines = await confFile.readAsLines();
+        for (final line in lines) {
+          final match = _iniSectionRegex.firstMatch(line.trim());
+          if (match != null) {
+            final name = match.group(1)?.trim() ?? '';
+            if (name.isNotEmpty && !remotes.contains(name)) {
+              remotes.add(name);
+            }
+          }
+        }
+      } on FileSystemException {
+        // Ignore read error and fallback to rclone CLI.
+      }
+    }
+
+    if (remotes.isEmpty) {
+      final bin =
+          (rcloneBinaryPath != null && rcloneBinaryPath.trim().isNotEmpty)
+              ? rcloneBinaryPath.trim()
+              : '/opt/homebrew/bin/rclone';
+      if (await File(bin).exists()) {
+        try {
+          final res = await Process.run(
+            bin,
+            <String>['listremotes', '--config', configPath],
+          ).timeout(const Duration(seconds: 2));
+          if (res.exitCode == 0) {
+            final out = res.stdout as String? ?? '';
+            for (final line in out.split('\n')) {
+              final cleaned = line.trim().replaceAll(':', '');
+              if (cleaned.isNotEmpty && !remotes.contains(cleaned)) {
+                remotes.add(cleaned);
+              }
+            }
+          }
+        } catch (_) {
+          // Non-fatal fallback.
+        }
+      }
+    }
+
+    if (remotes.isEmpty) {
+      remotes.add('gdrive');
+    }
+    return remotes;
+  }
 
   @override
-  Future<String> readRecentMountLogs({int maxLines = 40}) async => '';
+  Future<String> readRecentMountLogs({int maxLines = 40}) async {
+    if (maxLines <= 0) return '';
+    final logFile = File(mountLogPath);
+    if (!await logFile.exists()) return '';
+    try {
+      final length = await logFile.length();
+      if (length == 0) return '';
+      const maxReadBytes = 64 * 1024;
+      final start = length > maxReadBytes ? length - maxReadBytes : 0;
+      final raf = await logFile.open();
+      try {
+        await raf.setPosition(start);
+        final bytes = await raf.read(length - start);
+        final text = utf8.decode(bytes, allowMalformed: true);
+        final lines = const LineSplitter().convert(text);
+        if (lines.length <= maxLines) {
+          return lines.join('\n').trimRight();
+        }
+        return lines.sublist(lines.length - maxLines).join('\n').trimRight();
+      } finally {
+        await raf.close();
+      }
+    } on FileSystemException {
+      return '';
+    }
+  }
 
-  Future<bool> _pollUntilMounted({int maxAttempts = 25}) async {
+  RcloneBackendSettings _mergeFromMountScript(
+    RcloneBackendSettings base,
+    String scriptText,
+  ) {
+    var result = base;
+
+    final dirMatch = _mountDirLineRegex.firstMatch(scriptText);
+    if (dirMatch != null) {
+      final dirVal =
+          (dirMatch.group(1) ?? dirMatch.group(2) ?? dirMatch.group(3) ?? '')
+              .trim();
+      if (dirVal.isNotEmpty) {
+        result = result.copyWith(mountDir: dirVal);
+      }
+    }
+
+    final hostMatch = _mountHostLineRegex.firstMatch(scriptText);
+    if (hostMatch != null) {
+      final hostVal =
+          (hostMatch.group(1) ?? hostMatch.group(2) ?? hostMatch.group(3) ?? '')
+              .trim();
+      if (hostVal.isNotEmpty) {
+        result = result.copyWith(mountHost: hostVal);
+      }
+    }
+
+    final serveMatch = _serveNfsRegex.firstMatch(scriptText);
+    if (serveMatch != null) {
+      final bin = serveMatch.group(1)?.trim() ?? '';
+      final remote = serveMatch.group(2)?.trim() ?? '';
+      if (bin.isNotEmpty) {
+        result = result.copyWith(rcloneBinaryPath: bin);
+      }
+      if (remote.isNotEmpty) {
+        result = result.copyWith(remoteName: remote);
+      }
+    }
+
+    String? extractFlag(String flag) {
+      final re = RegExp(
+        '(?:^|\\s)${RegExp.escape(flag)}\\s+(?:"([^"]*)"|\'([^\']*)\'|([^\\s\\\\]+))',
+        multiLine: true,
+      );
+      final m = re.firstMatch(scriptText);
+      if (m == null) return null;
+      return (m.group(1) ?? m.group(2) ?? m.group(3))?.trim();
+    }
+
+    final configFlag = extractFlag('--config');
+    final modeFlag = extractFlag('--vfs-cache-mode');
+    final maxSizeFlag = extractFlag('--vfs-cache-max-size');
+    final minFreeFlag = extractFlag('--vfs-cache-min-free-space');
+    final maxAgeFlag = extractFlag('--vfs-cache-max-age');
+    final chunkSizeFlag = extractFlag('--vfs-read-chunk-size');
+    final chunkLimitFlag = extractFlag('--vfs-read-chunk-size-limit');
+    final readAheadFlag = extractFlag('--vfs-read-ahead');
+    final bufferFlag = extractFlag('--buffer-size');
+    final dirCacheFlag = extractFlag('--dir-cache-time');
+    final pollFlag = extractFlag('--poll-interval');
+    final bwLimitFlag = extractFlag('--bwlimit');
+    final hasReadOnly =
+        RegExp(r'(?:^|\s)--read-only(?:\s|\\|$)', multiLine: true)
+            .hasMatch(scriptText);
+
+    return result.copyWith(
+      rcloneConfigPath:
+          (configFlag != null && configFlag.isNotEmpty) ? configFlag : null,
+      vfsCacheMode:
+          (modeFlag != null && modeFlag.isNotEmpty) ? modeFlag : null,
+      vfsCacheMaxSize:
+          (maxSizeFlag != null && maxSizeFlag.isNotEmpty) ? maxSizeFlag : null,
+      vfsCacheMinFreeSpace:
+          (minFreeFlag != null && minFreeFlag.isNotEmpty) ? minFreeFlag : null,
+      vfsCacheMaxAge:
+          (maxAgeFlag != null && maxAgeFlag.isNotEmpty) ? maxAgeFlag : null,
+      vfsReadChunkSize: (chunkSizeFlag != null && chunkSizeFlag.isNotEmpty)
+          ? chunkSizeFlag
+          : null,
+      vfsReadChunkSizeLimit:
+          (chunkLimitFlag != null && chunkLimitFlag.isNotEmpty)
+              ? chunkLimitFlag
+              : null,
+      vfsReadAhead: (readAheadFlag != null && readAheadFlag.isNotEmpty)
+          ? readAheadFlag
+          : null,
+      bufferSize:
+          (bufferFlag != null && bufferFlag.isNotEmpty) ? bufferFlag : null,
+      dirCacheTime: (dirCacheFlag != null && dirCacheFlag.isNotEmpty)
+          ? dirCacheFlag
+          : null,
+      pollInterval:
+          (pollFlag != null && pollFlag.isNotEmpty) ? pollFlag : null,
+      readOnly: hasReadOnly,
+      bwLimit: bwLimitFlag ?? '',
+    );
+  }
+
+  String _escapeDoubleQuotes(String value) =>
+      value.replaceAll(r'\', r'\\').replaceAll('"', r'\"').replaceAll(r'$', r'\$');
+
+  String _renderMountScript(RcloneBackendSettings s) {
+    final defaultConf = p.join(_homeDir, '.config', 'rclone', 'rclone.conf');
+    final escapedMountDir = _escapeDoubleQuotes(s.mountDir);
+    final escapedHost = _escapeDoubleQuotes(s.mountHost);
+    final escapedBin = _escapeDoubleQuotes(s.rcloneBinaryPath);
+    final escapedRemote = s.remoteName.trim();
+    final includeCustomConfig =
+        s.rcloneConfigPath.isNotEmpty && s.rcloneConfigPath != defaultConf;
+
+    final flags = <String>[
+      '--addr "127.0.0.1:\${PORT}"',
+      if (includeCustomConfig)
+        '--config "${_escapeDoubleQuotes(s.rcloneConfigPath)}"',
+      '--vfs-cache-mode ${s.vfsCacheMode}',
+      '--vfs-cache-max-size ${s.vfsCacheMaxSize}',
+      '--vfs-cache-min-free-space ${s.vfsCacheMinFreeSpace}',
+      '--vfs-cache-max-age ${s.vfsCacheMaxAge}',
+      '--vfs-cache-poll-interval 1m',
+      '--vfs-read-chunk-size ${s.vfsReadChunkSize}',
+      '--vfs-read-chunk-size-limit ${s.vfsReadChunkSizeLimit}',
+      '--vfs-read-ahead ${s.vfsReadAhead}',
+      '--buffer-size ${s.bufferSize}',
+      '--dir-cache-time ${s.dirCacheTime}',
+      '--poll-interval ${s.pollInterval}',
+      '--vfs-fast-fingerprint',
+      if (s.readOnly) '--read-only',
+      if (s.bwLimit.isNotEmpty) '--bwlimit ${s.bwLimit}',
+      '--log-level NOTICE',
+    ];
+
+    final flagsBlock = flags.map((f) => '  $f \\').join('\n');
+    final rcloneCmd = '$escapedBin serve nfs $escapedRemote: \\\n'
+        '${flagsBlock.substring(0, flagsBlock.length - 2)} &';
+
+    return '''#!/bin/zsh
+set -euo pipefail
+
+MOUNT_DIR="$escapedMountDir"
+MOUNT_HOST="$escapedHost"
+mkdir -p "\$MOUNT_DIR"
+
+# Clean up a stale mount if one was left behind
+if /sbin/mount | grep -q " on \${MOUNT_DIR} "; then
+  /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
+fi
+
+# Pick a free local TCP port
+PORT=\$(/usr/bin/python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+
+RCLONE_PID=""
+cleanup() {
+  if /sbin/mount | grep -q " on \${MOUNT_DIR} "; then
+    /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
+  fi
+  if [[ -n "\${RCLONE_PID}" ]] && kill -0 "\${RCLONE_PID}" 2>/dev/null; then
+    kill -TERM "\${RCLONE_PID}" 2>/dev/null || true
+    wait "\${RCLONE_PID}" 2>/dev/null || true
+  fi
+}
+trap cleanup INT TERM EXIT
+
+$rcloneCmd
+RCLONE_PID=\$!
+
+# Wait for rclone NFS server to listen
+for _ in {1..50}; do
+  if ! kill -0 "\${RCLONE_PID}" 2>/dev/null; then
+    echo "rclone serve nfs exited early" >&2
+    exit 1
+  fi
+  if /usr/bin/nc -z 127.0.0.1 "\${PORT}" 2>/dev/null; then
+    break
+  fi
+  sleep 0.2
+done
+
+/sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT}" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
+
+wait "\${RCLONE_PID}"
+''';
+  }
+
+  Future<void> _writeFileAtomically(
+    File target,
+    String contents, {
+    bool executable = false,
+  }) async {
+    await target.parent.create(recursive: true);
+    final tmp = File('${target.path}.tmp');
+    await tmp.writeAsString(contents);
+    if (executable) {
+      await Process.run('/bin/chmod', <String>['0755', tmp.path]);
+    }
+    await tmp.rename(target.path);
+  }
+
+  Future<bool> _pollUntilMounted({
+    required String mountDir,
+    int maxAttempts = 25,
+  }) async {
     for (var i = 0; i < maxAttempts; i++) {
-      if (await _isMounted()) {
+      if (await _isMounted(mountDir: mountDir)) {
         return true;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    return _isMounted();
+    return _isMounted(mountDir: mountDir);
   }
 
-  Future<bool> _isMounted() async {
+  Future<bool> _isMounted({required String mountDir}) async {
     try {
       final res = await Process.run(mountBinary, const <String>[]);
       if (res.exitCode != 0) return false;
@@ -260,17 +809,22 @@ class MacosMountController implements MountController {
     }
   }
 
-  Future<String> _readMountHost() async {
+  Future<int> _computeLocalFreeDiskBytes() async {
     try {
-      final scriptFile = File(mountScriptPath);
-      if (!await scriptFile.exists()) return _defaultMountHost;
-      final content = await scriptFile.readAsString();
-      final match = _mountHostLineRegex.firstMatch(content);
-      if (match == null) return _defaultMountHost;
-      final value = match.group(1) ?? match.group(2) ?? match.group(3) ?? '';
-      return value.isNotEmpty ? value : _defaultMountHost;
-    } on FileSystemException {
-      return _defaultMountHost;
+      // Check local APFS volume (parent of VFS cache or homeDir) so we report
+      // real local Mac free disk space rather than remote Google Drive quota.
+      final probePath =
+          await Directory(vfsCacheDirPath).exists() ? vfsCacheDirPath : _homeDir;
+      final res = await Process.run(dfBinary, <String>['-Pk', probePath]);
+      if (res.exitCode != 0) return 0;
+      final lines = const LineSplitter().convert((res.stdout as String? ?? '').trim());
+      if (lines.length < 2) return 0;
+      final parts = lines.last.trim().split(RegExp(r'\s+'));
+      if (parts.length < 4) return 0;
+      final kb = int.tryParse(parts[3]);
+      return kb != null && kb > 0 ? kb * 1024 : 0;
+    } on ProcessException {
+      return 0;
     }
   }
 
@@ -283,7 +837,8 @@ class MacosMountController implements MountController {
   Future<int> _computeDirectoryBytes(Directory dir) async {
     var total = 0;
     try {
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      await for (final entity
+          in dir.list(recursive: true, followLinks: false)) {
         if (entity is File) {
           try {
             final stat = await entity.stat();

@@ -15,9 +15,12 @@ class MacosHostBridge implements HostPlatformBridge {
       MethodChannel('drive_glass/host_bridge');
   static const EventChannel _accentEventChannel =
       EventChannel('drive_glass/accent_color');
+  static const EventChannel _accentP3EventChannel =
+      EventChannel('drive_glass/accent_color_p3');
   static const String _glassViewType = 'drive_glass/glass_surface';
 
   Stream<int>? _accentColorStream;
+  Stream<P3ColorData>? _accentColorP3Stream;
 
   bool get _isFlutterTest =>
       Platform.environment.containsKey('FLUTTER_TEST') ||
@@ -30,7 +33,8 @@ class MacosHostBridge implements HostPlatformBridge {
   Future<int> getAccentColorArgb() async {
     if (!_useNativePlatformViews) return 0xFF007AFF;
     try {
-      final result = await _methodChannel.invokeMethod<int>('getAccentColorArgb');
+      final result =
+          await _methodChannel.invokeMethod<int>('getAccentColorArgb');
       return result ?? 0xFF007AFF;
     } on MissingPluginException {
       return 0xFF007AFF;
@@ -50,6 +54,56 @@ class MacosHostBridge implements HostPlatformBridge {
         .map((event) => (event as num).toInt())
         .asBroadcastStream();
     return _accentColorStream!;
+  }
+
+  @override
+  Future<P3ColorData> getAccentColorP3() async {
+    if (!_useNativePlatformViews) {
+      return P3ColorData.fromArgb(0xFF007AFF);
+    }
+    try {
+      final raw = await _methodChannel
+          .invokeMethod<Map<Object?, Object?>>('getAccentColorP3');
+      final parsed = _parseP3Payload(raw);
+      if (parsed != null) return parsed;
+    } on MissingPluginException {
+      return P3ColorData.fromArgb(0xFF007AFF);
+    } on PlatformException {
+      return P3ColorData.fromArgb(0xFF007AFF);
+    }
+    final argb = await getAccentColorArgb();
+    return P3ColorData.fromArgb(argb);
+  }
+
+  @override
+  Stream<P3ColorData> get accentColorP3Changes {
+    if (!_useNativePlatformViews) {
+      return const Stream<P3ColorData>.empty();
+    }
+    _accentColorP3Stream ??= _accentP3EventChannel
+        .receiveBroadcastStream()
+        .map(_parseP3Payload)
+        .where((color) => color != null)
+        .cast<P3ColorData>()
+        .asBroadcastStream();
+    return _accentColorP3Stream!;
+  }
+
+  P3ColorData? _parseP3Payload(Object? raw) {
+    if (raw is! Map) return null;
+    final r = raw['r'];
+    final g = raw['g'];
+    final b = raw['b'];
+    if (r is! num || g is! num || b is! num) return null;
+    final a = raw['a'];
+    final isP3 = raw['isDisplayP3'];
+    return P3ColorData(
+      r: r.toDouble(),
+      g: g.toDouble(),
+      b: b.toDouble(),
+      a: a is num ? a.toDouble() : 1.0,
+      isDisplayP3: isP3 is bool ? isP3 : true,
+    );
   }
 
   @override
@@ -79,12 +133,19 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<bool> openInIina(String filePath) async {
+  Future<bool> openInIina(String filePath) =>
+      openInPlayer(filePath, playerAppPath: '/Applications/IINA.app');
+
+  @override
+  Future<bool> openInPlayer(String filePath, {String? playerAppPath}) async {
     if (!_useNativePlatformViews || filePath.isEmpty) return false;
     try {
       final opened = await _methodChannel.invokeMethod<bool>(
-        'openInIina',
-        <String, dynamic>{'filePath': filePath},
+        'openInPlayer',
+        <String, dynamic>{
+          'filePath': filePath,
+          'playerAppPath': ?playerAppPath,
+        },
       );
       return opened ?? false;
     } on MissingPluginException {
@@ -95,21 +156,20 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<P3ColorData> getAccentColorP3() async {
-    final argb = await getAccentColorArgb();
-    return P3ColorData.fromArgb(argb);
+  Future<bool> openTerminalWithCommand(String command) async {
+    if (!_useNativePlatformViews || command.trim().isEmpty) return false;
+    try {
+      final opened = await _methodChannel.invokeMethod<bool>(
+        'openTerminalWithCommand',
+        <String, dynamic>{'command': command},
+      );
+      return opened ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
   }
-
-  @override
-  Stream<P3ColorData> get accentColorP3Changes =>
-      accentColorChanges.map(P3ColorData.fromArgb);
-
-  @override
-  Future<bool> openInPlayer(String filePath, {String? playerAppPath}) =>
-      openInIina(filePath);
-
-  @override
-  Future<bool> openTerminalWithCommand(String command) async => false;
 
   @override
   Future<bool> revealInFinder(String filePath) async {
