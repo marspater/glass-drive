@@ -5,17 +5,10 @@ import FlutterMacOS
 /// Liquid Glass backgrounds never intercept clicks, hovers, or scroll events
 /// destined for Flutter widgets rendered above them.
 final class PassthroughGlassContainerView: NSView {
-  var onAppearanceChanged: (() -> Void)?
-
   override var isFlipped: Bool { true }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     return nil
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    onAppearanceChanged?()
   }
 }
 
