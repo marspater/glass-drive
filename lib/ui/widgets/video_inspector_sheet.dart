@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
@@ -128,7 +130,7 @@ class VideoInspectorSheet extends StatelessWidget {
                     FilledButton.icon(
                       onPressed: () {
                         controller.closeInspector();
-                        controller.openInDriveWeb(video);
+                        unawaited(controller.openInDriveWeb(video));
                       },
                       style: FilledButton.styleFrom(
                         backgroundColor: palette.accent,
@@ -141,7 +143,7 @@ class VideoInspectorSheet extends StatelessWidget {
                       ),
                     ),
                     OutlinedButton.icon(
-                      onPressed: () => controller.copyVideoPath(video),
+                      onPressed: () => unawaited(controller.copyVideoPath(video)),
                       icon: const Icon(Icons.content_copy_rounded, size: 14),
                       label: const Text(
                         'Copy Path',

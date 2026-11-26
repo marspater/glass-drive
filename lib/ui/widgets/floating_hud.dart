@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
@@ -11,7 +13,8 @@ import '../utils/formatters.dart';
 /// Animates in/out with a spring slide-up + fade + scale transition, renders
 /// live incremental [SyncStatus] progress (auto-dismissed after 4s on
 /// completion) and active/recent multi-stream [DownloadJob]s with a subtle
-/// moving sheen progress bar, MB/s speed, ETA, and cancel controls.
+/// moving sheen progress bar, MB/s speed, ETA, Cancel, Reveal, and Retry
+/// actions on failed downloads.
 class FloatingHud extends StatelessWidget {
   const FloatingHud({
     super.key,
@@ -29,8 +32,6 @@ class FloatingHud extends StatelessWidget {
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 240),
       reverseDuration: const Duration(milliseconds: 180),
-      switchInCurve: Curves.linear,
-      switchOutCurve: Curves.linear,
       transitionBuilder: (child, animation) {
         final opacity = CurvedAnimation(
           parent: animation,
@@ -118,7 +119,10 @@ class _FloatingHudCard extends StatelessWidget {
                   _SyncHudSection(
                     status: controller.syncStatus,
                     palette: palette,
-                    onRetry: () => controller.triggerSync(retryFailed: true),
+                    onRetry: () =>
+                        unawaited(controller.triggerSync(retryFailed: true)),
+                    onReconnectOauth: () =>
+                        unawaited(controller.openOauthRecoveryTerminal()),
                     onDismiss: controller.dismissSyncBanner,
                   ),
                 if (showSync && downloads.isNotEmpty)
@@ -179,10 +183,15 @@ class _FloatingHudCard extends StatelessWidget {
                             _DownloadJobRow(
                               job: downloads[i],
                               palette: palette,
-                              onCancel: () =>
-                                  controller.cancelDownload(downloads[i].id),
-                              onReveal: () => controller
-                                  .revealDownloadInFinder(downloads[i]),
+                              onCancel: () => unawaited(
+                                controller.cancelDownload(downloads[i].id),
+                              ),
+                              onRetry: () => unawaited(
+                                controller.retryDownload(downloads[i]),
+                              ),
+                              onReveal: () => unawaited(
+                                controller.revealDownloadInFinder(downloads[i]),
+                              ),
                             ),
                           ],
                         ],
@@ -204,17 +213,21 @@ class _SyncHudSection extends StatelessWidget {
     required this.status,
     required this.palette,
     required this.onRetry,
+    required this.onReconnectOauth,
     required this.onDismiss,
   });
 
   final SyncStatus status;
   final DriveGlassPalette palette;
   final VoidCallback onRetry;
+  final VoidCallback onReconnectOauth;
   final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
     final isError = status.phase == SyncPhase.error;
+    final isOauthExpired =
+        isError && status.errorKind == SyncErrorKind.oauthExpired;
     final isDone = !status.running && status.phase == SyncPhase.done;
     final color = isError
         ? palette.statusRed
@@ -224,7 +237,9 @@ class _SyncHudSection extends StatelessWidget {
         ? (status.phase == SyncPhase.listing
             ? 'Scanning Google Drive…'
             : 'Syncing Thumbnails')
-        : (isError ? 'Sync Failed' : 'Library Up to Date');
+        : (isOauthExpired
+            ? 'Google Drive Session Expired'
+            : (isError ? 'Sync Failed' : 'Library Up to Date'));
 
     final message = status.error?.isNotEmpty == true
         ? status.error!
@@ -273,7 +288,25 @@ class _SyncHudSection extends StatelessWidget {
                 ),
               ),
             if (!status.running) ...<Widget>[
-              if (isError)
+              if (isOauthExpired)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: onReconnectOauth,
+                      child: Text(
+                        'Reconnect',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: palette.accent,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else if (isError)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: MouseRegion(
@@ -334,12 +367,14 @@ class _DownloadJobRow extends StatelessWidget {
     required this.job,
     required this.palette,
     required this.onCancel,
+    required this.onRetry,
     required this.onReveal,
   });
 
   final DownloadJob job;
   final DriveGlassPalette palette;
   final VoidCallback onCancel;
+  final VoidCallback onRetry;
   final VoidCallback onReveal;
 
   @override
@@ -347,6 +382,8 @@ class _DownloadJobRow extends StatelessWidget {
     final isDownloading = job.state == DownloadState.downloading;
     final isDone = job.state == DownloadState.done;
     final isError = job.state == DownloadState.error;
+    final isRetryable =
+        job.state == DownloadState.error || job.state == DownloadState.cancelled;
     final eta = formatEta(job.etaSeconds);
     final pct = job.progress != null ? '${(job.progress! * 100).round()}%' : '';
 
@@ -433,12 +470,46 @@ class _DownloadJobRow extends StatelessWidget {
                     ),
                   ),
                 )
-              else
+              else if (isRetryable) ...<Widget>[
+                Tooltip(
+                  message: 'Retry download',
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      key: Key('hud_retry_download_${job.id}'),
+                      onTap: onRetry,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.accentSoft,
+                          borderRadius: BorderRadius.circular(GlassRadii.pill),
+                          border: Border.all(
+                            color: palette.accentBorder,
+                            width: 0.7,
+                          ),
+                        ),
+                        child: Text(
+                          'Retry',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: palette.accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Icon(
                   isError ? Icons.error_rounded : Icons.remove_circle_rounded,
                   size: 15,
                   color: isError ? palette.statusRed : palette.textTertiary,
                 ),
+              ],
             ],
           ),
           if (isDownloading) ...<Widget>[
@@ -498,7 +569,8 @@ class _SheenProgressBarState extends State<_SheenProgressBar>
       _sheenController = AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 1450),
-      )..repeat();
+      );
+      unawaited(_sheenController!.repeat());
     }
   }
 

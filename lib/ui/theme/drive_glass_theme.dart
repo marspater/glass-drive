@@ -1,12 +1,52 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/drive_models.dart';
 
 /// Enables continuous ambient motion (breathing mount pulse, loading shimmer,
 /// progress sheen) in the live app while keeping `flutter test` deterministic
 /// under `tester.pumpAndSettle()`.
 bool get isAmbientMotionEnabled =>
     !Platform.environment.containsKey('FLUTTER_TEST');
+
+/// Constructs a Display P3 wide-gamut [Color].
+Color p3Color(double r, double g, double b, [double a = 1.0]) {
+  return Color.from(
+    alpha: a,
+    red: r,
+    green: g,
+    blue: b,
+    colorSpace: ColorSpace.displayP3,
+  );
+}
+
+/// Converts a bridged [P3ColorData] payload into a Display P3 (or sRGB) [Color].
+Color colorFromP3Data(P3ColorData data) {
+  return Color.from(
+    alpha: data.a.clamp(0.0, 1.0),
+    red: data.r.clamp(0.0, 1.0),
+    green: data.g.clamp(0.0, 1.0),
+    blue: data.b.clamp(0.0, 1.0),
+    colorSpace: data.isDisplayP3 ? ColorSpace.displayP3 : ColorSpace.sRGB,
+  );
+}
+
+/// Disables Flutter's implicit desktop scrollbars globally so Glass Drive uses
+/// its single bespoke [GlassOverlayScrollbar] with zero duplicate scrollbars.
+class GlassDriveScrollBehavior extends MaterialScrollBehavior {
+  const GlassDriveScrollBehavior();
+
+  @override
+  Widget buildScrollbar(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    return child;
+  }
+}
 
 /// Concentric corner radii following Apple macOS 27 Liquid Glass geometry.
 abstract final class GlassRadii {
@@ -21,7 +61,7 @@ abstract final class GlassRadii {
   static const double badge = 6.0;
 }
 
-/// Semantic color and elevation tokens for Drive Glass in Light & Dark modes.
+/// Semantic Display P3 color and elevation tokens for Glass Drive in Light & Dark modes.
 class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
   const DriveGlassPalette({
     required this.brightness,
@@ -44,6 +84,7 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
     required this.statusGreen,
     required this.statusAmber,
     required this.statusRed,
+    required this.badge4kGold,
     required this.cardShadow,
   });
 
@@ -67,33 +108,37 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
   final Color statusGreen;
   final Color statusAmber;
   final Color statusRed;
+  final Color badge4kGold;
   final Color cardShadow;
 
   bool get isDark => brightness == Brightness.dark;
+
+  static final Color defaultAccentP3 = p3Color(0.06, 0.49, 1.0);
 
   static DriveGlassPalette dark(Color accent) {
     return DriveGlassPalette(
       brightness: Brightness.dark,
       accent: accent,
-      accentSoft: accent.withValues(alpha: 0.20),
-      accentBorder: accent.withValues(alpha: 0.56),
-      windowTint: const Color(0xFF0A0B0F),
-      canvasBackground: const Color(0xFF0E1015),
-      cardSurface: const Color(0xFF171A22),
-      cardHoverSurface: const Color(0xFF1F232D),
-      cardInsetSurface: const Color(0xFF111319),
-      controlSurface: Colors.white.withValues(alpha: 0.075),
-      controlHoverSurface: Colors.white.withValues(alpha: 0.13),
-      hairlineBorder: Colors.white.withValues(alpha: 0.09),
-      strongHairline: Colors.white.withValues(alpha: 0.17),
-      specularEdge: Colors.white.withValues(alpha: 0.24),
-      textPrimary: const Color(0xFFF3F5F9),
-      textSecondary: const Color(0xFFA4AAB9),
-      textTertiary: const Color(0xFF707688),
-      statusGreen: const Color(0xFF30D158),
-      statusAmber: const Color(0xFFFFD60A),
-      statusRed: const Color(0xFFFF453A),
-      cardShadow: Colors.black.withValues(alpha: 0.46),
+      accentSoft: accent.withValues(alpha: 0.21),
+      accentBorder: accent.withValues(alpha: 0.58),
+      windowTint: p3Color(0.04, 0.045, 0.06),
+      canvasBackground: p3Color(0.055, 0.063, 0.084),
+      cardSurface: p3Color(0.092, 0.104, 0.134),
+      cardHoverSurface: p3Color(0.122, 0.138, 0.176),
+      cardInsetSurface: p3Color(0.068, 0.076, 0.100),
+      controlSurface: p3Color(1.0, 1.0, 1.0, 0.078),
+      controlHoverSurface: p3Color(1.0, 1.0, 1.0, 0.135),
+      hairlineBorder: p3Color(1.0, 1.0, 1.0, 0.095),
+      strongHairline: p3Color(1.0, 1.0, 1.0, 0.175),
+      specularEdge: p3Color(1.0, 1.0, 1.0, 0.26),
+      textPrimary: p3Color(0.955, 0.962, 0.978),
+      textSecondary: p3Color(0.645, 0.670, 0.728),
+      textTertiary: p3Color(0.445, 0.470, 0.538),
+      statusGreen: p3Color(0.19, 0.85, 0.36),
+      statusAmber: p3Color(1.0, 0.84, 0.08),
+      statusRed: p3Color(1.0, 0.28, 0.24),
+      badge4kGold: p3Color(1.0, 0.86, 0.18),
+      cardShadow: p3Color(0.0, 0.0, 0.0, 0.46),
     );
   }
 
@@ -103,23 +148,24 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.14),
       accentBorder: accent.withValues(alpha: 0.48),
-      windowTint: const Color(0xFFECEEF3),
-      canvasBackground: const Color(0xFFF4F6FA),
-      cardSurface: const Color(0xFFFFFFFF),
-      cardHoverSurface: const Color(0xFFFDFEFF),
-      cardInsetSurface: const Color(0xFFEBEFF5),
-      controlSurface: Colors.black.withValues(alpha: 0.048),
-      controlHoverSurface: Colors.black.withValues(alpha: 0.085),
-      hairlineBorder: Colors.black.withValues(alpha: 0.075),
-      strongHairline: Colors.black.withValues(alpha: 0.14),
-      specularEdge: Colors.white.withValues(alpha: 0.90),
-      textPrimary: const Color(0xFF14161D),
-      textSecondary: const Color(0xFF555C6D),
-      textTertiary: const Color(0xFF838A9B),
-      statusGreen: const Color(0xFF248A3D),
-      statusAmber: const Color(0xFFB25000),
-      statusRed: const Color(0xFFD70015),
-      cardShadow: const Color(0xFF1B2436).withValues(alpha: 0.11),
+      windowTint: p3Color(0.925, 0.935, 0.955),
+      canvasBackground: p3Color(0.955, 0.963, 0.980),
+      cardSurface: p3Color(1.0, 1.0, 1.0),
+      cardHoverSurface: p3Color(0.992, 0.996, 1.0),
+      cardInsetSurface: p3Color(0.922, 0.938, 0.962),
+      controlSurface: p3Color(0.0, 0.0, 0.0, 0.048),
+      controlHoverSurface: p3Color(0.0, 0.0, 0.0, 0.085),
+      hairlineBorder: p3Color(0.0, 0.0, 0.0, 0.078),
+      strongHairline: p3Color(0.0, 0.0, 0.0, 0.145),
+      specularEdge: p3Color(1.0, 1.0, 1.0, 0.92),
+      textPrimary: p3Color(0.080, 0.088, 0.116),
+      textSecondary: p3Color(0.335, 0.362, 0.428),
+      textTertiary: p3Color(0.515, 0.542, 0.608),
+      statusGreen: p3Color(0.14, 0.56, 0.24),
+      statusAmber: p3Color(0.76, 0.36, 0.0),
+      statusRed: p3Color(0.88, 0.06, 0.10),
+      badge4kGold: p3Color(1.0, 0.84, 0.12),
+      cardShadow: p3Color(0.10, 0.14, 0.22, 0.11),
     );
   }
 
@@ -153,6 +199,7 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
     Color? statusGreen,
     Color? statusAmber,
     Color? statusRed,
+    Color? badge4kGold,
     Color? cardShadow,
   }) {
     return DriveGlassPalette(
@@ -176,6 +223,7 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       statusGreen: statusGreen ?? this.statusGreen,
       statusAmber: statusAmber ?? this.statusAmber,
       statusRed: statusRed ?? this.statusRed,
+      badge4kGold: badge4kGold ?? this.badge4kGold,
       cardShadow: cardShadow ?? this.cardShadow,
     );
   }
@@ -208,12 +256,13 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       statusGreen: Color.lerp(statusGreen, other.statusGreen, t)!,
       statusAmber: Color.lerp(statusAmber, other.statusAmber, t)!,
       statusRed: Color.lerp(statusRed, other.statusRed, t)!,
+      badge4kGold: Color.lerp(badge4kGold, other.badge4kGold, t)!,
       cardShadow: Color.lerp(cardShadow, other.cardShadow, t)!,
     );
   }
 }
 
-/// Builds Light and Dark [ThemeData] calibrated for macOS 27 Liquid Glass.
+/// Builds Light and Dark [ThemeData] calibrated for macOS 27 Display P3 Liquid Glass.
 abstract final class DriveGlassTheme {
   static const String displayFont = '.SF Pro Display';
   static const String textFont = '.SF Pro Text';
@@ -237,11 +286,14 @@ abstract final class DriveGlassTheme {
         ? DriveGlassPalette.dark(accentColor)
         : DriveGlassPalette.light(accentColor);
 
+    final srgbAccent = accentColor.withValues(colorSpace: ColorSpace.sRGB);
+    final srgbSurface =
+        palette.canvasBackground.withValues(colorSpace: ColorSpace.sRGB);
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: accentColor,
+      seedColor: srgbAccent,
       brightness: brightness,
-      primary: accentColor,
-      surface: palette.canvasBackground,
+      primary: srgbAccent,
+      surface: srgbSurface,
     );
 
     final baseTextTheme = ThemeData(brightness: brightness).textTheme.apply(
@@ -256,13 +308,15 @@ abstract final class DriveGlassTheme {
       brightness: brightness,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: Colors.transparent,
-      canvasColor: palette.cardSurface,
+      canvasColor: palette.cardSurface.withValues(colorSpace: ColorSpace.sRGB),
       fontFamily: textFont,
       fontFamilyFallback: fontFallback,
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.transparent,
-      hoverColor: palette.controlHoverSurface,
-      dividerColor: palette.hairlineBorder,
+      hoverColor:
+          palette.controlHoverSurface.withValues(colorSpace: ColorSpace.sRGB),
+      dividerColor:
+          palette.hairlineBorder.withValues(colorSpace: ColorSpace.sRGB),
       textTheme: baseTextTheme.copyWith(
         headlineSmall: TextStyle(
           fontFamily: displayFont,
@@ -316,11 +370,11 @@ abstract final class DriveGlassTheme {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: palette.isDark
-              ? const Color(0xFF242832).withValues(alpha: 0.96)
-              : const Color(0xFF1A1D24).withValues(alpha: 0.92),
+              ? p3Color(0.14, 0.16, 0.20, 0.96)
+              : p3Color(0.10, 0.11, 0.14, 0.92),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: Colors.white.withValues(alpha: 0.14),
+            color: p3Color(1.0, 1.0, 1.0, 0.16),
             width: 0.75,
           ),
         ),
@@ -333,8 +387,8 @@ abstract final class DriveGlassTheme {
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: palette.isDark
-            ? const Color(0xFF1F222C).withValues(alpha: 0.97)
-            : const Color(0xFFFCFDFF).withValues(alpha: 0.98),
+            ? p3Color(0.12, 0.135, 0.175, 0.97)
+            : p3Color(0.99, 0.995, 1.0, 0.98),
         elevation: 16,
         shadowColor:
             Colors.black.withValues(alpha: palette.isDark ? 0.55 : 0.18),
@@ -361,31 +415,13 @@ abstract final class DriveGlassTheme {
         ),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
       ),
-      scrollbarTheme: ScrollbarThemeData(
-        thickness: WidgetStateProperty.resolveWith((states) {
-          final active = states.contains(WidgetState.hovered) ||
-              states.contains(WidgetState.dragged);
-          return active ? 7.0 : 5.0;
-        }),
-        radius: const Radius.circular(99),
-        crossAxisMargin: 3,
-        mainAxisMargin: 8,
-        thumbColor: WidgetStateProperty.resolveWith((states) {
-          final hovered = states.contains(WidgetState.hovered) ||
-              states.contains(WidgetState.dragged);
-          if (palette.isDark) {
-            return Colors.white.withValues(alpha: hovered ? 0.42 : 0.20);
-          }
-          return Colors.black.withValues(alpha: hovered ? 0.36 : 0.16);
-        }),
-      ),
       extensions: <ThemeExtension<dynamic>>[palette],
     );
   }
 }
 
-/// Paints a top-lit Liquid Glass specular hairline border and inner luminance
-/// sheen around major glass surfaces (sidebar, toolbar, HUD, popover).
+/// Paints a top-lit Display P3 Liquid Glass specular hairline border and inner
+/// luminance sheen around major glass surfaces (sidebar, toolbar, HUD, popover).
 class SpecularGlassFrame extends StatelessWidget {
   const SpecularGlassFrame({
     super.key,
@@ -416,14 +452,14 @@ class SpecularGlassFrame extends StatelessWidget {
             end: Alignment.bottomCenter,
             colors: palette.isDark
                 ? <Color>[
-                    Colors.white.withValues(alpha: elevated ? 0.09 : 0.06),
-                    Colors.white.withValues(alpha: 0.015),
-                    Colors.black.withValues(alpha: 0.04),
+                    p3Color(1.0, 1.0, 1.0, elevated ? 0.095 : 0.065),
+                    p3Color(1.0, 1.0, 1.0, 0.015),
+                    p3Color(0.0, 0.0, 0.0, 0.045),
                   ]
                 : <Color>[
-                    Colors.white.withValues(alpha: elevated ? 0.52 : 0.36),
-                    Colors.white.withValues(alpha: 0.10),
-                    Colors.white.withValues(alpha: 0.02),
+                    p3Color(1.0, 1.0, 1.0, elevated ? 0.56 : 0.38),
+                    p3Color(1.0, 1.0, 1.0, 0.12),
+                    p3Color(1.0, 1.0, 1.0, 0.02),
                   ],
             stops: const <double>[0.0, 0.35, 1.0],
           ),
@@ -459,14 +495,14 @@ class _SpecularRimPainter extends CustomPainter {
         end: Alignment.bottomCenter,
         colors: isDark
             ? <Color>[
-                Colors.white.withValues(alpha: elevated ? 0.28 : 0.22),
-                Colors.white.withValues(alpha: elevated ? 0.11 : 0.08),
-                Colors.white.withValues(alpha: elevated ? 0.08 : 0.05),
+                p3Color(1.0, 1.0, 1.0, elevated ? 0.30 : 0.24),
+                p3Color(1.0, 1.0, 1.0, elevated ? 0.12 : 0.085),
+                p3Color(1.0, 1.0, 1.0, elevated ? 0.085 : 0.055),
               ]
             : <Color>[
-                Colors.white.withValues(alpha: elevated ? 0.95 : 0.85),
-                Colors.black.withValues(alpha: 0.08),
-                Colors.black.withValues(alpha: 0.11),
+                p3Color(1.0, 1.0, 1.0, elevated ? 0.96 : 0.88),
+                p3Color(0.0, 0.0, 0.0, 0.08),
+                p3Color(0.0, 0.0, 0.0, 0.115),
               ],
         stops: const <double>[0.0, 0.45, 1.0],
       ).createShader(rect);
@@ -479,34 +515,4 @@ class _SpecularRimPainter extends CustomPainter {
       oldDelegate.isDark != isDark ||
       oldDelegate.borderRadius != borderRadius ||
       oldDelegate.elevated != elevated;
-}
-
-/// Subtle specular top-edge & hairline decoration layered inside glass chrome.
-BoxDecoration glassChromeDecoration({
-  required DriveGlassPalette palette,
-  required BorderRadius borderRadius,
-  bool elevated = false,
-}) {
-  return BoxDecoration(
-    borderRadius: borderRadius,
-    border: Border.all(
-      color: palette.isDark
-          ? Colors.white.withValues(alpha: elevated ? 0.16 : 0.11)
-          : Colors.white.withValues(alpha: elevated ? 0.82 : 0.68),
-      width: 0.85,
-    ),
-    gradient: LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: palette.isDark
-          ? <Color>[
-              Colors.white.withValues(alpha: elevated ? 0.085 : 0.055),
-              Colors.white.withValues(alpha: 0.01),
-            ]
-          : <Color>[
-              Colors.white.withValues(alpha: elevated ? 0.46 : 0.30),
-              Colors.white.withValues(alpha: 0.08),
-            ],
-    ),
-  );
 }

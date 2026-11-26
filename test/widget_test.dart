@@ -6,7 +6,7 @@ import 'package:drive_glass/main.dart';
 import 'ui/fakes.dart';
 
 void main() {
-  testWidgets('DriveGlassApp smoke test renders shell', (
+  testWidgets('Glass Drive smoke test renders shell', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -27,7 +27,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Drive Glass'), findsOneWidget);
+    expect(find.text('Glass Drive'), findsOneWidget);
     expect(find.text('My Drive'), findsWidgets);
 
     await tester.pumpWidget(const SizedBox.shrink());

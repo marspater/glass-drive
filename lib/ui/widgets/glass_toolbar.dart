@@ -10,10 +10,11 @@ import '../utils/formatters.dart';
 
 /// Floating Liquid Glass top toolbar (`GlassVariant.toolbar`).
 ///
-/// Supports native window dragging on empty areas, hover-highlighted breadcrumbs,
-/// high-contrast search capsule with focus expansion/glow, spring-animated
-/// Include Subfolders toggle, all 10 [VideoSort] options, smooth thumbnail size
-/// slider (`160px–360px`), and tactile Sync button (`⌘R`) with rotating icon.
+/// Aligned on the same top margin (`10pt`) as [GlassSidebar] for unified window
+/// header rhythm. Supports native window dragging on empty space, breadcrumbs,
+/// smart search capsule opening [SearchPopover] on focus (`⌘F`), Include
+/// Subfolders toggle, all 10 [VideoSort] options, smooth thumbnail size slider,
+/// and tactile Sync button (`⌘R`).
 class GlassToolbar extends StatelessWidget {
   const GlassToolbar({
     super.key,
@@ -22,6 +23,7 @@ class GlassToolbar extends StatelessWidget {
     required this.searchController,
     required this.searchFocusNode,
     required this.onClearSearch,
+    required this.onSubmitSearch,
   });
 
   final GalleryController controller;
@@ -29,6 +31,7 @@ class GlassToolbar extends StatelessWidget {
   final TextEditingController searchController;
   final FocusNode searchFocusNode;
   final VoidCallback onClearSearch;
+  final ValueChanged<String> onSubmitSearch;
 
   static const double height = 56.0;
 
@@ -78,8 +81,10 @@ class GlassToolbar extends StatelessWidget {
                         focusNode: searchFocusNode,
                         palette: palette,
                         baseWidth: compact ? 155 : 210,
-                        focusedWidth: compact ? 172 : 238,
+                        focusedWidth: compact ? 176 : 244,
+                        onFocusOpen: controller.openSearchPopover,
                         onChanged: controller.setSearchQueryDebounced,
+                        onSubmitted: onSubmitSearch,
                         onClear: onClearSearch,
                       ),
                       if (controller.query.scope ==
@@ -113,7 +118,7 @@ class GlassToolbar extends StatelessWidget {
                         status: controller.syncStatus,
                         compact: compact,
                         palette: palette,
-                        onPressed: () => controller.triggerSync(),
+                        onPressed: () => unawaited(controller.triggerSync()),
                       ),
                     ],
                   );
@@ -254,7 +259,9 @@ class _SearchPill extends StatefulWidget {
     required this.palette,
     required this.baseWidth,
     required this.focusedWidth,
+    required this.onFocusOpen,
     required this.onChanged,
+    required this.onSubmitted,
     required this.onClear,
   });
 
@@ -263,7 +270,9 @@ class _SearchPill extends StatefulWidget {
   final DriveGlassPalette palette;
   final double baseWidth;
   final double focusedWidth;
+  final VoidCallback onFocusOpen;
   final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmitted;
   final VoidCallback onClear;
 
   @override
@@ -274,31 +283,38 @@ class _SearchPillState extends State<_SearchPill> {
   @override
   void initState() {
     super.initState();
-    widget.focusNode.addListener(_onStateChanged);
-    widget.controller.addListener(_onStateChanged);
+    widget.focusNode.addListener(_onFocusChanged);
+    widget.controller.addListener(_onTextChanged);
   }
 
   @override
   void didUpdateWidget(covariant _SearchPill oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.focusNode != widget.focusNode) {
-      oldWidget.focusNode.removeListener(_onStateChanged);
-      widget.focusNode.addListener(_onStateChanged);
+      oldWidget.focusNode.removeListener(_onFocusChanged);
+      widget.focusNode.addListener(_onFocusChanged);
     }
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_onStateChanged);
-      widget.controller.addListener(_onStateChanged);
+      oldWidget.controller.removeListener(_onTextChanged);
+      widget.controller.addListener(_onTextChanged);
     }
   }
 
   @override
   void dispose() {
-    widget.focusNode.removeListener(_onStateChanged);
-    widget.controller.removeListener(_onStateChanged);
+    widget.focusNode.removeListener(_onFocusChanged);
+    widget.controller.removeListener(_onTextChanged);
     super.dispose();
   }
 
-  void _onStateChanged() {
+  void _onFocusChanged() {
+    if (widget.focusNode.hasFocus) {
+      widget.onFocusOpen();
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _onTextChanged() {
     if (mounted) setState(() {});
   }
 
@@ -309,11 +325,11 @@ class _SearchPillState extends State<_SearchPill> {
     final hasText = widget.controller.text.isNotEmpty;
     final capsuleFill = focused
         ? (palette.isDark
-            ? const Color(0xFF0A0C12).withValues(alpha: 0.78)
-            : Colors.white.withValues(alpha: 0.94))
+            ? p3Color(0.04, 0.048, 0.072, 0.80)
+            : p3Color(1.0, 1.0, 1.0, 0.94))
         : (palette.isDark
-            ? const Color(0xFF0D1017).withValues(alpha: 0.54)
-            : Colors.white.withValues(alpha: 0.68));
+            ? p3Color(0.055, 0.065, 0.095, 0.56)
+            : p3Color(1.0, 1.0, 1.0, 0.70));
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 180),
@@ -351,7 +367,9 @@ class _SearchPillState extends State<_SearchPill> {
               key: const Key('toolbar_search_field'),
               controller: widget.controller,
               focusNode: widget.focusNode,
+              onTap: widget.onFocusOpen,
               onChanged: widget.onChanged,
+              onSubmitted: widget.onSubmitted,
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w400,
@@ -362,7 +380,7 @@ class _SearchPillState extends State<_SearchPill> {
                 isDense: true,
                 border: InputBorder.none,
                 contentPadding: EdgeInsets.zero,
-                hintText: 'Search videos…',
+                hintText: 'Search videos, 4k, >10m…',
                 hintStyle: TextStyle(
                   fontSize: 12.5,
                   color: palette.textTertiary,
@@ -495,11 +513,14 @@ class _SubfoldersTogglePillState extends State<_SubfoldersTogglePill> {
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 160),
                     child: Icon(
-                      widget.active ? Icons.layers_rounded : Icons.layers_outlined,
+                      widget.active
+                          ? Icons.layers_rounded
+                          : Icons.layers_outlined,
                       key: ValueKey<bool>(widget.active),
                       size: 14.5,
-                      color:
-                          widget.active ? palette.accent : palette.textSecondary,
+                      color: widget.active
+                          ? palette.accent
+                          : palette.textSecondary,
                     ),
                   ),
                   if (!widget.compact) ...<Widget>[
@@ -742,7 +763,7 @@ class _SyncButtonState extends State<_SyncButton>
         duration: const Duration(milliseconds: 1100),
       );
       if (!_spinController!.isAnimating) {
-        _spinController!.repeat();
+        unawaited(_spinController!.repeat());
       }
     } else {
       _spinController?.stop();
