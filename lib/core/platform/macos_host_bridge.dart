@@ -144,6 +144,18 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
+  Future<void> performWindowDrag() async {
+    if (!_useNativePlatformViews) return;
+    try {
+      await _methodChannel.invokeMethod<void>('performWindowDrag');
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  @override
   Widget buildGlassSurface({
     required GlassVariant variant,
     required BorderRadius borderRadius,
