@@ -1,0 +1,700 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/drive_models.dart';
+import '../../core/platform/host_platform_bridge.dart';
+import '../state/gallery_controller.dart';
+import '../theme/drive_glass_theme.dart';
+import '../utils/formatters.dart';
+
+/// Floating Liquid Glass top toolbar (`GlassVariant.toolbar`).
+///
+/// Houses breadcrumb navigation, debounced search (`⌘F` / `Esc`), Include
+/// Subfolders toggle, all 10 [VideoSort] options, smooth thumbnail size slider
+/// (`160px–360px`), and incremental Sync (`⌘R`) with live progress feedback.
+class GlassToolbar extends StatelessWidget {
+  const GlassToolbar({
+    super.key,
+    required this.controller,
+    required this.hostBridge,
+    required this.searchController,
+    required this.searchFocusNode,
+    required this.onClearSearch,
+  });
+
+  final GalleryController controller;
+  final HostPlatformBridge hostBridge;
+  final TextEditingController searchController;
+  final FocusNode searchFocusNode;
+  final VoidCallback onClearSearch;
+
+  static const double height = 56.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    final borderRadius = BorderRadius.circular(GlassRadii.toolbar);
+    final crumbs = controller.breadcrumbs.isNotEmpty
+        ? controller.breadcrumbs
+        : <BreadcrumbItem>[
+            BreadcrumbItem(
+              id: '',
+              name: scopeDisplayName(controller.query.scope),
+            ),
+          ];
+
+    return hostBridge.buildGlassSurface(
+      variant: GlassVariant.toolbar,
+      borderRadius: borderRadius,
+      child: Container(
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: glassChromeDecoration(
+          palette: palette,
+          borderRadius: borderRadius,
+          elevated: true,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < 860;
+            return Row(
+              children: <Widget>[
+                Expanded(
+                  child: _BreadcrumbBar(
+                    crumbs: crumbs,
+                    palette: palette,
+                    onSelectCrumb: controller.navigateToFolder,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                _SearchPill(
+                  controller: searchController,
+                  focusNode: searchFocusNode,
+                  palette: palette,
+                  width: compact ? 155 : 210,
+                  onChanged: controller.setSearchQueryDebounced,
+                  onClear: onClearSearch,
+                ),
+                if (controller.query.scope == LibraryScope.myDrive) ...<Widget>[
+                  const SizedBox(width: 8),
+                  _SubfoldersTogglePill(
+                    active: controller.query.recursive,
+                    compact: compact,
+                    palette: palette,
+                    onTap: controller.toggleRecursive,
+                  ),
+                ],
+                const SizedBox(width: 8),
+                _SortDropdownButton(
+                  currentSort: controller.query.sort,
+                  compact: compact,
+                  palette: palette,
+                  onSelected: controller.setSort,
+                ),
+                if (constraints.maxWidth >= 540) ...<Widget>[
+                  const SizedBox(width: 8),
+                  _ThumbnailSizeSlider(
+                    value: controller.cardMinWidth,
+                    palette: palette,
+                    width: compact ? 64 : 84,
+                    onChanged: controller.setCardMinWidth,
+                  ),
+                ],
+                const SizedBox(width: 8),
+                _SyncButton(
+                  status: controller.syncStatus,
+                  compact: compact,
+                  palette: palette,
+                  onPressed: () => controller.triggerSync(),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _BreadcrumbBar extends StatelessWidget {
+  const _BreadcrumbBar({
+    required this.crumbs,
+    required this.palette,
+    required this.onSelectCrumb,
+  });
+
+  final List<BreadcrumbItem> crumbs;
+  final DriveGlassPalette palette;
+  final ValueChanged<String> onSelectCrumb;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        key: const Key('toolbar_breadcrumbs'),
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (var i = 0; i < crumbs.length; i++) ...<Widget>[
+            if (i > 0)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 14,
+                  color: palette.textTertiary,
+                ),
+              ),
+            _BreadcrumbChip(
+              crumb: crumbs[i],
+              isCurrent: i == crumbs.length - 1,
+              palette: palette,
+              onTap: i < crumbs.length - 1
+                  ? () => onSelectCrumb(crumbs[i].id)
+                  : null,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _BreadcrumbChip extends StatefulWidget {
+  const _BreadcrumbChip({
+    required this.crumb,
+    required this.isCurrent,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final BreadcrumbItem crumb;
+  final bool isCurrent;
+  final DriveGlassPalette palette;
+  final VoidCallback? onTap;
+
+  @override
+  State<_BreadcrumbChip> createState() => _BreadcrumbChipState();
+}
+
+class _BreadcrumbChipState extends State<_BreadcrumbChip> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    return MouseRegion(
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+          decoration: BoxDecoration(
+            color: (!widget.isCurrent && _hovered)
+                ? palette.controlSurface
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Text(
+            widget.crumb.name,
+            style: TextStyle(
+              fontFamily: DriveGlassTheme.displayFont,
+              fontSize: 13.5,
+              fontWeight: widget.isCurrent ? FontWeight.w600 : FontWeight.w500,
+              letterSpacing: -0.2,
+              color: widget.isCurrent
+                  ? palette.textPrimary
+                  : palette.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchPill extends StatefulWidget {
+  const _SearchPill({
+    required this.controller,
+    required this.focusNode,
+    required this.palette,
+    required this.width,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final DriveGlassPalette palette;
+  final double width;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+
+  @override
+  State<_SearchPill> createState() => _SearchPillState();
+}
+
+class _SearchPillState extends State<_SearchPill> {
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_onStateChanged);
+    widget.controller.addListener(_onStateChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SearchPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onStateChanged);
+      widget.focusNode.addListener(_onStateChanged);
+    }
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onStateChanged);
+      widget.controller.addListener(_onStateChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onStateChanged);
+    widget.controller.removeListener(_onStateChanged);
+    super.dispose();
+  }
+
+  void _onStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final focused = widget.focusNode.hasFocus;
+    final hasText = widget.controller.text.isNotEmpty;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
+      width: widget.width,
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 9),
+      decoration: BoxDecoration(
+        color: focused
+            ? (palette.isDark
+                ? Colors.black.withValues(alpha: 0.34)
+                : Colors.white.withValues(alpha: 0.85))
+            : palette.controlSurface,
+        borderRadius: BorderRadius.circular(GlassRadii.pill),
+        border: Border.all(
+          color: focused ? palette.accentBorder : palette.hairlineBorder,
+          width: focused ? 1.1 : 0.75,
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            Icons.search_rounded,
+            size: 15,
+            color: focused ? palette.accent : palette.textTertiary,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: TextField(
+              key: const Key('toolbar_search_field'),
+              controller: widget.controller,
+              focusNode: widget.focusNode,
+              onChanged: widget.onChanged,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: palette.textPrimary,
+              ),
+              cursorColor: palette.accent,
+              decoration: InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.zero,
+                hintText: 'Search videos…',
+                hintStyle: TextStyle(
+                  fontSize: 12.5,
+                  color: palette.textTertiary,
+                ),
+              ),
+            ),
+          ),
+          if (hasText)
+            MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                key: const Key('toolbar_search_clear'),
+                onTap: widget.onClear,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Icon(
+                    Icons.cancel_rounded,
+                    size: 15,
+                    color: palette.textTertiary,
+                  ),
+                ),
+              ),
+            )
+          else if (!focused)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: palette.controlSurface,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(
+                  color: palette.hairlineBorder,
+                  width: 0.6,
+                ),
+              ),
+              child: Text(
+                '⌘F',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w500,
+                  color: palette.textTertiary,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SubfoldersTogglePill extends StatefulWidget {
+  const _SubfoldersTogglePill({
+    required this.active,
+    required this.compact,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final bool active;
+  final bool compact;
+  final DriveGlassPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  State<_SubfoldersTogglePill> createState() => _SubfoldersTogglePillState();
+}
+
+class _SubfoldersTogglePillState extends State<_SubfoldersTogglePill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    return Tooltip(
+      message: 'Include videos from nested subfolders',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          key: const Key('toolbar_recursive_toggle'),
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: widget.active
+                  ? palette.accentSoft
+                  : (_hovered
+                      ? palette.controlHoverSurface
+                      : palette.controlSurface),
+              borderRadius: BorderRadius.circular(GlassRadii.pill),
+              border: Border.all(
+                color: widget.active
+                    ? palette.accentBorder
+                    : palette.hairlineBorder,
+                width: 0.85,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  widget.active
+                      ? Icons.layers_rounded
+                      : Icons.layers_outlined,
+                  size: 14.5,
+                  color: widget.active ? palette.accent : palette.textSecondary,
+                ),
+                if (!widget.compact) ...<Widget>[
+                  const SizedBox(width: 6),
+                  Text(
+                    'Include Subfolders',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight:
+                          widget.active ? FontWeight.w600 : FontWeight.w500,
+                      color: widget.active
+                          ? palette.textPrimary
+                          : palette.textSecondary,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SortDropdownButton extends StatelessWidget {
+  const _SortDropdownButton({
+    required this.currentSort,
+    required this.compact,
+    required this.palette,
+    required this.onSelected,
+  });
+
+  final VideoSort currentSort;
+  final bool compact;
+  final DriveGlassPalette palette;
+  final ValueChanged<VideoSort> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<VideoSort>(
+      key: const Key('toolbar_sort_button'),
+      tooltip: 'Sort videos',
+      initialValue: currentSort,
+      onSelected: onSelected,
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
+      itemBuilder: (context) => VideoSort.values
+          .map(
+            (option) => PopupMenuItem<VideoSort>(
+              value: option,
+              height: 32,
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: 18,
+                    child: option == currentSort
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: 14,
+                            color: palette.accent,
+                          )
+                        : null,
+                  ),
+                  Text(
+                    option.label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: option == currentSort
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+          .toList(growable: false),
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: palette.controlSurface,
+          borderRadius: BorderRadius.circular(GlassRadii.pill),
+          border: Border.all(color: palette.hairlineBorder, width: 0.75),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              Icons.swap_vert_rounded,
+              size: 14,
+              color: palette.textSecondary,
+            ),
+            if (!compact) ...<Widget>[
+              const SizedBox(width: 6),
+              Text(
+                currentSort.label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: palette.textPrimary,
+                ),
+              ),
+            ],
+            const SizedBox(width: 3),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 14,
+              color: palette.textTertiary,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ThumbnailSizeSlider extends StatelessWidget {
+  const _ThumbnailSizeSlider({
+    required this.value,
+    required this.palette,
+    required this.width,
+    required this.onChanged,
+  });
+
+  final double value;
+  final DriveGlassPalette palette;
+  final double width;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Thumbnail size (${value.round()}px)',
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: palette.controlSurface,
+          borderRadius: BorderRadius.circular(GlassRadii.pill),
+          border: Border.all(color: palette.hairlineBorder, width: 0.75),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              Icons.grid_on_rounded,
+              size: 12,
+              color: palette.textTertiary,
+            ),
+            SizedBox(
+              width: width,
+              child: Slider(
+                key: const Key('toolbar_size_slider'),
+                min: GalleryController.minCardWidth,
+                max: GalleryController.maxCardWidth,
+                value: value.clamp(
+                  GalleryController.minCardWidth,
+                  GalleryController.maxCardWidth,
+                ),
+                onChanged: onChanged,
+              ),
+            ),
+            Icon(
+              Icons.grid_view_rounded,
+              size: 14,
+              color: palette.textTertiary,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SyncButton extends StatefulWidget {
+  const _SyncButton({
+    required this.status,
+    required this.compact,
+    required this.palette,
+    required this.onPressed,
+  });
+
+  final SyncStatus status;
+  final bool compact;
+  final DriveGlassPalette palette;
+  final VoidCallback onPressed;
+
+  @override
+  State<_SyncButton> createState() => _SyncButtonState();
+}
+
+class _SyncButtonState extends State<_SyncButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final running = widget.status.running;
+    final pct = (widget.status.progress * 100).round();
+
+    return Tooltip(
+      message: running
+          ? (widget.status.message.isNotEmpty
+              ? widget.status.message
+              : 'Syncing Google Drive…')
+          : 'Incremental Sync (⌘R)',
+      child: MouseRegion(
+        cursor: running
+            ? SystemMouseCursors.progress
+            : SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          key: const Key('toolbar_sync_button'),
+          onTap: running ? null : widget.onPressed,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            decoration: BoxDecoration(
+              color: running
+                  ? palette.accentSoft
+                  : (_hovered
+                      ? palette.accent.withValues(alpha: 0.92)
+                      : palette.accent),
+              borderRadius: BorderRadius.circular(GlassRadii.pill),
+              border: running
+                  ? Border.all(color: palette.accentBorder, width: 0.85)
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (running)
+                  SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.8,
+                      value: widget.status.totalToFetch > 0
+                          ? widget.status.progress
+                          : null,
+                      color: palette.accent,
+                    ),
+                  )
+                else
+                  const Icon(
+                    Icons.sync_rounded,
+                    size: 14.5,
+                    color: Colors.white,
+                  ),
+                if (!widget.compact || running) ...<Widget>[
+                  const SizedBox(width: 6),
+                  Text(
+                    running
+                        ? (widget.status.totalToFetch > 0 ? '$pct%' : 'Syncing')
+                        : 'Sync',
+                    style: DriveGlassTheme.tabularStyle.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: running ? palette.accent : Colors.white,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

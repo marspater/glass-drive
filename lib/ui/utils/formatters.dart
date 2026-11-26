@@ -1,0 +1,86 @@
+import '../../core/models/drive_models.dart';
+
+const List<String> _months = <String>[
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/// Formats integers with thousand separators (e.g. 3694 -> "3,694").
+String formatIntWithCommas(int value) {
+  final negative = value < 0;
+  final digits = value.abs().toString();
+  final buf = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    final posFromRight = digits.length - i;
+    if (i > 0 && posFromRight % 3 == 0) {
+      buf.write(',');
+    }
+    buf.write(digits[i]);
+  }
+  return negative ? '-${buf.toString()}' : buf.toString();
+}
+
+/// Formats an ISO-8601 timestamp into a concise Apple-style date (e.g. "Nov 26, 2026").
+String formatIsoDate(String iso) {
+  if (iso.isEmpty) return '';
+  final dt = DateTime.tryParse(iso)?.toLocal();
+  if (dt == null) return '';
+  return '${_months[dt.month - 1]} ${dt.day}, ${dt.year}';
+}
+
+/// Formats an ISO-8601 timestamp with date and time for sync/metadata displays.
+String formatIsoDateTime(String? iso) {
+  if (iso == null || iso.isEmpty) return 'Never';
+  final dt = DateTime.tryParse(iso)?.toLocal();
+  if (dt == null) return iso;
+  final hour = dt.hour.toString().padLeft(2, '0');
+  final minute = dt.minute.toString().padLeft(2, '0');
+  return '${_months[dt.month - 1]} ${dt.day}, ${dt.year} $hour:$minute';
+}
+
+/// Formats transfer speed in MB/s or KB/s.
+String formatSpeed(double bytesPerSec) {
+  if (bytesPerSec <= 0) return '—';
+  return '${formatBytes(bytesPerSec.round())}/s';
+}
+
+/// Formats remaining ETA seconds concisely (e.g. "1h 04m", "2m 15s", "14s").
+String formatEta(int? etaSeconds) {
+  if (etaSeconds == null || etaSeconds < 0) return '';
+  if (etaSeconds < 60) return '${etaSeconds}s';
+  final hours = etaSeconds ~/ 3600;
+  final minutes = (etaSeconds % 3600) ~/ 60;
+  final seconds = etaSeconds % 60;
+  if (hours > 0) {
+    return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
+  }
+  return '${minutes}m ${seconds.toString().padLeft(2, '0')}s';
+}
+
+/// Returns parent folder path for display under search/global cards.
+String parentFolderLabel(String relPath) {
+  if (relPath.isEmpty) return 'My Drive';
+  final idx = relPath.lastIndexOf('/');
+  if (idx <= 0) return 'My Drive';
+  return relPath.substring(0, idx);
+}
+
+/// Human-friendly display title for a [LibraryScope].
+String scopeDisplayName(LibraryScope scope) {
+  return switch (scope) {
+    LibraryScope.myDrive => 'My Drive',
+    LibraryScope.allVideos => 'All Videos',
+    LibraryScope.recentlyWatched => 'Recently Watched',
+    LibraryScope.sharedWebOnly => 'Shared (Web Only)',
+  };
+}
