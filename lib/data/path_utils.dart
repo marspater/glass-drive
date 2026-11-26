@@ -15,6 +15,15 @@ String escapeSqlLike(String value) {
       .replaceAll('_', '\\_');
 }
 
+/// Validates that [bytes] is a non-truncated JPEG image (`FF D8` start, `FF D9` end, > 200 bytes).
+bool isValidJpegBytes(List<int> bytes) {
+  if (bytes.length <= 200) return false;
+  return bytes[0] == 0xFF &&
+      bytes[1] == 0xD8 &&
+      bytes[bytes.length - 2] == 0xFF &&
+      bytes[bytes.length - 1] == 0xD9;
+}
+
 /// Resolves a relative Drive path inside [mountDir] with path-traversal protection
 /// and case-insensitive fallback in the parent directory.
 String? resolveLocalVideoPathSync(String mountDir, String relPath) {

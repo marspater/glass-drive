@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 
 /// Parsed progress snapshot from a single rclone `--use-json-log` line.
@@ -51,33 +53,72 @@ RcloneStatsUpdate? parseRcloneJsonLogLine(String line) {
   }
 }
 
-/// Manages fast multi-stream `rclone copy` downloads to `~/Downloads`.
+/// Manages fast multi-stream `rclone copy` downloads with configurable concurrency cap.
 class RcloneDownloader {
   RcloneDownloader({
-    required this.downloadsDir,
-    this.rcloneBin = '/opt/homebrew/bin/rclone',
+    required this._downloadsDir,
+    this._rcloneBin = '/opt/homebrew/bin/rclone',
+    this._rcloneConfigPath = '',
+    this._remoteName = 'gdrive',
+    this._multiThreadStreams = 8,
+    this._maxConcurrentDownloads = 2,
   });
 
-  final String downloadsDir;
-  final String rcloneBin;
+  String _downloadsDir;
+  String _rcloneBin;
+  String _rcloneConfigPath;
+  String _remoteName;
+  int _multiThreadStreams;
+  int _maxConcurrentDownloads;
 
   final _controller = StreamController<List<DownloadJob>>.broadcast();
-  final Map<String, DownloadJob> _jobs = {};
-  final Map<String, Process> _processes = {};
-  final Set<String> _cancelledIds = {};
+  final Map<String, DownloadJob> _jobs = <String, DownloadJob>{};
+  final Map<String, Process> _processes = <String, Process>{};
+  final Set<String> _activeIds = <String>{};
+  final Queue<DriveVideo> _queue = Queue<DriveVideo>();
+  final Set<String> _queuedIds = <String>{};
+  final Set<String> _cancelledIds = <String>{};
+  bool _disposed = false;
 
   Stream<List<DownloadJob>> get stream => _controller.stream;
 
   List<DownloadJob> get currentDownloads => List.unmodifiable(_jobs.values);
 
+  int get activeCount => _activeIds.length;
+  int get queuedCount => _queue.length;
+
+  void updateBackendSettings(RcloneBackendSettings settings) {
+    _downloadsDir = settings.downloadsDir;
+    _rcloneBin = settings.rcloneBinaryPath;
+    _rcloneConfigPath = settings.rcloneConfigPath;
+    _remoteName = settings.remoteName.trim().isEmpty
+        ? 'gdrive'
+        : settings.remoteName.trim();
+    _multiThreadStreams = settings.multiThreadStreams.clamp(1, 16);
+    _maxConcurrentDownloads = settings.maxConcurrentDownloads.clamp(1, 4);
+    _pumpQueue();
+  }
+
   Future<DownloadJob> startDownload(DriveVideo video) async {
+    if (_disposed) {
+      return DownloadJob(
+        id: video.id,
+        name: video.name,
+        relPath: video.relPath,
+        destPath: p.join(_downloadsDir, video.name),
+        state: DownloadState.error,
+        startedAt: DateTime.now(),
+        error: 'Downloader disposed',
+      );
+    }
+
     final existing = _jobs[video.id];
     if (existing != null && existing.state == DownloadState.downloading) {
       return existing;
     }
 
     _cancelledIds.remove(video.id);
-    final destPath = p.join(downloadsDir, video.name);
+    final destPath = p.join(_downloadsDir, video.name);
     final initialJob = DownloadJob(
       id: video.id,
       name: video.name,
@@ -91,30 +132,76 @@ class RcloneDownloader {
     _jobs[video.id] = initialJob;
     _emit();
 
-    unawaited(_runProcess(video, initialJob));
+    if (_activeIds.length < _maxConcurrentDownloads) {
+      _activeIds.add(video.id);
+      unawaited(_runProcess(video, initialJob));
+    } else if (!_queuedIds.contains(video.id)) {
+      _queuedIds.add(video.id);
+      _queue.addLast(video);
+    }
     return initialJob;
+  }
+
+  Future<DownloadJob> retryDownload(DriveVideo video) async {
+    final existing = _jobs[video.id];
+    if (existing != null && existing.state == DownloadState.downloading) {
+      return existing;
+    }
+    _jobs.remove(video.id);
+    return startDownload(video);
+  }
+
+  void _pumpQueue() {
+    if (_disposed) return;
+    while (_activeIds.length < _maxConcurrentDownloads && _queue.isNotEmpty) {
+      final next = _queue.removeFirst();
+      _queuedIds.remove(next.id);
+      if (_cancelledIds.contains(next.id)) continue;
+      final job = _jobs[next.id];
+      if (job == null || job.state != DownloadState.downloading) continue;
+      _activeIds.add(next.id);
+      unawaited(_runProcess(next, job));
+    }
   }
 
   Future<void> _runProcess(DriveVideo video, DownloadJob initialJob) async {
     final errorLines = <String>[];
+    StreamSubscription<String>? stdoutSub;
+    StreamSubscription<String>? stderrSub;
+
     try {
-      final dir = Directory(downloadsDir);
+      if (!File(_rcloneBin).existsSync()) {
+        throw FileSystemException('rclone binary not found', _rcloneBin);
+      }
+
+      final dir = Directory(_downloadsDir);
       if (!dir.existsSync()) {
         dir.createSync(recursive: true);
       }
 
-      final proc = await Process.start(rcloneBin, [
+      final args = <String>[
+        if (_rcloneConfigPath.isNotEmpty) ...<String>[
+          '--config',
+          _rcloneConfigPath,
+        ],
         'copy',
-        'gdrive:${video.relPath}',
-        downloadsDir,
+        '$_remoteName:${video.relPath}',
+        _downloadsDir,
         '--multi-thread-streams',
-        '8',
+        '$_multiThreadStreams',
         '--stats',
         '500ms',
         '--stats-log-level',
         'NOTICE',
         '--use-json-log',
-      ]);
+      ];
+
+      final proc = await Process.start(_rcloneBin, args);
+      if (_cancelledIds.contains(video.id) || _disposed) {
+        proc.kill();
+        _processes.remove(video.id);
+        return;
+      }
       _processes[video.id] = proc;
 
       void handleLine(String line) {
@@ -148,17 +235,20 @@ class RcloneDownloader {
         }
       }
 
-      final stdoutSub = proc.stdout
+      stdoutSub = proc.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen(handleLine);
-      final stderrSub = proc.stderr
+      stderrSub = proc.stderr
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen(handleLine);
 
       final exitCode = await proc.exitCode;
-      await Future.wait([stdoutSub.cancel(), stderrSub.cancel()]);
+      await Future.wait(<Future<void>>[
+        stdoutSub.cancel(),
+        stderrSub.cancel(),
+      ]);
       _processes.remove(video.id);
 
       final current = _jobs[video.id] ?? initialJob;
@@ -190,6 +280,10 @@ class RcloneDownloader {
         final msg = errorLines.isNotEmpty
             ? errorLines.last
             : 'rclone copy failed (exit $exitCode)';
+        AppLogger.instance.warn(
+          'RcloneDownloader',
+          'Download failed for ${video.name}: $msg',
+        );
         _jobs[video.id] = DownloadJob(
           id: current.id,
           name: current.name,
@@ -203,8 +297,16 @@ class RcloneDownloader {
         );
       }
       _emit();
-    } catch (e) {
+    } catch (e, st) {
+      await stdoutSub?.cancel();
+      await stderrSub?.cancel();
       _processes.remove(video.id);
+      AppLogger.instance.error(
+        'RcloneDownloader',
+        'Exception downloading ${video.name}',
+        e,
+        st,
+      );
       final current = _jobs[video.id] ?? initialJob;
       _jobs[video.id] = DownloadJob(
         id: current.id,
@@ -218,15 +320,23 @@ class RcloneDownloader {
         error: e.toString(),
       );
       _emit();
+    } finally {
+      _activeIds.remove(video.id);
+      _pumpQueue();
     }
   }
 
   Future<void> cancelDownload(String videoId) async {
     _cancelledIds.add(videoId);
+    _queuedIds.remove(videoId);
+    _queue.removeWhere((v) => v.id == videoId);
+    _activeIds.remove(videoId);
+
     final proc = _processes.remove(videoId);
     if (proc != null) {
-      proc.kill(ProcessSignal.sigterm);
+      proc.kill();
     }
+
     final current = _jobs[videoId];
     if (current != null && current.state == DownloadState.downloading) {
       _jobs[videoId] = DownloadJob(
@@ -241,6 +351,7 @@ class RcloneDownloader {
       );
       _emit();
     }
+    _pumpQueue();
   }
 
   void clearFinishedDownloads() {
@@ -255,8 +366,12 @@ class RcloneDownloader {
   }
 
   Future<void> dispose() async {
+    _disposed = true;
+    _queue.clear();
+    _queuedIds.clear();
+    _activeIds.clear();
     for (final proc in _processes.values) {
-      proc.kill(ProcessSignal.sigterm);
+      proc.kill();
     }
     _processes.clear();
     await _controller.close();

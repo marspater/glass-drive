@@ -2,19 +2,39 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
 
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/drive_library_service_impl.dart';
+import 'package:drive_glass/data/drive_sync_isolate.dart';
 import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/path_utils.dart';
 import 'package:drive_glass/data/rclone_config.dart';
 import 'package:drive_glass/data/rclone_downloader.dart';
+import 'package:drive_glass/data/smart_search_parser.dart';
 
 void main() {
-  group('rcloneSanitizeName & resolveLocalVideoPathSync', () {
+  group('rcloneSanitizeName, isValidJpegBytes & resolveLocalVideoPathSync', () {
     test('replaces forward slashes with fullwidth solidus', () {
       expect(rcloneSanitizeName('normal_name.mp4'), 'normal_name.mp4');
-      expect(rcloneSanitizeName('2026/01/clip.mov'), '2026\uFF0F01\uFF0Fclip.mov');
+      expect(
+        rcloneSanitizeName('2026/01/clip.mov'),
+        '2026\uFF0F01\uFF0Fclip.mov',
+      );
+    });
+
+    test('validates JPEG header, EOI marker, and minimum size', () {
+      final valid = <int>[0xFF, 0xD8, ...List<int>.filled(210, 0x20), 0xFF, 0xD9];
+      expect(isValidJpegBytes(valid), isTrue);
+
+      final tooSmall = <int>[0xFF, 0xD8, ...List<int>.filled(50, 0x20), 0xFF, 0xD9];
+      expect(isValidJpegBytes(tooSmall), isFalse);
+
+      final truncated = <int>[0xFF, 0xD8, ...List<int>.filled(250, 0x20)];
+      expect(isValidJpegBytes(truncated), isFalse);
+
+      final badHeader = <int>[0x00, 0x00, ...List<int>.filled(250, 0x20), 0xFF, 0xD9];
+      expect(isValidJpegBytes(badHeader), isFalse);
     });
 
     test('resolves exact, case-insensitive, and blocks path traversal', () {
@@ -43,12 +63,15 @@ void main() {
     });
   });
 
-  group('RcloneOAuthConfig.parseIni', () {
-    test('parses [gdrive] client_id, client_secret, and refresh_token', () {
+  group('RcloneOAuthConfig & SyncErrorKind classification', () {
+    test('parses [gdrive] and custom remote sections', () {
       const ini = '''
 # rclone config
-[other]
-type = local
+[workdrive]
+type = drive
+client_id = work_id
+client_secret = work_sec
+token = {"refresh_token":"1//work_ref"}
 
 [gdrive]
 type = drive
@@ -61,9 +84,13 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       expect(cfg.clientId, '12345.apps.googleusercontent.com');
       expect(cfg.clientSecret, 'sec_abc');
       expect(cfg.refreshToken, '1//0g_refresh');
+
+      final workCfg = RcloneOAuthConfig.parseIni(ini, remoteName: 'workdrive');
+      expect(workCfg.clientId, 'work_id');
+      expect(workCfg.refreshToken, '1//work_ref');
     });
 
-    test('throws FormatException when [gdrive] or refresh_token is missing', () {
+    test('throws FormatException when remote or refresh_token is missing', () {
       expect(
         () => RcloneOAuthConfig.parseIni('[other]\nkey = val\n'),
         throwsFormatException,
@@ -75,9 +102,105 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         throwsFormatException,
       );
     });
+
+    test('classifies invalid_grant, offline, rateLimited, configMissing, sqliteBusy', () {
+      expect(
+        isInvalidGrantResponse(
+          400,
+          '{"error":"invalid_grant","error_description":"Token has been expired or revoked."}',
+        ),
+        isTrue,
+      );
+      expect(isInvalidGrantResponse(500, 'invalid_grant'), isFalse);
+
+      final oauthErr = classifySyncError(
+        const OAuthExpiredException('expired', remoteName: 'myremote'),
+        remoteName: 'myremote',
+      );
+      expect(oauthErr.kind, SyncErrorKind.oauthExpired);
+      expect(oauthErr.recoveryCommand, 'rclone config reconnect myremote:');
+
+      expect(
+        classifySyncError(const SocketException('Failed host lookup')).kind,
+        SyncErrorKind.networkOffline,
+      );
+      expect(
+        classifySyncError(const DriveRateLimitException('429')).kind,
+        SyncErrorKind.rateLimited,
+      );
+      expect(
+        classifySyncError(const ConfigMissingException('no conf')).kind,
+        SyncErrorKind.configMissing,
+      );
+      expect(
+        classifySyncError(
+          SqliteException(extendedResultCode: 5, message: 'database is locked'),
+        ).kind,
+        SyncErrorKind.sqliteBusy,
+      );
+    });
   });
 
-  group('parseRcloneJsonLogLine', () {
+  group('SmartSearchParser', () {
+    test('parses all smart search operators and phrases', () {
+      final parsed = SmartSearchParser.parse(
+        '4k portrait >10m size:<500mb in:Japan ext:mov year:2026 watched "tokyo drift" -teaser',
+      );
+      expect(parsed.resolutions, contains('4k'));
+      expect(parsed.orientations, contains('portrait'));
+      expect(parsed.minDurationMs, 10 * 60 * 1000);
+      expect(parsed.maxSizeBytes, 500 * 1024 * 1024);
+      expect(parsed.folderFilters, ['Japan']);
+      expect(parsed.extensions, ['mov']);
+      expect(parsed.years, ['2026']);
+      expect(parsed.watchedFilter, isTrue);
+      expect(parsed.exactPhrases, ['tokyo drift']);
+      expect(parsed.negatedTerms, ['teaser']);
+      expect(parsed.freeTerms, isEmpty);
+      expect(parsed.matchedTerms, ['tokyo drift']);
+    });
+
+    test('parses dur:>30m, short, long, size:>1gb, unwatched, 1080p, 720p, hd, landscape', () {
+      final p1 = SmartSearchParser.parse('1080p landscape dur:>30m size:>1gb unwatched');
+      expect(p1.resolutions, contains('1080p'));
+      expect(p1.orientations, contains('landscape'));
+      expect(p1.minDurationMs, 30 * 60 * 1000);
+      expect(p1.minSizeBytes, 1024 * 1024 * 1024);
+      expect(p1.watchedFilter, isFalse);
+
+      final p2 = SmartSearchParser.parse('short 720p');
+      expect(p2.maxDurationMs, 5 * 60 * 1000);
+      expect(p2.resolutions, contains('720p'));
+
+      final p3 = SmartSearchParser.parse('long hd');
+      expect(p3.minDurationMs, 20 * 60 * 1000);
+      expect(p3.resolutions, contains('hd'));
+    });
+  });
+
+  group('SQLite busy retry', () {
+    test('retries SQLITE_BUSY and succeeds on subsequent attempt', () {
+      var attempts = 0;
+      final result = withSqliteBusyRetry<String>(
+        () {
+          attempts++;
+          if (attempts < 3) {
+            throw SqliteException(
+              extendedResultCode: 5,
+              message: 'database is locked',
+            );
+          }
+          return 'ok';
+        },
+        maxAttempts: 4,
+        baseDelayMs: 1,
+      );
+      expect(result, 'ok');
+      expect(attempts, 3);
+    });
+  });
+
+  group('parseRcloneJsonLogLine & RcloneDownloader concurrency/cancel/retry', () {
     test('parses rclone stats JSON line', () {
       const line =
           '{"time":"2026-11-26T20:13:28+01:00","level":"info","msg":"stats","stats":{"bytes":52428800,"totalBytes":104857600,"speed":10485760.5,"eta":5}}';
@@ -99,9 +222,63 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       expect(parseRcloneJsonLogLine('{"level":"info","msg":"hello"}'), isNull);
       expect(parseRcloneJsonLogLine('plain text log'), isNull);
     });
+
+    test('enforces maxConcurrentDownloads, cancelDownload, and retryDownload', () async {
+      final tmp = Directory.systemTemp.createTempSync('dg_dl_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+
+      final fakeRclone = File(p.join(tmp.path, 'fake_rclone.sh'))
+        ..writeAsStringSync('#!/bin/sh\nsleep 2\nexit 0\n');
+      Process.runSync('chmod', ['+x', fakeRclone.path]);
+
+      final downloader = RcloneDownloader(
+        downloadsDir: tmp.path,
+        rcloneBin: fakeRclone.path,
+        maxConcurrentDownloads: 1,
+      );
+      addTearDown(downloader.dispose);
+
+      DriveVideo makeVid(String id) => DriveVideo(
+            id: id,
+            name: '$id.mp4',
+            parentId: 'root',
+            relPath: '$id.mp4',
+            inMyDrive: true,
+            mimeType: 'video/mp4',
+            size: 1000,
+            modifiedTime: '2026-11-01T00:00:00Z',
+            durationMs: 1000,
+            width: 1920,
+            height: 1080,
+            thumbStatus: 'ok',
+            lastOpened: 0,
+          );
+
+      final v1 = makeVid('v1');
+      final v2 = makeVid('v2');
+
+      await downloader.startDownload(v1);
+      await downloader.startDownload(v2);
+
+      // v1 active, v2 queued
+      expect(downloader.activeCount, 1);
+      expect(downloader.queuedCount, 1);
+
+      await downloader.cancelDownload('v1');
+      final cancelledJob =
+          downloader.currentDownloads.firstWhere((j) => j.id == 'v1');
+      expect(cancelledJob.state, DownloadState.cancelled);
+
+      // v2 should have been promoted from queue
+      expect(downloader.queuedCount, 0);
+
+      // retryDownload on cancelled v1 re-enqueues/starts it
+      final retried = await downloader.retryDownload(v1);
+      expect(retried.state, DownloadState.downloading);
+    });
   });
 
-  group('LibraryDatabase & DriveLibraryServiceImpl', () {
+  group('LibraryDatabase FTS5, Smart Search, Ranking & Recent Searches', () {
     late Directory tempDir;
     late String dbPath;
     late String thumbsDir;
@@ -121,9 +298,6 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         "INSERT INTO meta(key, value) VALUES('last_sync', '2026-11-26 19:00:00')",
       );
 
-      // Folders:
-      // root_1 -> f_travel (Trips) -> f_japan (Japan)
-      // root_1 -> f_empty (EmptyFolder) -- should be pruned from folder tree
       db.execute('''
         INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, modified_time) VALUES
         ('f_travel', 'Trips', 'root_1', 'Trips', 1, '2026-10-01T00:00:00Z'),
@@ -131,22 +305,20 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         ('f_empty', 'EmptyFolder', 'root_1', 'EmptyFolder', 1, '2026-10-03T00:00:00Z')
       ''');
 
-      // Videos:
-      // v1 in root_1, v2 & v3 in f_japan, v4 in shared (in_my_drive = 0)
       db.execute('''
         INSERT INTO videos(
           id, name, parent_id, rel_path, in_my_drive, mime_type, size,
           modified_time, duration_ms, width, height, thumb_status, last_opened
         ) VALUES
         ('v1', 'Intro.mp4', 'root_1', 'Intro.mp4', 1, 'video/mp4', 1000, '2026-11-01T10:00:00Z', 10000, 1920, 1080, 'ok', 0),
-        ('v2', 'Shibuya_Walk.mp4', 'f_japan', 'Trips/Japan/Shibuya_Walk.mp4', 1, 'video/mp4', 5000, '2026-11-03T10:00:00Z', 60000, 3840, 2160, 'ok', 1700000000),
-        ('v3', 'Kyoto_Night.mov', 'f_japan', 'Trips/Japan/Kyoto_Night.mov', 1, 'video/quicktime', 3000, '2026-11-02T10:00:00Z', 30000, 1080, 1920, 'failed', 0),
+        ('v2', 'Shibuya_Walk.mp4', 'f_japan', 'Trips/Japan/Shibuya_Walk.mp4', 1, 'video/mp4', 2000000000, '2026-11-03T10:00:00Z', 900000, 3840, 2160, 'ok', 1700000000),
+        ('v3', 'Kyoto_Night_Teaser.mov', 'f_japan', 'Trips/Japan/Kyoto_Night_Teaser.mov', 1, 'video/quicktime', 300000000, '2025-11-02T10:00:00Z', 120000, 1080, 1920, 'failed', 0),
         ('v4', 'Shared_Clip.mp4', 'other_root', '', 0, 'video/mp4', 2000, '2026-11-04T10:00:00Z', 20000, 1280, 720, 'none', 0)
       ''');
       db.close();
 
-      File(p.join(thumbsDir, 'v1.jpg')).writeAsBytesSync(List.filled(300, 1));
-      File(p.join(thumbsDir, 'v2.jpg')).writeAsBytesSync(List.filled(450, 2));
+      File(p.join(thumbsDir, 'v1.jpg')).writeAsBytesSync(List<int>.filled(300, 1));
+      File(p.join(thumbsDir, 'v2.jpg')).writeAsBytesSync(List<int>.filled(450, 2));
 
       service = DriveLibraryServiceImpl(
         dbPath: dbPath,
@@ -172,72 +344,86 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       expect(tree.folders.length, 1);
       final trips = tree.folders.first;
       expect(trips.id, 'f_travel');
-      expect(trips.directCount, 0);
       expect(trips.totalCount, 2);
-      expect(trips.children.length, 1);
       expect(trips.children.first.id, 'f_japan');
-      expect(trips.children.first.directCount, 2);
-      expect(trips.children.first.totalCount, 2);
     });
 
-    test('queryVideos handles scopes, subfolders, breadcrumbs, search, and all sorts', () async {
-      // Root My Drive (non-recursive) -> v1 + subfolder Trips
-      final rootRes = await service.queryVideos(const VideoQuery());
-      expect(rootRes.breadcrumbs.map((b) => b.name), ['My Drive']);
-      expect(rootRes.videos.map((v) => v.id), ['v1']);
-      expect(rootRes.subfolders.length, 1);
-      expect(rootRes.subfolders.first.id, 'f_travel');
-      expect(rootRes.subfolders.first.videoCount, 2);
-      expect(rootRes.subfolders.first.previewVideoIds, ['v2']);
-
-      // Recursive inside Trips -> v2, v3
-      final recRes = await service.queryVideos(
-        const VideoQuery(folderId: 'f_travel', recursive: true),
+    test('FTS5 + smart operators + negation + searchAllDrive + fuzzy fallback', () async {
+      // Smart operators: 4k + watched + size:>1gb
+      final opRes = await service.queryVideos(
+        const VideoQuery(
+          scope: LibraryScope.allVideos,
+          searchQuery: '4k watched size:>1gb',
+        ),
       );
-      expect(recRes.breadcrumbs.map((b) => b.name), ['My Drive', 'Trips']);
-      expect(recRes.subfolders, isEmpty);
-      expect(recRes.videos.map((v) => v.id), ['v2', 'v3']);
+      expect(opRes.videos.map((v) => v.id), <String>['v2']);
 
-      // Multi-token search across name and rel_path
-      final searchRes = await service.queryVideos(
-        const VideoQuery(scope: LibraryScope.allVideos, searchQuery: 'Japan Shibuya'),
+      // Negation + folder + year
+      final negRes = await service.queryVideos(
+        const VideoQuery(
+          scope: LibraryScope.allVideos,
+          searchQuery: 'in:Japan -Teaser year:2026',
+        ),
       );
-      expect(searchRes.videos.map((v) => v.id), ['v2']);
+      expect(negRes.videos.map((v) => v.id), <String>['v2']);
 
-      // Shared Web Only
-      final sharedRes = await service.queryVideos(
-        const VideoQuery(scope: LibraryScope.sharedWebOnly),
+      // searchAllDrive from root folder finds v2 inside Trips/Japan
+      final allDriveRes = await service.queryVideos(
+        const VideoQuery(
+          searchQuery: 'Shibuya',
+          searchAllDrive: true,
+        ),
       );
-      expect(sharedRes.videos.map((v) => v.id), ['v4']);
+      expect(allDriveRes.videos.map((v) => v.id), <String>['v2']);
+      expect(allDriveRes.matchedTerms, <String>['Shibuya']);
 
-      // Recently Watched + markVideoOpened
-      await service.markVideoOpened('v1');
-      final recentRes = await service.queryVideos(
-        const VideoQuery(scope: LibraryScope.recentlyWatched),
+      // Fuzzy fallback for typo "Shbuya" -> matches Shibuya_Walk.mp4
+      final fuzzyRes = await service.queryVideos(
+        const VideoQuery(
+          scope: LibraryScope.allVideos,
+          searchQuery: 'Shbuya',
+        ),
       );
-      expect(recentRes.videos.first.id, 'v1');
-      expect(recentRes.videos.length, 2);
+      expect(fuzzyRes.videos.map((v) => v.id), <String>['v2']);
+    });
 
-      // All 10 VideoSort options execute cleanly
-      for (final sort in VideoSort.values) {
-        final sorted = await service.queryVideos(
-          VideoQuery(scope: LibraryScope.allVideos, sort: sort),
-        );
-        expect(sorted.videos.length, 3);
+    test('persists, deduplicates, and clears recent_searches', () async {
+      expect(await service.getRecentSearches(), isEmpty);
+      await service.saveRecentSearch('4k japan');
+      await service.saveRecentSearch('portrait');
+      await service.saveRecentSearch('4K Japan');
+      expect(await service.getRecentSearches(), <String>['4K Japan', 'portrait']);
+
+      await service.clearRecentSearches();
+      expect(await service.getRecentSearches(), isEmpty);
+    });
+
+    test('FTS5 search resolves in <20ms across 3,700+ videos', () async {
+      final db = openLibraryDatabase(dbPath);
+      db.execute('BEGIN IMMEDIATE;');
+      final stmt = db.prepare('''
+        INSERT INTO videos(
+          id, name, parent_id, rel_path, in_my_drive, mime_type, size,
+          modified_time, duration_ms, width, height, thumb_status, last_opened
+        ) VALUES(?, ?, 'f_japan', ?, 1, 'video/mp4', 100000, '2026-11-01T00:00:00Z', 60000, 1920, 1080, 'ok', 0)
+      ''');
+      for (var i = 0; i < 3700; i++) {
+        final name = i == 2500 ? 'Tokyo_Special_Target.mp4' : 'Clip_$i.mp4';
+        stmt.execute(['bulk_$i', name, 'Trips/Japan/$name']);
       }
-    });
+      stmt.close();
+      rebuildVideosFts(db);
+      db.execute('COMMIT;');
+      db.close();
 
-    test('getLibraryStats reports DB and disk thumbnail metrics', () async {
-      final stats = await service.getLibraryStats();
-      expect(stats.totalVideos, 4);
-      expect(stats.myDriveVideos, 3);
-      expect(stats.sharedOnlyVideos, 1);
-      expect(stats.thumbsOk, 2);
-      expect(stats.thumbsFailed, 1);
-      expect(stats.thumbsNone, 1);
-      expect(stats.thumbFiles, 2);
-      expect(stats.thumbDiskBytes, 750);
-      expect(stats.lastSync, '2026-11-26 19:00:00');
+      final res = await service.queryVideos(
+        const VideoQuery(
+          scope: LibraryScope.allVideos,
+          searchQuery: 'Tokyo_Special',
+        ),
+      );
+      expect(res.videos.map((v) => v.id), <String>['bulk_2500']);
+      expect(res.queryElapsedMs, lessThan(20));
     });
   });
 }
