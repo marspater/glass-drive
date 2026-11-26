@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
@@ -450,6 +451,7 @@ class RcloneBackendSettings {
     required this.maxConcurrentDownloads,
     required this.thumbSyncConcurrency,
     required this.autoSyncOnLaunch,
+    this.enableRc = false,
   });
 
   factory RcloneBackendSettings.defaults({String? homeDir}) {
@@ -522,6 +524,7 @@ class RcloneBackendSettings {
           (json['thumbSyncConcurrency'] as int?) ?? d.thumbSyncConcurrency,
       autoSyncOnLaunch:
           (json['autoSyncOnLaunch'] as bool?) ?? d.autoSyncOnLaunch,
+      enableRc: (json['enableRc'] as bool?) ?? d.enableRc,
     );
   }
 
@@ -549,6 +552,12 @@ class RcloneBackendSettings {
   final int thumbSyncConcurrency;
   final bool autoSyncOnLaunch;
 
+  /// Serve rclone's remote control API on a private Unix socket.
+  final bool enableRc;
+
+  /// `sun_path` holds 104 bytes on macOS, one of which is the NUL.
+  static const int maxUnixSocketPathBytes = 103;
+
   RcloneBackendSettings copyWith({
     String? remoteName,
     String? rcloneBinaryPath,
@@ -573,6 +582,7 @@ class RcloneBackendSettings {
     int? maxConcurrentDownloads,
     int? thumbSyncConcurrency,
     bool? autoSyncOnLaunch,
+    bool? enableRc,
   }) {
     return RcloneBackendSettings(
       remoteName: remoteName ?? this.remoteName,
@@ -600,6 +610,7 @@ class RcloneBackendSettings {
           maxConcurrentDownloads ?? this.maxConcurrentDownloads,
       thumbSyncConcurrency: thumbSyncConcurrency ?? this.thumbSyncConcurrency,
       autoSyncOnLaunch: autoSyncOnLaunch ?? this.autoSyncOnLaunch,
+      enableRc: enableRc ?? this.enableRc,
     );
   }
 
@@ -627,6 +638,7 @@ class RcloneBackendSettings {
     'maxConcurrentDownloads': maxConcurrentDownloads,
     'thumbSyncConcurrency': thumbSyncConcurrency,
     'autoSyncOnLaunch': autoSyncOnLaunch,
+    'enableRc': enableRc,
   };
 
   static final RegExp _hostRegex = RegExp(r'^[a-zA-Z0-9.-]+$');
@@ -640,7 +652,8 @@ class RcloneBackendSettings {
     r'^[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,63}$',
   );
 
-  String? validate() {
+  /// [rcSocketPath] is checked only when [enableRc] is set and it is given.
+  String? validate({String? rcSocketPath}) {
     if (!remoteNameRegex.hasMatch(remoteName.trim())) {
       return 'Remote name must be 1-64 letters, digits, or _ . + @ - (no colon or spaces).';
     }
@@ -682,6 +695,11 @@ class RcloneBackendSettings {
     }
     if (thumbSyncConcurrency < 4 || thumbSyncConcurrency > 24) {
       return 'Thumbnail sync concurrency must be between 4 and 24.';
+    }
+    if (enableRc &&
+        rcSocketPath != null &&
+        utf8.encode(rcSocketPath).length > maxUnixSocketPathBytes) {
+      return 'The rclone control socket path is longer than $maxUnixSocketPathBytes bytes.';
     }
     return null;
   }

@@ -1,0 +1,148 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Fake rc server on a Unix socket that replies like rclone 1.76.
+void main() {
+  late Directory dir;
+  late HttpServer server;
+  late RcloneRcClient client;
+  final calls = <(String, Map<String, dynamic>)>[];
+
+  setUp(() async {
+    calls.clear();
+    // Short path: sun_path is 104 bytes.
+    dir = Directory.systemTemp.createTempSync('rc');
+    final sock = '${dir.path}/rc.sock';
+    server = await HttpServer.bind(
+      InternetAddress(sock, type: InternetAddressType.unix),
+      0,
+    );
+    server.listen((req) async {
+      final method = req.uri.path.substring(1);
+      final body = jsonDecode(await utf8.decodeStream(req)) as Map;
+      calls.add((method, body.cast<String, dynamic>()));
+      var status = 200;
+      Object reply;
+      switch (method) {
+        case 'rc/noop':
+          reply = body;
+        case 'operations/copyfile':
+          reply = {'jobid': 7, 'executeId': 'exec-1'};
+        case 'job/status' when body['jobid'] == 7:
+          reply = {
+            'id': 7,
+            'executeId': 'exec-1',
+            'group': 'task/1',
+            'finished': true,
+            'success': false,
+            'error': 'boom',
+          };
+        case 'job/status':
+          status = 500;
+          reply = {'error': 'job not found', 'status': 500};
+        case 'core/stats':
+          reply = {'bytes': 10, 'totalBytes': 30, 'speed': 1.5, 'errors': 0};
+        case 'operations/stat':
+          status = 403;
+          reply = {'error': 'authentication must be set up', 'status': 403};
+        default:
+          reply = {};
+      }
+      req.response
+        ..statusCode = status
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode(reply));
+      await req.response.close();
+    });
+    client = RcloneRcClient(sock, timeout: const Duration(seconds: 2));
+  });
+
+  tearDown(() async {
+    client.close();
+    await server.close(force: true);
+    dir.deleteSync(recursive: true);
+  });
+
+  test('disallowed methods never reach the socket', () async {
+    for (final m in [
+      'operations/delete',
+      'operations/purge',
+      'operations/deletefile',
+      'operations/movefile',
+      'config/dump',
+      'core/command',
+      'sync/sync',
+    ]) {
+      expect(() => client.call(m), throwsArgumentError, reason: m);
+    }
+    expect(calls, isEmpty);
+  });
+
+  test('isAvailable and noop round-trip', () async {
+    expect(await client.isAvailable(), isTrue);
+    expect(await client.call('rc/noop', {'a': 1}), {'a': 1});
+  });
+
+  test('isAvailable is false without a socket file', () async {
+    final missing = RcloneRcClient('${dir.path}/none.sock');
+    addTearDown(missing.close);
+    expect(await missing.isAvailable(), isFalse);
+  });
+
+  test('startJob sends _async, _group, _config and reads executeId', () async {
+    final job = await client.startJob(
+      'operations/copyfile',
+      {'srcFs': 'gdrive:', 'srcRemote': 'a', 'dstFs': '/d', 'dstRemote': 'a'},
+      group: 'task/1',
+      config: {'MultiThreadStreams': 4},
+    );
+    expect(job, (id: 7, executeId: 'exec-1'));
+    final sent = calls.single.$2;
+    expect(sent['_async'], isTrue);
+    expect(sent['_group'], 'task/1');
+    expect(sent['_config'], {'MultiThreadStreams': 4});
+  });
+
+  test('jobStatus parses a job and returns null when not found', () async {
+    final s = await client.jobStatus(7);
+    expect(s!.finished, isTrue);
+    expect(s.success, isFalse);
+    expect(s.error, 'boom');
+    expect(s.executeId, 'exec-1');
+    expect(await client.jobStatus(1), isNull);
+  });
+
+  test('error replies become RcException with status and message', () async {
+    await expectLater(
+      client.call('operations/stat', {'fs': 'x', 'remote': 'y'}),
+      throwsA(
+        isA<RcException>()
+            .having((e) => e.status, 'status', 403)
+            .having((e) => e.message, 'message', contains('authentication')),
+      ),
+    );
+  });
+
+  test('stats parses a group', () async {
+    final s = await client.stats('task/1');
+    expect((s.bytes, s.totalBytes, s.errors), (10, 30, 0));
+    expect(calls.single.$2, {'group': 'task/1'});
+  });
+
+  test('forget numbers repeated keys', () async {
+    await client.forget(dirs: ['a', 'b'], files: ['c']);
+    expect(calls.single.$2, {'dir': 'a', 'dir2': 'b', 'file': 'c'});
+  });
+
+  test('a dead server is a status-0 RcException', () async {
+    await server.close(force: true);
+    File('${dir.path}/rc.sock').createSync();
+    await expectLater(
+      client.call('rc/noop'),
+      throwsA(isA<RcException>().having((e) => e.status, 'status', 0)),
+    );
+  });
+}
