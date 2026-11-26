@@ -103,6 +103,15 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
 
   bool get isDark => brightness == Brightness.dark;
 
+  /// Recessed well behind code and log text.
+  Color get wellSurface =>
+      isDark ? p3Color(0.04, 0.048, 0.068) : p3Color(0.92, 0.935, 0.96);
+
+  /// Opaque dark chip behind toasts and tooltips, in both modes.
+  Color get overlaySurface => isDark
+      ? p3Color(0.12, 0.135, 0.175, 0.95)
+      : p3Color(0.10, 0.11, 0.14, 0.93);
+
   static final Color defaultAccentP3 = p3Color(0.06, 0.49, 1.0);
 
   static DriveGlassPalette dark(Color accent) {
@@ -383,9 +392,7 @@ abstract final class DriveGlassTheme {
         waitDuration: const Duration(milliseconds: 450),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: palette.isDark
-              ? p3Color(0.14, 0.16, 0.20, 0.96)
-              : p3Color(0.10, 0.11, 0.14, 0.92),
+          color: palette.overlaySurface,
           borderRadius: BorderRadius.circular(GlassRadii.small),
           border: Border.all(color: p3Color(1.0, 1.0, 1.0, 0.16), width: 0.75),
         ),

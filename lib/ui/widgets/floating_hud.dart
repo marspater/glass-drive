@@ -151,18 +151,15 @@ class _FloatingHudCard extends StatelessWidget {
                       ),
                     ),
                     if (hasFinishedDownloads)
-                      MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: GestureDetector(
-                          key: const Key('hud_clear_downloads_button'),
-                          onTap: controller.clearFinishedDownloads,
-                          child: Text(
-                            'Clear Finished',
-                            style: TextStyle(
-                              fontSize: GlassType.caption,
-                              fontWeight: FontWeight.w500,
-                              color: palette.accent,
-                            ),
+                      GlassPressable(
+                        key: const Key('hud_clear_downloads_button'),
+                        onTap: controller.clearFinishedDownloads,
+                        builder: (context, _, _) => Text(
+                          'Clear Finished',
+                          style: TextStyle(
+                            fontSize: GlassType.caption,
+                            fontWeight: FontWeight.w500,
+                            color: palette.accent,
                           ),
                         ),
                       ),
@@ -284,17 +281,14 @@ class _SyncHudSection extends StatelessWidget {
               if (isOauthExpired)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: onReconnectOauth,
-                      child: Text(
-                        'Reconnect',
-                        style: TextStyle(
-                          fontSize: GlassType.caption,
-                          fontWeight: FontWeight.w600,
-                          color: palette.accent,
-                        ),
+                  child: GlassPressable(
+                    onTap: onReconnectOauth,
+                    builder: (context, _, _) => Text(
+                      'Reconnect',
+                      style: TextStyle(
+                        fontSize: GlassType.caption,
+                        fontWeight: FontWeight.w600,
+                        color: palette.accent,
                       ),
                     ),
                   ),
@@ -302,31 +296,25 @@ class _SyncHudSection extends StatelessWidget {
               else if (isError)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: onRetry,
-                      child: Text(
-                        'Retry',
-                        style: TextStyle(
-                          fontSize: GlassType.caption,
-                          fontWeight: FontWeight.w600,
-                          color: palette.accent,
-                        ),
+                  child: GlassPressable(
+                    onTap: onRetry,
+                    builder: (context, _, _) => Text(
+                      'Retry',
+                      style: TextStyle(
+                        fontSize: GlassType.caption,
+                        fontWeight: FontWeight.w600,
+                        color: palette.accent,
                       ),
                     ),
                   ),
                 ),
-              MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  key: const Key('hud_dismiss_sync_button'),
-                  onTap: onDismiss,
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 14,
-                    color: palette.textTertiary,
-                  ),
+              GlassPressable(
+                key: const Key('hud_dismiss_sync_button'),
+                onTap: onDismiss,
+                builder: (context, _, _) => Icon(
+                  Icons.close_rounded,
+                  size: 14,
+                  color: palette.textTertiary,
                 ),
               ),
             ],
@@ -436,62 +424,53 @@ class _DownloadJobRow extends StatelessWidget {
               if (isDownloading)
                 Tooltip(
                   message: 'Cancel download',
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      key: Key('hud_cancel_download_${job.id}'),
-                      onTap: onCancel,
-                      child: Icon(
-                        Icons.cancel_rounded,
-                        size: 16,
-                        color: palette.textTertiary,
-                      ),
+                  child: GlassPressable(
+                    key: Key('hud_cancel_download_${job.id}'),
+                    onTap: onCancel,
+                    builder: (context, _, _) => Icon(
+                      Icons.cancel_rounded,
+                      size: 16,
+                      color: palette.textTertiary,
                     ),
                   ),
                 )
               else if (isDone)
                 Tooltip(
                   message: 'Reveal in Finder',
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: onReveal,
-                      child: Icon(
-                        Icons.check_circle_rounded,
-                        size: 16,
-                        color: palette.statusGreen,
-                      ),
+                  child: GlassPressable(
+                    onTap: onReveal,
+                    builder: (context, _, _) => Icon(
+                      Icons.check_circle_rounded,
+                      size: 16,
+                      color: palette.statusGreen,
                     ),
                   ),
                 )
               else if (isRetryable) ...<Widget>[
                 Tooltip(
                   message: 'Retry download',
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      key: Key('hud_retry_download_${job.id}'),
-                      onTap: onRetry,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
+                  child: GlassPressable(
+                    key: Key('hud_retry_download_${job.id}'),
+                    onTap: onRetry,
+                    builder: (context, _, _) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.accentSoft,
+                        borderRadius: BorderRadius.circular(GlassRadii.pill),
+                        border: Border.all(
+                          color: palette.accentBorder,
+                          width: 0.7,
                         ),
-                        decoration: BoxDecoration(
-                          color: palette.accentSoft,
-                          borderRadius: BorderRadius.circular(GlassRadii.pill),
-                          border: Border.all(
-                            color: palette.accentBorder,
-                            width: 0.7,
-                          ),
-                        ),
-                        child: Text(
-                          'Retry',
-                          style: TextStyle(
-                            fontSize: GlassType.caption,
-                            fontWeight: FontWeight.w600,
-                            color: palette.accent,
-                          ),
+                      ),
+                      child: Text(
+                        'Retry',
+                        style: TextStyle(
+                          fontSize: GlassType.caption,
+                          fontWeight: FontWeight.w600,
+                          color: palette.accent,
                         ),
                       ),
                     ),

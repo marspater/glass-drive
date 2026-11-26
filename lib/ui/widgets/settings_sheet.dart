@@ -1296,9 +1296,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                   key: const Key('settings_command_preview'),
                   padding: const EdgeInsets.all(11),
                   decoration: BoxDecoration(
-                    color: palette.isDark
-                        ? p3Color(0.04, 0.048, 0.068)
-                        : p3Color(0.92, 0.935, 0.96),
+                    color: palette.wellSurface,
                     borderRadius: BorderRadius.circular(GlassRadii.control),
                     border: Border.all(color: palette.hairlineBorder),
                   ),
@@ -1342,9 +1340,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 constraints: const BoxConstraints(maxHeight: 200),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: palette.isDark
-                      ? p3Color(0.04, 0.048, 0.068)
-                      : p3Color(0.92, 0.935, 0.96),
+                  color: palette.wellSurface,
                   borderRadius: BorderRadius.circular(GlassRadii.control),
                   border: Border.all(color: palette.hairlineBorder),
                 ),

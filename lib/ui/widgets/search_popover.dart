@@ -163,15 +163,12 @@ class SearchPopover extends StatelessWidget {
                   const SizedBox(width: 6),
                   Tooltip(
                     message: 'Close (Esc)',
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        onTap: onClose,
-                        child: Icon(
-                          Icons.close_rounded,
-                          size: 15,
-                          color: palette.textTertiary,
-                        ),
+                    child: GlassPressable(
+                      onTap: onClose,
+                      builder: (context, _, _) => Icon(
+                        Icons.close_rounded,
+                        size: 15,
+                        color: palette.textTertiary,
                       ),
                     ),
                   ),

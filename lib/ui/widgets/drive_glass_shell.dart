@@ -9,6 +9,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
 import '../utils/formatters.dart';
 import 'floating_hud.dart';
 import 'glass_overlay_scrollbar.dart';
@@ -1163,16 +1164,10 @@ class _FilterChipPill extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 5),
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: onClear,
-              child: Icon(
-                Icons.cancel_rounded,
-                size: 15,
-                color: palette.accent,
-              ),
-            ),
+          GlassPressable(
+            onTap: onClear,
+            builder: (context, _, _) =>
+                Icon(Icons.cancel_rounded, size: 15, color: palette.accent),
           ),
         ],
       ),
@@ -1389,9 +1384,7 @@ class _ToastStack extends StatelessWidget {
                   vertical: 9,
                 ),
                 decoration: BoxDecoration(
-                  color: palette.isDark
-                      ? p3Color(0.12, 0.135, 0.175, 0.95)
-                      : p3Color(0.10, 0.11, 0.14, 0.93),
+                  color: palette.overlaySurface,
                   borderRadius: BorderRadius.circular(GlassRadii.control),
                   border: Border.all(
                     color: toast.isError
