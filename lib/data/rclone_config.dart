@@ -3,7 +3,40 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-/// OAuth credentials extracted from `[gdrive]` in `~/.config/rclone/rclone.conf`.
+/// Thrown when Google OAuth returns `invalid_grant` (e.g. 7-day Testing-mode refresh token expiry).
+class OAuthExpiredException implements Exception {
+  const OAuthExpiredException(this.message, {required this.remoteName});
+
+  final String message;
+  final String remoteName;
+
+  String get recoveryCommand => 'rclone config reconnect $remoteName:';
+
+  @override
+  String toString() => message;
+}
+
+/// Thrown when `rclone.conf` or the requested remote section is missing.
+class ConfigMissingException implements Exception {
+  const ConfigMissingException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Thrown when Google Drive API rate limits or returns repeated 5xx errors.
+class DriveRateLimitException implements Exception {
+  const DriveRateLimitException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// OAuth credentials extracted from a remote section in `~/.config/rclone/rclone.conf`.
 class RcloneOAuthConfig {
   const RcloneOAuthConfig({
     required this.clientId,
@@ -15,8 +48,11 @@ class RcloneOAuthConfig {
   final String clientSecret;
   final String refreshToken;
 
-  /// Parses [iniContent] for the `[gdrive]` section without modifying any files.
-  factory RcloneOAuthConfig.parseIni(String iniContent) {
+  /// Parses [iniContent] for `[remoteName]` without modifying any files.
+  factory RcloneOAuthConfig.parseIni(
+    String iniContent, {
+    String remoteName = 'gdrive',
+  }) {
     final sections = <String, Map<String, String>>{};
     var currentSection = '';
 
@@ -38,28 +74,28 @@ class RcloneOAuthConfig {
           value;
     }
 
-    final gdrive = sections['gdrive'];
-    if (gdrive == null) {
-      throw const FormatException('Missing [gdrive] section in rclone.conf');
+    final remote = sections[remoteName];
+    if (remote == null) {
+      throw FormatException('Missing [$remoteName] section in rclone.conf');
     }
 
-    final clientId = (gdrive['client_id'] ?? '').trim();
-    final clientSecret = (gdrive['client_secret'] ?? '').trim();
-    final tokenRaw = (gdrive['token'] ?? '').trim();
+    final clientId = (remote['client_id'] ?? '').trim();
+    final clientSecret = (remote['client_secret'] ?? '').trim();
+    final tokenRaw = (remote['token'] ?? '').trim();
     if (clientId.isEmpty || clientSecret.isEmpty || tokenRaw.isEmpty) {
-      throw const FormatException(
-        'Missing OAuth client_id, client_secret, or token in [gdrive]',
+      throw FormatException(
+        'Missing OAuth client_id, client_secret, or token in [$remoteName]',
       );
     }
 
     final dynamic decoded = jsonDecode(tokenRaw);
     if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('Invalid token JSON in [gdrive]');
+      throw FormatException('Invalid token JSON in [$remoteName]');
     }
 
     final refreshToken = (decoded['refresh_token'] as String? ?? '').trim();
     if (refreshToken.isEmpty) {
-      throw const FormatException('Missing refresh_token in [gdrive] token');
+      throw FormatException('Missing refresh_token in [$remoteName] token');
     }
 
     return RcloneOAuthConfig(
@@ -69,24 +105,44 @@ class RcloneOAuthConfig {
     );
   }
 
-  /// Reads `[gdrive]` from [confPath] in read-only mode.
-  static RcloneOAuthConfig loadFromFile(String confPath) {
+  /// Reads `[remoteName]` from [confPath] in read-only mode.
+  static RcloneOAuthConfig loadFromFile(
+    String confPath, {
+    String remoteName = 'gdrive',
+  }) {
     final file = File(confPath);
     if (!file.existsSync()) {
-      throw FileSystemException('rclone.conf not found', confPath);
+      throw ConfigMissingException('rclone.conf not found at $confPath');
     }
-    return RcloneOAuthConfig.parseIni(file.readAsStringSync());
+    try {
+      return RcloneOAuthConfig.parseIni(
+        file.readAsStringSync(),
+        remoteName: remoteName,
+      );
+    } on FormatException catch (e) {
+      throw ConfigMissingException(e.message);
+    }
   }
+}
+
+/// Checks whether an OAuth HTTP error body indicates an expired/revoked refresh token.
+bool isInvalidGrantResponse(int statusCode, String body) {
+  if (statusCode != 400 && statusCode != 401) return false;
+  final lower = body.toLowerCase();
+  return lower.contains('invalid_grant') ||
+      lower.contains('token has been expired or revoked');
 }
 
 /// Manages Google OAuth2 access tokens refreshed from `rclone.conf` (read-only).
 class GoogleTokenManager {
   GoogleTokenManager({
     required this.rcloneConfPath,
+    this.remoteName = 'gdrive',
     http.Client? httpClient,
   }) : _client = httpClient ?? http.Client();
 
   final String rcloneConfPath;
+  final String remoteName;
   final http.Client _client;
 
   String? _accessToken;
@@ -115,11 +171,14 @@ class GoogleTokenManager {
   }
 
   Future<String> _refresh() async {
-    final cfg = RcloneOAuthConfig.loadFromFile(rcloneConfPath);
+    final cfg = RcloneOAuthConfig.loadFromFile(
+      rcloneConfPath,
+      remoteName: remoteName,
+    );
     final resp = await _client
         .post(
           Uri.parse('https://oauth2.googleapis.com/token'),
-          body: {
+          body: <String, String>{
             'client_id': cfg.clientId,
             'client_secret': cfg.clientSecret,
             'refresh_token': cfg.refreshToken,
@@ -129,6 +188,17 @@ class GoogleTokenManager {
         .timeout(const Duration(seconds: 20));
 
     if (resp.statusCode != 200) {
+      if (isInvalidGrantResponse(resp.statusCode, resp.body)) {
+        throw OAuthExpiredException(
+          'Google Drive OAuth token expired or revoked (invalid_grant).',
+          remoteName: remoteName,
+        );
+      }
+      if (resp.statusCode == 429 || resp.statusCode >= 500) {
+        throw DriveRateLimitException(
+          'OAuth server temporarily unavailable (${resp.statusCode}).',
+        );
+      }
       throw HttpException(
         'OAuth token refresh failed (${resp.statusCode}): ${resp.body}',
       );

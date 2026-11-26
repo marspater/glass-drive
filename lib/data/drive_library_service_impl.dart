@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/services/drive_library_service.dart';
 import 'drive_sync_isolate.dart';
@@ -27,6 +29,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         _downloader = RcloneDownloader(
           downloadsDir: downloadsDirPath ?? _defaultDownloadsDirPath(),
           rcloneBin: rcloneBin,
+          rcloneConfigPath: rcloneConfPath ?? _defaultRcloneConfPath(),
         ) {
     _db = LibraryDatabase(
       dbPath: _dbPath,
@@ -36,8 +39,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   final String _dbPath;
   final String _thumbsDirPath;
-  final String _mountDirPath;
-  final String _rcloneConfPath;
+  String _mountDirPath;
+  String _rcloneConfPath;
+  String _remoteName = 'gdrive';
+  int _thumbSyncConcurrency = 16;
 
   late final LibraryDatabase _db;
   final RcloneDownloader _downloader;
@@ -45,6 +50,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   final _syncController = StreamController<SyncStatus>.broadcast();
   SyncStatus _currentSyncStatus = const SyncStatus();
   bool _syncRunning = false;
+  bool _disposed = false;
+  Isolate? _activeSyncIsolate;
 
   static String get _home => Platform.environment['HOME'] ?? '/Users/marspater';
 
@@ -83,6 +90,17 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
+  void updateBackendSettings(RcloneBackendSettings settings) {
+    _mountDirPath = settings.mountDir;
+    _rcloneConfPath = settings.rcloneConfigPath;
+    _remoteName = settings.remoteName.trim().isEmpty
+        ? 'gdrive'
+        : settings.remoteName.trim();
+    _thumbSyncConcurrency = settings.thumbSyncConcurrency.clamp(4, 24);
+    _downloader.updateBackendSettings(settings);
+  }
+
+  @override
   Future<FolderTreeResult> getFolderTree() async {
     return _db.getFolderTree();
   }
@@ -115,7 +133,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   @override
   Future<bool> startSync({bool retryFailed = false}) async {
-    if (_syncRunning) return false;
+    if (_disposed || _syncRunning) return false;
     _syncRunning = true;
 
     const initial = SyncStatus(
@@ -135,17 +153,32 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         dbPath: _dbPath,
         thumbsDirPath: _thumbsDirPath,
         rcloneConfPath: _rcloneConfPath,
+        remoteName: _remoteName,
+        thumbSyncConcurrency: _thumbSyncConcurrency,
         retryFailed: retryFailed,
         onStatus: _emitSyncStatus,
+        onIsolateSpawned: (isolate) {
+          _activeSyncIsolate = isolate;
+        },
       );
-    } catch (e) {
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'DriveLibraryService',
+        'Background sync failed',
+        e,
+        st,
+      );
+      final classified = classifySyncError(e, remoteName: _remoteName);
       _emitSyncStatus(SyncStatus(
-        running: false,
         phase: SyncPhase.error,
         error: e.toString(),
+        errorKind: classified.kind,
+        recoveryActionLabel: classified.recoveryActionLabel,
+        recoveryCommand: classified.recoveryCommand,
         message: 'Sync error: $e',
       ));
     } finally {
+      _activeSyncIsolate = null;
       _syncRunning = false;
     }
   }
@@ -169,19 +202,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
-  void updateBackendSettings(RcloneBackendSettings settings) {}
-
-  @override
-  Future<DownloadJob> retryDownload(DriveVideo video) => startDownload(video);
-
-  @override
-  Future<List<String>> getRecentSearches() async => const <String>[];
-
-  @override
-  Future<void> saveRecentSearch(String query) async {}
-
-  @override
-  Future<void> clearRecentSearches() async {}
+  Future<DownloadJob> retryDownload(DriveVideo video) {
+    return _downloader.retryDownload(video);
+  }
 
   @override
   Future<void> cancelDownload(String videoId) {
@@ -194,7 +217,25 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
+  Future<List<String>> getRecentSearches() async {
+    return _db.getRecentSearches();
+  }
+
+  @override
+  Future<void> saveRecentSearch(String query) async {
+    _db.saveRecentSearch(query);
+  }
+
+  @override
+  Future<void> clearRecentSearches() async {
+    _db.clearRecentSearches();
+  }
+
+  @override
   Future<void> dispose() async {
+    _disposed = true;
+    _activeSyncIsolate?.kill();
+    _activeSyncIsolate = null;
     _db.close();
     await _downloader.dispose();
     await _syncController.close();
