@@ -1,4 +1,12 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+
+/// Enables continuous ambient motion (breathing mount pulse, loading shimmer,
+/// progress sheen) in the live app while keeping `flutter test` deterministic
+/// under `tester.pumpAndSettle()`.
+bool get isAmbientMotionEnabled =>
+    !Platform.environment.containsKey('FLUTTER_TEST');
 
 /// Concentric corner radii following Apple macOS 27 Liquid Glass geometry.
 abstract final class GlassRadii {
@@ -68,24 +76,24 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       brightness: Brightness.dark,
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.20),
-      accentBorder: accent.withValues(alpha: 0.52),
+      accentBorder: accent.withValues(alpha: 0.56),
       windowTint: const Color(0xFF0A0B0F),
-      canvasBackground: const Color(0xFF0F1116),
-      cardSurface: const Color(0xFF171A21),
-      cardHoverSurface: const Color(0xFF1E222B),
+      canvasBackground: const Color(0xFF0E1015),
+      cardSurface: const Color(0xFF171A22),
+      cardHoverSurface: const Color(0xFF1F232D),
       cardInsetSurface: const Color(0xFF111319),
-      controlSurface: Colors.white.withValues(alpha: 0.07),
-      controlHoverSurface: Colors.white.withValues(alpha: 0.12),
-      hairlineBorder: Colors.white.withValues(alpha: 0.085),
-      strongHairline: Colors.white.withValues(alpha: 0.16),
-      specularEdge: Colors.white.withValues(alpha: 0.18),
+      controlSurface: Colors.white.withValues(alpha: 0.075),
+      controlHoverSurface: Colors.white.withValues(alpha: 0.13),
+      hairlineBorder: Colors.white.withValues(alpha: 0.09),
+      strongHairline: Colors.white.withValues(alpha: 0.17),
+      specularEdge: Colors.white.withValues(alpha: 0.24),
       textPrimary: const Color(0xFFF3F5F9),
-      textSecondary: const Color(0xFFA2A8B8),
-      textTertiary: const Color(0xFF6E7485),
+      textSecondary: const Color(0xFFA4AAB9),
+      textTertiary: const Color(0xFF707688),
       statusGreen: const Color(0xFF30D158),
       statusAmber: const Color(0xFFFFD60A),
       statusRed: const Color(0xFFFF453A),
-      cardShadow: Colors.black.withValues(alpha: 0.42),
+      cardShadow: Colors.black.withValues(alpha: 0.46),
     );
   }
 
@@ -94,24 +102,24 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       brightness: Brightness.light,
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.14),
-      accentBorder: accent.withValues(alpha: 0.45),
+      accentBorder: accent.withValues(alpha: 0.48),
       windowTint: const Color(0xFFECEEF3),
       canvasBackground: const Color(0xFFF4F6FA),
       cardSurface: const Color(0xFFFFFFFF),
       cardHoverSurface: const Color(0xFFFDFEFF),
       cardInsetSurface: const Color(0xFFEBEFF5),
-      controlSurface: Colors.black.withValues(alpha: 0.045),
-      controlHoverSurface: Colors.black.withValues(alpha: 0.08),
+      controlSurface: Colors.black.withValues(alpha: 0.048),
+      controlHoverSurface: Colors.black.withValues(alpha: 0.085),
       hairlineBorder: Colors.black.withValues(alpha: 0.075),
       strongHairline: Colors.black.withValues(alpha: 0.14),
-      specularEdge: Colors.white.withValues(alpha: 0.85),
+      specularEdge: Colors.white.withValues(alpha: 0.90),
       textPrimary: const Color(0xFF14161D),
-      textSecondary: const Color(0xFF565D6E),
-      textTertiary: const Color(0xFF848B9B),
+      textSecondary: const Color(0xFF555C6D),
+      textTertiary: const Color(0xFF838A9B),
       statusGreen: const Color(0xFF248A3D),
       statusAmber: const Color(0xFFB25000),
       statusRed: const Color(0xFFD70015),
-      cardShadow: const Color(0xFF1B2436).withValues(alpha: 0.10),
+      cardShadow: const Color(0xFF1B2436).withValues(alpha: 0.11),
     );
   }
 
@@ -237,11 +245,11 @@ abstract final class DriveGlassTheme {
     );
 
     final baseTextTheme = ThemeData(brightness: brightness).textTheme.apply(
-      fontFamily: textFont,
-      fontFamilyFallback: fontFallback,
-      bodyColor: palette.textPrimary,
-      displayColor: palette.textPrimary,
-    );
+          fontFamily: textFont,
+          fontFamilyFallback: fontFallback,
+          bodyColor: palette.textPrimary,
+          displayColor: palette.textPrimary,
+        );
 
     return ThemeData(
       useMaterial3: true,
@@ -327,8 +335,9 @@ abstract final class DriveGlassTheme {
         color: palette.isDark
             ? const Color(0xFF1F222C).withValues(alpha: 0.97)
             : const Color(0xFFFCFDFF).withValues(alpha: 0.98),
-        elevation: 14,
-        shadowColor: Colors.black.withValues(alpha: palette.isDark ? 0.55 : 0.18),
+        elevation: 16,
+        shadowColor:
+            Colors.black.withValues(alpha: palette.isDark ? 0.55 : 0.18),
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
@@ -353,20 +362,123 @@ abstract final class DriveGlassTheme {
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
       ),
       scrollbarTheme: ScrollbarThemeData(
-        thickness: WidgetStateProperty.all(6),
+        thickness: WidgetStateProperty.resolveWith((states) {
+          final active = states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.dragged);
+          return active ? 7.0 : 5.0;
+        }),
         radius: const Radius.circular(99),
+        crossAxisMargin: 3,
+        mainAxisMargin: 8,
         thumbColor: WidgetStateProperty.resolveWith((states) {
           final hovered = states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.dragged);
           if (palette.isDark) {
-            return Colors.white.withValues(alpha: hovered ? 0.34 : 0.18);
+            return Colors.white.withValues(alpha: hovered ? 0.42 : 0.20);
           }
-          return Colors.black.withValues(alpha: hovered ? 0.32 : 0.16);
+          return Colors.black.withValues(alpha: hovered ? 0.36 : 0.16);
         }),
       ),
       extensions: <ThemeExtension<dynamic>>[palette],
     );
   }
+}
+
+/// Paints a top-lit Liquid Glass specular hairline border and inner luminance
+/// sheen around major glass surfaces (sidebar, toolbar, HUD, popover).
+class SpecularGlassFrame extends StatelessWidget {
+  const SpecularGlassFrame({
+    super.key,
+    required this.palette,
+    required this.borderRadius,
+    required this.child,
+    this.elevated = false,
+  });
+
+  final DriveGlassPalette palette;
+  final BorderRadius borderRadius;
+  final Widget child;
+  final bool elevated;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      foregroundPainter: _SpecularRimPainter(
+        isDark: palette.isDark,
+        borderRadius: borderRadius,
+        elevated: elevated,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: borderRadius,
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: palette.isDark
+                ? <Color>[
+                    Colors.white.withValues(alpha: elevated ? 0.09 : 0.06),
+                    Colors.white.withValues(alpha: 0.015),
+                    Colors.black.withValues(alpha: 0.04),
+                  ]
+                : <Color>[
+                    Colors.white.withValues(alpha: elevated ? 0.52 : 0.36),
+                    Colors.white.withValues(alpha: 0.10),
+                    Colors.white.withValues(alpha: 0.02),
+                  ],
+            stops: const <double>[0.0, 0.35, 1.0],
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _SpecularRimPainter extends CustomPainter {
+  const _SpecularRimPainter({
+    required this.isDark,
+    required this.borderRadius,
+    required this.elevated,
+  });
+
+  final bool isDark;
+  final BorderRadius borderRadius;
+  final bool elevated;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final rRect = borderRadius.toRRect(rect).deflate(0.5);
+
+    final strokePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: isDark
+            ? <Color>[
+                Colors.white.withValues(alpha: elevated ? 0.28 : 0.22),
+                Colors.white.withValues(alpha: elevated ? 0.11 : 0.08),
+                Colors.white.withValues(alpha: elevated ? 0.08 : 0.05),
+              ]
+            : <Color>[
+                Colors.white.withValues(alpha: elevated ? 0.95 : 0.85),
+                Colors.black.withValues(alpha: 0.08),
+                Colors.black.withValues(alpha: 0.11),
+              ],
+        stops: const <double>[0.0, 0.45, 1.0],
+      ).createShader(rect);
+
+    canvas.drawRRect(rRect, strokePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpecularRimPainter oldDelegate) =>
+      oldDelegate.isDark != isDark ||
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.elevated != elevated;
 }
 
 /// Subtle specular top-edge & hairline decoration layered inside glass chrome.
@@ -379,8 +491,8 @@ BoxDecoration glassChromeDecoration({
     borderRadius: borderRadius,
     border: Border.all(
       color: palette.isDark
-          ? Colors.white.withValues(alpha: elevated ? 0.15 : 0.10)
-          : Colors.white.withValues(alpha: elevated ? 0.80 : 0.65),
+          ? Colors.white.withValues(alpha: elevated ? 0.16 : 0.11)
+          : Colors.white.withValues(alpha: elevated ? 0.82 : 0.68),
       width: 0.85,
     ),
     gradient: LinearGradient(
@@ -388,11 +500,11 @@ BoxDecoration glassChromeDecoration({
       end: Alignment.bottomCenter,
       colors: palette.isDark
           ? <Color>[
-              Colors.white.withValues(alpha: elevated ? 0.08 : 0.05),
+              Colors.white.withValues(alpha: elevated ? 0.085 : 0.055),
               Colors.white.withValues(alpha: 0.01),
             ]
           : <Color>[
-              Colors.white.withValues(alpha: elevated ? 0.45 : 0.30),
+              Colors.white.withValues(alpha: elevated ? 0.46 : 0.30),
               Colors.white.withValues(alpha: 0.08),
             ],
     ),

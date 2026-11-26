@@ -41,11 +41,13 @@ class GalleryController extends ChangeNotifier {
   static const double maxCardWidth = 360.0;
   static const double defaultCardWidth = 240.0;
   static const Duration searchDebounceDuration = Duration(milliseconds: 180);
+  static const Duration syncAutoDismissDuration = Duration(seconds: 4);
 
   StreamSubscription<int>? _accentSub;
   StreamSubscription<SyncStatus>? _syncSub;
   StreamSubscription<List<DownloadJob>>? _downloadsSub;
   Timer? _searchDebounce;
+  Timer? _syncAutoDismissTimer;
   final Map<int, Timer> _toastTimers = <int, Timer>{};
   int _nextToastId = 1;
   int _queryToken = 0;
@@ -165,8 +167,19 @@ class GalleryController extends ChangeNotifier {
     final finishedNow = _wasSyncRunning && !status.running;
     _wasSyncRunning = status.running;
     _syncStatus = status;
+    _syncAutoDismissTimer?.cancel();
+
     if (status.running || status.phase == SyncPhase.error) {
       _syncBannerDismissed = false;
+    } else if (status.phase == SyncPhase.done) {
+      _syncBannerDismissed = false;
+      _syncAutoDismissTimer = Timer(syncAutoDismissDuration, () {
+        if (_disposed) return;
+        if (!_syncStatus.running && _syncStatus.phase == SyncPhase.done) {
+          _syncBannerDismissed = true;
+          _notify();
+        }
+      });
     }
     _notify();
 
@@ -404,6 +417,7 @@ class GalleryController extends ChangeNotifier {
   }
 
   void dismissSyncBanner() {
+    _syncAutoDismissTimer?.cancel();
     _syncBannerDismissed = true;
     _notify();
   }
@@ -708,6 +722,7 @@ class GalleryController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _searchDebounce?.cancel();
+    _syncAutoDismissTimer?.cancel();
     for (final timer in _toastTimers.values) {
       timer.cancel();
     }

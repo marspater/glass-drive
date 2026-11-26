@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +19,8 @@ import 'video_card.dart';
 import 'video_inspector_sheet.dart';
 
 /// Main workspace shell integrating native macOS `PlatformMenuBar`, keyboard
-/// ergonomics, Hybrid Liquid Glass chrome, and the 120Hz virtualized video grid.
+/// ergonomics, Hybrid Liquid Glass chrome, smooth top scroll scrim, 180ms
+/// cross-fade view transitions, spring modal overlays, and 120Hz virtualized grid.
 class DriveGlassShell extends StatefulWidget {
   const DriveGlassShell({
     super.key,
@@ -37,14 +39,12 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'search');
   final FocusNode _workspaceFocusNode = FocusNode(debugLabel: 'workspace');
-  final ScrollController _scrollController = ScrollController();
 
   @override
   void dispose() {
     _searchController.dispose();
     _searchFocusNode.dispose();
     _workspaceFocusNode.dispose();
-    _scrollController.dispose();
     super.dispose();
   }
 
@@ -358,6 +358,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final palette = DriveGlassPalette.of(context);
+    final viewKey = '${controller.query.scope.name}:${controller.query.folderId}';
 
     final shortcuts = <ShortcutActivator, VoidCallback>{
       const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _focusSearch,
@@ -387,6 +388,26 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       },
     };
 
+    Widget? activeModal;
+    VoidCallback? modalDismiss;
+    String modalKey = 'none';
+    if (controller.settingsOpen) {
+      modalKey = 'settings';
+      modalDismiss = controller.closeSettings;
+      activeModal = SettingsSheet(
+        controller: controller,
+        hostBridge: widget.hostBridge,
+      );
+    } else if (controller.inspectorVideo != null) {
+      modalKey = 'inspector_${controller.inspectorVideo!.id}';
+      modalDismiss = controller.closeInspector;
+      activeModal = VideoInspectorSheet(
+        video: controller.inspectorVideo!,
+        controller: controller,
+        hostBridge: widget.hostBridge,
+      );
+    }
+
     return PlatformMenuBar(
       menus: _buildPlatformMenus(controller),
       child: CallbackShortcuts(
@@ -409,10 +430,46 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                     Expanded(
                       child: Stack(
                         children: <Widget>[
-                          _GalleryContentGrid(
-                            controller: controller,
-                            scrollController: _scrollController,
-                            onClearSearch: _clearSearch,
+                          // Cross-fade view transitions across scope/folder switches.
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            switchInCurve: Curves.easeOut,
+                            switchOutCurve: Curves.easeIn,
+                            child: _GalleryContentGrid(
+                              key: ValueKey<String>(viewKey),
+                              controller: controller,
+                              onClearSearch: _clearSearch,
+                            ),
+                          ),
+                          // Progressive top fade scrim so scrolled thumbnails melt
+                          // softly behind the floating Liquid Glass toolbar.
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            height: 82,
+                            child: IgnorePointer(
+                              child: DecoratedBox(
+                                key: const Key('content_top_scroll_scrim'),
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: <Color>[
+                                      palette.canvasBackground
+                                          .withValues(alpha: 0.96),
+                                      palette.canvasBackground
+                                          .withValues(alpha: 0.76),
+                                      palette.canvasBackground
+                                          .withValues(alpha: 0.30),
+                                      palette.canvasBackground
+                                          .withValues(alpha: 0.0),
+                                    ],
+                                    stops: const <double>[0.0, 0.42, 0.76, 1.0],
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                           Positioned(
                             top: 10,
@@ -448,25 +505,34 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                     ),
                   ],
                 ),
-                // Settings Popover / Sheet overlay
-                if (controller.settingsOpen)
-                  _ModalScrim(
-                    onDismiss: controller.closeSettings,
-                    child: SettingsSheet(
-                      controller: controller,
-                      hostBridge: widget.hostBridge,
-                    ),
+                // Spring-animated modal overlay with blurred scrim for Settings / Inspector.
+                Positioned.fill(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    reverseDuration: const Duration(milliseconds: 160),
+                    switchInCurve: Curves.linear,
+                    switchOutCurve: Curves.linear,
+                    transitionBuilder: (child, animation) {
+                      return FadeTransition(
+                        opacity: CurvedAnimation(
+                          parent: animation,
+                          curve: Curves.easeOut,
+                          reverseCurve: Curves.easeIn,
+                        ),
+                        child: child,
+                      );
+                    },
+                    child: activeModal != null
+                        ? _ModalScrim(
+                            key: ValueKey<String>(modalKey),
+                            onDismiss: modalDismiss!,
+                            child: activeModal,
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey<String>('modal_none'),
+                          ),
                   ),
-                // Fallback Video Inspector overlay (Quick Look for offline/shared)
-                if (controller.inspectorVideo != null)
-                  _ModalScrim(
-                    onDismiss: controller.closeInspector,
-                    child: VideoInspectorSheet(
-                      video: controller.inspectorVideo!,
-                      controller: controller,
-                      hostBridge: widget.hostBridge,
-                    ),
-                  ),
+                ),
               ],
             ),
           ),
@@ -476,19 +542,32 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   }
 }
 
-class _GalleryContentGrid extends StatelessWidget {
+class _GalleryContentGrid extends StatefulWidget {
   const _GalleryContentGrid({
+    super.key,
     required this.controller,
-    required this.scrollController,
     required this.onClearSearch,
   });
 
   final GalleryController controller;
-  final ScrollController scrollController;
   final VoidCallback onClearSearch;
 
   @override
+  State<_GalleryContentGrid> createState() => _GalleryContentGridState();
+}
+
+class _GalleryContentGridState extends State<_GalleryContentGrid> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     final palette = DriveGlassPalette.of(context);
     final subfolders = controller.subfolders;
     final videos = controller.videos;
@@ -528,15 +607,24 @@ class _GalleryContentGrid extends StatelessWidget {
                 folderCrossAxisCount;
         final folderCardExtent = (actualFolderCardWidth * 9 / 16) + 42.0;
 
-        return Scrollbar(
-          controller: scrollController,
+        return RawScrollbar(
+          controller: _scrollController,
+          thickness: 6,
+          radius: const Radius.circular(99),
+          crossAxisMargin: 3,
+          mainAxisMargin: GlassToolbar.height + 16,
+          thumbColor: palette.isDark
+              ? Colors.white.withValues(alpha: 0.24)
+              : Colors.black.withValues(alpha: 0.22),
+          fadeDuration: const Duration(milliseconds: 220),
+          timeToFade: const Duration(milliseconds: 900),
           child: CustomScrollView(
             key: const Key('gallery_scroll_view'),
-            controller: scrollController,
+            controller: _scrollController,
             scrollCacheExtent: const ScrollCacheExtent.pixels(600),
             slivers: <Widget>[
               // Spacer so initial content clears the floating GlassToolbar while
-              // scrolling underneath it.
+              // scrolling smoothly beneath the top scrim.
               const SliverToBoxAdapter(
                 child: SizedBox(height: GlassToolbar.height + 24),
               ),
@@ -642,7 +730,7 @@ class _GalleryContentGrid extends StatelessWidget {
                           ? _FilterChipPill(
                               label: 'Search: "${controller.query.searchQuery}"',
                               palette: palette,
-                              onClear: onClearSearch,
+                              onClear: widget.onClearSearch,
                             )
                           : null,
                     ),
@@ -696,7 +784,7 @@ class _GalleryContentGrid extends StatelessWidget {
                     child: _EmptyGalleryState(
                       controller: controller,
                       palette: palette,
-                      onClearSearch: onClearSearch,
+                      onClearSearch: widget.onClearSearch,
                     ),
                   ),
                 const SliverToBoxAdapter(child: SizedBox(height: 112)),
@@ -837,69 +925,127 @@ class _EmptyGalleryState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasSearch = controller.query.searchQuery.isNotEmpty;
+    final scope = controller.query.scope;
+    final isAtMyDriveRoot =
+        scope == LibraryScope.myDrive && controller.query.folderId.isEmpty;
     final canEnableRecursive =
-        controller.query.scope == LibraryScope.myDrive &&
-            !controller.query.recursive;
+        scope == LibraryScope.myDrive && !controller.query.recursive;
+
+    final IconData icon;
+    final String title;
+    final String subtitle;
+
+    if (hasSearch) {
+      icon = Icons.search_off_rounded;
+      title = 'No matching videos';
+      subtitle = 'No videos match "${controller.query.searchQuery}".';
+    } else if (scope == LibraryScope.recentlyWatched) {
+      icon = Icons.history_rounded;
+      title = 'Nothing watched yet';
+      subtitle = 'Videos you play in IINA will appear here automatically.';
+    } else if (scope == LibraryScope.sharedWebOnly) {
+      icon = Icons.people_outline_rounded;
+      title = 'No shared web-only videos';
+      subtitle = 'Shared videos outside My Drive will appear here.';
+    } else {
+      icon = Icons.movie_creation_outlined;
+      title = 'No videos in this folder';
+      subtitle = 'Try enabling Include Subfolders or running Incremental Sync.';
+    }
 
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                color: palette.controlSurface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: palette.hairlineBorder),
-              ),
-              child: Icon(
-                Icons.movie_creation_outlined,
-                size: 26,
-                color: palette.textTertiary,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'No videos found',
-              style: TextStyle(
-                fontFamily: DriveGlassTheme.displayFont,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: palette.textPrimary,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              hasSearch
-                  ? 'No videos match "${controller.query.searchQuery}".'
-                  : 'Try enabling Include Subfolders or running Incremental Sync.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12.5, color: palette.textSecondary),
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 10,
-              children: <Widget>[
-                if (hasSearch)
-                  OutlinedButton(
-                    onPressed: onClearSearch,
-                    child: const Text('Clear Search'),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            key: const Key('empty_gallery_state'),
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[
+                      palette.controlHoverSurface,
+                      palette.controlSurface,
+                    ],
                   ),
-                if (canEnableRecursive)
-                  FilledButton(
-                    onPressed: () => controller.setRecursive(true),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: palette.accent,
-                      foregroundColor: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: palette.strongHairline, width: 0.8),
+                ),
+                child: Icon(
+                  icon,
+                  size: 28,
+                  color: palette.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: DriveGlassTheme.displayFont,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.25,
+                  color: palette.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.4,
+                  color: palette.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 10,
+                runSpacing: 8,
+                children: <Widget>[
+                  if (hasSearch)
+                    FilledButton.icon(
+                      key: const Key('empty_clear_search_button'),
+                      onPressed: onClearSearch,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: palette.accent,
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.close_rounded, size: 15),
+                      label: const Text('Clear Search'),
                     ),
-                    child: const Text('Include Subfolders'),
-                  ),
-              ],
-            ),
-          ],
+                  if (canEnableRecursive && !hasSearch)
+                    FilledButton.icon(
+                      onPressed: () => controller.setRecursive(true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: palette.accent,
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.layers_rounded, size: 15),
+                      label: const Text('Include Subfolders'),
+                    ),
+                  if (!isAtMyDriveRoot)
+                    OutlinedButton.icon(
+                      key: const Key('empty_browse_mydrive_button'),
+                      onPressed: () {
+                        if (hasSearch) onClearSearch();
+                        controller.selectScope(LibraryScope.myDrive);
+                      },
+                      icon: const Icon(Icons.folder_rounded, size: 15),
+                      label: const Text('Browse My Drive'),
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -908,6 +1054,7 @@ class _EmptyGalleryState extends StatelessWidget {
 
 class _ModalScrim extends StatelessWidget {
   const _ModalScrim({
+    super.key,
     required this.onDismiss,
     required this.child,
   });
@@ -917,25 +1064,38 @@ class _ModalScrim extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Positioned.fill(
-      child: Stack(
-        children: <Widget>[
-          GestureDetector(
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(
+          child: GestureDetector(
             key: const Key('modal_scrim'),
             behavior: HitTestBehavior.opaque,
             onTap: onDismiss,
-            child: ColoredBox(
-              color: Colors.black.withValues(alpha: 0.42),
+            child: ClipRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                child: ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.36),
+                ),
+              ),
             ),
           ),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
+        ),
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween<double>(begin: 0.94, end: 1.0),
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutBack,
+              builder: (context, scale, modalChild) {
+                return Transform.scale(scale: scale, child: modalChild);
+              },
               child: child,
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

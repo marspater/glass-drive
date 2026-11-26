@@ -28,6 +28,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   final List<String> copiedTexts = <String>[];
   final List<String> windowTitles = <String>[];
   final List<GlassVariant> builtGlassVariants = <GlassVariant>[];
+  int windowDragCalls = 0;
 
   void emitAccentColor(int argb) {
     accentController.add(argb);
@@ -77,6 +78,11 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   @override
   Future<void> setWindowTitle(String title) async {
     windowTitles.add(title);
+  }
+
+  @override
+  Future<void> performWindowDrag() async {
+    windowDragCalls++;
   }
 
   @override

@@ -65,12 +65,17 @@ void main() {
         expect(cache.maximumSize, 600);
         expect(cache.maximumSizeBytes, 180 << 20);
 
-        // Verify 44px traffic-light safe top padding in sidebar.
+        // Verify 44px traffic-light safe top padding in sidebar and custom prism emblem.
         final spacer = tester.widget<SizedBox>(
           find.byKey(const Key('sidebar_traffic_light_spacer')),
         );
         expect(spacer.height, GlassSidebar.trafficLightTopClearance);
         expect(spacer.height, greaterThanOrEqualTo(44.0));
+        expect(find.byKey(const Key('sidebar_prism_emblem')), findsOneWidget);
+        expect(
+          find.byKey(const Key('content_top_scroll_scrim')),
+          findsOneWidget,
+        );
 
         // Verify Hybrid Liquid Glass Rule: ONLY structural chrome mounts
         // buildGlassSurface (1 sidebar + 1 toolbar when HUD/Settings closed),
@@ -441,16 +446,32 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('settings_sheet_surface')), findsOneWidget);
+        expect(
+          find.byKey(const Key('settings_storage_comparison_bar')),
+          findsOneWidget,
+        );
         expect(find.text('Permanent Thumbnail Store'), findsOneWidget);
         expect(find.text('VFS Streaming Cache'), findsOneWidget);
-        expect(find.text('148 MB'), findsOneWidget);
-        expect(find.text('512 MB'), findsOneWidget);
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('settings_thumb_store_size')))
+              .data,
+          '148 MB',
+        );
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('settings_vfs_cache_size')))
+              .data,
+          '512 MB',
+        );
         expect(find.text('Policy: 24h sliding'), findsOneWidget);
 
-        // Restart / Remount button calls MountController.startOrRestartMount.
+        // Restart / Remount button calls MountController.startOrRestartMount
+        // and displays tactile completion feedback.
         await tester.tap(find.byKey(const Key('settings_remount_button')));
         await tester.pumpAndSettle();
         expect(env.mount.startOrRestartCalls, 1);
+        expect(find.text('Remounted'), findsOneWidget);
 
         // Clear Streaming Cache requires explicit confirmation before deleting.
         await tester.tap(find.byKey(const Key('settings_clear_vfs_button')));
@@ -466,11 +487,22 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(env.mount.clearVfsCalls, 1);
-        expect(find.text('0 B'), findsOneWidget);
+        expect(find.text('Cache Cleared'), findsOneWidget);
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('settings_vfs_cache_size')))
+              .data,
+          '0 B',
+        );
         // Permanent thumbnail store remains untouched.
-        expect(find.text('148 MB'), findsOneWidget);
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('settings_thumb_store_size')))
+              .data,
+          '148 MB',
+        );
 
-        // Update MOUNT_HOST validates and submits cleanly.
+        // Update MOUNT_HOST validates and submits cleanly with completion state.
         final hostField = find.byKey(const Key('settings_mount_host_field'));
         final saveHostBtn = find.byKey(const Key('settings_save_host_button'));
         await tester.ensureVisible(hostField);
@@ -481,11 +513,139 @@ void main() {
         await tester.tap(saveHostBtn);
         await tester.pumpAndSettle();
         expect(env.mount.updatedHosts, <String>['drive-glass.localhost']);
+        expect(find.text('Saved'), findsOneWidget);
 
         // Esc closes Settings popover.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('settings_sheet_surface')), findsNothing);
+      },
+    );
+  });
+
+  group('Visual Polish — Window Drag, Watched Dot, Auto-Dismiss HUD & Empty States',
+      () {
+    testWidgets(
+      'triggers native window drag from sidebar header and toolbar empty regions',
+      (tester) async {
+        final env = await pumpDriveGlass(tester);
+
+        await tester.drag(
+          find.byKey(const Key('sidebar_drag_region')),
+          const Offset(24, 8),
+        );
+        await tester.pump();
+        expect(env.host.windowDragCalls, greaterThanOrEqualTo(1));
+
+        final afterSidebarDrag = env.host.windowDragCalls;
+        await tester.drag(
+          find.byKey(const Key('toolbar_drag_region')),
+          const Offset(24, 6),
+        );
+        await tester.pump();
+        expect(env.host.windowDragCalls, greaterThan(afterSidebarDrag));
+      },
+    );
+
+    testWidgets(
+      'displays watched dot only for opened videos and frosted subfolder video count pill',
+      (tester) async {
+        await pumpDriveGlass(tester);
+
+        // vid_root_4k has lastOpened > 0; vid_root_portrait has lastOpened == 0.
+        expect(
+          find.byKey(const Key('video_watched_dot_vid_root_4k')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('video_watched_dot_vid_root_portrait')),
+          findsNothing,
+        );
+
+        // Subfolder mosaic cards show frosted video count pills.
+        expect(find.text('2 videos'), findsOneWidget);
+        expect(find.text('1 video'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'auto-dismisses completed sync HUD after 4s while keeping sync errors pinned until dismissed',
+      (tester) async {
+        final env = await pumpDriveGlass(tester);
+
+        await tester.tap(find.byKey(const Key('toolbar_sync_button')));
+        await tester.pump();
+        expect(find.byKey(const Key('floating_hud_surface')), findsOneWidget);
+
+        // Complete sync -> HUD visible immediately, then auto-dismisses after 4s.
+        env.library.emitSyncStatus(
+          const SyncStatus(
+            running: false,
+            phase: SyncPhase.done,
+            message: 'Up to date — 6 videos indexed',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Up to date — 6 videos indexed'), findsOneWidget);
+
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('floating_hud_surface')), findsNothing);
+
+        // Sync error stays pinned even after 5 seconds until manually dismissed.
+        env.library.emitSyncStatus(
+          const SyncStatus(
+            running: false,
+            phase: SyncPhase.error,
+            error: 'Network timeout',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('floating_hud_surface')), findsOneWidget);
+        expect(find.text('Network timeout'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('hud_dismiss_sync_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('floating_hud_surface')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'renders refined empty states with Clear Search and Browse My Drive quick actions',
+      (tester) async {
+        await pumpDriveGlass(tester);
+
+        // Switch to Shared scope and search for nonexistent query -> empty state
+        // offers both Clear Search and Browse My Drive.
+        await tester.tap(find.byKey(const Key('scope_sharedWebOnly')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('toolbar_search_field')));
+        await tester.enterText(
+          find.byKey(const Key('toolbar_search_field')),
+          'does-not-exist-xyz',
+        );
+        await tester.pump(const Duration(milliseconds: 220));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('empty_gallery_state')), findsOneWidget);
+        expect(find.text('No matching videos'), findsOneWidget);
+        expect(
+          find.byKey(const Key('empty_clear_search_button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('empty_browse_mydrive_button')),
+          findsOneWidget,
+        );
+
+        // Click Browse My Drive -> clears search and returns to My Drive root.
+        await tester.tap(find.byKey(const Key('empty_browse_mydrive_button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('video_card_vid_root_4k')), findsOneWidget);
       },
     );
   });
