@@ -100,6 +100,7 @@ class GalleryController extends ChangeNotifier {
   MountApplyResult? _lastApplyResult;
   List<String> _recentSearches = const <String>[];
 
+  SyncErrorKind _quietErrorKind = SyncErrorKind.none;
   bool _syncBannerDismissed = false;
   bool _syncRecoveryBannerDismissed = false;
   bool _searchPopoverOpen = false;
@@ -274,6 +275,18 @@ class GalleryController extends ChangeNotifier {
 
   void _handleSyncStatus(SyncStatus status) {
     if (_disposed) return;
+    // A background poll surfaces its error once; repeats of the same kind (and
+    // the polls' own "running" blips) leave the banner and HUD untouched.
+    if (status.quiet &&
+        _quietErrorKind != SyncErrorKind.none &&
+        (status.running ||
+            (status.phase == SyncPhase.error &&
+                status.errorKind == _quietErrorKind))) {
+      return;
+    }
+    _quietErrorKind = status.quiet && status.phase == SyncPhase.error
+        ? status.errorKind
+        : SyncErrorKind.none;
     final finishedNow = _wasSyncRunning && !status.running;
     _wasSyncRunning = status.running;
     _syncStatus = status;

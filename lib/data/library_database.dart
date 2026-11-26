@@ -78,6 +78,42 @@ const _fileCols =
 // Videos that are not in the trash: what Home, Videos and Recent count.
 const _liveVideo = "f.mime_type LIKE 'video/%' AND f.trashed = 0";
 
+bool _hasFuzzyTerms(ParsedSmartSearch parsed) =>
+    parsed.freeTerms.any((t) => t.length >= 3);
+
+/// True when [query] can reach the fuzzy fallback, which scans every row.
+bool needsFuzzy(VideoQuery query) {
+  final parsed = SmartSearchParser.parse(query.searchQuery);
+  return parsed.buildFtsMatchQuery() != null && _hasFuzzyTerms(parsed);
+}
+
+/// Counts the `.jpg` thumbnails in [dirPath] and their total size.
+({int files, int bytes}) scanThumbsDir(String dirPath) {
+  var files = 0;
+  var bytes = 0;
+  final dir = Directory(dirPath);
+  if (dir.existsSync()) {
+    try {
+      for (final entity in dir.listSync(followLinks: false)) {
+        if (entity is File) {
+          final name = p.basename(entity.path);
+          if (!name.startsWith('.') && name.endsWith('.jpg')) {
+            files++;
+            try {
+              bytes += entity.lengthSync();
+            } on FileSystemException {
+              // Ignore transient file stat error.
+            }
+          }
+        }
+      }
+    } on FileSystemException {
+      // Ignore directory scan error.
+    }
+  }
+  return (files: files, bytes: bytes);
+}
+
 /// SQLite repository for querying and updating the Drive video library.
 class LibraryDatabase {
   LibraryDatabase({required this.dbPath, required this.thumbsDirPath});
@@ -236,7 +272,8 @@ class LibraryDatabase {
     });
   }
 
-  VideoQueryResult queryVideos(VideoQuery query) {
+  /// [fuzzy] false skips the slow typo-tolerant fallback (see [needsFuzzy]).
+  VideoQueryResult queryVideos(VideoQuery query, {bool fuzzy = true}) {
     final stopwatch = Stopwatch()..start();
     return withSqliteBusyRetry(() {
       final db = _conn;
@@ -260,7 +297,9 @@ class LibraryDatabase {
         LibraryScope.recentlyWatched => _liveVideo,
         LibraryScope.trash => 'f.trashed = 1',
         LibraryScope.favorites => 'f.starred = 1 AND f.trashed = 0',
-        LibraryScope.allFiles || LibraryScope.sharedWebOnly => 'f.trashed = 0',
+        // Mounted files only; other roots (e.g. "Computers" backups) stay out.
+        LibraryScope.allFiles => 'f.in_my_drive = 1 AND f.trashed = 0',
+        LibraryScope.sharedWebOnly => 'f.trashed = 0',
       });
 
       // Scope & folder filtering
@@ -442,7 +481,7 @@ class LibraryDatabase {
         ];
 
         // Typo-tolerant fuzzy fallback when FTS5 yields 0 hits
-        if (matched.isEmpty && parsed.freeTerms.any((t) => t.length >= 3)) {
+        if (fuzzy && matched.isEmpty && _hasFuzzyTerms(parsed)) {
           final seenIds = <String>{for (final m in matched) m.video.id};
           final candidateRows = db.select('''
             SELECT $_fileCols
@@ -679,7 +718,8 @@ class LibraryDatabase {
     driveId: r['drive_id'] as String?,
   );
 
-  LibraryStats getLibraryStats() {
+  /// [thumbScan] lets a caller run the slow directory scan off this isolate.
+  LibraryStats getLibraryStats({({int files, int bytes})? thumbScan}) {
     return withSqliteBusyRetry(() {
       final db = _conn;
       final total =
@@ -727,28 +767,7 @@ class LibraryDatabase {
           ? lastSyncRows.first['value'] as String?
           : null;
 
-      var thumbFiles = 0;
-      var thumbDiskBytes = 0;
-      final dir = Directory(thumbsDirPath);
-      if (dir.existsSync()) {
-        try {
-          for (final entity in dir.listSync(followLinks: false)) {
-            if (entity is File) {
-              final name = p.basename(entity.path);
-              if (!name.startsWith('.') && name.endsWith('.jpg')) {
-                thumbFiles++;
-                try {
-                  thumbDiskBytes += entity.lengthSync();
-                } on FileSystemException {
-                  // Ignore transient file stat error.
-                }
-              }
-            }
-          }
-        } on FileSystemException {
-          // Ignore directory scan error.
-        }
-      }
+      final scan = thumbScan ?? scanThumbsDir(thumbsDirPath);
 
       return LibraryStats(
         totalVideos: total,
@@ -757,8 +776,8 @@ class LibraryDatabase {
         thumbsOk: thumbsOk,
         thumbsFailed: thumbsFailed,
         thumbsNone: thumbsNone,
-        thumbFiles: thumbFiles,
-        thumbDiskBytes: thumbDiskBytes,
+        thumbFiles: scan.files,
+        thumbDiskBytes: scan.bytes,
         lastSync: lastSync,
       );
     });

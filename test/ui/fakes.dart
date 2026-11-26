@@ -422,7 +422,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
         case LibraryScope.sharedWebOnly:
           filtered = filtered.where((v) => !v.inMyDrive);
         case LibraryScope.allFiles:
-          break;
+          filtered = filtered.where((v) => v.inMyDrive);
         case LibraryScope.favorites:
           filtered = filtered.where((v) => v.starred);
         case LibraryScope.trash:

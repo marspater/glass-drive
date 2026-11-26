@@ -453,13 +453,13 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         db.close();
       }
 
-      test('Home excludes images and trash; All files has every live type', () async {
+      test('Home excludes images and trash; All files is every live My Drive type', () async {
         seedExtra();
         expect(await ids(const VideoQuery()), <String>['v1']);
         expect(await ids(const VideoQuery(scope: LibraryScope.allVideos)), <String>['v1', 'v2', 'v3']);
         expect(
           await ids(const VideoQuery(scope: LibraryScope.allFiles, limit: 100)),
-          <String>['doc1', 'img1', 'sh_img', 'v1', 'v2', 'v3', 'v4'],
+          <String>['doc1', 'img1', 'v1', 'v2', 'v3'],
         );
       });
 

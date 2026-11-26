@@ -679,5 +679,42 @@ void main() {
       await tester.pumpAndSettle();
       expect(env.library.recordedQueries.length, greaterThan(before));
     });
+
+    testWidgets(
+      'repeated quiet errors are surfaced once until the kind changes',
+      (tester) async {
+        final env = await pumpGlassDrive(tester);
+        SyncStatus quietError(SyncErrorKind kind) => SyncStatus(
+          phase: SyncPhase.error,
+          errorKind: kind,
+          error: 'offline',
+          quiet: true,
+        );
+        const poll = SyncStatus(
+          running: true,
+          phase: SyncPhase.listing,
+          quiet: true,
+        );
+        final hud = find.byKey(const Key('floating_hud_surface'));
+
+        env.library.emitSyncStatus(quietError(SyncErrorKind.networkOffline));
+        await tester.pumpAndSettle();
+        expect(hud, findsOneWidget);
+        await tester.tap(find.byKey(const Key('hud_dismiss_sync_button')));
+        await tester.pumpAndSettle();
+        expect(hud, findsNothing);
+
+        for (var i = 0; i < 2; i++) {
+          env.library.emitSyncStatus(poll);
+          env.library.emitSyncStatus(quietError(SyncErrorKind.networkOffline));
+          await tester.pumpAndSettle();
+          expect(hud, findsNothing);
+        }
+
+        env.library.emitSyncStatus(quietError(SyncErrorKind.rateLimited));
+        await tester.pumpAndSettle();
+        expect(hud, findsOneWidget);
+      },
+    );
   });
 }
