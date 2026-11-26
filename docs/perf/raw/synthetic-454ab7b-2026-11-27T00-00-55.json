@@ -1,0 +1,170 @@
+{
+  "name": "synthetic",
+  "captured_at": "2026-11-26T23:00:55.121690Z",
+  "mode": "profile",
+  "window": {
+    "logical_width": 1320.0,
+    "logical_height": 840.0,
+    "dpr": 2.0,
+    "refresh_hz": 60.0
+  },
+  "activated": true,
+  "ambient_motion": true,
+  "search_term": "sunset",
+  "latency_ms": {
+    "first_grid_ms": 55.086,
+    "folder_open_ms": 18.184,
+    "folder_items": 2074.0,
+    "scroll_max_offset_px": 116730.875,
+    "back_ms": 22.043,
+    "search_ms": 212.557,
+    "search_results": 465.0,
+    "search_db_query_ms": 4.0
+  },
+  "memory_mb": {
+    "rss_end": 197,
+    "max_rss": 245
+  },
+  "scenarios": {
+    "boot": {
+      "frames": 15,
+      "build": {
+        "p50": 2.74,
+        "p90": 5.72,
+        "p99": 16.2,
+        "max": 16.2
+      },
+      "raster": {
+        "p50": 0.89,
+        "p90": 7.04,
+        "p99": 7.45,
+        "max": 7.45
+      },
+      "frame": {
+        "p50": 2.91,
+        "p90": 7.45,
+        "p99": 16.2,
+        "max": 16.2
+      },
+      "over_budget_pct": 0.0
+    },
+    "folder_open": {
+      "frames": 14,
+      "build": {
+        "p50": 0.43,
+        "p90": 1.12,
+        "p99": 11.14,
+        "max": 11.14
+      },
+      "raster": {
+        "p50": 1.09,
+        "p90": 1.27,
+        "p99": 3.14,
+        "max": 3.14
+      },
+      "frame": {
+        "p50": 1.09,
+        "p90": 3.14,
+        "p99": 11.14,
+        "max": 11.14
+      },
+      "over_budget_pct": 0.0
+    },
+    "scroll": {
+      "frames": 1853,
+      "build": {
+        "p50": 0.53,
+        "p90": 1.57,
+        "p99": 3.34,
+        "max": 6.73
+      },
+      "raster": {
+        "p50": 1.05,
+        "p90": 1.56,
+        "p99": 2.44,
+        "max": 4.8
+      },
+      "frame": {
+        "p50": 1.09,
+        "p90": 2.02,
+        "p99": 3.36,
+        "max": 6.73
+      },
+      "over_budget_pct": 0.0
+    },
+    "back": {
+      "frames": 15,
+      "build": {
+        "p50": 0.6,
+        "p90": 3.23,
+        "p99": 11.66,
+        "max": 11.66
+      },
+      "raster": {
+        "p50": 1.58,
+        "p90": 7.65,
+        "p99": 8.69,
+        "max": 8.69
+      },
+      "frame": {
+        "p50": 1.6,
+        "p90": 8.69,
+        "p99": 11.66,
+        "max": 11.66
+      },
+      "over_budget_pct": 0.0
+    },
+    "search": {
+      "frames": 28,
+      "build": {
+        "p50": 0.78,
+        "p90": 1.6,
+        "p99": 31.5,
+        "max": 31.5
+      },
+      "raster": {
+        "p50": 1.61,
+        "p90": 2.35,
+        "p99": 6.83,
+        "max": 6.83
+      },
+      "frame": {
+        "p50": 1.61,
+        "p90": 2.35,
+        "p99": 31.5,
+        "max": 31.5
+      },
+      "over_budget_pct": 3.57
+    },
+    "slider": {
+      "frames": 214,
+      "build": {
+        "p50": 1.98,
+        "p90": 3.49,
+        "p99": 6.31,
+        "max": 25.98
+      },
+      "raster": {
+        "p50": 1.03,
+        "p90": 2.73,
+        "p99": 3.41,
+        "max": 3.74
+      },
+      "frame": {
+        "p50": 2.25,
+        "p90": 3.58,
+        "p99": 6.31,
+        "max": 25.98
+      },
+      "over_budget_pct": 0.47
+    }
+  },
+  "scroll_cycle_frame_p90": [
+    1.868,
+    1.573,
+    1.707,
+    2.1,
+    2.39
+  ],
+  "revision": "454ab7b"
+}

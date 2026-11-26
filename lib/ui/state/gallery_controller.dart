@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/logging/app_logger.dart';
 import '../../core/models/drive_models.dart';
+import '../../core/perf/perf_marks.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../../core/services/drive_library_service.dart';
 import '../theme/drive_glass_theme.dart';
@@ -266,6 +267,7 @@ class GalleryController extends ChangeNotifier {
     } finally {
       _isInitializing = false;
       _notify();
+      PerfMarks.markAfterNextFrame('first_grid');
     }
   }
 
@@ -455,7 +457,15 @@ class GalleryController extends ChangeNotifier {
     _notify();
 
     try {
+      final perf = PerfMarks.stopwatch();
       final result = await libraryService.queryVideos(_query);
+      if (perf != null) {
+        PerfMarks.mark(
+          'query',
+          'ms=${perf.elapsedMilliseconds} n=${result.total} '
+              'search=${_query.searchQuery.isNotEmpty}',
+        );
+      }
       if (_disposed || token != _queryToken) return;
       _queryResult = result;
       if (_selectedVideoIndex != null &&
