@@ -103,55 +103,26 @@ class _GlassSidebarState extends State<GlassSidebar> {
                   children: <Widget>[
                     _SectionLabel(label: 'LIBRARY', palette: palette),
                     const SizedBox(height: GlassSpace.xs),
-                    _ScopeTile(
-                      key: const Key('scope_myDrive'),
-                      icon: Icons.folder_rounded,
-                      label: 'My Drive',
-                      count: totalMyDrive,
-                      shortcutHint: '⌘1',
-                      selected:
-                          controller.query.scope == LibraryScope.myDrive &&
-                          controller.query.folderId.isEmpty,
-                      palette: palette,
-                      onTap: () => controller.selectScope(LibraryScope.myDrive),
-                    ),
-                    _ScopeTile(
-                      key: const Key('scope_allVideos'),
-                      icon: Icons.video_library_rounded,
-                      label: 'All Videos',
-                      count: totalAll,
-                      shortcutHint: '⌘2',
-                      selected:
-                          controller.query.scope == LibraryScope.allVideos,
-                      palette: palette,
-                      onTap: () =>
-                          controller.selectScope(LibraryScope.allVideos),
-                    ),
-                    _ScopeTile(
-                      key: const Key('scope_recentlyWatched'),
-                      icon: Icons.history_rounded,
-                      label: 'Recently Watched',
-                      count: totalRecent,
-                      shortcutHint: '⌘3',
-                      selected:
-                          controller.query.scope ==
-                          LibraryScope.recentlyWatched,
-                      palette: palette,
-                      onTap: () =>
-                          controller.selectScope(LibraryScope.recentlyWatched),
-                    ),
-                    _ScopeTile(
-                      key: const Key('scope_sharedWebOnly'),
-                      icon: Icons.people_alt_rounded,
-                      label: 'Shared (Web Only)',
-                      count: totalShared,
-                      shortcutHint: '⌘4',
-                      selected:
-                          controller.query.scope == LibraryScope.sharedWebOnly,
-                      palette: palette,
-                      onTap: () =>
-                          controller.selectScope(LibraryScope.sharedWebOnly),
-                    ),
+                    for (final (i, scope) in sidebarScopes.indexed)
+                      _ScopeTile(
+                        key: Key('scope_${scope.name}'),
+                        icon: scopeIcon(scope),
+                        label: scopeDisplayName(scope),
+                        count: switch (scope) {
+                          LibraryScope.myDrive => totalMyDrive,
+                          LibraryScope.allVideos => totalAll,
+                          LibraryScope.recentlyWatched => totalRecent,
+                          LibraryScope.sharedWebOnly => totalShared,
+                          _ => null,
+                        },
+                        shortcutHint: '⌃⌘${i + 1}',
+                        selected:
+                            controller.query.scope == scope &&
+                            (scope != LibraryScope.myDrive ||
+                                controller.query.folderId.isEmpty),
+                        palette: palette,
+                        onTap: () => controller.selectScope(scope),
+                      ),
                   ],
                 ),
               ),
@@ -378,7 +349,7 @@ class _ScopeTile extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final int count;
+  final int? count;
   final String shortcutHint;
   final bool selected;
   final DriveGlassPalette palette;
@@ -430,27 +401,28 @@ class _ScopeTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: GlassSpace.xsPlus),
-              AnimatedContainer(
-                duration: GlassMotion.fast,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: GlassSpace.xsPlus,
-                  vertical: GlassSpace.xxs,
-                ),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? palette.accent.withValues(alpha: 0.16)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(GlassRadii.pill),
-                ),
-                child: Text(
-                  formatIntWithCommas(count),
-                  style: DriveGlassTheme.tabularStyle.copyWith(
-                    fontSize: GlassType.caption,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected ? palette.accent : palette.textTertiary,
+              if (count != null)
+                AnimatedContainer(
+                  duration: GlassMotion.fast,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GlassSpace.xsPlus,
+                    vertical: GlassSpace.xxs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? palette.accent.withValues(alpha: 0.16)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(GlassRadii.pill),
+                  ),
+                  child: Text(
+                    formatIntWithCommas(count!),
+                    style: DriveGlassTheme.tabularStyle.copyWith(
+                      fontSize: GlassType.caption,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected ? palette.accent : palette.textTertiary,
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         );

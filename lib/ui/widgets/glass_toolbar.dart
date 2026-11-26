@@ -83,6 +83,9 @@ class GlassToolbar extends StatelessWidget {
                       onChanged: controller.setSearchQueryDebounced,
                       onSubmitted: onSubmitSearch,
                       onClear: onClearSearch,
+                      hint: isVideoScope(controller.query.scope)
+                          ? 'Search videos, 4k, >10m…'
+                          : 'Search files',
                     ),
                     if (controller.query.scope ==
                         LibraryScope.myDrive) ...<Widget>[
@@ -238,8 +241,10 @@ class _SearchPill extends StatefulWidget {
     required this.onChanged,
     required this.onSubmitted,
     required this.onClear,
+    required this.hint,
   });
 
+  final String hint;
   final TextEditingController controller;
   final FocusNode focusNode;
   final DriveGlassPalette palette;
@@ -355,7 +360,7 @@ class _SearchPillState extends State<_SearchPill> {
                 isDense: true,
                 border: InputBorder.none,
                 contentPadding: EdgeInsets.zero,
-                hintText: 'Search videos, 4k, >10m…',
+                hintText: widget.hint,
                 hintStyle: TextStyle(
                   fontSize: GlassType.body,
                   color: palette.textTertiary,

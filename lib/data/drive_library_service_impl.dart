@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 
@@ -12,6 +13,11 @@ import 'path_utils.dart';
 import 'rclone_downloader.dart';
 
 DriveLibraryService createDriveLibraryService() => DriveLibraryServiceImpl();
+
+/// Minutes between quiet polls after [failures] consecutive quiet errors:
+/// 1, then 2, 4, 8 and at most 15.
+int quietPollIntervalMinutes(int failures) =>
+    failures <= 0 ? 1 : math.min(1 << math.min(failures, 4), 15);
 
 class DriveLibraryServiceImpl implements DriveLibraryService {
   DriveLibraryServiceImpl({
@@ -48,6 +54,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   bool _syncRunning = false;
   bool _disposed = false;
   Isolate? _activeSyncIsolate;
+  Timer? _pollTimer;
+  bool _hasChangesToken = false;
+  int _quietFailures = 0;
+  int _pollsToSkip = 0;
 
   static String get _home => requireHomeDir();
 
@@ -98,12 +108,27 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   @override
   Future<VideoQueryResult> queryVideos(VideoQuery query) async {
-    return _db.queryVideos(query);
+    if (!needsFuzzy(query)) return _db.queryVideos(query);
+    // FTS hits are cheap here; only an empty result needs the full-table fuzzy
+    // scan, which runs in an isolate with its own connection.
+    final fast = _db.queryVideos(query, fuzzy: false);
+    if (fast.total > 0) return fast;
+    final dbPath = _dbPath, thumbsDir = _thumbsDirPath;
+    return Isolate.run(() {
+      final db = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbsDir);
+      try {
+        return db.queryVideos(query);
+      } finally {
+        db.close();
+      }
+    });
   }
 
   @override
   Future<LibraryStats> getLibraryStats() async {
-    return _db.getLibraryStats();
+    final dir = _thumbsDirPath;
+    final scan = await Isolate.run(() => scanThumbsDir(dir));
+    return _db.getLibraryStats(thumbScan: scan);
   }
 
   @override
@@ -113,7 +138,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   @override
   Future<String?> resolveLocalVideoPath(String relPath) async {
-    return resolveLocalVideoPathSync(_mountDirPath, relPath);
+    // The mount can be an NFS share that stalls, so never stat it on the UI isolate.
+    final mount = _mountDirPath;
+    return Isolate.run(() => resolveLocalVideoPathSync(mount, relPath));
   }
 
   @override
@@ -122,23 +149,43 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   SyncStatus get currentSyncStatus => _currentSyncStatus;
 
+  /// [quiet] marks a background poll, whose statuses the UI keeps silent.
   @override
-  Future<bool> startSync({bool retryFailed = false}) async {
+  Future<bool> startSync({bool retryFailed = false, bool quiet = false}) async {
     if (_disposed || _syncRunning) return false;
     _syncRunning = true;
+    // Polls start with the first sync, so a session that never syncs
+    // (auto-sync off, benchmarks) never polls Drive.
+    _pollTimer ??= Timer.periodic(const Duration(seconds: 60), (_) => _poll());
 
-    const initial = SyncStatus(
-      running: true,
-      phase: SyncPhase.listing,
-      message: 'Fetching folder & video list from Google Drive...',
+    _emitSyncStatus(
+      SyncStatus(
+        running: true,
+        phase: SyncPhase.listing,
+        message: 'Syncing with Google Drive...',
+        quiet: quiet,
+      ),
     );
-    _emitSyncStatus(initial);
 
-    unawaited(_runSync(retryFailed: retryFailed));
+    unawaited(_runSync(retryFailed: retryFailed, quiet: quiet));
     return true;
   }
 
-  Future<void> _runSync({required bool retryFailed}) async {
+  /// Quiet changes-feed check, once a full sync has stored a changes token.
+  void _poll() {
+    if (_disposed || _syncRunning) return;
+    if (_pollsToSkip > 0) {
+      _pollsToSkip--;
+      return;
+    }
+    _hasChangesToken = _hasChangesToken || hasChangesToken(_dbPath);
+    if (_hasChangesToken) unawaited(startSync(quiet: true));
+  }
+
+  Future<void> _runSync({
+    required bool retryFailed,
+    required bool quiet,
+  }) async {
     try {
       await runDriveSyncInIsolate(
         dbPath: _dbPath,
@@ -147,6 +194,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         remoteName: _remoteName,
         thumbSyncConcurrency: _thumbSyncConcurrency,
         retryFailed: retryFailed,
+        quiet: quiet,
         onStatus: _emitSyncStatus,
         onIsolateSpawned: (isolate) {
           _activeSyncIsolate = isolate;
@@ -159,16 +207,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         e,
         st,
       );
-      final classified = classifySyncError(e, remoteName: _remoteName);
       _emitSyncStatus(
-        SyncStatus(
-          phase: SyncPhase.error,
-          error: e.toString(),
-          errorKind: classified.kind,
-          recoveryActionLabel: classified.recoveryActionLabel,
-          recoveryCommand: classified.recoveryCommand,
-          message: 'Sync error: $e',
-        ),
+        syncErrorStatus(e, remoteName: _remoteName, quiet: quiet),
       );
     } finally {
       _activeSyncIsolate = null;
@@ -178,6 +218,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   void _emitSyncStatus(SyncStatus status) {
     _currentSyncStatus = status;
+    if (status.phase == SyncPhase.done) {
+      _quietFailures = 0;
+      _pollsToSkip = 0;
+    } else if (status.quiet && status.phase == SyncPhase.error) {
+      _pollsToSkip = quietPollIntervalMinutes(++_quietFailures) - 1;
+    }
     if (!_syncController.isClosed) {
       _syncController.add(status);
     }
@@ -227,6 +273,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   Future<void> dispose() async {
     _disposed = true;
+    _pollTimer?.cancel();
     _activeSyncIsolate?.kill();
     _activeSyncIsolate = null;
     _db.close();

@@ -80,7 +80,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
       _menuItem(
         value: _VideoContextAction.play,
         icon: video.inMyDrive ? Icons.play_arrow_rounded : Icons.public_rounded,
-        label: video.inMyDrive ? 'Play in IINA' : 'Open in Google Drive Web',
+        label: !video.isVideo
+            ? 'Open'
+            : (video.inMyDrive ? 'Play in IINA' : 'Open in Google Drive Web'),
         trailing: '↵',
         palette: palette,
       ),
@@ -234,8 +236,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
     final palette = DriveGlassPalette.of(context);
     final video = widget.video;
     final showOverlays = _hovered || widget.selected;
-    final resLabel = video.resolutionLabel;
-    final duration = video.formattedDuration;
+    final resLabel = video.isVideo ? video.resolutionLabel : '';
+    final duration = video.isVideo ? video.formattedDuration : '';
     final formattedDate = formatIsoDate(video.modifiedTime);
     final watched = video.lastOpened > 0;
 
@@ -327,13 +329,25 @@ class _VideoGridCardState extends State<VideoGridCard> {
                           scale: _hovered ? 1.035 : 1.0,
                           duration: GlassMotion.slow,
                           curve: GlassMotion.standard,
-                          child: ThumbnailImage(
-                            thumbsDirPath: widget.thumbsDirPath,
-                            videoId: video.id,
-                            hasThumb: video.hasThumb,
-                            isPortrait: video.isPortrait,
-                            targetLogicalWidth: widget.targetCardWidth,
-                          ),
+                          child: video.isVideo || video.isImage
+                              ? ThumbnailImage(
+                                  thumbsDirPath: widget.thumbsDirPath,
+                                  videoId: video.id,
+                                  hasThumb: video.hasThumb,
+                                  isPortrait: video.isPortrait,
+                                  targetLogicalWidth: widget.targetCardWidth,
+                                )
+                              : ColoredBox(
+                                  key: Key('file_glyph_${video.id}'),
+                                  color: palette.cardInsetSurface,
+                                  child: Center(
+                                    child: Icon(
+                                      fileTypeIcon(video.mimeType),
+                                      size: 40,
+                                      color: palette.textTertiary,
+                                    ),
+                                  ),
+                                ),
                         ),
                         // Gentle bottom vignette for duration & Web Only readability.
                         const IgnorePointer(
@@ -381,28 +395,29 @@ class _VideoGridCardState extends State<VideoGridCard> {
                             ),
                           ),
                         // Luminous frosted glass circular play pill on hover/select.
-                        IgnorePointer(
-                          child: AnimatedOpacity(
-                            opacity: showOverlays ? 1.0 : 0.0,
-                            duration: GlassMotion.base,
-                            curve: GlassMotion.standard,
-                            child: DecoratedBox(
-                              decoration: const BoxDecoration(
-                                color: GlassMedia.scrimFaint,
-                              ),
-                              child: Center(
-                                child: AnimatedScale(
-                                  scale: showOverlays ? 1.0 : 0.84,
-                                  duration: GlassMotion.base,
-                                  curve: GlassMotion.spring,
-                                  child: _FrostedPlayPill(
-                                    inMyDrive: video.inMyDrive,
+                        if (video.isVideo)
+                          IgnorePointer(
+                            child: AnimatedOpacity(
+                              opacity: showOverlays ? 1.0 : 0.0,
+                              duration: GlassMotion.base,
+                              curve: GlassMotion.standard,
+                              child: DecoratedBox(
+                                decoration: const BoxDecoration(
+                                  color: GlassMedia.scrimFaint,
+                                ),
+                                child: Center(
+                                  child: AnimatedScale(
+                                    scale: showOverlays ? 1.0 : 0.84,
+                                    duration: GlassMotion.base,
+                                    curve: GlassMotion.spring,
+                                    child: _FrostedPlayPill(
+                                      inMyDrive: video.inMyDrive,
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
                         // Top-left Display P3 tiered resolution & portrait badge.
                         if (resLabel.isNotEmpty)
                           Positioned(

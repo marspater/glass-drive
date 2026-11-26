@@ -100,6 +100,7 @@ class GalleryController extends ChangeNotifier {
   MountApplyResult? _lastApplyResult;
   List<String> _recentSearches = const <String>[];
 
+  SyncErrorKind _quietErrorKind = SyncErrorKind.none;
   bool _syncBannerDismissed = false;
   bool _syncRecoveryBannerDismissed = false;
   bool _searchPopoverOpen = false;
@@ -188,6 +189,7 @@ class GalleryController extends ChangeNotifier {
   }
 
   bool get showSyncInHud {
+    if (_syncStatus.quiet && _syncStatus.phase != SyncPhase.error) return false;
     if (_syncStatus.running) return true;
     if (_syncBannerDismissed) return false;
     return _syncStatus.phase == SyncPhase.done ||
@@ -273,6 +275,18 @@ class GalleryController extends ChangeNotifier {
 
   void _handleSyncStatus(SyncStatus status) {
     if (_disposed) return;
+    // A background poll surfaces its error once; repeats of the same kind (and
+    // the polls' own "running" blips) leave the banner and HUD untouched.
+    if (status.quiet &&
+        _quietErrorKind != SyncErrorKind.none &&
+        (status.running ||
+            (status.phase == SyncPhase.error &&
+                status.errorKind == _quietErrorKind))) {
+      return;
+    }
+    _quietErrorKind = status.quiet && status.phase == SyncPhase.error
+        ? status.errorKind
+        : SyncErrorKind.none;
     final finishedNow = _wasSyncRunning && !status.running;
     _wasSyncRunning = status.running;
     _syncStatus = status;
@@ -308,7 +322,11 @@ class GalleryController extends ChangeNotifier {
     }
     _notify();
 
-    if (finishedNow) {
+    final nothingChanged =
+        status.quiet &&
+        status.rowsWritten == 0 &&
+        status.updatedThumbVideoIds.isEmpty;
+    if (finishedNow && !nothingChanged) {
       unawaited(refreshAllAfterSync());
     }
   }
@@ -798,6 +816,21 @@ class GalleryController extends ChangeNotifier {
         _query.sort == VideoSort.openedDesc) {
       await _runVideoQuery();
     }
+  }
+
+  /// Opens any file: videos play, local files Quick Look, the rest go to Drive web.
+  Future<void> openFile(DriveFile file) async {
+    if (file.isVideo) return playVideo(file);
+    final native = file.mimeType.startsWith('application/vnd.google-apps');
+    if (!native && file.inMyDrive && await mountController.ensureMounted()) {
+      final path = await libraryService.resolveLocalVideoPath(file.relPath);
+      if (_disposed) return;
+      if (path != null && path.isNotEmpty) {
+        await hostBridge.showQuickLook(path);
+        return;
+      }
+    }
+    await openInDriveWeb(file);
   }
 
   Future<void> quickLookVideo(DriveVideo video) async {

@@ -10,7 +10,10 @@ const int _keepBackups = 3;
 
 /// Ordered, append-only. Version 1 is the original unversioned schema; it is
 /// all `IF NOT EXISTS`, so it is a no-op on legacy databases.
-final List<Migration> libraryMigrations = [(toVersion: 1, apply: _v1)];
+final List<Migration> libraryMigrations = [
+  (toVersion: 1, apply: _v1),
+  (toVersion: 2, apply: _v2),
+];
 
 int get latestLibrarySchemaVersion => libraryMigrations.last.toVersion;
 
@@ -63,6 +66,145 @@ void _v1(Database db) {
   ''');
 }
 
+/// Unified `files` index plus local state and side tables. `videos` becomes a
+/// view with the old 14 columns so existing reads keep working.
+void _v2(Database db) {
+  db.execute('''
+    CREATE TABLE files (
+      rid INTEGER PRIMARY KEY,
+      id TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      mime_type TEXT,
+      parent_id TEXT,
+      rel_path TEXT,
+      in_my_drive INTEGER NOT NULL DEFAULT 0,
+      drive_id TEXT,
+      size INTEGER DEFAULT 0,
+      created_time TEXT,
+      modified_time TEXT,
+      md5 TEXT,
+      sha1 TEXT,
+      sha256 TEXT,
+      starred INTEGER NOT NULL DEFAULT 0,
+      trashed INTEGER NOT NULL DEFAULT 0,
+      owned_by_me INTEGER NOT NULL DEFAULT 0,
+      owner_email TEXT,
+      shared INTEGER NOT NULL DEFAULT 0,
+      width INTEGER DEFAULT 0,
+      height INTEGER DEFAULT 0,
+      duration_ms INTEGER DEFAULT 0,
+      version INTEGER,
+      head_revision_id TEXT
+    );
+    CREATE INDEX idx_files_parent ON files(parent_id);
+    CREATE INDEX idx_files_rel_path ON files(rel_path);
+    CREATE INDEX idx_files_scope ON files(in_my_drive, trashed, mime_type);
+    CREATE INDEX idx_files_modified ON files(modified_time DESC);
+    CREATE INDEX idx_files_starred ON files(starred) WHERE starred = 1;
+
+    -- No FK to files: local state survives a file leaving the index.
+    CREATE TABLE file_local (
+      file_id TEXT PRIMARY KEY,
+      last_opened INTEGER NOT NULL DEFAULT 0,
+      thumb_status TEXT NOT NULL DEFAULT 'pending',
+      thumb_modified TEXT,
+      thumb_score REAL,
+      phash INTEGER,
+      rating INTEGER,
+      color_label TEXT
+    );
+    CREATE INDEX idx_file_local_opened ON file_local(last_opened DESC)
+      WHERE last_opened > 0;
+
+    CREATE TABLE tags (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      color TEXT
+    );
+    CREATE TABLE file_tags (
+      file_id TEXT NOT NULL,
+      tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+      PRIMARY KEY (file_id, tag_id)
+    ) WITHOUT ROWID;
+    CREATE TABLE smart_folders (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      query TEXT NOT NULL,
+      sort TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE TABLE snapshots (
+      id INTEGER PRIMARY KEY,
+      created_at INTEGER NOT NULL,
+      label TEXT,
+      data TEXT
+    );
+    CREATE TABLE operations (
+      id INTEGER PRIMARY KEY,
+      created_at INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      file_id TEXT,
+      payload TEXT NOT NULL,
+      undo_payload TEXT,
+      state TEXT NOT NULL DEFAULT 'pending',
+      error TEXT,
+      finished_at INTEGER
+    );
+    CREATE TABLE tasks (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'queued',
+      progress REAL,
+      payload TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER
+    );
+
+    ALTER TABLE folders ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE folders ADD COLUMN drive_id TEXT;
+
+    CREATE VIRTUAL TABLE files_fts USING fts5(
+      name,
+      rel_path,
+      tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER files_ai AFTER INSERT ON files BEGIN
+      INSERT INTO files_fts(rowid, name, rel_path)
+        VALUES (new.rid, new.name, COALESCE(new.rel_path, ''));
+    END;
+    CREATE TRIGGER files_ad AFTER DELETE ON files BEGIN
+      DELETE FROM files_fts WHERE rowid = old.rid;
+    END;
+    CREATE TRIGGER files_au AFTER UPDATE OF name, rel_path ON files BEGIN
+      DELETE FROM files_fts WHERE rowid = old.rid;
+      INSERT INTO files_fts(rowid, name, rel_path)
+        VALUES (new.rid, new.name, COALESCE(new.rel_path, ''));
+    END;
+
+    INSERT INTO files(id, name, mime_type, parent_id, rel_path, in_my_drive,
+                      size, modified_time, duration_ms, width, height)
+      SELECT id, name, mime_type, parent_id, rel_path, in_my_drive,
+             size, modified_time, duration_ms, width, height
+      FROM videos ORDER BY rowid;
+    INSERT INTO file_local(file_id, last_opened, thumb_status, thumb_modified)
+      SELECT id, COALESCE(last_opened, 0), COALESCE(thumb_status, 'pending'),
+             thumb_modified
+      FROM videos;
+
+    DROP TABLE videos;
+    DROP TABLE videos_fts;
+
+    CREATE VIEW videos AS
+      SELECT f.id, f.name, f.parent_id, f.rel_path, f.in_my_drive, f.mime_type,
+             f.size, f.modified_time, f.duration_ms, f.width, f.height,
+             COALESCE(l.thumb_status, 'pending') AS thumb_status,
+             l.thumb_modified,
+             COALESCE(l.last_opened, 0) AS last_opened
+      FROM files f LEFT JOIN file_local l ON l.file_id = f.id
+      WHERE f.mime_type LIKE 'video/%' AND f.trashed = 0;
+  ''');
+}
+
 int _userVersion(Database db) =>
     db.select('PRAGMA user_version').first.values.first as int;
 
@@ -104,10 +246,9 @@ void runLibraryMigrations(Database db) {
 String _two(int n) => n.toString().padLeft(2, '0');
 
 void _backupBeforeMigrating(Database db, int from) {
+  // `videos` is a table before v2 and a view after; `files` exists from v2.
   final hasData = db
-      .select(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='videos'",
-      )
+      .select("SELECT 1 FROM sqlite_master WHERE name IN ('videos', 'files')")
       .isNotEmpty;
   if (!hasData) return;
   final path = db.select('PRAGMA database_list').first['file'] as String?;

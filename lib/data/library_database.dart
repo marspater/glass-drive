@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/models/drive_models.dart';
+import 'index_writer.dart';
 import 'migrations.dart';
 import 'path_utils.dart';
 import 'smart_search_parser.dart';
@@ -57,12 +58,60 @@ T withSqliteBusyRetry<T>(
 /// existing data first. Throws [StateError] for a DB from a newer app.
 void ensureLibrarySchema(Database db) => runLibraryMigrations(db);
 
-/// Rebuilds `videos_fts` from `videos` inside the caller's transaction (or standalone).
-void rebuildVideosFts(Database db) {
-  db.execute('DELETE FROM videos_fts;');
+/// Rebuilds `files_fts` from `files` inside the caller's transaction (or
+/// standalone). Triggers keep it in sync normally; this repairs drift.
+void rebuildFilesFts(Database db) {
+  db.execute('DELETE FROM files_fts;');
   db.execute(
-    "INSERT INTO videos_fts(video_id, name, rel_path) SELECT id, name, COALESCE(rel_path, '') FROM videos;",
+    "INSERT INTO files_fts(rowid, name, rel_path) SELECT rid, name, COALESCE(rel_path, '') FROM files;",
   );
+}
+
+const _lastOpened = 'COALESCE(l.last_opened, 0)';
+const _thumbStatus = "COALESCE(l.thumb_status, 'pending')";
+const _fileFrom = 'files f LEFT JOIN file_local l ON l.file_id = f.id';
+const _fileCols =
+    'f.id, f.name, f.parent_id, f.rel_path, f.in_my_drive, f.mime_type, f.size, '
+    'f.modified_time, f.duration_ms, f.width, f.height, f.created_time, f.starred, '
+    'f.trashed, f.md5, f.owner_email, f.shared, f.drive_id, '
+    "$_thumbStatus AS thumb_status, $_lastOpened AS last_opened";
+// Videos that are not in the trash: what Home, Videos and Recent count.
+const _liveVideo = "f.mime_type LIKE 'video/%' AND f.trashed = 0";
+
+bool _hasFuzzyTerms(ParsedSmartSearch parsed) =>
+    parsed.freeTerms.any((t) => t.length >= 3);
+
+/// True when [query] can reach the fuzzy fallback, which scans every row.
+bool needsFuzzy(VideoQuery query) {
+  final parsed = SmartSearchParser.parse(query.searchQuery);
+  return parsed.buildFtsMatchQuery() != null && _hasFuzzyTerms(parsed);
+}
+
+/// Counts the `.jpg` thumbnails in [dirPath] and their total size.
+({int files, int bytes}) scanThumbsDir(String dirPath) {
+  var files = 0;
+  var bytes = 0;
+  final dir = Directory(dirPath);
+  if (dir.existsSync()) {
+    try {
+      for (final entity in dir.listSync(followLinks: false)) {
+        if (entity is File) {
+          final name = p.basename(entity.path);
+          if (!name.startsWith('.') && name.endsWith('.jpg')) {
+            files++;
+            try {
+              bytes += entity.lengthSync();
+            } on FileSystemException {
+              // Ignore transient file stat error.
+            }
+          }
+        }
+      }
+    } on FileSystemException {
+      // Ignore directory scan error.
+    }
+  }
+  return (files: files, bytes: bytes);
 }
 
 /// SQLite repository for querying and updating the Drive video library.
@@ -94,18 +143,18 @@ class LibraryDatabase {
     });
   }
 
-  /// Automatically populates `videos_fts` if empty or out-of-sync with `videos`.
+  /// Rebuilds `files_fts` if its row count differs from `files`.
   void ensureFtsSynced([Database? database]) {
     final db = database ?? _conn;
     final counts = db.select(
-      'SELECT (SELECT COUNT(*) FROM videos) AS vc, (SELECT COUNT(*) FROM videos_fts) AS fc',
+      'SELECT (SELECT COUNT(*) FROM files) AS vc, (SELECT COUNT(*) FROM files_fts) AS fc',
     );
     final vc = (counts.first['vc'] as int?) ?? 0;
     final fc = (counts.first['fc'] as int?) ?? 0;
     if (vc != fc) {
       db.execute('BEGIN IMMEDIATE;');
       try {
-        rebuildVideosFts(db);
+        rebuildFilesFts(db);
         db.execute('COMMIT;');
       } catch (_) {
         db.execute('ROLLBACK;');
@@ -127,13 +176,13 @@ class LibraryDatabase {
 
       final folderRows = db.select(
         'SELECT id, name, parent_id, rel_path FROM folders '
-        'WHERE in_my_drive = 1 ORDER BY name COLLATE NOCASE',
+        'WHERE in_my_drive = 1 AND trashed = 0 ORDER BY name COLLATE NOCASE',
       );
 
       final directCounts = <String, int>{};
       for (final row in db.select(
-        'SELECT parent_id, COUNT(*) AS cnt FROM videos '
-        'WHERE in_my_drive = 1 GROUP BY parent_id',
+        'SELECT f.parent_id, COUNT(*) AS cnt FROM files f '
+        'WHERE f.in_my_drive = 1 AND $_liveVideo GROUP BY f.parent_id',
       )) {
         final pid = (row['parent_id'] as String?) ?? rootId;
         directCounts[pid] = (row['cnt'] as int?) ?? 0;
@@ -142,7 +191,7 @@ class LibraryDatabase {
       final totalMyDrive =
           (db
                   .select(
-                    'SELECT COUNT(*) AS c FROM videos WHERE in_my_drive = 1',
+                    'SELECT COUNT(*) AS c FROM files f WHERE f.in_my_drive = 1 AND $_liveVideo',
                   )
                   .first['c']
               as int?) ??
@@ -150,7 +199,7 @@ class LibraryDatabase {
       final totalShared =
           (db
                   .select(
-                    'SELECT COUNT(*) AS c FROM videos WHERE in_my_drive = 0',
+                    'SELECT COUNT(*) AS c FROM files f WHERE f.in_my_drive = 0 AND $_liveVideo',
                   )
                   .first['c']
               as int?) ??
@@ -158,7 +207,7 @@ class LibraryDatabase {
       final totalRecent =
           (db
                   .select(
-                    'SELECT COUNT(*) AS c FROM videos WHERE last_opened > 0',
+                    'SELECT COUNT(*) AS c FROM $_fileFrom WHERE $_lastOpened > 0 AND $_liveVideo',
                   )
                   .first['c']
               as int?) ??
@@ -195,19 +244,17 @@ class LibraryDatabase {
           visiting.remove(node.id);
           final totalCount = node.directCount + kidTotal;
           subtotal += totalCount;
-          if (totalCount > 0) {
-            kept.add(
-              DriveFolder(
-                id: node.id,
-                name: node.name,
-                parentId: node.parentId,
-                relPath: node.relPath,
-                directCount: node.directCount,
-                totalCount: totalCount,
-                children: kids,
-              ),
-            );
-          }
+          kept.add(
+            DriveFolder(
+              id: node.id,
+              name: node.name,
+              parentId: node.parentId,
+              relPath: node.relPath,
+              directCount: node.directCount,
+              totalCount: totalCount,
+              children: kids,
+            ),
+          );
         }
         return (kept, subtotal);
       }
@@ -225,7 +272,8 @@ class LibraryDatabase {
     });
   }
 
-  VideoQueryResult queryVideos(VideoQuery query) {
+  /// [fuzzy] false skips the slow typo-tolerant fallback (see [needsFuzzy]).
+  VideoQueryResult queryVideos(VideoQuery query, {bool fuzzy = true}) {
     final stopwatch = Stopwatch()..start();
     return withSqliteBusyRetry(() {
       final db = _conn;
@@ -242,10 +290,22 @@ class LibraryDatabase {
       var breadcrumbs = <BreadcrumbItem>[];
       final subfolders = <SubfolderCard>[];
 
+      // Type/trash/star filters that hold for the scope even when searching all Drive.
+      where.add(switch (query.scope) {
+        LibraryScope.myDrive ||
+        LibraryScope.allVideos ||
+        LibraryScope.recentlyWatched => _liveVideo,
+        LibraryScope.trash => 'f.trashed = 1',
+        LibraryScope.favorites => 'f.starred = 1 AND f.trashed = 0',
+        // Mounted files only; other roots (e.g. "Computers" backups) stay out.
+        LibraryScope.allFiles => 'f.in_my_drive = 1 AND f.trashed = 0',
+        LibraryScope.sharedWebOnly => 'f.trashed = 0',
+      });
+
       // Scope & folder filtering
       if (isSearching && query.searchAllDrive) {
         if (query.scope == LibraryScope.sharedWebOnly) {
-          where.add('v.in_my_drive = 0');
+          where.add('f.in_my_drive = 0');
           breadcrumbs = const <BreadcrumbItem>[
             BreadcrumbItem(id: '', name: 'Shared with me (Web Only)'),
           ];
@@ -257,23 +317,35 @@ class LibraryDatabase {
       } else {
         switch (query.scope) {
           case LibraryScope.sharedWebOnly:
-            where.add('v.in_my_drive = 0');
+            where.add('f.in_my_drive = 0');
             breadcrumbs = const <BreadcrumbItem>[
               BreadcrumbItem(id: '', name: 'Shared with me (Web Only)'),
             ];
+          case LibraryScope.allFiles:
+            breadcrumbs = const <BreadcrumbItem>[
+              BreadcrumbItem(id: '', name: 'All Files'),
+            ];
+          case LibraryScope.favorites:
+            breadcrumbs = const <BreadcrumbItem>[
+              BreadcrumbItem(id: '', name: 'Favorites'),
+            ];
+          case LibraryScope.trash:
+            breadcrumbs = const <BreadcrumbItem>[
+              BreadcrumbItem(id: '', name: 'Trash'),
+            ];
           case LibraryScope.recentlyWatched:
-            where.add('v.last_opened > 0');
+            where.add('$_lastOpened > 0');
             breadcrumbs = const <BreadcrumbItem>[
               BreadcrumbItem(id: '', name: 'Recently Watched'),
             ];
-            sortSql = 'v.last_opened DESC';
+            sortSql = '$_lastOpened DESC';
           case LibraryScope.allVideos:
-            where.add('v.in_my_drive = 1');
+            where.add('f.in_my_drive = 1');
             breadcrumbs = const <BreadcrumbItem>[
               BreadcrumbItem(id: '', name: 'All Videos'),
             ];
           case LibraryScope.myDrive:
-            where.add('v.in_my_drive = 1');
+            where.add('f.in_my_drive = 1');
             final targetFolder = query.folderId.trim().isEmpty
                 ? rootId
                 : query.folderId.trim();
@@ -315,19 +387,19 @@ class LibraryDatabase {
             if (query.recursive &&
                 targetFolder != rootId &&
                 folderRelPath.isNotEmpty) {
-              where.add("v.rel_path LIKE ? ESCAPE '\\'");
+              where.add("f.rel_path LIKE ? ESCAPE '\\'");
               args.add('${escapeSqlLike(folderRelPath)}/%');
             } else if (query.recursive && targetFolder == rootId) {
-              // All My Drive videos already filtered by v.in_my_drive = 1.
+              // All My Drive videos already filtered by f.in_my_drive = 1.
             } else {
-              where.add('v.parent_id = ?');
+              where.add('f.parent_id = ?');
               args.add(targetFolder);
             }
 
             if (!isSearching && !query.recursive) {
               final subRows = db.select(
                 'SELECT id, name, rel_path FROM folders '
-                'WHERE parent_id = ? AND in_my_drive = 1 ORDER BY name COLLATE NOCASE',
+                'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 ORDER BY name COLLATE NOCASE',
                 [targetFolder],
               );
               for (final sf in subRows) {
@@ -337,18 +409,18 @@ class LibraryDatabase {
                 final likePrefix = '${escapeSqlLike(prefix)}/%';
 
                 final cntRow = db.select(
-                  'SELECT COUNT(*) AS c FROM videos '
-                  "WHERE in_my_drive = 1 AND (parent_id = ? OR (rel_path != '' AND rel_path LIKE ? ESCAPE '\\'))",
+                  'SELECT COUNT(*) AS c FROM files f '
+                  "WHERE f.in_my_drive = 1 AND $_liveVideo AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\'))",
                   [sfId, likePrefix],
                 ).first;
                 final cnt = (cntRow['c'] as int?) ?? 0;
 
-                if (cnt > 0) {
+                {
                   final previewRows = db.select(
-                    'SELECT id FROM videos '
-                    "WHERE in_my_drive = 1 AND thumb_status = 'ok' "
-                    "AND (parent_id = ? OR (rel_path != '' AND rel_path LIKE ? ESCAPE '\\')) "
-                    'ORDER BY modified_time DESC LIMIT 4',
+                    'SELECT f.id FROM $_fileFrom '
+                    "WHERE f.in_my_drive = 1 AND $_liveVideo AND $_thumbStatus = 'ok' "
+                    "AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')) "
+                    'ORDER BY f.modified_time DESC LIMIT 4',
                     [sfId, likePrefix],
                   );
                   subfolders.add(
@@ -381,11 +453,13 @@ class LibraryDatabase {
         // Primary FTS5 query
         final ftsRows = db.select(
           '''
-          SELECT v.id, v.name, v.parent_id, v.rel_path, v.in_my_drive, v.mime_type, v.size,
-                 v.modified_time, v.duration_ms, v.width, v.height, v.thumb_status, v.last_opened
-          FROM videos v
-          JOIN videos_fts fts ON fts.video_id = v.id
-          WHERE $baseWhereClause AND videos_fts MATCH ?
+          SELECT $_fileCols
+          FROM $_fileFrom
+          WHERE $baseWhereClause AND f.id IN (
+            -- Subquery keeps FTS as the driving lookup without ANALYZE stats.
+            SELECT f.id FROM files_fts fts JOIN files f ON f.rid = fts.rowid
+            WHERE files_fts MATCH ?
+          )
           ORDER BY $sortSql
           ''',
           [...args, ftsQuery],
@@ -407,12 +481,11 @@ class LibraryDatabase {
         ];
 
         // Typo-tolerant fuzzy fallback when FTS5 yields 0 hits
-        if (matched.isEmpty && parsed.freeTerms.any((t) => t.length >= 3)) {
+        if (fuzzy && matched.isEmpty && _hasFuzzyTerms(parsed)) {
           final seenIds = <String>{for (final m in matched) m.video.id};
           final candidateRows = db.select('''
-            SELECT v.id, v.name, v.parent_id, v.rel_path, v.in_my_drive, v.mime_type, v.size,
-                   v.modified_time, v.duration_ms, v.width, v.height, v.thumb_status, v.last_opened
-            FROM videos v
+            SELECT $_fileCols
+          FROM $_fileFrom
             WHERE $baseWhereClause
             ORDER BY $sortSql
             ''', args);
@@ -453,9 +526,8 @@ class LibraryDatabase {
             : const <DriveVideo>[];
       } else if (parsed.exactPhrases.isNotEmpty) {
         final rows = db.select('''
-          SELECT v.id, v.name, v.parent_id, v.rel_path, v.in_my_drive, v.mime_type, v.size,
-                 v.modified_time, v.duration_ms, v.width, v.height, v.thumb_status, v.last_opened
-          FROM videos v
+          SELECT $_fileCols
+          FROM $_fileFrom
           WHERE $baseWhereClause
           ORDER BY $sortSql
           ''', args);
@@ -483,7 +555,7 @@ class LibraryDatabase {
         total =
             (db
                     .select(
-                      'SELECT COUNT(*) AS c FROM videos v WHERE $baseWhereClause',
+                      'SELECT COUNT(*) AS c FROM $_fileFrom WHERE $baseWhereClause',
                       args,
                     )
                     .first['c']
@@ -492,9 +564,8 @@ class LibraryDatabase {
 
         final rows = db.select(
           '''
-          SELECT v.id, v.name, v.parent_id, v.rel_path, v.in_my_drive, v.mime_type, v.size,
-                 v.modified_time, v.duration_ms, v.width, v.height, v.thumb_status, v.last_opened
-          FROM videos v
+          SELECT $_fileCols
+          FROM $_fileFrom
           WHERE $baseWhereClause
           ORDER BY $sortSql
           LIMIT ? OFFSET ?
@@ -529,21 +600,21 @@ class LibraryDatabase {
         switch (res) {
           case '4k':
             resClauses.add(
-              '(MAX(v.width, v.height) >= 3840 OR MIN(v.width, v.height) >= 2160)',
+              '(MAX(f.width, f.height) >= 3840 OR MIN(f.width, f.height) >= 2160)',
             );
           case '1080p':
             resClauses.add(
-              '((MAX(v.width, v.height) >= 1920 OR MIN(v.width, v.height) >= 1080) '
-              'AND MAX(v.width, v.height) < 3840 AND MIN(v.width, v.height) < 2160)',
+              '((MAX(f.width, f.height) >= 1920 OR MIN(f.width, f.height) >= 1080) '
+              'AND MAX(f.width, f.height) < 3840 AND MIN(f.width, f.height) < 2160)',
             );
           case '720p':
             resClauses.add(
-              '((MAX(v.width, v.height) >= 1280 OR MIN(v.width, v.height) >= 720) '
-              'AND MAX(v.width, v.height) < 1920 AND MIN(v.width, v.height) < 1080)',
+              '((MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720) '
+              'AND MAX(f.width, f.height) < 1920 AND MIN(f.width, f.height) < 1080)',
             );
           case 'hd':
             resClauses.add(
-              '(MAX(v.width, v.height) >= 1280 OR MIN(v.width, v.height) >= 720)',
+              '(MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720)',
             );
         }
       }
@@ -554,39 +625,39 @@ class LibraryDatabase {
 
     if (parsed.orientations.contains('portrait') &&
         !parsed.orientations.contains('landscape')) {
-      where.add('(v.height > v.width AND v.width > 0)');
+      where.add('(f.height > f.width AND f.width > 0)');
     } else if (parsed.orientations.contains('landscape') &&
         !parsed.orientations.contains('portrait')) {
-      where.add('(v.width >= v.height AND v.width > 0)');
+      where.add('(f.width >= f.height AND f.width > 0)');
     }
 
     if (parsed.minDurationMs != null) {
-      where.add('v.duration_ms >= ?');
+      where.add('f.duration_ms >= ?');
       args.add(parsed.minDurationMs);
     }
     if (parsed.maxDurationMs != null) {
-      where.add('(v.duration_ms > 0 AND v.duration_ms <= ?)');
+      where.add('(f.duration_ms > 0 AND f.duration_ms <= ?)');
       args.add(parsed.maxDurationMs);
     }
 
     if (parsed.minSizeBytes != null) {
-      where.add('v.size >= ?');
+      where.add('f.size >= ?');
       args.add(parsed.minSizeBytes);
     }
     if (parsed.maxSizeBytes != null) {
-      where.add('(v.size > 0 AND v.size <= ?)');
+      where.add('(f.size > 0 AND f.size <= ?)');
       args.add(parsed.maxSizeBytes);
     }
 
     for (final folder in parsed.folderFilters) {
-      where.add("v.rel_path LIKE ? ESCAPE '\\'");
+      where.add("f.rel_path LIKE ? ESCAPE '\\'");
       args.add('%${escapeSqlLike(folder)}%');
     }
 
     if (parsed.extensions.isNotEmpty) {
       final extClauses = <String>[];
       for (final ext in parsed.extensions) {
-        extClauses.add("LOWER(v.name) LIKE ? ESCAPE '\\'");
+        extClauses.add("LOWER(f.name) LIKE ? ESCAPE '\\'");
         args.add('%.${escapeSqlLike(ext)}');
       }
       where.add('(${extClauses.join(' OR ')})');
@@ -595,20 +666,20 @@ class LibraryDatabase {
     if (parsed.years.isNotEmpty) {
       final yrClauses = <String>[];
       for (final yr in parsed.years) {
-        yrClauses.add("v.modified_time LIKE ? ESCAPE '\\'");
+        yrClauses.add("f.modified_time LIKE ? ESCAPE '\\'");
         args.add('${escapeSqlLike(yr)}-%');
       }
       where.add('(${yrClauses.join(' OR ')})');
     }
 
     if (parsed.watchedFilter == true) {
-      where.add('v.last_opened > 0');
+      where.add('$_lastOpened > 0');
     } else if (parsed.watchedFilter == false) {
-      where.add('v.last_opened = 0');
+      where.add('$_lastOpened = 0');
     }
 
     for (final phrase in parsed.exactPhrases) {
-      where.add("(v.name LIKE ? ESCAPE '\\' OR v.rel_path LIKE ? ESCAPE '\\')");
+      where.add("(f.name LIKE ? ESCAPE '\\' OR f.rel_path LIKE ? ESCAPE '\\')");
       final like = '%${escapeSqlLike(phrase)}%';
       args.add(like);
       args.add(like);
@@ -616,7 +687,7 @@ class LibraryDatabase {
 
     for (final neg in parsed.negatedTerms) {
       where.add(
-        "(v.name NOT LIKE ? ESCAPE '\\' AND COALESCE(v.rel_path, '') NOT LIKE ? ESCAPE '\\')",
+        "(f.name NOT LIKE ? ESCAPE '\\' AND COALESCE(f.rel_path, '') NOT LIKE ? ESCAPE '\\')",
       );
       final like = '%${escapeSqlLike(neg)}%';
       args.add(like);
@@ -624,7 +695,7 @@ class LibraryDatabase {
     }
   }
 
-  DriveVideo _videoFromRow(Row r) => DriveVideo(
+  DriveFile _videoFromRow(Row r) => DriveFile(
     id: r['id'] as String,
     name: r['name'] as String,
     parentId: r['parent_id'] as String?,
@@ -638,18 +709,29 @@ class LibraryDatabase {
     height: (r['height'] as int?) ?? 0,
     thumbStatus: (r['thumb_status'] as String?) ?? 'pending',
     lastOpened: (r['last_opened'] as int?) ?? 0,
+    createdTime: r['created_time'] as String?,
+    starred: ((r['starred'] as int?) ?? 0) == 1,
+    trashed: ((r['trashed'] as int?) ?? 0) == 1,
+    md5: r['md5'] as String?,
+    ownerEmail: r['owner_email'] as String?,
+    shared: ((r['shared'] as int?) ?? 0) == 1,
+    driveId: r['drive_id'] as String?,
   );
 
-  LibraryStats getLibraryStats() {
+  /// [thumbScan] lets a caller run the slow directory scan off this isolate.
+  LibraryStats getLibraryStats({({int files, int bytes})? thumbScan}) {
     return withSqliteBusyRetry(() {
       final db = _conn;
       final total =
-          (db.select('SELECT COUNT(*) AS c FROM videos').first['c'] as int?) ??
+          (db
+                  .select('SELECT COUNT(*) AS c FROM files f WHERE $_liveVideo')
+                  .first['c']
+              as int?) ??
           0;
       final myDrive =
           (db
                   .select(
-                    'SELECT COUNT(*) AS c FROM videos WHERE in_my_drive = 1',
+                    'SELECT COUNT(*) AS c FROM files f WHERE f.in_my_drive = 1 AND $_liveVideo',
                   )
                   .first['c']
               as int?) ??
@@ -657,7 +739,7 @@ class LibraryDatabase {
       final thumbsOk =
           (db
                   .select(
-                    "SELECT COUNT(*) AS c FROM videos WHERE thumb_status = 'ok'",
+                    "SELECT COUNT(*) AS c FROM $_fileFrom WHERE $_thumbStatus = 'ok' AND $_liveVideo",
                   )
                   .first['c']
               as int?) ??
@@ -665,7 +747,7 @@ class LibraryDatabase {
       final thumbsFailed =
           (db
                   .select(
-                    "SELECT COUNT(*) AS c FROM videos WHERE thumb_status = 'failed'",
+                    "SELECT COUNT(*) AS c FROM $_fileFrom WHERE $_thumbStatus = 'failed' AND $_liveVideo",
                   )
                   .first['c']
               as int?) ??
@@ -673,7 +755,7 @@ class LibraryDatabase {
       final thumbsNone =
           (db
                   .select(
-                    "SELECT COUNT(*) AS c FROM videos WHERE thumb_status = 'none'",
+                    "SELECT COUNT(*) AS c FROM $_fileFrom WHERE $_thumbStatus = 'none' AND $_liveVideo",
                   )
                   .first['c']
               as int?) ??
@@ -685,28 +767,7 @@ class LibraryDatabase {
           ? lastSyncRows.first['value'] as String?
           : null;
 
-      var thumbFiles = 0;
-      var thumbDiskBytes = 0;
-      final dir = Directory(thumbsDirPath);
-      if (dir.existsSync()) {
-        try {
-          for (final entity in dir.listSync(followLinks: false)) {
-            if (entity is File) {
-              final name = p.basename(entity.path);
-              if (!name.startsWith('.') && name.endsWith('.jpg')) {
-                thumbFiles++;
-                try {
-                  thumbDiskBytes += entity.lengthSync();
-                } on FileSystemException {
-                  // Ignore transient file stat error.
-                }
-              }
-            }
-          }
-        } on FileSystemException {
-          // Ignore directory scan error.
-        }
-      }
+      final scan = thumbScan ?? scanThumbsDir(thumbsDirPath);
 
       return LibraryStats(
         totalVideos: total,
@@ -715,8 +776,8 @@ class LibraryDatabase {
         thumbsOk: thumbsOk,
         thumbsFailed: thumbsFailed,
         thumbsNone: thumbsNone,
-        thumbFiles: thumbFiles,
-        thumbDiskBytes: thumbDiskBytes,
+        thumbFiles: scan.files,
+        thumbDiskBytes: scan.bytes,
         lastSync: lastSync,
       );
     });
@@ -725,10 +786,7 @@ class LibraryDatabase {
   void markVideoOpened(String videoId) {
     withSqliteBusyRetry(() {
       final epochSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      _conn.execute('UPDATE videos SET last_opened = ? WHERE id = ?', [
-        epochSeconds,
-        videoId,
-      ]);
+      markFileOpened(_conn, videoId, epochSeconds);
     });
   }
 
@@ -787,25 +845,25 @@ class LibraryDatabase {
   static String _sortSqlFor(VideoSort sort) {
     switch (sort) {
       case VideoSort.modifiedDesc:
-        return 'v.modified_time DESC, v.name COLLATE NOCASE ASC';
+        return 'f.modified_time DESC, f.name COLLATE NOCASE ASC';
       case VideoSort.modifiedAsc:
-        return 'v.modified_time ASC, v.name COLLATE NOCASE ASC';
+        return 'f.modified_time ASC, f.name COLLATE NOCASE ASC';
       case VideoSort.nameAsc:
-        return 'v.name COLLATE NOCASE ASC';
+        return 'f.name COLLATE NOCASE ASC';
       case VideoSort.nameDesc:
-        return 'v.name COLLATE NOCASE DESC';
+        return 'f.name COLLATE NOCASE DESC';
       case VideoSort.durationDesc:
-        return 'v.duration_ms DESC, v.name COLLATE NOCASE ASC';
+        return 'f.duration_ms DESC, f.name COLLATE NOCASE ASC';
       case VideoSort.durationAsc:
-        return 'v.duration_ms ASC, v.name COLLATE NOCASE ASC';
+        return 'f.duration_ms ASC, f.name COLLATE NOCASE ASC';
       case VideoSort.sizeDesc:
-        return 'v.size DESC, v.name COLLATE NOCASE ASC';
+        return 'f.size DESC, f.name COLLATE NOCASE ASC';
       case VideoSort.sizeAsc:
-        return 'v.size ASC, v.name COLLATE NOCASE ASC';
+        return 'f.size ASC, f.name COLLATE NOCASE ASC';
       case VideoSort.resolutionDesc:
-        return '(v.width * v.height) DESC, v.duration_ms DESC';
+        return '(f.width * f.height) DESC, f.duration_ms DESC';
       case VideoSort.openedDesc:
-        return 'v.last_opened DESC, v.modified_time DESC';
+        return '$_lastOpened DESC, f.modified_time DESC';
     }
   }
 }

@@ -9,7 +9,15 @@ String requireHomeDir() =>
     Platform.environment['HOME'] ??
     (throw StateError('HOME environment variable is not set.'));
 
-enum LibraryScope { myDrive, allVideos, recentlyWatched, sharedWebOnly }
+enum LibraryScope {
+  myDrive,
+  allVideos,
+  recentlyWatched,
+  sharedWebOnly,
+  allFiles,
+  favorites,
+  trash,
+}
 
 enum VideoSort {
   modifiedDesc('modified_desc', 'Newest'),
@@ -113,8 +121,12 @@ class SubfolderCard {
   final List<String> previewVideoIds;
 }
 
-class DriveVideo {
-  const DriveVideo({
+/// Kept until the PR6 rename so existing code compiles unchanged.
+typedef DriveVideo = DriveFile;
+
+/// Any indexed Drive file (video, image, document, ...).
+class DriveFile {
+  const DriveFile({
     required this.id,
     required this.name,
     required this.parentId,
@@ -128,6 +140,13 @@ class DriveVideo {
     required this.height,
     required this.thumbStatus,
     required this.lastOpened,
+    this.createdTime,
+    this.starred = false,
+    this.trashed = false,
+    this.md5,
+    this.ownerEmail,
+    this.shared = false,
+    this.driveId,
   });
 
   final String id;
@@ -143,7 +162,16 @@ class DriveVideo {
   final int height;
   final String thumbStatus;
   final int lastOpened;
+  final String? createdTime;
+  final bool starred;
+  final bool trashed;
+  final String? md5;
+  final String? ownerEmail;
+  final bool shared;
+  final String? driveId;
 
+  bool get isVideo => mimeType.startsWith('video/');
+  bool get isImage => mimeType.startsWith('image/');
   bool get isPortrait => height > width && width > 0;
   bool get hasThumb => thumbStatus == 'ok';
 
@@ -302,6 +330,9 @@ class SyncStatus {
     this.recoveryActionLabel,
     this.recoveryCommand,
     this.updatedThumbVideoIds = const <String>[],
+    this.apiCalls = 0,
+    this.rowsWritten = 0,
+    this.quiet = false,
   });
 
   final bool running;
@@ -315,6 +346,15 @@ class SyncStatus {
   final String? recoveryActionLabel;
   final String? recoveryCommand;
   final List<String> updatedThumbVideoIds;
+
+  /// Drive API requests made by this run (including OAuth refreshes).
+  final int apiCalls;
+
+  /// Index rows inserted, updated or deleted by this run.
+  final int rowsWritten;
+
+  /// Background poll: the UI should not raise the HUD unless it errors.
+  final bool quiet;
 
   double get progress {
     if (totalToFetch <= 0) return running ? 0 : 1;

@@ -25,7 +25,7 @@ void main() {
         SELECT (SELECT COUNT(*) FROM folders) AS folders,
                (SELECT COUNT(*) FROM videos) AS videos,
                (SELECT COALESCE(SUM(last_opened), 0) FROM videos) AS opened,
-               (SELECT COUNT(*) FROM videos WHERE thumb_status = 'ready') AS thumbs,
+               (SELECT COUNT(*) FROM videos WHERE thumb_status = 'ok') AS thumbs,
                (SELECT COALESCE(SUM(size), 0) FROM videos) AS bytes
       ''').first;
 
