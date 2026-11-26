@@ -52,11 +52,11 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
         onTap: widget.onTap,
         child: AnimatedScale(
           scale: scale,
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
+          duration: GlassMotion.base,
+          curve: GlassMotion.standard,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
+            duration: GlassMotion.base,
+            curve: GlassMotion.standard,
             transform: Matrix4.translationValues(0, liftY, 0),
             decoration: BoxDecoration(
               color: _hovered ? palette.cardHoverSurface : palette.cardSurface,
@@ -64,20 +64,15 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
               border: Border.all(
                 color: _hovered
                     ? (palette.isDark
-                        ? Colors.white.withValues(alpha: 0.24)
-                        : palette.accentBorder)
+                          ? palette.specularEdge
+                          : palette.accentBorder)
                     : palette.hairlineBorder,
                 width: _hovered ? 1.05 : 0.8,
               ),
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: palette.cardShadow.withValues(
-                    alpha: _hovered ? 0.50 : 0.20,
-                  ),
-                  blurRadius: _hovered ? 20 : 9,
-                  offset: Offset(0, _hovered ? 9 : 3),
-                ),
-              ],
+              boxShadow: GlassElevation.card(
+                palette.cardShadow,
+                lifted: _hovered,
+              ),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(GlassRadii.card - 0.8),
@@ -91,8 +86,8 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                       children: <Widget>[
                         AnimatedScale(
                           scale: _hovered ? 1.04 : 1.0,
-                          duration: const Duration(milliseconds: 240),
-                          curve: Curves.easeOutCubic,
+                          duration: GlassMotion.slow,
+                          curve: GlassMotion.standard,
                           child: _FolderMosaicGrid(
                             previews: previews,
                             thumbsDirPath: widget.thumbsDirPath,
@@ -104,27 +99,29 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                         ),
                         // Frosted video count pill overlaid bottom-right.
                         Positioned(
-                          right: 7,
-                          bottom: 7,
+                          right: GlassSpace.sm,
+                          bottom: GlassSpace.sm,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2.5,
+                              horizontal: GlassSpace.sm,
+                              vertical: GlassSpace.xxs,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.68),
-                              borderRadius: BorderRadius.circular(GlassRadii.pill),
+                              color: GlassMedia.scrimStrong,
+                              borderRadius: BorderRadius.circular(
+                                GlassRadii.pill,
+                              ),
                               border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.24),
+                                color: GlassMedia.highlight,
                                 width: 0.65,
                               ),
                             ),
                             child: Text(
                               '${formatIntWithCommas(widget.folder.videoCount)} ${widget.folder.videoCount == 1 ? 'video' : 'videos'}',
                               style: DriveGlassTheme.tabularStyle.copyWith(
-                                fontSize: 10,
+                                fontSize: GlassType.micro,
                                 fontWeight: FontWeight.w600,
-                                color: Colors.white,
+                                color: GlassMedia.onMedia,
                               ),
                             ),
                           ),
@@ -138,9 +135,13 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                 decoration: BoxDecoration(
                                   gradient: LinearGradient(
                                     colors: <Color>[
-                                      Colors.white.withValues(alpha: 0.04),
-                                      Colors.white.withValues(alpha: 0.34),
-                                      Colors.white.withValues(alpha: 0.04),
+                                      GlassMedia.onMedia.withValues(
+                                        alpha: 0.04,
+                                      ),
+                                      GlassMedia.highlight,
+                                      GlassMedia.onMedia.withValues(
+                                        alpha: 0.04,
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -153,8 +154,8 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 8,
+                        horizontal: GlassSpace.md,
+                        vertical: GlassSpace.sm,
                       ),
                       child: Row(
                         children: <Widget>[
@@ -165,7 +166,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                 ? palette.accent
                                 : palette.textSecondary,
                           ),
-                          const SizedBox(width: 7),
+                          const SizedBox(width: GlassSpace.sm),
                           Expanded(
                             child: Tooltip(
                               message: widget.folder.name,
@@ -175,7 +176,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 12.5,
+                                  fontSize: GlassType.body,
                                   fontWeight: FontWeight.w600,
                                   letterSpacing: -0.1,
                                   color: palette.textPrimary,
@@ -183,7 +184,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: GlassSpace.xs),
                           Icon(
                             Icons.chevron_right_rounded,
                             size: 15,
@@ -220,9 +221,7 @@ class _FolderMosaicGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gutterColor = palette.isDark
-        ? const Color(0xFF0A0C10)
-        : const Color(0xFFDDE2EC);
+    final gutterColor = palette.wellSurface;
 
     if (previews.isEmpty) {
       return DecoratedBox(
@@ -230,9 +229,7 @@ class _FolderMosaicGrid extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: palette.isDark
-                ? const <Color>[Color(0xFF191D27), Color(0xFF10131A)]
-                : const <Color>[Color(0xFFE9EDF5), Color(0xFFDADFEB)],
+            colors: <Color>[palette.cardInsetSurface, palette.wellSurface],
           ),
         ),
         child: Center(
@@ -264,11 +261,7 @@ class _FolderMosaicGrid extends StatelessWidget {
           compact: true,
         );
       }
-      return ColoredBox(
-        color: palette.isDark
-            ? const Color(0xFF12151D)
-            : const Color(0xFFE5E9F1),
-      );
+      return ColoredBox(color: palette.cardInsetSurface);
     }
 
     if (previews.length == 2) {
@@ -278,7 +271,7 @@ class _FolderMosaicGrid extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Expanded(child: buildSlot(0)),
-            const SizedBox(width: 1.5),
+            const SizedBox(width: GlassSpace.xxs),
             Expanded(child: buildSlot(1)),
           ],
         ),
@@ -294,18 +287,18 @@ class _FolderMosaicGrid extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 Expanded(child: buildSlot(0)),
-                const SizedBox(width: 1.5),
+                const SizedBox(width: GlassSpace.xxs),
                 Expanded(child: buildSlot(1)),
               ],
             ),
           ),
-          const SizedBox(height: 1.5),
+          const SizedBox(height: GlassSpace.xxs),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 Expanded(child: buildSlot(2)),
-                const SizedBox(width: 1.5),
+                const SizedBox(width: GlassSpace.xxs),
                 Expanded(child: buildSlot(3)),
               ],
             ),

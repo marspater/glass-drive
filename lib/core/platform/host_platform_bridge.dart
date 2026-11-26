@@ -2,12 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../models/drive_models.dart';
 
-enum GlassVariant {
-  sidebar,
-  toolbar,
-  hud,
-  popover,
-}
+enum GlassVariant { sidebar, toolbar, hud, popover }
 
 abstract class HostPlatformBridge {
   Future<int> getAccentColorArgb();

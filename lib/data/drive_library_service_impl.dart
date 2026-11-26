@@ -22,19 +22,16 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     String? rcloneConfPath,
     String? downloadsDirPath,
     String rcloneBin = '/opt/homebrew/bin/rclone',
-  })  : _dbPath = dbPath ?? _defaultDbPath(),
-        _thumbsDirPath = thumbsDirPath ?? _defaultThumbsDirPath(),
-        _mountDirPath = mountDirPath ?? _defaultMountDirPath(),
-        _rcloneConfPath = rcloneConfPath ?? _defaultRcloneConfPath(),
-        _downloader = RcloneDownloader(
-          downloadsDir: downloadsDirPath ?? _defaultDownloadsDirPath(),
-          rcloneBin: rcloneBin,
-          rcloneConfigPath: rcloneConfPath ?? _defaultRcloneConfPath(),
-        ) {
-    _db = LibraryDatabase(
-      dbPath: _dbPath,
-      thumbsDirPath: _thumbsDirPath,
-    );
+  }) : _dbPath = dbPath ?? _defaultDbPath(),
+       _thumbsDirPath = thumbsDirPath ?? _defaultThumbsDirPath(),
+       _mountDirPath = mountDirPath ?? _defaultMountDirPath(),
+       _rcloneConfPath = rcloneConfPath ?? _defaultRcloneConfPath(),
+       _downloader = RcloneDownloader(
+         downloadsDir: downloadsDirPath ?? _defaultDownloadsDirPath(),
+         rcloneBin: rcloneBin,
+         rcloneConfigPath: rcloneConfPath ?? _defaultRcloneConfPath(),
+       ) {
+    _db = LibraryDatabase(dbPath: _dbPath, thumbsDirPath: _thumbsDirPath);
   }
 
   final String _dbPath;
@@ -56,20 +53,15 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   static String get _home => Platform.environment['HOME'] ?? '/Users/marspater';
 
   static String _defaultDbPath() => p.join(
-        _home,
-        'Library',
-        'Application Support',
-        'DriveGallery',
-        'library.db',
-      );
+    _home,
+    'Library',
+    'Application Support',
+    'DriveGallery',
+    'library.db',
+  );
 
-  static String _defaultThumbsDirPath() => p.join(
-        _home,
-        'Library',
-        'Application Support',
-        'DriveGallery',
-        'thumbs',
-      );
+  static String _defaultThumbsDirPath() =>
+      p.join(_home, 'Library', 'Application Support', 'DriveGallery', 'thumbs');
 
   static String _defaultMountDirPath() => p.join(_home, 'RcloneDrive');
 
@@ -169,14 +161,16 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         st,
       );
       final classified = classifySyncError(e, remoteName: _remoteName);
-      _emitSyncStatus(SyncStatus(
-        phase: SyncPhase.error,
-        error: e.toString(),
-        errorKind: classified.kind,
-        recoveryActionLabel: classified.recoveryActionLabel,
-        recoveryCommand: classified.recoveryCommand,
-        message: 'Sync error: $e',
-      ));
+      _emitSyncStatus(
+        SyncStatus(
+          phase: SyncPhase.error,
+          error: e.toString(),
+          errorKind: classified.kind,
+          recoveryActionLabel: classified.recoveryActionLabel,
+          recoveryCommand: classified.recoveryCommand,
+          message: 'Sync error: $e',
+        ),
+      );
     } finally {
       _activeSyncIsolate = null;
       _syncRunning = false;

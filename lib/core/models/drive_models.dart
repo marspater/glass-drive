@@ -1,11 +1,6 @@
 import 'dart:math' as math;
 
-enum LibraryScope {
-  myDrive,
-  allVideos,
-  recentlyWatched,
-  sharedWebOnly,
-}
+enum LibraryScope { myDrive, allVideos, recentlyWatched, sharedWebOnly }
 
 enum VideoSort {
   modifiedDesc('modified_desc', 'Newest'),
@@ -24,13 +19,7 @@ enum VideoSort {
   final String label;
 }
 
-enum SyncPhase {
-  idle,
-  listing,
-  downloading,
-  done,
-  error,
-}
+enum SyncPhase { idle, listing, downloading, done, error }
 
 enum SyncErrorKind {
   none,
@@ -42,12 +31,7 @@ enum SyncErrorKind {
   unknown,
 }
 
-enum DownloadState {
-  downloading,
-  done,
-  error,
-  cancelled,
-}
+enum DownloadState { downloading, done, error, cancelled }
 
 /// Floating-point Display P3 (or sRGB fallback) color payload bridged from macOS AppKit.
 class P3ColorData {
@@ -419,7 +403,9 @@ class RcloneBackendSettings {
     required this.autoSyncOnLaunch,
   });
 
-  factory RcloneBackendSettings.defaults({String homeDir = '/Users/marspater'}) {
+  factory RcloneBackendSettings.defaults({
+    String homeDir = '/Users/marspater',
+  }) {
     return RcloneBackendSettings(
       remoteName: 'gdrive',
       rcloneBinaryPath: '/opt/homebrew/bin/rclone',
@@ -465,7 +451,8 @@ class RcloneBackendSettings {
           (json['preferredPlayerApp'] as String?) ?? d.preferredPlayerApp,
       vfsCacheMode: (json['vfsCacheMode'] as String?) ?? d.vfsCacheMode,
       vfsCacheMaxAge: (json['vfsCacheMaxAge'] as String?) ?? d.vfsCacheMaxAge,
-      vfsCacheMaxSize: (json['vfsCacheMaxSize'] as String?) ?? d.vfsCacheMaxSize,
+      vfsCacheMaxSize:
+          (json['vfsCacheMaxSize'] as String?) ?? d.vfsCacheMaxSize,
       vfsCacheMinFreeSpace:
           (json['vfsCacheMinFreeSpace'] as String?) ?? d.vfsCacheMinFreeSpace,
       vfsReadChunkSize:
@@ -568,33 +555,36 @@ class RcloneBackendSettings {
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'remoteName': remoteName,
-        'rcloneBinaryPath': rcloneBinaryPath,
-        'rcloneConfigPath': rcloneConfigPath,
-        'mountDir': mountDir,
-        'mountHost': mountHost,
-        'downloadsDir': downloadsDir,
-        'preferredPlayerApp': preferredPlayerApp,
-        'vfsCacheMode': vfsCacheMode,
-        'vfsCacheMaxAge': vfsCacheMaxAge,
-        'vfsCacheMaxSize': vfsCacheMaxSize,
-        'vfsCacheMinFreeSpace': vfsCacheMinFreeSpace,
-        'vfsReadChunkSize': vfsReadChunkSize,
-        'vfsReadChunkSizeLimit': vfsReadChunkSizeLimit,
-        'vfsReadAhead': vfsReadAhead,
-        'bufferSize': bufferSize,
-        'dirCacheTime': dirCacheTime,
-        'pollInterval': pollInterval,
-        'readOnly': readOnly,
-        'bwLimit': bwLimit,
-        'multiThreadStreams': multiThreadStreams,
-        'maxConcurrentDownloads': maxConcurrentDownloads,
-        'thumbSyncConcurrency': thumbSyncConcurrency,
-        'autoSyncOnLaunch': autoSyncOnLaunch,
-      };
+    'remoteName': remoteName,
+    'rcloneBinaryPath': rcloneBinaryPath,
+    'rcloneConfigPath': rcloneConfigPath,
+    'mountDir': mountDir,
+    'mountHost': mountHost,
+    'downloadsDir': downloadsDir,
+    'preferredPlayerApp': preferredPlayerApp,
+    'vfsCacheMode': vfsCacheMode,
+    'vfsCacheMaxAge': vfsCacheMaxAge,
+    'vfsCacheMaxSize': vfsCacheMaxSize,
+    'vfsCacheMinFreeSpace': vfsCacheMinFreeSpace,
+    'vfsReadChunkSize': vfsReadChunkSize,
+    'vfsReadChunkSizeLimit': vfsReadChunkSizeLimit,
+    'vfsReadAhead': vfsReadAhead,
+    'bufferSize': bufferSize,
+    'dirCacheTime': dirCacheTime,
+    'pollInterval': pollInterval,
+    'readOnly': readOnly,
+    'bwLimit': bwLimit,
+    'multiThreadStreams': multiThreadStreams,
+    'maxConcurrentDownloads': maxConcurrentDownloads,
+    'thumbSyncConcurrency': thumbSyncConcurrency,
+    'autoSyncOnLaunch': autoSyncOnLaunch,
+  };
 
   static final RegExp _hostRegex = RegExp(r'^[a-zA-Z0-9.-]+$');
-  static final RegExp _sizeRegex = RegExp(r'^\d+(\.\d+)?[KMGTP]?$', caseSensitive: false);
+  static final RegExp _sizeRegex = RegExp(
+    r'^\d+(\.\d+)?[KMGTP]?$',
+    caseSensitive: false,
+  );
   static final RegExp _durRegex = RegExp(r'^\d+[smhdw]$', caseSensitive: false);
 
   String? validate() {

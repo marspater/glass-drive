@@ -38,7 +38,8 @@ class ThumbnailImage extends StatelessWidget {
     String videoId,
     ImageProvider<Object> provider,
   ) {
-    if (_activeProviders.length > 900 && !_activeProviders.containsKey(videoId)) {
+    if (_activeProviders.length > 900 &&
+        !_activeProviders.containsKey(videoId)) {
       _activeProviders.remove(_activeProviders.keys.first);
     }
     final set = _activeProviders.putIfAbsent(
@@ -80,10 +81,7 @@ class ThumbnailImage extends StatelessWidget {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cacheWidth = (targetLogicalWidth * dpr).round().clamp(140, 960);
     final file = File(p.join(thumbsDirPath, '$videoId.jpg'));
-    final provider = ResizeImage(
-      FileImage(file),
-      width: cacheWidth,
-    );
+    final provider = ResizeImage(FileImage(file), width: cacheWidth);
     _registerProvider(videoId, provider);
 
     final image = Image(
@@ -100,8 +98,8 @@ class ThumbnailImage extends StatelessWidget {
               _ShimmerPlaceholder(palette: palette, compact: compact),
             AnimatedOpacity(
               opacity: loaded ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOut,
+              duration: GlassMotion.base,
+              curve: GlassMotion.standard,
               child: child,
             ),
           ],
@@ -113,12 +111,7 @@ class ThumbnailImage extends StatelessWidget {
     );
 
     if (!isPortrait) {
-      return ColoredBox(
-        color: palette.isDark
-            ? p3Color(0.04, 0.048, 0.065)
-            : p3Color(0.885, 0.902, 0.935),
-        child: image,
-      );
+      return ColoredBox(color: palette.wellSurface, child: image);
     }
 
     // Editorial matte framing for vertical/portrait video clips.
@@ -126,20 +119,12 @@ class ThumbnailImage extends StatelessWidget {
       decoration: BoxDecoration(
         gradient: RadialGradient(
           radius: 0.95,
-          colors: palette.isDark
-              ? <Color>[
-                  p3Color(0.12, 0.14, 0.19),
-                  p3Color(0.035, 0.04, 0.055),
-                ]
-              : <Color>[
-                  p3Color(0.16, 0.18, 0.22),
-                  p3Color(0.08, 0.09, 0.12),
-                ],
+          colors: <Color>[palette.overlaySurface, GlassMedia.matte],
         ),
       ),
       child: Center(
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(compact ? 2 : 5),
+          borderRadius: BorderRadius.circular(compact ? 2 : GlassRadii.badge),
           child: image,
         ),
       ),
@@ -148,10 +133,7 @@ class ThumbnailImage extends StatelessWidget {
 }
 
 class _ShimmerPlaceholder extends StatefulWidget {
-  const _ShimmerPlaceholder({
-    required this.palette,
-    required this.compact,
-  });
+  const _ShimmerPlaceholder({required this.palette, required this.compact});
 
   final DriveGlassPalette palette;
   final bool compact;
@@ -185,12 +167,8 @@ class _ShimmerPlaceholderState extends State<_ShimmerPlaceholder>
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
-    final baseA = palette.isDark
-        ? p3Color(0.085, 0.10, 0.135)
-        : p3Color(0.905, 0.925, 0.955);
-    final baseB = palette.isDark
-        ? p3Color(0.135, 0.155, 0.21)
-        : p3Color(0.955, 0.968, 0.985);
+    final baseA = palette.cardInsetSurface;
+    final baseB = palette.cardHoverSurface;
 
     final controller = _controller;
     if (controller == null) {
@@ -217,10 +195,7 @@ class _ShimmerPlaceholderState extends State<_ShimmerPlaceholder>
 }
 
 class _PlaceholderThumb extends StatelessWidget {
-  const _PlaceholderThumb({
-    required this.palette,
-    required this.compact,
-  });
+  const _PlaceholderThumb({required this.palette, required this.compact});
 
   final DriveGlassPalette palette;
   final bool compact;
@@ -232,15 +207,7 @@ class _PlaceholderThumb extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: palette.isDark
-              ? <Color>[
-                  p3Color(0.095, 0.11, 0.15),
-                  p3Color(0.05, 0.06, 0.09),
-                ]
-              : <Color>[
-                  p3Color(0.905, 0.922, 0.952),
-                  p3Color(0.84, 0.865, 0.91),
-                ],
+          colors: <Color>[palette.cardSurface, palette.cardInsetSurface],
         ),
       ),
       child: Center(

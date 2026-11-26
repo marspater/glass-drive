@@ -53,12 +53,12 @@ class MacosMountController implements MountController {
   String get vfsCacheDirPath =>
       p.normalize(p.join(_homeDir, 'Library', 'Caches', 'rclone', 'vfs'));
   String get settingsFilePath => p.join(
-        _homeDir,
-        'Library',
-        'Application Support',
-        'DriveGallery',
-        'glass_drive_settings.json',
-      );
+    _homeDir,
+    'Library',
+    'Application Support',
+    'DriveGallery',
+    'glass_drive_settings.json',
+  );
   String get mountLogPath =>
       p.join(_homeDir, 'Library', 'Logs', 'rclone-gdrive.log');
 
@@ -125,15 +125,17 @@ class MacosMountController implements MountController {
 
     final loaded = await _isLaunchAgentLoaded();
     if (!loaded) {
-      await Process.run(
-        launchctlBinary,
-        <String>['bootstrap', 'gui/$uid', launchAgentPlistPath],
-      );
+      await Process.run(launchctlBinary, <String>[
+        'bootstrap',
+        'gui/$uid',
+        launchAgentPlistPath,
+      ]);
     } else {
-      await Process.run(
-        launchctlBinary,
-        <String>['kickstart', '-k', 'gui/$uid/$launchAgentLabel'],
-      );
+      await Process.run(launchctlBinary, <String>[
+        'kickstart',
+        '-k',
+        'gui/$uid/$launchAgentLabel',
+      ]);
     }
 
     return _pollUntilMounted(mountDir: targetMountDir);
@@ -163,9 +165,7 @@ class MacosMountController implements MountController {
     return _collectStatus(settings: settings, error: err);
   }
 
-  Future<String?> _restartLaunchAgentAndWait({
-    required String mountDir,
-  }) async {
+  Future<String?> _restartLaunchAgentAndWait({required String mountDir}) async {
     final plistFile = File(launchAgentPlistPath);
     if (!await plistFile.exists()) {
       return 'LaunchAgent plist not found at $launchAgentPlistPath';
@@ -179,17 +179,19 @@ class MacosMountController implements MountController {
     final loaded = await _isLaunchAgentLoaded();
     final ProcessResult res;
     if (loaded) {
-      res = await Process.run(
-        launchctlBinary,
-        <String>['kickstart', '-k', 'gui/$uid/$launchAgentLabel'],
-      );
+      res = await Process.run(launchctlBinary, <String>[
+        'kickstart',
+        '-k',
+        'gui/$uid/$launchAgentLabel',
+      ]);
       // Give the previous process cleanup trap time to umount cleanly.
       await Future<void>.delayed(const Duration(milliseconds: 450));
     } else {
-      res = await Process.run(
-        launchctlBinary,
-        <String>['bootstrap', 'gui/$uid', launchAgentPlistPath],
-      );
+      res = await Process.run(launchctlBinary, <String>[
+        'bootstrap',
+        'gui/$uid',
+        launchAgentPlistPath,
+      ]);
     }
 
     if (res.exitCode != 0) {
@@ -251,8 +253,10 @@ class MacosMountController implements MountController {
     try {
       await for (final entity in dir.list(followLinks: false)) {
         try {
-          final type =
-              FileSystemEntity.typeSync(entity.path, followLinks: false);
+          final type = FileSystemEntity.typeSync(
+            entity.path,
+            followLinks: false,
+          );
           if (type == FileSystemEntityType.link) {
             await Link(entity.path).delete();
           } else {
@@ -403,8 +407,9 @@ class MacosMountController implements MountController {
     final jsonFile = File(settingsFilePath);
 
     final bool hadScript = await scriptFile.exists();
-    final String? originalScript =
-        hadScript ? await scriptFile.readAsString() : null;
+    final String? originalScript = hadScript
+        ? await scriptFile.readAsString()
+        : null;
     final bool hadJson = await jsonFile.exists();
     final String? originalJson = hadJson ? await jsonFile.readAsString() : null;
 
@@ -416,11 +421,7 @@ class MacosMountController implements MountController {
 
     try {
       final newScript = _renderMountScript(normalizedSettings);
-      await _writeFileAtomically(
-        scriptFile,
-        newScript,
-        executable: true,
-      );
+      await _writeFileAtomically(scriptFile, newScript, executable: true);
       await _writeFileAtomically(
         jsonFile,
         const JsonEncoder.withIndent('  ').convert(normalizedSettings.toJson()),
@@ -449,7 +450,11 @@ class MacosMountController implements MountController {
         'Remount failed ($mountErr); rolling back mount configuration.',
       );
       if (originalScript != null) {
-        await _writeFileAtomically(scriptFile, originalScript, executable: true);
+        await _writeFileAtomically(
+          scriptFile,
+          originalScript,
+          executable: true,
+        );
       }
       if (originalJson != null) {
         await _writeFileAtomically(jsonFile, originalJson);
@@ -473,7 +478,11 @@ class MacosMountController implements MountController {
         st,
       );
       if (originalScript != null) {
-        await _writeFileAtomically(scriptFile, originalScript, executable: true);
+        await _writeFileAtomically(
+          scriptFile,
+          originalScript,
+          executable: true,
+        );
       }
       if (originalJson != null) {
         await _writeFileAtomically(jsonFile, originalJson);
@@ -483,7 +492,10 @@ class MacosMountController implements MountController {
       final prevSettings = await loadSettings();
       return MountApplyResult(
         success: false,
-        status: await _collectStatus(settings: prevSettings, error: e.toString()),
+        status: await _collectStatus(
+          settings: prevSettings,
+          error: e.toString(),
+        ),
         rolledBack: originalScript != null,
         error: e.toString(),
       );
@@ -507,8 +519,8 @@ class MacosMountController implements MountController {
   }) async {
     final configPath =
         (rcloneConfigPath != null && rcloneConfigPath.trim().isNotEmpty)
-            ? rcloneConfigPath.trim()
-            : p.join(_homeDir, '.config', 'rclone', 'rclone.conf');
+        ? rcloneConfigPath.trim()
+        : p.join(_homeDir, '.config', 'rclone', 'rclone.conf');
     final remotes = <String>[];
 
     final confFile = File(configPath);
@@ -532,14 +544,15 @@ class MacosMountController implements MountController {
     if (remotes.isEmpty) {
       final bin =
           (rcloneBinaryPath != null && rcloneBinaryPath.trim().isNotEmpty)
-              ? rcloneBinaryPath.trim()
-              : '/opt/homebrew/bin/rclone';
+          ? rcloneBinaryPath.trim()
+          : '/opt/homebrew/bin/rclone';
       if (await File(bin).exists()) {
         try {
-          final res = await Process.run(
-            bin,
-            <String>['listremotes', '--config', configPath],
-          ).timeout(const Duration(seconds: 2));
+          final res = await Process.run(bin, <String>[
+            'listremotes',
+            '--config',
+            configPath,
+          ]).timeout(const Duration(seconds: 2));
           if (res.exitCode == 0) {
             final out = res.stdout as String? ?? '';
             for (final line in out.split('\n')) {
@@ -649,45 +662,51 @@ class MacosMountController implements MountController {
     final dirCacheFlag = extractFlag('--dir-cache-time');
     final pollFlag = extractFlag('--poll-interval');
     final bwLimitFlag = extractFlag('--bwlimit');
-    final hasReadOnly =
-        RegExp(r'(?:^|\s)--read-only(?:\s|\\|$)', multiLine: true)
-            .hasMatch(scriptText);
+    final hasReadOnly = RegExp(
+      r'(?:^|\s)--read-only(?:\s|\\|$)',
+      multiLine: true,
+    ).hasMatch(scriptText);
 
     return result.copyWith(
-      rcloneConfigPath:
-          (configFlag != null && configFlag.isNotEmpty) ? configFlag : null,
-      vfsCacheMode:
-          (modeFlag != null && modeFlag.isNotEmpty) ? modeFlag : null,
-      vfsCacheMaxSize:
-          (maxSizeFlag != null && maxSizeFlag.isNotEmpty) ? maxSizeFlag : null,
-      vfsCacheMinFreeSpace:
-          (minFreeFlag != null && minFreeFlag.isNotEmpty) ? minFreeFlag : null,
-      vfsCacheMaxAge:
-          (maxAgeFlag != null && maxAgeFlag.isNotEmpty) ? maxAgeFlag : null,
+      rcloneConfigPath: (configFlag != null && configFlag.isNotEmpty)
+          ? configFlag
+          : null,
+      vfsCacheMode: (modeFlag != null && modeFlag.isNotEmpty) ? modeFlag : null,
+      vfsCacheMaxSize: (maxSizeFlag != null && maxSizeFlag.isNotEmpty)
+          ? maxSizeFlag
+          : null,
+      vfsCacheMinFreeSpace: (minFreeFlag != null && minFreeFlag.isNotEmpty)
+          ? minFreeFlag
+          : null,
+      vfsCacheMaxAge: (maxAgeFlag != null && maxAgeFlag.isNotEmpty)
+          ? maxAgeFlag
+          : null,
       vfsReadChunkSize: (chunkSizeFlag != null && chunkSizeFlag.isNotEmpty)
           ? chunkSizeFlag
           : null,
       vfsReadChunkSizeLimit:
           (chunkLimitFlag != null && chunkLimitFlag.isNotEmpty)
-              ? chunkLimitFlag
-              : null,
+          ? chunkLimitFlag
+          : null,
       vfsReadAhead: (readAheadFlag != null && readAheadFlag.isNotEmpty)
           ? readAheadFlag
           : null,
-      bufferSize:
-          (bufferFlag != null && bufferFlag.isNotEmpty) ? bufferFlag : null,
+      bufferSize: (bufferFlag != null && bufferFlag.isNotEmpty)
+          ? bufferFlag
+          : null,
       dirCacheTime: (dirCacheFlag != null && dirCacheFlag.isNotEmpty)
           ? dirCacheFlag
           : null,
-      pollInterval:
-          (pollFlag != null && pollFlag.isNotEmpty) ? pollFlag : null,
+      pollInterval: (pollFlag != null && pollFlag.isNotEmpty) ? pollFlag : null,
       readOnly: hasReadOnly,
       bwLimit: bwLimitFlag ?? '',
     );
   }
 
-  String _escapeDoubleQuotes(String value) =>
-      value.replaceAll(r'\', r'\\').replaceAll('"', r'\"').replaceAll(r'$', r'\$');
+  String _escapeDoubleQuotes(String value) => value
+      .replaceAll(r'\', r'\\')
+      .replaceAll('"', r'\"')
+      .replaceAll(r'$', r'\$');
 
   String _renderMountScript(RcloneBackendSettings s) {
     final defaultConf = p.join(_homeDir, '.config', 'rclone', 'rclone.conf');
@@ -720,7 +739,8 @@ class MacosMountController implements MountController {
     ];
 
     final flagsBlock = flags.map((f) => '  $f \\').join('\n');
-    final rcloneCmd = '$escapedBin serve nfs $escapedRemote: \\\n'
+    final rcloneCmd =
+        '$escapedBin serve nfs $escapedRemote: \\\n'
         '${flagsBlock.substring(0, flagsBlock.length - 2)} &';
 
     return '''#!/bin/zsh
@@ -813,11 +833,14 @@ wait "\${RCLONE_PID}"
     try {
       // Check local APFS volume (parent of VFS cache or homeDir) so we report
       // real local Mac free disk space rather than remote Google Drive quota.
-      final probePath =
-          await Directory(vfsCacheDirPath).exists() ? vfsCacheDirPath : _homeDir;
+      final probePath = await Directory(vfsCacheDirPath).exists()
+          ? vfsCacheDirPath
+          : _homeDir;
       final res = await Process.run(dfBinary, <String>['-Pk', probePath]);
       if (res.exitCode != 0) return 0;
-      final lines = const LineSplitter().convert((res.stdout as String? ?? '').trim());
+      final lines = const LineSplitter().convert(
+        (res.stdout as String? ?? '').trim(),
+      );
       if (lines.length < 2) return 0;
       final parts = lines.last.trim().split(RegExp(r'\s+'));
       if (parts.length < 4) return 0;
@@ -837,8 +860,10 @@ wait "\${RCLONE_PID}"
   Future<int> _computeDirectoryBytes(Directory dir) async {
     var total = 0;
     try {
-      await for (final entity
-          in dir.list(recursive: true, followLinks: false)) {
+      await for (final entity in dir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
         if (entity is File) {
           try {
             final stat = await entity.stat();
@@ -874,10 +899,10 @@ wait "\${RCLONE_PID}"
     final uid = await _getUid();
     if (uid == null) return false;
     try {
-      final res = await Process.run(
-        launchctlBinary,
-        <String>['print', 'gui/$uid/$launchAgentLabel'],
-      );
+      final res = await Process.run(launchctlBinary, <String>[
+        'print',
+        'gui/$uid/$launchAgentLabel',
+      ]);
       return res.exitCode == 0;
     } on ProcessException {
       return false;

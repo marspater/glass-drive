@@ -6,6 +6,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
 import '../utils/formatters.dart';
 
 /// Floating bottom-right Liquid Glass HUD pill (`GlassVariant.hud`).
@@ -30,29 +31,30 @@ class FloatingHud extends StatelessWidget {
     final visible = controller.showHud;
 
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 240),
-      reverseDuration: const Duration(milliseconds: 180),
+      duration: GlassMotion.slow,
+      reverseDuration: GlassMotion.base,
       transitionBuilder: (child, animation) {
         final opacity = CurvedAnimation(
           parent: animation,
-          curve: Curves.easeOut,
-          reverseCurve: Curves.easeIn,
+          curve: GlassMotion.standard,
+          reverseCurve: GlassMotion.exit,
         );
-        final slide = Tween<Offset>(
-          begin: const Offset(0, 0.16),
-          end: Offset.zero,
-        ).animate(
-          CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeInCubic,
-          ),
-        );
+        final slide =
+            Tween<Offset>(
+              begin: const Offset(0, 0.16),
+              end: Offset.zero,
+            ).animate(
+              CurvedAnimation(
+                parent: animation,
+                curve: GlassMotion.standard,
+                reverseCurve: GlassMotion.exit,
+              ),
+            );
         final scale = Tween<double>(begin: 0.94, end: 1.0).animate(
           CurvedAnimation(
             parent: animation,
-            curve: Curves.easeOutBack,
-            reverseCurve: Curves.easeInCubic,
+            curve: GlassMotion.spring,
+            reverseCurve: GlassMotion.exit,
           ),
         );
         return FadeTransition(
@@ -73,9 +75,7 @@ class FloatingHud extends StatelessWidget {
               controller: controller,
               hostBridge: hostBridge,
             )
-          : const SizedBox.shrink(
-              key: ValueKey<String>('floating_hud_hidden'),
-            ),
+          : const SizedBox.shrink(key: ValueKey<String>('floating_hud_hidden')),
     );
   }
 }
@@ -93,114 +93,109 @@ class _FloatingHudCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final borderRadius = BorderRadius.circular(GlassRadii.hud);
     final showSync = controller.showSyncInHud;
     final downloads = controller.downloads;
-    final hasFinishedDownloads =
-        downloads.any((d) => d.state != DownloadState.downloading);
+    final hasFinishedDownloads = downloads.any(
+      (d) => d.state != DownloadState.downloading,
+    );
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 384, minWidth: 286),
-      child: hostBridge.buildGlassSurface(
+      child: GlassSurface(
+        key: const Key('floating_hud_surface'),
+        hostBridge: hostBridge,
         variant: GlassVariant.hud,
-        borderRadius: borderRadius,
-        child: SpecularGlassFrame(
-          key: const Key('floating_hud_surface'),
-          palette: palette,
-          borderRadius: borderRadius,
-          elevated: true,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                if (showSync)
-                  _SyncHudSection(
-                    status: controller.syncStatus,
-                    palette: palette,
-                    onRetry: () =>
-                        unawaited(controller.triggerSync(retryFailed: true)),
-                    onReconnectOauth: () =>
-                        unawaited(controller.openOauthRecoveryTerminal()),
-                    onDismiss: controller.dismissSyncBanner,
+        elevated: true,
+        child: Padding(
+          padding: const EdgeInsets.all(GlassSpace.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              if (showSync)
+                _SyncHudSection(
+                  status: controller.syncStatus,
+                  palette: palette,
+                  onRetry: () =>
+                      unawaited(controller.triggerSync(retryFailed: true)),
+                  onReconnectOauth: () =>
+                      unawaited(controller.openOauthRecoveryTerminal()),
+                  onDismiss: controller.dismissSyncBanner,
+                ),
+              if (showSync && downloads.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: GlassSpace.smPlus,
                   ),
-                if (showSync && downloads.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Divider(
-                      height: 1,
-                      thickness: 0.75,
-                      color: palette.hairlineBorder,
+                  child: Divider(
+                    height: 1,
+                    thickness: 0.75,
+                    color: palette.hairlineBorder,
+                  ),
+                ),
+              if (downloads.isNotEmpty) ...<Widget>[
+                Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.download_for_offline_rounded,
+                      size: 15,
+                      color: palette.accent,
                     ),
-                  ),
-                if (downloads.isNotEmpty) ...<Widget>[
-                  Row(
-                    children: <Widget>[
-                      Icon(
-                        Icons.download_for_offline_rounded,
-                        size: 15,
-                        color: palette.accent,
+                    const SizedBox(width: GlassSpace.xsPlus),
+                    Expanded(
+                      child: Text(
+                        'Downloads → ~/Downloads',
+                        style: TextStyle(
+                          fontSize: GlassType.caption,
+                          fontWeight: FontWeight.w600,
+                          color: palette.textPrimary,
+                        ),
                       ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Downloads → ~/Downloads',
+                    ),
+                    if (hasFinishedDownloads)
+                      GlassPressable(
+                        key: const Key('hud_clear_downloads_button'),
+                        onTap: controller.clearFinishedDownloads,
+                        builder: (context, _, _) => Text(
+                          'Clear Finished',
                           style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: palette.textPrimary,
+                            fontSize: GlassType.caption,
+                            fontWeight: FontWeight.w500,
+                            color: palette.accent,
                           ),
                         ),
                       ),
-                      if (hasFinishedDownloads)
-                        MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          child: GestureDetector(
-                            key: const Key('hud_clear_downloads_button'),
-                            onTap: controller.clearFinishedDownloads,
-                            child: Text(
-                              'Clear Finished',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                                color: palette.accent,
-                              ),
+                  ],
+                ),
+                const SizedBox(height: GlassSpace.sm),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 210),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        for (var i = 0; i < downloads.length; i++) ...<Widget>[
+                          if (i > 0) const SizedBox(height: GlassSpace.sm),
+                          _DownloadJobRow(
+                            job: downloads[i],
+                            palette: palette,
+                            onCancel: () => unawaited(
+                              controller.cancelDownload(downloads[i].id),
+                            ),
+                            onRetry: () => unawaited(
+                              controller.retryDownload(downloads[i]),
+                            ),
+                            onReveal: () => unawaited(
+                              controller.revealDownloadInFinder(downloads[i]),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 210),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          for (var i = 0; i < downloads.length; i++) ...<Widget>[
-                            if (i > 0) const SizedBox(height: 8),
-                            _DownloadJobRow(
-                              job: downloads[i],
-                              palette: palette,
-                              onCancel: () => unawaited(
-                                controller.cancelDownload(downloads[i].id),
-                              ),
-                              onRetry: () => unawaited(
-                                controller.retryDownload(downloads[i]),
-                              ),
-                              onReveal: () => unawaited(
-                                controller.revealDownloadInFinder(downloads[i]),
-                              ),
-                            ),
-                          ],
                         ],
-                      ),
+                      ],
                     ),
                   ),
-                ],
+                ),
               ],
-            ),
+            ],
           ),
         ),
       ),
@@ -235,11 +230,11 @@ class _SyncHudSection extends StatelessWidget {
 
     final headline = status.running
         ? (status.phase == SyncPhase.listing
-            ? 'Scanning Google Drive…'
-            : 'Syncing Thumbnails')
+              ? 'Scanning Google Drive…'
+              : 'Syncing Thumbnails')
         : (isOauthExpired
-            ? 'Google Drive Session Expired'
-            : (isError ? 'Sync Failed' : 'Library Up to Date'));
+              ? 'Google Drive Session Expired'
+              : (isError ? 'Sync Failed' : 'Library Up to Date'));
 
     final message = status.error?.isNotEmpty == true
         ? status.error!
@@ -252,13 +247,10 @@ class _SyncHudSection extends StatelessWidget {
         Row(
           children: <Widget>[
             if (status.running)
-              SizedBox(
+              const SizedBox(
                 width: 14,
                 height: 14,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: palette.accent,
-                ),
+                child: CircularProgressIndicator(),
               )
             else
               Icon(
@@ -268,12 +260,12 @@ class _SyncHudSection extends StatelessWidget {
                 size: 16,
                 color: color,
               ),
-            const SizedBox(width: 7),
+            const SizedBox(width: GlassSpace.sm),
             Expanded(
               child: Text(
                 headline,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: GlassType.callout,
                   fontWeight: FontWeight.w600,
                   color: palette.textPrimary,
                 ),
@@ -283,74 +275,65 @@ class _SyncHudSection extends StatelessWidget {
               Text(
                 '${formatIntWithCommas(status.fetched + status.failed)} / ${formatIntWithCommas(status.totalToFetch)}',
                 style: DriveGlassTheme.tabularStyle.copyWith(
-                  fontSize: 11,
+                  fontSize: GlassType.caption,
                   color: palette.textSecondary,
                 ),
               ),
             if (!status.running) ...<Widget>[
               if (isOauthExpired)
                 Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: onReconnectOauth,
-                      child: Text(
-                        'Reconnect',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: palette.accent,
-                        ),
+                  padding: const EdgeInsets.only(right: GlassSpace.sm),
+                  child: GlassPressable(
+                    onTap: onReconnectOauth,
+                    builder: (context, _, _) => Text(
+                      'Reconnect',
+                      style: TextStyle(
+                        fontSize: GlassType.caption,
+                        fontWeight: FontWeight.w600,
+                        color: palette.accent,
                       ),
                     ),
                   ),
                 )
               else if (isError)
                 Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: onRetry,
-                      child: Text(
-                        'Retry',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: palette.accent,
-                        ),
+                  padding: const EdgeInsets.only(right: GlassSpace.sm),
+                  child: GlassPressable(
+                    onTap: onRetry,
+                    builder: (context, _, _) => Text(
+                      'Retry',
+                      style: TextStyle(
+                        fontSize: GlassType.caption,
+                        fontWeight: FontWeight.w600,
+                        color: palette.accent,
                       ),
                     ),
                   ),
                 ),
-              MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  key: const Key('hud_dismiss_sync_button'),
-                  onTap: onDismiss,
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 14,
-                    color: palette.textTertiary,
-                  ),
+              GlassPressable(
+                key: const Key('hud_dismiss_sync_button'),
+                onTap: onDismiss,
+                builder: (context, _, _) => Icon(
+                  Icons.close_rounded,
+                  size: 14,
+                  color: palette.textTertiary,
                 ),
               ),
             ],
           ],
         ),
-        const SizedBox(height: 5),
+        const SizedBox(height: GlassSpace.xsPlus),
         Text(
           message,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 11.5,
+            fontSize: GlassType.caption,
             color: palette.textSecondary,
           ),
         ),
         if (status.running) ...<Widget>[
-          const SizedBox(height: 7),
+          const SizedBox(height: GlassSpace.sm),
           _SheenProgressBar(
             progress: status.totalToFetch > 0 ? status.progress : null,
             color: palette.accent,
@@ -383,29 +366,33 @@ class _DownloadJobRow extends StatelessWidget {
     final isDone = job.state == DownloadState.done;
     final isError = job.state == DownloadState.error;
     final isRetryable =
-        job.state == DownloadState.error || job.state == DownloadState.cancelled;
+        job.state == DownloadState.error ||
+        job.state == DownloadState.cancelled;
     final eta = formatEta(job.etaSeconds);
     final pct = job.progress != null ? '${(job.progress! * 100).round()}%' : '';
 
     final subtitle = switch (job.state) {
       DownloadState.downloading => <String>[
-          if (job.totalBytes > 0)
-            '${formatBytes(job.bytesTransferred)} / ${formatBytes(job.totalBytes)}'
-          else if (job.bytesTransferred > 0)
-            formatBytes(job.bytesTransferred),
-          if (job.speedBytesPerSec > 0) formatSpeed(job.speedBytesPerSec),
-          if (eta.isNotEmpty) 'ETA $eta',
-        ].join(' · '),
+        if (job.totalBytes > 0)
+          '${formatBytes(job.bytesTransferred)} / ${formatBytes(job.totalBytes)}'
+        else if (job.bytesTransferred > 0)
+          formatBytes(job.bytesTransferred),
+        if (job.speedBytesPerSec > 0) formatSpeed(job.speedBytesPerSec),
+        if (eta.isNotEmpty) 'ETA $eta',
+      ].join(' · '),
       DownloadState.done => 'Saved to ~/Downloads',
       DownloadState.cancelled => 'Cancelled',
       DownloadState.error => job.error ?? 'Download failed',
     };
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.smPlus,
+        vertical: GlassSpace.sm,
+      ),
       decoration: BoxDecoration(
         color: palette.controlSurface,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(GlassRadii.control),
         border: Border.all(color: palette.hairlineBorder, width: 0.65),
       ),
       child: Column(
@@ -420,20 +407,20 @@ class _DownloadJobRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: GlassType.callout,
                     fontWeight: FontWeight.w500,
                     color: palette.textPrimary,
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: GlassSpace.sm),
               if (isDownloading && pct.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.only(right: GlassSpace.xsPlus),
                   child: Text(
                     pct,
                     style: DriveGlassTheme.tabularStyle.copyWith(
-                      fontSize: 11,
+                      fontSize: GlassType.caption,
                       fontWeight: FontWeight.w600,
                       color: palette.accent,
                     ),
@@ -442,68 +429,59 @@ class _DownloadJobRow extends StatelessWidget {
               if (isDownloading)
                 Tooltip(
                   message: 'Cancel download',
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      key: Key('hud_cancel_download_${job.id}'),
-                      onTap: onCancel,
-                      child: Icon(
-                        Icons.cancel_rounded,
-                        size: 16,
-                        color: palette.textTertiary,
-                      ),
+                  child: GlassPressable(
+                    key: Key('hud_cancel_download_${job.id}'),
+                    onTap: onCancel,
+                    builder: (context, _, _) => Icon(
+                      Icons.cancel_rounded,
+                      size: 16,
+                      color: palette.textTertiary,
                     ),
                   ),
                 )
               else if (isDone)
                 Tooltip(
                   message: 'Reveal in Finder',
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: onReveal,
-                      child: Icon(
-                        Icons.check_circle_rounded,
-                        size: 16,
-                        color: palette.statusGreen,
-                      ),
+                  child: GlassPressable(
+                    onTap: onReveal,
+                    builder: (context, _, _) => Icon(
+                      Icons.check_circle_rounded,
+                      size: 16,
+                      color: palette.statusGreen,
                     ),
                   ),
                 )
               else if (isRetryable) ...<Widget>[
                 Tooltip(
                   message: 'Retry download',
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      key: Key('hud_retry_download_${job.id}'),
-                      onTap: onRetry,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
+                  child: GlassPressable(
+                    key: Key('hud_retry_download_${job.id}'),
+                    onTap: onRetry,
+                    builder: (context, _, _) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: GlassSpace.sm,
+                        vertical: GlassSpace.xxs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.accentSoft,
+                        borderRadius: BorderRadius.circular(GlassRadii.pill),
+                        border: Border.all(
+                          color: palette.accentBorder,
+                          width: 0.7,
                         ),
-                        decoration: BoxDecoration(
-                          color: palette.accentSoft,
-                          borderRadius: BorderRadius.circular(GlassRadii.pill),
-                          border: Border.all(
-                            color: palette.accentBorder,
-                            width: 0.7,
-                          ),
-                        ),
-                        child: Text(
-                          'Retry',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: palette.accent,
-                          ),
+                      ),
+                      child: Text(
+                        'Retry',
+                        style: TextStyle(
+                          fontSize: GlassType.caption,
+                          fontWeight: FontWeight.w600,
+                          color: palette.accent,
                         ),
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: GlassSpace.xsPlus),
                 Icon(
                   isError ? Icons.error_rounded : Icons.remove_circle_rounded,
                   size: 15,
@@ -513,7 +491,7 @@ class _DownloadJobRow extends StatelessWidget {
             ],
           ),
           if (isDownloading) ...<Widget>[
-            const SizedBox(height: 5),
+            const SizedBox(height: GlassSpace.xsPlus),
             _SheenProgressBar(
               progress: job.progress,
               color: palette.accent,
@@ -522,13 +500,13 @@ class _DownloadJobRow extends StatelessWidget {
             ),
           ],
           if (subtitle.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 4),
+            const SizedBox(height: GlassSpace.xs),
             Text(
               subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: DriveGlassTheme.tabularStyle.copyWith(
-                fontSize: 10.5,
+                fontSize: GlassType.caption,
                 color: isError ? palette.statusRed : palette.textSecondary,
               ),
             ),
@@ -586,7 +564,7 @@ class _SheenProgressBarState extends State<_SheenProgressBar>
     final controller = _sheenController;
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(99),
+      borderRadius: BorderRadius.circular(GlassRadii.pill),
       child: SizedBox(
         height: widget.height,
         child: DecoratedBox(
@@ -599,8 +577,8 @@ class _SheenProgressBarState extends State<_SheenProgressBar>
                 )
               : TweenAnimationBuilder<double>(
                   tween: Tween<double>(end: progress.clamp(0.0, 1.0)),
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
+                  duration: GlassMotion.slow,
+                  curve: GlassMotion.standard,
                   builder: (context, value, _) {
                     return Align(
                       alignment: Alignment.centerLeft,
@@ -623,7 +601,7 @@ class _SheenProgressBarState extends State<_SheenProgressBar>
                                           widget.color,
                                           Color.lerp(
                                             widget.color,
-                                            Colors.white,
+                                            GlassMedia.onMedia,
                                             0.42,
                                           )!,
                                           widget.color,

@@ -16,7 +16,11 @@ class GlassOverlayScrollbar extends StatefulWidget {
     super.key,
     required this.controller,
     required this.child,
-    this.padding = const EdgeInsets.only(top: 12, bottom: 12, right: 3),
+    this.padding = const EdgeInsets.only(
+      top: GlassSpace.md,
+      bottom: GlassSpace.md,
+      right: GlassSpace.xs,
+    ),
     this.minThumbLength = 34.0,
   });
 
@@ -74,7 +78,8 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
     final nextPixels = pos.pixels;
     final nextMax = pos.maxScrollExtent;
     final nextViewport = pos.viewportDimension;
-    final changed = (nextPixels - _scrollPixels).abs() > 0.25 ||
+    final changed =
+        (nextPixels - _scrollPixels).abs() > 0.25 ||
         (nextMax - _maxScrollExtent).abs() > 0.25 ||
         (nextViewport - _viewportDimension).abs() > 0.25;
 
@@ -109,7 +114,8 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
     if (notification.depth != 0) return false;
     final metrics = notification.metrics;
     final canScroll = metrics.maxScrollExtent > 0.5;
-    final shouldShow = canScroll &&
+    final shouldShow =
+        canScroll &&
         (notification is ScrollUpdateNotification ||
             notification is ScrollStartNotification ||
             notification is OverscrollNotification);
@@ -155,7 +161,10 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
     }
     final deltaY = details.localPosition.dy - _dragStartLocalY;
     final deltaPixels = (deltaY / trackScrollable) * _maxScrollExtent;
-    final target = (_dragStartPixels + deltaPixels).clamp(0.0, _maxScrollExtent);
+    final target = (_dragStartPixels + deltaPixels).clamp(
+      0.0,
+      _maxScrollExtent,
+    );
     widget.controller.jumpTo(target);
   }
 
@@ -191,27 +200,23 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                   final totalContent = _maxScrollExtent + _viewportDimension;
                   final rawThumb =
                       (_viewportDimension / totalContent) * trackHeight;
-                  final thumbHeight =
-                      rawThumb.clamp(widget.minThumbLength, trackHeight);
-                  final trackScrollable =
-                      math.max(0.0, trackHeight - thumbHeight);
-                  final fraction =
-                      (_scrollPixels / _maxScrollExtent).clamp(0.0, 1.0);
+                  final thumbHeight = rawThumb.clamp(
+                    widget.minThumbLength,
+                    trackHeight,
+                  );
+                  final trackScrollable = math.max(
+                    0.0,
+                    trackHeight - thumbHeight,
+                  );
+                  final fraction = (_scrollPixels / _maxScrollExtent).clamp(
+                    0.0,
+                    1.0,
+                  );
                   final thumbTop = trackScrollable * fraction;
 
-                  final thumbColor = palette.isDark
-                      ? p3Color(
-                          1.0,
-                          1.0,
-                          1.0,
-                          _dragging ? 0.58 : (_hovered ? 0.44 : 0.24),
-                        )
-                      : p3Color(
-                          0.0,
-                          0.0,
-                          0.0,
-                          _dragging ? 0.50 : (_hovered ? 0.36 : 0.20),
-                        );
+                  final thumbColor = palette.textPrimary.withValues(
+                    alpha: _dragging ? 0.54 : (_hovered ? 0.40 : 0.22),
+                  );
 
                   return MouseRegion(
                     onEnter: (_) {
@@ -227,8 +232,8 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                     },
                     child: AnimatedOpacity(
                       opacity: (_visible || expanded) ? 1.0 : 0.0,
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeOut,
+                      duration: GlassMotion.base,
+                      curve: GlassMotion.standard,
                       child: Stack(
                         children: <Widget>[
                           Positioned(
@@ -243,18 +248,19 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                               onVerticalDragEnd: _handleDragEnd,
                               child: Center(
                                 child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 140),
-                                  curve: Curves.easeOutCubic,
+                                  duration: GlassMotion.fast,
+                                  curve: GlassMotion.standard,
                                   width: expanded ? 8.0 : 5.5,
                                   height: thumbHeight,
                                   decoration: BoxDecoration(
                                     color: thumbColor,
-                                    borderRadius: BorderRadius.circular(99),
+                                    borderRadius: BorderRadius.circular(
+                                      GlassRadii.pill,
+                                    ),
                                     border: expanded
                                         ? Border.all(
-                                            color: palette.isDark
-                                                ? p3Color(1.0, 1.0, 1.0, 0.24)
-                                                : p3Color(0.0, 0.0, 0.0, 0.14),
+                                            color: palette.textPrimary
+                                                .withValues(alpha: 0.2),
                                             width: 0.6,
                                           )
                                         : null,

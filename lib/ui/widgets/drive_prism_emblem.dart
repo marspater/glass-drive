@@ -10,10 +10,7 @@ import '../theme/drive_glass_theme.dart';
 /// Drive ribbons, elevated corner fold facets, crystalline inner aperture, and
 /// top-left specular sheen — no YouTube play button).
 class DrivePrismEmblem extends StatelessWidget {
-  const DrivePrismEmblem({
-    super.key,
-    this.size = 32,
-  });
+  const DrivePrismEmblem({super.key, this.size = 32});
 
   final double size;
 
@@ -23,9 +20,7 @@ class DrivePrismEmblem extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: CustomPaint(
-        painter: _DrivePrismPainter(isDark: isDark),
-      ),
+      child: CustomPaint(painter: _DrivePrismPainter(isDark: isDark)),
     );
   }
 }
@@ -47,14 +42,8 @@ class _DrivePrismPainter extends CustomPainter {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: isDark
-            ? <Color>[
-                p3Color(0.08, 0.14, 0.29),
-                p3Color(0.03, 0.055, 0.13),
-              ]
-            : <Color>[
-                p3Color(0.11, 0.28, 0.66),
-                p3Color(0.05, 0.13, 0.35),
-              ],
+            ? <Color>[p3Color(0.08, 0.14, 0.29), p3Color(0.03, 0.055, 0.13)]
+            : <Color>[p3Color(0.11, 0.28, 0.66), p3Color(0.05, 0.13, 0.35)],
       ).createShader(rect);
     canvas.drawRRect(rRect, bgPaint);
 
@@ -107,10 +96,7 @@ class _DrivePrismPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomLeft,
-          colors: <Color>[
-            p3Color(0.28, 0.66, 1.0),
-            p3Color(0.11, 0.42, 1.0),
-          ],
+          colors: <Color>[p3Color(0.28, 0.66, 1.0), p3Color(0.11, 0.42, 1.0)],
         ).createShader(rect),
     );
 
@@ -127,10 +113,7 @@ class _DrivePrismPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topRight,
           end: Alignment.bottomRight,
-          colors: <Color>[
-            p3Color(0.18, 0.87, 0.52),
-            p3Color(0.06, 0.68, 0.38),
-          ],
+          colors: <Color>[p3Color(0.18, 0.87, 0.52), p3Color(0.06, 0.68, 0.38)],
         ).createShader(rect),
     );
 
@@ -145,10 +128,7 @@ class _DrivePrismPainter extends CustomPainter {
       bottomPath,
       Paint()
         ..shader = LinearGradient(
-          colors: <Color>[
-            p3Color(1.0, 0.82, 0.16),
-            p3Color(1.0, 0.65, 0.06),
-          ],
+          colors: <Color>[p3Color(1.0, 0.82, 0.16), p3Color(1.0, 0.65, 0.06)],
         ).createShader(rect),
     );
 
@@ -159,10 +139,7 @@ class _DrivePrismPainter extends CustomPainter {
       ..lineTo(iTop.dx, iTop.dy)
       ..lineTo(Offset.lerp(top, bl, 0.28)!.dx, Offset.lerp(top, bl, 0.28)!.dy)
       ..close();
-    canvas.drawPath(
-      topFacet,
-      Paint()..color = p3Color(0.12, 0.76, 0.68, 0.78),
-    );
+    canvas.drawPath(topFacet, Paint()..color = p3Color(0.12, 0.76, 0.68, 0.78));
 
     final blFacet = Path()
       ..moveTo(bl.dx, bl.dy)
@@ -170,10 +147,7 @@ class _DrivePrismPainter extends CustomPainter {
       ..lineTo(iBl.dx, iBl.dy)
       ..lineTo(Offset.lerp(bl, top, 0.24)!.dx, Offset.lerp(bl, top, 0.24)!.dy)
       ..close();
-    canvas.drawPath(
-      blFacet,
-      Paint()..color = p3Color(0.08, 0.30, 0.90, 0.82),
-    );
+    canvas.drawPath(blFacet, Paint()..color = p3Color(0.08, 0.30, 0.90, 0.82));
 
     final brFacet = Path()
       ..moveTo(br.dx, br.dy)
@@ -181,10 +155,7 @@ class _DrivePrismPainter extends CustomPainter {
       ..lineTo(iBr.dx, iBr.dy)
       ..lineTo(Offset.lerp(br, top, 0.24)!.dx, Offset.lerp(br, top, 0.24)!.dy)
       ..close();
-    canvas.drawPath(
-      brFacet,
-      Paint()..color = p3Color(0.98, 0.34, 0.24, 0.82),
-    );
+    canvas.drawPath(brFacet, Paint()..color = p3Color(0.98, 0.34, 0.24, 0.82));
 
     // 5. Crystalline inner triangle aperture + frosted sheen.
     final innerPath = Path()

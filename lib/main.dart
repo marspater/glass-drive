@@ -42,12 +42,7 @@ void main() {
       runApp(const DriveGlassApp());
     },
     (Object error, StackTrace stack) {
-      AppLogger.instance.error(
-        'Zone',
-        'Uncaught zoned error',
-        error,
-        stack,
-      );
+      AppLogger.instance.error('Zone', 'Uncaught zoned error', error, stack);
     },
   );
 }

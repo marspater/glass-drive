@@ -50,10 +50,7 @@ class ParsedSmartSearch {
       negatedTerms.isNotEmpty;
 
   /// All positive terms/phrases that should be highlighted in the UI.
-  List<String> get matchedTerms => <String>[
-        ...exactPhrases,
-        ...freeTerms,
-      ];
+  List<String> get matchedTerms => <String>[...exactPhrases, ...freeTerms];
 
   /// Builds an FTS5 `MATCH` expression for [freeTerms], or `null` if none.
   String? buildFtsMatchQuery() {
@@ -71,13 +68,18 @@ class ParsedSmartSearch {
 
 class SmartSearchParser {
   static final RegExp _tokenRegex = RegExp(r'-?"[^"]*"|\S+');
-  static final RegExp _durOpRegex =
-      RegExp(r'^(?:dur:)?([<>])(\d+(?:\.\d+)?)(s|m|h)$', caseSensitive: false);
+  static final RegExp _durOpRegex = RegExp(
+    r'^(?:dur:)?([<>])(\d+(?:\.\d+)?)(s|m|h)$',
+    caseSensitive: false,
+  );
   static final RegExp _sizeOpRegex = RegExp(
     r'^size:([<>])(\d+(?:\.\d+)?)(b|kb|mb|gb|tb)?$',
     caseSensitive: false,
   );
-  static final RegExp _yearRegex = RegExp(r'^year:(\d{4})$', caseSensitive: false);
+  static final RegExp _yearRegex = RegExp(
+    r'^year:(\d{4})$',
+    caseSensitive: false,
+  );
 
   static ParsedSmartSearch parse(String raw) {
     final trimmed = raw.trim();
@@ -137,7 +139,10 @@ class SmartSearchParser {
       }
 
       // Resolution keywords
-      if (lower == '4k' || lower == '1080p' || lower == '720p' || lower == 'hd') {
+      if (lower == '4k' ||
+          lower == '1080p' ||
+          lower == '720p' ||
+          lower == 'hd') {
         resolutions.add(lower);
         continue;
       }

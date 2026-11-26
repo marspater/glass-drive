@@ -11,12 +11,15 @@ import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';
 
 class MacosHostBridge implements HostPlatformBridge {
-  static const MethodChannel _methodChannel =
-      MethodChannel('drive_glass/host_bridge');
-  static const EventChannel _accentEventChannel =
-      EventChannel('drive_glass/accent_color');
-  static const EventChannel _accentP3EventChannel =
-      EventChannel('drive_glass/accent_color_p3');
+  static const MethodChannel _methodChannel = MethodChannel(
+    'drive_glass/host_bridge',
+  );
+  static const EventChannel _accentEventChannel = EventChannel(
+    'drive_glass/accent_color',
+  );
+  static const EventChannel _accentP3EventChannel = EventChannel(
+    'drive_glass/accent_color_p3',
+  );
   static const String _glassViewType = 'drive_glass/glass_surface';
 
   Stream<int>? _accentColorStream;
@@ -27,14 +30,17 @@ class MacosHostBridge implements HostPlatformBridge {
       WidgetsBinding.instance.runtimeType.toString().contains('Test');
 
   bool get _useNativePlatformViews =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS && !_isFlutterTest;
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.macOS &&
+      !_isFlutterTest;
 
   @override
   Future<int> getAccentColorArgb() async {
     if (!_useNativePlatformViews) return 0xFF007AFF;
     try {
-      final result =
-          await _methodChannel.invokeMethod<int>('getAccentColorArgb');
+      final result = await _methodChannel.invokeMethod<int>(
+        'getAccentColorArgb',
+      );
       return result ?? 0xFF007AFF;
     } on MissingPluginException {
       return 0xFF007AFF;
@@ -62,8 +68,9 @@ class MacosHostBridge implements HostPlatformBridge {
       return P3ColorData.fromArgb(0xFF007AFF);
     }
     try {
-      final raw = await _methodChannel
-          .invokeMethod<Map<Object?, Object?>>('getAccentColorP3');
+      final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
+        'getAccentColorP3',
+      );
       final parsed = _parseP3Payload(raw);
       if (parsed != null) return parsed;
     } on MissingPluginException {
@@ -110,8 +117,9 @@ class MacosHostBridge implements HostPlatformBridge {
   Future<bool> supportsLiquidGlass() async {
     if (!_useNativePlatformViews) return false;
     try {
-      final supported =
-          await _methodChannel.invokeMethod<bool>('supportsLiquidGlass');
+      final supported = await _methodChannel.invokeMethod<bool>(
+        'supportsLiquidGlass',
+      );
       return supported ?? false;
     } on MissingPluginException {
       return false;
@@ -124,9 +132,10 @@ class MacosHostBridge implements HostPlatformBridge {
   Future<void> showQuickLook(String filePath) async {
     if (!_useNativePlatformViews || filePath.isEmpty) return;
     try {
-      await _methodChannel.invokeMethod<void>('showQuickLook', <String, dynamic>{
-        'filePath': filePath,
-      });
+      await _methodChannel.invokeMethod<void>(
+        'showQuickLook',
+        <String, dynamic>{'filePath': filePath},
+      );
     } on MissingPluginException {
       return;
     }
@@ -248,7 +257,8 @@ class MacosHostBridge implements HostPlatformBridge {
     }
 
     final double cornerRadius = borderRadius.topLeft.x;
-    final bool hasUniformCorners = borderRadius.topLeft == borderRadius.topRight &&
+    final bool hasUniformCorners =
+        borderRadius.topLeft == borderRadius.topRight &&
         borderRadius.topLeft == borderRadius.bottomLeft &&
         borderRadius.topLeft == borderRadius.bottomRight;
 
@@ -313,10 +323,7 @@ class MacosHostBridge implements HostPlatformBridge {
       return layered;
     }
 
-    return ClipRRect(
-      borderRadius: borderRadius,
-      child: layered,
-    );
+    return ClipRRect(borderRadius: borderRadius, child: layered);
   }
 
   Widget _buildFallbackGlassSurface({
@@ -338,11 +345,13 @@ class MacosHostBridge implements HostPlatformBridge {
       GlassVariant.hud => isDark ? 0.76 : 0.80,
       GlassVariant.popover => isDark ? 0.84 : 0.88,
     };
-    final baseColor =
-        isDark ? const Color(0xFF1C1C1E) : const Color(0xFFF5F5F7);
+    final baseColor = isDark
+        ? const Color(0xFF1C1C1E)
+        : const Color(0xFFF5F5F7);
     final borderColor =
-        (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF000000))
-            .withValues(alpha: isDark ? 0.12 : 0.08);
+        (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF000000)).withValues(
+          alpha: isDark ? 0.12 : 0.08,
+        );
 
     return ClipRRect(
       borderRadius: borderRadius,
