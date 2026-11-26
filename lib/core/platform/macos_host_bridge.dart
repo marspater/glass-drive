@@ -175,11 +175,47 @@ class MacosHostBridge implements HostPlatformBridge {
       creationParamsCodec: const StandardMessageCodec(),
     );
 
+    // Sidebar sits over the desktop backdrop where AppKit's NSGlassEffectView
+    // refracts behind-window content directly. In-window floating chrome
+    // (toolbar, HUD, popover) sits above Flutter's Impeller canvas, so layer an
+    // Impeller BackdropFilter frost underneath the content while preserving the
+    // native Liquid Glass platform view.
+    Widget? foreground = child;
+    if (variant != GlassVariant.sidebar && child != null) {
+      final isDark =
+          PlatformDispatcher.instance.platformBrightness == Brightness.dark;
+      final Color tintColor = switch (variant) {
+        GlassVariant.toolbar =>
+          (isDark ? const Color(0xFF17191F) : const Color(0xFFF7F8FA))
+              .withValues(alpha: isDark ? 0.58 : 0.68),
+        GlassVariant.hud =>
+          (isDark ? const Color(0xFF15171D) : const Color(0xFFF7F8FA))
+              .withValues(alpha: isDark ? 0.66 : 0.72),
+        GlassVariant.popover =>
+          (isDark ? const Color(0xFF181A20) : const Color(0xFFF8F9FB))
+              .withValues(alpha: isDark ? 0.72 : 0.78),
+        GlassVariant.sidebar => const Color(0x00000000),
+      };
+      foreground = ClipRRect(
+        borderRadius: borderRadius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: tintColor,
+              borderRadius: borderRadius,
+            ),
+            child: child,
+          ),
+        ),
+      );
+    }
+
     final Widget layered = Stack(
       fit: StackFit.passthrough,
       children: <Widget>[
         Positioned.fill(child: nativeGlass),
-        ?child,
+        ?foreground,
       ],
     );
 
