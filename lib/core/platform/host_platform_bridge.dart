@@ -19,6 +19,7 @@ abstract class HostPlatformBridge {
   Future<bool> openUrl(String url);
   Future<void> copyToClipboard(String text);
   Future<void> setWindowTitle(String title);
+  Future<void> performWindowDrag() async {}
 
   Widget buildGlassSurface({
     required GlassVariant variant,
