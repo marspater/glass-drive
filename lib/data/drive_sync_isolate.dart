@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import 'library_database.dart';
 import 'path_utils.dart';
@@ -79,7 +80,7 @@ classifySyncError(Object error, {String remoteName = 'gdrive'}) {
     return (
       kind: SyncErrorKind.oauthExpired,
       recoveryActionLabel: 'Reconnect Google Drive',
-      recoveryCommand: 'rclone config reconnect $remoteName:',
+      recoveryCommand: 'rclone config reconnect ${shellQuote('$remoteName:')}',
     );
   }
   if (msg.contains('socketexception') ||
@@ -663,7 +664,7 @@ Future<Map<String, dynamic>> _driveApiGet(
       );
     }
     throw HttpException(
-      'Drive API $path failed (${resp.statusCode}): ${resp.body}',
+      'Drive API $path failed (${resp.statusCode}): ${redactAndCap(resp.body)}',
     );
   }
   throw StateError('Unreachable');

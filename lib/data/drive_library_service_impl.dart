@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
@@ -50,7 +49,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   bool _disposed = false;
   Isolate? _activeSyncIsolate;
 
-  static String get _home => Platform.environment['HOME'] ?? '/Users/marspater';
+  static String get _home => requireHomeDir();
 
   static String _defaultDbPath() => p.join(
     _home,

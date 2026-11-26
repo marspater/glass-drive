@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import '../logging/app_logger.dart';
@@ -15,7 +16,7 @@ class MacosMountController implements MountController {
     this.launchctlBinary = '/bin/launchctl',
     this.idBinary = '/usr/bin/id',
     this.dfBinary = '/bin/df',
-  }) : _homeDir = homeDir ?? Platform.environment['HOME'] ?? '/Users/marspater';
+  }) : _homeDir = homeDir ?? requireHomeDir();
 
   static const String launchAgentLabel = 'com.marspater.rclone-gdrive';
 
@@ -28,7 +29,7 @@ class MacosMountController implements MountController {
     multiLine: true,
   );
   static final RegExp _serveNfsRegex = RegExp(
-    r'''^([^\s\\]+)\s+serve\s+nfs\s+([^\s:]+):''',
+    r'''^(.+?)\s+serve\s+nfs\s+'?([^\s:']+):''',
     multiLine: true,
   );
   static final RegExp _validHostRegex = RegExp(r'^[a-zA-Z0-9.-]+$');
@@ -630,7 +631,10 @@ class MacosMountController implements MountController {
 
     final serveMatch = _serveNfsRegex.firstMatch(scriptText);
     if (serveMatch != null) {
-      final bin = serveMatch.group(1)?.trim() ?? '';
+      var bin = serveMatch.group(1)?.trim() ?? '';
+      if (bin.length > 1 && bin.startsWith("'") && bin.endsWith("'")) {
+        bin = bin.substring(1, bin.length - 1).replaceAll(r"'\''", "'");
+      }
       final remote = serveMatch.group(2)?.trim() ?? '';
       if (bin.isNotEmpty) {
         result = result.copyWith(rcloneBinaryPath: bin);
@@ -703,24 +707,25 @@ class MacosMountController implements MountController {
     );
   }
 
-  String _escapeDoubleQuotes(String value) => value
-      .replaceAll(r'\', r'\\')
-      .replaceAll('"', r'\"')
-      .replaceAll(r'$', r'\$');
+  @visibleForTesting
+  String renderMountScript(RcloneBackendSettings s) => _renderMountScript(s);
 
   String _renderMountScript(RcloneBackendSettings s) {
     final defaultConf = p.join(_homeDir, '.config', 'rclone', 'rclone.conf');
-    final escapedMountDir = _escapeDoubleQuotes(s.mountDir);
-    final escapedHost = _escapeDoubleQuotes(s.mountHost);
-    final escapedBin = _escapeDoubleQuotes(s.rcloneBinaryPath);
-    final escapedRemote = s.remoteName.trim();
+    final remote = s.remoteName.trim();
+    if (!RcloneBackendSettings.remoteNameRegex.hasMatch(remote)) {
+      throw ArgumentError.value(remote, 'remoteName', 'Invalid remote name');
+    }
+    final escapedMountDir = shellQuote(s.mountDir);
+    final escapedHost = shellQuote(s.mountHost);
+    final escapedBin = shellQuote(s.rcloneBinaryPath);
+    final escapedRemote = shellQuote('$remote:');
     final includeCustomConfig =
         s.rcloneConfigPath.isNotEmpty && s.rcloneConfigPath != defaultConf;
 
     final flags = <String>[
       '--addr "127.0.0.1:\${PORT}"',
-      if (includeCustomConfig)
-        '--config "${_escapeDoubleQuotes(s.rcloneConfigPath)}"',
+      if (includeCustomConfig) '--config ${shellQuote(s.rcloneConfigPath)}',
       '--vfs-cache-mode ${s.vfsCacheMode}',
       '--vfs-cache-max-size ${s.vfsCacheMaxSize}',
       '--vfs-cache-min-free-space ${s.vfsCacheMinFreeSpace}',
@@ -740,14 +745,14 @@ class MacosMountController implements MountController {
 
     final flagsBlock = flags.map((f) => '  $f \\').join('\n');
     final rcloneCmd =
-        '$escapedBin serve nfs $escapedRemote: \\\n'
+        '$escapedBin serve nfs $escapedRemote \\\n'
         '${flagsBlock.substring(0, flagsBlock.length - 2)} &';
 
     return '''#!/bin/zsh
 set -euo pipefail
 
-MOUNT_DIR="$escapedMountDir"
-MOUNT_HOST="$escapedHost"
+MOUNT_DIR=$escapedMountDir
+MOUNT_HOST=$escapedHost
 mkdir -p "\$MOUNT_DIR"
 
 # Clean up a stale mount if one was left behind

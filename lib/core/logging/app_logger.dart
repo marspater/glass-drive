@@ -3,6 +3,49 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+const String _redacted = '[redacted]';
+const int _maxErrorChars = 500;
+
+final List<(RegExp, String Function(Match))> _redactions = [
+  // rclone.conf `token = {...}` line (whole JSON value).
+  (
+    RegExp(r'^(\s*token\s*=\s*).*$', multiLine: true),
+    (m) => '${m[1]}$_redacted',
+  ),
+  (
+    RegExp(
+      r'(Authorization\s*[:=]\s*Bearer\s+)[^\s"\x27,]+',
+      caseSensitive: false,
+    ),
+    (m) => '${m[1]}$_redacted',
+  ),
+  // JSON ("k": "v"), escaped JSON (\"k\": \"v\") and form (k=v) shapes.
+  (
+    RegExp(
+      r'''((?:access_token|refresh_token|id_token|client_secret|client_id)\\?["\x27]?\s*[:=]\s*\\?["\x27]?)[^"\x27\\&\s,}]+''',
+      caseSensitive: false,
+    ),
+    (m) => '${m[1]}$_redacted',
+  ),
+  (RegExp(r'ya29\.[\w.-]+'), (_) => _redacted),
+  (RegExp(r'1//[\w.-]+'), (_) => _redacted),
+];
+
+/// Strips OAuth secrets from [input] so it is safe to write to disk.
+String redactSecrets(String input) {
+  var out = input;
+  for (final (re, fn) in _redactions) {
+    out = out.replaceAllMapped(re, fn);
+  }
+  return out;
+}
+
+/// Redacts [input] and caps it at 500 chars (for logged error bodies).
+String redactAndCap(String input) {
+  final r = redactSecrets(input);
+  return r.length > _maxErrorChars ? '${r.substring(0, _maxErrorChars)}…' : r;
+}
+
 /// Structured file logger writing diagnostics to `~/Library/Logs/glass-drive.log`.
 ///
 /// Safe no-op in widget/unit test environments.
@@ -69,12 +112,14 @@ class AppLogger {
     if (_isFlutterTest) return;
     try {
       final ts = DateTime.now().toIso8601String();
-      final buf = StringBuffer('[$ts] [$level] [$tag] $message');
+      final buf = StringBuffer(
+        '[$ts] [$level] [$tag] ${redactSecrets(message)}',
+      );
       if (error != null) {
-        buf.write(' | error=$error');
+        buf.write(' | error=${redactAndCap('$error')}');
       }
       if (stackTrace != null) {
-        buf.write('\n$stackTrace');
+        buf.write('\n${redactSecrets('$stackTrace')}');
       }
       buf.writeln();
       final file = File(logFilePath);
