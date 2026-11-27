@@ -57,6 +57,15 @@ class FileSelection extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Restores a cloned selection without firing listeners (used on tab duplicate).
+  void restore(Iterable<String> ids, {String? focus}) {
+    _ids
+      ..clear()
+      ..addAll(ids);
+    _focus = focus ?? (_ids.isNotEmpty ? _ids.last : null);
+    _anchor = _ids.isNotEmpty ? _ids.first : null;
+  }
+
   void clear() {
     if (_ids.isEmpty && _anchor == null && _focus == null) return;
     _ids.clear();

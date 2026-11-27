@@ -5,11 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/perf/perf_marks.dart';
+import '../../data/smart_folder_rules.dart';
 import '../../data/upload_service.dart';
-import '../utils/formatters.dart';
 import '../widgets/main_pane_header.dart' show HeaderModifiedFilter;
 import 'app_state.dart';
 import 'file_selection.dart';
+import 'tab_state.dart';
 
 enum GalleryViewMode { grid, list }
 
@@ -19,11 +20,51 @@ enum GalleryViewMode { grid, list }
 /// Listeners of this notifier hear query, result, selection and view-option
 /// changes. [cardMinWidth] and [placeholders] notify on their own.
 class BrowserState extends ChangeNotifier {
-  BrowserState(this.app) {
+  BrowserState(
+    this.app, {
+    this.id = 'tab_1',
+    FileQuery? initialQuery,
+    List<FileQuery>? backStack,
+    List<FileQuery>? forwardStack,
+    double scrollOffset = 0.0,
+    FileQueryResult? initialResult,
+    Set<int>? initialSelectedIndices,
+    int? initialSelectedVideoIndex,
+    bool initialStale = true,
+  }) : _query = initialQuery ?? const FileQuery(),
+       _queryResult = initialResult,
+       stale = initialStale {
+    if (backStack != null) _backStack.addAll(backStack);
+    if (forwardStack != null) _forwardStack.addAll(forwardStack);
+    if (scrollOffset.isFinite && scrollOffset > 0) {
+      scrollOffsets[viewKeyOf(_query)] = scrollOffset;
+    }
+    if (initialResult != null) {
+      _resultViewKey = viewKeyOf(_query);
+      selection.order = <String>[
+        for (final f in initialResult.subfolders) f.id,
+        for (final f in initialResult.files) f.id,
+      ];
+      if (initialSelectedIndices != null && initialSelectedIndices.isNotEmpty) {
+        final ids = <String>[
+          for (final i in initialSelectedIndices)
+            if (i >= 0 && i < initialResult.files.length)
+              initialResult.files[i].id,
+        ];
+        final focus =
+            initialSelectedVideoIndex != null &&
+                initialSelectedVideoIndex >= 0 &&
+                initialSelectedVideoIndex < initialResult.files.length
+            ? initialResult.files[initialSelectedVideoIndex].id
+            : null;
+        selection.restore(ids, focus: focus);
+      }
+    }
     selection.addListener(_notify);
   }
 
   final AppState app;
+  final String id;
 
   static const double minCardWidth = 160.0;
   static const double maxCardWidth = 360.0;
@@ -63,26 +104,77 @@ class BrowserState extends ChangeNotifier {
   HeaderModifiedFilter _modifiedFilter = HeaderModifiedFilter.any;
   bool _disposed = false;
 
-  final List<({LibraryScope scope, String folderId})> _navHistory =
-      <({LibraryScope scope, String folderId})>[
-        (scope: LibraryScope.myDrive, folderId: ''),
-      ];
-  int _navHistoryIndex = 0;
+  final List<FileQuery> _backStack = <FileQuery>[];
+  final List<FileQuery> _forwardStack = <FileQuery>[];
 
   bool get isActive => app.activeBrowser.value == this;
-  bool get canGoBack => _navHistoryIndex > 0;
-  bool get canGoForward => _navHistoryIndex < _navHistory.length - 1;
+  bool get canGoBack => _backStack.isNotEmpty;
+  bool get canGoForward => _forwardStack.isNotEmpty;
+  List<FileQuery> get backStack => List<FileQuery>.unmodifiable(_backStack);
+  List<FileQuery> get forwardStack =>
+      List<FileQuery>.unmodifiable(_forwardStack);
   bool get canGoToEnclosingFolder =>
+      _query.smartFolderId == null &&
       (_query.scope == LibraryScope.myDrive ||
           _query.scope == LibraryScope.allFiles) &&
       _query.folderId.isNotEmpty;
 
-  /// The grid view key (`scope:folderId`) of [q]: scroll offsets and
-  /// skeletons go by it.
-  static String viewKeyOf(FileQuery q) => '${q.scope.name}:${q.folderId}';
+  /// The grid view key (`scope:folderId` or `smart:id`) of [q]: scroll offsets
+  /// and skeletons go by it.
+  static String viewKeyOf(FileQuery q) => q.smartFolderId != null
+      ? 'smart:${q.smartFolderId}'
+      : '${q.scope.name}:${q.folderId}';
 
   /// The view key of the current query.
   String get viewKey => viewKeyOf(_query);
+
+  /// The scroll offset of the currently active view in this tab.
+  double get scrollOffset => scrollOffsets[viewKey] ?? 0.0;
+
+  /// Human-readable title for the tab strip and window title bar.
+  String get title => deriveTabTitle(
+    _query,
+    result: _queryResult,
+    smartFolders: app.smartFolders,
+  );
+
+  /// Produces an immutable [BrowserTabState] snapshot for the tab strip and
+  /// session persistence.
+  BrowserTabState toTabState({bool includeTransient = true}) {
+    return BrowserTabState(
+      id: id,
+      title: title,
+      query: _query,
+      backStack: backStack,
+      forwardStack: forwardStack,
+      scrollOffset: scrollOffset,
+      selectedIndices: includeTransient ? selectedIndices : const <int>{},
+      selectedVideoIndex: includeTransient ? selectedVideoIndex : null,
+      queryResult: includeTransient ? _queryResult : null,
+    );
+  }
+
+  /// Creates an independent duplicate of this browser tab with [newId].
+  BrowserState cloneWithId(String newId) {
+    return BrowserState(
+      app,
+      id: newId,
+      initialQuery: _query,
+      backStack: _backStack,
+      forwardStack: _forwardStack,
+      scrollOffset: scrollOffset,
+      initialResult: _queryResult,
+      initialSelectedIndices: selectedIndices,
+      initialSelectedVideoIndex: selectedVideoIndex,
+      initialStale: stale,
+    )
+      ..cardMinWidth.value = cardMinWidth.value
+      .._viewMode = _viewMode
+      .._modifiedFilter = _modifiedFilter
+      .._detailsOpen = _detailsOpen
+      .._gridCrossAxisCount = _gridCrossAxisCount
+      ..scrollOffsets.addAll(scrollOffsets);
+  }
 
   /// The view key of the query [queryResult] came from; differs from
   /// [viewKey] while a newly opened view's results are on the way.
@@ -187,6 +279,7 @@ class BrowserState extends ChangeNotifier {
       selection.retain(selection.order);
       refreshPlaceholders();
       if (isActive) updateWindowTitle();
+      app.persistTabsSessionSoon();
     } catch (e, st) {
       if (_disposed || token != _queryToken) return;
       AppLogger.instance.error('BrowserState', 'Video query error', e, st);
@@ -203,10 +296,90 @@ class BrowserState extends ChangeNotifier {
   void updateWindowTitle() {
     final result = _queryResult;
     if (result == null) return;
-    final title = result.breadcrumbs.isNotEmpty
-        ? result.breadcrumbs.last.name
-        : scopeDisplayName(_query.scope);
     unawaited(app.hostBridge.setWindowTitle('Glass Drive — $title'));
+  }
+
+  /// Updates files in the current query result in place for optimistic edits.
+  Map<String, DriveFile> applyOptimisticFileUpdates(
+    Set<String> targetIds,
+    DriveFile Function(DriveFile file) transform,
+  ) {
+    final previous = <String, DriveFile>{};
+    final result = _queryResult;
+    if (result == null) return previous;
+    var changed = false;
+    final nextFiles = <DriveFile>[
+      for (final file in result.files)
+        if (targetIds.contains(file.id))
+          (() {
+            previous[file.id] = file;
+            changed = true;
+            return transform(file);
+          })()
+        else
+          file,
+    ];
+    if (changed) {
+      _queryResult = FileQueryResult(
+        breadcrumbs: result.breadcrumbs,
+        subfolders: result.subfolders,
+        files: nextFiles,
+        total: result.total,
+        limit: result.limit,
+        offset: result.offset,
+        matchedTerms: result.matchedTerms,
+        queryElapsedMs: result.queryElapsedMs,
+      );
+      _notify();
+    }
+    return previous;
+  }
+
+  /// Restores previously snapshotted files after a failed optimistic update.
+  void restoreFileSnapshots(
+    Map<String, DriveFile> previousById, {
+    String? fileIdFallback,
+    DriveFile Function(DriveFile file)? rollback,
+  }) {
+    final result = _queryResult;
+    if (result == null) return;
+    var changed = false;
+    final nextFiles = <DriveFile>[
+      for (final file in result.files)
+        if (previousById.containsKey(file.id))
+          (() {
+            changed = true;
+            return previousById[file.id]!;
+          })()
+        else if (file.id == fileIdFallback && rollback != null)
+          (() {
+            changed = true;
+            return rollback(file);
+          })()
+        else
+          file,
+    ];
+    if (changed) {
+      _queryResult = FileQueryResult(
+        breadcrumbs: result.breadcrumbs,
+        subfolders: result.subfolders,
+        files: nextFiles,
+        total: result.total,
+        limit: result.limit,
+        offset: result.offset,
+        matchedTerms: result.matchedTerms,
+        queryElapsedMs: result.queryElapsedMs,
+      );
+      _notify();
+    }
+  }
+
+  void saveActiveScrollOffset(double offset) {
+    final normalized = offset.isFinite && offset > 0 ? offset : 0.0;
+    if ((scrollOffset - normalized).abs() < 0.5) return;
+    scrollOffsets[viewKey] = normalized;
+    app.persistTabsSessionSoon();
+    _notify();
   }
 
   void refreshPlaceholders() {
@@ -239,40 +412,80 @@ class BrowserState extends ChangeNotifier {
   void _applyNavigationTarget(
     LibraryScope scope,
     String folderId, {
+    int? smartFolderId,
+    VideoSort? overrideSort,
+    String? overrideSearchQuery,
     required bool pushHistory,
   }) {
+    _searchDebounce?.cancel();
     _searchPopoverOpen = false;
+    final isSmartFolder = smartFolderId != null;
+    final effectiveScope = isSmartFolder ? LibraryScope.allFiles : scope;
     final tree = app.folderTree;
     final isFolderScope =
-        scope == LibraryScope.myDrive || scope == LibraryScope.allFiles;
-    final normalizedId =
-        isFolderScope && tree != null && folderId == tree.rootId
+        effectiveScope == LibraryScope.myDrive ||
+        effectiveScope == LibraryScope.allFiles;
+    final normalizedId = isSmartFolder
         ? ''
-        : (isFolderScope ? folderId : '');
-    if (isFolderScope && normalizedId.isNotEmpty) {
+        : (isFolderScope && tree != null && folderId == tree.rootId
+              ? ''
+              : (isFolderScope ? folderId : ''));
+    if (!isSmartFolder && isFolderScope && normalizedId.isNotEmpty) {
       app.expandAncestorsOf(normalizedId);
     }
+    final currentQuery = _query;
     if (pushHistory) {
-      final current = _navHistory[_navHistoryIndex];
-      if (current.scope != scope || current.folderId != normalizedId) {
-        if (_navHistoryIndex < _navHistory.length - 1) {
-          _navHistory.removeRange(_navHistoryIndex + 1, _navHistory.length);
-        }
-        _navHistory.add((scope: scope, folderId: normalizedId));
-        _navHistoryIndex = _navHistory.length - 1;
+      final changedTarget =
+          currentQuery.scope != effectiveScope ||
+          currentQuery.folderId != normalizedId ||
+          currentQuery.smartFolderId != smartFolderId;
+      if (changedTarget) {
+        _backStack.add(currentQuery);
+        _forwardStack.clear();
       }
     }
-    _query = _query.copyWith(
-      scope: scope,
+    _query = currentQuery.copyWith(
+      scope: effectiveScope,
       folderId: normalizedId,
+      smartFolderId: smartFolderId,
+      clearSmartFolderId: !isSmartFolder,
+      sort: overrideSort ?? currentQuery.sort,
+      searchQuery: overrideSearchQuery ?? currentQuery.searchQuery,
       offset: 0,
     );
     selection.clear();
+    app.persistTabsSessionSoon();
     unawaited(requery());
   }
 
   void selectScope(LibraryScope scope) {
     _applyNavigationTarget(scope, '', pushHistory: true);
+  }
+
+  void selectSmartFolder(SmartFolder folder) {
+    final smartId = folder.id;
+    if (smartId == null) return;
+    _applyNavigationTarget(
+      LibraryScope.allFiles,
+      '',
+      smartFolderId: smartId,
+      overrideSort: folder.sort,
+      overrideSearchQuery: '',
+      pushHistory: true,
+    );
+  }
+
+  /// Clears a deleted smart folder from an inactive tab if it was viewing it.
+  void resetDeletedSmartFolder(int smartFolderId) {
+    if (_query.smartFolderId != smartFolderId) return;
+    _query = _query.copyWith(
+      scope: LibraryScope.myDrive,
+      folderId: '',
+      clearSmartFolderId: true,
+      offset: 0,
+    );
+    _queryResult = null;
+    stale = true;
   }
 
   /// Opens [folderId]; All files keeps browsing every type, anything else
@@ -286,16 +499,30 @@ class BrowserState extends ChangeNotifier {
 
   void goBack() {
     if (!canGoBack) return;
-    _navHistoryIndex--;
-    final target = _navHistory[_navHistoryIndex];
-    _applyNavigationTarget(target.scope, target.folderId, pushHistory: false);
+    final target = _backStack.removeLast();
+    _forwardStack.insert(0, _query);
+    _applyNavigationTarget(
+      target.scope,
+      target.folderId,
+      smartFolderId: target.smartFolderId,
+      overrideSort: target.sort,
+      overrideSearchQuery: target.searchQuery,
+      pushHistory: false,
+    );
   }
 
   void goForward() {
     if (!canGoForward) return;
-    _navHistoryIndex++;
-    final target = _navHistory[_navHistoryIndex];
-    _applyNavigationTarget(target.scope, target.folderId, pushHistory: false);
+    final target = _forwardStack.removeAt(0);
+    _backStack.add(_query);
+    _applyNavigationTarget(
+      target.scope,
+      target.folderId,
+      smartFolderId: target.smartFolderId,
+      overrideSort: target.sort,
+      overrideSearchQuery: target.searchQuery,
+      pushHistory: false,
+    );
   }
 
   void goToEnclosingFolder() {
@@ -377,8 +604,19 @@ class BrowserState extends ChangeNotifier {
     if (_query.sort == sort) return;
     _query = _query.copyWith(sort: sort, offset: 0);
     app.updateUiPreferences(defaultSort: sort);
+    app.persistTabsSessionSoon();
     unawaited(requery());
   }
+
+  void setFoldersFirst(bool value) {
+    if (_query.foldersFirst == value) return;
+    _query = _query.copyWith(foldersFirst: value, offset: 0);
+    app.updateUiPreferences(foldersFirst: value);
+    app.persistTabsSessionSoon();
+    unawaited(requery());
+  }
+
+  void toggleFoldersFirst() => setFoldersFirst(!_query.foldersFirst);
 
   void setCardMinWidth(double width) {
     final clamped = width.clamp(minCardWidth, maxCardWidth);
@@ -388,12 +626,13 @@ class BrowserState extends ChangeNotifier {
     app.saveViewPrefsSoon();
   }
 
-  /// Applies saved Phase 5 UI preferences without saving them back.
+  /// Applies saved Phase 5/6 UI preferences without saving them back.
   void applyUiPreferences(UiPreferences prefs) {
     cardMinWidth.value = prefs.cardMinWidth.clamp(minCardWidth, maxCardWidth);
     _query = _query.copyWith(
       sort: prefs.defaultSort,
       recursive: prefs.recursiveDefault,
+      foldersFirst: prefs.foldersFirst,
     );
   }
 

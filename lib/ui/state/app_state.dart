@@ -12,11 +12,13 @@ import '../../core/platform/macos_mount_controller.dart'
 import '../../core/platform/open_panel.dart' as open_panel;
 import '../../core/services/drive_library_service.dart';
 import '../../core/tasks/task_models.dart';
+import '../../data/bulk_rename_engine.dart';
 import '../../data/drive_api_client.dart';
 import '../../data/file_operations_service.dart';
 import '../../data/operation_journal.dart' show OpExecutionError;
 import '../../data/network_watch.dart' show NetworkWatch;
 import '../../data/rclone_rc_client.dart' show RcException, RcloneRcClient;
+import '../../data/smart_folder_rules.dart';
 import '../../data/task_centre.dart';
 import '../../data/thumbnail_fetcher.dart';
 import '../../data/transfer_runner.dart';
@@ -25,6 +27,7 @@ import '../theme/drive_glass_theme.dart';
 import '../widgets/conflict_dialog.dart' show ConflictDialogAction;
 import '../widgets/thumbnail_image.dart';
 import 'browser_state.dart';
+import 'tab_state.dart';
 
 /// Live objects the Diagnostics panel reads; each is null when the app runs
 /// without it (tests, no rc socket).
@@ -144,6 +147,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   static const double minSidebarWidth = UiPreferences.minSidebarWidth;
   static const double maxSidebarWidth = UiPreferences.maxSidebarWidth;
   static const double defaultSidebarWidth = UiPreferences.defaultSidebarWidth;
+  static const double minPreviewPanelWidth = UiPreferences.minPreviewPanelWidth;
+  static const double maxPreviewPanelWidth = UiPreferences.maxPreviewPanelWidth;
+  static const double defaultPreviewPanelWidth =
+      UiPreferences.defaultPreviewPanelWidth;
+  static const int maxClosedTabsHistory = 20;
 
   /// Dedicated Display P3 accent notifier — consumed ONLY at the `MaterialApp`
   /// root so selection, search, scroll, or sync updates never rebuild themes.
@@ -170,6 +178,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   int _settingsToken = 0;
   int _recentSearchesToken = 0;
   int _logsToken = 0;
+  int _tagsToken = 0;
+  int _smartFoldersToken = 0;
 
   // Re-entrancy guards.
   bool _isSyncTriggerBusy = false;
@@ -202,10 +212,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   RcloneBackendSettings _backendSettings = RcloneBackendSettings.defaults();
   UiPreferences _uiPreferences = const UiPreferences();
   double _sidebarWidth = defaultSidebarWidth;
+  bool _sidebarCollapsed = false;
+  bool _previewPanelOpen = false;
+  double _previewPanelWidth = defaultPreviewPanelWidth;
   List<String> _availableRemotes = const <String>['gdrive'];
   String _recentMountLogs = '';
   MountApplyResult? _lastApplyResult;
   List<String> _recentSearches = const <String>[];
+  List<TagItem> _allTags = const <TagItem>[];
+  List<SmartFolder> _smartFolders = const <SmartFolder>[];
+  List<({String fileId, String newName})>? _lastBulkRenameInverse;
+  bool _lastBulkRenameViaOps = false;
+  int _nextTabSequence = 2;
+  final List<BrowserTabState> _closedTabs = <BrowserTabState>[];
+  bool _hasRestoredTabsSession = false;
 
   SyncErrorKind _quietErrorKind = SyncErrorKind.none;
   bool _syncBannerDismissed = false;
@@ -253,7 +273,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Color get accentColor => accentColorNotifier.value;
   ThemeMode get themeMode => themeModeNotifier.value;
   double get sidebarWidth => _sidebarWidth;
+  bool get sidebarCollapsed => _sidebarCollapsed;
+  bool get previewPanelOpen => _previewPanelOpen;
+  double get previewPanelWidth => _previewPanelWidth;
   UiPreferences get uiPreferences => _uiPreferences;
+  List<TagItem> get allTags => List<TagItem>.unmodifiable(_allTags);
+  List<SmartFolder> get smartFolders =>
+      List<SmartFolder>.unmodifiable(_smartFolders);
+  bool get canUndoBulkRename =>
+      _lastBulkRenameInverse != null && _lastBulkRenameInverse!.isNotEmpty;
+  List<BrowserTabState> get tabs => List<BrowserTabState>.unmodifiable(<BrowserTabState>[
+    for (final b in _browsers) b.toTabState(),
+  ]);
+  int get activeTabIndex =>
+      _browsers.indexOf(activeBrowser.value).clamp(0, _browsers.length - 1);
+  BrowserTabState get activeTab => browser.toTabState();
+  bool get canReopenClosedTab => _closedTabs.isNotEmpty;
   bool get isAppInBackground =>
       _appLifecycleState == AppLifecycleState.inactive ||
       _appLifecycleState == AppLifecycleState.hidden ||
@@ -360,12 +395,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   // ---- browsers (tabs) ----
 
+  String _allocateTabId() => 'tab_${_nextTabSequence++}';
+
+  void _markOtherTabsStale() {
+    final active = browser;
+    for (final b in _browsers) {
+      if (b != active) b.stale = true;
+    }
+  }
+
   /// Adds a browser on Home; [activate] (default) shows it at once.
   BrowserState openBrowser({bool activate = true}) {
-    final b = BrowserState(this);
+    final b = BrowserState(this, id: _allocateTabId());
     _browsers.add(b);
     if (activate) this.activate(b);
     notifyListeners();
+    unawaited(_persistTabsSession());
     return b;
   }
 
@@ -374,12 +419,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void closeBrowser(BrowserState b) {
     final i = _browsers.indexOf(b);
     if (i < 0 || _browsers.length == 1) return;
-    _browsers.removeAt(i);
-    if (activeBrowser.value == b) {
-      activate(_browsers[i.clamp(0, _browsers.length - 1)]);
-    }
-    notifyListeners();
-    b.dispose();
+    closeTab(i);
   }
 
   /// Shows [b]: requeries it if the index changed since its last query,
@@ -387,11 +427,174 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void activate(BrowserState b) {
     if (!_browsers.contains(b) || activeBrowser.value == b) return;
     activeBrowser.value = b;
-    if (b.stale) {
+    if (b.stale || b.queryResult == null) {
       unawaited(b.requery());
     } else {
       b.refreshPlaceholders();
       b.updateWindowTitle();
+    }
+    notifyListeners();
+  }
+
+  void newTab({FileQuery? initialQuery}) {
+    final queryToUse =
+        initialQuery ??
+        FileQuery(
+          sort: _uiPreferences.defaultSort,
+          recursive: _uiPreferences.recursiveDefault,
+          foldersFirst: _uiPreferences.foldersFirst,
+        );
+    final created = BrowserState(
+      this,
+      id: _allocateTabId(),
+      initialQuery: queryToUse,
+    );
+    _browsers.add(created);
+    activeBrowser.value = created;
+    notifyListeners();
+    unawaited(_persistTabsSession());
+    unawaited(created.requery());
+  }
+
+  void closeTab(int index) {
+    if (_browsers.length <= 1 || index < 0 || index >= _browsers.length) return;
+    final closingActive = index == activeTabIndex;
+    final removed = _browsers.removeAt(index);
+    _closedTabs.add(removed.toTabState(includeTransient: false));
+    while (_closedTabs.length > maxClosedTabsHistory) {
+      _closedTabs.removeAt(0);
+    }
+    if (closingActive) {
+      final next = _browsers[index.clamp(0, _browsers.length - 1)];
+      activeBrowser.value = next;
+      if (next.stale || next.queryResult == null) {
+        unawaited(next.requery());
+      } else {
+        next.refreshPlaceholders();
+        next.updateWindowTitle();
+      }
+    }
+    notifyListeners();
+    unawaited(_persistTabsSession());
+    removed.dispose();
+  }
+
+  void duplicateTab(int index) {
+    if (index < 0 || index >= _browsers.length) return;
+    final source = _browsers[index];
+    final copy = source.cloneWithId(_allocateTabId());
+    _browsers.insert(index + 1, copy);
+    activeBrowser.value = copy;
+    notifyListeners();
+    unawaited(_persistTabsSession());
+    if (copy.queryResult == null || copy.stale) {
+      unawaited(copy.requery());
+    } else {
+      copy.refreshPlaceholders();
+      copy.updateWindowTitle();
+    }
+  }
+
+  void selectTab(int index) {
+    if (index < 0 || index >= _browsers.length || index == activeTabIndex) {
+      return;
+    }
+    activate(_browsers[index]);
+    unawaited(_persistTabsSession());
+  }
+
+  void selectLastTab() {
+    if (_browsers.isEmpty) return;
+    selectTab(_browsers.length - 1);
+  }
+
+  /// Reorders the tab at [oldIndex] to final list position [newIndex].
+  void reorderTab(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= _browsers.length) return;
+    final targetIndex = newIndex.clamp(0, _browsers.length - 1);
+    if (oldIndex == targetIndex) return;
+    final moved = _browsers.removeAt(oldIndex);
+    _browsers.insert(targetIndex, moved);
+    notifyListeners();
+    unawaited(_persistTabsSession());
+  }
+
+  void reopenClosedTab() {
+    if (_closedTabs.isEmpty) return;
+    final restored = _closedTabs.removeLast();
+    final created = BrowserState(
+      this,
+      id: restored.id,
+      initialQuery: restored.query,
+      backStack: restored.backStack,
+      forwardStack: restored.forwardStack,
+      scrollOffset: restored.scrollOffset,
+    );
+    _browsers.add(created);
+    activeBrowser.value = created;
+    notifyListeners();
+    unawaited(_persistTabsSession());
+    unawaited(created.requery());
+  }
+
+  void persistTabsSessionSoon() {
+    if (_disposed || _isInitializing) return;
+    unawaited(_persistTabsSession());
+  }
+
+  Future<void> _loadTabsSession() async {
+    try {
+      final raw = await libraryService.getTabsSessionJson();
+      if (_disposed) return;
+      final decoded = TabsSessionData.tryDecode(raw);
+      if (decoded == null || decoded.tabs.isEmpty) return;
+      final oldBrowsers = List<BrowserState>.of(_browsers);
+      _browsers.clear();
+      for (final tab in decoded.tabs) {
+        _browsers.add(
+          BrowserState(
+            this,
+            id: tab.id,
+            initialQuery: tab.query,
+            backStack: tab.backStack,
+            forwardStack: tab.forwardStack,
+            scrollOffset: tab.scrollOffset,
+          ),
+        );
+        final match = RegExp(r'^tab_(\d+)').firstMatch(tab.id);
+        if (match != null) {
+          final parsed = int.tryParse(match.group(1)!) ?? 0;
+          if (parsed >= _nextTabSequence) {
+            _nextTabSequence = parsed + 1;
+          }
+        }
+      }
+      final safeIdx = decoded.activeTabIndex.clamp(0, _browsers.length - 1);
+      activeBrowser.value = _browsers[safeIdx];
+      _hasRestoredTabsSession = true;
+      for (final old in oldBrowsers) {
+        old.dispose();
+      }
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Load tabs session failed',
+        e,
+      );
+    }
+  }
+
+  Future<void> _persistTabsSession() async {
+    if (_disposed) return;
+    try {
+      final json = TabsSessionData.encode(tabs, activeTabIndex);
+      await libraryService.saveTabsSessionJson(json);
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Save tabs session failed',
+        e,
+      );
     }
   }
 
@@ -459,6 +662,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await loadBackendSettings();
       await libraryService.initialize();
+      await _loadTabsSession();
       await _loadUiPreferences();
       await loadViewPrefs();
       _attachFileServices();
@@ -467,6 +671,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         refreshStats(),
         refreshMountStatus(),
         loadRecentSearches(),
+        refreshTags(),
+        refreshSmartFolders(),
         browser.requery(),
         taskCentre.restore(),
       ]);
@@ -543,7 +749,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed) return;
       _uiPreferences = prefs;
       _sidebarWidth = prefs.sidebarWidth.clamp(minSidebarWidth, maxSidebarWidth);
-      browser.applyUiPreferences(prefs);
+      _sidebarCollapsed = prefs.sidebarCollapsed;
+      _previewPanelOpen = prefs.previewPanelOpen;
+      _previewPanelWidth = prefs.previewPanelWidth.clamp(
+        minPreviewPanelWidth,
+        maxPreviewPanelWidth,
+      );
+      if (!_hasRestoredTabsSession) {
+        browser.applyUiPreferences(prefs);
+      }
       if (_initialThemeMode == null) {
         final loadedTheme = _themeModeFromAppTheme(prefs.themeMode);
         if (themeModeNotifier.value != loadedTheme) {
@@ -576,12 +790,49 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     VideoSort? defaultSort,
     bool? recursiveDefault,
     double? cardMinWidth,
+    bool? sidebarCollapsed,
+    bool? previewPanelOpen,
+    double? previewPanelWidth,
+    bool? foldersFirst,
   }) {
     _uiPreferences = _uiPreferences.copyWith(
       defaultSort: defaultSort,
       recursiveDefault: recursiveDefault,
       cardMinWidth: cardMinWidth,
+      sidebarCollapsed: sidebarCollapsed,
+      previewPanelOpen: previewPanelOpen,
+      previewPanelWidth: previewPanelWidth,
+      foldersFirst: foldersFirst,
     );
+    unawaited(_persistUiPreferences());
+  }
+
+  void setSidebarCollapsed(bool collapsed) {
+    if (_sidebarCollapsed == collapsed) return;
+    _sidebarCollapsed = collapsed;
+    _uiPreferences = _uiPreferences.copyWith(sidebarCollapsed: collapsed);
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
+
+  void toggleSidebarCollapsed() => setSidebarCollapsed(!_sidebarCollapsed);
+
+  void setPreviewPanelOpen(bool open) {
+    if (_previewPanelOpen == open) return;
+    _previewPanelOpen = open;
+    _uiPreferences = _uiPreferences.copyWith(previewPanelOpen: open);
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
+
+  void togglePreviewPanel() => setPreviewPanelOpen(!_previewPanelOpen);
+
+  void setPreviewPanelWidth(double width) {
+    final clamped = width.clamp(minPreviewPanelWidth, maxPreviewPanelWidth);
+    if ((clamped - _previewPanelWidth).abs() < 0.5) return;
+    _previewPanelWidth = clamped;
+    _uiPreferences = _uiPreferences.copyWith(previewPanelWidth: clamped);
+    _notify();
     unawaited(_persistUiPreferences());
   }
 
@@ -728,14 +979,417 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// others requery when they are next activated.
   Future<void> refreshAllAfterSync() async {
     final active = browser;
-    for (final b in _browsers) {
-      if (b != active) b.stale = true;
-    }
+    _markOtherTabsStale();
     await Future.wait<void>(<Future<void>>[
       refreshFolderTree(),
       refreshStats(),
+      refreshTags(),
+      refreshSmartFolders(),
       active.requery(),
     ]);
+  }
+
+  // ---- Phase 6: organize (tags, ratings, color labels, smart folders, star, bulk rename) ----
+
+  Future<void> refreshTags() async {
+    final token = ++_tagsToken;
+    try {
+      final loaded = await libraryService.getAllTags();
+      if (_disposed || token != _tagsToken) return;
+      _allTags = List<TagItem>.unmodifiable(loaded);
+      _notify();
+    } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'Refresh tags failed', e);
+    }
+  }
+
+  Future<void> refreshSmartFolders() async {
+    final token = ++_smartFoldersToken;
+    try {
+      final loaded = await libraryService.getSmartFolders();
+      if (_disposed || token != _smartFoldersToken) return;
+      _smartFolders = List<SmartFolder>.unmodifiable(loaded);
+      if (browser.query.smartFolderId != null) {
+        browser.updateWindowTitle();
+      }
+      _notify();
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Refresh smart folders failed',
+        e,
+      );
+    }
+  }
+
+  Future<SmartFolder?> saveSmartFolder(SmartFolder folder) async {
+    try {
+      final saved = await libraryService.saveSmartFolder(folder);
+      if (_disposed) return saved;
+      await refreshSmartFolders();
+      if (_disposed) return saved;
+      _markOtherTabsStale();
+      if (browser.query.smartFolderId == saved.id) {
+        await browser.requery();
+      } else {
+        _notify();
+      }
+      persistTabsSessionSoon();
+      return saved;
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Save smart folder failed',
+        e,
+        st,
+      );
+      showToast('Failed to save smart folder: $e', isError: true);
+      return null;
+    }
+  }
+
+  Future<void> deleteSmartFolder(int id) async {
+    try {
+      await libraryService.deleteSmartFolder(id);
+      if (_disposed) return;
+      _smartFolders = List<SmartFolder>.unmodifiable(
+        _smartFolders.where((sf) => sf.id != id),
+      );
+      for (final b in _browsers) {
+        if (b != browser) {
+          b.resetDeletedSmartFolder(id);
+        }
+      }
+      if (browser.query.smartFolderId == id) {
+        browser.selectScope(LibraryScope.myDrive);
+      } else {
+        _notify();
+        persistTabsSessionSoon();
+      }
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Delete smart folder failed',
+        e,
+        st,
+      );
+      showToast('Failed to delete smart folder: $e', isError: true);
+    }
+  }
+
+  Future<void> toggleStar(DriveFile file) async {
+    final nextStarred = !file.starred;
+    final previousById = browser.applyOptimisticFileUpdates(
+      <String>{file.id},
+      (f) => f.copyWith(starred: nextStarred),
+    );
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      final ops = fileOps;
+      if (ops != null) {
+        final result = await ops.star(<String>[file.id], nextStarred);
+        final settled = await result.settled;
+        if (_disposed) return;
+        if (!settled) {
+          browser.restoreFileSnapshots(
+            previousById,
+            fileIdFallback: file.id,
+            rollback: (f) => f.copyWith(starred: file.starred),
+          );
+          showToast(
+            'Failed to update favorite for "${file.name}".',
+            isError: true,
+          );
+          return;
+        }
+      } else {
+        await libraryService.setFileStarred(file.id, nextStarred);
+      }
+      if (_disposed) return;
+      if (browser.query.scope == LibraryScope.favorites ||
+          browser.query.smartFolderId != null) {
+        await browser.requery();
+      }
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Toggle star failed for ${file.id}',
+        e,
+        st,
+      );
+      if (_disposed) return;
+      browser.restoreFileSnapshots(
+        previousById,
+        fileIdFallback: file.id,
+        rollback: (f) => f.copyWith(starred: file.starred),
+      );
+      showToast('Failed to update favorite: $e', isError: true);
+    }
+  }
+
+  Future<void> setRating(List<DriveFile> files, int rating) async {
+    if (files.isEmpty) return;
+    final clamped = rating.clamp(0, 5);
+    final targetIds = <String>{for (final f in files) f.id};
+    final previousById = browser.applyOptimisticFileUpdates(
+      targetIds,
+      (f) => f.copyWith(rating: clamped),
+    );
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      await libraryService.setFilesRating(
+        targetIds.toList(growable: false),
+        clamped,
+      );
+      if (_disposed) return;
+      if (browser.query.smartFolderId != null ||
+          browser.query.sort == VideoSort.ratingDesc) {
+        await browser.requery();
+      }
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'Set rating failed', e, st);
+      if (_disposed) return;
+      browser.restoreFileSnapshots(previousById);
+      showToast('Failed to update rating: $e', isError: true);
+    }
+  }
+
+  Future<void> setColorLabel(
+    List<DriveFile> files,
+    String? colorLabel,
+  ) async {
+    if (files.isEmpty) return;
+    final normalized =
+        colorLabel != null && colorLabel.trim().isNotEmpty
+            ? colorLabel.trim()
+            : null;
+    final targetIds = <String>{for (final f in files) f.id};
+    final previousById = browser.applyOptimisticFileUpdates(
+      targetIds,
+      (f) => normalized == null
+          ? f.copyWith(clearColorLabel: true)
+          : f.copyWith(colorLabel: normalized),
+    );
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      await libraryService.setFilesColorLabel(
+        targetIds.toList(growable: false),
+        normalized,
+      );
+      if (_disposed) return;
+      if (browser.query.smartFolderId != null) {
+        await browser.requery();
+      }
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Set color label failed',
+        e,
+        st,
+      );
+      if (_disposed) return;
+      browser.restoreFileSnapshots(previousById);
+      showToast('Failed to update color label: $e', isError: true);
+    }
+  }
+
+  Future<void> addTagToFiles(List<DriveFile> files, String tagName) async {
+    final trimmed = tagName.trim();
+    if (files.isEmpty || trimmed.isEmpty) return;
+    final targetIds = <String>{for (final f in files) f.id};
+    final previousById = browser.applyOptimisticFileUpdates(targetIds, (f) {
+      if (f.tags.any((t) => t.toLowerCase() == trimmed.toLowerCase())) {
+        return f;
+      }
+      final next = <String>[...f.tags, trimmed]
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      return f.copyWith(tags: next);
+    });
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      await libraryService.setFilesTags(
+        targetIds.toList(growable: false),
+        addTags: <String>[trimmed],
+      );
+      if (_disposed) return;
+      await refreshTags();
+      if (_disposed) return;
+      if (browser.query.smartFolderId != null) {
+        await browser.requery();
+      }
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'Add tag failed', e, st);
+      if (_disposed) return;
+      browser.restoreFileSnapshots(previousById);
+      showToast('Failed to add tag "$trimmed": $e', isError: true);
+    }
+  }
+
+  Future<void> removeTagFromFiles(List<DriveFile> files, String tagName) async {
+    final trimmed = tagName.trim();
+    if (files.isEmpty || trimmed.isEmpty) return;
+    final targetIds = <String>{for (final f in files) f.id};
+    final lower = trimmed.toLowerCase();
+    final previousById = browser.applyOptimisticFileUpdates(targetIds, (f) {
+      final next = f.tags
+          .where((t) => t.toLowerCase() != lower)
+          .toList(growable: false);
+      return f.copyWith(tags: next);
+    });
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      await libraryService.setFilesTags(
+        targetIds.toList(growable: false),
+        removeTags: <String>[trimmed],
+      );
+      if (_disposed) return;
+      if (browser.query.smartFolderId != null) {
+        await browser.requery();
+      }
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Remove tag failed',
+        e,
+        st,
+      );
+      if (_disposed) return;
+      browser.restoreFileSnapshots(previousById);
+      showToast('Failed to remove tag "$trimmed": $e', isError: true);
+    }
+  }
+
+  List<BulkRenamePreviewItem> previewBulkRename(
+    List<DriveFile> files,
+    BulkRenameRule rule,
+  ) {
+    final existingNamesByParent = <String, Set<String>>{};
+    for (final file in browser.videos) {
+      existingNamesByParent
+          .putIfAbsent(file.parentId ?? '', () => <String>{})
+          .add(file.name);
+    }
+    return BulkRenameEngine.preview(
+      files,
+      rule,
+      existingNamesByParent: existingNamesByParent,
+    );
+  }
+
+  Future<bool> executeBulkRename(
+    List<({String fileId, String newName})> renames,
+  ) async {
+    if (renames.isEmpty) return true;
+    try {
+      final ops = fileOps;
+      late final List<({String fileId, String newName})> inverse;
+      var viaOps = false;
+      if (ops != null) {
+        final byId = <String, DriveFile>{
+          for (final f in browser.videos) f.id: f,
+        };
+        final nameMap = <String, String>{};
+        final builtInverse = <({String fileId, String newName})>[];
+        for (final entry in renames) {
+          nameMap[entry.fileId] = entry.newName;
+          final cur = byId[entry.fileId];
+          if (cur != null && cur.name != entry.newName) {
+            builtInverse.add((fileId: entry.fileId, newName: cur.name));
+          }
+        }
+        final result = await ops.renameAll(nameMap);
+        final settled = await result.settled;
+        if (!settled || _disposed) return false;
+        inverse = builtInverse.reversed.toList(growable: false);
+        viaOps = true;
+      } else {
+        inverse = await libraryService.executeBulkRename(renames);
+      }
+      if (_disposed) return false;
+      _lastBulkRenameInverse = inverse.isEmpty ? null : inverse;
+      _lastBulkRenameViaOps = viaOps && inverse.isNotEmpty;
+      _markOtherTabsStale();
+      await Future.wait<void>(<Future<void>>[
+        refreshFolderTree(),
+        browser.requery(),
+      ]);
+      if (!_disposed && inverse.isNotEmpty) {
+        final count = inverse.length;
+        final label = count == 1 ? '1 file' : '$count files';
+        final old = _undoToastId;
+        if (old != null) dismissToast(old);
+        _undoToastId = showToast(
+          'Renamed $label',
+          actionLabel: 'Undo',
+          onAction: () => unawaited(undoLastBulkRename()),
+        );
+      }
+      return true;
+    } on FileOpException catch (e) {
+      if (!_disposed) {
+        showToast(e.message, isError: true);
+      }
+      return false;
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Bulk rename failed',
+        e,
+        st,
+      );
+      if (!_disposed) {
+        showToast('Bulk rename failed: $e', isError: true);
+      }
+      return false;
+    }
+  }
+
+  Future<bool> undoLastBulkRename() async {
+    final inverse = _lastBulkRenameInverse;
+    if (inverse == null || inverse.isEmpty) return false;
+    final viaOps = _lastBulkRenameViaOps;
+    _lastBulkRenameInverse = null;
+    _lastBulkRenameViaOps = false;
+    _notify();
+    try {
+      final ops = fileOps;
+      if (viaOps && ops != null && ops.canUndo) {
+        await ops.undo();
+      } else {
+        await libraryService.executeBulkRename(inverse);
+      }
+      if (_disposed) return false;
+      _markOtherTabsStale();
+      await Future.wait<void>(<Future<void>>[
+        refreshFolderTree(),
+        browser.requery(),
+      ]);
+      if (!_disposed) {
+        showToast('Undid bulk rename');
+      }
+      return true;
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Undo bulk rename failed',
+        e,
+        st,
+      );
+      if (!_disposed) {
+        showToast('Failed to undo bulk rename: $e', isError: true);
+      }
+      return false;
+    }
   }
 
   Future<void> refreshFolderTree() async {
