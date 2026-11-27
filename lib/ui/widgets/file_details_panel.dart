@@ -1,0 +1,316 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/drive_models.dart' show formatBytes;
+import '../../core/platform/host_platform_bridge.dart';
+import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
+
+enum FileSyncState { synced, saving, uploading, webOnly, inTrash }
+
+/// Plain data for one selected file or folder.
+class FileDetailsData {
+  const FileDetailsData({
+    required this.id,
+    required this.name,
+    required this.location,
+    required this.modified,
+    this.sizeBytes,
+    this.sync = FileSyncState.synced,
+    this.uploadPercent,
+    this.isFolder = false,
+  });
+
+  final String id;
+  final String name;
+  final String location;
+  final String modified;
+  final int? sizeBytes;
+  final FileSyncState sync;
+  final int? uploadPercent;
+  final bool isFolder;
+}
+
+/// Docked right panel. One item shows its details; [count] > 1 shows
+/// "N items · total size". There is deliberately no permanent-delete action.
+class FileDetailsPanel extends StatefulWidget {
+  const FileDetailsPanel({
+    super.key,
+    required this.hostBridge,
+    required this.preview,
+    this.item,
+    this.count = 1,
+    this.totalBytes = 0,
+    this.inTrash = false,
+    this.onRename,
+    this.onShare,
+    this.onDownload,
+    this.onMoveTo,
+    this.onCopy,
+    this.onTrash,
+    this.onRestore,
+    this.onClose,
+  });
+
+  final HostPlatformBridge hostBridge;
+
+  /// Large preview (thumbnail or type icon), already sized by the caller.
+  final Widget preview;
+  final FileDetailsData? item;
+  final int count;
+  final int totalBytes;
+
+  /// True when every selected item is in Trash: Restore replaces Move to Trash.
+  final bool inTrash;
+  final ValueChanged<String>? onRename;
+  final VoidCallback? onShare;
+  final VoidCallback? onDownload;
+  final VoidCallback? onMoveTo;
+  final VoidCallback? onCopy;
+  final VoidCallback? onTrash;
+  final VoidCallback? onRestore;
+  final VoidCallback? onClose;
+
+  @override
+  State<FileDetailsPanel> createState() => _FileDetailsPanelState();
+}
+
+class _FileDetailsPanelState extends State<FileDetailsPanel> {
+  final TextEditingController _name = TextEditingController();
+  bool _editing = false;
+
+  bool get _single => widget.count == 1 && widget.item != null;
+
+  @override
+  void didUpdateWidget(FileDetailsPanel old) {
+    super.didUpdateWidget(old);
+    if (old.item?.id != widget.item?.id) _editing = false;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _startRename() {
+    final name = widget.item!.name;
+    final dot = name.lastIndexOf('.');
+    _name.value = TextEditingValue(
+      text: name,
+      selection: TextSelection(
+        baseOffset: 0,
+        extentOffset: dot > 0 ? dot : name.length,
+      ),
+    );
+    setState(() => _editing = true);
+  }
+
+  void _commit() {
+    final value = _name.text.trim();
+    setState(() => _editing = false);
+    if (value.isNotEmpty && value != widget.item!.name) {
+      widget.onRename?.call(value);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    final item = widget.item;
+    return SizedBox(
+      width: 300,
+      child: GlassSurface(
+        key: const Key('file_details_panel'),
+        hostBridge: widget.hostBridge,
+        variant: GlassVariant.sidebar,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(GlassSpace.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      'File details',
+                      style: TextStyle(
+                        fontFamily: DriveGlassTheme.displayFont,
+                        fontSize: GlassType.title,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ),
+                  if (widget.onClose != null)
+                    GlassPressable(
+                      key: const Key('file_details_close'),
+                      onTap: widget.onClose,
+                      tooltip: 'Close',
+                      builder: (_, _, _) => Icon(
+                        Icons.close_rounded,
+                        size: 18,
+                        color: palette.textTertiary,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: GlassSpace.md),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(GlassRadii.menu),
+                child: AspectRatio(aspectRatio: 16 / 10, child: widget.preview),
+              ),
+              const SizedBox(height: GlassSpace.md),
+              if (_single) ...<Widget>[
+                _nameView(palette, item!),
+                const SizedBox(height: GlassSpace.sm),
+                if (!item.isFolder)
+                  _row(palette, 'Size', formatBytes(item.sizeBytes ?? 0)),
+                _row(palette, 'Location', item.location),
+                _row(palette, 'Modified', item.modified),
+                _row(palette, 'Sync status', _syncLabel(item)),
+              ] else
+                Text(
+                  '${widget.count} items · ${formatBytes(widget.totalBytes)}',
+                  key: const Key('file_details_summary'),
+                  style: TextStyle(
+                    fontSize: GlassType.body,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
+                  ),
+                ),
+              const SizedBox(height: GlassSpace.lg),
+              Wrap(
+                spacing: GlassSpace.sm,
+                runSpacing: GlassSpace.sm,
+                children: <Widget>[
+                  if (_single) ...<Widget>[
+                    GlassPill(
+                      key: const Key('details_share'),
+                      icon: Icons.person_add_alt_1_rounded,
+                      label: 'Share',
+                      prominent: true,
+                      onTap: widget.onShare,
+                    ),
+                    GlassPill(
+                      key: const Key('details_download'),
+                      icon: Icons.download_rounded,
+                      label: 'Download',
+                      onTap: widget.onDownload,
+                    ),
+                    GlassPill(
+                      key: const Key('details_rename'),
+                      icon: Icons.edit_rounded,
+                      label: 'Rename',
+                      onTap: widget.onRename == null || _editing
+                          ? null
+                          : _startRename,
+                    ),
+                  ],
+                  GlassPill(
+                    key: const Key('details_move'),
+                    icon: Icons.drive_file_move_rounded,
+                    label: 'Move to…',
+                    onTap: widget.onMoveTo,
+                  ),
+                  GlassPill(
+                    key: const Key('details_copy'),
+                    icon: Icons.copy_rounded,
+                    label: 'Make a copy',
+                    onTap: widget.onCopy,
+                  ),
+                  if (widget.inTrash)
+                    GlassPill(
+                      key: const Key('details_restore'),
+                      icon: Icons.restore_from_trash_rounded,
+                      label: 'Restore',
+                      onTap: widget.onRestore,
+                    )
+                  else
+                    GlassPill(
+                      key: const Key('details_trash'),
+                      icon: Icons.delete_rounded,
+                      label: 'Move to Trash',
+                      tint: palette.statusRed,
+                      onTap: widget.onTrash,
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _nameView(DriveGlassPalette palette, FileDetailsData item) {
+    final style = TextStyle(
+      fontFamily: DriveGlassTheme.displayFont,
+      fontSize: GlassType.headline,
+      fontWeight: FontWeight.w600,
+      color: palette.textPrimary,
+    );
+    if (!_editing) {
+      return Text(item.name, key: const Key('details_name'), style: style);
+    }
+    return Focus(
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          setState(() => _editing = false);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: TextField(
+        key: const Key('details_name_field'),
+        controller: _name,
+        autofocus: true,
+        style: style,
+        cursorColor: palette.accent,
+        decoration: const InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+        ),
+        onSubmitted: (_) => _commit(),
+      ),
+    );
+  }
+
+  String _syncLabel(FileDetailsData item) => switch (item.sync) {
+    FileSyncState.synced => 'Synced',
+    FileSyncState.saving => 'Saving…',
+    FileSyncState.uploading => 'Uploading ${item.uploadPercent ?? 0}%',
+    FileSyncState.webOnly => 'Web only',
+    FileSyncState.inTrash => 'In Trash',
+  };
+
+  Widget _row(DriveGlassPalette palette, String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SizedBox(
+          width: 88,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: GlassType.callout,
+              color: palette.textTertiary,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            key: Key('details_value_$label'),
+            style: TextStyle(
+              fontSize: GlassType.callout,
+              color: palette.textPrimary,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
