@@ -257,8 +257,12 @@ class FileOperationsService extends ChangeNotifier {
       final taken = claimed.putIfAbsent(
         item.parentId,
         () => {
-          for (final MapEntry(:key, :value) in _names(item.parentId).entries)
-            if (!renamed.contains(value)) key,
+          for (final row in _db.select(
+            'SELECT id, name FROM files WHERE parent_id IS ?1 AND trashed = 0 '
+            'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0',
+            [item.parentId],
+          ))
+            if (!renamed.contains(row['id'])) (row['name'] as String).toLowerCase(),
         },
       );
       if (!taken.add(name.toLowerCase())) {

@@ -1489,6 +1489,17 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
   FileOpException? failNext;
   bool _canUndo = false;
   bool _canRedo = false;
+  String? _latestBatch;
+  @override
+  String? get latestUndoBatchId => _canUndo ? _latestBatch : null;
+  @override
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) => {};
+  @override
+  Future<bool> undoBatchIfLatest(String batchId) async {
+    if (latestUndoBatchId != batchId) return false;
+    await undo();
+    return true;
+  }
   Set<String> pending = <String>{};
   int recoverCalls = 0;
 
@@ -1526,6 +1537,7 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
     }
     _canUndo = true;
     _canRedo = false;
+    _latestBatch = 'b${calls.length}';
     notifyListeners();
     return OpResult(
       batchId: 'b${calls.length}',

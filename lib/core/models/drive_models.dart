@@ -515,14 +515,12 @@ class TagItem {
 
 /// Kept until the PR6 rename so existing code compiles unchanged.
 
-/// Any indexed Drive file (video, image, document, ...).
-
 /// Unified order for the mixed browser view. Folder-only metadata not indexed
 /// (size, dates, ratings) sorts as zero/empty, consistently with missing files.
 List<DriveFile> mixedBrowserFiles(List<SubfolderCard> folders, List<DriveFile> files, VideoSort sort) {
   final items = <DriveFile>[
     for (final f in folders)
-      DriveFile(id: f.id, name: f.name, parentId: null, relPath: f.relPath,
+      if (!files.any((item) => item.id == f.id)) DriveFile(id: f.id, name: f.name, parentId: null, relPath: f.relPath,
         inMyDrive: true, mimeType: 'application/vnd.google-apps.folder',
         size: 0, modifiedTime: '', durationMs: 0, width: 0, height: 0,
         thumbStatus: 'pending', lastOpened: 0),
@@ -552,6 +550,7 @@ List<DriveFile> mixedBrowserFiles(List<SubfolderCard> folders, List<DriveFile> f
   return items;
 }
 
+/// Any indexed Drive file (video, image, document, ...).
 class DriveFile {
   const DriveFile({
     required this.id,
