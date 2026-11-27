@@ -23,6 +23,7 @@ class FakeRc extends RcloneRcClient {
   final calls = <(String, Map<String, Object?>)>[];
   int bytes = 0;
   Map<String, dynamic> statReply = {'item': null};
+  Object? startError;
 
   void restart() {
     executeIdNow = 'exec-${executeIdNow.hashCode}';
@@ -56,6 +57,7 @@ class FakeRc extends RcloneRcClient {
     Map<String, Object?>? config,
   }) async {
     calls.add((method, {...params, '_group': group, '_config': config}));
+    if (startError != null) throw startError!;
     final id = _nextId++;
     jobs[id] = {'executeId': executeIdNow, 'group': group, 'finished': false};
     return (id: id, executeId: executeIdNow);
@@ -223,6 +225,41 @@ void main() {
     await waitFor(() => t.state == TaskState.done);
     expect(rc.calls.any((c) => c.$1 == 'job/list'), isFalse);
   });
+
+  test('a job error "dial tcp ... i/o timeout" is a network error', () async {
+    final c = centre();
+    var reported = 0;
+    c.onNetworkError = () => reported++;
+    final t = enqueue(c, file('a.mov'));
+    await waitFor(() => rc.copies == 1);
+    rc.finish(
+      1,
+      success: false,
+      error: 'dial tcp 142.250.0.1:443: i/o timeout',
+    );
+    await waitFor(() => t.state == TaskState.retrying);
+    // Charged until the network monitor's probe confirms offline.
+    expect(
+      (t.error, t.attempts, reported),
+      ('dial tcp 142.250.0.1:443: i/o timeout', 1, 1),
+    );
+  });
+
+  test(
+    'a dead rc socket ("connection refused") is not a network error',
+    () async {
+      final c = centre();
+      var reported = 0;
+      c.onNetworkError = () => reported++;
+      rc.startError = RcException(
+        0,
+        'operations/copyfile: SocketException: Connection refused',
+      );
+      final t = enqueue(c, file('a.mov'));
+      await waitFor(() => t.state == TaskState.retrying);
+      expect((t.attempts, reported), (1, 0));
+    },
+  );
 
   test('a taken name becomes "name (2).ext", also between two runs', () async {
     File('${dir.path}/a.mov').writeAsStringSync('mine');

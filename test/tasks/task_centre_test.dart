@@ -273,6 +273,128 @@ void main() {
     });
   });
 
+  test('offline holds all but Interactive; the user pause is kept', () {
+    _withCentre((async, centre, runner) {
+      centre.setOffline(true);
+      final tr = _add(centre, 'tr', TaskClass.transfer);
+      final md = _add(centre, 'md', TaskClass.metadata);
+      final ia = _add(centre, 'ia', TaskClass.interactive);
+      async.flushMicrotasks();
+      expect(runner.started, [ia.id]);
+
+      centre.pauseQueue();
+      centre.setOffline(false);
+      async.flushMicrotasks();
+      expect(runner.started, [ia.id]);
+      expect(centre.queuePaused, isTrue);
+      centre.resumeQueue();
+      async.flushMicrotasks();
+      expect(runner.started, unorderedEquals([ia.id, tr.id, md.id]));
+    });
+  });
+
+  test('a network failure uses an attempt until offline is confirmed, then '
+      'waits for free and runs again once online', () {
+    _withCentre((async, centre, runner) {
+      var reported = 0;
+      centre.onNetworkError = () => reported++;
+      final t = _add(centre, 'dl', TaskClass.transfer);
+      async.flushMicrotasks();
+      runner.fail(t.id, const TaskError('i/o timeout', network: true));
+      async.flushMicrotasks();
+      expect(
+        (t.state, t.attempts, t.error),
+        (TaskState.retrying, 1, 'i/o timeout'),
+      );
+      expect(reported, 1);
+      // The probe confirms offline: refunded and held.
+      centre.setOffline(true);
+      expect((t.attempts, t.error), (0, waitingForNetwork));
+      async.elapse(const Duration(minutes: 1));
+      expect(t.state, TaskState.retrying);
+      centre.setOffline(false);
+      async.flushMicrotasks();
+      expect((t.state, t.error), (TaskState.running, null));
+      // Failing while already offline is free at once.
+      centre.setOffline(true);
+      runner.fail(t.id, const TaskError('i/o timeout', network: true));
+      async.flushMicrotasks();
+      expect((t.attempts, t.error), (0, waitingForNetwork));
+    });
+  });
+
+  test('a slow network failure keeps using attempts while each probe says '
+      'online, and ends failed', () {
+    _withCentre((async, centre, runner) {
+      centre.onNetworkError = () {};
+      final t = _add(centre, 'dl', TaskClass.transfer);
+      for (var i = 0; i < maxTaskAttempts; i++) {
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 90)); // dies 90 s in
+        runner.fail(t.id, const TaskError('unexpected EOF', network: true));
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 3));
+        centre.setOffline(false); // the probe found the network fine
+        if (t.state == TaskState.retrying) {
+          async.elapse(t.notBefore!.difference(_t0.add(async.elapsed)));
+        }
+      }
+      expect((t.state, t.attempts), (TaskState.failed, maxTaskAttempts));
+    });
+  });
+
+  test('after online was confirmed, network failures use attempts; the failed '
+      'task re-runs when offline turns online', () {
+    _withCentre((async, centre, runner) {
+      centre.onNetworkError = () {};
+      centre.setOffline(false);
+      final t = _add(centre, 'dl', TaskClass.transfer);
+      for (var i = 0; i < maxTaskAttempts; i++) {
+        async.flushMicrotasks();
+        runner.fail(t.id, const TaskError('dial tcp', network: true));
+        async.flushMicrotasks();
+        if (t.state == TaskState.retrying) {
+          async.elapse(t.notBefore!.difference(_t0.add(async.elapsed)));
+        }
+      }
+      expect((t.state, t.attempts), (TaskState.failed, maxTaskAttempts));
+      centre.setOffline(false); // still online: no loop
+      async.flushMicrotasks();
+      expect(t.state, TaskState.failed);
+      centre.setOffline(true);
+      centre.setOffline(false);
+      async.flushMicrotasks();
+      expect((t.state, t.attempts), (TaskState.running, 1));
+    });
+  });
+
+  test('with no network monitor a network failure still ends failed', () {
+    _withCentre((async, centre, runner) {
+      final t = _add(centre, 'dl', TaskClass.transfer);
+      for (var i = 0; i < maxTaskAttempts; i++) {
+        async.flushMicrotasks();
+        runner.fail(t.id, const TaskError('dial tcp', network: true));
+        async.flushMicrotasks();
+        if (t.state == TaskState.retrying) {
+          async.elapse(t.notBefore!.difference(_t0.add(async.elapsed)));
+        }
+      }
+      expect(t.state, TaskState.failed);
+    });
+  });
+
+  test('restartRunning stops a run and starts it again, fresh budget', () {
+    _withCentre((async, centre, runner) {
+      final t = _add(centre, 'dl', TaskClass.transfer);
+      async.flushMicrotasks();
+      centre.restartRunning(t.id);
+      async.flushMicrotasks();
+      expect(runner.cancelled, [t.id]);
+      expect(runner.started, [t.id, t.id]);
+      expect((t.state, t.attempts), (TaskState.running, 1));
+    });
+  });
+
   test('cancel queued and running tasks', () {
     _withCentre((async, centre, runner) {
       final a = _add(centre, 'a', TaskClass.metadata);

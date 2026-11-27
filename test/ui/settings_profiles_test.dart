@@ -1,0 +1,255 @@
+import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/core/tasks/task_models.dart';
+import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/data/task_centre.dart';
+import 'package:drive_glass/data/transfer_runner.dart';
+import 'package:drive_glass/ui/state/gallery_controller.dart';
+import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
+import 'package:drive_glass/ui/widgets/glass_controls.dart';
+import 'package:drive_glass/ui/widgets/settings_sheet.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../tasks/fakes.dart';
+import 'fakes.dart';
+
+void main() {
+  late FakeMountController mount;
+  late FakeRcClient rc;
+  late GalleryController c;
+
+  Future<void> pumpSheet(WidgetTester tester, {bool withRc = true}) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    mount = FakeMountController();
+    rc = FakeRcClient();
+    final host = FakeHostPlatformBridge();
+    c = GalleryController(
+      libraryService: FakeDriveLibraryService(),
+      hostBridge: host,
+      mountController: mount,
+      taskCentre: TaskCentre(runners: const []),
+      transfers: TransferRunner(rc: withRc ? rc : null),
+    );
+    await c.app.loadBackendSettings();
+    await c.app.refreshMountStatus();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF007AFF),
+        ),
+        home: Scaffold(
+          body: Center(
+            child: SettingsSheet(controller: c, hostBridge: host),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> tap(WidgetTester tester, String key) async {
+    final f = find.byKey(Key(key));
+    await tester.ensureVisible(f);
+    await tester.tap(f);
+    await tester.pumpAndSettle();
+  }
+
+  bool picked(WidgetTester tester, RcloneProfile p) => tester
+      .widget<GlassPill>(find.byKey(Key('settings_profile_${p.name}')))
+      .prominent;
+
+  Finder applyLabel(String label) => find.descendant(
+    of: find.byKey(const Key('settings_apply_remount_button')),
+    matching: find.text(label),
+  );
+
+  testWidgets('picker copies a preset; any edit flips it to Custom', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    await tap(tester, 'settings_tab_vfsCache');
+    expect(picked(tester, RcloneProfile.balanced), isTrue);
+    expect(applyLabel('Apply'), findsOneWidget);
+    // Every VFS-tab field needs a remount; log level is Live, in Advanced.
+    expect(find.text('Remount'), findsWidgets);
+    expect(find.text('Live'), findsNothing);
+
+    await tap(tester, 'settings_profile_performance');
+    expect(picked(tester, RcloneProfile.performance), isTrue);
+    expect(picked(tester, RcloneProfile.balanced), isFalse);
+    // Upload chunk size is a mount flag.
+    expect(applyLabel('Apply & Remount'), findsOneWidget);
+
+    await tap(tester, 'settings_advanced_toggle');
+    await tester.enterText(find.widgetWithText(TextField, '32M'), '16M');
+    await tester.pumpAndSettle();
+    expect(picked(tester, RcloneProfile.custom), isTrue);
+
+    await tap(tester, 'settings_apply_remount_button');
+    expect(mount.appliedSettings.single.maxConcurrentDownloads, 3);
+    expect(mount.appliedSettings.single.driveChunkSize, '16M');
+    expect(rc.calls, isEmpty);
+    c.dispose();
+  });
+
+  testWidgets('a live-only change says Apply and goes through rc', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    mount.remountOnApply = false;
+    await tap(tester, 'settings_tab_transfersAndSync');
+    await tester.enterText(
+      find.byKey(const Key('settings_bwlimit_field')),
+      '2M:8M',
+    );
+    await tester.pumpAndSettle();
+    expect(applyLabel('Apply'), findsOneWidget);
+    expect(find.text('Live'), findsWidgets);
+
+    await tap(tester, 'settings_apply_remount_button');
+    expect(mount.appliedSettings.single.bwLimit, '2M:8M');
+    expect(rc.calls.single.$1, 'core/bwlimit');
+    expect(rc.calls.single.$2, <String, Object?>{'rate': '2M:8M'});
+
+    await c.applyBackendSettingsAndRemount(
+      c.backendSettings.copyWith(logLevel: 'DEBUG'),
+    );
+    expect(rc.calls.last.$1, 'options/set');
+    expect(rc.calls.last.$2, <String, Object?>{
+      'main': <String, Object?>{'LogLevel': 'DEBUG'},
+    });
+    expect(c.app.toasts.value.where((t) => t.isError), isEmpty);
+    expect(c.app.settingsNeedRemount(c.backendSettings), isFalse);
+    c.dispose();
+  });
+
+  test('when the controller says the deployed script needs a remount, a '
+      'bwlimit-only apply says Apply & Remount and pauses transfers', () async {
+    final runner = FakeRunner(TransferRunner.kindName);
+    final tasks = TaskCentre(runners: [runner]);
+    final m = FakeMountController();
+    var stale = true; // a Phase 7 script on disk
+    final c = GalleryController(
+      libraryService: FakeDriveLibraryService(),
+      hostBridge: FakeHostPlatformBridge(),
+      mountController: m,
+      taskCentre: tasks,
+      remountCheck: (_) async => stale,
+    );
+    await c.app.loadBackendSettings();
+    await c.app.refreshMountStatus();
+    final next = c.backendSettings.copyWith(bwLimit: '5M');
+    expect(c.settingsNeedRemount(next), isTrue);
+
+    final t = tasks.enqueue(
+      TransferRunner.kindName,
+      key: 'a',
+      cls: TaskClass.transfer,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(t.state, TaskState.running);
+    await c.applyBackendSettingsAndRemount(next);
+    expect(runner.cancelled, [t.id]); // paused before the restart
+
+    // The apply asks afresh: once the controller says no remount, nothing is
+    // paused even before the cached label catches up.
+    stale = false;
+    await Future<void>.delayed(Duration.zero);
+    await c.applyBackendSettingsAndRemount(next.copyWith(bwLimit: '6M'));
+    expect(runner.cancelled, [t.id]);
+    await c.app.loadBackendSettings();
+    expect(c.settingsNeedRemount(next.copyWith(bwLimit: '7M')), isFalse);
+    c.dispose();
+    tasks.dispose();
+  });
+
+  testWidgets('an unmounted drive always says Apply & Remount', (tester) async {
+    await pumpSheet(tester);
+    mount.status = const MountStatus(
+      mounted: false,
+      mountDir: '/m',
+      mountHost: 'h',
+      vfsCacheBytes: 0,
+      vfsCachePolicy: '',
+      launchAgentLoaded: false,
+      availableRemotes: <String>[],
+    );
+    await c.app.refreshMountStatus();
+    await tester.pumpAndSettle();
+    expect(applyLabel('Apply & Remount'), findsOneWidget);
+    c.dispose();
+  });
+
+  testWidgets('a failed rc call warns that the change waits for a remount', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    mount.remountOnApply = false;
+    rc.failWith = RcException(0, 'core/bwlimit timed out');
+    await c.applyBackendSettingsAndRemount(
+      c.backendSettings.copyWith(bwLimit: '8M'),
+    );
+    expect(c.backendSettings.bwLimit, '8M');
+    expect(c.app.toasts.value.last.isError, isTrue);
+    expect(c.app.toasts.value.last.message, contains('next remount'));
+    c.dispose();
+  });
+
+  testWidgets('without rc, an app-only change applies with no warning', (
+    tester,
+  ) async {
+    await pumpSheet(tester, withRc: false);
+    mount.remountOnApply = false;
+    await c.applyBackendSettingsAndRemount(
+      c.backendSettings.copyWith(maxConcurrentDownloads: 3),
+    );
+    expect(c.app.toasts.value.last.isError, isFalse);
+    expect(rc.calls, isEmpty);
+    c.dispose();
+  });
+
+  testWidgets('several warnings show at once and never block Apply', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    await c.applyBackendSettingsAndRemount(
+      c.backendSettings.copyWith(vfsReadChunkStreams: 2, driveHttp2: true),
+    );
+    // The sheet follows the applied settings while it is not dirty.
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('settings_warning_0')), findsOneWidget);
+    expect(find.byKey(const Key('settings_warning_1')), findsOneWidget);
+    final apply = tester.widget<GlassPill>(
+      find.byKey(const Key('settings_apply_remount_button')),
+    );
+    expect(apply.onTap, isNotNull);
+    c.dispose();
+  });
+
+  test('warnings: chunk streams, HTTP/2, upload chunk x cap over 256M', () {
+    final d = RcloneBackendSettings.defaults(homeDir: '/h');
+    expect(settingsWarnings(d), isEmpty);
+    for (final p in RcloneProfile.presets) {
+      expect(settingsWarnings(p.applyTo(d)), isEmpty, reason: p.label);
+    }
+    expect(
+      settingsWarnings(
+        d.copyWith(maxConcurrentDownloads: 4, driveChunkSize: '64M'),
+      ),
+      isEmpty,
+    );
+    expect(
+      settingsWarnings(
+        d.copyWith(
+          vfsReadChunkStreams: 2,
+          driveHttp2: true,
+          maxConcurrentDownloads: 3,
+          driveChunkSize: '128M',
+        ),
+      ),
+      hasLength(3),
+    );
+  });
+}

@@ -8,6 +8,7 @@ import 'package:drive_glass/core/services/drive_library_service.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/drive_api_client.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
+import 'package:drive_glass/data/rclone_rc_client.dart';
 import 'package:drive_glass/data/upload_service.dart';
 
 /// Lightweight fake [HostPlatformBridge] recording every platform call, Display
@@ -186,6 +187,9 @@ class FakeMountController implements MountController {
   int clearCacheFreedBytes;
   bool simulateRollbackOnApply;
 
+  /// False makes a successful apply report a live-only (no restart) apply.
+  bool remountOnApply = true;
+
   int ensureMountedCalls = 0;
   int startOrRestartCalls = 0;
   int clearVfsCalls = 0;
@@ -284,7 +288,11 @@ class FakeMountController implements MountController {
       availableRemotes: status.availableRemotes,
       recentLogTail: status.recentLogTail,
     );
-    return MountApplyResult(success: true, status: status);
+    return MountApplyResult(
+      success: true,
+      status: status,
+      remounted: remountOnApply,
+    );
   }
 
   @override
@@ -1134,4 +1142,35 @@ class FakeShareDrive implements DriveApiClient {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Records rc calls instead of using a socket (the allowlist is tested in
+/// test/data/rc_client_test.dart).
+class FakeRcClient extends RcloneRcClient {
+  FakeRcClient() : super('/nonexistent/rc.sock');
+
+  final List<(String, Map<String, Object?>)> calls =
+      <(String, Map<String, Object?>)>[];
+  RcException? failWith;
+
+  /// Per-method replies; `isAvailable` answers [available].
+  final Map<String, Map<String, dynamic>> replies =
+      <String, Map<String, dynamic>>{};
+  bool available = true;
+
+  @override
+  Future<bool> isAvailable({
+    Duration within = const Duration(seconds: 1),
+  }) async => available;
+
+  @override
+  Future<Map<String, dynamic>> call(
+    String method, [
+    Map<String, Object?> params = const <String, Object?>{},
+    Duration? timeout,
+  ]) async {
+    calls.add((method, params));
+    if (failWith case final e?) throw e;
+    return replies[method] ?? <String, dynamic>{};
+  }
 }

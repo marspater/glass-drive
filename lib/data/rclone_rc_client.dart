@@ -70,21 +70,44 @@ class RcloneRcClient {
 
   /// Nothing that deletes, purges, moves, or reads config is reachable.
   /// `sync/copy` only adds files; `sync/sync`, `sync/move`, `sync/bisync` and
-  /// every delete, purge, rmdir and cleanup stay out.
+  /// every delete, purge, rmdir and cleanup stay out. `options/set` is further
+  /// limited to the log level (see [call]); `options/get` stays out.
   static const Set<String> allowed = <String>{
     'rc/noop',
+    'core/bwlimit',
     'core/stats',
+    'core/version',
     'core/stats-delete',
     'job/status',
     'job/list',
     'job/stop',
     'job/stopgroup',
+    'operations/about',
     'operations/copyfile',
     'operations/stat',
+    'options/set',
     'sync/copy',
     'vfs/forget',
     'vfs/refresh',
+    'vfs/stats',
   };
+
+  static const Set<String> logLevels = <String>{
+    'DEBUG',
+    'INFO',
+    'NOTICE',
+    'ERROR',
+  };
+
+  /// `options/set` would also change `log.File`, `main.DryRun` and the rest,
+  /// so only exactly `{"main":{"LogLevel":<level>}}` passes.
+  static bool _isLogLevelOnly(Map<String, Object?> params) {
+    final main = params['main'];
+    return params.length == 1 &&
+        main is Map &&
+        main.length == 1 &&
+        logLevels.contains(main['LogLevel']);
+  }
 
   Future<Map<String, dynamic>> call(
     String method, [
@@ -93,6 +116,9 @@ class RcloneRcClient {
   ]) async {
     if (!allowed.contains(method)) {
       throw ArgumentError.value(method, 'method', 'rc method not allowed');
+    }
+    if (method == 'options/set' && !_isLogLevelOnly(params)) {
+      throw ArgumentError.value(params, 'params', 'only main.LogLevel allowed');
     }
     try {
       return await _post(method, params).timeout(timeout ?? this.timeout);
@@ -203,6 +229,26 @@ class RcloneRcClient {
     };
     return call('vfs/forget', params);
   }
+
+  /// Sets the live bandwidth limit (`UP:DOWN` or one rate); empty is off.
+  /// A call without `rate` would only read the limit.
+  Future<Map<String, dynamic>> setBwLimit(String rate) => call(
+    'core/bwlimit',
+    <String, Object?>{'rate': rate.trim().isEmpty ? 'off' : rate.trim()},
+  );
+
+  Future<void> setLogLevel(String level) =>
+      call('options/set', <String, Object?>{
+        'main': <String, Object?>{'LogLevel': level},
+      });
+
+  /// Quota of the remote; makes a real Drive request.
+  Future<Map<String, dynamic>> about(String fs, {Duration? timeout}) =>
+      call('operations/about', <String, Object?>{'fs': fs}, timeout);
+
+  Future<Map<String, dynamic>> vfsStats() => call('vfs/stats');
+
+  Future<Map<String, dynamic>> version() => call('core/version');
 
   void close() => _http.close(force: true);
 }

@@ -1,4 +1,4 @@
-import 'dart:convert' show utf8;
+import 'dart:convert' show jsonEncode, utf8;
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
@@ -478,6 +478,16 @@ class RcloneBackendSettings {
     required this.thumbSyncConcurrency,
     required this.autoSyncOnLaunch,
     this.enableRc = true,
+    this.vfsReadChunkStreams = 0,
+    this.driveChunkSize = '8M',
+    this.drivePacerMinSleep = '100ms',
+    this.tpsLimit = 0,
+    this.timeout = '5m',
+    this.connectTimeout = '1m',
+    this.retries = 3,
+    this.lowLevelRetries = 10,
+    this.driveHttp2 = false,
+    this.logLevel = 'NOTICE',
   });
 
   factory RcloneBackendSettings.defaults({String? homeDir}) {
@@ -551,6 +561,18 @@ class RcloneBackendSettings {
       autoSyncOnLaunch:
           (json['autoSyncOnLaunch'] as bool?) ?? d.autoSyncOnLaunch,
       enableRc: (json['enableRc'] as bool?) ?? d.enableRc,
+      vfsReadChunkStreams:
+          (json['vfsReadChunkStreams'] as int?) ?? d.vfsReadChunkStreams,
+      driveChunkSize: (json['driveChunkSize'] as String?) ?? d.driveChunkSize,
+      drivePacerMinSleep:
+          (json['drivePacerMinSleep'] as String?) ?? d.drivePacerMinSleep,
+      tpsLimit: (json['tpsLimit'] as int?) ?? d.tpsLimit,
+      timeout: (json['timeout'] as String?) ?? d.timeout,
+      connectTimeout: (json['connectTimeout'] as String?) ?? d.connectTimeout,
+      retries: (json['retries'] as int?) ?? d.retries,
+      lowLevelRetries: (json['lowLevelRetries'] as int?) ?? d.lowLevelRetries,
+      driveHttp2: (json['driveHttp2'] as bool?) ?? d.driveHttp2,
+      logLevel: (json['logLevel'] as String?) ?? d.logLevel,
     );
   }
 
@@ -563,16 +585,6 @@ class RcloneBackendSettings {
   final String preferredPlayerApp;
   final String vfsCacheMode;
   final String vfsCacheMaxAge;
-
-  /// Moves values that were the old defaults to the measured streaming
-  /// defaults (docs/phase2/streaming.md). shortcut: a user who deliberately
-  /// chose 1M chunks or a 4G cache is upgraded too; add a "customised" flag if
-  /// that ever matters.
-  RcloneBackendSettings withStreamingDefaults() => copyWith(
-    vfsReadChunkSize: vfsReadChunkSize == '1M' ? '128M' : null,
-    vfsCacheMaxSize: vfsCacheMaxSize == '4G' ? '10G' : null,
-  );
-
   final String vfsCacheMaxSize;
   final String vfsCacheMinFreeSpace;
   final String vfsReadChunkSize;
@@ -590,6 +602,30 @@ class RcloneBackendSettings {
 
   /// Serve rclone's remote control API on a private Unix socket.
   final bool enableRc;
+
+  /// `--vfs-read-chunk-streams`; 0 is sequential (measured faster on seeks).
+  final int vfsReadChunkStreams;
+
+  /// `--drive-chunk-size` (upload chunk; memory is chunk x uploads).
+  final String driveChunkSize;
+  final String drivePacerMinSleep;
+
+  /// `--tpslimit`; 0 is off.
+  final int tpsLimit;
+  final String timeout;
+
+  /// `--contimeout`.
+  final String connectTimeout;
+  final int retries;
+  final int lowLevelRetries;
+
+  /// Renders `--drive-disable-http2=false`; rclone keeps HTTP/2 off for Drive.
+  final bool driveHttp2;
+
+  /// One of [logLevels].
+  final String logLevel;
+
+  static const logLevels = <String>{'DEBUG', 'INFO', 'NOTICE', 'ERROR'};
 
   /// `sun_path` holds 104 bytes on macOS, one of which is the NUL.
   static const int maxUnixSocketPathBytes = 103;
@@ -619,6 +655,16 @@ class RcloneBackendSettings {
     int? thumbSyncConcurrency,
     bool? autoSyncOnLaunch,
     bool? enableRc,
+    int? vfsReadChunkStreams,
+    String? driveChunkSize,
+    String? drivePacerMinSleep,
+    int? tpsLimit,
+    String? timeout,
+    String? connectTimeout,
+    int? retries,
+    int? lowLevelRetries,
+    bool? driveHttp2,
+    String? logLevel,
   }) {
     return RcloneBackendSettings(
       remoteName: remoteName ?? this.remoteName,
@@ -647,6 +693,16 @@ class RcloneBackendSettings {
       thumbSyncConcurrency: thumbSyncConcurrency ?? this.thumbSyncConcurrency,
       autoSyncOnLaunch: autoSyncOnLaunch ?? this.autoSyncOnLaunch,
       enableRc: enableRc ?? this.enableRc,
+      vfsReadChunkStreams: vfsReadChunkStreams ?? this.vfsReadChunkStreams,
+      driveChunkSize: driveChunkSize ?? this.driveChunkSize,
+      drivePacerMinSleep: drivePacerMinSleep ?? this.drivePacerMinSleep,
+      tpsLimit: tpsLimit ?? this.tpsLimit,
+      timeout: timeout ?? this.timeout,
+      connectTimeout: connectTimeout ?? this.connectTimeout,
+      retries: retries ?? this.retries,
+      lowLevelRetries: lowLevelRetries ?? this.lowLevelRetries,
+      driveHttp2: driveHttp2 ?? this.driveHttp2,
+      logLevel: logLevel ?? this.logLevel,
     );
   }
 
@@ -675,6 +731,16 @@ class RcloneBackendSettings {
     'thumbSyncConcurrency': thumbSyncConcurrency,
     'autoSyncOnLaunch': autoSyncOnLaunch,
     'enableRc': enableRc,
+    'vfsReadChunkStreams': vfsReadChunkStreams,
+    'driveChunkSize': driveChunkSize,
+    'drivePacerMinSleep': drivePacerMinSleep,
+    'tpsLimit': tpsLimit,
+    'timeout': timeout,
+    'connectTimeout': connectTimeout,
+    'retries': retries,
+    'lowLevelRetries': lowLevelRetries,
+    'driveHttp2': driveHttp2,
+    'logLevel': logLevel,
   };
 
   static final RegExp _hostRegex = RegExp(r'^[a-zA-Z0-9.-]+$');
@@ -683,6 +749,27 @@ class RcloneBackendSettings {
     caseSensitive: false,
   );
   static final RegExp _durRegex = RegExp(r'^\d+[smhdw]$', caseSensitive: false);
+  static final RegExp _netDurRegex = RegExp(r'^\d+(ms|s|m|h)$');
+
+  /// At least 1 s: rclone reads 0 as no timeout, so a stuck connection after
+  /// a route change would hang forever. Assumes [_netDurRegex] matched.
+  static bool _atLeastOneSecond(String d) {
+    final m = RegExp(r'^(\d+)(ms|s|m|h)$').firstMatch(d)!;
+    final n = int.tryParse(m[1]!);
+    return n != null && (m[2] == 'ms' ? n >= 1000 : n >= 1);
+  }
+
+  /// rclone's drive backend refuses a chunk size that is not a power of two
+  /// or is under 256 KiB, and a bare number counts as KiB.
+  static bool _validDriveChunk(String v) {
+    final m = RegExp(r'^(\d+)([KMG]?)$', caseSensitive: false).firstMatch(v);
+    if (m == null) return false;
+    final n = int.tryParse(m[1]!);
+    if (n == null || n > 1 << 20) return false;
+    final unit = m[2]!.isEmpty ? 'K' : m[2]!.toUpperCase();
+    final bytes = n << (10 * ('KMG'.indexOf(unit) + 1));
+    return bytes >= 256 << 10 && bytes & (bytes - 1) == 0;
+  }
 
   static final RegExp remoteNameRegex = RegExp(
     r'^[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,63}$',
@@ -720,8 +807,38 @@ class RcloneBackendSettings {
         !_durRegex.hasMatch(pollInterval.trim())) {
       return 'Dir cache time and poll interval must be valid durations (e.g. 15m, 1m).';
     }
-    if (bwLimit.trim().isNotEmpty && !_sizeRegex.hasMatch(bwLimit.trim())) {
-      return 'Bandwidth limit must be empty or a valid size/s (e.g. 50M).';
+    final bw = bwLimit.trim();
+    final bwParts = bw.split(':');
+    if (bw.isNotEmpty &&
+        (bwParts.length > 2 || !bwParts.every(_sizeRegex.hasMatch))) {
+      return 'Bandwidth limit must be empty, a size/s (e.g. 50M) or UP:DOWN (e.g. 2M:8M).';
+    }
+    if (vfsReadChunkStreams < 0 || vfsReadChunkStreams > 16) {
+      return 'Read chunk streams must be between 0 and 16.';
+    }
+    // Raw (untrimmed) checks: these are written unquoted into the script.
+    if (!_validDriveChunk(driveChunkSize)) {
+      return 'Upload chunk size must be a power of two of at least 256K (e.g. 8M).';
+    }
+    if (!_netDurRegex.hasMatch(drivePacerMinSleep) ||
+        !_netDurRegex.hasMatch(timeout) ||
+        !_netDurRegex.hasMatch(connectTimeout)) {
+      return 'Pacer sleep and timeouts must be durations (e.g. 100ms, 60s, 5m).';
+    }
+    if (!_atLeastOneSecond(timeout) || !_atLeastOneSecond(connectTimeout)) {
+      return 'Timeouts must be at least 1s (0 would turn them off).';
+    }
+    if (tpsLimit < 0 || tpsLimit > 100) {
+      return 'Transactions per second limit must be between 0 (off) and 100.';
+    }
+    if (retries < 1 || retries > 10) {
+      return 'Retries must be between 1 and 10.';
+    }
+    if (lowLevelRetries < 1 || lowLevelRetries > 100) {
+      return 'Low-level retries must be between 1 and 100.';
+    }
+    if (!logLevels.contains(logLevel)) {
+      return 'Log level must be DEBUG, INFO, NOTICE or ERROR.';
     }
     if (multiThreadStreams < 1 || multiThreadStreams > 16) {
       return 'Multi-thread streams must be between 1 and 16.';
@@ -759,9 +876,115 @@ class RcloneBackendSettings {
       '--vfs-fast-fingerprint',
       if (readOnly) '--read-only',
       if (bwLimit.trim().isNotEmpty) '--bwlimit ${bwLimit.trim()}',
-      '--log-level NOTICE',
+      ...networkFlags,
     ];
     return parts.join(' \\\n  ');
+  }
+
+  /// The Phase 8 tuning flags, shared by the mount script and the preview.
+  List<String> get networkFlags => <String>[
+    '--vfs-read-chunk-streams $vfsReadChunkStreams',
+    '--drive-chunk-size $driveChunkSize',
+    '--drive-pacer-min-sleep $drivePacerMinSleep',
+    '--tpslimit $tpsLimit',
+    '--timeout $timeout',
+    '--contimeout $connectTimeout',
+    '--retries $retries',
+    '--low-level-retries $lowLevelRetries',
+    if (driveHttp2) '--drive-disable-http2=false',
+    '--log-level $logLevel',
+  ];
+}
+
+/// A named set of tunable values. The active profile is never stored: it is
+/// [match]ed from the settings, so editing any tunable makes it [custom].
+enum RcloneProfile {
+  balanced('Balanced'),
+  performance('Performance'),
+  lowResource('Low resource'),
+  limitedBandwidth('Limited bandwidth'),
+  custom('Custom');
+
+  const RcloneProfile(this.label);
+  final String label;
+
+  static const presets = <RcloneProfile>[
+    balanced,
+    performance,
+    lowResource,
+    limitedBandwidth,
+  ];
+
+  /// [s] with this preset's tunables (the profile table's fields); paths,
+  /// switches, cache mode, min free space and dir-cache/poll times are kept.
+  /// [custom] returns [s] unchanged.
+  RcloneBackendSettings applyTo(RcloneBackendSettings s) {
+    if (this == custom) return s;
+    final d = RcloneBackendSettings.defaults(homeDir: '/');
+    final b = s.copyWith(
+      vfsCacheMaxAge: d.vfsCacheMaxAge,
+      vfsCacheMaxSize: d.vfsCacheMaxSize,
+      vfsReadChunkSize: d.vfsReadChunkSize,
+      vfsReadChunkSizeLimit: d.vfsReadChunkSizeLimit,
+      vfsReadAhead: d.vfsReadAhead,
+      bufferSize: d.bufferSize,
+      bwLimit: d.bwLimit,
+      multiThreadStreams: d.multiThreadStreams,
+      maxConcurrentDownloads: d.maxConcurrentDownloads,
+      thumbSyncConcurrency: d.thumbSyncConcurrency,
+      vfsReadChunkStreams: d.vfsReadChunkStreams,
+      driveChunkSize: d.driveChunkSize,
+      drivePacerMinSleep: d.drivePacerMinSleep,
+      tpsLimit: d.tpsLimit,
+      timeout: d.timeout,
+      connectTimeout: d.connectTimeout,
+      retries: d.retries,
+      lowLevelRetries: d.lowLevelRetries,
+      driveHttp2: d.driveHttp2,
+      logLevel: d.logLevel,
+    );
+    // Read-side flags of Performance must equal Balanced (tested).
+    return switch (this) {
+      performance => b.copyWith(
+        maxConcurrentDownloads: 3,
+        driveChunkSize: '32M',
+      ),
+      lowResource => b.copyWith(
+        vfsReadChunkSize: '32M',
+        bufferSize: '8M',
+        vfsCacheMaxSize: '2G',
+        multiThreadStreams: 2,
+        maxConcurrentDownloads: 1,
+        thumbSyncConcurrency: 4,
+      ),
+      limitedBandwidth => b.copyWith(
+        vfsCacheMaxSize: '20G',
+        vfsCacheMaxAge: '72h',
+        multiThreadStreams: 4,
+        maxConcurrentDownloads: 1,
+        thumbSyncConcurrency: 8,
+        bwLimit: '2M:8M',
+      ),
+      _ => b,
+    };
+  }
+
+  static bool _same(RcloneBackendSettings a, RcloneBackendSettings b) =>
+      jsonEncode(a.toJson()) == jsonEncode(b.toJson());
+
+  /// The first preset whose tunables equal [s], otherwise [custom].
+  static RcloneProfile match(RcloneBackendSettings s) =>
+      presets.firstWhere((p) => _same(p.applyTo(s), s), orElse: () => custom);
+
+  /// The pre-Phase-2 defaults become the measured ones, each on its own and
+  /// whatever else was tweaked: 1M read chunks -> 128M, 4G cache -> 10G
+  /// (docs/phase2/streaming.md).
+  static RcloneBackendSettings upgradeLegacy(RcloneBackendSettings s) {
+    final d = RcloneBackendSettings.defaults(homeDir: '/');
+    return s.copyWith(
+      vfsReadChunkSize: s.vfsReadChunkSize == '1M' ? d.vfsReadChunkSize : null,
+      vfsCacheMaxSize: s.vfsCacheMaxSize == '4G' ? d.vfsCacheMaxSize : null,
+    );
   }
 }
 
@@ -771,12 +994,16 @@ class MountApplyResult {
     required this.status,
     this.rolledBack = false,
     this.error,
+    this.remounted = true,
   });
 
   final bool success;
   final MountStatus status;
   final bool rolledBack;
   final String? error;
+
+  /// False when only live fields changed and the LaunchAgent was not restarted.
+  final bool remounted;
 }
 
 String formatBytes(int bytes) {

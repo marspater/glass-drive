@@ -267,7 +267,7 @@ class TransferRunner implements TaskRunner {
           'remote': name,
         });
       } on RcException catch (e) {
-        throw TaskError(e.message, retryable: true);
+        throw _rcError(e);
       }
       if (st['item'] != null) {
         throw TaskError('"$name" already exists in the destination folder');
@@ -309,7 +309,7 @@ class TransferRunner implements TaskRunner {
         config: config,
       );
     } on RcException catch (e) {
-      throw TaskError(e.message, retryable: true);
+      throw _rcError(e);
     }
     ctx.saveResume({
       'jobId': job.id,
@@ -391,17 +391,28 @@ class TransferRunner implements TaskRunner {
             unawaited(_forgetStats(client, group));
             if (st.success) return;
             if (ctx.isCancelled) throw const TaskError('Stopped');
-            throw TaskError(st.error.isEmpty ? 'Copy failed' : st.error);
+            if (st.error.isEmpty) throw const TaskError('Copy failed');
+            final net = isNetworkError(st.error);
+            throw TaskError(st.error, retryable: net, network: net);
           }
         }
         failures = 0;
       } on RcException catch (e) {
         // A busy socket is not a lost job; give up after ~3 s of silence.
-        if (++failures >= 6) throw TaskError(e.message, retryable: true);
+        if (++failures >= 6) throw _rcError(e);
       }
       await Future<void>.delayed(pollInterval);
     }
   }
+
+  /// Retryable; tagged network only by the message of an rclone reply.
+  /// Status 0 is the local rc socket (rclone restarting or down), whose
+  /// "connection refused" says nothing about the internet.
+  static TaskError _rcError(RcException e) => TaskError(
+    e.message,
+    retryable: true,
+    network: e.status != 0 && isNetworkError(e.message),
+  );
 
   Future<void> _runLegacy(
     DriveLibraryService lib,

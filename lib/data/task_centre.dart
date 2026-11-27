@@ -16,6 +16,9 @@ const interruptedMessage = 'Interrupted, Resume restarts the file';
 /// Runs at most this many times, then the task is `failed`.
 const maxTaskAttempts = 5;
 
+/// Error shown on a task held back by a network failure.
+const waitingForNetwork = 'Waiting for network';
+
 /// Queues, schedules and persists background work.
 ///
 /// [live] holds every non-terminal task plus `failed` ones (until [retry],
@@ -61,6 +64,19 @@ class TaskCentre extends ChangeNotifier {
   var _queuePaused = false;
   var _scrolling = false;
   var _onBattery = false;
+  var _transferCap = TaskClass.transfer.cap;
+  var _offline = false;
+  // In memory only: auto re-run of network failures does not survive a
+  // relaunch.
+  final _networkFailed = <int>{};
+  // Network failures charged an attempt while the probe they triggered has
+  // not answered; refunded only if it confirms offline.
+  final _unconfirmed = <int>{};
+
+  /// Set by the network monitor; called after each network-tagged failure.
+  /// While it is set, such a failure uses up an attempt only if the probe
+  /// does not confirm offline (or right away when already offline).
+  void Function()? onNetworkError;
   Timer? _wakeTimer;
   Timer? _scrollTimer;
   var _disposed = false;
@@ -76,6 +92,7 @@ class TaskCentre extends ChangeNotifier {
   /// every notification without copying.
   List<TaskRecord> get live => _liveCache ??= List.unmodifiable(_all.values);
   bool get queuePaused => _queuePaused;
+  bool get offline => _offline;
 
   /// Terminal persistent tasks, newest first.
   Future<List<TaskRecord>> history({int limit = 100}) async =>
@@ -258,6 +275,67 @@ class TaskCentre extends ChangeNotifier {
     _pump();
   }
 
+  /// Transfer slots, from `maxConcurrentDownloads` (clamped to 1-4). Lowering
+  /// it never stops a running transfer; new ones wait for a free slot.
+  void setTransferCap(int n) {
+    final cap = n.clamp(1, 4);
+    if (_transferCap == cap) return;
+    _transferCap = cap;
+    _pump();
+  }
+
+  /// From the network monitor. Offline holds new starts in every class but
+  /// Interactive and never touches the user's [pauseQueue], and refunds the
+  /// attempt of network failures awaiting this verdict. `false` keeps those
+  /// charged (the network was fine, so the file is at fault): tasks waiting
+  /// for the network become ready and, when it was offline, tasks that failed
+  /// on the network run again (only then, or a file that always fails on the
+  /// network would loop forever).
+  void setOffline(bool v) {
+    if (v) {
+      final refunded = _unconfirmed.isNotEmpty;
+      for (final id in _unconfirmed) {
+        final t = _all[id];
+        if (t == null || t.state == TaskState.failed) continue;
+        t.attempts = math.max(0, t.attempts - 1);
+        if (t.state == TaskState.retrying) t.error = waitingForNetwork;
+        _persist(t);
+      }
+      _unconfirmed.clear();
+      if (_offline && !refunded) return;
+      _offline = true;
+      _changed();
+      return;
+    }
+    final wasOffline = _offline;
+    _offline = false;
+    _unconfirmed.clear();
+    for (final q in _queues.values) {
+      for (final t in q) {
+        if (t.error != waitingForNetwork) continue;
+        t
+          ..error = null
+          ..notBefore = null;
+        _persist(t);
+      }
+    }
+    if (wasOffline) {
+      final failed = [..._networkFailed];
+      _networkFailed.clear();
+      failed.forEach(retry);
+    }
+    _changed();
+    _pump();
+  }
+
+  /// Stops a running task and queues it again with a fresh attempt budget,
+  /// such as a transfer stalled by a network change.
+  void restartRunning(int id) {
+    final t = _all[id], run = _runs[id];
+    if (t == null || run == null || run.stopAs != null) return;
+    _stop(t, run, TaskState.queued);
+  }
+
   /// Deletes finished history rows (of one [kind], or all), never a failed
   /// task still in [live].
   void clearHistory({String? kind}) => _store?.clearHistory(
@@ -290,9 +368,10 @@ class TaskCentre extends ChangeNotifier {
 
   int _cap(TaskClass c) => switch (c) {
     TaskClass.interactive => c.cap,
-    _ when _queuePaused => 0,
+    _ when _queuePaused || _offline => 0,
     TaskClass.maintenance when _scrolling => 0,
     TaskClass.maintenance when _onBattery => 1,
+    TaskClass.transfer => _transferCap,
     _ => c.cap,
   };
 
@@ -315,6 +394,8 @@ class TaskCentre extends ChangeNotifier {
   }
 
   void _requeue(TaskRecord t) {
+    _networkFailed.remove(t.id);
+    _unconfirmed.remove(t.id);
     t
       ..state = TaskState.queued
       ..attempts = 0
@@ -426,18 +507,27 @@ class TaskCentre extends ChangeNotifier {
       } else {
         _finish(t, stopAs, null);
       }
-    } else if ((failure!.retryable || failure.rateLimited) &&
-        t.attempts < maxTaskAttempts) {
-      final delay = retryDelay(t.attempts);
-      if (failure.rateLimited) _rateGate?.coolDown(delay);
-      t
-        ..state = TaskState.retrying
-        ..error = failure.message
-        ..notBefore = _now().add(delay);
-      _persist(t);
-      _queues[t.cls]!.add(t);
     } else {
-      _finish(t, TaskState.failed, failure.message);
+      final f = failure!;
+      final monitored = f.network && onNetworkError != null;
+      final waiting = monitored && _offline;
+      if (waiting) t.attempts -= 1; // not the task's fault
+      if (monitored && !waiting) _unconfirmed.add(t.id);
+      if ((f.retryable || f.rateLimited || f.network) &&
+          t.attempts < maxTaskAttempts) {
+        final delay = retryDelay(math.max(1, t.attempts));
+        if (f.rateLimited) _rateGate?.coolDown(delay);
+        t
+          ..state = TaskState.retrying
+          ..error = waiting ? waitingForNetwork : f.message
+          ..notBefore = _now().add(delay);
+        _persist(t);
+        _queues[t.cls]!.add(t);
+      } else {
+        _finish(t, TaskState.failed, f.message);
+        if (f.network) _networkFailed.add(t.id);
+      }
+      if (f.network) onNetworkError?.call();
     }
     _changed();
     _pump();
@@ -497,6 +587,8 @@ class TaskCentre extends ChangeNotifier {
   }
 
   void _forget(TaskRecord t) {
+    _networkFailed.remove(t.id);
+    _unconfirmed.remove(t.id);
     _all.remove(t.id);
     _liveCache = null;
     _seq.remove(t.id);

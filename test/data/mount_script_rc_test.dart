@@ -119,6 +119,157 @@ void main() {
     expect(opts, isNot(contains('nolocks')));
   });
 
+  test(
+    'every preset and the new flags round-trip through the script',
+    () async {
+      final custom = base.copyWith(
+        vfsReadChunkStreams: 4,
+        driveChunkSize: '64M',
+        drivePacerMinSleep: '10ms',
+        tpsLimit: 10,
+        timeout: '60s',
+        connectTimeout: '15s',
+        retries: 5,
+        lowLevelRetries: 20,
+        driveHttp2: true,
+        logLevel: 'DEBUG',
+        bwLimit: '1M:4M',
+      );
+      for (final s in [
+        for (final p in RcloneProfile.presets) p.applyTo(base),
+        custom,
+      ]) {
+        final script = ctl.renderMountScript(s);
+        expect(script, isNot(contains('--bind')));
+        expect(script.contains('--drive-disable-http2=false'), s.driveHttp2);
+        await expectZshParses(script);
+        File(ctl.mountScriptPath)
+          ..createSync(recursive: true)
+          ..writeAsStringSync(script);
+        final back = await ctl.loadSettings();
+        // maxConcurrentDownloads and thumbSyncConcurrency are app-only (JSON).
+        expect(
+          back
+              .copyWith(
+                maxConcurrentDownloads: s.maxConcurrentDownloads,
+                thumbSyncConcurrency: s.thumbSyncConcurrency,
+                multiThreadStreams: s.multiThreadStreams,
+                enableRc: s.enableRc,
+              )
+              .toJson(),
+          s.toJson(),
+        );
+      }
+    },
+  );
+
+  test('an old script without the new flags keeps their defaults', () async {
+    final old = ctl
+        .renderMountScript(base.copyWith(retries: 7))
+        .replaceAll(
+          RegExp(
+            r'^  --(?!log-level).*(retries|timeout|tpslimit|drive-|chunk-streams).*\n',
+            multiLine: true,
+          ),
+          '',
+        );
+    expect(old, isNot(contains('--retries')));
+    File(ctl.mountScriptPath)
+      ..createSync(recursive: true)
+      ..writeAsStringSync(old);
+    expect(
+      (await ctl.loadSettings()).copyWith(enableRc: false).toJson(),
+      base.toJson(),
+    );
+  });
+
+  test('legacy 1M/4G script loads as Balanced', () async {
+    File(ctl.mountScriptPath)
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        ctl.renderMountScript(
+          base.copyWith(vfsReadChunkSize: '1M', vfsCacheMaxSize: '4G'),
+        ),
+      );
+    expect(
+      (await ctl.loadSettings()).copyWith(enableRc: false).toJson(),
+      base.toJson(),
+    );
+  });
+
+  test('only bwlimit or log level changes skip the remount', () {
+    final a = ctl.renderMountScript(base);
+    String r(RcloneBackendSettings s) => ctl.renderMountScript(s);
+    expect(MacosMountController.requiresRemount(a, a), isFalse);
+    expect(
+      MacosMountController.requiresRemount(
+        a,
+        r(base.copyWith(bwLimit: '2M:8M', logLevel: 'DEBUG')),
+      ),
+      isFalse,
+    );
+    // App-only fields are not in the script at all.
+    expect(
+      MacosMountController.requiresRemount(
+        a,
+        r(
+          RcloneProfile.performance
+              .applyTo(base)
+              .copyWith(driveChunkSize: '8M'),
+        ),
+      ),
+      isFalse,
+    );
+    for (final s in [
+      base.copyWith(vfsReadChunkSize: '32M'),
+      base.copyWith(timeout: '60s'),
+      base.copyWith(driveHttp2: true),
+      base.copyWith(driveChunkSize: '32M'),
+      base.copyWith(enableRc: true),
+    ]) {
+      expect(MacosMountController.requiresRemount(a, r(s)), isTrue);
+    }
+    // A pre-Phase-8 script (no new flags) needs a remount to pick them up.
+    final old = a.replaceAll(RegExp(r'^  --tpslimit.*\n', multiLine: true), '');
+    expect(MacosMountController.requiresRemount(old, a), isTrue);
+  });
+
+  test(
+    'needsRemount decides from the deployed script, as apply does',
+    () async {
+      // A fake `mount` that reports the drive as mounted.
+      final fakeMount = File('${home.path}/fake-mount')
+        ..writeAsStringSync('#!/bin/sh\necho "x on ${base.mountDir} (nfs)"\n');
+      await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+      );
+      final script = File(c.mountScriptPath)..createSync(recursive: true);
+      final bwOnly = base.copyWith(bwLimit: '5M');
+
+      script.writeAsStringSync(c.renderMountScript(base));
+      expect(await c.needsRemount(bwOnly), isFalse);
+
+      // A Phase 7 script lacks the new flags: any apply restarts rclone.
+      script.writeAsStringSync(
+        c
+            .renderMountScript(base)
+            .replaceAll(
+              RegExp(
+                r'^  --(tpslimit|timeout|drive-chunk-size).*\n',
+                multiLine: true,
+              ),
+              '',
+            ),
+      );
+      expect(await c.needsRemount(bwOnly), isTrue);
+
+      script.deleteSync();
+      expect(await c.needsRemount(bwOnly), isTrue);
+    },
+  );
+
   test('real home socket path is within 103 bytes', () {
     final real = MacosMountController(homeDir: requireHomeDir());
     expect(
