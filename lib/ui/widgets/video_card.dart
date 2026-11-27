@@ -51,6 +51,7 @@ class VideoGridCard extends StatefulWidget {
     required this.onCopyPath,
     required this.onOpenInDriveWeb,
     required this.onSelect,
+    this.onChooseThumbnail,
     this.density = GlassDensity.comfortable,
   });
 
@@ -79,6 +80,7 @@ class VideoGridCard extends StatefulWidget {
   final VoidCallback onCopyPath;
   final VoidCallback onOpenInDriveWeb;
   final VoidCallback onSelect;
+  final VoidCallback? onChooseThumbnail;
 
   @override
   State<VideoGridCard> createState() => _VideoGridCardState();
@@ -153,6 +155,11 @@ class _VideoGridCardState extends State<VideoGridCard> {
         shortcut: 'Space',
       ),
       const NativeMenuEntry(id: 'get_info', title: 'Get Info', shortcut: '⌘I'),
+      if (widget.onChooseThumbnail != null && (video.isVideo || video.isImage))
+        const NativeMenuEntry(
+          id: 'choose_thumbnail',
+          title: 'Choose Thumbnail…',
+        ),
       const NativeMenuEntry.separator(),
       NativeMenuEntry(
         id: 'fast_download',
@@ -207,6 +214,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
         widget.onPlay();
       case 'quick_look':
         widget.onQuickLook();
+      case 'choose_thumbnail':
+        widget.onChooseThumbnail?.call();
       case 'get_info':
         widget.onGetInfo?.call();
       case 'fast_download':

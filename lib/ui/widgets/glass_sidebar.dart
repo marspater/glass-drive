@@ -67,6 +67,8 @@ class _GlassSidebarState extends State<GlassSidebar> {
     final totalRecent = tree?.totalRecent ?? 0;
     final sidebarWidth = controller.sidebarWidth;
     final smartFolders = controller.smartFolders;
+    final inBrowser = controller.activeSection == WorkspaceSection.browser;
+    final dupGroupsCount = controller.duplicateScan?.groups.length;
 
     return Semantics(
       container: true,
@@ -137,6 +139,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                 },
                                 shortcutHint: '⌃⌘${i + 1}',
                                 selected:
+                                    inBrowser &&
                                     controller.selectedSmartFolderId == null &&
                                     controller.query.scope == scope &&
                                     (scope != LibraryScope.myDrive ||
@@ -167,6 +170,51 @@ class _GlassSidebarState extends State<GlassSidebar> {
                               GlassSpace.md,
                             ),
                             children: <Widget>[
+                              _SectionLabel(label: 'STORAGE', palette: palette),
+                              const SizedBox(height: GlassSpace.xs),
+                              _ScopeTile(
+                                key: const Key('nav_duplicates'),
+                                icon: Icons.copy_all_rounded,
+                                label: 'Duplicates',
+                                count: dupGroupsCount,
+                                shortcutHint: 'Duplicates',
+                                selected:
+                                    controller.activeSection ==
+                                    WorkspaceSection.duplicates,
+                                palette: palette,
+                                onTap: () => controller.selectWorkspaceSection(
+                                  WorkspaceSection.duplicates,
+                                ),
+                              ),
+                              _ScopeTile(
+                                key: const Key('nav_analytics'),
+                                icon: Icons.pie_chart_outline_rounded,
+                                label: 'Analytics',
+                                count: null,
+                                shortcutHint: 'Storage Analytics',
+                                selected:
+                                    controller.activeSection ==
+                                    WorkspaceSection.analytics,
+                                palette: palette,
+                                onTap: () => controller.selectWorkspaceSection(
+                                  WorkspaceSection.analytics,
+                                ),
+                              ),
+                              _ScopeTile(
+                                key: const Key('nav_cleanup'),
+                                icon: Icons.cleaning_services_rounded,
+                                label: 'Cleanup',
+                                count: null,
+                                shortcutHint: 'Smart Cleanup',
+                                selected:
+                                    controller.activeSection ==
+                                    WorkspaceSection.cleanup,
+                                palette: palette,
+                                onTap: () => controller.selectWorkspaceSection(
+                                  WorkspaceSection.cleanup,
+                                ),
+                              ),
+                              const SizedBox(height: GlassSpace.md),
                               Row(
                                 children: <Widget>[
                                   Expanded(
@@ -234,8 +282,9 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                     key: Key('smart_folder_tile_${sf.id}'),
                                     folder: sf,
                                     selected:
+                                        inBrowser &&
                                         controller.selectedSmartFolderId ==
-                                        sf.id,
+                                            sf.id,
                                     palette: palette,
                                     hostBridge: hostBridge,
                                     onTap: () =>
@@ -245,7 +294,9 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                         : null,
                                     onDelete: sf.id != null
                                         ? () => unawaited(
-                                            controller.deleteSmartFolder(sf.id!),
+                                            controller.deleteSmartFolder(
+                                              sf.id!,
+                                            ),
                                           )
                                         : null,
                                   ),
@@ -284,6 +335,9 @@ class _GlassSidebarState extends State<GlassSidebar> {
                         palette: palette,
                         mountStatus: mount,
                         stats: stats,
+                        quota: controller.driveQuota,
+                        onOpenAnalytics: () => controller
+                            .selectWorkspaceSection(WorkspaceSection.analytics),
                         onOpenSettings: controller.openSettings,
                       ),
                     ],
@@ -298,8 +352,9 @@ class _GlassSidebarState extends State<GlassSidebar> {
                   child: _SidebarResizeHandle(
                     palette: palette,
                     currentWidth: sidebarWidth,
-                    onResizeDelta: (delta) =>
-                        controller.setSidebarWidth(controller.sidebarWidth + delta),
+                    onResizeDelta: (delta) => controller.setSidebarWidth(
+                      controller.sidebarWidth + delta,
+                    ),
                     onResetWidth: () =>
                         controller.setSidebarWidth(GlassSidebar.width),
                   ),
@@ -437,6 +492,7 @@ class _FolderTreeBranch extends StatelessWidget {
   Widget build(BuildContext context) {
     final expanded = controller.expandedFolderIds.contains(folder.id);
     final selected =
+        controller.activeSection == WorkspaceSection.browser &&
         controller.query.scope == LibraryScope.myDrive &&
         controller.query.folderId == folder.id;
 
@@ -955,7 +1011,9 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
       widget.onSelect();
       return KeyEventResult.handled;
     }
-    if (hasChildren && key == LogicalKeyboardKey.arrowRight && !widget.expanded) {
+    if (hasChildren &&
+        key == LogicalKeyboardKey.arrowRight &&
+        !widget.expanded) {
       widget.onToggleExpand();
       return KeyEventResult.handled;
     }
@@ -1215,12 +1273,16 @@ class _SidebarFooter extends StatelessWidget {
     required this.palette,
     required this.mountStatus,
     required this.stats,
+    required this.quota,
+    required this.onOpenAnalytics,
     required this.onOpenSettings,
   });
 
   final DriveGlassPalette palette;
   final MountStatus? mountStatus;
   final LibraryStats? stats;
+  final DriveStorageQuota? quota;
+  final VoidCallback onOpenAnalytics;
   final VoidCallback onOpenSettings;
 
   @override
@@ -1233,6 +1295,7 @@ class _SidebarFooter extends StatelessWidget {
         ? 'Checking mount…'
         : (mounted ? 'RcloneDrive Mounted' : 'Mount Offline');
     final stats = this.stats;
+    final quota = this.quota;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(
@@ -1249,6 +1312,13 @@ class _SidebarFooter extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          _SidebarStorageMeter(
+            palette: palette,
+            quota: quota,
+            lastSync: stats?.lastSync,
+            onTap: onOpenAnalytics,
+          ),
+          const SizedBox(height: GlassSpace.xsPlus),
           if (stats != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -1427,6 +1497,134 @@ class _KeyboardFocusableWrapperState extends State<_KeyboardFocusableWrapper> {
                 : null,
           ),
           child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarStorageMeter extends StatelessWidget {
+  const _SidebarStorageMeter({
+    required this.palette,
+    required this.quota,
+    required this.lastSync,
+    required this.onTap,
+  });
+
+  final DriveGlassPalette palette;
+  final DriveStorageQuota? quota;
+  final String? lastSync;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final q = quota;
+    final hasLimit = q != null && !q.isUnlimited;
+    final fraction = hasLimit ? q.usageFraction : 0.0;
+    final barColor = fraction >= 0.90
+        ? palette.statusRed
+        : (fraction >= 0.75 ? palette.statusAmber : palette.accent);
+
+    final String usageText;
+    if (q == null) {
+      usageText = 'Quota unavailable';
+    } else if (hasLimit) {
+      usageText =
+          '${formatBytes(q.usageBytes)} / ${formatBytes(q.limitBytes!)}';
+    } else {
+      usageText = '${formatBytes(q.usageBytes)} used';
+    }
+
+    final freshnessText = q != null
+        ? 'Updated ${formatIsoDateTime(q.fetchedAt.toIso8601String())}'
+        : (lastSync != null && lastSync!.isNotEmpty
+              ? 'Synced ${formatIsoDateTime(lastSync)}'
+              : 'Not synced yet');
+
+    return Semantics(
+      button: true,
+      label:
+          'Drive Storage: $usageText. $freshnessText. Open Storage Analytics.',
+      child: GlassPressable(
+        key: const Key('sidebar_storage_meter'),
+        tooltip: 'Open Storage Analytics',
+        pressScale: 0.98,
+        onTap: onTap,
+        builder: (_, hovered, _) => AnimatedContainer(
+          duration: GlassMotion.fast,
+          padding: const EdgeInsets.symmetric(
+            horizontal: GlassSpace.smPlus,
+            vertical: GlassSpace.xsPlus,
+          ),
+          decoration: BoxDecoration(
+            color: hovered
+                ? palette.controlHoverSurface
+                : palette.controlSurface,
+            borderRadius: BorderRadius.circular(GlassRadii.control),
+            border: Border.all(
+              color: hovered ? palette.strongHairline : palette.hairlineBorder,
+              width: 0.75,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.cloud_outlined,
+                    size: 13,
+                    color: hovered ? palette.accent : palette.textSecondary,
+                  ),
+                  const SizedBox(width: GlassSpace.xs),
+                  Expanded(
+                    child: Text(
+                      usageText,
+                      key: const Key('sidebar_storage_usage_text'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DriveGlassTheme.tabularStyle.copyWith(
+                        fontSize: GlassType.caption,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: GlassSpace.xs),
+              ClipRRect(
+                key: const Key('sidebar_storage_meter_bar'),
+                borderRadius: BorderRadius.circular(GlassRadii.pill),
+                child: SizedBox(
+                  height: 4,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      ColoredBox(color: palette.wellSurface),
+                      if (hasLimit)
+                        FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: fraction,
+                          child: ColoredBox(color: barColor),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: GlassSpace.xs),
+              Text(
+                freshnessText,
+                key: const Key('sidebar_storage_freshness'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: GlassType.micro,
+                  color: palette.textTertiary,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

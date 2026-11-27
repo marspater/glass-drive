@@ -76,8 +76,9 @@ const _fileFrom = 'files f LEFT JOIN file_local l ON l.file_id = f.id';
 const _fileCols =
     'f.id, f.name, f.parent_id, f.rel_path, f.in_my_drive, f.mime_type, f.size, '
     'f.modified_time, f.duration_ms, f.width, f.height, f.created_time, f.starred, '
-    'f.trashed, f.md5, f.owner_email, f.shared, f.drive_id, '
+    'f.trashed, f.md5, f.sha1, f.sha256, f.owner_email, f.shared, f.drive_id, '
     "$_thumbStatus AS thumb_status, $_lastOpened AS last_opened, "
+    'l.thumb_score, l.phash, '
     '$_ratingCol AS rating, l.color_label AS color_label';
 // Videos that are not in the trash: what Home, Videos and Recent count.
 const _liveVideo = "f.mime_type LIKE 'video/%' AND f.trashed = 0";
@@ -869,9 +870,13 @@ class LibraryDatabase {
         starred: ((r['starred'] as int?) ?? 0) == 1,
         trashed: ((r['trashed'] as int?) ?? 0) == 1,
         md5: r['md5'] as String?,
+        sha1: r['sha1'] as String?,
+        sha256: r['sha256'] as String?,
         ownerEmail: r['owner_email'] as String?,
         shared: ((r['shared'] as int?) ?? 0) == 1,
         driveId: r['drive_id'] as String?,
+        thumbScore: (r['thumb_score'] as num?)?.toDouble(),
+        phash: r['phash'] as int?,
         rating: (r['rating'] as int?) ?? 0,
         colorLabel: r['color_label'] as String?,
         tags: tags,
@@ -1087,6 +1092,83 @@ class LibraryDatabase {
         "INSERT OR REPLACE INTO meta(key, value) VALUES('view_prefs', ?)",
         [jsonEncode(prefs)],
       );
+    });
+  }
+
+  /// Exposes the initialized SQLite connection for read-only analytics and
+  /// cleanup modules.
+  Database get database => _conn;
+
+  String? getMeta(String key) {
+    return withSqliteBusyRetry(() {
+      final rows = _conn.select('SELECT value FROM meta WHERE key = ?', [key]);
+      return rows.isEmpty ? null : rows.first['value'] as String?;
+    });
+  }
+
+  void setMeta(String key, String value) {
+    withSqliteBusyRetry(() {
+      _conn.execute('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)', [
+        key,
+        value,
+      ]);
+    });
+  }
+
+  String? getLastSync() => getMeta('last_sync');
+
+  void upsertThumbQuality(
+    String fileId, {
+    String? thumbStatus,
+    String? thumbModified,
+    double? thumbScore,
+    int? phash,
+  }) {
+    withSqliteBusyRetry(() {
+      _conn.execute(
+        '''
+        INSERT INTO file_local(
+          file_id, thumb_status, thumb_modified, thumb_score, phash
+        ) VALUES (
+          ?, COALESCE(?, 'pending'), ?, ?, ?
+        )
+        ON CONFLICT(file_id) DO UPDATE SET
+          thumb_status = COALESCE(?, file_local.thumb_status),
+          thumb_modified = COALESCE(?, file_local.thumb_modified),
+          thumb_score = COALESCE(?, file_local.thumb_score),
+          phash = COALESCE(?, file_local.phash)
+        ''',
+        [
+          fileId,
+          thumbStatus,
+          thumbModified,
+          thumbScore,
+          phash,
+          thumbStatus,
+          thumbModified,
+          thumbScore,
+          phash,
+        ],
+      );
+    });
+  }
+
+  List<String> getUnscoredThumbnailIds({int limit = 500}) {
+    return withSqliteBusyRetry(() {
+      final rows = _conn.select(
+        '''
+        SELECT f.id
+        FROM files f
+        JOIN file_local l ON l.file_id = f.id
+        WHERE f.trashed = 0
+          AND l.thumb_status = 'ok'
+          AND l.thumb_score IS NULL
+        ORDER BY f.modified_time DESC
+        LIMIT ?
+        ''',
+        [limit],
+      );
+      return <String>[for (final r in rows) r['id'] as String];
     });
   }
 

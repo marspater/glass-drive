@@ -391,6 +391,22 @@ class FileOperationsService extends ChangeNotifier {
   Future<OpResult> trash(List<String> ids) =>
       _flag(ids, 'Move to Trash', OpKind.trash, 'trashed', 1, (i) => i.trashed);
 
+  /// Cleanup-only trash: the journal carries the empty-folder guard through
+  /// retries, recovery, undo and redo. Ordinary intentional trash is unchanged.
+  Future<OpResult> trashEmptyFolders(List<String> ids) async {
+    final items = [for (final id in {...ids}) _item(id)];
+    if (items.any((i) => !i.isFolder)) {
+      throw const FileOpException('Cleanup accepts only folders.');
+    }
+    final intents = [
+      for (final i in items)
+        if (!i.trashed) (kind: OpKind.trash, id: i.id,
+          after: <String, Object?>{'trashed': 1, 'requireEmptyFolder': true}),
+    ];
+    return _commit('Move empty folders to Trash', intents,
+      applied: intents.length, skipped: items.length - intents.length);
+  }
+
   Future<OpResult> restore(List<String> ids) =>
       _flag(ids, 'Restore', OpKind.restore, 'trashed', 0, (i) => !i.trashed);
 

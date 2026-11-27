@@ -816,6 +816,30 @@ class CommandRegistry {
           execute: () => controller.selectSmartFolder(sf),
         ),
       AppCommand(
+        id: 'library.duplicates',
+        label: 'Duplicates',
+        category: CommandCategory.library,
+        keywords: const <String>['duplicate', 'storage', 'reclaim'],
+        execute: () =>
+            controller.selectWorkspaceSection(WorkspaceSection.duplicates),
+      ),
+      AppCommand(
+        id: 'library.analytics',
+        label: 'Storage Analytics',
+        category: CommandCategory.library,
+        keywords: const <String>['storage', 'analytics', 'quota', 'usage'],
+        execute: () =>
+            controller.selectWorkspaceSection(WorkspaceSection.analytics),
+      ),
+      AppCommand(
+        id: 'library.cleanup',
+        label: 'Smart Cleanup',
+        category: CommandCategory.library,
+        keywords: const <String>['cleanup', 'storage', 'cache', 'reclaim'],
+        execute: () =>
+            controller.selectWorkspaceSection(WorkspaceSection.cleanup),
+      ),
+      AppCommand(
         id: 'library.sync',
         label: 'Incremental Sync Now',
         category: CommandCategory.library,
@@ -1330,6 +1354,28 @@ class CommandRegistry {
                   ),
                   onSelected: () => controller.selectSmartFolder(sf),
                 ),
+            ],
+          ),
+          PlatformMenuItemGroup(
+            members: <PlatformMenuItem>[
+              PlatformMenuItem(
+                label: 'Duplicates',
+                onSelected: () => controller.selectWorkspaceSection(
+                  WorkspaceSection.duplicates,
+                ),
+              ),
+              PlatformMenuItem(
+                label: 'Storage Analytics',
+                onSelected: () => controller.selectWorkspaceSection(
+                  WorkspaceSection.analytics,
+                ),
+              ),
+              PlatformMenuItem(
+                label: 'Smart Cleanup',
+                onSelected: () => controller.selectWorkspaceSection(
+                  WorkspaceSection.cleanup,
+                ),
+              ),
             ],
           ),
           PlatformMenuItemGroup(

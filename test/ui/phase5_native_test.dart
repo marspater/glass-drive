@@ -225,6 +225,7 @@ void main() {
             'open',
             'quick_look',
             'get_info',
+            'choose_thumbnail',
             'fast_download',
             'copy_file',
             'copy_path',

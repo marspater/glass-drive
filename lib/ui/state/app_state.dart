@@ -29,6 +29,9 @@ import '../widgets/thumbnail_image.dart';
 import 'browser_state.dart';
 import 'tab_state.dart';
 
+/// Top-level workspace section displayed in the main pane.
+enum WorkspaceSection { browser, duplicates, analytics, cleanup }
+
 /// Live objects the Diagnostics panel reads; each is null when the app runs
 /// without it (tests, no rc socket).
 class DiagnosticsSource {
@@ -93,6 +96,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     this.remountCheck,
     this.createFileServices,
     Future<List<String>> Function()? chooseUploadItems,
+    this.chooseCustomThumbnailImage,
     ThemeMode? initialThemeMode,
   }) : _initialThemeMode = initialThemeMode,
        themeModeNotifier = ValueNotifier<ThemeMode>(
@@ -124,6 +128,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final FileServices? Function()? createFileServices;
 
   final Future<List<String>> Function() _chooseUploadItems;
+  final Future<String?> Function()? chooseCustomThumbnailImage;
 
   /// The shell fills this with its conflict dialog.
   ConflictPrompt? conflictPrompt;
@@ -178,6 +183,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   int _settingsToken = 0;
   int _recentSearchesToken = 0;
   int _logsToken = 0;
+  int _quotaToken = 0;
+  int _duplicatesToken = 0;
+  int _analyticsToken = 0;
+  int _cleanupToken = 0;
   int _tagsToken = 0;
   int _smartFoldersToken = 0;
 
@@ -185,6 +194,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool _isSyncTriggerBusy = false;
   bool _isMountBusy = false;
   bool _isClearingCache = false;
+  bool _isClearingThumbCache = false;
   bool _isUpdatingHost = false;
   bool _isApplyingSettings = false;
   bool _isResettingSettings = false;
@@ -193,6 +203,24 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool _wasSyncRunning = false;
   bool _observerRegistered = false;
   AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
+
+  /// Active main-pane workspace section (browser grid vs Phase 7 tools).
+  final ValueNotifier<WorkspaceSection> activeSectionNotifier =
+      ValueNotifier<WorkspaceSection>(WorkspaceSection.browser);
+
+  /// Bumped whenever Phase 7 tool datasets change, keeping browser grid
+  /// rebuilds isolated from unrelated app chrome ticks.
+  final ValueNotifier<int> phase7DataVersion = ValueNotifier<int>(0);
+
+  DriveStorageQuota? _driveQuota;
+  DuplicateScanResult? _duplicateScan;
+  bool _isLoadingDuplicates = false;
+  final Set<String> _hashCheckQueuedGroupIds = <String>{};
+  StorageAnalyticsReport? _storageAnalytics;
+  List<StorageSnapshot> _storageSnapshots = const <StorageSnapshot>[];
+  bool _isLoadingAnalytics = false;
+  CleanupReport? _cleanupReport;
+  bool _isLoadingCleanup = false;
 
   FolderTreeResult? _folderTree;
   final Set<String> _expandedFolderIds = <String>{};
@@ -314,10 +342,24 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool get isLoadingLogs => _isLoadingLogs;
   bool get isMountBusy => _isMountBusy;
   bool get isClearingCache => _isClearingCache;
+  bool get isClearingThumbCache => _isClearingThumbCache;
   bool get isUpdatingHost => _isUpdatingHost;
   bool get isApplyingSettings => _isApplyingSettings;
   bool get isResettingSettings => _isResettingSettings;
   bool get settingsOpen => _settingsOpen;
+
+  WorkspaceSection get activeSection => activeSectionNotifier.value;
+  DriveStorageQuota? get driveQuota => _driveQuota;
+  DuplicateScanResult? get duplicateScan => _duplicateScan;
+  bool get isLoadingDuplicates => _isLoadingDuplicates;
+  Set<String> get hashCheckQueuedGroupIds =>
+      Set<String>.unmodifiable(_hashCheckQueuedGroupIds);
+  StorageAnalyticsReport? get storageAnalytics => _storageAnalytics;
+  List<StorageSnapshot> get storageSnapshots =>
+      List<StorageSnapshot>.unmodifiable(_storageSnapshots);
+  bool get isLoadingAnalytics => _isLoadingAnalytics;
+  CleanupReport? get cleanupReport => _cleanupReport;
+  bool get isLoadingCleanup => _isLoadingCleanup;
 
   FileOperationsService? get fileOps => _files?.ops;
   UploadService? get uploads => _files?.uploads;
@@ -671,6 +713,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         refreshFolderTree(),
         refreshStats(),
         refreshMountStatus(),
+        refreshDriveQuota(),
         loadRecentSearches(),
         refreshTags(),
         refreshSmartFolders(),
@@ -984,9 +1027,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await Future.wait<void>(<Future<void>>[
       refreshFolderTree(),
       refreshStats(),
+      refreshDriveQuota(forceRefresh: true),
       refreshTags(),
       refreshSmartFolders(),
       active.requery(),
+      if (activeSection == WorkspaceSection.duplicates) loadDuplicates(),
+      if (activeSection == WorkspaceSection.analytics) loadStorageAnalytics(),
+      if (activeSection == WorkspaceSection.cleanup) loadCleanupAssistant(),
     ]);
   }
 
@@ -1095,11 +1142,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         final settled = await result.settled;
         if (_disposed) return;
         if (!settled) {
-          if (_browsers.contains(origin)) origin.restoreFileSnapshots(
-            previousById,
-            fileIdFallback: file.id,
-            rollback: (f) => f.copyWith(starred: file.starred),
-          );
+          if (_browsers.contains(origin)) {
+            origin.restoreFileSnapshots(
+              previousById,
+              fileIdFallback: file.id,
+              rollback: (f) => f.copyWith(starred: file.starred),
+            );
+          }
           showToast(
             'Failed to update favorite for "${file.name}".',
             isError: true,
@@ -1119,11 +1168,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         st,
       );
       if (_disposed) return;
-      if (_browsers.contains(origin)) origin.restoreFileSnapshots(
-        previousById,
-        fileIdFallback: file.id,
-        rollback: (f) => f.copyWith(starred: file.starred),
-      );
+      if (_browsers.contains(origin)) {
+        origin.restoreFileSnapshots(
+          previousById,
+          fileIdFallback: file.id,
+          rollback: (f) => f.copyWith(starred: file.starred),
+        );
+      }
       showToast('Failed to update favorite: $e', isError: true);
     } finally {
       if (!_disposed) {
@@ -2566,6 +2617,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final freedBytes = await mountController.clearVfsStreamingCache();
       if (_disposed) return;
       await refreshMountStatus();
+      if (activeSection == WorkspaceSection.cleanup) {
+        unawaited(loadCleanupAssistant());
+      }
       showToast(
         'Cleared ${formatBytes(freedBytes)} from temporary streaming cache',
       );
@@ -2784,13 +2838,67 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
+  Future<void> trashConfirmedDuplicates(List<String> ids) async {
+    try {
+      final scan = await libraryService.scanDuplicates(includeVisuallySimilar: false);
+      if (_disposed) return;
+      final eligible = {for (final g in scan.groups)
+        if (g.confidence == DuplicateConfidence.confirmedIdentical && g.checksumVerified && g.files.any((f) => f.id == g.recommendedKeeperId))
+          for (final f in g.removableFiles) f.id};
+      if (ids.isEmpty || !ids.every(eligible.contains)) {
+        showToast('Duplicate selection changed; review the new scan.', isError: true);
+        await loadDuplicates();
+        return;
+      }
+      await trashItems(ids);
+    } catch (e) {
+      if (!_disposed) showToast('Could not verify duplicate selection: $e', isError: true);
+    }
+  }
+
+  Future<void> trashEmptyFolders(List<String> ids) async {
+    final drive = _files?.drive;
+    if (drive == null) {
+      showToast('Cannot verify empty folders while Drive is unavailable.', isError: true);
+      return;
+    }
+    try {
+      for (final id in ids) {
+        if (!await drive.isFolderEmpty(id)) {
+          if (!_disposed) showToast('A selected folder is no longer empty. Nothing was trashed.', isError: true);
+          return;
+        }
+        if (_disposed) return;
+      }
+      if (!_disposed && ids.isNotEmpty) {
+        final result = await _op((ops) => ops.trashEmptyFolders(ids),
+          (r) => 'Moved ${r.applied} empty folder(s) to Trash');
+        if (result != null) await result.settled;
+        if (!_disposed && activeSection == WorkspaceSection.cleanup) await loadCleanupAssistant();
+      }
+    } catch (e) {
+      if (!_disposed) showToast('Could not verify folders: $e', isError: true);
+    }
+  }
+
   /// Moves to the Drive Trash. Nothing is ever deleted permanently.
-  Future<OpResult?> trashItems(List<String> ids) {
+  Future<OpResult?> trashItems(List<String> ids) async {
     final b = browser;
-    return _op(
+    final result = await _op(
       (ops) => ops.trash(ids),
       (r) => 'Moved ${_count(r.applied, '“${b.nameOf(ids.first)}”')} to Trash',
     );
+    if (result != null && !_disposed && activeSection != WorkspaceSection.browser) {
+      unawaited(refreshStats());
+      if (activeSection == WorkspaceSection.duplicates) {
+        unawaited(loadDuplicates());
+      } else if (activeSection == WorkspaceSection.cleanup) {
+        unawaited(loadCleanupAssistant());
+      } else if (activeSection == WorkspaceSection.analytics) {
+        unawaited(loadStorageAnalytics());
+      }
+    }
+    return result;
   }
 
   Future<OpResult?> restoreItems(List<String> ids) {
@@ -2947,6 +3055,266 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       },
       applyToAll: choice.applyToAll,
     );
+  }
+
+  // ---- Phase 7: Duplicates, Storage Analytics, Cleanup & Custom Thumbnails ----
+
+  void _bumpPhase7() {
+    if (!_disposed) phase7DataVersion.value++;
+  }
+
+  void selectWorkspaceSection(WorkspaceSection section) {
+    if (activeSectionNotifier.value == section) {
+      if (section == WorkspaceSection.duplicates && _duplicateScan == null) {
+        unawaited(loadDuplicates());
+      } else if (section == WorkspaceSection.analytics &&
+          _storageAnalytics == null) {
+        unawaited(loadStorageAnalytics());
+      } else if (section == WorkspaceSection.cleanup &&
+          _cleanupReport == null) {
+        unawaited(loadCleanupAssistant());
+      }
+      return;
+    }
+    browser.closeSearchPopover();
+    activeSectionNotifier.value = section;
+    _notify();
+    switch (section) {
+      case WorkspaceSection.browser:
+        browser.updateWindowTitle();
+      case WorkspaceSection.duplicates:
+        unawaited(hostBridge.setWindowTitle('Glass Drive — Duplicates'));
+        unawaited(loadDuplicates());
+      case WorkspaceSection.analytics:
+        unawaited(hostBridge.setWindowTitle('Glass Drive — Storage Analytics'));
+        unawaited(loadStorageAnalytics());
+      case WorkspaceSection.cleanup:
+        unawaited(hostBridge.setWindowTitle('Glass Drive — Smart Cleanup'));
+        unawaited(loadCleanupAssistant());
+    }
+  }
+
+  Future<void> refreshDriveQuota({bool forceRefresh = false}) async {
+    final token = ++_quotaToken;
+    try {
+      final quota = await libraryService.getDriveQuota(
+        forceRefresh: forceRefresh,
+      );
+      if (_disposed || token != _quotaToken) return;
+      _driveQuota = quota;
+      _notify();
+      _bumpPhase7();
+    } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'Drive quota failed', e);
+    }
+  }
+
+  Future<void> loadDuplicates() async {
+    final token = ++_duplicatesToken;
+    _isLoadingDuplicates = true;
+    _bumpPhase7();
+    try {
+      final result = await libraryService.scanDuplicates();
+      if (_disposed || token != _duplicatesToken) return;
+      _duplicateScan = result;
+      final groupIds = <String>{for (final g in result.groups) g.id};
+      _hashCheckQueuedGroupIds.retainAll(groupIds);
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'Duplicate scan failed', e, st);
+      if (!_disposed) showToast('Could not scan duplicates: $e', isError: true);
+    } finally {
+      if (!_disposed && token == _duplicatesToken) {
+        _isLoadingDuplicates = false;
+        _notify();
+        _bumpPhase7();
+      }
+    }
+  }
+
+  Future<void> queueDuplicateHashCheck(DuplicateGroup group) async {
+    final ids = <String>[for (final f in group.files) f.id];
+    if (ids.isEmpty) return;
+    try {
+      await libraryService.queueDuplicateHashVerification(ids);
+      if (_disposed) return;
+      _hashCheckQueuedGroupIds.add(group.id);
+      _bumpPhase7();
+      showToast('Queued content hash verification in Tasks');
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'Hash check queue failed', e, st);
+      if (!_disposed) {
+        showToast('Could not queue hash check: $e', isError: true);
+      }
+    }
+  }
+
+  Future<void> loadStorageAnalytics() async {
+    final token = ++_analyticsToken;
+    _isLoadingAnalytics = true;
+    _bumpPhase7();
+    try {
+      final results = await Future.wait<Object?>(<Future<Object?>>[
+        libraryService.getStorageAnalytics(),
+        libraryService.getStorageSnapshots(),
+      ]);
+      if (_disposed || token != _analyticsToken) return;
+      final report = results[0]! as StorageAnalyticsReport;
+      final snaps = results[1]! as List<StorageSnapshot>;
+      _storageAnalytics = report;
+      _storageSnapshots = snaps;
+      if (report.quota != null) {
+        _driveQuota = report.quota;
+      }
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'Analytics load failed', e, st);
+      if (!_disposed) {
+        showToast('Could not load storage analytics: $e', isError: true);
+      }
+    } finally {
+      if (!_disposed && token == _analyticsToken) {
+        _isLoadingAnalytics = false;
+        _notify();
+        _bumpPhase7();
+      }
+    }
+  }
+
+  Future<void> loadCleanupAssistant() async {
+    final token = ++_cleanupToken;
+    _isLoadingCleanup = true;
+    _bumpPhase7();
+    try {
+      final report = await libraryService.getCleanupReport(
+        vfsCacheBytes: _mountStatus?.vfsCacheBytes,
+      );
+      if (_disposed || token != _cleanupToken) return;
+      _cleanupReport = report;
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'Cleanup load failed', e, st);
+      if (!_disposed) {
+        showToast('Could not load cleanup suggestions: $e', isError: true);
+      }
+    } finally {
+      if (!_disposed && token == _cleanupToken) {
+        _isLoadingCleanup = false;
+        _notify();
+        _bumpPhase7();
+      }
+    }
+  }
+
+  Future<void> clearThumbnailCache({bool orphanedOnly = false}) async {
+    if (_isClearingThumbCache) return;
+    _isClearingThumbCache = true;
+    _notify();
+    _bumpPhase7();
+    try {
+      final freed = await libraryService.clearThumbnailCache(
+        orphanedOnly: orphanedOnly,
+      );
+      if (_disposed) return;
+      await refreshStats();
+      if (activeSection == WorkspaceSection.cleanup) {
+        await loadCleanupAssistant();
+      }
+      showToast('Cleared ${formatBytes(freed)} from local thumbnail cache');
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Clear thumbnail cache failed',
+        e,
+        st,
+      );
+      if (!_disposed) {
+        showToast('Could not clear thumbnail cache: $e', isError: true);
+      }
+    } finally {
+      if (!_disposed) {
+        _isClearingThumbCache = false;
+        _notify();
+        _bumpPhase7();
+      }
+    }
+  }
+
+  Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) async {
+    try {
+      return await libraryService.getThumbnailScore(fileId);
+    } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'Get thumb score failed', e);
+      return null;
+    }
+  }
+
+  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
+    String fileId,
+  ) async {
+    try {
+      return await libraryService.extractThumbnailCandidates(fileId);
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Extract thumb candidates failed',
+        e,
+      );
+      return const <ThumbnailCandidate>[];
+    }
+  }
+
+  Future<ThumbnailCandidate?> extractThumbnailAt(
+    String fileId,
+    int timestampMs,
+  ) async {
+    try {
+      return await libraryService.extractThumbnailAt(fileId, timestampMs);
+    } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'Extract thumb failed', e);
+      return null;
+    }
+  }
+
+  Future<String?> pickCustomThumbnailImage() async {
+    final override = chooseCustomThumbnailImage;
+    if (override != null) return override();
+    final chosen = await _chooseUploadItems();
+    if (chosen.isEmpty) return null;
+    return chosen.first;
+  }
+
+  Future<bool> setCustomThumbnail(
+    String fileId, {
+    String? sourceImagePath,
+    int? timestampMs,
+  }) async {
+    try {
+      final info = await libraryService.setCustomThumbnail(
+        fileId,
+        sourceImagePath: sourceImagePath,
+        timestampMs: timestampMs,
+      );
+      if (_disposed) return false;
+      if (info != null) {
+        ThumbnailImage.thumbnailLanded(
+          thumbsDirPath: libraryService.thumbsDirPath,
+          videoId: fileId,
+        );
+        showToast('Updated custom thumbnail');
+        return true;
+      }
+      showToast('Could not update thumbnail', isError: true);
+      return false;
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Set custom thumbnail failed',
+        e,
+        st,
+      );
+      if (!_disposed) {
+        showToast('Could not update thumbnail: $e', isError: true);
+      }
+      return false;
+    }
   }
 
   // ---- sharing ----
@@ -3115,6 +3483,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     _browsers.clear();
     activeBrowser.dispose();
+    activeSectionNotifier.dispose();
+    phase7DataVersion.dispose();
     toasts.dispose();
     hudVisible.dispose();
     transferTicks.dispose();

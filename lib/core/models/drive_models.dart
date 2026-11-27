@@ -574,9 +574,13 @@ class DriveFile {
     this.starred = false,
     this.trashed = false,
     this.md5,
+    this.sha1,
+    this.sha256,
     this.ownerEmail,
     this.shared = false,
     this.driveId,
+    this.thumbScore,
+    this.phash,
     this.rating = 0,
     this.colorLabel,
     this.tags = const <String>[],
@@ -599,9 +603,13 @@ class DriveFile {
   final bool starred;
   final bool trashed;
   final String? md5;
+  final String? sha1;
+  final String? sha256;
   final String? ownerEmail;
   final bool shared;
   final String? driveId;
+  final double? thumbScore;
+  final int? phash;
   final int rating;
   final String? colorLabel;
   final List<String> tags;
@@ -634,9 +642,13 @@ class DriveFile {
     bool? starred,
     bool? trashed,
     String? md5,
+    String? sha1,
+    String? sha256,
     String? ownerEmail,
     bool? shared,
     String? driveId,
+    double? thumbScore,
+    int? phash,
     int? rating,
     String? colorLabel,
     bool clearColorLabel = false,
@@ -660,9 +672,13 @@ class DriveFile {
       starred: starred ?? this.starred,
       trashed: trashed ?? this.trashed,
       md5: md5 ?? this.md5,
+      sha1: sha1 ?? this.sha1,
+      sha256: sha256 ?? this.sha256,
       ownerEmail: ownerEmail ?? this.ownerEmail,
       shared: shared ?? this.shared,
       driveId: driveId ?? this.driveId,
+      thumbScore: thumbScore ?? this.thumbScore,
+      phash: phash ?? this.phash,
       rating: rating ?? this.rating,
       colorLabel: clearColorLabel ? null : (colorLabel ?? this.colorLabel),
       tags: tags ?? this.tags,
@@ -1539,4 +1555,450 @@ String formatBytes(int bytes) {
   }
   final decimals = idx == 0 ? 0 : (value >= 100 ? 0 : 1);
   return '${value.toStringAsFixed(decimals)} ${units[idx]}';
+}
+
+/// Result of scoring a cached thumbnail via the native macOS bridge.
+class ThumbnailScoreResult {
+  const ThumbnailScoreResult({
+    required this.score,
+    required this.isBad,
+    required this.phash,
+    this.reason = '',
+  });
+
+  final double score;
+  final bool isBad;
+  final int phash;
+  final String reason;
+}
+
+/// Result of sampling video frames via AVFoundation on macOS.
+class VideoFrameSampleResult {
+  const VideoFrameSampleResult({
+    required this.success,
+    this.bestScore = 0.0,
+    this.phash = 0,
+    this.timestampMs = 0,
+    this.bytesRead,
+    this.unsupported = false,
+  });
+
+  final bool success;
+  final double bestScore;
+  final int phash;
+  final int timestampMs;
+  final int? bytesRead;
+  final bool unsupported;
+}
+
+/// Persisted thumbnail quality state for one file.
+class ThumbnailScoreInfo {
+  const ThumbnailScoreInfo({
+    required this.fileId,
+    required this.thumbStatus,
+    this.score,
+    this.isBad = false,
+    this.phash,
+    this.reason = '',
+    this.thumbPath,
+  });
+
+  final String fileId;
+  final String thumbStatus;
+  final double? score;
+  final bool isBad;
+  final int? phash;
+  final String reason;
+  final String? thumbPath;
+}
+
+/// One extracted video frame candidate for custom thumbnail selection.
+class ThumbnailCandidate {
+  const ThumbnailCandidate({
+    required this.timestampMs,
+    required this.position,
+    required this.filePath,
+    this.score,
+    this.phash,
+  });
+
+  final int timestampMs;
+  final double position;
+  final String filePath;
+  final double? score;
+  final int? phash;
+}
+
+enum DuplicateConfidence {
+  confirmedIdentical('Confirmed Identical'),
+  probable('Probable'),
+  visuallySimilar('Visually Similar');
+
+  const DuplicateConfidence(this.label);
+  final String label;
+}
+
+class DuplicateGroup {
+  const DuplicateGroup({
+    required this.id,
+    required this.confidence,
+    required this.files,
+    required this.recommendedKeeperId,
+    required this.keeperReason,
+    required this.reclaimableBytes,
+    required this.matchReason,
+    this.checksumVerified = false,
+    this.hammingDistance,
+  });
+
+  final String id;
+  final DuplicateConfidence confidence;
+  final List<DriveFile> files;
+  final String recommendedKeeperId;
+  final String keeperReason;
+  final int reclaimableBytes;
+  final String matchReason;
+  final bool checksumVerified;
+  final int? hammingDistance;
+
+  DriveFile get recommendedKeeper => files.firstWhere(
+    (f) => f.id == recommendedKeeperId,
+    orElse: () => files.first,
+  );
+
+  List<DriveFile> get removableFiles => <DriveFile>[
+    for (final f in files)
+      if (f.id != recommendedKeeperId) f,
+  ];
+}
+
+class DuplicateScanResult {
+  const DuplicateScanResult({
+    required this.groups,
+    required this.totalReclaimableBytes,
+    required this.scannedFiles,
+    required this.elapsedMs,
+    this.lastSync,
+    this.bytesDownloaded = 0,
+  });
+
+  final List<DuplicateGroup> groups;
+  final int totalReclaimableBytes;
+  final int scannedFiles;
+  final int elapsedMs;
+  final String? lastSync;
+  final int bytesDownloaded;
+
+  int get confirmedCount => groups
+      .where((g) => g.confidence == DuplicateConfidence.confirmedIdentical)
+      .length;
+
+  int get probableCount =>
+      groups.where((g) => g.confidence == DuplicateConfidence.probable).length;
+
+  int get visuallySimilarCount => groups
+      .where((g) => g.confidence == DuplicateConfidence.visuallySimilar)
+      .length;
+
+  List<DuplicateGroup> groupsFor(DuplicateConfidence? filter) => filter == null
+      ? groups
+      : groups.where((g) => g.confidence == filter).toList();
+}
+
+enum StorageCategory {
+  videos('Videos'),
+  images('Images'),
+  audio('Audio'),
+  documents('Documents'),
+  pdfs('PDFs'),
+  archives('Archives'),
+  other('Other');
+
+  const StorageCategory(this.label);
+  final String label;
+}
+
+class StorageCategoryStat {
+  const StorageCategoryStat({
+    required this.category,
+    required this.label,
+    required this.fileCount,
+    required this.totalBytes,
+    required this.fraction,
+  });
+
+  final StorageCategory category;
+  final String label;
+  final int fileCount;
+  final int totalBytes;
+  final double fraction;
+}
+
+class ResolutionTierStat {
+  const ResolutionTierStat({
+    required this.tier,
+    required this.fileCount,
+    required this.totalBytes,
+    required this.fraction,
+  });
+
+  final String tier;
+  final int fileCount;
+  final int totalBytes;
+  final double fraction;
+}
+
+class FolderStorageStat {
+  const FolderStorageStat({
+    required this.folderId,
+    required this.name,
+    required this.relPath,
+    required this.directFiles,
+    required this.directBytes,
+    required this.totalFiles,
+    required this.totalBytes,
+  });
+
+  final String folderId;
+  final String name;
+  final String relPath;
+  final int directFiles;
+  final int directBytes;
+  final int totalFiles;
+  final int totalBytes;
+}
+
+class MonthlyGrowthPoint {
+  const MonthlyGrowthPoint({
+    required this.month,
+    required this.fileCount,
+    required this.addedBytes,
+    required this.cumulativeBytes,
+  });
+
+  final String month;
+  final int fileCount;
+  final int addedBytes;
+  final int cumulativeBytes;
+}
+
+class DriveStorageQuota {
+  const DriveStorageQuota({
+    this.limitBytes,
+    required this.usageBytes,
+    required this.usageInDriveBytes,
+    required this.usageInDriveTrashBytes,
+    required this.fetchedAt,
+  });
+
+  factory DriveStorageQuota.fromJson(Map<String, dynamic> json) {
+    int? parseOptInt(Object? v) {
+      if (v == null) return null;
+      if (v is int) return v;
+      if (v is num) return v.toInt();
+      return int.tryParse('$v');
+    }
+
+    final limit = parseOptInt(json['limitBytes'] ?? json['limit']);
+    return DriveStorageQuota(
+      limitBytes: limit != null && limit > 0 ? limit : null,
+      usageBytes: parseOptInt(json['usageBytes'] ?? json['usage']) ?? 0,
+      usageInDriveBytes:
+          parseOptInt(json['usageInDriveBytes'] ?? json['usageInDrive']) ?? 0,
+      usageInDriveTrashBytes:
+          parseOptInt(
+            json['usageInDriveTrashBytes'] ?? json['usageInDriveTrash'],
+          ) ??
+          0,
+      fetchedAt: json['fetchedAt'] is String
+          ? (DateTime.tryParse(json['fetchedAt'] as String) ?? DateTime.now())
+          : DateTime.now(),
+    );
+  }
+
+  final int? limitBytes;
+  final int usageBytes;
+  final int usageInDriveBytes;
+  final int usageInDriveTrashBytes;
+  final DateTime fetchedAt;
+
+  bool get isUnlimited => limitBytes == null || limitBytes! <= 0;
+
+  double get usageFraction {
+    final limit = limitBytes;
+    if (limit == null || limit <= 0) return 0.0;
+    return (usageBytes / limit).clamp(0.0, 1.0);
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'limitBytes': limitBytes,
+    'usageBytes': usageBytes,
+    'usageInDriveBytes': usageInDriveBytes,
+    'usageInDriveTrashBytes': usageInDriveTrashBytes,
+    'fetchedAt': fetchedAt.toUtc().toIso8601String(),
+  };
+}
+
+class StorageSnapshot {
+  const StorageSnapshot({
+    required this.id,
+    required this.createdAt,
+    required this.label,
+    required this.totalBytes,
+    required this.totalFiles,
+    this.myDriveBytes = 0,
+    this.sharedBytes = 0,
+    this.trashedBytes = 0,
+    this.quotaUsedBytes,
+    this.quotaLimitBytes,
+    this.categoryBytes = const <String, int>{},
+  });
+
+  final int id;
+  final DateTime createdAt;
+  final String label;
+  final int totalBytes;
+  final int totalFiles;
+  final int myDriveBytes;
+  final int sharedBytes;
+  final int trashedBytes;
+  final int? quotaUsedBytes;
+  final int? quotaLimitBytes;
+  final Map<String, int> categoryBytes;
+}
+
+class StorageAnalyticsReport {
+  const StorageAnalyticsReport({
+    required this.totalBytes,
+    required this.totalFiles,
+    required this.myDriveBytes,
+    required this.myDriveFiles,
+    required this.sharedBytes,
+    required this.sharedFiles,
+    required this.trashedBytes,
+    required this.trashedFiles,
+    required this.videoCount,
+    required this.videoBytes,
+    required this.categories,
+    required this.resolutionTiers,
+    required this.topFolders,
+    required this.monthlyGrowth,
+    this.quota,
+    this.lastSync,
+    this.elapsedMs = 0,
+  });
+
+  final int totalBytes;
+  final int totalFiles;
+  final int myDriveBytes;
+  final int myDriveFiles;
+  final int sharedBytes;
+  final int sharedFiles;
+  final int trashedBytes;
+  final int trashedFiles;
+  final int videoCount;
+  final int videoBytes;
+  final List<StorageCategoryStat> categories;
+  final List<ResolutionTierStat> resolutionTiers;
+  final List<FolderStorageStat> topFolders;
+  final List<MonthlyGrowthPoint> monthlyGrowth;
+  final DriveStorageQuota? quota;
+  final String? lastSync;
+  final int elapsedMs;
+}
+
+enum CleanupCategory {
+  duplicates,
+  emptyFolders,
+  rcloneVfsCache,
+  thumbnailCache,
+  driveTrash,
+  largestFiles,
+  oldestFiles,
+}
+
+class CleanupItemRef {
+  const CleanupItemRef({
+    required this.id,
+    required this.name,
+    required this.relPath,
+    required this.size,
+    required this.modifiedTime,
+    required this.mimeType,
+    this.isFolder = false,
+  });
+
+  final String id;
+  final String name;
+  final String relPath;
+  final int size;
+  final String modifiedTime;
+  final String mimeType;
+  final bool isFolder;
+}
+
+class CleanupSuggestion {
+  const CleanupSuggestion({
+    required this.id,
+    required this.category,
+    required this.title,
+    required this.reason,
+    required this.reclaimableBytes,
+    required this.totalBytes,
+    required this.itemCount,
+    required this.isInformationalOnly,
+    this.canMoveToTrash = false,
+    this.canClearLocalCache = false,
+    this.targetFileIds = const <String>[],
+    this.targetItems = const <CleanupItemRef>[],
+  });
+
+  final String id;
+  final CleanupCategory category;
+  final String title;
+  final String reason;
+  final int reclaimableBytes;
+  final int totalBytes;
+  final int itemCount;
+  final bool isInformationalOnly;
+  final bool canMoveToTrash;
+  final bool canClearLocalCache;
+  final List<String> targetFileIds;
+  final List<CleanupItemRef> targetItems;
+}
+
+class CleanupReport {
+  const CleanupReport({
+    required this.suggestions,
+    required this.duplicates,
+    required this.emptyFolders,
+    required this.driveTrashBytes,
+    required this.driveTrashCount,
+    required this.vfsCacheBytes,
+    required this.thumbnailCacheBytes,
+    required this.thumbnailCacheFiles,
+    required this.orphanedThumbnailBytes,
+    required this.orphanedThumbnailFiles,
+    required this.largestFiles,
+    required this.oldestFiles,
+    required this.totalReclaimableBytes,
+    this.lastSync,
+    this.elapsedMs = 0,
+  });
+
+  final List<CleanupSuggestion> suggestions;
+  final DuplicateScanResult duplicates;
+  final List<DriveFolder> emptyFolders;
+  final int driveTrashBytes;
+  final int driveTrashCount;
+  final int vfsCacheBytes;
+  final int thumbnailCacheBytes;
+  final int thumbnailCacheFiles;
+  final int orphanedThumbnailBytes;
+  final int orphanedThumbnailFiles;
+  final List<DriveFile> largestFiles;
+  final List<DriveFile> oldestFiles;
+  final int totalReclaimableBytes;
+  final String? lastSync;
+  final int elapsedMs;
 }

@@ -752,7 +752,12 @@ void main() {
         // Toggle star on active tab -> still zero queries for inactive tabs!
         library.recordedQueries.clear();
         await controller.toggleStar(controller.videos.first);
-        expect(library.recordedQueries, isEmpty);
+        // The active tab re-queries itself after the star settles; no other tab does.
+        expect(
+          library.recordedQueries.where((q) => q.scope != LibraryScope.myDrive),
+          isEmpty,
+        );
+        library.recordedQueries.clear();
 
         // Switching to Tab 2 (which was marked stale) refreshes Tab 2 lazily once,
         // while Tab 1 (still inactive) has still received zero queries.
@@ -948,5 +953,38 @@ void main() {
         expect(ops.calls.last, 'undo');
       },
     );
+  });
+
+  test('tab, smart folder and history navigation leave Phase 7 sections', () async {
+    final library = FakeDriveLibraryService();
+    final host = FakeHostPlatformBridge();
+    final taskCentre = TaskCentre(runners: const []);
+    final controller = GalleryController(
+      libraryService: library,
+      hostBridge: host,
+      mountController: FakeMountController(),
+      taskCentre: taskCentre,
+    );
+    addTearDown(() async {
+      controller.dispose();
+      taskCentre.dispose();
+      await library.dispose();
+      await host.dispose();
+    });
+    await controller.initialize();
+
+    final actions = <void Function()>[
+      controller.newTab,
+      () => controller.selectTab(0),
+      () => controller.selectSmartFolder(
+        const SmartFolder(id: 1, name: 'Any', rules: SmartFolderGroup()),
+      ),
+      controller.goBack,
+    ];
+    for (final action in actions) {
+      controller.selectWorkspaceSection(WorkspaceSection.duplicates);
+      action();
+      expect(controller.activeSection, WorkspaceSection.browser);
+    }
   });
 }

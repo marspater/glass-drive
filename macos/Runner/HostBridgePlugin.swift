@@ -470,6 +470,76 @@ final class HostBridgePlugin: NSObject {
         result(nil)
       }
 
+    case "scoreThumbnail":
+      guard
+        let args = call.arguments as? [String: Any],
+        let path = args["path"] as? String,
+        !path.isEmpty
+      else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing path", details: nil))
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let scored = ThumbnailQuality.scoreThumbnail(atPath: path).toDictionary()
+        DispatchQueue.main.async {
+          result(scored)
+        }
+      }
+
+    case "sampleVideoFrames":
+      guard
+        let args = call.arguments as? [String: Any],
+        let videoPath = args["videoPath"] as? String,
+        let destPath = args["destPath"] as? String,
+        !videoPath.isEmpty,
+        !destPath.isEmpty
+      else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing videoPath or destPath", details: nil))
+        return
+      }
+      let positions = (args["positions"] as? [NSNumber])?.map { $0.doubleValue }
+        ?? (args["positions"] as? [Double])
+        ?? ThumbnailQuality.defaultSamplePositions
+      let maxBytes = (args["maxBytes"] as? NSNumber)?.intValue
+        ?? ThumbnailQuality.defaultMaxBytes
+      DispatchQueue.global(qos: .userInitiated).async {
+        let sampled = ThumbnailQuality.sampleVideoFrames(
+          videoPath: videoPath,
+          positions: positions,
+          maxBytes: maxBytes,
+          destPath: destPath
+        ).toDictionary()
+        DispatchQueue.main.async {
+          result(sampled)
+        }
+      }
+
+    case "extractFrameAt":
+      guard
+        let args = call.arguments as? [String: Any],
+        let videoPath = args["videoPath"] as? String,
+        let destPath = args["destPath"] as? String,
+        !videoPath.isEmpty,
+        !destPath.isEmpty
+      else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing videoPath or destPath", details: nil))
+        return
+      }
+      let timestampMs = (args["timestampMs"] as? NSNumber)?.intValue ?? 0
+      let maxBytes = (args["maxBytes"] as? NSNumber)?.intValue
+        ?? ThumbnailQuality.defaultMaxBytes
+      DispatchQueue.global(qos: .userInitiated).async {
+        let extracted = ThumbnailQuality.extractFrameAt(
+          videoPath: videoPath,
+          timestampMs: timestampMs,
+          destPath: destPath,
+          maxBytes: maxBytes
+        ).toDictionary()
+        DispatchQueue.main.async {
+          result(extracted)
+        }
+      }
+
     default:
       result(FlutterMethodNotImplemented)
     }
