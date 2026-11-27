@@ -1,0 +1,17 @@
+# Phase 3: parallel chunk streams on top of big chunks, http throughput (curl),
+# and a recheck of the one 60 s seq hang seen under "best".
+profile best   --vfs-read-chunk-size 128M
+profile c64M   --vfs-read-chunk-size 64M
+profile s4c32M --vfs-read-chunk-streams 4 --vfs-read-chunk-size 32M
+profile s2c64M --vfs-read-chunk-streams 2 --vfs-read-chunk-size 64M
+
+raw baseline nfs  V1,V4 3
+raw best     nfs  V1,V4 3
+raw s4c32M   nfs  V1,V4 3
+raw s2c64M   nfs  V1,V4 3
+seq baseline nfs  V4 3 10
+seq best     nfs  V4 3 10
+seq c64M     nfs  V4 3 10
+seq s4c32M   nfs  V4 3 10
+seq s2c64M   nfs  V4 3 10
+seq best     http V4 3 10

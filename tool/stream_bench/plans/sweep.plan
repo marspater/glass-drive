@@ -1,0 +1,46 @@
+# Phase 1: one rclone variable at a time from the production baseline.
+# raw = byte-level TTFF/seek proxies (cold + warm), seq = 10 s sequential read.
+profile mode_writes  --vfs-cache-mode writes
+profile c8M          --vfs-read-chunk-size 8M
+profile c32M         --vfs-read-chunk-size 32M
+profile c64M         --vfs-read-chunk-size 64M
+profile c128M        --vfs-read-chunk-size 128M
+profile lim_off      --vfs-read-chunk-size-limit off
+profile lim512M      --vfs-read-chunk-size-limit 512M
+profile lim2G        --vfs-read-chunk-size-limit 2G
+profile s4c8M        --vfs-read-chunk-streams 4 --vfs-read-chunk-size 8M
+profile s8c8M        --vfs-read-chunk-streams 8 --vfs-read-chunk-size 8M
+profile s16c4M       --vfs-read-chunk-streams 16 --vfs-read-chunk-size 4M
+profile ra0          --vfs-read-ahead 0
+profile ra128M       --vfs-read-ahead 128M
+profile ra512M       --vfs-read-ahead 512M
+profile ra1G         --vfs-read-ahead 1G
+profile buf64M       --buffer-size 64M
+profile buf256M      --buffer-size 256M
+
+raw baseline    nfs V1,V4 3
+raw mode_writes nfs V1,V4 1   # both rep-1 cells timed out (120 s, ~4 MB read); not repeated
+raw c8M         nfs V1,V4 3
+raw c32M        nfs V1,V4 3
+raw c64M        nfs V1,V4 3
+raw c128M       nfs V1,V4 3
+raw s4c8M       nfs V1,V4 3
+raw s8c8M       nfs V1,V4 3
+raw s16c4M      nfs V1,V4 3
+raw ra0         nfs V1,V4 3
+raw ra128M      nfs V1,V4 3
+raw ra512M      nfs V1,V4 3
+raw ra1G        nfs V1,V4 3
+raw buf64M      nfs V1,V4 3
+raw buf256M     nfs V1,V4 3
+
+seq baseline nfs V4 3 10
+seq c8M      nfs V4 3 10
+seq c128M    nfs V4 3 10
+seq lim_off  nfs V4 3 10
+seq lim512M  nfs V4 3 10
+seq lim2G    nfs V4 3 10
+seq s4c8M    nfs V4 3 10
+seq s8c8M    nfs V4 3 10
+seq s16c4M   nfs V4 3 10
+seq buf64M   nfs V4 3 10

@@ -492,9 +492,9 @@ class RcloneBackendSettings {
       preferredPlayerApp: '/Applications/IINA.app',
       vfsCacheMode: 'full',
       vfsCacheMaxAge: '24h',
-      vfsCacheMaxSize: '4G',
+      vfsCacheMaxSize: '10G',
       vfsCacheMinFreeSpace: '10G',
-      vfsReadChunkSize: '1M',
+      vfsReadChunkSize: '128M', // measured: docs/phase2/streaming.md
       vfsReadChunkSizeLimit: '64M',
       vfsReadAhead: '16M',
       bufferSize: '16M',
@@ -563,6 +563,16 @@ class RcloneBackendSettings {
   final String preferredPlayerApp;
   final String vfsCacheMode;
   final String vfsCacheMaxAge;
+
+  /// Moves values that were the old defaults to the measured streaming
+  /// defaults (docs/phase2/streaming.md). shortcut: a user who deliberately
+  /// chose 1M chunks or a 4G cache is upgraded too; add a "customised" flag if
+  /// that ever matters.
+  RcloneBackendSettings withStreamingDefaults() => copyWith(
+    vfsReadChunkSize: vfsReadChunkSize == '1M' ? '128M' : null,
+    vfsCacheMaxSize: vfsCacheMaxSize == '4G' ? '10G' : null,
+  );
+
   final String vfsCacheMaxSize;
   final String vfsCacheMinFreeSpace;
   final String vfsReadChunkSize;

@@ -330,7 +330,7 @@ class MacosMountController implements MountController {
       }
     }
 
-    return settings;
+    return settings.withStreamingDefaults();
   }
 
   @override
@@ -820,7 +820,9 @@ for _ in {1..50}; do
   sleep 0.2
 done
 
-/sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT},actimeo=1,nonegnamecache" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
+# locallocks: rclone serves no NLM, so forwarded locks fail and every
+# xattr/FinderInfo write fails with EPERM (docs/phase2/finder-8058.md).
+/sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT},actimeo=1,nonegnamecache,locallocks" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
 
 wait "\${RCLONE_PID}"
 ''';
