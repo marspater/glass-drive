@@ -232,8 +232,12 @@ void main() {
       expect(fileGets(), isEmpty);
 
       gates['b499']!.complete(http.Response.bytes(_jpeg, 200));
-      await pumpEventQueue();
-      expect(File(p.join(thumbs, 'b499.jpg')).existsSync(), isTrue);
+      // Real file I/O: under a loaded suite one event-queue pump is not enough.
+      final jpg = File(p.join(thumbs, 'b499.jpg'));
+      for (var i = 0; i < 200 && (!jpg.existsSync() || landed.isEmpty); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(jpg.existsSync(), isTrue);
       expect(landed, ['b499']);
       expect(started, ['b0', 'b1', 'b499']); // no maintenance slot freed
     },
