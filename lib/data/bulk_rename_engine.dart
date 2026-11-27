@@ -126,6 +126,9 @@ class BulkRenameEngine {
     if (name.trim().isEmpty) {
       return 'Name cannot be empty.';
     }
+    if (name != name.trim()) {
+      return 'Name cannot start or end with whitespace.';
+    }
     if (name.contains('/')) {
       return 'Name cannot contain "/".';
     }

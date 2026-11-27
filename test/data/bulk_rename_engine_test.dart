@@ -22,6 +22,14 @@ void main() {
   String rename(String name, BulkRenameRule rule) =>
       BulkRenameEngine.preview([f(name)], rule).single.newName;
 
+  test('outer whitespace is rejected before a bulk rename can be applied', () {
+    final item = BulkRenameEngine.preview(
+      [f('clip.mp4')],
+      const BulkRenameRule(prefix: ' '),
+    ).single;
+    expect(item.error, isNotNull);
+  });
+
   test(r'regex replace expands $1, ${1} and $$', () {
     const swap = BulkRenameRule(
       find: r'^(\w+)-(\w+)$',

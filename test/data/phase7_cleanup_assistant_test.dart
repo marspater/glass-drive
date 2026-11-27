@@ -158,6 +158,48 @@ void main() {
     expect(File(p.join(thumbsDir, 'orphan_gone.jpg')).existsSync(), isFalse);
   });
 
+  test('thumbnail clear retries metadata before deleting cached files', () {
+    upsertFiles(db, [
+      {'id': 'busy', 'name': 'Clip.mp4', 'parent_id': 'root'},
+    ]);
+    db.execute(
+      "INSERT INTO file_local(file_id, thumb_status, thumb_score, phash) "
+      "VALUES('busy', 'ready', 0.9, 'hash')",
+    );
+    final jpeg = File(p.join(thumbsDir, 'busy.jpg'))
+      ..writeAsBytesSync(List.filled(37, 0));
+    var attempts = 0;
+    db.createFunction(
+      functionName: 'busy_once',
+      directOnly: false,
+      function: (_) {
+        attempts++;
+        expect(jpeg.existsSync(), isTrue);
+        return attempts == 1 ? 1 : 0;
+      },
+    );
+    db.execute("""
+      CREATE TEMP TRIGGER busy_thumbnail BEFORE UPDATE ON file_local
+      WHEN busy_once() = 1
+      BEGIN SELECT RAISE(ABORT, 'database is locked'); END
+    """);
+    final freed = CleanupAssistant(
+      db,
+      thumbsDirPath: thumbsDir,
+    ).clearThumbnailCache();
+    expect(attempts, 2);
+    expect(freed, 37);
+    expect(jpeg.existsSync(), isFalse);
+    final row = db
+        .select(
+          "SELECT thumb_status, thumb_score, phash FROM file_local WHERE file_id = 'busy'",
+        )
+        .single;
+    expect(row['thumb_status'], 'pending');
+    expect(row['thumb_score'], isNull);
+    expect(row['phash'], isNull);
+  });
+
   test('cleanup trash routes through FileOperationsService.trash and is undoable', () async {
     final drive = FakeDrive()
       ..items['d1'] = FakeItem(name: 'Clip.mp4', parents: ['root'])

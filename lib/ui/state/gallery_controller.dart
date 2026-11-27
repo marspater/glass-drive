@@ -415,8 +415,8 @@ class GalleryController extends ChangeNotifier {
     app.reopenClosedTab();
   }
 
-  void saveActiveScrollOffset(double offset) =>
-      browser.saveActiveScrollOffset(offset);
+  void saveActiveScrollOffset(double offset, {String? forViewKey}) =>
+      browser.saveActiveScrollOffset(offset, forViewKey: forViewKey);
 
   void selectSmartFolder(SmartFolder folder) {
     _showBrowser();
@@ -558,7 +558,7 @@ class GalleryController extends ChangeNotifier {
   void openInspector(DriveFile file) => app.openInspector(file);
 
   Future<void> startOrRestartMount() => app.startOrRestartMount();
-  Future<void> clearVfsStreamingCache() => app.clearVfsStreamingCache();
+  Future<bool> clearVfsStreamingCache() => app.clearVfsStreamingCache();
   Future<MountApplyResult?> applyBackendSettingsAndRemount(
     RcloneBackendSettings settings,
   ) => app.applyBackendSettingsAndRemount(settings);

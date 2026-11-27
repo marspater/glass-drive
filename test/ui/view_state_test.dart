@@ -279,4 +279,38 @@ void main() {
     expect(controller.density.value, GlassDensity.comfortable);
     expect(lib.viewPrefs['density'], 'comfortable');
   });
+  // H-1: the old grid's dispose must not write its offset under the new view.
+  testWidgets('H-1 new folder view keeps no inherited scroll offset', (
+    tester,
+  ) async {
+    final lib = FakeDriveLibraryService(videos: manyVideos);
+    final controller = await pumpApp(tester, lib);
+    await tester.drag(
+      find.byKey(const Key('gallery_scroll_view')),
+      const Offset(0, -900),
+    );
+    await tester.pumpAndSettle();
+    final saved = gridPosition(tester).pixels;
+    expect(saved, greaterThan(0));
+    controller.navigateToFolder('folder_trips');
+    await tester.pumpAndSettle();
+    final folderKey = controller.browser.viewKey;
+    expect(controller.browser.scrollOffsets[folderKey] ?? 0, 0);
+  });
+
+  // H-2: the search field should follow the query when navigation clears it.
+  testWidgets('H-2 search field clears when navigation clears the query', (
+    tester,
+  ) async {
+    final lib = FakeDriveLibraryService(videos: manyVideos);
+    final controller = await pumpApp(tester, lib);
+    controller.navigateToFolder('folder_trips');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Clip');
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+    controller.goBack();
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller?.text, controller.query.searchQuery);
+  });
 }

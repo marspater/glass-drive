@@ -1280,11 +1280,10 @@ final class HostBridgePlugin: NSObject {
         }
       }
     } catch {
-      NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration()) { app, err in
-        DispatchQueue.main.async {
-          result(err == nil && app != nil)
-        }
-      }
+      // No script, no command: report failure so the caller's clipboard
+      // fallback runs instead of an empty Terminal.
+      try? fm.removeItem(at: scriptURL)
+      result(false)
     }
   }
 }

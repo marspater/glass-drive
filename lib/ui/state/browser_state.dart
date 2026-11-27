@@ -215,7 +215,7 @@ class BrowserState extends ChangeNotifier {
   /// Shim over [selection]'s focus: its index in [videos], if it is a file.
   int? get selectedVideoIndex {
     final focus = selection.focus;
-    if (focus == null) return null;
+    if (focus == null || !selection.contains(focus)) return null;
     final i = videos.indexWhere((v) => v.id == focus);
     return i < 0 ? null : i;
   }
@@ -223,7 +223,7 @@ class BrowserState extends ChangeNotifier {
   /// Shim over [selection]'s focus, when it is a file.
   DriveFile? get selectedVideo {
     final focus = selection.focus;
-    if (focus == null) return null;
+    if (focus == null || !selection.contains(focus)) return null;
     _refreshCache();
     return _filesById[focus];
   }
@@ -435,10 +435,11 @@ class BrowserState extends ChangeNotifier {
     }
   }
 
-  void saveActiveScrollOffset(double offset) {
+  void saveActiveScrollOffset(double offset, {String? forViewKey}) {
+    final key = forViewKey ?? viewKey;
     final normalized = offset.isFinite && offset > 0 ? offset : 0.0;
-    if ((scrollOffset - normalized).abs() < 0.5) return;
-    scrollOffsets[viewKey] = normalized;
+    if (((scrollOffsets[key] ?? 0.0) - normalized).abs() < 0.5) return;
+    scrollOffsets[key] = normalized;
     app.persistTabsSessionSoon();
   }
 

@@ -122,12 +122,14 @@ class CommandMenuState {
   });
 
   factory CommandMenuState.fromController(GalleryController controller) {
-    final selected = controller.selectedVideo;
+    final inBrowser = controller.activeSection == WorkspaceSection.browser;
+    final selected = inBrowser ? controller.selectedVideo : null;
     final selection = controller.selection;
     final order = selection.order;
-    final files = controller.selectedFiles;
-    final hasSelection = selected != null || !selection.isEmpty;
-    final allSelected = order.isNotEmpty && selection.length >= order.length;
+    final files = inBrowser ? controller.selectedFiles : <DriveFile>[];
+    final hasSelection = inBrowser && !selection.isEmpty;
+    final allSelected =
+        inBrowser && order.isNotEmpty && selection.length >= order.length;
     final selectedInMyDrive =
         files.any((f) => f.inMyDrive) || (selected?.inMyDrive ?? false);
     final sfSig = controller.smartFolders
@@ -138,12 +140,14 @@ class CommandMenuState {
       hasSelection: hasSelection,
       hasFileSelected: files.isNotEmpty,
       singleFolderSelected:
-          selection.length == 1 && controller.selectedFolders.length == 1,
+          inBrowser &&
+          selection.length == 1 &&
+          controller.selectedFolders.length == 1,
       selectedInMyDrive: selectedInMyDrive,
       selectedVideoInMyDrive: selected?.inMyDrive ?? false,
       selectedIsVideo: selected?.isVideo ?? false,
       selectedStarred: selected?.starred ?? false,
-      hasItems: order.isNotEmpty,
+      hasItems: inBrowser && order.isNotEmpty,
       allSelected: allSelected,
       canUndo: controller.canUndo,
       canRedo: controller.canRedo,
@@ -153,7 +157,7 @@ class CommandMenuState {
           hasSelection &&
           controller.fileOps != null &&
           controller.query.scope != LibraryScope.trash,
-      canNewFolder: controller.newFolderRefusal == null,
+      canNewFolder: inBrowser && controller.newFolderRefusal == null,
       scope: controller.query.scope,
       recursive: controller.query.recursive,
       foldersFirst: controller.foldersFirst,
@@ -325,6 +329,7 @@ class CommandRegistry {
     required this.controller,
     required this.onFocusSearch,
     required this.isEditingText,
+    this.onToggleSettings,
     this.onToggleTasks,
     this.onOpenCommandPalette,
     this.onOpenBulkRename,
@@ -344,6 +349,7 @@ class CommandRegistry {
   /// Whether a modal is open; menu items other than the palette and
   /// Settings do nothing then.
   final bool Function()? isModalOpen;
+  final VoidCallback? onToggleSettings;
   final VoidCallback? onToggleTasks;
   final VoidCallback? onOpenCommandPalette;
   final VoidCallback? onOpenBulkRename;
@@ -481,7 +487,10 @@ class CommandRegistry {
   }
 
   void _pasteFiles() {
-    if (isEditingText()) return;
+    if (isEditingText() ||
+        controller.activeSection != WorkspaceSection.browser) {
+      return;
+    }
     unawaited(controller.pasteFilesFromPasteboard());
   }
 
@@ -507,6 +516,7 @@ class CommandRegistry {
   }
 
   void _trashSelected() {
+    if (controller.activeSection != WorkspaceSection.browser) return;
     final ids = controller.selectedIds;
     if (ids.isNotEmpty && !isEditingText()) {
       unawaited(controller.trashItems(ids));
@@ -593,7 +603,7 @@ class CommandRegistry {
         keywords: const <String>['preferences', 'rclone', 'mount', 'theme'],
         shortcut: const SingleActivator(LogicalKeyboardKey.comma, meta: true),
         shortcutLabel: '⌘,',
-        execute: controller.toggleSettings,
+        execute: onToggleSettings ?? controller.toggleSettings,
       ),
 
       // File
@@ -1165,7 +1175,10 @@ class CommandRegistry {
                   LogicalKeyboardKey.comma,
                   meta: true,
                 ),
-                onSelected: _gate('app.settings', controller.toggleSettings),
+                onSelected: _gate(
+                  'app.settings',
+                  onToggleSettings ?? controller.toggleSettings,
+                ),
               ),
             ],
           ),
@@ -1658,7 +1671,7 @@ class CommandRegistry {
                 PlatformMenuItem(
                   label: 'Close Sheet',
                   onSelected: state.settingsOpen
-                      ? controller.closeSettings
+                      ? (onToggleSettings ?? controller.closeSettings)
                       : (state.inspectorOpen ? controller.closeDetails : null),
                 ),
             ],

@@ -52,8 +52,8 @@ class MacosHostBridge implements HostPlatformBridge {
       if (items != null) {
         final paths = items
             .whereType<String>()
-            .map((s) => s.trim())
-            .where((s) => s.isNotEmpty)
+            // Not trimmed: macOS names may end in whitespace.
+            .where((s) => s.trim().isNotEmpty)
             .toList(growable: false);
         if (paths.isNotEmpty && !_droppedFilesController.isClosed) {
           _droppedFilesController.add(paths);

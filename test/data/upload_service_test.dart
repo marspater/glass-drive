@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/migrations.dart';
 import 'package:drive_glass/data/task_centre.dart';
+import 'package:drive_glass/data/task_store.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
 import 'package:drive_glass/data/upload_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -167,6 +169,151 @@ void main() {
       );
       expect(trashed, ['E1']);
       expect(out.single.args['name'], 'a.mov');
+    },
+  );
+
+  test(
+    'failed replace while closed restores originals and reports recovery',
+    () async {
+      svc.dispose();
+      tasks.dispose();
+      final store = TaskStore(db);
+      tasks = TaskCentre(runners: [runner], store: store);
+      svc = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings,
+        trashExisting: (id) async {
+          db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+        },
+        restoreExisting: (ids) async => restored.addAll(ids),
+        kickSync: () async => true,
+      );
+      final task = (await svc.plan(
+        [local('a.mov')],
+        'F1',
+        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      )).single;
+      await waitFor(() => runner.started.contains(task.id));
+      expect(
+        db.select(
+          "SELECT value FROM meta WHERE key = 'upload_replace_pending'",
+        ),
+        isNotEmpty,
+      );
+      svc.dispose();
+      tasks.dispose();
+
+      // rclone finished with an error while the UI was closed. Reattachment
+      // settles the persisted running task before UploadService observes it.
+      final resumed = FakeRunner(TransferRunner.uploadKind)
+        ..reattachResults[task.id] = TaskState.failed;
+      tasks = TaskCentre(runners: [resumed], store: store);
+      final messages = <String>[];
+      svc = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings,
+        trashExisting: (id) async {},
+        restoreExisting: (ids) async => restored.addAll(ids),
+        kickSync: () async => true,
+        onMessage: messages.add,
+      );
+      await tasks.restore();
+      await svc.reconcilePendingReplacements();
+      expect(restored, ['E1']);
+      expect(messages.single, contains('did not complete'));
+      expect(svc.pendingRestorationIds, isEmpty);
+      await svc.reconcilePendingReplacements();
+      expect(restored, ['E1']);
+    },
+  );
+
+  test('legacy replacement args survive failed startup reattachment', () async {
+    svc.dispose();
+    tasks.dispose();
+    final store = TaskStore(db);
+    final old = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/a.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime.now(),
+      state: TaskState.running,
+      args: {
+        'name': 'a.mov', 'destFolderId': 'F1',
+        'destRelPath': 'Work', 'replaced': ['E1'],
+      },
+    );
+    old.id = store.insert(old);
+    final resumed = FakeRunner(TransferRunner.uploadKind)
+      ..reattachResults[old.id] = TaskState.failed;
+    tasks = TaskCentre(runners: [resumed], store: store);
+    final messages = <String>[];
+    svc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async {},
+      restoreExisting: (ids) async => restored.addAll(ids),
+      kickSync: () async => true,
+      onMessage: messages.add,
+    );
+    await tasks.restore();
+    await svc.reconcilePendingReplacements();
+    expect(restored, ['E1']);
+    expect(messages.single, contains('did not complete'));
+    await svc.reconcilePendingReplacements();
+    expect(restored, ['E1']);
+  });
+
+  test(
+    'sync reconciliation during Replace leaves active originals trashed',
+    () async {
+      svc.dispose();
+      final trashStarted = Completer<void>();
+      final finishTrash = Completer<void>();
+      svc = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings,
+        trashExisting: (id) async {
+          db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+          trashStarted.complete();
+          await finishTrash.future;
+        },
+        restoreExisting: (ids) async => restored.addAll(ids),
+        kickSync: () async => true,
+      );
+      final planning = svc.plan(
+        [local('a.mov')],
+        'F1',
+        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      );
+      await trashStarted.future;
+      await svc.reconcilePendingReplacements();
+      expect(restored, isEmpty);
+      final entries = jsonDecode(
+        db
+                .select(
+                  "SELECT value FROM meta WHERE key = 'upload_replace_pending'",
+                )
+                .single['value']
+            as String,
+      ) as List;
+      expect((entries.single as Map)['phase'], 'trashing');
+      finishTrash.complete();
+      final task = (await planning).single;
+      await waitFor(() => runner.started.contains(task.id));
+      await svc.reconcilePendingReplacements();
+      expect(restored, isEmpty);
+      runner.complete(task.id);
+      await waitFor(() => task.state == TaskState.done);
+      expect(
+        db.select(
+          "SELECT value FROM meta WHERE key = 'upload_replace_pending'",
+        ),
+        isEmpty,
+      );
     },
   );
 

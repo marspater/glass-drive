@@ -405,8 +405,9 @@ class LibraryDatabase {
           if (query.recursive &&
               targetFolder != rootId &&
               folderRelPath.isNotEmpty) {
-            where.add("f.rel_path LIKE ? ESCAPE '\\'");
-            args.add('${escapeSqlLike(folderRelPath)}/%');
+            // instr, not LIKE: LIKE ignores case, merging 'Trips' with 'trips'.
+            where.add('instr(f.rel_path, ?) = 1');
+            args.add('$folderRelPath/');
           } else if (query.recursive && targetFolder == rootId) {
             // All My Drive videos already filtered by f.in_my_drive = 1.
           } else {
@@ -424,12 +425,12 @@ class LibraryDatabase {
               final sfId = sf['id'] as String;
               final sfName = sf['name'] as String;
               final prefix = (sf['rel_path'] as String?) ?? '';
-              final likePrefix = '${escapeSqlLike(prefix)}/%';
+              final subtreePrefix = '$prefix/';
 
               final cntRow = db.select(
                 'SELECT COUNT(*) AS c FROM files f '
-                "WHERE f.in_my_drive = 1 AND $live AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\'))",
-                [sfId, likePrefix],
+                "WHERE f.in_my_drive = 1 AND $live AND (f.parent_id = ? OR (f.rel_path != '' AND instr(f.rel_path, ?) = 1))",
+                [sfId, subtreePrefix],
               ).first;
               final cnt = (cntRow['c'] as int?) ?? 0;
 
@@ -437,9 +438,9 @@ class LibraryDatabase {
                 final previewRows = db.select(
                   'SELECT f.id FROM $_fileFrom '
                   "WHERE f.in_my_drive = 1 AND $live AND $_thumbStatus = 'ok' "
-                  "AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')) "
+                  "AND (f.parent_id = ? OR (f.rel_path != '' AND instr(f.rel_path, ?) = 1)) "
                   'ORDER BY f.modified_time DESC LIMIT 4',
-                  [sfId, likePrefix],
+                  [sfId, subtreePrefix],
                 );
                 subfolders.add(
                   SubfolderCard(
@@ -510,8 +511,8 @@ class LibraryDatabase {
                   final cnt =
                       (db.select(
                             'SELECT COUNT(*) AS c FROM files f '
-                            "WHERE f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')",
-                            [sf['id'], '${escapeSqlLike(prefix)}/%'],
+                            "WHERE f.parent_id = ? OR (f.rel_path != '' AND instr(f.rel_path, ?) = 1)",
+                            [sf['id'], '$prefix/'],
                           ).first['c']
                           as int?) ??
                       0;
@@ -579,12 +580,13 @@ class LibraryDatabase {
           [...args, ftsQuery],
         );
 
-        final matched = <({DriveFile video, int score})>[
-          for (final r in ftsRows)
+        final matched = <({DriveFile video, int score, int ordinal})>[
+          for (final (ordinal, r) in ftsRows.indexed)
             () {
               final v = _videoFromRow(r);
               return (
                 video: v,
+                ordinal: ordinal,
                 score: SmartSearchParser.scoreVideo(
                   name: v.name,
                   relPath: v.relPath,
@@ -620,6 +622,7 @@ class LibraryDatabase {
               final v = _videoFromRow(r);
               matched.add((
                 video: v,
+                ordinal: matched.length,
                 score: SmartSearchParser.scoreVideo(
                   name: v.name,
                   relPath: v.relPath,
@@ -643,7 +646,7 @@ class LibraryDatabase {
               foldersFirst: query.foldersFirst,
             );
           }
-          return 0;
+          return a.ordinal.compareTo(b.ordinal);
         });
         total = matched.length;
         final end = math.min(offset + limit, total);
@@ -657,12 +660,13 @@ class LibraryDatabase {
           WHERE $baseWhereClause
           ORDER BY $sortSql
           ''', args);
-        final matched = <({DriveFile video, int score})>[
-          for (final r in rows)
+        final matched = <({DriveFile video, int score, int ordinal})>[
+          for (final (ordinal, r) in rows.indexed)
             () {
               final v = _videoFromRow(r);
               return (
                 video: v,
+                ordinal: ordinal,
                 score: SmartSearchParser.scoreVideo(
                   name: v.name,
                   relPath: v.relPath,
@@ -682,7 +686,7 @@ class LibraryDatabase {
               foldersFirst: query.foldersFirst,
             );
           }
-          return 0;
+          return a.ordinal.compareTo(b.ordinal);
         });
         total = matched.length;
         final end = math.min(offset + limit, total);

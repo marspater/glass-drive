@@ -466,6 +466,27 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       tempDir.deleteSync(recursive: true);
     });
 
+    test('punctuation searches retain SQL order across large rank ties', () async {
+      final db = openLibraryDatabase(dbPath);
+      for (var i = 0; i < 70; i++) {
+        final name = 'Artist - Song Tom & Jerry $i.mp4';
+        db.execute(
+          'INSERT INTO files(id,name,parent_id,rel_path,in_my_drive,mime_type,size) '
+          'VALUES(?,?,?,?,1,?,?)',
+          ['rank$i', name, 'root_1', name, 'video/mp4', i + 1],
+        );
+      }
+      db.close();
+      for (final text in ['artist - song', 'tom & jerry', '"Tom & Jerry"']) {
+        final page = await service.queryFiles(FileQuery(
+          scope: LibraryScope.allVideos,
+          searchQuery: text,
+          sort: VideoSort.sizeDesc,
+        ));
+        expect(page.files.map((f) => f.size), [for (var i = 70; i > 0; i--) i]);
+      }
+    });
+
     test(
       'getFolderTree builds nested tree and keeps folders with no videos',
       () async {

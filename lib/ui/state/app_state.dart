@@ -252,6 +252,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _thumbsSettledTimer;
   bool _rcRemountNeeded = false;
   final Map<String, DriveFile> _openedExternalFiles = <String, DriveFile>{};
+  Future<void>? _externalEditCheckInFlight;
   RcloneBackendSettings _backendSettings = RcloneBackendSettings.defaults();
   UiPreferences _uiPreferences = const UiPreferences();
   double _sidebarWidth = defaultSidebarWidth;
@@ -1117,17 +1118,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
     }
-    if (t.state.isTerminal) {
-      _previousTransferStates.remove(t.id);
-    } else {
-      _previousTransferStates[t.id] = t.state;
-    }
+    _previousTransferStates[t.id] = t.state;
   }
 
   void _handleSyncStatus(SyncStatus status) {
     if (_disposed) return;
     // Recovery that stopped offline retries once a sync gets through.
     if (status.phase == SyncPhase.done) unawaited(_recoverOps());
+    final finishedNow = _wasSyncRunning && !status.running;
+    _wasSyncRunning = status.running;
     // A background poll surfaces its error once; repeats of the same kind (and
     // the polls' own "running" blips) leave the banner and HUD untouched.
     if (status.quiet &&
@@ -1140,8 +1139,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _quietErrorKind = status.quiet && status.phase == SyncPhase.error
         ? status.errorKind
         : SyncErrorKind.none;
-    final finishedNow = _wasSyncRunning && !status.running;
-    _wasSyncRunning = status.running;
     _syncStatus = status;
     _syncAutoDismissTimer?.cancel();
 
@@ -1364,6 +1361,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final ops = fileOps;
       if (ops != null) {
         final result = await ops.star(<String>[file.id], nextStarred);
+        // The star is now the newest undo entry: an older toast's Undo
+        // would undo it instead of the change that toast names.
+        final oldUndo = _undoToastId;
+        if (oldUndo != null) dismissToast(oldUndo);
         final settled = await result.settled;
         if (_disposed) return;
         if (!settled) {
@@ -2361,9 +2362,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> handleDroppedFiles(List<String> paths) async {
+    // Exact paths: macOS names may end in whitespace.
     final clean = paths
-        .map((path) => path.trim())
-        .where((path) => path.isNotEmpty)
+        .where((path) => path.trim().isNotEmpty)
         .toList(growable: false);
     if (clean.isEmpty) return;
 
@@ -2494,16 +2495,44 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _checkPendingExternalEdits,
   );
 
-  Future<void> _checkPendingExternalEdits() async {
+  Future<void> _checkPendingExternalEdits() {
+    final existing = _externalEditCheckInFlight;
+    if (existing != null) return existing;
+    final future = _performPendingExternalEditChecks();
+    _externalEditCheckInFlight = future;
+    void done([Object? _]) {
+      if (identical(_externalEditCheckInFlight, future)) {
+        _externalEditCheckInFlight = null;
+      }
+    }
+
+    unawaited(future.then(done, onError: done));
+    return future;
+  }
+
+  Future<void> _performPendingExternalEditChecks() async {
     if (_disposed || _openedExternalFiles.isEmpty) return;
-    final tracked = List<DriveFile>.of(_openedExternalFiles.values);
     var anyModified = false;
-    for (final file in tracked) {
-      final status = await libraryService.checkExternalEdit(file);
-      if (_disposed) return;
-      if (status != null && status.modifiedExternally) {
-        anyModified = true;
-        showToast('Updated "${file.name}" after external edit');
+    // Loops until no file opened during the check is left unchecked.
+    final checked = <String>{};
+    while (true) {
+      final pending = _openedExternalFiles.values
+          .where((f) => checked.add(f.id))
+          .toList(growable: false);
+      if (pending.isEmpty) break;
+      for (final file in pending) {
+        final status = await libraryService.checkExternalEdit(file);
+        if (_disposed) return;
+        if (status != null && status.modifiedExternally) {
+          if (!identical(_openedExternalFiles[file.id], file)) continue;
+          _openedExternalFiles[file.id] = file.copyWith(
+            size: status.localSize,
+            modifiedTime: status.localModifiedTime,
+            md5: status.localMd5,
+          );
+          anyModified = true;
+          showToast('Updated "${file.name}" after external edit');
+        }
       }
     }
     if (anyModified) {
@@ -2721,6 +2750,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _transfers.removeWhere((_, o) => transferKey(o) == transferKey(t));
       _transfers[t.id] = t;
     }
+    _previousTransferStates.removeWhere((id, _) => !_transfers.containsKey(id));
     // Thumbnail tasks churn by the thousand: react only to transfers. Byte
     // progress reaches [transferTicks] only; rows and states reach chrome.
     final shape = Object.hashAll([
@@ -2921,13 +2951,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> clearVfsStreamingCache() async {
-    if (_isClearingCache) return;
+  /// Whether the clear succeeded; failures are already toasted.
+  Future<bool> clearVfsStreamingCache() async {
+    if (_isClearingCache) return false;
     _isClearingCache = true;
     _notify();
     try {
       final freedBytes = await mountController.clearVfsStreamingCache();
-      if (_disposed) return;
+      if (_disposed) return false;
       await refreshMountStatus();
       if (activeSection == WorkspaceSection.cleanup) {
         unawaited(loadCleanupAssistant());
@@ -2935,9 +2966,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       showToast(
         'Cleared ${formatBytes(freedBytes)} from temporary streaming cache',
       );
+      return true;
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Clear cache error', e, st);
       showToast('Failed to clear streaming cache: $e', isError: true);
+      return false;
     } finally {
       if (!_disposed) {
         _isClearingCache = false;

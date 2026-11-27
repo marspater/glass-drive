@@ -219,8 +219,8 @@ class SettingsSheetState extends State<SettingsSheet> {
 
   Future<void> _handleConfirmClearCache() async {
     setState(() => _confirmingClearCache = false);
-    await widget.controller.clearVfsStreamingCache();
-    if (!mounted) return;
+    final cleared = await widget.controller.clearVfsStreamingCache();
+    if (!mounted || !cleared) return;
     _clearFeedbackTimer?.cancel();
     setState(() => _clearCacheCompleted = true);
     _clearFeedbackTimer = Timer(const Duration(milliseconds: 1800), () {

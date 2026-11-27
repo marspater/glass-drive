@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -118,6 +119,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   bool _smartFolderDialogOpen = false;
   SmartFolder? _editingSmartFolder;
   String? _lastActiveTabId;
+  String? _lastSearchQuery;
+  final _settingsKey = GlobalKey<SettingsSheetState>();
 
   /// [AppState.isInitializing] swaps the whole grid; no narrower signal has it.
   late bool _initializing;
@@ -138,6 +141,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     super.initState();
     _commandRegistry = _createCommandRegistry();
     _lastActiveTabId = widget.controller.activeTab.id;
+    _lastSearchQuery = widget.controller.query.searchQuery;
     _subscribeDroppedFiles();
     widget.controller.conflictPrompt = _promptConflict;
     _initializing = widget.controller.isInitializing;
@@ -148,6 +152,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     return CommandRegistry(
       controller: widget.controller,
       onFocusSearch: _focusSearch,
+      onToggleSettings: _toggleSettings,
       isEditingText: _isEditingText,
       onToggleTasks: _toggleTasks,
       onOpenCommandPalette: _toggleCommandPalette,
@@ -268,6 +273,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     if (old.controller != widget.controller) {
       _commandRegistry = _createCommandRegistry();
       _lastActiveTabId = widget.controller.activeTab.id;
+      _lastSearchQuery = widget.controller.query.searchQuery;
       if (old.controller.conflictPrompt == _promptConflict) {
         old.controller.conflictPrompt = null;
       }
@@ -389,6 +395,23 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     }
   }
 
+  void _requestCloseSettings() {
+    final state = _settingsKey.currentState;
+    if (state != null) {
+      state.requestClose();
+    } else {
+      widget.controller.closeSettings();
+    }
+  }
+
+  void _toggleSettings() {
+    if (widget.controller.settingsOpen) {
+      _requestCloseSettings();
+    } else {
+      widget.controller.openSettings();
+    }
+  }
+
   void _handleEscape() {
     final controller = widget.controller;
     if (_conflict != null) {
@@ -408,8 +431,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       return;
     }
     if (controller.settingsOpen) {
-      controller.closeSettings();
-      _workspaceFocusNode.requestFocus();
+      _requestCloseSettings();
       return;
     }
     if (_shareId != null || _moveIds != null || _customThumbFile != null) {
@@ -475,6 +497,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     if (!_workspaceOwnsFocus(node)) return KeyEventResult.ignored;
 
     final controller = widget.controller;
+    if (controller.activeSection != WorkspaceSection.browser) {
+      return KeyEventResult.ignored;
+    }
     final extend = keys.isShiftPressed;
     final (int, int)? arrow = switch (key) {
       LogicalKeyboardKey.arrowRight => (0, 1),
@@ -989,9 +1014,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     final palette = DriveGlassPalette.of(context);
     final details = _detailsPanel(controller, palette);
     final activeTab = controller.activeTab;
-    if (_lastActiveTabId != activeTab.id) {
+    final tabQuery = activeTab.query.searchQuery;
+    if (_lastActiveTabId != activeTab.id || _lastSearchQuery != tabQuery) {
       _lastActiveTabId = activeTab.id;
-      final tabQuery = activeTab.query.searchQuery;
+      _lastSearchQuery = tabQuery;
       if (_searchController.text != tabQuery) {
         _searchController.value = TextEditingValue(
           text: tabQuery,
@@ -1063,9 +1089,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       );
     } else if (controller.settingsOpen) {
       modalKey = 'settings';
-      modalDismiss = controller.closeSettings;
+      modalDismiss = _requestCloseSettings;
       modalSemanticLabel = 'Glass Drive Settings dialog';
       activeModal = SettingsSheet(
+        key: _settingsKey,
         controller: controller,
         hostBridge: widget.hostBridge,
       );
@@ -1648,7 +1675,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
     if (n.depth == 0 && _canSave) {
       _offset = n.metrics.pixels;
       if (n is ScrollEndNotification && c.activeTab.id == widget.tabId) {
-        c.saveActiveScrollOffset(n.metrics.pixels);
+        c.saveActiveScrollOffset(n.metrics.pixels, forViewKey: widget.viewKey);
       }
     }
     return false;
@@ -1659,7 +1686,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
     // The scroll position is already detached here, so use the last offset.
     final offset = _offset;
     if (offset != null && widget.controller.activeTab.id == widget.tabId) {
-      widget.controller.saveActiveScrollOffset(offset);
+      widget.controller.saveActiveScrollOffset(
+        offset,
+        forViewKey: widget.viewKey,
+      );
     }
     _scrollController.dispose();
     super.dispose();
@@ -2383,6 +2413,18 @@ class _CustomThumbnailSheetHost extends StatefulWidget {
 
 class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
   ThumbnailScoreInfo? _scoreInfo;
+  // Frames sampled for this sheet; deleted if it closes without Apply.
+  final List<String> _sampledPaths = <String>[];
+
+  void _discardSampled() {
+    final dir =
+        '${widget.controller.libraryService.thumbsDirPath}/.candidates/';
+    for (final path in _sampledPaths) {
+      if (!path.startsWith(dir)) continue;
+      unawaited(File(path).delete().then((_) {}, onError: (Object _) {}));
+    }
+    _sampledPaths.clear();
+  }
 
   @override
   void initState() {
@@ -2410,6 +2452,7 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
       isBadQuality: info?.isBad ?? ((file.thumbScore ?? 1.0) < 0.35),
       onSampleCandidates: () async {
         final raw = await c.extractThumbnailCandidates(file.id);
+        _sampledPaths.addAll(raw.map((f) => f.filePath));
         if (raw.isEmpty) return const <ThumbnailCandidateFrame>[];
         double bestScore = -1.0;
         var bestIdx = 0;
@@ -2433,6 +2476,7 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
       },
       onExtractFrameAt: (ms) async {
         final candidate = await c.extractThumbnailAt(file.id, ms);
+        if (candidate != null) _sampledPaths.add(candidate.filePath);
         return candidate?.filePath;
       },
       onPickCustomImage: c.pickCustomThumbnailImage,
@@ -2443,6 +2487,7 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
       },
       onApplyThumbnail: (path) =>
           c.setCustomThumbnail(file.id, sourceImagePath: path),
+      onDiscardCandidates: _discardSampled,
       onClose: widget.onClose,
     );
   }
