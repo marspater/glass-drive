@@ -491,9 +491,11 @@ void main() {
         // Missing preferred player triggers fallback to system default + toast.
         env.host.failPreferredPlayer = true;
         // The card's lower half sits under the toast stack here.
-        await tester.tapAt(
-          tester.getTopLeft(find.byKey(cardKey)) + const Offset(40, 40),
-        );
+        final top =
+            tester.getTopLeft(find.byKey(cardKey)) + const Offset(40, 40);
+        await tester.tapAt(top);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.tapAt(top);
         await tester.pumpAndSettle();
         expect(env.host.openedInPlayerCalls, hasLength(2));
         expect(env.host.openedInPlayerCalls.first.$2, '/Applications/IINA.app');
@@ -554,8 +556,15 @@ void main() {
             'My Drive',
           );
 
-          // Click video -> opens in player & marks opened.
-          await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));
+          // A click selects only; a double-click opens in the player.
+          final card = find.byKey(const Key('video_card_vid_root_4k'));
+          await tester.tap(card);
+          await tester.pumpAndSettle();
+          expect(env.mount.ensureMountedCalls, 0);
+          expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
+          await tester.tap(card);
+          await tester.pump(const Duration(milliseconds: 50));
+          await tester.tap(card);
           await tester.pumpAndSettle();
           expect(env.mount.ensureMountedCalls, 1);
           expect(env.library.markedOpenedIds, <String>['vid_root_4k']);

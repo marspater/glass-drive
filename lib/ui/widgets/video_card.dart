@@ -1,6 +1,7 @@
+import 'package:flutter/gestures.dart';
+
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
@@ -8,12 +9,6 @@ import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import '../utils/formatters.dart';
 import 'thumbnail_image.dart';
-
-/// Shift, Cmd or Ctrl: a click then extends or toggles the selection.
-bool isSelectionModifierHeld() {
-  final keys = HardwareKeyboard.instance;
-  return keys.isShiftPressed || keys.isMetaPressed || keys.isControlPressed;
-}
 
 enum _VideoContextAction {
   play,
@@ -302,323 +297,327 @@ class _VideoGridCardState extends State<VideoGridCard> {
         _hovered = false;
         _pressed = false;
       }),
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: () {
-          widget.onSelect();
-          // Shift or Cmd only changes the selection.
-          if (!isSelectionModifierHeld()) widget.onPlay();
+      // Finder-style: a click selects at once (modifiers read on the press),
+      // a double-click opens.
+      child: Listener(
+        onPointerDown: (e) {
+          if (e.buttons == kPrimaryButton) widget.onSelect();
         },
-        onSecondaryTapDown: (details) =>
-            unawaited(_showContextMenu(details.globalPosition)),
-        child: AnimatedScale(
-          scale: scale,
-          duration: GlassMotion.base,
-          curve: GlassMotion.standard,
-          child: AnimatedContainer(
+        child: GestureDetector(
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onDoubleTap: widget.onPlay,
+          onSecondaryTapDown: (details) =>
+              unawaited(_showContextMenu(details.globalPosition)),
+          child: AnimatedScale(
+            scale: scale,
             duration: GlassMotion.base,
             curve: GlassMotion.standard,
-            transform: Matrix4.translationValues(0, liftY, 0),
-            decoration: BoxDecoration(
-              color: _hovered ? palette.cardHoverSurface : palette.cardSurface,
-              borderRadius: BorderRadius.circular(GlassRadii.card),
-              border: Border.all(
-                color: widget.selected
-                    ? palette.accent
-                    : (_hovered
-                          ? (palette.isDark
-                                ? palette.specularEdge
-                                : palette.accentBorder)
-                          : palette.hairlineBorder),
-                width: widget.selected ? 2.0 : (_hovered ? 1.05 : 0.8),
-              ),
-              boxShadow: <BoxShadow>[
-                if (widget.selected)
-                  BoxShadow(
-                    color: palette.accent.withValues(alpha: 0.34),
-                    blurRadius: 16,
-                    spreadRadius: 1.0,
-                  ),
-                ...GlassElevation.card(palette.cardShadow, lifted: _hovered),
-                if (_hovered)
-                  BoxShadow(
-                    color: GlassMedia.scrimStrong.withValues(
-                      alpha: palette.isDark ? 0.30 : 0.06,
+            child: AnimatedContainer(
+              duration: GlassMotion.base,
+              curve: GlassMotion.standard,
+              transform: Matrix4.translationValues(0, liftY, 0),
+              decoration: BoxDecoration(
+                color: _hovered
+                    ? palette.cardHoverSurface
+                    : palette.cardSurface,
+                borderRadius: BorderRadius.circular(GlassRadii.card),
+                border: Border.all(
+                  color: widget.selected
+                      ? palette.accent
+                      : (_hovered
+                            ? (palette.isDark
+                                  ? palette.specularEdge
+                                  : palette.accentBorder)
+                            : palette.hairlineBorder),
+                  width: widget.selected ? 2.0 : (_hovered ? 1.05 : 0.8),
+                ),
+                boxShadow: <BoxShadow>[
+                  if (widget.selected)
+                    BoxShadow(
+                      color: palette.accent.withValues(alpha: 0.34),
+                      blurRadius: 16,
+                      spreadRadius: 1.0,
                     ),
-                    blurRadius: 6,
-                    offset: const Offset(0, 2),
-                  ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(GlassRadii.card - 1.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        AnimatedScale(
-                          scale: _hovered ? 1.035 : 1.0,
-                          duration: GlassMotion.slow,
-                          curve: GlassMotion.standard,
-                          child: video.isVideo || video.isImage
-                              ? ThumbnailImage(
-                                  thumbsDirPath: widget.thumbsDirPath,
-                                  videoId: video.id,
-                                  hasThumb: video.hasThumb,
-                                  isPortrait: video.isPortrait,
-                                  targetLogicalWidth: widget.targetCardWidth,
-                                )
-                              : ColoredBox(
-                                  key: Key('file_glyph_${video.id}'),
-                                  color: palette.cardInsetSurface,
-                                  child: Center(
-                                    child: Icon(
-                                      fileTypeIcon(video.mimeType),
-                                      size: 40,
-                                      color: palette.textTertiary,
+                  ...GlassElevation.card(palette.cardShadow, lifted: _hovered),
+                  if (_hovered)
+                    BoxShadow(
+                      color: GlassMedia.scrimStrong.withValues(
+                        alpha: palette.isDark ? 0.30 : 0.06,
+                      ),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(GlassRadii.card - 1.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          AnimatedScale(
+                            scale: _hovered ? 1.035 : 1.0,
+                            duration: GlassMotion.slow,
+                            curve: GlassMotion.standard,
+                            child: video.isVideo || video.isImage
+                                ? ThumbnailImage(
+                                    thumbsDirPath: widget.thumbsDirPath,
+                                    videoId: video.id,
+                                    hasThumb: video.hasThumb,
+                                    isPortrait: video.isPortrait,
+                                    targetLogicalWidth: widget.targetCardWidth,
+                                  )
+                                : ColoredBox(
+                                    key: Key('file_glyph_${video.id}'),
+                                    color: palette.cardInsetSurface,
+                                    child: Center(
+                                      child: Icon(
+                                        fileTypeIcon(video.mimeType),
+                                        size: 40,
+                                        color: palette.textTertiary,
+                                      ),
                                     ),
                                   ),
-                                ),
-                        ),
-                        // Gentle bottom vignette for duration & Web Only readability.
-                        const IgnorePointer(
-                          child: Align(
-                            alignment: Alignment.bottomCenter,
-                            child: FractionallySizedBox(
-                              heightFactor: 0.45,
-                              widthFactor: 1.0,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: <Color>[
-                                      Colors.transparent,
-                                      GlassMedia.scrim,
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
                           ),
-                        ),
-                        // Top specular hairline highlight on card hover.
-                        if (_hovered)
-                          IgnorePointer(
+                          // Gentle bottom vignette for duration & Web Only readability.
+                          const IgnorePointer(
                             child: Align(
-                              alignment: Alignment.topCenter,
-                              child: Container(
-                                height: 1,
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: <Color>[
-                                      GlassMedia.onMedia.withValues(
-                                        alpha: 0.04,
-                                      ),
-                                      GlassMedia.highlight,
-                                      GlassMedia.onMedia.withValues(
-                                        alpha: 0.04,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        // Luminous frosted glass circular play pill on hover/select.
-                        if (video.isVideo)
-                          IgnorePointer(
-                            child: AnimatedOpacity(
-                              opacity: showOverlays ? 1.0 : 0.0,
-                              duration: GlassMotion.base,
-                              curve: GlassMotion.standard,
-                              child: DecoratedBox(
-                                decoration: const BoxDecoration(
-                                  color: GlassMedia.scrimFaint,
-                                ),
-                                child: Center(
-                                  child: AnimatedScale(
-                                    scale: showOverlays ? 1.0 : 0.84,
-                                    duration: GlassMotion.base,
-                                    curve: GlassMotion.spring,
-                                    child: _FrostedPlayPill(
-                                      inMyDrive: video.inMyDrive,
+                              alignment: Alignment.bottomCenter,
+                              child: FractionallySizedBox(
+                                heightFactor: 0.45,
+                                widthFactor: 1.0,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: <Color>[
+                                        Colors.transparent,
+                                        GlassMedia.scrim,
+                                      ],
                                     ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        // Top-left Display P3 tiered resolution & portrait badge.
-                        if (resLabel.isNotEmpty)
+                          // Top specular hairline highlight on card hover.
+                          if (_hovered)
+                            IgnorePointer(
+                              child: Align(
+                                alignment: Alignment.topCenter,
+                                child: Container(
+                                  height: 1,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: <Color>[
+                                        GlassMedia.onMedia.withValues(
+                                          alpha: 0.04,
+                                        ),
+                                        GlassMedia.highlight,
+                                        GlassMedia.onMedia.withValues(
+                                          alpha: 0.04,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          // Luminous frosted glass circular play pill on hover/select.
+                          if (video.isVideo)
+                            IgnorePointer(
+                              child: AnimatedOpacity(
+                                opacity: showOverlays ? 1.0 : 0.0,
+                                duration: GlassMotion.base,
+                                curve: GlassMotion.standard,
+                                child: DecoratedBox(
+                                  decoration: const BoxDecoration(
+                                    color: GlassMedia.scrimFaint,
+                                  ),
+                                  child: Center(
+                                    child: AnimatedScale(
+                                      scale: showOverlays ? 1.0 : 0.84,
+                                      duration: GlassMotion.base,
+                                      curve: GlassMotion.spring,
+                                      child: _FrostedPlayPill(
+                                        inMyDrive: video.inMyDrive,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          // Top-left Display P3 tiered resolution & portrait badge.
+                          if (resLabel.isNotEmpty)
+                            Positioned(
+                              top: 7,
+                              left: 7,
+                              child: _ResolutionBadge(
+                                label: video.isPortrait
+                                    ? '$resLabel ▯'
+                                    : resLabel,
+                                rawResolution: resLabel,
+                                goldColor: palette.badge4kGold,
+                              ),
+                            ),
+                          // Bottom-left Web Only pill for shared videos.
+                          if (!video.inMyDrive)
+                            const Positioned(
+                              bottom: 7,
+                              left: 7,
+                              child: _TranslucentOverlayPill(
+                                text: 'Web Only',
+                                icon: Icons.public_rounded,
+                              ),
+                            ),
+                          // Bottom-right duration pill.
+                          if (duration.isNotEmpty)
+                            Positioned(
+                              bottom: 7,
+                              right: 7,
+                              child: _TranslucentOverlayPill(
+                                text: duration,
+                                tabular: true,
+                              ),
+                            ),
+                          // Top-right hover quick actions.
                           Positioned(
                             top: 7,
-                            left: 7,
-                            child: _ResolutionBadge(
-                              label: video.isPortrait
-                                  ? '$resLabel ▯'
-                                  : resLabel,
-                              rawResolution: resLabel,
-                              goldColor: palette.badge4kGold,
-                            ),
-                          ),
-                        // Bottom-left Web Only pill for shared videos.
-                        if (!video.inMyDrive)
-                          const Positioned(
-                            bottom: 7,
-                            left: 7,
-                            child: _TranslucentOverlayPill(
-                              text: 'Web Only',
-                              icon: Icons.public_rounded,
-                            ),
-                          ),
-                        // Bottom-right duration pill.
-                        if (duration.isNotEmpty)
-                          Positioned(
-                            bottom: 7,
                             right: 7,
-                            child: _TranslucentOverlayPill(
-                              text: duration,
-                              tabular: true,
-                            ),
-                          ),
-                        // Top-right hover quick actions.
-                        Positioned(
-                          top: 7,
-                          right: 7,
-                          child: AnimatedOpacity(
-                            opacity: showOverlays ? 1.0 : 0.0,
-                            duration: GlassMotion.fast,
-                            child: IgnorePointer(
-                              ignoring: !showOverlays,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  if (video.inMyDrive)
-                                    _CardQuickActionButton(
-                                      key: Key('video_download_${video.id}'),
-                                      tooltip: 'Fast multi-stream download to ~/Downloads',
-                                      icon: Icons.download_rounded,
-                                      accentColor: palette.accent,
-                                      onTap: widget.onDownload,
-                                    ),
-                                  const SizedBox(width: GlassSpace.xsPlus),
-                                  _CardQuickActionButton(
-                                    key: Key('video_quicklook_${video.id}'),
-                                    tooltip: 'Quick Look (Space)',
-                                    icon: Icons.visibility_outlined,
-                                    accentColor: palette.accent,
-                                    onTap: widget.onQuickLook,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        GlassSpace.md,
-                        GlassSpace.smPlus,
-                        GlassSpace.md,
-                        GlassSpace.smPlus,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: <Widget>[
-                          Tooltip(
-                            message: video.name,
-                            waitDuration: const Duration(milliseconds: 700),
-                            child: Text.rich(
-                              _buildHighlightedSpan(
-                                text: video.name,
-                                terms: widget.matchedTerms,
-                                baseStyle: titleStyle,
-                                palette: palette,
-                              ),
-                              key: Key('video_title_${video.id}'),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Row(
-                                children: <Widget>[
-                                  if (watched) ...<Widget>[
-                                    Tooltip(
-                                      message: 'Recently watched',
-                                      child: Container(
-                                        key: Key(
-                                          'video_watched_dot_${video.id}',
-                                        ),
-                                        width: 6,
-                                        height: 6,
-                                        margin: const EdgeInsets.only(
-                                          right: GlassSpace.xsPlus,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: palette.accent,
-                                          boxShadow: <BoxShadow>[
-                                            BoxShadow(
-                                              color: palette.accent.withValues(
-                                                alpha: 0.5,
-                                              ),
-                                              blurRadius: 4,
-                                            ),
-                                          ],
-                                        ),
+                            child: AnimatedOpacity(
+                              opacity: showOverlays ? 1.0 : 0.0,
+                              duration: GlassMotion.fast,
+                              child: IgnorePointer(
+                                ignoring: !showOverlays,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    if (video.inMyDrive)
+                                      _CardQuickActionButton(
+                                        key: Key('video_download_${video.id}'),
+                                        tooltip: 'Fast multi-stream download to ~/Downloads',
+                                        icon: Icons.download_rounded,
+                                        accentColor: palette.accent,
+                                        onTap: widget.onDownload,
                                       ),
+                                    const SizedBox(width: GlassSpace.xsPlus),
+                                    _CardQuickActionButton(
+                                      key: Key('video_quicklook_${video.id}'),
+                                      tooltip: 'Quick Look (Space)',
+                                      icon: Icons.visibility_outlined,
+                                      accentColor: palette.accent,
+                                      onTap: widget.onQuickLook,
                                     ),
                                   ],
-                                  Expanded(
-                                    child: Text(
-                                      metadataLine,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: DriveGlassTheme.tabularStyle
-                                          .copyWith(
-                                            fontSize: GlassType.caption,
-                                            color: palette.textSecondary,
-                                          ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (widget.showFolderPath &&
-                                  video.relPath.isNotEmpty) ...<Widget>[
-                                const SizedBox(height: GlassSpace.xxs),
-                                Text.rich(
-                                  _buildHighlightedSpan(
-                                    text: parentFolderLabel(video.relPath),
-                                    terms: widget.matchedTerms,
-                                    baseStyle: folderPathStyle,
-                                    palette: palette,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
                                 ),
-                              ],
-                            ],
+                              ),
+                            ),
                           ),
                         ],
                       ),
                     ),
-                  ),
-                ],
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          GlassSpace.md,
+                          GlassSpace.smPlus,
+                          GlassSpace.md,
+                          GlassSpace.smPlus,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: <Widget>[
+                            Tooltip(
+                              message: video.name,
+                              waitDuration: const Duration(milliseconds: 700),
+                              child: Text.rich(
+                                _buildHighlightedSpan(
+                                  text: video.name,
+                                  terms: widget.matchedTerms,
+                                  baseStyle: titleStyle,
+                                  palette: palette,
+                                ),
+                                key: Key('video_title_${video.id}'),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    if (watched) ...<Widget>[
+                                      Tooltip(
+                                        message: 'Recently watched',
+                                        child: Container(
+                                          key: Key(
+                                            'video_watched_dot_${video.id}',
+                                          ),
+                                          width: 6,
+                                          height: 6,
+                                          margin: const EdgeInsets.only(
+                                            right: GlassSpace.xsPlus,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: palette.accent,
+                                            boxShadow: <BoxShadow>[
+                                              BoxShadow(
+                                                color: palette.accent
+                                                    .withValues(alpha: 0.5),
+                                                blurRadius: 4,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    Expanded(
+                                      child: Text(
+                                        metadataLine,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: DriveGlassTheme.tabularStyle
+                                            .copyWith(
+                                              fontSize: GlassType.caption,
+                                              color: palette.textSecondary,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (widget.showFolderPath &&
+                                    video.relPath.isNotEmpty) ...<Widget>[
+                                  const SizedBox(height: GlassSpace.xxs),
+                                  Text.rich(
+                                    _buildHighlightedSpan(
+                                      text: parentFolderLabel(video.relPath),
+                                      terms: widget.matchedTerms,
+                                      baseStyle: folderPathStyle,
+                                      palette: palette,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

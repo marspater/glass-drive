@@ -280,6 +280,53 @@ void main() {
     expect(c.selection.length, 4);
   });
 
+  testWidgets(
+    'click selects, double-click or Return opens, empty space clears',
+    (tester) async {
+      await pumpShell(tester);
+      final folder = find.byKey(const Key('subfolder_card_folder_trips'));
+      final video = find.byKey(const Key('video_card_vid_root_4k'));
+      Future<void> doubleTap(Finder f) async {
+        await tester.tap(f);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(video);
+      await tester.pumpAndSettle();
+      expect(c.selectedIds, <String>['vid_root_4k']);
+      expect(host.openedInPlayerCalls, isEmpty);
+      expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
+
+      // Empty space below the header title clears.
+      await tester.tapAt(
+        tester.getBottomRight(find.byKey(const Key('header_status'))) +
+            const Offset(40, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(c.selection.isEmpty, isTrue);
+
+      await tester.tap(folder);
+      await tester.pumpAndSettle();
+      expect(c.selectedIds, <String>['folder_trips']);
+      expect(lib.recordedQueries.last.folderId, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(lib.recordedQueries.last.folderId, 'folder_trips');
+
+      c.navigateToFolder('root');
+      await tester.pumpAndSettle();
+      await doubleTap(folder);
+      expect(lib.recordedQueries.last.folderId, 'folder_trips');
+
+      c.navigateToFolder('root');
+      await tester.pumpAndSettle();
+      await doubleTap(video);
+      expect(host.openedInPlayerCalls, hasLength(1));
+    },
+  );
+
   testWidgets('Upload is disabled per refusal and uploads when allowed', (
     tester,
   ) async {

@@ -963,292 +963,305 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                 }
                 return false;
               },
-              child: CustomScrollView(
-                key: const Key('gallery_scroll_view'),
-                controller: _scrollController,
-                scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-                slivers: <Widget>[
-                  const SliverToBoxAdapter(
-                    child: SizedBox(
-                      height: GlassToolbar.height + GlassSpace.xl,
-                    ),
-                  ),
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        horizontalPadding,
-                        0,
-                        horizontalPadding,
-                        GlassSpace.lg,
+              // Taps no card or control claims land here: clear, as in Finder.
+              child: GestureDetector(
+                key: const Key('gallery_background'),
+                onTap: controller.clearSelection,
+                child: CustomScrollView(
+                  key: const Key('gallery_scroll_view'),
+                  controller: _scrollController,
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+                  slivers: <Widget>[
+                    const SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: GlassToolbar.height + GlassSpace.xl,
                       ),
-                      child: _PaneHeader(controller: controller),
                     ),
-                  ),
-                  if (controller.hasActionableRecoveryBanner)
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(
                           horizontalPadding,
                           0,
                           horizontalPadding,
-                          GlassSpace.mdPlus,
+                          GlassSpace.lg,
                         ),
-                        child: _RecoveryBanner(
-                          controller: controller,
-                          palette: palette,
-                        ),
+                        child: _PaneHeader(controller: controller),
                       ),
                     ),
-                  if (controller.loadError != null)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          horizontalPadding,
-                          0,
-                          horizontalPadding,
-                          GlassSpace.mdPlus,
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.all(GlassSpace.md),
-                          decoration: BoxDecoration(
-                            color: palette.statusRed.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(
-                              GlassRadii.menu,
-                            ),
-                            border: Border.all(
-                              color: palette.statusRed.withValues(alpha: 0.35),
-                            ),
+                    if (controller.hasActionableRecoveryBanner)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            horizontalPadding,
+                            0,
+                            horizontalPadding,
+                            GlassSpace.mdPlus,
                           ),
-                          child: Text(
-                            controller.loadError!,
-                            style: TextStyle(
-                              fontSize: GlassType.body,
-                              color: palette.statusRed,
-                            ),
+                          child: _RecoveryBanner(
+                            controller: controller,
+                            palette: palette,
                           ),
                         ),
                       ),
-                    ),
-                  if (controller.isInitializing)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            const CircularProgressIndicator(),
-                            const SizedBox(height: GlassSpace.md),
-                            Text(
-                              'Loading Drive library…',
+                    if (controller.loadError != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            horizontalPadding,
+                            0,
+                            horizontalPadding,
+                            GlassSpace.mdPlus,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.all(GlassSpace.md),
+                            decoration: BoxDecoration(
+                              color: palette.statusRed.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(
+                                GlassRadii.menu,
+                              ),
+                              border: Border.all(
+                                color: palette.statusRed.withValues(
+                                  alpha: 0.35,
+                                ),
+                              ),
+                            ),
+                            child: Text(
+                              controller.loadError!,
                               style: TextStyle(
                                 fontSize: GlassType.body,
-                                color: palette.textSecondary,
+                                color: palette.statusRed,
                               ),
                             ),
-                          ],
+                          ),
                         ),
                       ),
-                    )
-                  else ...<Widget>[
-                    if (subfolders.isNotEmpty) ...<Widget>[
-                      SliverToBoxAdapter(
-                        child: _GridSectionHeader(
-                          title: 'Folders',
-                          count: subfolders.length,
-                          palette: palette,
-                        ),
-                      ),
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(
-                          horizontalPadding,
-                          0,
-                          horizontalPadding,
-                          GlassSpace.xl,
-                        ),
-                        sliver: SliverGrid(
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: folderCrossAxisCount,
-                                mainAxisSpacing: GlassSpace.md,
-                                crossAxisSpacing: GlassSpace.md,
-                                mainAxisExtent: folderCardExtent,
-                              ),
-                          delegate: SliverChildBuilderDelegate((
-                            context,
-                            index,
-                          ) {
-                            final folder = subfolders[index];
-                            return RubberBandItem(
-                              id: folder.id,
-                              child: SubfolderMosaicCard(
-                                key: Key('subfolder_card_${folder.id}'),
-                                folder: folder,
-                                thumbsDirPath:
-                                    controller.libraryService.thumbsDirPath,
-                                targetCardWidth: actualFolderCardWidth,
-                                selected: selection.contains(folder.id),
-                                onSelect: () =>
-                                    _clickWithModifiers(controller, folder.id),
-                                // A trashed folder is selected, never opened.
-                                onTap: inTrash
-                                    ? () => controller.selectItem(folder.id)
-                                    : () => controller.navigateToFolder(
-                                        folder.id,
-                                      ),
-                              ),
-                            );
-                          }, childCount: subfolders.length),
-                        ),
-                      ),
-                    ],
-                    if (videos.isNotEmpty || subfolders.isEmpty)
-                      SliverToBoxAdapter(
-                        child: _GridSectionHeader(
-                          title: 'Videos',
-                          count: total,
-                          palette: palette,
-                          isLoading: controller.isLoadingVideos,
-                          trailing: controller.query.searchQuery.isNotEmpty
-                              ? Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    Container(
-                                      key: const Key(
-                                        'header_search_timing_pill',
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: GlassSpace.sm,
-                                        vertical: GlassSpace.xs,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: palette.controlSurface,
-                                        borderRadius: BorderRadius.circular(
-                                          GlassRadii.pill,
-                                        ),
-                                        border: Border.all(
-                                          color: palette.hairlineBorder,
-                                          width: 0.7,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        '${controller.queryElapsedMs}ms',
-                                        style: DriveGlassTheme.tabularStyle
-                                            .copyWith(
-                                              fontSize: GlassType.caption,
-                                              fontWeight: FontWeight.w600,
-                                              color: palette.textSecondary,
-                                            ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: GlassSpace.sm),
-                                    _FilterChipPill(
-                                      label:
-                                          'Search: "${controller.query.searchQuery}"',
-                                      palette: palette,
-                                      onClear: widget.onClearSearch,
-                                    ),
-                                  ],
-                                )
-                              : null,
-                        ),
-                      ),
-                    if (placeholders.isNotEmpty)
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(
-                          horizontalPadding,
-                          0,
-                          horizontalPadding,
-                          GlassSpace.md,
-                        ),
-                        sliver: SliverList.list(
-                          children: <Widget>[
-                            for (final u in placeholders)
-                              _UploadPlaceholderRow(
-                                key: Key('upload_placeholder_${u.taskId}'),
-                                name: u.name,
-                                isFolder: u.isFolder,
-                                progress: u.progress,
-                                palette: palette,
-                              ),
-                          ],
-                        ),
-                      ),
-                    if (videos.isNotEmpty && listMode)
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: horizontalPadding,
-                        ),
-                        sliver: FileListView(
-                          key: const Key('gallery_file_list'),
-                          asSliver: true,
-                          files: videos,
-                          selection: selection,
-                          sort: controller.query.sort,
-                          onSortChanged: controller.setSort,
-                          onOpen: (f) => unawaited(controller.openFile(f)),
-                        ),
-                      )
-                    else if (videos.isNotEmpty)
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: horizontalPadding,
-                        ),
-                        sliver: SliverGrid(
-                          gridDelegate:
-                              SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: videoCrossAxisCount,
-                                mainAxisSpacing: gridSpacing,
-                                crossAxisSpacing: gridSpacing,
-                                mainAxisExtent: videoCardExtent,
-                              ),
-                          delegate: SliverChildBuilderDelegate((
-                            context,
-                            index,
-                          ) {
-                            final video = videos[index];
-                            return RubberBandItem(
-                              id: video.id,
-                              child: VideoGridCard(
-                                key: Key('video_card_${video.id}'),
-                                video: video,
-                                thumbsDirPath:
-                                    controller.libraryService.thumbsDirPath,
-                                targetCardWidth: actualVideoCardWidth,
-                                selected: selection.contains(video.id),
-                                showFolderPath: showFolderPath,
-                                matchedTerms: matchedTerms,
-                                onSelect: () =>
-                                    _clickWithModifiers(controller, video.id),
-                                onPlay: () =>
-                                    unawaited(controller.openFile(video)),
-                                onDownload: () =>
-                                    unawaited(controller.startDownload(video)),
-                                onQuickLook: () =>
-                                    unawaited(controller.quickLookVideo(video)),
-                                onRevealInFinder: () => unawaited(
-                                  controller.revealVideoInFinder(video),
-                                ),
-                                onCopyPath: () =>
-                                    unawaited(controller.copyVideoPath(video)),
-                                onOpenInDriveWeb: () =>
-                                    unawaited(controller.openInDriveWeb(video)),
-                              ),
-                            );
-                          }, childCount: videos.length),
-                        ),
-                      )
-                    else if (subfolders.isEmpty)
+                    if (controller.isInitializing)
                       SliverFillRemaining(
                         hasScrollBody: false,
-                        child: _EmptyGalleryState(
-                          controller: controller,
-                          palette: palette,
-                          onClearSearch: widget.onClearSearch,
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              const CircularProgressIndicator(),
+                              const SizedBox(height: GlassSpace.md),
+                              Text(
+                                'Loading Drive library…',
+                                style: TextStyle(
+                                  fontSize: GlassType.body,
+                                  color: palette.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    const SliverToBoxAdapter(child: SizedBox(height: 112)),
+                      )
+                    else ...<Widget>[
+                      if (subfolders.isNotEmpty) ...<Widget>[
+                        SliverToBoxAdapter(
+                          child: _GridSectionHeader(
+                            title: 'Folders',
+                            count: subfolders.length,
+                            palette: palette,
+                          ),
+                        ),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            horizontalPadding,
+                            0,
+                            horizontalPadding,
+                            GlassSpace.xl,
+                          ),
+                          sliver: SliverGrid(
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: folderCrossAxisCount,
+                                  mainAxisSpacing: GlassSpace.md,
+                                  crossAxisSpacing: GlassSpace.md,
+                                  mainAxisExtent: folderCardExtent,
+                                ),
+                            delegate: SliverChildBuilderDelegate((
+                              context,
+                              index,
+                            ) {
+                              final folder = subfolders[index];
+                              return RubberBandItem(
+                                id: folder.id,
+                                child: SubfolderMosaicCard(
+                                  key: Key('subfolder_card_${folder.id}'),
+                                  folder: folder,
+                                  thumbsDirPath:
+                                      controller.libraryService.thumbsDirPath,
+                                  targetCardWidth: actualFolderCardWidth,
+                                  selected: selection.contains(folder.id),
+                                  onSelect: () => _clickWithModifiers(
+                                    controller,
+                                    folder.id,
+                                  ),
+                                  // A trashed folder is selected, never opened.
+                                  onTap: inTrash
+                                      ? () {}
+                                      : () => controller.navigateToFolder(
+                                          folder.id,
+                                        ),
+                                ),
+                              );
+                            }, childCount: subfolders.length),
+                          ),
+                        ),
+                      ],
+                      if (videos.isNotEmpty || subfolders.isEmpty)
+                        SliverToBoxAdapter(
+                          child: _GridSectionHeader(
+                            title: 'Videos',
+                            count: total,
+                            palette: palette,
+                            isLoading: controller.isLoadingVideos,
+                            trailing: controller.query.searchQuery.isNotEmpty
+                                ? Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Container(
+                                        key: const Key(
+                                          'header_search_timing_pill',
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: GlassSpace.sm,
+                                          vertical: GlassSpace.xs,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: palette.controlSurface,
+                                          borderRadius: BorderRadius.circular(
+                                            GlassRadii.pill,
+                                          ),
+                                          border: Border.all(
+                                            color: palette.hairlineBorder,
+                                            width: 0.7,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '${controller.queryElapsedMs}ms',
+                                          style: DriveGlassTheme.tabularStyle
+                                              .copyWith(
+                                                fontSize: GlassType.caption,
+                                                fontWeight: FontWeight.w600,
+                                                color: palette.textSecondary,
+                                              ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: GlassSpace.sm),
+                                      _FilterChipPill(
+                                        label:
+                                            'Search: "${controller.query.searchQuery}"',
+                                        palette: palette,
+                                        onClear: widget.onClearSearch,
+                                      ),
+                                    ],
+                                  )
+                                : null,
+                          ),
+                        ),
+                      if (placeholders.isNotEmpty)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            horizontalPadding,
+                            0,
+                            horizontalPadding,
+                            GlassSpace.md,
+                          ),
+                          sliver: SliverList.list(
+                            children: <Widget>[
+                              for (final u in placeholders)
+                                _UploadPlaceholderRow(
+                                  key: Key('upload_placeholder_${u.taskId}'),
+                                  name: u.name,
+                                  isFolder: u.isFolder,
+                                  progress: u.progress,
+                                  palette: palette,
+                                ),
+                            ],
+                          ),
+                        ),
+                      if (videos.isNotEmpty && listMode)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: horizontalPadding,
+                          ),
+                          sliver: FileListView(
+                            key: const Key('gallery_file_list'),
+                            asSliver: true,
+                            files: videos,
+                            selection: selection,
+                            sort: controller.query.sort,
+                            onSortChanged: controller.setSort,
+                            onOpen: (f) => unawaited(controller.openFile(f)),
+                          ),
+                        )
+                      else if (videos.isNotEmpty)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: horizontalPadding,
+                          ),
+                          sliver: SliverGrid(
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: videoCrossAxisCount,
+                                  mainAxisSpacing: gridSpacing,
+                                  crossAxisSpacing: gridSpacing,
+                                  mainAxisExtent: videoCardExtent,
+                                ),
+                            delegate: SliverChildBuilderDelegate((
+                              context,
+                              index,
+                            ) {
+                              final video = videos[index];
+                              return RubberBandItem(
+                                id: video.id,
+                                child: VideoGridCard(
+                                  key: Key('video_card_${video.id}'),
+                                  video: video,
+                                  thumbsDirPath:
+                                      controller.libraryService.thumbsDirPath,
+                                  targetCardWidth: actualVideoCardWidth,
+                                  selected: selection.contains(video.id),
+                                  showFolderPath: showFolderPath,
+                                  matchedTerms: matchedTerms,
+                                  onSelect: () =>
+                                      _clickWithModifiers(controller, video.id),
+                                  onPlay: () =>
+                                      unawaited(controller.openFile(video)),
+                                  onDownload: () => unawaited(
+                                    controller.startDownload(video),
+                                  ),
+                                  onQuickLook: () => unawaited(
+                                    controller.quickLookVideo(video),
+                                  ),
+                                  onRevealInFinder: () => unawaited(
+                                    controller.revealVideoInFinder(video),
+                                  ),
+                                  onCopyPath: () => unawaited(
+                                    controller.copyVideoPath(video),
+                                  ),
+                                  onOpenInDriveWeb: () => unawaited(
+                                    controller.openInDriveWeb(video),
+                                  ),
+                                ),
+                              );
+                            }, childCount: videos.length),
+                          ),
+                        )
+                      else if (subfolders.isEmpty)
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: _EmptyGalleryState(
+                            controller: controller,
+                            palette: palette,
+                            onClearSearch: widget.onClearSearch,
+                          ),
+                        ),
+                      const SliverToBoxAdapter(child: SizedBox(height: 112)),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
