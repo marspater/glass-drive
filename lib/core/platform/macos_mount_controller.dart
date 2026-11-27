@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
+import '../../data/rclone_rc_client.dart';
 import '../logging/app_logger.dart';
 import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';
@@ -60,6 +61,9 @@ class MacosMountController implements MountController {
     'DriveGallery',
     'glass_drive_settings.json',
   );
+  String get rcDirPath =>
+      p.join(_homeDir, 'Library', 'Application Support', 'DriveGallery', 'rc');
+  String get rcSocketPath => p.join(rcDirPath, 'rc.sock');
   String get mountLogPath =>
       p.join(_homeDir, 'Library', 'Logs', 'rclone-gdrive.log');
 
@@ -352,7 +356,7 @@ class MacosMountController implements MountController {
   Future<MountApplyResult> _performApplySettingsAndRemount(
     RcloneBackendSettings settings,
   ) async {
-    final validationError = settings.validate();
+    final validationError = settings.validate(rcSocketPath: rcSocketPath);
     if (validationError != null) {
       return MountApplyResult(
         success: false,
@@ -428,9 +432,12 @@ class MacosMountController implements MountController {
         const JsonEncoder.withIndent('  ').convert(normalizedSettings.toJson()),
       );
 
-      final mountErr = await _restartLaunchAgentAndWait(
+      var mountErr = await _restartLaunchAgentAndWait(
         mountDir: normalizedSettings.mountDir,
       );
+      if (mountErr == null && normalizedSettings.enableRc) {
+        mountErr = await _probeRc(const Duration(seconds: 3));
+      }
       if (mountErr == null) {
         if (await backupFile.exists()) {
           try {
@@ -670,6 +677,10 @@ class MacosMountController implements MountController {
       r'(?:^|\s)--read-only(?:\s|\\|$)',
       multiLine: true,
     ).hasMatch(scriptText);
+    final hasRc = RegExp(
+      r'(?:^|\s)--rc(?:\s|\\|$)',
+      multiLine: true,
+    ).hasMatch(scriptText);
 
     return result.copyWith(
       rcloneConfigPath: (configFlag != null && configFlag.isNotEmpty)
@@ -703,6 +714,9 @@ class MacosMountController implements MountController {
           : null,
       pollInterval: (pollFlag != null && pollFlag.isNotEmpty) ? pollFlag : null,
       readOnly: hasReadOnly,
+      enableRc: hasRc
+          ? true
+          : null, // no --rc in an old script: keep the default
       bwLimit: bwLimitFlag ?? '',
     );
   }
@@ -740,10 +754,26 @@ class MacosMountController implements MountController {
       '--vfs-fast-fingerprint',
       if (s.readOnly) '--read-only',
       if (s.bwLimit.isNotEmpty) '--bwlimit ${s.bwLimit}',
+      // Unix socket only: never --rc-serve, --rc-web-gui, --rc-files or TCP.
+      if (s.enableRc) ...<String>[
+        '--rc',
+        '--rc-addr "unix://\${RC_SOCK}"',
+        '--rc-no-auth',
+        '--rc-job-expire-duration 2h',
+      ],
       '--log-level NOTICE',
     ];
 
     final flagsBlock = flags.map((f) => '  $f \\').join('\n');
+    // The 0700 folder is the rc access control; a stale socket blocks rebinding.
+    final rcSetup = s.enableRc
+        ? 'RC_DIR=${shellQuote(rcDirPath)}\n'
+              'RC_SOCK="\$RC_DIR/rc.sock"\n'
+              'mkdir -p "\$RC_DIR"\n'
+              'chmod 700 "\$RC_DIR"\n'
+              'rm -f "\$RC_SOCK"\n\n'
+        : '';
+    final rcCleanup = s.enableRc ? '  rm -f "\$RC_SOCK"\n' : '';
     final rcloneCmd =
         '$escapedBin serve nfs $escapedRemote \\\n'
         '${flagsBlock.substring(0, flagsBlock.length - 2)} &';
@@ -763,7 +793,7 @@ fi
 # Pick a free local TCP port
 PORT=\$(/usr/bin/python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
 
-RCLONE_PID=""
+${rcSetup}RCLONE_PID=""
 cleanup() {
   if /sbin/mount | grep -q " on \${MOUNT_DIR} "; then
     /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
@@ -772,7 +802,7 @@ cleanup() {
     kill -TERM "\${RCLONE_PID}" 2>/dev/null || true
     wait "\${RCLONE_PID}" 2>/dev/null || true
   fi
-}
+$rcCleanup}
 trap cleanup INT TERM EXIT
 
 $rcloneCmd
@@ -794,6 +824,21 @@ done
 
 wait "\${RCLONE_PID}"
 ''';
+  }
+
+  /// null once `rc/noop` answers on [rcSocketPath] within [within].
+  Future<String?> _probeRc(Duration within) async {
+    final client = RcloneRcClient(rcSocketPath);
+    final deadline = DateTime.now().add(within);
+    try {
+      do {
+        if (await client.isAvailable()) return null;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      } while (DateTime.now().isBefore(deadline));
+      return 'rclone remote control did not answer within ${within.inSeconds} s';
+    } finally {
+      client.close();
+    }
   }
 
   Future<void> _writeFileAtomically(

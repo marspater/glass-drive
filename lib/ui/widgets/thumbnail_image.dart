@@ -6,12 +6,30 @@ import 'package:path/path.dart' as p;
 
 import '../theme/drive_glass_theme.dart';
 
+/// Lets cards ask for a thumbnail that is still pending: the request jumps
+/// the background backlog. Absent when nothing fetches thumbnails.
+class ThumbnailRequests extends InheritedWidget {
+  const ThumbnailRequests({
+    super.key,
+    required this.request,
+    required super.child,
+  });
+
+  final void Function(String fileId) request;
+
+  static void Function(String fileId)? of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<ThumbnailRequests>()?.request;
+
+  @override
+  bool updateShouldNotify(ThumbnailRequests oldWidget) => false;
+}
+
 /// Memory-bounded, portrait-aware video thumbnail renderer with smooth 180ms
 /// fade-in over a subtle animated shimmer placeholder.
 ///
 /// Always uses [ResizeImage] over [FileImage] sized to `targetLogicalWidth * dpr`
 /// so Impeller can scroll 3,700+ thumbnails at 120Hz within the 180 MiB cache budget.
-class ThumbnailImage extends StatelessWidget {
+class ThumbnailImage extends StatefulWidget {
   const ThumbnailImage({
     super.key,
     required this.thumbsDirPath,
@@ -33,6 +51,28 @@ class ThumbnailImage extends StatelessWidget {
   /// emitted by `SyncStatus.updatedThumbVideoIds` can be evicted cleanly.
   static final Map<String, Set<ImageProvider<Object>>> _activeProviders =
       <String, Set<ImageProvider<Object>>>{};
+
+  /// Landings this session, by video ID: shows a JPEG fetched after the
+  /// [hasThumb] snapshot, and keys the [Image] so a replaced JPEG reloads.
+  static final Map<String, int> _landed = <String, int>{};
+  static final Map<String, Set<VoidCallback>> _landedListeners =
+      <String, Set<VoidCallback>>{};
+
+  /// Whether [videoId]'s JPEG was fetched since launch.
+  static bool hasLanded(String videoId) => _landed.containsKey(videoId);
+
+  /// Call when `<videoId>.jpg` was written: evicts the old image and
+  /// rebuilds only the thumbnails showing [videoId].
+  static void thumbnailLanded({
+    required String thumbsDirPath,
+    required String videoId,
+  }) {
+    evictFromCache(thumbsDirPath: thumbsDirPath, videoId: videoId);
+    _landed[videoId] = (_landed[videoId] ?? 0) + 1;
+    for (final cb in [...?_landedListeners[videoId]]) {
+      cb();
+    }
+  }
 
   static void _registerProvider(
     String videoId,
@@ -72,8 +112,55 @@ class ThumbnailImage extends StatelessWidget {
   }
 
   @override
+  State<ThumbnailImage> createState() => _ThumbnailImageState();
+}
+
+class _ThumbnailImageState extends State<ThumbnailImage> {
+  void _onLanded() => setState(() {});
+
+  void _listen(String id) =>
+      ThumbnailImage._landedListeners.putIfAbsent(id, () => {}).add(_onLanded);
+
+  void _unlisten(String id) {
+    final set = ThumbnailImage._landedListeners[id];
+    if (set == null) return;
+    set.remove(_onLanded);
+    if (set.isEmpty) ThumbnailImage._landedListeners.remove(id);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _listen(widget.videoId);
+  }
+
+  @override
+  void didUpdateWidget(ThumbnailImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.videoId != widget.videoId) {
+      _unlisten(oldWidget.videoId);
+      _listen(widget.videoId);
+    }
+  }
+
+  @override
+  void dispose() {
+    _unlisten(widget.videoId);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final ThumbnailImage(
+      :thumbsDirPath,
+      :videoId,
+      :targetLogicalWidth,
+      :isPortrait,
+      :compact,
+    ) = widget;
     final palette = DriveGlassPalette.of(context);
+    final landed = ThumbnailImage._landed[videoId];
+    final hasThumb = widget.hasThumb || landed != null;
     if (!hasThumb || thumbsDirPath.isEmpty || videoId.isEmpty) {
       return _PlaceholderThumb(palette: palette, compact: compact);
     }
@@ -82,9 +169,10 @@ class ThumbnailImage extends StatelessWidget {
     final cacheWidth = (targetLogicalWidth * dpr).round().clamp(140, 960);
     final file = File(p.join(thumbsDirPath, '$videoId.jpg'));
     final provider = ResizeImage(FileImage(file), width: cacheWidth);
-    _registerProvider(videoId, provider);
+    ThumbnailImage._registerProvider(videoId, provider);
 
     final image = Image(
+      key: ValueKey<int>(landed ?? 0),
       image: provider,
       fit: isPortrait ? BoxFit.contain : BoxFit.cover,
       gaplessPlayback: true,

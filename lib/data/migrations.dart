@@ -13,6 +13,7 @@ const int _keepBackups = 3;
 final List<Migration> libraryMigrations = [
   (toVersion: 1, apply: _v1),
   (toVersion: 2, apply: _v2),
+  (toVersion: 3, apply: _v3),
 ];
 
 int get latestLibrarySchemaVersion => libraryMigrations.last.toVersion;
@@ -68,6 +69,9 @@ void _v1(Database db) {
 
 /// Unified `files` index plus local state and side tables. `videos` becomes a
 /// view with the old 14 columns so existing reads keep working.
+/// The compat `videos` view from v2 is no longer read by any code.
+void _v3(Database db) => db.execute('DROP VIEW IF EXISTS videos;');
+
 void _v2(Database db) {
   db.execute('''
     CREATE TABLE files (

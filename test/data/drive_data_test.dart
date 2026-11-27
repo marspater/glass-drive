@@ -14,7 +14,7 @@ import 'package:drive_glass/data/rclone_downloader.dart';
 import 'package:drive_glass/data/smart_search_parser.dart';
 
 void main() {
-  group('rcloneSanitizeName, isValidJpegBytes & resolveLocalVideoPathSync', () {
+  group('rcloneSanitizeName, isValidJpegBytes & resolveLocalFilePathSync', () {
     test('replaces forward slashes with fullwidth solidus', () {
       expect(rcloneSanitizeName('normal_name.mp4'), 'normal_name.mp4');
       expect(
@@ -24,16 +24,34 @@ void main() {
     });
 
     test('validates JPEG header, EOI marker, and minimum size', () {
-      final valid = <int>[0xFF, 0xD8, ...List<int>.filled(210, 0x20), 0xFF, 0xD9];
+      final valid = <int>[
+        0xFF,
+        0xD8,
+        ...List<int>.filled(210, 0x20),
+        0xFF,
+        0xD9,
+      ];
       expect(isValidJpegBytes(valid), isTrue);
 
-      final tooSmall = <int>[0xFF, 0xD8, ...List<int>.filled(50, 0x20), 0xFF, 0xD9];
+      final tooSmall = <int>[
+        0xFF,
+        0xD8,
+        ...List<int>.filled(50, 0x20),
+        0xFF,
+        0xD9,
+      ];
       expect(isValidJpegBytes(tooSmall), isFalse);
 
       final truncated = <int>[0xFF, 0xD8, ...List<int>.filled(250, 0x20)];
       expect(isValidJpegBytes(truncated), isFalse);
 
-      final badHeader = <int>[0x00, 0x00, ...List<int>.filled(250, 0x20), 0xFF, 0xD9];
+      final badHeader = <int>[
+        0x00,
+        0x00,
+        ...List<int>.filled(250, 0x20),
+        0xFF,
+        0xD9,
+      ];
       expect(isValidJpegBytes(badHeader), isFalse);
     });
 
@@ -46,20 +64,17 @@ void main() {
         ..writeAsStringSync('fake');
 
       expect(
-        resolveLocalVideoPathSync(tmp.path, 'Trips/Tokyo_4K.mp4'),
+        resolveLocalFilePathSync(tmp.path, 'Trips/Tokyo_4K.mp4'),
         vid.path,
       );
       expect(
-        resolveLocalVideoPathSync(tmp.path, 'Trips/tokyo_4k.mp4')?.toLowerCase(),
+        resolveLocalFilePathSync(tmp.path, 'Trips/tokyo_4k.mp4')?.toLowerCase(),
         vid.path.toLowerCase(),
       );
-      expect(resolveLocalVideoPathSync(tmp.path, '../etc/passwd'), isNull);
-      expect(resolveLocalVideoPathSync(tmp.path, '/etc/passwd'), isNull);
-      expect(resolveLocalVideoPathSync(tmp.path, ''), isNull);
-      expect(
-        resolveLocalVideoPathSync(tmp.path, 'Trips/missing.mp4'),
-        isNull,
-      );
+      expect(resolveLocalFilePathSync(tmp.path, '../etc/passwd'), isNull);
+      expect(resolveLocalFilePathSync(tmp.path, '/etc/passwd'), isNull);
+      expect(resolveLocalFilePathSync(tmp.path, ''), isNull);
+      expect(resolveLocalFilePathSync(tmp.path, 'Trips/missing.mp4'), isNull);
     });
   });
 
@@ -161,7 +176,9 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
     });
 
     test('parses dur:>30m, short, long, size:>1gb, unwatched, 1080p, 720p, hd, landscape', () {
-      final p1 = SmartSearchParser.parse('1080p landscape dur:>30m size:>1gb unwatched');
+      final p1 = SmartSearchParser.parse(
+        '1080p landscape dur:>30m size:>1gb unwatched',
+      );
       expect(p1.resolutions, contains('1080p'));
       expect(p1.orientations, contains('landscape'));
       expect(p1.minDurationMs, 30 * 60 * 1000);
@@ -223,59 +240,63 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       expect(parseRcloneJsonLogLine('plain text log'), isNull);
     });
 
-    test('enforces maxConcurrentDownloads, cancelDownload, and retryDownload', () async {
-      final tmp = Directory.systemTemp.createTempSync('dg_dl_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+    test(
+      'enforces maxConcurrentDownloads, cancelDownload, and retryDownload',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('dg_dl_');
+        addTearDown(() => tmp.deleteSync(recursive: true));
 
-      final fakeRclone = File(p.join(tmp.path, 'fake_rclone.sh'))
-        ..writeAsStringSync('#!/bin/sh\nsleep 2\nexit 0\n');
-      Process.runSync('chmod', ['+x', fakeRclone.path]);
+        final fakeRclone = File(p.join(tmp.path, 'fake_rclone.sh'))
+          ..writeAsStringSync('#!/bin/sh\nsleep 2\nexit 0\n');
+        Process.runSync('chmod', ['+x', fakeRclone.path]);
 
-      final downloader = RcloneDownloader(
-        downloadsDir: tmp.path,
-        rcloneBin: fakeRclone.path,
-        maxConcurrentDownloads: 1,
-      );
-      addTearDown(downloader.dispose);
+        final downloader = RcloneDownloader(
+          downloadsDir: tmp.path,
+          rcloneBin: fakeRclone.path,
+          maxConcurrentDownloads: 1,
+        );
+        addTearDown(downloader.dispose);
 
-      DriveVideo makeVid(String id) => DriveVideo(
-            id: id,
-            name: '$id.mp4',
-            parentId: 'root',
-            relPath: '$id.mp4',
-            inMyDrive: true,
-            mimeType: 'video/mp4',
-            size: 1000,
-            modifiedTime: '2026-11-01T00:00:00Z',
-            durationMs: 1000,
-            width: 1920,
-            height: 1080,
-            thumbStatus: 'ok',
-            lastOpened: 0,
-          );
+        DriveFile makeVid(String id) => DriveFile(
+          id: id,
+          name: '$id.mp4',
+          parentId: 'root',
+          relPath: '$id.mp4',
+          inMyDrive: true,
+          mimeType: 'video/mp4',
+          size: 1000,
+          modifiedTime: '2026-11-01T00:00:00Z',
+          durationMs: 1000,
+          width: 1920,
+          height: 1080,
+          thumbStatus: 'ok',
+          lastOpened: 0,
+        );
 
-      final v1 = makeVid('v1');
-      final v2 = makeVid('v2');
+        final v1 = makeVid('v1');
+        final v2 = makeVid('v2');
 
-      await downloader.startDownload(v1);
-      await downloader.startDownload(v2);
+        await downloader.startDownload(v1);
+        await downloader.startDownload(v2);
 
-      // v1 active, v2 queued
-      expect(downloader.activeCount, 1);
-      expect(downloader.queuedCount, 1);
+        // v1 active, v2 queued
+        expect(downloader.activeCount, 1);
+        expect(downloader.queuedCount, 1);
 
-      await downloader.cancelDownload('v1');
-      final cancelledJob =
-          downloader.currentDownloads.firstWhere((j) => j.id == 'v1');
-      expect(cancelledJob.state, DownloadState.cancelled);
+        await downloader.cancelDownload('v1');
+        final cancelledJob = downloader.currentDownloads.firstWhere(
+          (j) => j.id == 'v1',
+        );
+        expect(cancelledJob.state, DownloadState.cancelled);
 
-      // v2 should have been promoted from queue
-      expect(downloader.queuedCount, 0);
+        // v2 should have been promoted from queue
+        expect(downloader.queuedCount, 0);
 
-      // retryDownload on cancelled v1 re-enqueues/starts it
-      final retried = await downloader.retryDownload(v1);
-      expect(retried.state, DownloadState.downloading);
-    });
+        // retryDownload on cancelled v1 re-enqueues/starts it
+        final retried = await downloader.retryDownload(v1);
+        expect(retried.state, DownloadState.downloading);
+      },
+    );
   });
 
   group('LibraryDatabase FTS5, Smart Search, Ranking & Recent Searches', () {
@@ -324,8 +345,10 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       ''');
       db.close();
 
-      File(p.join(thumbsDir, 'v1.jpg')).writeAsBytesSync(List<int>.filled(300, 1));
-      File(p.join(thumbsDir, 'v2.jpg')).writeAsBytesSync(List<int>.filled(450, 2));
+      File(p.join(thumbsDir, 'v1.jpg'))
+          .writeAsBytesSync(List<int>.filled(300, 1));
+      File(p.join(thumbsDir, 'v2.jpg'))
+          .writeAsBytesSync(List<int>.filled(450, 2));
 
       service = DriveLibraryServiceImpl(
         dbPath: dbPath,
@@ -340,67 +363,70 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       tempDir.deleteSync(recursive: true);
     });
 
-    test('getFolderTree builds nested tree and keeps folders with no videos', () async {
-      final tree = await service.getFolderTree();
-      expect(tree.rootId, 'root_1');
-      expect(tree.rootDirectCount, 1);
-      expect(tree.totalMyDrive, 3);
-      expect(tree.totalShared, 1);
-      expect(tree.totalRecent, 1);
+    test(
+      'getFolderTree builds nested tree and keeps folders with no videos',
+      () async {
+        final tree = await service.getFolderTree();
+        expect(tree.rootId, 'root_1');
+        expect(tree.rootDirectCount, 1);
+        expect(tree.totalMyDrive, 3);
+        expect(tree.totalShared, 1);
+        expect(tree.totalRecent, 1);
 
-      expect(tree.folders.map((f) => f.id), <String>['f_empty', 'f_travel']);
-      expect(tree.folders.first.totalCount, 0);
-      final trips = tree.folders.last;
-      expect(trips.id, 'f_travel');
-      expect(trips.totalCount, 2);
-      expect(trips.children.first.id, 'f_japan');
-    });
+        expect(tree.folders.map((f) => f.id), <String>['f_empty', 'f_travel']);
+        expect(tree.folders.first.totalCount, 0);
+        final trips = tree.folders.last;
+        expect(trips.id, 'f_travel');
+        expect(trips.totalCount, 2);
+        expect(trips.children.first.id, 'f_japan');
+      },
+    );
 
-    test('FTS5 + smart operators + negation + searchAllDrive + fuzzy fallback', () async {
-      // Smart operators: 4k + watched + size:>1gb
-      final opRes = await service.queryVideos(
-        const VideoQuery(
-          scope: LibraryScope.allVideos,
-          searchQuery: '4k watched size:>1gb',
-        ),
-      );
-      expect(opRes.videos.map((v) => v.id), <String>['v2']);
+    test(
+      'FTS5 + smart operators + negation + searchAllDrive + fuzzy fallback',
+      () async {
+        // Smart operators: 4k + watched + size:>1gb
+        final opRes = await service.queryFiles(
+          const FileQuery(
+            scope: LibraryScope.allVideos,
+            searchQuery: '4k watched size:>1gb',
+          ),
+        );
+        expect(opRes.files.map((v) => v.id), <String>['v2']);
 
-      // Negation + folder + year
-      final negRes = await service.queryVideos(
-        const VideoQuery(
-          scope: LibraryScope.allVideos,
-          searchQuery: 'in:Japan -Teaser year:2026',
-        ),
-      );
-      expect(negRes.videos.map((v) => v.id), <String>['v2']);
+        // Negation + folder + year
+        final negRes = await service.queryFiles(
+          const FileQuery(
+            scope: LibraryScope.allVideos,
+            searchQuery: 'in:Japan -Teaser year:2026',
+          ),
+        );
+        expect(negRes.files.map((v) => v.id), <String>['v2']);
 
-      // searchAllDrive from root folder finds v2 inside Trips/Japan
-      final allDriveRes = await service.queryVideos(
-        const VideoQuery(
-          searchQuery: 'Shibuya',
-          searchAllDrive: true,
-        ),
-      );
-      expect(allDriveRes.videos.map((v) => v.id), <String>['v2']);
-      expect(allDriveRes.matchedTerms, <String>['Shibuya']);
+        // searchAllDrive from root folder finds v2 inside Trips/Japan
+        final allDriveRes = await service.queryFiles(
+          const FileQuery(searchQuery: 'Shibuya', searchAllDrive: true),
+        );
+        expect(allDriveRes.files.map((v) => v.id), <String>['v2']);
+        expect(allDriveRes.matchedTerms, <String>['Shibuya']);
 
-      // Fuzzy fallback for typo "Shbuya" -> matches Shibuya_Walk.mp4
-      final fuzzyRes = await service.queryVideos(
-        const VideoQuery(
-          scope: LibraryScope.allVideos,
-          searchQuery: 'Shbuya',
-        ),
-      );
-      expect(fuzzyRes.videos.map((v) => v.id), <String>['v2']);
-    });
+        // Fuzzy fallback for typo "Shbuya" -> matches Shibuya_Walk.mp4
+        final fuzzyRes = await service.queryFiles(
+          const FileQuery(scope: LibraryScope.allVideos, searchQuery: 'Shbuya'),
+        );
+        expect(fuzzyRes.files.map((v) => v.id), <String>['v2']);
+      },
+    );
 
     test('persists, deduplicates, and clears recent_searches', () async {
       expect(await service.getRecentSearches(), isEmpty);
       await service.saveRecentSearch('4k japan');
       await service.saveRecentSearch('portrait');
       await service.saveRecentSearch('4K Japan');
-      expect(await service.getRecentSearches(), <String>['4K Japan', 'portrait']);
+      expect(await service.getRecentSearches(), <String>[
+        '4K Japan',
+        'portrait',
+      ]);
 
       await service.clearRecentSearches();
       expect(await service.getRecentSearches(), isEmpty);
@@ -423,20 +449,20 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       db.execute('COMMIT;');
       db.close();
 
-      final res = await service.queryVideos(
-        const VideoQuery(
+      final res = await service.queryFiles(
+        const FileQuery(
           scope: LibraryScope.allVideos,
           searchQuery: 'Tokyo_Special',
         ),
       );
-      expect(res.videos.map((v) => v.id), <String>['bulk_2500']);
+      expect(res.files.map((v) => v.id), <String>['bulk_2500']);
       expect(res.queryElapsedMs, lessThan(20));
     });
 
     group('scopes', () {
-      Future<List<String>> ids(VideoQuery q) async => <String>[
-        for (final v in (await service.queryVideos(q)).videos) v.id,
-      ]..sort();
+      Future<List<String>> ids(FileQuery q) async =>
+          <String>[for (final v in (await service.queryFiles(q)).files) v.id]
+            ..sort();
 
       void seedExtra() {
         final db = openLibraryDatabase(dbPath);
@@ -453,44 +479,87 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         db.close();
       }
 
-      test('Home excludes images and trash; All files is every live My Drive type', () async {
-        seedExtra();
-        expect(await ids(const VideoQuery()), <String>['v1']);
-        expect(await ids(const VideoQuery(scope: LibraryScope.allVideos)), <String>['v1', 'v2', 'v3']);
-        expect(
-          await ids(const VideoQuery(scope: LibraryScope.allFiles, limit: 100)),
-          <String>['doc1', 'img1', 'v1', 'v2', 'v3'],
-        );
-      });
+      test(
+        'Home excludes images and trash; All files is every live My Drive type',
+        () async {
+          seedExtra();
+          expect(await ids(const FileQuery()), <String>['v1']);
+          expect(
+            await ids(const FileQuery(scope: LibraryScope.allVideos)),
+            <String>['v1', 'v2', 'v3'],
+          );
+          expect(
+            await ids(
+              const FileQuery(scope: LibraryScope.allFiles, limit: 100),
+            ),
+            <String>['doc1', 'img1', 'v1', 'v2', 'v3'],
+          );
+        },
+      );
 
       test('favorites, trash and shared scopes', () async {
         seedExtra();
-        expect(await ids(const VideoQuery(scope: LibraryScope.favorites)), <String>['img1', 'v1']);
-        expect(await ids(const VideoQuery(scope: LibraryScope.trash)), <String>['old1', 'old2']);
-        expect(await ids(const VideoQuery(scope: LibraryScope.sharedWebOnly)), <String>['sh_img', 'v4']);
-        final r = await service.queryVideos(const VideoQuery(scope: LibraryScope.favorites));
-        expect(r.videos.firstWhere((v) => v.id == 'v1').starred, isTrue);
+        expect(
+          await ids(const FileQuery(scope: LibraryScope.favorites)),
+          <String>['img1', 'v1'],
+        );
+        expect(await ids(const FileQuery(scope: LibraryScope.trash)), <String>[
+          'old1',
+          'old2',
+        ]);
+        expect(
+          await ids(const FileQuery(scope: LibraryScope.sharedWebOnly)),
+          <String>['sh_img', 'v4'],
+        );
+        final r = await service.queryFiles(
+          const FileQuery(scope: LibraryScope.favorites),
+        );
+        expect(r.files.firstWhere((v) => v.id == 'v1').starred, isTrue);
       });
 
       test('search stays inside the scope and ignores trash', () async {
         seedExtra();
-        expect(await ids(const VideoQuery(scope: LibraryScope.allFiles, searchQuery: 'Old')), isEmpty);
-        expect(await ids(const VideoQuery(scope: LibraryScope.trash, searchQuery: 'Old')), <String>['old1', 'old2']);
+        expect(
+          await ids(
+            const FileQuery(scope: LibraryScope.allFiles, searchQuery: 'Old'),
+          ),
+          isEmpty,
+        );
+        expect(
+          await ids(
+            const FileQuery(scope: LibraryScope.trash, searchQuery: 'Old'),
+          ),
+          <String>['old1', 'old2'],
+        );
         // Video-only filters do not match non-videos.
-        expect(await ids(const VideoQuery(scope: LibraryScope.allFiles, searchQuery: '4k')), <String>['v2']);
+        expect(
+          await ids(
+            const FileQuery(scope: LibraryScope.allFiles, searchQuery: '4k'),
+          ),
+          <String>['v2'],
+        );
       });
 
-      test('trashed folders are hidden and subfolder cards keep empty folders', () async {
-        final db = openLibraryDatabase(dbPath);
-        db.execute("UPDATE folders SET trashed = 1 WHERE id = 'f_japan'");
-        db.close();
-        final tree = await service.getFolderTree();
-        expect(tree.folders.map((f) => f.id), <String>['f_empty', 'f_travel']);
-        expect(tree.folders.last.children, isEmpty);
-        final home = await service.queryVideos(const VideoQuery());
-        expect(home.subfolders.map((s) => s.id), <String>['f_empty', 'f_travel']);
-        expect(home.subfolders.first.videoCount, 0);
-      });
+      test(
+        'trashed folders are hidden and subfolder cards keep empty folders',
+        () async {
+          final db = openLibraryDatabase(dbPath);
+          db.execute("UPDATE folders SET trashed = 1 WHERE id = 'f_japan'");
+          db.close();
+          final tree = await service.getFolderTree();
+          expect(tree.folders.map((f) => f.id), <String>[
+            'f_empty',
+            'f_travel',
+          ]);
+          expect(tree.folders.last.children, isEmpty);
+          final home = await service.queryFiles(const FileQuery());
+          expect(home.subfolders.map((s) => s.id), <String>[
+            'f_empty',
+            'f_travel',
+          ]);
+          expect(home.subfolders.first.videoCount, 0);
+        },
+      );
     });
   });
 }

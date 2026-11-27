@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
@@ -122,7 +123,6 @@ class SubfolderCard {
 }
 
 /// Kept until the PR6 rename so existing code compiles unchanged.
-typedef DriveVideo = DriveFile;
 
 /// Any indexed Drive file (video, image, document, ...).
 class DriveFile {
@@ -209,8 +209,8 @@ class BreadcrumbItem {
   final String name;
 }
 
-class VideoQuery {
-  const VideoQuery({
+class FileQuery {
+  const FileQuery({
     this.scope = LibraryScope.myDrive,
     this.folderId = '',
     this.recursive = false,
@@ -230,7 +230,7 @@ class VideoQuery {
   final int limit;
   final int offset;
 
-  VideoQuery copyWith({
+  FileQuery copyWith({
     LibraryScope? scope,
     String? folderId,
     bool? recursive,
@@ -240,7 +240,7 @@ class VideoQuery {
     int? limit,
     int? offset,
   }) {
-    return VideoQuery(
+    return FileQuery(
       scope: scope ?? this.scope,
       folderId: folderId ?? this.folderId,
       recursive: recursive ?? this.recursive,
@@ -253,11 +253,11 @@ class VideoQuery {
   }
 }
 
-class VideoQueryResult {
-  const VideoQueryResult({
+class FileQueryResult {
+  const FileQueryResult({
     required this.breadcrumbs,
     required this.subfolders,
-    required this.videos,
+    required this.files,
     required this.total,
     required this.limit,
     required this.offset,
@@ -267,7 +267,7 @@ class VideoQueryResult {
 
   final List<BreadcrumbItem> breadcrumbs;
   final List<SubfolderCard> subfolders;
-  final List<DriveVideo> videos;
+  final List<DriveFile> files;
   final int total;
   final int limit;
   final int offset;
@@ -317,6 +317,10 @@ class LibraryStats {
   final String? lastSync;
 }
 
+/// A thumbnail a sync left for the task centre; [link] is '' when the file
+/// was not listed in that run (the fetcher then asks Drive for one).
+typedef PendingThumb = ({String id, String link, String modTime});
+
 class SyncStatus {
   const SyncStatus({
     this.running = false,
@@ -333,6 +337,7 @@ class SyncStatus {
     this.apiCalls = 0,
     this.rowsWritten = 0,
     this.quiet = false,
+    this.pendingThumbs = const <PendingThumb>[],
   });
 
   final bool running;
@@ -355,6 +360,10 @@ class SyncStatus {
 
   /// Background poll: the UI should not raise the HUD unless it errors.
   final bool quiet;
+
+  /// Thumbnails to fetch as task-centre work; only on a done status of a
+  /// run with thumbnail fetching off.
+  final List<PendingThumb> pendingThumbs;
 
   double get progress {
     if (totalToFetch <= 0) return running ? 0 : 1;
@@ -450,6 +459,7 @@ class RcloneBackendSettings {
     required this.maxConcurrentDownloads,
     required this.thumbSyncConcurrency,
     required this.autoSyncOnLaunch,
+    this.enableRc = true,
   });
 
   factory RcloneBackendSettings.defaults({String? homeDir}) {
@@ -522,6 +532,7 @@ class RcloneBackendSettings {
           (json['thumbSyncConcurrency'] as int?) ?? d.thumbSyncConcurrency,
       autoSyncOnLaunch:
           (json['autoSyncOnLaunch'] as bool?) ?? d.autoSyncOnLaunch,
+      enableRc: (json['enableRc'] as bool?) ?? d.enableRc,
     );
   }
 
@@ -549,6 +560,12 @@ class RcloneBackendSettings {
   final int thumbSyncConcurrency;
   final bool autoSyncOnLaunch;
 
+  /// Serve rclone's remote control API on a private Unix socket.
+  final bool enableRc;
+
+  /// `sun_path` holds 104 bytes on macOS, one of which is the NUL.
+  static const int maxUnixSocketPathBytes = 103;
+
   RcloneBackendSettings copyWith({
     String? remoteName,
     String? rcloneBinaryPath,
@@ -573,6 +590,7 @@ class RcloneBackendSettings {
     int? maxConcurrentDownloads,
     int? thumbSyncConcurrency,
     bool? autoSyncOnLaunch,
+    bool? enableRc,
   }) {
     return RcloneBackendSettings(
       remoteName: remoteName ?? this.remoteName,
@@ -600,6 +618,7 @@ class RcloneBackendSettings {
           maxConcurrentDownloads ?? this.maxConcurrentDownloads,
       thumbSyncConcurrency: thumbSyncConcurrency ?? this.thumbSyncConcurrency,
       autoSyncOnLaunch: autoSyncOnLaunch ?? this.autoSyncOnLaunch,
+      enableRc: enableRc ?? this.enableRc,
     );
   }
 
@@ -627,6 +646,7 @@ class RcloneBackendSettings {
     'maxConcurrentDownloads': maxConcurrentDownloads,
     'thumbSyncConcurrency': thumbSyncConcurrency,
     'autoSyncOnLaunch': autoSyncOnLaunch,
+    'enableRc': enableRc,
   };
 
   static final RegExp _hostRegex = RegExp(r'^[a-zA-Z0-9.-]+$');
@@ -640,7 +660,8 @@ class RcloneBackendSettings {
     r'^[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,63}$',
   );
 
-  String? validate() {
+  /// [rcSocketPath] is checked only when [enableRc] is set and it is given.
+  String? validate({String? rcSocketPath}) {
     if (!remoteNameRegex.hasMatch(remoteName.trim())) {
       return 'Remote name must be 1-64 letters, digits, or _ . + @ - (no colon or spaces).';
     }
@@ -682,6 +703,11 @@ class RcloneBackendSettings {
     }
     if (thumbSyncConcurrency < 4 || thumbSyncConcurrency > 24) {
       return 'Thumbnail sync concurrency must be between 4 and 24.';
+    }
+    if (enableRc &&
+        rcSocketPath != null &&
+        utf8.encode(rcSocketPath).length > maxUnixSocketPathBytes) {
+      return 'The rclone control socket path is longer than $maxUnixSocketPathBytes bytes.';
     }
     return null;
   }

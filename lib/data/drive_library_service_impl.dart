@@ -7,10 +7,14 @@ import 'package:path/path.dart' as p;
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/services/drive_library_service.dart';
+import '../core/tasks/task_models.dart';
+import 'drive_rate_gate.dart';
 import 'drive_sync_isolate.dart';
 import 'library_database.dart';
 import 'path_utils.dart';
 import 'rclone_downloader.dart';
+import 'task_centre.dart';
+import 'thumbnail_fetcher.dart';
 
 DriveLibraryService createDriveLibraryService() => DriveLibraryServiceImpl();
 
@@ -58,6 +62,21 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   bool _hasChangesToken = false;
   int _quietFailures = 0;
   int _pollsToSkip = 0;
+  ThumbnailRunner? _thumbnails;
+
+  /// Once set, syncs leave thumbnails to this centre as Maintenance work
+  /// (register [createThumbnailRunner]'s runner with it) instead of
+  /// fetching them in the sync isolate.
+  TaskCentre? taskCentre;
+
+  /// The runner for the `thumbnail` tasks this service enqueues.
+  ThumbnailRunner createThumbnailRunner(DriveRateGate rateGate) =>
+      _thumbnails ??= ThumbnailRunner(
+        dbPath: _dbPath,
+        thumbsDirPath: _thumbsDirPath,
+        auth: () => (_rcloneConfPath, _remoteName),
+        rateGate: rateGate,
+      );
 
   static String get _home => requireHomeDir();
 
@@ -107,17 +126,17 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
-  Future<VideoQueryResult> queryVideos(VideoQuery query) async {
-    if (!needsFuzzy(query)) return _db.queryVideos(query);
+  Future<FileQueryResult> queryFiles(FileQuery query) async {
+    if (!needsFuzzy(query)) return _db.queryFiles(query);
     // FTS hits are cheap here; only an empty result needs the full-table fuzzy
     // scan, which runs in an isolate with its own connection.
-    final fast = _db.queryVideos(query, fuzzy: false);
+    final fast = _db.queryFiles(query, fuzzy: false);
     if (fast.total > 0) return fast;
     final dbPath = _dbPath, thumbsDir = _thumbsDirPath;
     return Isolate.run(() {
       final db = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbsDir);
       try {
-        return db.queryVideos(query);
+        return db.queryFiles(query);
       } finally {
         db.close();
       }
@@ -132,15 +151,15 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
-  Future<void> markVideoOpened(String videoId) async {
-    _db.markVideoOpened(videoId);
+  Future<void> markFileOpened(String videoId) async {
+    _db.markFileOpened(videoId);
   }
 
   @override
-  Future<String?> resolveLocalVideoPath(String relPath) async {
+  Future<String?> resolveLocalFilePath(String relPath) async {
     // The mount can be an NFS share that stalls, so never stat it on the UI isolate.
     final mount = _mountDirPath;
-    return Isolate.run(() => resolveLocalVideoPathSync(mount, relPath));
+    return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
   }
 
   @override
@@ -195,6 +214,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         thumbSyncConcurrency: _thumbSyncConcurrency,
         retryFailed: retryFailed,
         quiet: quiet,
+        fetchThumbnails: taskCentre == null,
         onStatus: _emitSyncStatus,
         onIsolateSpawned: (isolate) {
           _activeSyncIsolate = isolate;
@@ -218,6 +238,20 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   void _emitSyncStatus(SyncStatus status) {
     _currentSyncStatus = status;
+    final centre = taskCentre;
+    if (centre != null && !_disposed) {
+      centre.batch(() {
+        for (final t in status.pendingThumbs) {
+          enqueueThumbnail(
+            centre,
+            t.id,
+            TaskClass.maintenance,
+            link: t.link,
+            modTime: t.modTime,
+          );
+        }
+      });
+    }
     if (status.phase == SyncPhase.done) {
       _quietFailures = 0;
       _pollsToSkip = 0;
@@ -236,12 +270,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   List<DownloadJob> get currentDownloads => _downloader.currentDownloads;
 
   @override
-  Future<DownloadJob> startDownload(DriveVideo video) {
+  Future<DownloadJob> startDownload(DriveFile video) {
     return _downloader.startDownload(video);
   }
 
   @override
-  Future<DownloadJob> retryDownload(DriveVideo video) {
+  Future<DownloadJob> retryDownload(DriveFile video) {
     return _downloader.retryDownload(video);
   }
 
@@ -277,6 +311,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     _activeSyncIsolate?.kill();
     _activeSyncIsolate = null;
     _db.close();
+    _thumbnails?.close();
     await _downloader.dispose();
     await _syncController.close();
   }

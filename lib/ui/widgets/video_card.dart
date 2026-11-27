@@ -41,7 +41,7 @@ class VideoGridCard extends StatefulWidget {
     required this.onSelect,
   });
 
-  final DriveVideo video;
+  final DriveFile video;
   final String thumbsDirPath;
   final double targetCardWidth;
   final bool selected;
@@ -62,6 +62,35 @@ class VideoGridCard extends StatefulWidget {
 class _VideoGridCardState extends State<VideoGridCard> {
   bool _hovered = false;
   bool _pressed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _askForThumbnail();
+  }
+
+  @override
+  void didUpdateWidget(VideoGridCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final v = widget.video, old = oldWidget.video;
+    if (v.id != old.id || v.thumbStatus != old.thumbStatus) {
+      _askForThumbnail();
+    }
+  }
+
+  /// A card built without its JPEG asks for it ahead of the backlog.
+  void _askForThumbnail() {
+    final v = widget.video;
+    if (v.thumbStatus != 'pending' ||
+        !(v.isVideo || v.isImage) ||
+        ThumbnailImage.hasLanded(v.id)) {
+      return;
+    }
+    // Enqueueing notifies listeners, which must not happen during build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ThumbnailRequests.of(context)?.call(v.id);
+    });
+  }
 
   Future<void> _showContextMenu(Offset globalPosition) async {
     widget.onSelect();

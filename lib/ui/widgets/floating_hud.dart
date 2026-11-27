@@ -4,31 +4,87 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
+import '../../core/tasks/task_models.dart';
+import '../../data/transfer_runner.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
+import 'task_panel.dart';
 import '../utils/formatters.dart';
+
+/// Most task rows the compact view lists; the rest live in the task panel.
+const int hudMaxRows = 3;
 
 /// Floating bottom-right Liquid Glass HUD pill (`GlassVariant.hud`).
 ///
-/// Animates in/out with a spring slide-up + fade + scale transition, renders
-/// live incremental [SyncStatus] progress (auto-dismissed after 4s on
-/// completion) and active/recent multi-stream [DownloadJob]s with a subtle
-/// moving sheen progress bar, MB/s speed, ETA, Cancel, Reveal, and Retry
-/// actions on failed downloads.
-class FloatingHud extends StatelessWidget {
+/// Compact task view: live [SyncStatus] progress (auto-dismissed on
+/// completion), a count header with one aggregate progress bar, and at most
+/// [hudMaxRows] rows for running downloads and ones that need attention.
+/// Background maintenance (thumbnails) alone never raises it; "All tasks"
+/// opens the full task panel.
+class FloatingHud extends StatefulWidget {
   const FloatingHud({
     super.key,
     required this.controller,
     required this.hostBridge,
+    required this.onOpenTaskPanel,
   });
 
   final GalleryController controller;
   final HostPlatformBridge hostBridge;
+  final VoidCallback onOpenTaskPanel;
 
   @override
-  Widget build(BuildContext context) {
-    final visible = controller.showHud;
+  State<FloatingHud> createState() => _FloatingHudState();
+}
+
+class _FloatingHudState extends State<FloatingHud> {
+  /// Cancelled rows the user cleared from the HUD. UI-only: it never touches
+  /// the task centre, so paused downloads are never cancelled by Clear.
+  final Set<String> _cleared = <String>{};
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller.taskCentre,
+    builder: (context, _) => _buildHud(),
+  );
+
+  Widget _buildHud() {
+    final controller = widget.controller;
+    final live = controller.taskCentre.live;
+    final byFile = <String, TaskRecord>{
+      for (final t in live)
+        if (t.kind == TransferRunner.kindName) t.args['fileId']! as String: t,
+    };
+    final jobs = controller.downloads;
+    _cleared.retainAll(<String>{
+      for (final j in jobs)
+        if (j.state == DownloadState.cancelled) j.id,
+    });
+
+    final attention = <DownloadJob>[
+      for (final j in jobs)
+        if (j.state == DownloadState.error ||
+            (j.state == DownloadState.cancelled && !_cleared.contains(j.id)))
+          j,
+    ];
+    final running = <DownloadJob>[
+      for (final j in jobs)
+        if (j.state == DownloadState.downloading &&
+            (byFile[j.id]?.state ?? TaskState.running) == TaskState.running)
+          j,
+    ];
+    final rows = <DownloadJob>[...attention, ...running].take(hudMaxRows);
+    final active = byFile.values
+        .where(
+          (t) =>
+              t.state == TaskState.running ||
+              t.state == TaskState.queued ||
+              t.state == TaskState.retrying,
+        )
+        .toList();
+    final visible =
+        controller.showSyncInHud || rows.isNotEmpty || active.isNotEmpty;
 
     return AnimatedSwitcher(
       duration: GlassMotion.slow,
@@ -73,7 +129,17 @@ class FloatingHud extends StatelessWidget {
           ? _FloatingHudCard(
               key: const ValueKey<String>('floating_hud_visible'),
               controller: controller,
-              hostBridge: hostBridge,
+              hostBridge: widget.hostBridge,
+              rows: rows.toList(),
+              byFile: byFile,
+              live: live,
+              active: active,
+              clearable: attention
+                  .where((j) => j.state == DownloadState.cancelled)
+                  .map((j) => j.id)
+                  .toList(),
+              onClear: (ids) => setState(() => _cleared.addAll(ids)),
+              onOpenTaskPanel: widget.onOpenTaskPanel,
             )
           : const SizedBox.shrink(key: ValueKey<String>('floating_hud_hidden')),
     );
@@ -85,19 +151,66 @@ class _FloatingHudCard extends StatelessWidget {
     super.key,
     required this.controller,
     required this.hostBridge,
+    required this.rows,
+    required this.byFile,
+    required this.live,
+    required this.active,
+    required this.clearable,
+    required this.onClear,
+    required this.onOpenTaskPanel,
   });
 
   final GalleryController controller;
   final HostPlatformBridge hostBridge;
+  final List<DownloadJob> rows;
+  final Map<String, TaskRecord> byFile;
+  final List<TaskRecord> live;
+  final List<TaskRecord> active;
+  final List<String> clearable;
+  final ValueChanged<List<String>> onClear;
+  final VoidCallback onOpenTaskPanel;
+
+  /// Bytes over bytes of every running or queued download, or null while no
+  /// size is known.
+  double? _aggregateProgress() {
+    var done = 0.0;
+    var total = 0.0;
+    for (final t in active) {
+      final size = ((t.args['size'] as int?) ?? 0).toDouble();
+      final pr = controller.transfers?.progressOf(t.id);
+      total += (pr?.total ?? size).toDouble();
+      done += pr?.bytes.toDouble() ?? (t.progress ?? 0) * size;
+    }
+    return total > 0 ? done / total : null;
+  }
+
+  String _header() {
+    final downloading = active.where((t) => t.state == TaskState.running);
+    final queued = live.where(
+      (t) =>
+          !isThumbnailTask(t) &&
+          (t.state == TaskState.queued || t.state == TaskState.retrying),
+    );
+    final thumbs = live.where(
+      (t) =>
+          isThumbnailTask(t) &&
+          (t.state == TaskState.queued ||
+              t.state == TaskState.running ||
+              t.state == TaskState.retrying),
+    );
+    final parts = <String>[
+      if (downloading.isNotEmpty) '${downloading.length} downloading',
+      if (queued.isNotEmpty) '${queued.length} queued',
+      if (thumbs.isNotEmpty) '${thumbs.length} thumbnails',
+    ];
+    return parts.isEmpty ? 'Downloads' : parts.join(' · ');
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final showSync = controller.showSyncInHud;
-    final downloads = controller.downloads;
-    final hasFinishedDownloads = downloads.any(
-      (d) => d.state != DownloadState.downloading,
-    );
+    final showTasks = rows.isNotEmpty || active.isNotEmpty;
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 384, minWidth: 286),
@@ -122,7 +235,7 @@ class _FloatingHudCard extends StatelessWidget {
                       unawaited(controller.openOauthRecoveryTerminal()),
                   onDismiss: controller.dismissSyncBanner,
                 ),
-              if (showSync && downloads.isNotEmpty)
+              if (showSync && showTasks)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     vertical: GlassSpace.smPlus,
@@ -133,7 +246,7 @@ class _FloatingHudCard extends StatelessWidget {
                     color: palette.hairlineBorder,
                   ),
                 ),
-              if (downloads.isNotEmpty) ...<Widget>[
+              if (showTasks) ...<Widget>[
                 Row(
                   children: <Widget>[
                     Icon(
@@ -144,7 +257,9 @@ class _FloatingHudCard extends StatelessWidget {
                     const SizedBox(width: GlassSpace.xsPlus),
                     Expanded(
                       child: Text(
-                        'Downloads → ~/Downloads',
+                        _header(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: GlassType.caption,
                           fontWeight: FontWeight.w600,
@@ -152,12 +267,12 @@ class _FloatingHudCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (hasFinishedDownloads)
+                    if (clearable.isNotEmpty)
                       GlassPressable(
                         key: const Key('hud_clear_downloads_button'),
-                        onTap: controller.clearFinishedDownloads,
+                        onTap: () => onClear(clearable),
                         builder: (context, _, _) => Text(
-                          'Clear Finished',
+                          'Clear',
                           style: TextStyle(
                             fontSize: GlassType.caption,
                             fontWeight: FontWeight.w500,
@@ -165,35 +280,38 @@ class _FloatingHudCard extends StatelessWidget {
                           ),
                         ),
                       ),
+                    const SizedBox(width: GlassSpace.sm),
+                    GlassPill(
+                      key: const Key('hud_open_task_panel'),
+                      chip: true,
+                      label: 'All tasks',
+                      onTap: onOpenTaskPanel,
+                    ),
                   ],
                 ),
-                const SizedBox(height: GlassSpace.sm),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 210),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        for (var i = 0; i < downloads.length; i++) ...<Widget>[
-                          if (i > 0) const SizedBox(height: GlassSpace.sm),
-                          _DownloadJobRow(
-                            job: downloads[i],
-                            palette: palette,
-                            onCancel: () => unawaited(
-                              controller.cancelDownload(downloads[i].id),
-                            ),
-                            onRetry: () => unawaited(
-                              controller.retryDownload(downloads[i]),
-                            ),
-                            onReveal: () => unawaited(
-                              controller.revealDownloadInFinder(downloads[i]),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+                if (active.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: GlassSpace.sm),
+                  SheenProgressBar(
+                    progress: _aggregateProgress(),
+                    color: palette.accent,
+                    trackColor: palette.controlHoverSurface,
                   ),
-                ),
+                ],
+                for (final job in rows) ...<Widget>[
+                  const SizedBox(height: GlassSpace.sm),
+                  _DownloadJobRow(
+                    job: job,
+                    task: byFile[job.id],
+                    palette: palette,
+                    onCancel: () =>
+                        unawaited(controller.cancelDownload(job.id)),
+                    onRetry: () => unawaited(controller.retryDownload(job)),
+                    onResume: () {
+                      final t = byFile[job.id];
+                      if (t != null) controller.taskCentre.resume(t.id);
+                    },
+                  ),
+                ],
               ],
             ],
           ),
@@ -334,7 +452,7 @@ class _SyncHudSection extends StatelessWidget {
         ),
         if (status.running) ...<Widget>[
           const SizedBox(height: GlassSpace.sm),
-          _SheenProgressBar(
+          SheenProgressBar(
             progress: status.totalToFetch > 0 ? status.progress : null,
             color: palette.accent,
             trackColor: palette.controlHoverSurface,
@@ -348,26 +466,25 @@ class _SyncHudSection extends StatelessWidget {
 class _DownloadJobRow extends StatelessWidget {
   const _DownloadJobRow({
     required this.job,
+    required this.task,
     required this.palette,
     required this.onCancel,
     required this.onRetry,
-    required this.onReveal,
+    required this.onResume,
   });
 
   final DownloadJob job;
+  final TaskRecord? task;
   final DriveGlassPalette palette;
   final VoidCallback onCancel;
   final VoidCallback onRetry;
-  final VoidCallback onReveal;
+  final VoidCallback onResume;
 
   @override
   Widget build(BuildContext context) {
     final isDownloading = job.state == DownloadState.downloading;
-    final isDone = job.state == DownloadState.done;
     final isError = job.state == DownloadState.error;
-    final isRetryable =
-        job.state == DownloadState.error ||
-        job.state == DownloadState.cancelled;
+    final isPaused = task?.state == TaskState.paused;
     final eta = formatEta(job.etaSeconds);
     final pct = job.progress != null ? '${(job.progress! * 100).round()}%' : '';
 
@@ -426,7 +543,17 @@ class _DownloadJobRow extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (isDownloading)
+              if (!isDownloading)
+                GlassPill(
+                  key: isPaused
+                      ? Key('hud_resume_download_${job.id}')
+                      : Key('hud_retry_download_${job.id}'),
+                  chip: true,
+                  label: isPaused ? 'Resume' : 'Retry',
+                  onTap: isPaused ? onResume : onRetry,
+                ),
+              if (isDownloading || isError) ...<Widget>[
+                if (!isDownloading) const SizedBox(width: GlassSpace.xsPlus),
                 Tooltip(
                   message: 'Cancel download',
                   child: GlassPressable(
@@ -438,61 +565,13 @@ class _DownloadJobRow extends StatelessWidget {
                       color: palette.textTertiary,
                     ),
                   ),
-                )
-              else if (isDone)
-                Tooltip(
-                  message: 'Reveal in Finder',
-                  child: GlassPressable(
-                    onTap: onReveal,
-                    builder: (context, _, _) => Icon(
-                      Icons.check_circle_rounded,
-                      size: 16,
-                      color: palette.statusGreen,
-                    ),
-                  ),
-                )
-              else if (isRetryable) ...<Widget>[
-                Tooltip(
-                  message: 'Retry download',
-                  child: GlassPressable(
-                    key: Key('hud_retry_download_${job.id}'),
-                    onTap: onRetry,
-                    builder: (context, _, _) => Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: GlassSpace.sm,
-                        vertical: GlassSpace.xxs,
-                      ),
-                      decoration: BoxDecoration(
-                        color: palette.accentSoft,
-                        borderRadius: BorderRadius.circular(GlassRadii.pill),
-                        border: Border.all(
-                          color: palette.accentBorder,
-                          width: 0.7,
-                        ),
-                      ),
-                      child: Text(
-                        'Retry',
-                        style: TextStyle(
-                          fontSize: GlassType.caption,
-                          fontWeight: FontWeight.w600,
-                          color: palette.accent,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: GlassSpace.xsPlus),
-                Icon(
-                  isError ? Icons.error_rounded : Icons.remove_circle_rounded,
-                  size: 15,
-                  color: isError ? palette.statusRed : palette.textTertiary,
                 ),
               ],
             ],
           ),
           if (isDownloading) ...<Widget>[
             const SizedBox(height: GlassSpace.xsPlus),
-            _SheenProgressBar(
+            SheenProgressBar(
               progress: job.progress,
               color: palette.accent,
               trackColor: palette.controlHoverSurface,
@@ -519,8 +598,9 @@ class _DownloadJobRow extends StatelessWidget {
 
 /// Smooth animated progress bar with a moving translucent sheen during active
 /// downloads or incremental thumbnail sync.
-class _SheenProgressBar extends StatefulWidget {
-  const _SheenProgressBar({
+class SheenProgressBar extends StatefulWidget {
+  const SheenProgressBar({
+    super.key,
     required this.progress,
     required this.color,
     required this.trackColor,
@@ -533,10 +613,10 @@ class _SheenProgressBar extends StatefulWidget {
   final double height;
 
   @override
-  State<_SheenProgressBar> createState() => _SheenProgressBarState();
+  State<SheenProgressBar> createState() => _SheenProgressBarState();
 }
 
-class _SheenProgressBarState extends State<_SheenProgressBar>
+class _SheenProgressBarState extends State<SheenProgressBar>
     with SingleTickerProviderStateMixin {
   AnimationController? _sheenController;
 

@@ -1,12 +1,17 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/logging/app_logger.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/perf/perf_marks.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../../core/services/drive_library_service.dart';
+import '../../core/tasks/task_models.dart';
+import '../../data/task_centre.dart';
+import '../../data/thumbnail_fetcher.dart';
+import '../../data/transfer_runner.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/thumbnail_image.dart';
@@ -36,12 +41,23 @@ class GalleryController extends ChangeNotifier {
     required this.libraryService,
     required this.hostBridge,
     required this.mountController,
-  }) : _syncStatus = libraryService.currentSyncStatus,
-       _downloads = List<DownloadJob>.of(libraryService.currentDownloads);
+    required this.taskCentre,
+    this.transfers,
+    this.rcRemountCheck,
+  }) : _syncStatus = libraryService.currentSyncStatus;
 
   final DriveLibraryService libraryService;
   final HostPlatformBridge hostBridge;
   final MountController mountController;
+
+  /// Downloads (and later all background work) run here.
+  final TaskCentre taskCentre;
+
+  /// Source of byte-level progress for running downloads.
+  final TransferRunner? transfers;
+
+  /// True when rc is unreachable and the deployed mount script lacks `--rc`.
+  final Future<bool> Function()? rcRemountCheck;
 
   static const double minCardWidth = 160.0;
   static const double maxCardWidth = 360.0;
@@ -58,7 +74,6 @@ class GalleryController extends ChangeNotifier {
   StreamSubscription<P3ColorData>? _accentP3Sub;
   StreamSubscription<int>? _accentArgbSub;
   StreamSubscription<SyncStatus>? _syncSub;
-  StreamSubscription<List<DownloadJob>>? _downloadsSub;
 
   Timer? _searchDebounce;
   Timer? _syncAutoDismissTimer;
@@ -81,19 +96,24 @@ class GalleryController extends ChangeNotifier {
   bool _isUpdatingHost = false;
   bool _isApplyingSettings = false;
   bool _isResettingSettings = false;
-  final Set<String> _inFlightDownloadIds = <String>{};
 
   bool _disposed = false;
   bool _wasSyncRunning = false;
 
   FolderTreeResult? _folderTree;
   final Set<String> _expandedFolderIds = <String>{};
-  VideoQuery _query = const VideoQuery();
-  VideoQueryResult? _queryResult;
+  FileQuery _query = const FileQuery();
+  FileQueryResult? _queryResult;
   LibraryStats? _stats;
   MountStatus? _mountStatus;
   SyncStatus _syncStatus;
-  List<DownloadJob> _downloads;
+
+  /// Live download tasks plus cancelled ones, in first-seen order.
+  final Map<int, TaskRecord> _transfers = <int, TaskRecord>{};
+  int _transfersSig = 0;
+  bool _thumbsBusy = false;
+  Timer? _thumbsSettledTimer;
+  bool _rcRemountNeeded = false;
   RcloneBackendSettings _backendSettings = RcloneBackendSettings.defaults();
   List<String> _availableRemotes = const <String>['gdrive'];
   String _recentMountLogs = '';
@@ -113,7 +133,7 @@ class GalleryController extends ChangeNotifier {
   bool _isLoadingVideos = false;
   bool _isLoadingLogs = false;
   bool _settingsOpen = false;
-  DriveVideo? _inspectorVideo;
+  DriveFile? _inspectorVideo;
   String? _loadError;
   final List<GalleryToast> _toasts = <GalleryToast>[];
 
@@ -121,12 +141,14 @@ class GalleryController extends ChangeNotifier {
   FolderTreeResult? get folderTree => _folderTree;
   Set<String> get expandedFolderIds =>
       Set<String>.unmodifiable(_expandedFolderIds);
-  VideoQuery get query => _query;
-  VideoQueryResult? get queryResult => _queryResult;
+  FileQuery get query => _query;
+  FileQueryResult? get queryResult => _queryResult;
   LibraryStats? get stats => _stats;
   MountStatus? get mountStatus => _mountStatus;
   SyncStatus get syncStatus => _syncStatus;
-  List<DownloadJob> get downloads => List<DownloadJob>.unmodifiable(_downloads);
+  List<DownloadJob> get downloads =>
+      List<DownloadJob>.unmodifiable(_transfers.values.map(_jobFor));
+  bool get rcRemountNeeded => _rcRemountNeeded;
   RcloneBackendSettings get backendSettings => _backendSettings;
   List<String> get availableRemotes =>
       List<String>.unmodifiable(_availableRemotes);
@@ -146,11 +168,11 @@ class GalleryController extends ChangeNotifier {
   bool get isApplyingSettings => _isApplyingSettings;
   bool get isResettingSettings => _isResettingSettings;
   bool get settingsOpen => _settingsOpen;
-  DriveVideo? get inspectorVideo => _inspectorVideo;
+  DriveFile? get inspectorVideo => _inspectorVideo;
   String? get loadError => _loadError;
   List<GalleryToast> get toasts => List<GalleryToast>.unmodifiable(_toasts);
 
-  List<DriveVideo> get videos => _queryResult?.videos ?? const <DriveVideo>[];
+  List<DriveFile> get videos => _queryResult?.files ?? const <DriveFile>[];
   List<SubfolderCard> get subfolders =>
       _queryResult?.subfolders ?? const <SubfolderCard>[];
   List<BreadcrumbItem> get breadcrumbs =>
@@ -159,7 +181,7 @@ class GalleryController extends ChangeNotifier {
       _queryResult?.matchedTerms ?? const <String>[];
   int get queryElapsedMs => _queryResult?.queryElapsedMs ?? 0;
 
-  DriveVideo? get selectedVideo {
+  DriveFile? get selectedVideo {
     final idx = _selectedVideoIndex;
     final list = videos;
     if (idx == null || idx < 0 || idx >= list.length) return null;
@@ -196,7 +218,7 @@ class GalleryController extends ChangeNotifier {
         _syncStatus.phase == SyncPhase.error;
   }
 
-  bool get showHud => showSyncInHud || _downloads.isNotEmpty;
+  bool get showHud => showSyncInHud || _transfers.isNotEmpty;
 
   void _applyAccentColor(Color next) {
     if (_disposed) return;
@@ -216,11 +238,7 @@ class GalleryController extends ChangeNotifier {
     });
 
     _syncSub = libraryService.syncStatusStream.listen(_handleSyncStatus);
-    _downloadsSub = libraryService.downloadsStream.listen((jobs) {
-      if (_disposed) return;
-      _downloads = List<DownloadJob>.of(jobs);
-      _notify();
-    });
+    taskCentre.addListener(_onTasksChanged);
 
     try {
       final p3 = await hostBridge.getAccentColorP3();
@@ -253,6 +271,7 @@ class GalleryController extends ChangeNotifier {
         refreshMountStatus(),
         loadRecentSearches(),
         _runVideoQuery(),
+        taskCentre.restore(),
       ]);
 
       if (!_disposed && _backendSettings.autoSyncOnLaunch) {
@@ -476,7 +495,7 @@ class GalleryController extends ChangeNotifier {
 
     try {
       final perf = PerfMarks.stopwatch();
-      final result = await libraryService.queryVideos(_query);
+      final result = await libraryService.queryFiles(_query);
       if (perf != null) {
         PerfMarks.mark(
           'query',
@@ -487,10 +506,10 @@ class GalleryController extends ChangeNotifier {
       if (_disposed || token != _queryToken) return;
       _queryResult = result;
       if (_selectedVideoIndex != null &&
-          _selectedVideoIndex! >= result.videos.length) {
-        _selectedVideoIndex = result.videos.isEmpty
+          _selectedVideoIndex! >= result.files.length) {
+        _selectedVideoIndex = result.files.isEmpty
             ? null
-            : result.videos.length - 1;
+            : result.files.length - 1;
       }
       _updateWindowTitle(result);
     } catch (e, st) {
@@ -505,7 +524,7 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  void _updateWindowTitle(VideoQueryResult result) {
+  void _updateWindowTitle(FileQueryResult result) {
     final title = result.breadcrumbs.isNotEmpty
         ? result.breadcrumbs.last.name
         : scopeDisplayName(_query.scope);
@@ -742,7 +761,7 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  Future<void> playVideo(DriveVideo video) async {
+  Future<void> playVideo(DriveFile video) async {
     if (!video.inMyDrive) {
       final opened = await hostBridge.openUrl(video.driveWebUrl);
       if (_disposed) return;
@@ -768,7 +787,7 @@ class GalleryController extends ChangeNotifier {
       return;
     }
 
-    final localPath = await libraryService.resolveLocalVideoPath(video.relPath);
+    final localPath = await libraryService.resolveLocalFilePath(video.relPath);
     if (_disposed) return;
     if (localPath == null || localPath.isEmpty) {
       showToast(
@@ -790,7 +809,7 @@ class GalleryController extends ChangeNotifier {
       usedFallback = launched;
     }
 
-    await libraryService.markVideoOpened(video.id);
+    await libraryService.markFileOpened(video.id);
     if (_disposed) return;
 
     if (usedFallback) {
@@ -823,7 +842,7 @@ class GalleryController extends ChangeNotifier {
     if (file.isVideo) return playVideo(file);
     final native = file.mimeType.startsWith('application/vnd.google-apps');
     if (!native && file.inMyDrive && await mountController.ensureMounted()) {
-      final path = await libraryService.resolveLocalVideoPath(file.relPath);
+      final path = await libraryService.resolveLocalFilePath(file.relPath);
       if (_disposed) return;
       if (path != null && path.isNotEmpty) {
         await hostBridge.showQuickLook(path);
@@ -833,7 +852,7 @@ class GalleryController extends ChangeNotifier {
     await openInDriveWeb(file);
   }
 
-  Future<void> quickLookVideo(DriveVideo video) async {
+  Future<void> quickLookVideo(DriveFile video) async {
     if (!video.inMyDrive) {
       openInspector(video);
       return;
@@ -847,7 +866,7 @@ class GalleryController extends ChangeNotifier {
       return;
     }
 
-    final localPath = await libraryService.resolveLocalVideoPath(video.relPath);
+    final localPath = await libraryService.resolveLocalFilePath(video.relPath);
     if (_disposed) return;
     if (localPath == null || localPath.isEmpty) {
       openInspector(video);
@@ -857,7 +876,7 @@ class GalleryController extends ChangeNotifier {
     await hostBridge.showQuickLook(localPath);
   }
 
-  Future<void> revealVideoInFinder(DriveVideo video) async {
+  Future<void> revealVideoInFinder(DriveFile video) async {
     if (!video.inMyDrive) {
       showToast(
         'Shared web-only videos are not mounted locally.',
@@ -877,7 +896,7 @@ class GalleryController extends ChangeNotifier {
       return;
     }
 
-    final localPath = await libraryService.resolveLocalVideoPath(video.relPath);
+    final localPath = await libraryService.resolveLocalFilePath(video.relPath);
     if (_disposed) return;
     if (localPath == null || localPath.isEmpty) {
       showToast('File not found on RcloneDrive.', isError: true);
@@ -890,12 +909,10 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  Future<void> copyVideoPath(DriveVideo video) async {
+  Future<void> copyVideoPath(DriveFile video) async {
     String text;
     if (video.inMyDrive) {
-      final resolved = await libraryService.resolveLocalVideoPath(
-        video.relPath,
-      );
+      final resolved = await libraryService.resolveLocalFilePath(video.relPath);
       if (resolved != null && resolved.isNotEmpty) {
         text = resolved;
       } else {
@@ -914,7 +931,7 @@ class GalleryController extends ChangeNotifier {
     showToast('Copied path to clipboard');
   }
 
-  Future<void> openInDriveWeb(DriveVideo video) async {
+  Future<void> openInDriveWeb(DriveFile video) async {
     final ok = await hostBridge.openUrl(video.driveWebUrl);
     if (_disposed) return;
     if (ok) {
@@ -924,7 +941,7 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  Future<void> startDownload(DriveVideo video) async {
+  Future<void> startDownload(DriveFile video) async {
     if (!video.inMyDrive) {
       showToast(
         'Direct download is only supported for My Drive videos.',
@@ -932,74 +949,158 @@ class GalleryController extends ChangeNotifier {
       );
       return;
     }
-    if (_inFlightDownloadIds.contains(video.id)) return;
-    _inFlightDownloadIds.add(video.id);
-    try {
-      await libraryService.startDownload(video);
-      if (!_disposed) {
-        showToast(
-          'Downloading "${video.name}" to ${_backendSettings.downloadsDir}',
-        );
-      }
-    } catch (e, st) {
-      AppLogger.instance.error(
-        'GalleryController',
-        'Start download error',
-        e,
-        st,
+    if (_enqueueDownload(video)) {
+      showToast(
+        'Downloading "${video.name}" to ${_backendSettings.downloadsDir}',
       );
-      showToast('Download failed: $e', isError: true);
-    } finally {
-      _inFlightDownloadIds.remove(video.id);
     }
   }
 
   Future<void> retryDownload(DownloadJob job) async {
-    if (_inFlightDownloadIds.contains(job.id)) return;
-    _inFlightDownloadIds.add(job.id);
-    try {
-      final matching = videos.where((v) => v.id == job.id).firstOrNull;
-      final video =
-          matching ??
-          DriveVideo(
-            id: job.id,
-            name: job.name,
-            parentId: null,
-            relPath: job.relPath,
-            inMyDrive: true,
-            mimeType: 'video/mp4',
-            size: job.totalBytes,
-            modifiedTime: '',
-            durationMs: 0,
-            width: 0,
-            height: 0,
-            thumbStatus: 'ok',
-            lastOpened: 0,
-          );
-      await libraryService.retryDownload(video);
-      if (!_disposed) {
-        showToast('Retrying download: ${job.name}');
-      }
-    } catch (e, st) {
-      AppLogger.instance.error(
-        'GalleryController',
-        'Retry download error',
-        e,
-        st,
-      );
-      showToast('Retry download failed: $e', isError: true);
-    } finally {
-      _inFlightDownloadIds.remove(job.id);
-    }
+    final video =
+        videos.where((v) => v.id == job.id).firstOrNull ??
+        DriveFile(
+          id: job.id,
+          name: job.name,
+          parentId: null,
+          relPath: job.relPath,
+          inMyDrive: true,
+          mimeType: 'video/mp4',
+          size: job.totalBytes,
+          modifiedTime: '',
+          durationMs: 0,
+          width: 0,
+          height: 0,
+          thumbStatus: 'ok',
+          lastOpened: 0,
+        );
+    if (_enqueueDownload(video)) showToast('Retrying download: ${job.name}');
   }
 
   Future<void> cancelDownload(String videoId) async {
-    await libraryService.cancelDownload(videoId);
+    final t = _liveTransfer(videoId);
+    if (t == null) return;
+    taskCentre.cancel(t.id);
     showToast('Download cancelled');
   }
 
-  void clearFinishedDownloads() {
-    libraryService.clearFinishedDownloads();
+  /// Resumes a failed or paused download, or queues a new one. A running or
+  /// queued download of the same file is left as it is.
+  bool _enqueueDownload(DriveFile video) {
+    try {
+      final t = _liveTransfer(video.id);
+      if (t != null &&
+          (t.state == TaskState.failed || t.state == TaskState.paused)) {
+        taskCentre.retry(t.id);
+      } else {
+        taskCentre.enqueue(
+          TransferRunner.kindName,
+          key: 'download:${video.id}',
+          cls: TaskClass.transfer,
+          args: downloadArgs(video, _backendSettings),
+        );
+      }
+      return true;
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'Download error', e, st);
+      showToast('Download failed: $e', isError: true);
+      return false;
+    }
+  }
+
+  TaskRecord? _liveTransfer(String fileId) => taskCentre.live
+      .where(
+        (t) => t.kind == TransferRunner.kindName && t.args['fileId'] == fileId,
+      )
+      .firstOrNull;
+
+  void _onTasksChanged() {
+    if (_disposed) return;
+    final live = <int, TaskRecord>{};
+    var thumbsBusy = false;
+    for (final t in taskCentre.live) {
+      if (t.kind == TransferRunner.kindName) live[t.id] = t;
+      thumbsBusy |= t.kind == thumbnailKind && !t.state.isTerminal;
+    }
+    // Folder previews and stats read thumb states: refresh once a burst of
+    // thumbnail work settles (cards pick up each JPEG as it lands).
+    if (thumbsBusy) {
+      _thumbsSettledTimer?.cancel();
+    } else if (_thumbsBusy) {
+      _thumbsSettledTimer = Timer(const Duration(seconds: 3), () {
+        if (!_disposed) unawaited(refreshAllAfterSync());
+      });
+    }
+    _thumbsBusy = thumbsBusy;
+    // Done rows leave at once; cancelled ones stay (until the same file runs
+    // again) so the HUD can offer them under Clear.
+    _transfers.removeWhere(
+      (id, t) => !live.containsKey(id) && t.state != TaskState.cancelled,
+    );
+    for (final t in live.values) {
+      if (_transfers.containsKey(t.id)) continue;
+      // A new run of the same file replaces its finished row.
+      _transfers.removeWhere((_, o) => o.args['fileId'] == t.args['fileId']);
+      _transfers[t.id] = t;
+    }
+    // Thumbnail tasks churn by the thousand: rebuild only for downloads.
+    final sig = Object.hashAll([
+      taskCentre.queuePaused,
+      for (final t in _transfers.values) Object.hash(t.id, t.state, t.progress),
+    ]);
+    if (sig == _transfersSig) return;
+    _transfersSig = sig;
+    _notify();
+  }
+
+  DownloadJob _jobFor(TaskRecord t) {
+    final a = t.args;
+    final size = (a['size'] as int?) ?? 0;
+    final name = a['name']! as String;
+    final pr = transfers?.progressOf(t.id);
+    final state = switch (t.state) {
+      TaskState.done => DownloadState.done,
+      TaskState.cancelled => DownloadState.cancelled,
+      TaskState.failed || TaskState.paused => DownloadState.error,
+      _ => DownloadState.downloading,
+    };
+    return DownloadJob(
+      id: a['fileId']! as String,
+      name: name,
+      relPath: a['relPath']! as String,
+      destPath: p.join(a['dir']! as String, t.resume['dst'] as String? ?? name),
+      state: state,
+      startedAt: t.createdAt,
+      bytesTransferred:
+          pr?.bytes ??
+          (state == DownloadState.done
+              ? size
+              : ((t.progress ?? 0) * size).round()),
+      totalBytes: pr?.total ?? size,
+      speedBytesPerSec: pr?.speed ?? 0,
+      etaSeconds: pr?.etaSeconds,
+      error: t.state == TaskState.paused ? (t.error ?? 'Paused') : t.error,
+    );
+  }
+
+  /// Running rc jobs die with a remount: pause them first, resume after.
+  List<int> _pauseRunningTransfers() {
+    final ids = <int>[
+      for (final t in taskCentre.live)
+        if (t.kind == TransferRunner.kindName && t.state == TaskState.running)
+          t.id,
+    ];
+    ids.forEach(taskCentre.pause);
+    return ids;
+  }
+
+  Future<void> refreshRcRemountNotice() async {
+    final check = rcRemountCheck;
+    if (check == null) return;
+    final needed = _backendSettings.enableRc && await check();
+    if (_disposed || needed == _rcRemountNeeded) return;
+    _rcRemountNeeded = needed;
+    _notify();
   }
 
   Future<void> revealDownloadInFinder(DownloadJob job) async {
@@ -1021,6 +1122,7 @@ class GalleryController extends ChangeNotifier {
         loadBackendSettings(),
         refreshAvailableRemotes(),
         refreshRecentMountLogs(),
+        refreshRcRemountNotice(),
       ]),
     );
   }
@@ -1039,7 +1141,7 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  void openInspector(DriveVideo video) {
+  void openInspector(DriveFile video) {
     _inspectorVideo = video;
     _settingsOpen = false;
     _searchPopoverOpen = false;
@@ -1056,6 +1158,7 @@ class GalleryController extends ChangeNotifier {
     if (_isMountBusy) return;
     _isMountBusy = true;
     _notify();
+    final paused = _pauseRunningTransfers();
     try {
       final status = await mountController.startOrRestartMount();
       if (_disposed) return;
@@ -1075,9 +1178,11 @@ class GalleryController extends ChangeNotifier {
       );
       showToast('Mount error: $e', isError: true);
     } finally {
+      paused.forEach(taskCentre.resume);
       if (!_disposed) {
         _isMountBusy = false;
         _notify();
+        unawaited(refreshRcRemountNotice());
       }
     }
   }
@@ -1117,6 +1222,7 @@ class GalleryController extends ChangeNotifier {
     _lastApplyResult = null;
     _notify();
 
+    final paused = _pauseRunningTransfers();
     try {
       final result = await mountController.applySettingsAndRemount(settings);
       if (_disposed) return null;
@@ -1150,9 +1256,11 @@ class GalleryController extends ChangeNotifier {
       showToast('Failed to apply settings: $e', isError: true);
       return null;
     } finally {
+      paused.forEach(taskCentre.resume);
       if (!_disposed) {
         _isApplyingSettings = false;
         _notify();
+        unawaited(refreshRcRemountNotice());
       }
     }
   }
@@ -1260,6 +1368,7 @@ class GalleryController extends ChangeNotifier {
     _disposed = true;
     _searchDebounce?.cancel();
     _syncAutoDismissTimer?.cancel();
+    _thumbsSettledTimer?.cancel();
     for (final timer in _toastTimers.values) {
       timer.cancel();
     }
@@ -1267,7 +1376,7 @@ class GalleryController extends ChangeNotifier {
     unawaited(_accentP3Sub?.cancel());
     unawaited(_accentArgbSub?.cancel());
     unawaited(_syncSub?.cancel());
-    unawaited(_downloadsSub?.cancel());
+    taskCentre.removeListener(_onTasksChanged);
     accentColorNotifier.dispose();
     super.dispose();
   }

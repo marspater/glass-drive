@@ -20,7 +20,7 @@ class VideoInspectorSheet extends StatelessWidget {
     required this.hostBridge,
   });
 
-  final DriveVideo video;
+  final DriveFile video;
   final GalleryController controller;
   final HostPlatformBridge hostBridge;
 

@@ -1,0 +1,553 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import '../core/tasks/task_models.dart';
+import 'drive_rate_gate.dart';
+import 'task_store.dart';
+
+/// Message on a task that was running when the app quit and could not be
+/// reattached.
+const interruptedMessage = 'Interrupted, Resume restarts the file';
+
+/// Runs at most this many times, then the task is `failed`.
+const maxTaskAttempts = 5;
+
+/// Queues, schedules and persists background work.
+///
+/// [live] holds every non-terminal task plus `failed` ones (until [retry],
+/// [cancel] or [clearFinished]); `done` and `cancelled` tasks leave [live] at
+/// once and remain only in [history] if persistent.
+class TaskCentre extends ChangeNotifier {
+  TaskCentre({
+    required List<TaskRunner> runners,
+    this._store,
+    this._rateGate,
+    DateTime Function()? now,
+    math.Random? random,
+    TimerFactory? timer,
+  }) : _runners = {for (final r in runners) r.kind: r},
+       _now = now ?? DateTime.now,
+       _random = random ?? math.Random(),
+       _timer = timer ?? Timer.new {
+    for (final c in TaskClass.values) {
+      _queues[c] = SplayTreeSet(_compare);
+      _running[c] = 0;
+    }
+  }
+
+  static const scrollSettle = Duration(milliseconds: 250);
+  static final _serveOrder = [...TaskClass.values]
+    ..sort((a, b) => a.rank.compareTo(b.rank));
+
+  final Map<String, TaskRunner> _runners;
+  final TaskStore? _store;
+  final DriveRateGate? _rateGate;
+  final DateTime Function() _now;
+  final math.Random _random;
+  final TimerFactory _timer;
+
+  final _all = <int, TaskRecord>{};
+  final _byKey = <String, TaskRecord>{};
+  final _seq = <int, int>{};
+  final _queues = <TaskClass, SplayTreeSet<TaskRecord>>{};
+  final _running = <TaskClass, int>{};
+  final _runs = <int, _Run>{};
+  var _nextSeq = 0;
+  var _nextLocalId = -1;
+  var _queuePaused = false;
+  var _scrolling = false;
+  var _onBattery = false;
+  Timer? _wakeTimer;
+  Timer? _scrollTimer;
+  var _disposed = false;
+  var _pumping = false;
+  var _repump = false;
+
+  List<TaskRecord>? _liveCache;
+  var _batchDepth = 0;
+  var _batchDirty = false;
+  var _flushing = false;
+
+  /// Cached until a task is added or forgotten, so callers can read it on
+  /// every notification without copying.
+  List<TaskRecord> get live => _liveCache ??= List.unmodifiable(_all.values);
+  bool get queuePaused => _queuePaused;
+
+  /// Terminal persistent tasks, newest first.
+  Future<List<TaskRecord>> history({int limit = 100}) async =>
+      _store?.history(limit: limit) ?? const [];
+
+  /// Loads non-terminal rows from the DB, prunes old terminal rows, and sends
+  /// rows left `running` through [TaskRunner.reattach]. Call once at launch.
+  Future<void> restore() async {
+    final store = _store;
+    if (store == null) return;
+    store.prune(_now());
+    for (final t in store.loadLive()) {
+      if (_all.containsKey(t.id)) continue;
+      _seq[t.id] = _nextSeq++;
+      _all[t.id] = t;
+      _liveCache = null;
+      _byKey.putIfAbsent(t.key, () => t);
+      switch (t.state) {
+        case TaskState.queued || TaskState.retrying:
+          _queues[t.cls]!.add(t);
+        case TaskState.running:
+          await _reattach(t);
+        default:
+          break; // paused stays paused
+      }
+    }
+    _changed();
+    _pump();
+  }
+
+  /// Adds work. A live task with the same [key] is returned instead, raised to
+  /// the higher class (by [TaskClass.rank]) and priority. A running task keeps
+  /// its class.
+  TaskRecord enqueue(
+    String kind, {
+    required String key,
+    required TaskClass cls,
+    int priority = 0,
+    Map<String, Object?> args = const {},
+    bool persistent = true,
+  }) {
+    final existing = _byKey[key];
+    if (existing != null) {
+      _promote(existing, cls, priority);
+      return existing;
+    }
+    final now = _now();
+    final t = TaskRecord(
+      kind: kind,
+      key: key,
+      cls: cls,
+      priority: priority,
+      args: args,
+      persistent: persistent,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final store = _store;
+    t.id = persistent && store != null ? store.insert(t) : _nextLocalId--;
+    _seq[t.id] = _nextSeq++;
+    _all[t.id] = t;
+    _liveCache = null;
+    _byKey[key] = t;
+    _queues[cls]!.add(t);
+    _changed();
+    _pump();
+    return t;
+  }
+
+  /// Runs [body] (typically many [enqueue] calls) and notifies and pumps
+  /// once at the end instead of per task.
+  void batch(void Function() body) {
+    _batchDepth++;
+    try {
+      body();
+    } finally {
+      if (_batchDepth == 1 && _batchDirty) {
+        _batchDirty = false;
+        _flushing = true; // starts inside this pump notify once, below
+        _pump();
+        _flushing = false;
+        _batchDirty = false;
+        _batchDepth--;
+        _changed();
+      } else {
+        _batchDepth--;
+      }
+    }
+  }
+
+  void cancel(int id) {
+    final t = _all[id];
+    if (t == null) return;
+    final run = _runs[id];
+    if (run != null) {
+      _stop(t, run, TaskState.cancelled);
+      return;
+    }
+    _queues[t.cls]!.remove(t);
+    _finish(t, TaskState.cancelled, null);
+    _changed();
+  }
+
+  /// Pauses a queued or retrying task, or stops a running one (it becomes
+  /// `paused` once its run settles).
+  void pause(int id) {
+    final t = _all[id];
+    if (t == null) return;
+    final run = _runs[id];
+    if (run != null) {
+      if (run.stopAs == null) _stop(t, run, TaskState.paused);
+      return;
+    }
+    if (t.state != TaskState.queued && t.state != TaskState.retrying) return;
+    _queues[t.cls]!.remove(t);
+    t
+      ..state = TaskState.paused
+      ..notBefore = null;
+    _persist(t);
+    _changed();
+  }
+
+  /// Requeues a paused task with a fresh attempt budget.
+  void resume(int id) {
+    final t = _all[id];
+    if (t == null) return;
+    final run = _runs[id];
+    if (run != null) {
+      // Still settling from a pause: requeue when it settles, never run twice.
+      if (run.stopAs == TaskState.paused) run.stopAs = TaskState.queued;
+      return;
+    }
+    if (t.state == TaskState.paused) _requeue(t);
+  }
+
+  /// Requeues a failed (or paused) task with a fresh attempt budget.
+  void retry(int id) {
+    final t = _all[id];
+    if (t == null || _runs.containsKey(id)) return;
+    if (t.state != TaskState.failed && t.state != TaskState.paused) return;
+    final other = _byKey[t.key];
+    if (other != null && other != t) return; // newer task owns the key
+    _byKey[t.key] = t;
+    _requeue(t);
+  }
+
+  /// Holds new Transfer, Metadata and Maintenance starts. Interactive work
+  /// and running tasks are unaffected.
+  void pauseQueue() {
+    _queuePaused = true;
+    _changed();
+  }
+
+  void resumeQueue() {
+    _queuePaused = false;
+    _changed();
+    _pump();
+  }
+
+  /// Maintenance gets no new starts while scrolling, and resumes
+  /// [scrollSettle] after the scroll ends.
+  void setScrolling(bool v) {
+    _scrollTimer?.cancel();
+    _scrollTimer = null;
+    if (v) {
+      _scrolling = true;
+    } else if (_scrolling) {
+      _scrollTimer = _timer(scrollSettle, () {
+        _scrollTimer = null;
+        _scrolling = false;
+        _pump();
+      });
+    }
+  }
+
+  /// Maintenance cap drops to 1 on battery.
+  void setOnBattery(bool v) {
+    if (_onBattery == v) return;
+    _onBattery = v;
+    _pump();
+  }
+
+  /// Deletes finished history rows (of one [kind], or all), never a failed
+  /// task still in [live].
+  void clearHistory({String? kind}) => _store?.clearHistory(
+    kind: kind,
+    keep: [
+      for (final t in _all.values)
+        if (t.persistent) t.id,
+    ],
+  );
+
+  /// Drops failed tasks from [live] and terminal rows from the DB.
+  void clearFinished() {
+    _all.values.where((t) => t.state.isTerminal).toList().forEach(_forget);
+    _store?.clearFinished();
+    _changed();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _wakeTimer?.cancel();
+    _scrollTimer?.cancel();
+    super.dispose();
+  }
+
+  int _compare(TaskRecord a, TaskRecord b) {
+    final p = b.priority.compareTo(a.priority);
+    return p != 0 ? p : _seq[a.id]!.compareTo(_seq[b.id]!);
+  }
+
+  int _cap(TaskClass c) => switch (c) {
+    TaskClass.interactive => c.cap,
+    _ when _queuePaused => 0,
+    TaskClass.maintenance when _scrolling => 0,
+    TaskClass.maintenance when _onBattery => 1,
+    _ => c.cap,
+  };
+
+  void _promote(TaskRecord t, TaskClass cls, int priority) {
+    final queue = _queues[t.cls]!;
+    final queued = queue.contains(t);
+    final newCls = _runs.containsKey(t.id) || cls.rank >= t.cls.rank
+        ? t.cls
+        : cls;
+    final newPriority = math.max(t.priority, priority);
+    if (newCls == t.cls && newPriority == t.priority) return;
+    if (queued) queue.remove(t);
+    t
+      ..cls = newCls
+      ..priority = newPriority;
+    if (queued) _queues[newCls]!.add(t);
+    _persist(t);
+    _changed();
+    _pump();
+  }
+
+  void _requeue(TaskRecord t) {
+    t
+      ..state = TaskState.queued
+      ..attempts = 0
+      ..notBefore = null
+      ..error = null;
+    _queues[t.cls]!.add(t);
+    _persist(t);
+    _changed();
+    _pump();
+  }
+
+  void _pump() {
+    if (_disposed) return;
+    if (_batchDepth > 0 && !_flushing) {
+      _batchDirty = true;
+      return;
+    }
+    // Listeners run synchronously from _start and may pump again; defer that
+    // to this loop so no task starts twice and no cap is exceeded.
+    if (_pumping) {
+      _repump = true;
+      return;
+    }
+    _pumping = true;
+    try {
+      do {
+        _repump = false;
+        _pumpOnce();
+      } while (_repump && !_disposed);
+    } finally {
+      _pumping = false;
+    }
+  }
+
+  void _pumpOnce() {
+    _wakeTimer?.cancel();
+    _wakeTimer = null;
+    final now = _now();
+    DateTime? wake;
+    for (final cls in _serveOrder) {
+      final cap = _cap(cls);
+      final ready = <TaskRecord>[];
+      for (final t in _queues[cls]!) {
+        if (_running[cls]! + ready.length >= cap) break;
+        final nb = t.notBefore;
+        if (nb == null || !nb.isAfter(now)) {
+          ready.add(t);
+        } else if (wake == null || nb.isBefore(wake)) {
+          wake = nb;
+        }
+      }
+      for (final t in ready) {
+        // A listener may have paused or cancelled it meanwhile.
+        if (!_queues[cls]!.remove(t)) continue;
+        _start(t);
+      }
+    }
+    if (wake != null) _wakeTimer = _timer(wake.difference(now), _pump);
+  }
+
+  void _start(TaskRecord t) {
+    final runner = _runners[t.kind];
+    if (runner == null) {
+      _finish(t, TaskState.failed, 'No runner for "${t.kind}"');
+      _changed();
+      return;
+    }
+    t
+      ..attempts += 1
+      ..state = TaskState.running
+      ..notBefore = null
+      ..error = null;
+    _persist(t);
+    _launch(t, runner);
+    _changed();
+  }
+
+  void _launch(TaskRecord t, TaskRunner runner) {
+    final run = _Run(t.cls);
+    _runs[t.id] = run;
+    _running[run.cls] = _running[run.cls]! + 1;
+    unawaited(_drive(t, runner, run));
+  }
+
+  Future<void> _drive(TaskRecord t, TaskRunner runner, _Run run) async {
+    TaskError? failure;
+    var ok = false;
+    try {
+      await Future.sync(() => runner.run(t, _Context(this, t, run)));
+      ok = true;
+    } on TaskError catch (e) {
+      failure = e;
+    } catch (e) {
+      failure = TaskError('$e');
+    }
+    _runs.remove(t.id);
+    _running[run.cls] = _running[run.cls]! - 1;
+    if (_disposed) return;
+
+    final stopAs = run.stopAs;
+    if (ok) {
+      _finish(t, TaskState.done, null);
+    } else if (stopAs == TaskState.queued) {
+      _requeue(t);
+    } else if (stopAs != null) {
+      if (stopAs == TaskState.paused) {
+        t.state = TaskState.paused;
+        _persist(t);
+      } else {
+        _finish(t, stopAs, null);
+      }
+    } else if ((failure!.retryable || failure.rateLimited) &&
+        t.attempts < maxTaskAttempts) {
+      final delay = retryDelay(t.attempts);
+      if (failure.rateLimited) _rateGate?.coolDown(delay);
+      t
+        ..state = TaskState.retrying
+        ..error = failure.message
+        ..notBefore = _now().add(delay);
+      _persist(t);
+      _queues[t.cls]!.add(t);
+    } else {
+      _finish(t, TaskState.failed, failure.message);
+    }
+    _changed();
+    _pump();
+  }
+
+  /// Delay after the [attempts]th failed run:
+  /// `min(300 s, 2 s * 2^(attempts - 1)) * (0.5 + random)`.
+  @visibleForTesting
+  Duration retryDelay(int attempts) {
+    final baseMs = math.min(300000, 2000 * math.pow(2, attempts - 1));
+    return Duration(
+      milliseconds: (baseMs * (0.5 + _random.nextDouble())).round(),
+    );
+  }
+
+  void _stop(TaskRecord t, _Run run, TaskState as) {
+    run.stopAs = as;
+    final runner = _runners[t.kind];
+    if (runner != null) {
+      unawaited(runner.cancel(t).catchError((Object _) {}));
+    }
+    _changed();
+  }
+
+  Future<void> _reattach(TaskRecord t) async {
+    final runner = _runners[t.kind];
+    TaskState s;
+    try {
+      s = runner == null ? TaskState.paused : await runner.reattach(t);
+    } catch (_) {
+      s = TaskState.paused;
+    }
+    switch (s) {
+      case TaskState.running:
+        _launch(t, runner!); // resumes polling; not a new attempt
+      case TaskState.queued || TaskState.retrying:
+        _requeue(t);
+      case TaskState.paused:
+        t
+          ..state = TaskState.paused
+          ..error ??= interruptedMessage;
+        _persist(t);
+      case TaskState.done || TaskState.failed || TaskState.cancelled:
+        _finish(t, s, t.error);
+    }
+  }
+
+  void _finish(TaskRecord t, TaskState state, String? error) {
+    t
+      ..state = state
+      ..error = error
+      ..notBefore = null;
+    if (state == TaskState.done) t.progress = 1;
+    if (_byKey[t.key] == t) _byKey.remove(t.key);
+    if (state != TaskState.failed) _forget(t);
+    _persist(t);
+  }
+
+  void _forget(TaskRecord t) {
+    _all.remove(t.id);
+    _liveCache = null;
+    _seq.remove(t.id);
+  }
+
+  void _persist(TaskRecord t) {
+    t.updatedAt = _now();
+    try {
+      if (t.persistent) _store?.update(t);
+    } on SqliteException {
+      // shortcut: a failed write (busy after retries) leaves the DB row stale
+      // until the next state change; better than stranding the task in memory.
+    }
+  }
+
+  void _changed() {
+    if (_batchDepth > 0) {
+      _batchDirty = true;
+    } else if (!_disposed) {
+      notifyListeners();
+    }
+  }
+}
+
+class _Run {
+  _Run(this.cls);
+  final TaskClass cls;
+
+  /// Set once a stop was requested: the state to take when the run settles
+  /// without success (`queued` means resume was asked during a pause).
+  TaskState? stopAs;
+}
+
+class _Context implements TaskContext {
+  _Context(this._centre, this._t, this._run);
+  final TaskCentre _centre;
+  final TaskRecord _t;
+  final _Run _run;
+
+  @override
+  bool get isCancelled => _run.stopAs != null;
+
+  @override
+  void progress(double fraction) {
+    _t.progress = fraction;
+    _centre._changed();
+  }
+
+  @override
+  void saveResume(Map<String, Object?> resume) {
+    _t.resume = Map.of(resume);
+    _centre._persist(_t);
+  }
+}
