@@ -19,6 +19,7 @@ class SubfolderMosaicCard extends StatefulWidget {
     required this.onTap,
     this.selected = false,
     this.onSelect,
+    this.density = GlassDensity.comfortable,
   });
 
   final SubfolderCard folder;
@@ -29,6 +30,10 @@ class SubfolderMosaicCard extends StatefulWidget {
   final VoidCallback onTap;
   final bool selected;
   final VoidCallback? onSelect;
+  final GlassDensity density;
+
+  /// Height below the 16:9 thumbnail: label row plus the density's inset.
+  static double metaHeightFor(GlassDensity d) => 22 + 2 * d.metaInset;
 
   @override
   State<SubfolderMosaicCard> createState() => _SubfolderMosaicCardState();
@@ -170,9 +175,9 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                     ),
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(
+                        padding: EdgeInsets.symmetric(
                           horizontal: GlassSpace.md,
-                          vertical: GlassSpace.sm,
+                          vertical: widget.density.metaInset,
                         ),
                         child: Row(
                           children: <Widget>[

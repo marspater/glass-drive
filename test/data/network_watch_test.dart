@@ -242,4 +242,61 @@ void main() {
       });
     },
   );
+
+  test('a task failure while a probe is in flight probes again after its '
+      'verdict', () {
+    _withWatch((async, watch, centre, runner, paths, results, probes, _) {
+      final t = centre.enqueue('fake', key: 'a', cls: TaskClass.transfer);
+      async.flushMicrotasks();
+      final hang = Completer<void>();
+      results.add(hang);
+      paths.add(_vpn);
+      async.elapse(Duration.zero);
+      expect(probes, hasLength(1));
+      runner.fail(t.id, const TaskError('dial tcp', network: true));
+      async.flushMicrotasks();
+      hang.complete(); // the probe's request got through first
+      results.add(_dialError);
+      async.elapse(Duration.zero);
+      expect(probes, hasLength(2));
+      expect(centre.offline, isTrue);
+    });
+  });
+
+  test('a task failure during a probe that fails on transport keeps the '
+      '5 s backoff', () {
+    _withWatch((async, watch, centre, runner, paths, results, probes, _) {
+      final t = centre.enqueue('fake', key: 'a', cls: TaskClass.transfer);
+      async.flushMicrotasks();
+      final hang = Completer<void>();
+      results.add(hang);
+      paths.add(_vpn);
+      async.elapse(Duration.zero);
+      runner.fail(t.id, const TaskError('dial tcp', network: true));
+      async.flushMicrotasks();
+      hang.completeError(_dialError);
+      results.addAll([_dialError, _dialError]);
+      async.elapse(const Duration(seconds: 15));
+      expect(probes, [
+        for (final s in [0, 5, 15]) Duration(seconds: s),
+      ]);
+      expect(centre.offline, isTrue);
+    });
+  });
+
+  test('a stalled task that was retried meanwhile is not restarted', () {
+    _withWatch((async, watch, centre, runner, paths, results, probes, bytes) {
+      final t = centre.enqueue('fake', key: 's', cls: TaskClass.transfer);
+      async.flushMicrotasks();
+      bytes[t.id] = 10;
+      paths.add(_vpn);
+      async.elapse(const Duration(seconds: 1));
+      runner.fail(t.id, const TaskError('flaky', retryable: true));
+      async.elapse(const Duration(seconds: 5)); // retry starts again
+      expect(runner.started, [t.id, t.id]);
+      bytes[t.id] = 10; // the fresh run happens to sit at the same count
+      async.elapse(NetworkWatch.stallCheck);
+      expect(runner.cancelled, isEmpty);
+    });
+  });
 }

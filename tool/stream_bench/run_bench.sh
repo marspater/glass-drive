@@ -223,7 +223,8 @@ run_cell() {
 # transfer flags (no serve), so transfer-only differences show up. The cutoff
 # is lowered so a 100-400 MB file really uses --multi-thread-streams.
 run_dl() {
-  local prof=$1 v=$2 rep=$3 k keep=() all=(${(z)$(profile_flags $prof)})
+  local prof=$1 v=$2 rep=$3 k keep=()
+  local all=(${(z)$(profile_flags $prof)}) # separate statement: zsh expands it before prof is assigned
   for (( k = 1; k <= $#all; k++ )); do
     case $all[k] in
       --multi-thread-streams|--bwlimit|--timeout|--contimeout|--retries|--low-level-retries|--tpslimit|--drive-chunk-size|--drive-pacer-min-sleep)

@@ -1058,12 +1058,14 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
 
         final folderCrossAxisCount = math.max(
           1,
-          ((availableWidth + GlassSpace.md) / (216.0 + GlassSpace.md)).floor(),
+          ((availableWidth + gridSpacing) / (216.0 + gridSpacing)).floor(),
         );
         final actualFolderCardWidth =
-            (availableWidth - GlassSpace.md * (folderCrossAxisCount - 1)) /
+            (availableWidth - gridSpacing * (folderCrossAxisCount - 1)) /
             folderCrossAxisCount;
-        final folderCardExtent = (actualFolderCardWidth * 9 / 16) + 42.0;
+        final folderCardExtent =
+            (actualFolderCardWidth * 9 / 16) +
+            SubfolderMosaicCard.metaHeightFor(density);
 
         final selection = controller.selection;
         final listMode = controller.viewMode == GalleryViewMode.list;
@@ -1218,8 +1220,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                             gridDelegate:
                                 SliverGridDelegateWithFixedCrossAxisCount(
                                   crossAxisCount: folderCrossAxisCount,
-                                  mainAxisSpacing: GlassSpace.md,
-                                  crossAxisSpacing: GlassSpace.md,
+                                  mainAxisSpacing: gridSpacing,
+                                  crossAxisSpacing: gridSpacing,
                                   mainAxisExtent: folderCardExtent,
                                 ),
                             delegate: SliverChildBuilderDelegate((
@@ -1232,6 +1234,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                 child: SubfolderMosaicCard(
                                   key: Key('subfolder_card_${folder.id}'),
                                   folder: folder,
+                                  density: density,
                                   thumbsDirPath:
                                       controller.libraryService.thumbsDirPath,
                                   targetCardWidth: actualFolderCardWidth,
@@ -1325,6 +1328,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                         name: u.name,
                                         isFolder: u.isFolder,
                                         progress: u.progress,
+                                        height: density.listRowHeight,
                                         palette: palette,
                                       ),
                                   ],
@@ -1501,19 +1505,21 @@ class _UploadPlaceholderRow extends StatelessWidget {
     required this.name,
     required this.isFolder,
     required this.progress,
+    required this.height,
     required this.palette,
   });
 
   final String name;
   final bool isFolder;
   final double? progress;
+  final double height;
   final DriveGlassPalette palette;
 
   @override
   Widget build(BuildContext context) {
     final pct = progress == null ? '' : ' ${(progress! * 100).round()}%';
     return SizedBox(
-      height: FileListView.rowHeight,
+      height: height,
       child: Row(
         children: <Widget>[
           Icon(
