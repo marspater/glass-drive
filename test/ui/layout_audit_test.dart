@@ -106,17 +106,31 @@ void main() {
     await tester.pumpWidget(
       scaledApp(
         Scaffold(
-          body: ConflictDialog(
-            hostBridge: FakeHostPlatformBridge(),
-            name: 'very_long_conflict_filename.mov',
-            remaining: 3,
-            onChoose: (_, _) {},
-            onCancel: () {},
+          body: Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: ConflictDialog(
+                      hostBridge: FakeHostPlatformBridge(),
+                      name: 'very_long_conflict_filename.mov',
+                      remaining: 3,
+                      onChoose: (_, _) {},
+                      onCancel: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('conflict_keep_both')));
+    await tester.tap(find.byKey(const Key('conflict_keep_both')));
+    await tester.pump();
   });
 
   testWidgets('MoveToSheet handles 360x260 and 1.5x text scale', (

@@ -26,11 +26,16 @@ ProbeFailure classifyProbeError(Object e) => switch (e) {
   // filtered out before the probe.
   TimeoutException() || RcException(status: 0) => ProbeFailure.transport,
   RcException(status: 401) => ProbeFailure.auth,
-  _ when isNetworkError('$e') => ProbeFailure.transport,
-  _ when '$e'.contains('invalid_grant') || RegExp(r'\b401\b').hasMatch('$e') =>
-    ProbeFailure.auth,
-  _ => ProbeFailure.other,
+  _ => _classifyProbeMessage('$e'),
 };
+
+ProbeFailure _classifyProbeMessage(String m) {
+  if (isNetworkError(m)) return ProbeFailure.transport;
+  if (m.contains('invalid_grant') || RegExp(r'\b401\b').hasMatch(m)) {
+    return ProbeFailure.auth;
+  }
+  return ProbeFailure.other;
+}
 
 /// Watches the network path and pauses transfers only once a real request
 /// confirms the network is gone, then resumes them when it is back.
