@@ -945,13 +945,26 @@ int? _parseSizeBytes(String raw) {
 
 final _clockRegex = RegExp(r'^\s*(\d+):([0-5]?\d)(?::([0-5]?\d))?\s*$');
 
+const _maxDurationMs = 0x7FFFFFFFFFFFFFFF;
+const _maxDurationSeconds = _maxDurationMs ~/ 1000;
+
 int? _parseDurationMs(String raw) {
   // h:mm:ss, or m:ss with two parts.
   final clock = _clockRegex.firstMatch(raw);
   if (clock != null) {
-    final a = int.parse(clock[1]!), b = int.parse(clock[2]!);
-    final c = clock[3];
-    return (c == null ? a * 60 + b : (a * 60 + b) * 60 + int.parse(c)) * 1000;
+    final a = int.tryParse(clock[1]!);
+    final b = int.tryParse(clock[2]!);
+    if (a == null || b == null) return null;
+    final cRaw = clock[3];
+    if (cRaw == null) {
+      if (a > (_maxDurationSeconds - b) ~/ 60) return null;
+      return (a * 60 + b) * 1000;
+    }
+    final c = int.tryParse(cRaw);
+    if (c == null || a > (_maxDurationSeconds - b * 60 - c) ~/ 3600) {
+      return null;
+    }
+    return ((a * 60 + b) * 60 + c) * 1000;
   }
   final match = RegExp(
     r'^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$',
@@ -959,7 +972,7 @@ int? _parseDurationMs(String raw) {
   ).firstMatch(raw);
   if (match == null) return null;
   final numVal = double.tryParse(match.group(1)!);
-  if (numVal == null) return null;
+  if (numVal == null || !numVal.isFinite) return null;
   final unit = (match.group(2) ?? 'ms').toLowerCase();
   final mult = switch (unit) {
     's' => 1000,
@@ -967,5 +980,7 @@ int? _parseDurationMs(String raw) {
     'h' => 3600 * 1000,
     _ => 1,
   };
-  return (numVal * mult).round();
+  final ms = numVal * mult;
+  if (!ms.isFinite || ms > _maxDurationMs.toDouble()) return null;
+  return ms.round();
 }

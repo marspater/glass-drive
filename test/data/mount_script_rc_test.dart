@@ -346,6 +346,44 @@ void main() {
       expect(vfs.listSync(), isEmpty);
       expect(sentinel.readAsStringSync(), 'keep');
     });
+
+    test('refuses when readOnly is true if vfsMeta still has dirty items', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: '/usr/bin/true',
+      );
+      await File(c.settingsFilePath).create(recursive: true);
+      await File(c.settingsFilePath).writeAsString(
+        jsonEncode(base.copyWith(readOnly: true).toJson()),
+      );
+      File('${home.path}/Library/Caches/rclone/vfsMeta/gdrive/pending.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"Size":9,"Dirty":true}');
+
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
+
+    test('refuses when an inactive remote has dirty items while another is mounted', () async {
+      File('${home.path}/Library/Caches/rclone/vfsMeta/other_remote/unsynced.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"Size":9,"Dirty":true}');
+      File('${vfs.path}/other_remote/unsynced.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('unsynced');
+
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        pendingVfsUploads: () async => 0,
+      );
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(
+        File('${vfs.path}/other_remote/unsynced.mov').existsSync(),
+        isTrue,
+      );
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
   });
 
   test(

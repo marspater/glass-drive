@@ -1233,14 +1233,18 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                 ),
                               ),
                             Positioned(
+                              left: GlassSpace.lg,
                               right: details == null
                                   ? GlassSpace.lg
                                   : _detailsInset + GlassSpace.xs,
                               bottom: GlassSpace.lg,
-                              child: FloatingHud(
-                                controller: controller,
-                                hostBridge: widget.hostBridge,
-                                onOpenTaskPanel: _openTasks,
+                              child: Align(
+                                alignment: Alignment.bottomRight,
+                                child: FloatingHud(
+                                  controller: controller,
+                                  hostBridge: widget.hostBridge,
+                                  onOpenTaskPanel: _openTasks,
+                                ),
                               ),
                             ),
                             // Drop-target visual highlight overlay when files
@@ -1585,7 +1589,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         const horizontalPadding = GlassSpace.lgPlus;
         final gridSpacing = density.gridSpacing;
         final availableWidth = math.max(
-          200.0,
+          1.0,
           constraints.maxWidth - (horizontalPadding * 2),
         );
 

@@ -232,13 +232,37 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     if (widget.isActive && !oldWidget.isActive) _revealSoon();
   }
 
-  /// Scrolls the strip so the active tab (e.g. picked with ⌘9) is visible.
+  /// Scrolls the strip only when the active tab's edges extend past the
+  /// viewport, keeping already-visible tabs stationary under the pointer.
   void _revealSoon() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.isActive) return;
+      final renderObject = context.findRenderObject();
+      final scrollable = Scrollable.maybeOf(context);
+      if (renderObject is! RenderBox ||
+          !renderObject.hasSize ||
+          scrollable == null) {
+        return;
+      }
+      final viewportRender = scrollable.context.findRenderObject();
+      if (viewportRender is! RenderBox || !viewportRender.hasSize) return;
+
+      final topLeft = renderObject.localToGlobal(
+        Offset.zero,
+        ancestor: viewportRender,
+      );
+      final left = topLeft.dx;
+      final right = left + renderObject.size.width;
+      final viewportWidth = viewportRender.size.width;
+
+      if (left >= 0 && right <= viewportWidth) {
+        return;
+      }
+      final alignment = left < 0 ? 0.0 : 1.0;
       unawaited(
         Scrollable.ensureVisible(
           context,
+          alignment: alignment,
           duration: GlassMotion.base,
           curve: GlassMotion.standard,
         ),

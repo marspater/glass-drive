@@ -116,4 +116,44 @@ void main() {
     expect(f.statSync().mode & 0x1ff, 0x180); // 0600
     expect(tightenFilePermissions(f.path), isFalse);
   });
+
+  test('mountDirError resolves symlinks and non-existent children under symlinked parents', () {
+    final tmp = Directory.systemTemp.createTempSync('sec_mount_alias');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final home = Directory('${tmp.path}/home')..createSync();
+    final library = Directory('${home.path}/Library')..createSync();
+    final safeDir = Directory('${home.path}/RcloneDrive')..createSync();
+
+    final aliasToLibrary = Link('${home.path}/MountAlias')
+      ..createSync(library.path);
+    final danglingAliasToLibrary = Link('${home.path}/DanglingAlias')
+      ..createSync('${library.path}/FutureSubdir');
+    final aliasToRootLibrary = Link('${home.path}/SysAlias')
+      ..createSync('/Library');
+
+    expect(RcloneBackendSettings.mountDirError(safeDir.path, home.path), isNull);
+    expect(
+      RcloneBackendSettings.mountDirError('${home.path}/NewMount', home.path),
+      isNull,
+    );
+    expect(
+      RcloneBackendSettings.mountDirError(aliasToLibrary.path, home.path),
+      isNotNull,
+    );
+    expect(
+      RcloneBackendSettings.mountDirError(
+        '${aliasToLibrary.path}/NonExistentSubdir',
+        home.path,
+      ),
+      isNotNull,
+    );
+    expect(
+      RcloneBackendSettings.mountDirError(danglingAliasToLibrary.path, home.path),
+      isNotNull,
+    );
+    expect(
+      RcloneBackendSettings.mountDirError(aliasToRootLibrary.path, home.path),
+      isNotNull,
+    );
+  });
 }

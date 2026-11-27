@@ -217,7 +217,7 @@ class _FloatingHudCard extends StatelessWidget {
     final showTasks = rows.isNotEmpty || active.isNotEmpty;
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 384, minWidth: 286),
+      constraints: const BoxConstraints(maxWidth: 384),
       child: GlassSurface(
         key: const Key('floating_hud_surface'),
         hostBridge: hostBridge,

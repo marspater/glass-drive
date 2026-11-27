@@ -284,6 +284,25 @@ class MacosMountController implements MountController {
     return dirty;
   }
 
+  /// Whether [vfsFilePath] has a `"Dirty": true` marker in `vfsMeta`.
+  /// Fails closed (returns `true`) if the metadata exists but cannot be read.
+  Future<bool> _isVfsCacheFileDirty(
+    String vfsFilePath,
+    String vfsRootPath,
+  ) async {
+    final rel = p.relative(vfsFilePath, from: vfsRootPath);
+    final metaFile = File(p.join(p.dirname(vfsRootPath), 'vfsMeta', rel));
+    if (!await metaFile.exists()) return false;
+    try {
+      final decoded = jsonDecode(await metaFile.readAsString());
+      return decoded is Map && decoded['Dirty'] == true;
+    } on FormatException {
+      return true;
+    } on FileSystemException {
+      return true;
+    }
+  }
+
   Future<int> _performClearVfsStreamingCache() async {
     final targetPath = vfsCacheDirPath;
     // Hard safety guard: strictly restrict deletion to .../Library/Caches/rclone/vfs
@@ -299,18 +318,31 @@ class MacosMountController implements MountController {
       return 0;
     }
 
+    // Coordinate with any mount/remount operation in flight.
+    while (true) {
+      final busy = _applyInFlight ?? _restartInFlight;
+      if (busy == null) break;
+      try {
+        await busy;
+      } on Object {
+        // Its caller handles the failure; proceed with current mount state.
+      }
+    }
+
     // A file written through the mount exists only in this cache until
     // rclone has uploaded it: clearing then would delete the only copy.
+    // Check both retained vfsMeta across all remotes (regardless of readOnly)
+    // and live RC upload stats for the active mount.
     final settings = await loadSettings();
     final mounted = await _isMounted(mountDir: settings.mountDir);
-    if (!settings.readOnly) {
+    final checkStartedAt = DateTime.now();
+
+    Future<void> ensureNoPendingUploads() async {
       final int pending;
       try {
-        // rclone resumes unfinished uploads on its next start, so a stopped
-        // mount is checked too, from the cache's own metadata.
-        pending = mounted
-            ? await _pendingVfsUploads()
-            : await _dirtyVfsCacheItems();
+        final dirtyMeta = await _dirtyVfsCacheItems();
+        final activeUploads = mounted ? await _pendingVfsUploads() : 0;
+        pending = dirtyMeta + activeUploads;
       } catch (_) {
         throw StateError(
           'Cannot confirm that no uploads are pending. Try again once the '
@@ -325,8 +357,37 @@ class MacosMountController implements MountController {
       }
     }
 
+    await ensureNoPendingUploads();
+
     final int bytesBefore = await _computeDirectoryBytes(dir);
 
+    // Re-check live uploads after scanning cache bytes to narrow the window
+    // for a Finder write that closed while scanning.
+    if (mounted && !settings.readOnly) {
+      await ensureNoPendingUploads();
+    }
+
+    await _deleteCleanCacheEntries(
+      dir,
+      vfsRootPath: targetPath,
+      checkStartedAt: checkStartedAt,
+      guardRecentWrites: mounted && !settings.readOnly,
+    );
+
+    final int bytesAfter = await _computeDirectoryBytes(dir);
+    final int freed = bytesBefore - bytesAfter;
+    return freed > 0 ? freed : 0;
+  }
+
+  /// Recursively deletes clean cache files and empty directories inside [dir],
+  /// never following symlinks and preserving any file that became dirty or was
+  /// written after [checkStartedAt].
+  Future<void> _deleteCleanCacheEntries(
+    Directory dir, {
+    required String vfsRootPath,
+    required DateTime checkStartedAt,
+    required bool guardRecentWrites,
+  }) async {
     try {
       await for (final entity in dir.list(followLinks: false)) {
         try {
@@ -334,10 +395,35 @@ class MacosMountController implements MountController {
             entity.path,
             followLinks: false,
           );
-          if (type == FileSystemEntityType.link) {
-            await Link(entity.path).delete();
-          } else {
-            await entity.delete(recursive: true);
+          switch (type) {
+            case FileSystemEntityType.link:
+              await Link(entity.path).delete();
+            case FileSystemEntityType.directory:
+              final sub = Directory(entity.path);
+              await _deleteCleanCacheEntries(
+                sub,
+                vfsRootPath: vfsRootPath,
+                checkStartedAt: checkStartedAt,
+                guardRecentWrites: guardRecentWrites,
+              );
+              if (await sub.list(followLinks: false).isEmpty) {
+                await sub.delete();
+              }
+            case FileSystemEntityType.file:
+              if (await _isVfsCacheFileDirty(entity.path, vfsRootPath)) {
+                continue;
+              }
+              if (guardRecentWrites) {
+                final stat = await entity.stat();
+                if (stat.modified.isAfter(checkStartedAt)) {
+                  continue;
+                }
+              }
+              await entity.delete();
+            case FileSystemEntityType.notFound:
+            case FileSystemEntityType.unixDomainSock:
+            case FileSystemEntityType.pipe:
+              break;
           }
         } on FileSystemException {
           // Best-effort per entry in case rclone holds an active cache handle.
@@ -346,10 +432,6 @@ class MacosMountController implements MountController {
     } on FileSystemException {
       // Directory inaccessible or removed concurrently.
     }
-
-    final int bytesAfter = await _computeDirectoryBytes(dir);
-    final int freed = bytesBefore - bytesAfter;
-    return freed > 0 ? freed : 0;
   }
 
   @override

@@ -251,4 +251,42 @@ void main() {
       expect(color.a, lessThan(palette.controlSurface.a), reason: '$key');
     }
   });
+
+  testWidgets('selecting a visible tab in an overflowing strip keeps scroll stationary', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    for (var i = 0; i < 13; i++) {
+      c.newTab();
+    }
+    await tester.pumpAndSettle();
+
+    final scrollableFinder = find.descendant(
+      of: find.byKey(const Key('tab_strip_surface')),
+      matching: find.byType(Scrollable),
+    );
+    final scrollable = tester.state<ScrollableState>(scrollableFinder);
+    final initialOffset = scrollable.position.pixels;
+    expect(initialOffset, greaterThan(0));
+
+    // Select a tab that is already fully visible near the right edge.
+    final visibleIndex = c.tabs.length - 2;
+    c.selectTab(visibleIndex);
+    await tester.pumpAndSettle();
+    expect(scrollable.position.pixels, equals(initialOffset));
+  });
+
+  testWidgets('narrow window with sidebar and preview panel open does not overflow', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(640, 480);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await pumpShell(tester);
+    c.togglePreviewPanel();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

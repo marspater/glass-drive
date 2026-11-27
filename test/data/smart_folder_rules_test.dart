@@ -126,4 +126,29 @@ void main() {
     );
     expect((sqlMatches(other), matchesSmartFolderGroup(f, other)), (false, false));
   });
+
+  test('overflowing clock and numeric durations return validation error without throwing', () {
+    for (final bad in [
+      '999999999999999999999999999999:00',
+      '9999999999999999999:00:00',
+      '9' * 400,
+    ]) {
+      final g = one(SmartRuleField.durationMs, SmartRuleOperator.greaterThan, bad);
+      expect(SmartFolderSqlCompiler.validateRule(g.rules.single), isNotNull, reason: bad);
+      expect(sqlMatches(g), isFalse, reason: bad);
+      expect(matchesSmartFolderGroup(file(noonMay1, durationMs: 1000), g), isFalse, reason: bad);
+    }
+    expect(
+      SmartFolderSqlCompiler.validateRule(
+        one(SmartRuleField.durationMs, SmartRuleOperator.greaterThan, '1:30').rules.single,
+      ),
+      isNull,
+    );
+    expect(
+      SmartFolderSqlCompiler.validateRule(
+        one(SmartRuleField.durationMs, SmartRuleOperator.greaterThan, '1:30:00').rules.single,
+      ),
+      isNull,
+    );
+  });
 }

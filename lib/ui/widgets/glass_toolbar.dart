@@ -78,12 +78,16 @@ class GlassToolbar extends StatelessWidget {
                         ? GlassSpace.xs
                         : (tightDesktop ? GlassSpace.xsPlus : GlassSpace.sm);
                     final searchBaseWidth = narrow
-                        ? (maxWidth < 420 ? 72.0 : 86.0)
+                        ? (maxWidth < 280
+                              ? 52.0
+                              : (maxWidth < 420 ? 72.0 : 86.0))
                         : (ultraCompact
                               ? 112.0
                               : (tightDesktop ? 140.0 : 172.0));
                     final searchFocusedWidth = narrow
-                        ? (maxWidth < 420 ? 84.0 : 98.0)
+                        ? (maxWidth < 280
+                              ? 60.0
+                              : (maxWidth < 420 ? 84.0 : 98.0))
                         : (ultraCompact
                               ? 128.0
                               : (tightDesktop ? 158.0 : 200.0));
@@ -202,7 +206,7 @@ class GlassToolbar extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (maxWidth >= 300) ...<Widget>[
+                        if (maxWidth >= 380) ...<Widget>[
                           SizedBox(width: gap),
                           _SortDropdownButton(
                             currentSort: controller.query.sort,
@@ -228,20 +232,22 @@ class GlassToolbar extends StatelessWidget {
                                 ),
                           ),
                         ],
-                        SizedBox(width: gap),
-                        _ToolbarIconToggleButton(
-                          buttonKey: const Key('toolbar_preview_toggle'),
-                          icon: controller.previewPanelOpen
-                              ? Icons.vertical_split_rounded
-                              : Icons.vertical_split_outlined,
-                          label: controller.previewPanelOpen
-                              ? 'Hide Preview Panel'
-                              : 'Show Preview Panel',
-                          tooltip: 'Toggle Preview Panel (⌥⌘I)',
-                          active: controller.previewPanelOpen,
-                          palette: palette,
-                          onTap: controller.togglePreviewPanel,
-                        ),
+                        if (maxWidth >= 260) ...<Widget>[
+                          SizedBox(width: gap),
+                          _ToolbarIconToggleButton(
+                            buttonKey: const Key('toolbar_preview_toggle'),
+                            icon: controller.previewPanelOpen
+                                ? Icons.vertical_split_rounded
+                                : Icons.vertical_split_outlined,
+                            label: controller.previewPanelOpen
+                                ? 'Hide Preview Panel'
+                                : 'Show Preview Panel',
+                            tooltip: 'Toggle Preview Panel (⌥⌘I)',
+                            active: controller.previewPanelOpen,
+                            palette: palette,
+                            onTap: controller.togglePreviewPanel,
+                          ),
+                        ],
                         SizedBox(width: gap),
                         _FocusableToolbarControl(
                           semanticLabel: listMode
@@ -280,7 +286,7 @@ class GlassToolbar extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (maxWidth >= 250) ...<Widget>[
+                        if (maxWidth >= 320) ...<Widget>[
                           SizedBox(width: gap),
                           _SyncButton(
                             status: controller.syncStatus,
