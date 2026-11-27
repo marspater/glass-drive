@@ -349,6 +349,51 @@ void main() {
     expect(thumb('i1').existsSync(), isTrue);
   });
 
+  test('thumbnails off: returns pending work, makes no thumbnail GETs', () async {
+    Future<SyncStatus> run() async {
+      requests.clear();
+      return runDriveSync(
+        db: db,
+        client: client,
+        rcloneConfPath: conf,
+        thumbsDirPath: thumbs,
+        fetchThumbnails: false,
+      );
+    }
+
+    final first = await run();
+    expect(first.phase, SyncPhase.done, reason: first.message);
+    expect(thumbGets(), isEmpty);
+    expect(first.fetched, 0);
+    expect(first.progress, 1);
+    expect(
+      {for (final t in first.pendingThumbs) t.id: t.link},
+      {
+        'v1': 'https://lh3.example.com/v1=s220',
+        'i1': 'https://lh3.example.com/i1=s220',
+        's1': 'https://lh3.example.com/s1=s220',
+      },
+    );
+    expect(first.pendingThumbs.map((t) => t.modTime).toSet(), {
+      '2026-01-01T00:00:00Z',
+    });
+
+    // An unchanged poll lists nothing, yet the backlog comes back, linkless.
+    final poll = await run();
+    expect(thumbGets(), isEmpty);
+    expect(listedFiles(), isFalse);
+    expect(
+      {for (final t in poll.pendingThumbs) t.id: t.link},
+      {'v1': '', 'i1': '', 's1': ''},
+    );
+
+    // Settled rows leave the backlog.
+    db.execute(
+      "UPDATE file_local SET thumb_status = 'ok' WHERE file_id IN ('v1', 'i1')",
+    );
+    expect((await run()).pendingThumbs.map((t) => t.id), ['s1']);
+  });
+
   test('hasChangesToken reads a WAL library, open or closed', () async {
     final path = p.join(tmp.path, 'library.db');
     expect(hasChangesToken(path), isFalse);

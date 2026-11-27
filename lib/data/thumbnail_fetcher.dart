@@ -1,0 +1,353 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+import '../core/tasks/task_models.dart';
+import 'drive_rate_gate.dart';
+import 'index_writer.dart';
+import 'library_database.dart';
+import 'path_utils.dart';
+import 'rclone_config.dart';
+import 'task_centre.dart';
+
+const thumbnailKind = 'thumbnail';
+
+String thumbnailKey(String fileId) => 'thumb:$fileId';
+
+/// Queues [fileId]'s thumbnail, or raises the queued one to [cls]. Without a
+/// [link] the runner asks Drive for one first.
+TaskRecord enqueueThumbnail(
+  TaskCentre centre,
+  String fileId,
+  TaskClass cls, {
+  String link = '',
+  String modTime = '',
+}) => centre.enqueue(
+  thumbnailKind,
+  key: thumbnailKey(fileId),
+  cls: cls,
+  persistent: false,
+  args: {
+    'fileId': fileId,
+    if (link.isNotEmpty) 'link': link,
+    if (modTime.isNotEmpty) 'modTime': modTime,
+  },
+);
+
+/// The 480 px variant of a Drive thumbnail link first, then the link itself.
+List<String> thumbnailUrls(String link) {
+  final hi = link.replaceFirst(RegExp(r'=s\d+$'), '=s480');
+  return hi == link ? [link] : [hi, link];
+}
+
+/// One GET of [url]. A valid JPEG is written to `<fileId>.jpg` through a
+/// temp file and rename, so readers never see a partial file. Returns 200
+/// when written, 0 for a 200 that was not a JPEG, 429 for any rate-limit
+/// answer, else the HTTP status. Network errors are thrown.
+Future<int> fetchThumbnailOnce({
+  required http.Client client,
+  required String token,
+  required String url,
+  required String thumbsDirPath,
+  required String fileId,
+}) async {
+  final resp = await client
+      .get(
+        Uri.parse(url),
+        headers: <String, String>{
+          'Authorization': 'Bearer $token',
+          'User-Agent': 'GlassDrive/1.0',
+        },
+      )
+      .timeout(const Duration(seconds: 20));
+  if (resp.statusCode == 403 && resp.body.contains('ateLimitExceeded')) {
+    return 429;
+  }
+  if (resp.statusCode != 200) return resp.statusCode;
+  if (!isValidJpegBytes(resp.bodyBytes)) return 0;
+  final tmp = File(p.join(thumbsDirPath, '.$fileId.jpg.tmp'));
+  try {
+    await tmp.writeAsBytes(resp.bodyBytes);
+    await tmp.rename(p.join(thumbsDirPath, '$fileId.jpg'));
+  } catch (_) {
+    try {
+      if (tmp.existsSync()) tmp.deleteSync();
+    } on FileSystemException {
+      // Ignore cleanup error.
+    }
+    rethrow;
+  }
+  return 200;
+}
+
+/// The sync isolate's own fetch (used when thumbnails are not task-centre
+/// work): retries 401 once with a fresh token, and 403, 429, 5xx and network
+/// errors twice with backoff. True when `<fileId>.jpg` was written.
+Future<bool> downloadThumbnail({
+  required http.Client client,
+  required GoogleTokenManager tokenMgr,
+  required String thumbsDirPath,
+  required String fileId,
+  required String thumbnailLink,
+}) async {
+  final rng = math.Random();
+  for (final url in thumbnailUrls(thumbnailLink)) {
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        final status = await fetchThumbnailOnce(
+          client: client,
+          token: await tokenMgr.getToken(forceRefresh: attempt == 1),
+          url: url,
+          thumbsDirPath: thumbsDirPath,
+          fileId: fileId,
+        );
+        if (status == 200) return true;
+        if (status == 401 && attempt == 0) continue;
+        if ((status == 403 || status == 429 || status >= 500) && attempt < 2) {
+          final delayMs = (600 * (1 << attempt)) + rng.nextInt(250);
+          await Future<void>.delayed(Duration(milliseconds: delayMs));
+          continue;
+        }
+        break;
+      } catch (_) {
+        if (attempt < 2) {
+          final delayMs = (500 * (attempt + 1)) + rng.nextInt(200);
+          await Future<void>.delayed(Duration(milliseconds: delayMs));
+          continue;
+        }
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+/// Runs `thumbnail` tasks: one Drive thumbnail per task, through the read
+/// rate gate, with transient errors left to the task centre's backoff.
+///
+/// Records `ok`/`failed` (with the file's modified time, so the sync retry
+/// rule still applies) on its own connection to the library DB.
+class ThumbnailRunner implements TaskRunner {
+  ThumbnailRunner({
+    required this.dbPath,
+    required this.thumbsDirPath,
+    required this.auth,
+    DriveRateGate? rateGate,
+    http.Client? client,
+    this.onLanded,
+  }) : _gate = rateGate,
+       _client = client ?? http.Client(),
+       _ownsClient = client == null;
+
+  final String dbPath;
+  final String thumbsDirPath;
+
+  /// Current rclone.conf path and remote name (settings may change them).
+  final (String confPath, String remote) Function() auth;
+
+  /// Called after `<fileId>.jpg` was replaced and recorded.
+  void Function(String fileId)? onLanded;
+
+  final DriveRateGate? _gate;
+  final http.Client _client;
+  final bool _ownsClient;
+  Database? _db;
+  GoogleTokenManager? _tokens;
+  (DateTime, TaskError)? _authFailure;
+  var _closed = false;
+
+  static const _authBackoff = Duration(minutes: 1);
+
+  @override
+  String get kind => thumbnailKind;
+
+  @override
+  Future<void> run(TaskRecord t, TaskContext ctx) async {
+    final id = t.args['fileId']! as String;
+    var link = (t.args['link'] as String?) ?? '';
+    var modTime = (t.args['modTime'] as String?) ?? '';
+    final fromArgs = link.isNotEmpty;
+    try {
+      if (!fromArgs) {
+        final row = _conn().select(
+          'SELECT f.modified_time AS m, l.thumb_status AS s FROM files f '
+          'LEFT JOIN file_local l ON l.file_id = f.id WHERE f.id = ?',
+          [id],
+        ).firstOrNull;
+        // Gone, or settled since the card saw it pending.
+        if (row == null || (row['s'] ?? 'pending') != 'pending') return;
+        modTime = (row['m'] as String?) ?? '';
+        link = await _link(id, modTime);
+        if (link.isEmpty) return _record(id, 'none', '');
+      }
+      var status = await _fetchAll(id, link, ctx);
+      // A link queued a long time ago may have expired: ask for a fresh one.
+      if (fromArgs && (status == 403 || status == 404)) {
+        link = await _link(id, modTime);
+        if (link.isEmpty) return _record(id, 'none', '');
+        status = await _fetchAll(id, link, ctx);
+      }
+      if (status == 200) {
+        _record(id, 'ok', modTime);
+        onLanded?.call(id);
+        return;
+      }
+      _record(id, 'failed', modTime);
+      throw TaskError('No thumbnail (HTTP $status)');
+    } on TaskError catch (e) {
+      final transient = e.retryable || e.rateLimited;
+      if (transient && t.attempts >= maxTaskAttempts && !ctx.isCancelled) {
+        _tryRecord(id, 'failed', modTime);
+      }
+      rethrow;
+    }
+  }
+
+  /// Nothing to abort: each step is short and the run checks for a stop
+  /// between steps.
+  @override
+  Future<void> cancel(TaskRecord t) async {}
+
+  /// Thumbnail tasks are never persisted.
+  @override
+  Future<TaskState> reattach(TaskRecord t) async => TaskState.queued;
+
+  void close() {
+    _closed = true;
+    _db?.close();
+    _db = null;
+    if (_ownsClient) _client.close();
+  }
+
+  Future<int> _fetchAll(String id, String link, TaskContext ctx) async {
+    var status = 0;
+    for (final url in thumbnailUrls(link)) {
+      if (ctx.isCancelled) throw const TaskError('Stopped');
+      status = await _send(
+        (token) => fetchThumbnailOnce(
+          client: _client,
+          token: token,
+          url: url,
+          thumbsDirPath: thumbsDirPath,
+          fileId: id,
+        ),
+      );
+      if (status == 200) return 200;
+    }
+    return status;
+  }
+
+  /// `files.get(id, fields=thumbnailLink)`; '' when Drive has none.
+  Future<String> _link(String id, String modTime) async {
+    String? body;
+    final status = await _send((token) async {
+      final resp = await _client
+          .get(
+            Uri.https('www.googleapis.com', '/drive/v3/files/$id', {
+              'fields': 'thumbnailLink',
+              'supportsAllDrives': 'true',
+            }),
+            headers: <String, String>{'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 30));
+      body = resp.body;
+      return resp.statusCode == 403 && resp.body.contains('ateLimitExceeded')
+          ? 429
+          : resp.statusCode;
+    });
+    if (status == 404) return '';
+    if (status != 200) {
+      // Definitive (403, 400...): settle it, or every poll would requeue it.
+      if (status != 401) _record(id, 'failed', modTime);
+      throw TaskError('Drive files.get failed ($status)');
+    }
+    final json = jsonDecode(body!) as Map<String, dynamic>;
+    return (json['thumbnailLink'] as String?) ?? '';
+  }
+
+  /// Sends through the read gate with a bearer token, retrying a 401 once
+  /// with a fresh one. Maps rate limits, 5xx and network errors to
+  /// retryable [TaskError]s; auth errors fail the task without a DB write.
+  Future<int> _send(Future<int> Function(String token) send) async {
+    for (var attempt = 0; ; attempt++) {
+      final failure = _authFailure;
+      if (failure != null &&
+          DateTime.now().difference(failure.$1) < _authBackoff) {
+        throw failure.$2;
+      }
+      await _gate?.acquire();
+      final int status;
+      try {
+        status = await send(
+          await _tokenMgr().getToken(forceRefresh: attempt == 1),
+        );
+      } on DriveRateLimitException catch (e) {
+        throw TaskError('$e', rateLimited: true);
+      } on OAuthExpiredException catch (e) {
+        throw _authFailed(TaskError('$e'));
+      } on ConfigMissingException catch (e) {
+        throw _authFailed(TaskError('$e'));
+      } on Exception catch (e) {
+        // SocketException, TimeoutException, ClientException, file errors.
+        throw TaskError('$e', retryable: true);
+      }
+      if (status == 401 && attempt == 0) continue;
+      if (status == 429) {
+        throw const TaskError('Drive rate limit', rateLimited: true);
+      }
+      if (status >= 500) {
+        throw TaskError('Drive answered $status', retryable: true);
+      }
+      return status;
+    }
+  }
+
+  TaskError _authFailed(TaskError e) {
+    // shortcut: a bad login fails queued thumbnails for a minute without
+    // asking Google again; they stay `pending` and the next sync requeues them.
+    _authFailure = (DateTime.now(), e);
+    return e;
+  }
+
+  GoogleTokenManager _tokenMgr() {
+    final (conf, remote) = auth();
+    final t = _tokens;
+    if (t != null && t.rcloneConfPath == conf && t.remoteName == remote) {
+      return t;
+    }
+    _authFailure = null;
+    return _tokens = GoogleTokenManager(
+      rcloneConfPath: conf,
+      remoteName: remote,
+      httpClient: _client,
+    );
+  }
+
+  Database _conn() {
+    if (_closed) throw const TaskError('Closed');
+    return _db ??= openLibraryDatabase(dbPath);
+  }
+
+  void _record(String id, String status, String modTime) {
+    try {
+      withSqliteBusyRetry(
+        () => upsertThumbStates(_conn(), [(id, status, modTime)]),
+      );
+    } on SqliteException catch (e) {
+      throw TaskError('$e', retryable: true);
+    }
+  }
+
+  void _tryRecord(String id, String status, String modTime) {
+    try {
+      _record(id, status, modTime);
+    } on TaskError {
+      // Stays `pending`; the next sync requeues it.
+    }
+  }
+}

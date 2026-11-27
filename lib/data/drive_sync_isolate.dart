@@ -14,6 +14,7 @@ import 'index_writer.dart';
 import 'library_database.dart';
 import 'path_utils.dart';
 import 'rclone_config.dart';
+import 'thumbnail_fetcher.dart';
 
 class _SyncIsolateArgs {
   const _SyncIsolateArgs({
@@ -25,6 +26,7 @@ class _SyncIsolateArgs {
     required this.thumbSyncConcurrency,
     required this.retryFailed,
     required this.quiet,
+    required this.fetchThumbnails,
   });
 
   final SendPort sendPort;
@@ -35,6 +37,7 @@ class _SyncIsolateArgs {
   final int thumbSyncConcurrency;
   final bool retryFailed;
   final bool quiet;
+  final bool fetchThumbnails;
 }
 
 /// Classifies a sync exception into a structured [SyncErrorKind] and optional recovery command.
@@ -111,6 +114,7 @@ Future<void> runDriveSyncInIsolate({
   int thumbSyncConcurrency = 16,
   required bool retryFailed,
   bool quiet = false,
+  bool fetchThumbnails = true,
   required void Function(SyncStatus status) onStatus,
   void Function(Isolate isolate)? onIsolateSpawned,
 }) async {
@@ -141,6 +145,7 @@ Future<void> runDriveSyncInIsolate({
         thumbSyncConcurrency: thumbSyncConcurrency.clamp(4, 24),
         retryFailed: retryFailed,
         quiet: quiet,
+        fetchThumbnails: fetchThumbnails,
       ),
       onExit: receivePort.sendPort,
     );
@@ -167,6 +172,9 @@ Map<String, dynamic> _statusToMap(SyncStatus s) => <String, dynamic>{
   'apiCalls': s.apiCalls,
   'rowsWritten': s.rowsWritten,
   'quiet': s.quiet,
+  'pendingThumbs': [
+    for (final t in s.pendingThumbs) [t.id, t.link, t.modTime],
+  ],
 };
 
 SyncStatus _statusFromMap(Map<String, dynamic> m) => SyncStatus(
@@ -186,6 +194,11 @@ SyncStatus _statusFromMap(Map<String, dynamic> m) => SyncStatus(
   apiCalls: m['apiCalls'] as int? ?? 0,
   rowsWritten: m['rowsWritten'] as int? ?? 0,
   quiet: m['quiet'] as bool? ?? false,
+  pendingThumbs: [
+    for (final e in (m['pendingThumbs'] as List<dynamic>?) ?? const [])
+      if (e case [final String id, final String link, final String modTime])
+        (id: id, link: link, modTime: modTime),
+  ],
 );
 
 const _folderMime = 'application/vnd.google-apps.folder';
@@ -289,6 +302,7 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
       thumbSyncConcurrency: args.thumbSyncConcurrency,
       retryFailed: args.retryFailed,
       quiet: args.quiet,
+      fetchThumbnails: args.fetchThumbnails,
       onStatus: emit,
     );
   } catch (e) {
@@ -302,8 +316,10 @@ Future<void> _syncIsolateEntry(_SyncIsolateArgs args) async {
 /// Syncs [db] with Drive: the changes feed since the stored token, or a full
 /// listing when there is none, it was rejected, or the last full listing is
 /// older than 7 days. Then downloads missing or outdated thumbnails into
-/// [thumbsDirPath] unless [fetchThumbnails] is false. Never throws: failures
-/// come back (and through [onStatus]) as a [SyncPhase.error] status.
+/// [thumbsDirPath]; with [fetchThumbnails] false it fetches none and returns
+/// them, plus every thumbnail still `pending` from earlier runs, as
+/// [SyncStatus.pendingThumbs]. Never throws: failures come back (and through
+/// [onStatus]) as a [SyncPhase.error] status.
 Future<SyncStatus> runDriveSync({
   required Database db,
   required http.Client client,
@@ -401,7 +417,7 @@ Future<SyncStatus> runDriveSync({
       Future<void> worker() async {
         while (cursor < tasks.length) {
           final task = tasks[cursor++];
-          final ok = await _downloadThumbnail(
+          final ok = await downloadThumbnail(
             client: client,
             tokenMgr: tokenMgr,
             thumbsDirPath: thumbsDirPath,
@@ -439,7 +455,7 @@ Future<SyncStatus> runDriveSync({
 
     final status = SyncStatus(
       phase: SyncPhase.done,
-      totalToFetch: result.tasks.length,
+      totalToFetch: totalToFetch,
       fetched: fetched,
       failed: failed,
       message: fetched > 0
@@ -449,6 +465,7 @@ Future<SyncStatus> runDriveSync({
       apiCalls: api.calls,
       rowsWritten: rowsWritten,
       quiet: quiet,
+      pendingThumbs: fetchThumbnails ? const [] : sync.pendingThumbs(result),
     );
     onStatus?.call(status);
     return status;
@@ -701,6 +718,22 @@ class _Sync {
     return batch;
   }
 
+  /// This run's thumbnail downloads, then (without a link) the rows left
+  /// `pending` by earlier runs, whose non-persistent tasks a quit dropped.
+  List<PendingThumb> pendingThumbs(_Result result) {
+    final listed = {for (final t in result.tasks) t.id};
+    return [
+      for (final t in result.tasks)
+        (id: t.id, link: t.link, modTime: t.modTime),
+      for (final r in db.select(
+        'SELECT l.file_id AS id, f.modified_time AS m FROM file_local l '
+        "JOIN files f ON f.id = l.file_id WHERE l.thumb_status = 'pending'",
+      ))
+        if (!listed.contains(r['id']))
+          (id: r['id'] as String, link: '', modTime: (r['m'] as String?) ?? ''),
+    ];
+  }
+
   void _deleteThumb(String id) {
     try {
       final f = File(p.join(thumbsDirPath, '$id.jpg'));
@@ -931,79 +964,6 @@ Future<List<Map<String, dynamic>>> _listAllDriveItems(
     }
   }
   return items;
-}
-
-Future<bool> _downloadThumbnail({
-  required http.Client client,
-  required GoogleTokenManager tokenMgr,
-  required String thumbsDirPath,
-  required String fileId,
-  required String thumbnailLink,
-}) async {
-  final dest = File(p.join(thumbsDirPath, '$fileId.jpg'));
-  final tmp = File(p.join(thumbsDirPath, '.$fileId.jpg.tmp'));
-  final rng = math.Random();
-
-  final hiLink = thumbnailLink.replaceFirst(RegExp(r'=s\d+$'), '=s480');
-  final urls = hiLink == thumbnailLink
-      ? <String>[hiLink]
-      : <String>[hiLink, thumbnailLink];
-
-  for (final url in urls) {
-    for (var attempt = 0; attempt < 3; attempt++) {
-      try {
-        final token = await tokenMgr.getToken(forceRefresh: attempt == 1);
-        final resp = await client
-            .get(
-              Uri.parse(url),
-              headers: <String, String>{
-                'Authorization': 'Bearer $token',
-                'User-Agent': 'GlassDrive/1.0',
-              },
-            )
-            .timeout(const Duration(seconds: 20));
-
-        if (resp.statusCode == 200) {
-          final bytes = resp.bodyBytes;
-          if (!isValidJpegBytes(bytes)) {
-            break;
-          }
-          await tmp.writeAsBytes(bytes);
-          await tmp.rename(dest.path);
-          return true;
-        }
-
-        if (resp.statusCode == 401 && attempt == 0) {
-          continue;
-        }
-        if ((resp.statusCode == 403 ||
-                resp.statusCode == 429 ||
-                resp.statusCode >= 500) &&
-            attempt < 2) {
-          final delayMs = (600 * (1 << attempt)) + rng.nextInt(250);
-          await Future<void>.delayed(Duration(milliseconds: delayMs));
-          continue;
-        }
-        break;
-      } catch (_) {
-        if (attempt < 2) {
-          final delayMs = (500 * (attempt + 1)) + rng.nextInt(200);
-          await Future<void>.delayed(Duration(milliseconds: delayMs));
-          continue;
-        }
-        break;
-      }
-    }
-  }
-
-  try {
-    if (tmp.existsSync()) {
-      tmp.deleteSync();
-    }
-  } on FileSystemException {
-    // Ignore cleanup error.
-  }
-  return false;
 }
 
 String _formatInt(int value) {

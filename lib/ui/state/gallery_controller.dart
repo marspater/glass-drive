@@ -10,6 +10,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../../core/services/drive_library_service.dart';
 import '../../core/tasks/task_models.dart';
 import '../../data/task_centre.dart';
+import '../../data/thumbnail_fetcher.dart';
 import '../../data/transfer_runner.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
@@ -110,6 +111,9 @@ class GalleryController extends ChangeNotifier {
   /// Download tasks shown in the HUD, in first-seen order: live ones plus
   /// done and cancelled ones until Clear.
   final Map<int, TaskRecord> _transfers = <int, TaskRecord>{};
+  int _transfersSig = 0;
+  bool _thumbsBusy = false;
+  Timer? _thumbsSettledTimer;
   bool _rcRemountNeeded = false;
   RcloneBackendSettings _backendSettings = RcloneBackendSettings.defaults();
   List<String> _availableRemotes = const <String>['gdrive'];
@@ -1023,10 +1027,22 @@ class GalleryController extends ChangeNotifier {
 
   void _onTasksChanged() {
     if (_disposed) return;
-    final live = <int, TaskRecord>{
-      for (final t in taskCentre.live)
-        if (t.kind == TransferRunner.kindName) t.id: t,
-    };
+    final live = <int, TaskRecord>{};
+    var thumbsBusy = false;
+    for (final t in taskCentre.live) {
+      if (t.kind == TransferRunner.kindName) live[t.id] = t;
+      thumbsBusy |= t.kind == thumbnailKind && !t.state.isTerminal;
+    }
+    // Folder previews and stats read thumb states: refresh once a burst of
+    // thumbnail work settles (cards pick up each JPEG as it lands).
+    if (thumbsBusy) {
+      _thumbsSettledTimer?.cancel();
+    } else if (_thumbsBusy) {
+      _thumbsSettledTimer = Timer(const Duration(seconds: 3), () {
+        if (!_disposed) unawaited(refreshAllAfterSync());
+      });
+    }
+    _thumbsBusy = thumbsBusy;
     _transfers.removeWhere(
       (id, t) =>
           !live.containsKey(id) &&
@@ -1039,6 +1055,13 @@ class GalleryController extends ChangeNotifier {
       _transfers.removeWhere((_, o) => o.args['fileId'] == t.args['fileId']);
       _transfers[t.id] = t;
     }
+    // Thumbnail tasks churn by the thousand: rebuild only for downloads.
+    final sig = Object.hashAll([
+      taskCentre.queuePaused,
+      for (final t in _transfers.values) Object.hash(t.id, t.state, t.progress),
+    ]);
+    if (sig == _transfersSig) return;
+    _transfersSig = sig;
     _notify();
   }
 
@@ -1357,6 +1380,7 @@ class GalleryController extends ChangeNotifier {
     _disposed = true;
     _searchDebounce?.cancel();
     _syncAutoDismissTimer?.cancel();
+    _thumbsSettledTimer?.cancel();
     for (final timer in _toastTimers.values) {
       timer.cancel();
     }

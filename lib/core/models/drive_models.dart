@@ -317,6 +317,10 @@ class LibraryStats {
   final String? lastSync;
 }
 
+/// A thumbnail a sync left for the task centre; [link] is '' when the file
+/// was not listed in that run (the fetcher then asks Drive for one).
+typedef PendingThumb = ({String id, String link, String modTime});
+
 class SyncStatus {
   const SyncStatus({
     this.running = false,
@@ -333,6 +337,7 @@ class SyncStatus {
     this.apiCalls = 0,
     this.rowsWritten = 0,
     this.quiet = false,
+    this.pendingThumbs = const <PendingThumb>[],
   });
 
   final bool running;
@@ -355,6 +360,10 @@ class SyncStatus {
 
   /// Background poll: the UI should not raise the HUD unless it errors.
   final bool quiet;
+
+  /// Thumbnails to fetch as task-centre work; only on a done status of a
+  /// run with thumbnail fetching off.
+  final List<PendingThumb> pendingThumbs;
 
   double get progress {
     if (totalToFetch <= 0) return running ? 0 : 1;
