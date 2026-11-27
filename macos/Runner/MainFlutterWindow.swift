@@ -2,12 +2,14 @@ import Cocoa
 import FlutterMacOS
 import Quartz
 
-final class MainFlutterWindow: NSWindow, NSWindowDelegate {
+final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   private var hostBridgePlugin: HostBridgePlugin?
   private(set) var lastLeftMouseEvent: NSEvent?
   private var titlebarFrameObserver: NSObjectProtocol?
   private var isInFullScreenTransition = false
   private var isRepositioningTrafficLights = false
+
+  private static let windowAutosaveName = NSWindow.FrameAutosaveName("GlassDriveMainWindow")
 
   // Concentric inset geometry matching the floating GlassSidebar (10pt outer margin).
   private let trafficLightLeftInset: CGFloat = 22.0
@@ -37,19 +39,31 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate {
     self.toolbar = toolbar
     self.toolbarStyle = .unifiedCompact
 
-    let initialFrame = initialWindowFrame(current: self.frame)
     self.contentViewController = flutterViewController
-    self.setFrame(initialFrame, display: true)
+    let restoredSavedFrame = self.setFrameUsingName(Self.windowAutosaveName)
+    if !restoredSavedFrame || !isFrameSane(self.frame) {
+      let initialFrame = initialWindowFrame(current: self.frame)
+      self.setFrame(initialFrame, display: true)
+    }
+    self.setFrameAutosaveName(Self.windowAutosaveName)
     self.delegate = self
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     let registrar = flutterViewController.registrar(forPlugin: "GlassDriveHostBridge")
     self.hostBridgePlugin = HostBridgePlugin(registrar: registrar, window: self)
+    self.registerForDraggedTypes([.fileURL])
 
     super.awakeFromNib()
 
     installTitlebarFrameObserver()
     repositionTrafficLights()
+  }
+
+  private func isFrameSane(_ frame: NSRect) -> Bool {
+    guard frame.width >= minSize.width, frame.height >= minSize.height else {
+      return false
+    }
+    return NSScreen.screens.contains { $0.visibleFrame.intersects(frame) }
   }
 
   deinit {
@@ -188,6 +202,36 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate {
     lastLeftMouseEvent = nil
     removeTitlebarFrameObserver()
     hostBridgePlugin?.dispose()
+  }
+
+  // MARK: - NSDraggingDestination
+
+  private func droppedFilePaths(from sender: NSDraggingInfo) -> [String] {
+    if let source = sender.draggingSource as? AnyObject,
+       let bridge = hostBridgePlugin,
+       source === bridge {
+      return []
+    }
+    let objects = sender.draggingPasteboard.readObjects(
+      forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]
+    ) as? [URL] ?? []
+    return objects.map(\.path).filter { !$0.isEmpty }
+  }
+
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    return droppedFilePaths(from: sender).isEmpty ? [] : .copy
+  }
+
+  func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    return droppedFilePaths(from: sender).isEmpty ? [] : .copy
+  }
+
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    let paths = droppedFilePaths(from: sender)
+    guard !paths.isEmpty else { return false }
+    hostBridgePlugin?.notifyFilesDropped(paths)
+    return true
   }
 
   // MARK: - Quick Look Panel Responder

@@ -1,20 +1,79 @@
 import AppKit
 import FlutterMacOS
 import Quartz
+import UserNotifications
 
 final class QuickLookPreviewController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
-  var previewURL: URL?
+  var previewURLs: [URL] = []
+  var currentPreviewItemIndex: Int = 0
+
+  var previewURL: URL? {
+    get {
+      guard previewURLs.indices.contains(currentPreviewItemIndex) else {
+        return previewURLs.first
+      }
+      return previewURLs[currentPreviewItemIndex]
+    }
+    set {
+      if let url = newValue {
+        previewURLs = [url]
+        currentPreviewItemIndex = 0
+      } else {
+        previewURLs = []
+        currentPreviewItemIndex = 0
+      }
+    }
+  }
+
+  func updatePreviewURLs(_ urls: [URL], initialIndex: Int = 0) {
+    previewURLs = urls
+    if urls.isEmpty {
+      currentPreviewItemIndex = 0
+    } else {
+      currentPreviewItemIndex = min(max(0, initialIndex), urls.count - 1)
+    }
+  }
 
   func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
-    return previewURL == nil ? 0 : 1
+    return previewURLs.count
   }
 
   func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-    return previewURL as NSURL?
+    guard previewURLs.indices.contains(index) else { return nil }
+    return previewURLs[index] as NSURL
   }
 
   func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-    return false
+    guard let event = event, event.type == .keyDown, previewURLs.count > 1 else {
+      return false
+    }
+    if let panel = panel, previewURLs.indices.contains(panel.currentPreviewItemIndex) {
+      currentPreviewItemIndex = panel.currentPreviewItemIndex
+    }
+    switch event.keyCode {
+    case 123, 126:  // Left Arrow, Up Arrow
+      if currentPreviewItemIndex > 0 {
+        currentPreviewItemIndex -= 1
+        panel?.currentPreviewItemIndex = currentPreviewItemIndex
+      }
+      return true
+    case 124, 125:  // Right Arrow, Down Arrow
+      if currentPreviewItemIndex < previewURLs.count - 1 {
+        currentPreviewItemIndex += 1
+        panel?.currentPreviewItemIndex = currentPreviewItemIndex
+      }
+      return true
+    default:
+      return false
+    }
+  }
+}
+
+final class MenuSelectionTarget: NSObject {
+  var selectedValue: String?
+
+  @objc func handleMenuItem(_ sender: NSMenuItem) {
+    selectedValue = sender.representedObject as? String
   }
 }
 
@@ -121,7 +180,7 @@ final class HostBridgePlugin: NSObject {
     accentP3EventChannel.setStreamHandler(nil)
     accentStreamHandler.dispose()
     accentP3StreamHandler.dispose()
-    quickLookController.previewURL = nil
+    quickLookController.updatePreviewURLs([], initialIndex: 0)
     if QLPreviewPanel.sharedPreviewPanelExists(),
        let panel = QLPreviewPanel.shared() {
       panel.dataSource = nil
@@ -200,15 +259,110 @@ final class HostBridgePlugin: NSObject {
       }
 
     case "showQuickLook":
+      guard let args = call.arguments as? [String: Any] else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing arguments", details: nil))
+        return
+      }
+      var rawPaths: [String] = []
+      if let filePaths = args["filePaths"] as? [String], !filePaths.isEmpty {
+        rawPaths = filePaths
+      } else if let filePath = args["filePath"] as? String, !filePath.isEmpty {
+        rawPaths = [filePath]
+      }
+      guard !rawPaths.isEmpty else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Missing filePath", details: nil))
+        return
+      }
+      let initialIndex = (args["initialIndex"] as? NSNumber)?.intValue ?? 0
+      presentQuickLook(filePaths: rawPaths, initialIndex: initialIndex, result: result)
+
+    case "getOpenWithApps":
       guard
         let args = call.arguments as? [String: Any],
         let filePath = args["filePath"] as? String,
         !filePath.isEmpty
       else {
-        result(FlutterError(code: "INVALID_ARGS", message: "Missing filePath", details: nil))
+        result([[String: Any]]())
         return
       }
-      presentQuickLook(filePath: filePath, result: result)
+      DispatchQueue.global(qos: .userInitiated).async {
+        let apps = Self.openWithApps(forFileAtPath: filePath)
+        DispatchQueue.main.async {
+          result(apps)
+        }
+      }
+
+    case "openWithApp":
+      guard
+        let args = call.arguments as? [String: Any],
+        let filePath = args["filePath"] as? String,
+        let appPath = args["appPath"] as? String,
+        !filePath.isEmpty,
+        !appPath.isEmpty
+      else {
+        result(false)
+        return
+      }
+      openFile(atPath: filePath, withAppAtPath: appPath, result: result)
+
+    case "showContextMenu":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let x = (args["x"] as? NSNumber)?.doubleValue ?? 0.0
+      let y = (args["y"] as? NSNumber)?.doubleValue ?? 0.0
+      let items = args["items"] as? [[String: Any]] ?? []
+      let openWithApps = args["openWithApps"] as? [[String: Any]] ?? []
+      presentContextMenu(x: x, y: y, items: items, openWithApps: openWithApps, result: result)
+
+    case "startFileDrag":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let filePaths = args["filePaths"] as? [String] ?? []
+      beginFileDrag(filePaths: filePaths, result: result)
+
+    case "copyFilesToPasteboard":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let filePaths = args["filePaths"] as? [String] ?? []
+      DispatchQueue.main.async {
+        result(Self.writeFiles(filePaths, to: .general))
+      }
+
+    case "readFilesFromPasteboard":
+      DispatchQueue.main.async {
+        result(Self.readFiles(from: .general))
+      }
+
+    case "pickFilesForUpload":
+      let args = call.arguments as? [String: Any] ?? [:]
+      let allowDirectories = (args["allowDirectories"] as? Bool) ?? false
+      let allowMultiple = (args["allowMultiple"] as? Bool) ?? true
+      presentOpenPanelForUpload(
+        allowDirectories: allowDirectories,
+        allowMultiple: allowMultiple,
+        result: result
+      )
+
+    case "pickDownloadDirectory":
+      let args = call.arguments as? [String: Any]
+      let initialDirectory = args?["initialDirectory"] as? String
+      presentOpenPanelForDirectory(initialDirectory: initialDirectory, result: result)
+
+    case "sendUserNotification":
+      guard
+        let args = call.arguments as? [String: Any],
+        let title = args["title"] as? String,
+        let body = args["body"] as? String
+      else {
+        result(nil)
+        return
+      }
+      let identifier = args["identifier"] as? String
+      let force = (args["force"] as? Bool) ?? false
+      deliverUserNotification(
+        title: title,
+        body: body,
+        identifier: identifier,
+        force: force,
+        result: result
+      )
 
     case "openInIina":
       guard
@@ -321,18 +475,48 @@ final class HostBridgePlugin: NSObject {
     }
   }
 
-  private func presentQuickLook(filePath: String, result: @escaping FlutterResult) {
+  func notifyFilesDropped(_ filePaths: [String]) {
+    guard !isDisposed, !filePaths.isEmpty else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, !self.isDisposed else { return }
+      self.methodChannel.invokeMethod("onFilesDropped", arguments: filePaths)
+    }
+  }
+
+  private func presentQuickLook(
+    filePaths: [String],
+    initialIndex: Int,
+    result: @escaping FlutterResult
+  ) {
     DispatchQueue.main.async { [weak self] in
       guard let self = self else {
         result(nil)
         return
       }
-      guard FileManager.default.fileExists(atPath: filePath) else {
+      let fm = FileManager.default
+      var existingURLs: [URL] = []
+      var resolvedInitialIndex = 0
+      let targetPath = filePaths.indices.contains(initialIndex) ? filePaths[initialIndex] : nil
+
+      for path in filePaths where !path.isEmpty && fm.fileExists(atPath: path) {
+        if path == targetPath {
+          resolvedInitialIndex = existingURLs.count
+        }
+        existingURLs.append(URL(fileURLWithPath: path))
+      }
+
+      guard !existingURLs.isEmpty else {
         result(nil)
         return
       }
-      let targetURL = URL(fileURLWithPath: filePath)
-      self.quickLookController.previewURL = targetURL
+      if targetPath == nil {
+        resolvedInitialIndex = min(max(0, initialIndex), existingURLs.count - 1)
+      }
+
+      self.quickLookController.updatePreviewURLs(
+        existingURLs,
+        initialIndex: resolvedInitialIndex
+      )
 
       if let window = self.window, !window.isKeyWindow {
         window.makeKeyAndOrderFront(nil)
@@ -346,12 +530,522 @@ final class HostBridgePlugin: NSObject {
       panel.dataSource = self.quickLookController
       panel.delegate = self.quickLookController
       panel.reloadData()
+      panel.currentPreviewItemIndex = self.quickLookController.currentPreviewItemIndex
       if !panel.isVisible {
         panel.makeKeyAndOrderFront(nil)
       } else {
         panel.orderFront(nil)
       }
       result(nil)
+    }
+  }
+
+  // MARK: - Open With
+
+  static func openWithApps(forFileAtPath filePath: String) -> [[String: Any]] {
+    let trimmed = filePath.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, FileManager.default.fileExists(atPath: trimmed) else {
+      return []
+    }
+    let fileURL = URL(fileURLWithPath: trimmed)
+    let workspace = NSWorkspace.shared
+
+    var entries: [[String: Any]] = []
+    var seenPaths = Set<String>()
+
+    if let defaultURL = workspace.urlForApplication(toOpen: fileURL) {
+      let standardized = defaultURL.standardizedFileURL.path
+      if FileManager.default.fileExists(atPath: standardized) {
+        seenPaths.insert(standardized)
+        entries.append(makeAppEntry(appURL: defaultURL, isDefault: true))
+      }
+    }
+
+    var alternatives: [[String: Any]] = []
+    for appURL in workspace.urlsForApplications(toOpen: fileURL) {
+      let standardized = appURL.standardizedFileURL.path
+      guard !seenPaths.contains(standardized),
+            FileManager.default.fileExists(atPath: standardized) else {
+        continue
+      }
+      seenPaths.insert(standardized)
+      alternatives.append(makeAppEntry(appURL: appURL, isDefault: false))
+    }
+
+    alternatives.sort { lhs, rhs in
+      let lhsName = lhs["name"] as? String ?? ""
+      let rhsName = rhs["name"] as? String ?? ""
+      let cmp = lhsName.localizedStandardCompare(rhsName)
+      if cmp != .orderedSame {
+        return cmp == .orderedAscending
+      }
+      return (lhs["path"] as? String ?? "") < (rhs["path"] as? String ?? "")
+    }
+
+    entries.append(contentsOf: alternatives)
+    return entries
+  }
+
+  private static func makeAppEntry(appURL: URL, isDefault: Bool) -> [String: Any] {
+    let standardizedPath = appURL.standardizedFileURL.path
+    let bundle = Bundle(url: appURL)
+    let bundleId = bundle?.bundleIdentifier ?? ""
+    var name = FileManager.default.displayName(atPath: standardizedPath)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if name.hasSuffix(".app") {
+      name = String(name.dropLast(4))
+    }
+    if name.isEmpty {
+      name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+        ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
+        ?? appURL.deletingPathExtension().lastPathComponent
+    }
+    return [
+      "name": name,
+      "path": standardizedPath,
+      "bundleId": bundleId,
+      "isDefault": isDefault,
+    ]
+  }
+
+  static func resolveExistingApplicationURL(atPath appPath: String) -> URL? {
+    let trimmed = appPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, FileManager.default.fileExists(atPath: trimmed) else {
+      return nil
+    }
+    return URL(fileURLWithPath: trimmed)
+  }
+
+  private func openFile(
+    atPath filePath: String,
+    withAppAtPath appPath: String,
+    result: @escaping FlutterResult
+  ) {
+    guard FileManager.default.fileExists(atPath: filePath),
+          let appURL = Self.resolveExistingApplicationURL(atPath: appPath) else {
+      result(false)
+      return
+    }
+    let fileURL = URL(fileURLWithPath: filePath)
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = true
+    NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { app, error in
+      DispatchQueue.main.async {
+        result(error == nil && app != nil)
+      }
+    }
+  }
+
+  // MARK: - Native Context Menu
+
+  private func presentContextMenu(
+    x: Double,
+    y: Double,
+    items: [[String: Any]],
+    openWithApps: [[String: Any]],
+    result: @escaping FlutterResult
+  ) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self,
+            let window = self.window,
+            let contentView = window.contentView else {
+        result(nil)
+        return
+      }
+      let target = MenuSelectionTarget()
+      let menu = Self.buildContextMenu(
+        items: items,
+        openWithApps: openWithApps,
+        target: target
+      )
+      let localY = contentView.isFlipped ? CGFloat(y) : (contentView.bounds.height - CGFloat(y))
+      let location = NSPoint(x: CGFloat(x), y: localY)
+      let didSelect = withExtendedLifetime(target) {
+        menu.popUp(positioning: nil, at: location, in: contentView)
+      }
+      result(didSelect ? target.selectedValue : nil)
+    }
+  }
+
+  static func buildContextMenu(
+    items: [[String: Any]],
+    openWithApps: [[String: Any]],
+    target: MenuSelectionTarget
+  ) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    var attachedOpenWith = false
+
+    for entry in items {
+      let isSeparator = (entry["isSeparator"] as? Bool) ?? false
+      if isSeparator {
+        menu.addItem(NSMenuItem.separator())
+        continue
+      }
+
+      let id = entry["id"] as? String ?? ""
+      let title = entry["title"] as? String ?? ""
+      let enabled = (entry["enabled"] as? Bool) ?? true
+      let shortcut = entry["shortcut"] as? String
+
+      if id == "openWith" || id == "open_with" {
+        attachedOpenWith = true
+        let openWithItem = NSMenuItem(
+          title: title.isEmpty ? "Open With" : title,
+          action: nil,
+          keyEquivalent: ""
+        )
+        openWithItem.isEnabled = enabled && !openWithApps.isEmpty
+        openWithItem.submenu = buildOpenWithSubmenu(openWithApps: openWithApps, target: target)
+        menu.addItem(openWithItem)
+        continue
+      }
+
+      let item = NSMenuItem(
+        title: title,
+        action: #selector(MenuSelectionTarget.handleMenuItem(_:)),
+        keyEquivalent: ""
+      )
+      item.target = target
+      item.representedObject = id
+      item.isEnabled = enabled && !id.isEmpty
+      applyShortcut(shortcut, to: item)
+      menu.addItem(item)
+    }
+
+    if !attachedOpenWith && !openWithApps.isEmpty {
+      let openWithItem = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
+      openWithItem.isEnabled = true
+      openWithItem.submenu = buildOpenWithSubmenu(openWithApps: openWithApps, target: target)
+      let insertIndex = menu.items.first.map {
+        (($0.representedObject as? String) == "open" || ($0.representedObject as? String) == "play") ? 1 : 0
+      } ?? 0
+      menu.insertItem(openWithItem, at: min(insertIndex, menu.items.count))
+    }
+
+    return menu
+  }
+
+  private static func buildOpenWithSubmenu(
+    openWithApps: [[String: Any]],
+    target: MenuSelectionTarget
+  ) -> NSMenu {
+    let submenu = NSMenu(title: "Open With")
+    submenu.autoenablesItems = false
+
+    if openWithApps.isEmpty {
+      let emptyItem = NSMenuItem(title: "No Applications Available", action: nil, keyEquivalent: "")
+      emptyItem.isEnabled = false
+      submenu.addItem(emptyItem)
+      return submenu
+    }
+
+    var insertedDefaultSeparator = false
+    for (index, app) in openWithApps.enumerated() {
+      guard let appPath = app["path"] as? String, !appPath.isEmpty else {
+        continue
+      }
+      let rawName = (app["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let name = (rawName?.isEmpty == false)
+        ? rawName!
+        : URL(fileURLWithPath: appPath).deletingPathExtension().lastPathComponent
+      let isDefault = (app["isDefault"] as? Bool) ?? false
+      let displayTitle = (isDefault && !name.hasSuffix("(Default)"))
+        ? "\(name) (Default)"
+        : name
+
+      let subItem = NSMenuItem(
+        title: displayTitle,
+        action: #selector(MenuSelectionTarget.handleMenuItem(_:)),
+        keyEquivalent: ""
+      )
+      subItem.target = target
+      subItem.representedObject = "openWith:\(appPath)"
+      subItem.isEnabled = FileManager.default.fileExists(atPath: appPath)
+
+      let icon = NSWorkspace.shared.icon(forFile: appPath)
+      icon.size = NSSize(width: 16, height: 16)
+      subItem.image = icon
+      submenu.addItem(subItem)
+
+      if isDefault && !insertedDefaultSeparator && index < openWithApps.count - 1 {
+        submenu.addItem(NSMenuItem.separator())
+        insertedDefaultSeparator = true
+      }
+    }
+
+    return submenu
+  }
+
+  private static func applyShortcut(_ rawShortcut: String?, to item: NSMenuItem) {
+    guard let raw = rawShortcut?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !raw.isEmpty else {
+      return
+    }
+    var modifiers: NSEvent.ModifierFlags = []
+    var remaining = raw
+
+    if remaining.contains("⌘") {
+      modifiers.insert(.command)
+      remaining = remaining.replacingOccurrences(of: "⌘", with: "")
+    }
+    if remaining.contains("⇧") {
+      modifiers.insert(.shift)
+      remaining = remaining.replacingOccurrences(of: "⇧", with: "")
+    }
+    if remaining.contains("⌥") {
+      modifiers.insert(.option)
+      remaining = remaining.replacingOccurrences(of: "⌥", with: "")
+    }
+    if remaining.contains("⌃") {
+      modifiers.insert(.control)
+      remaining = remaining.replacingOccurrences(of: "⌃", with: "")
+    }
+
+    let key = remaining.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if key == "space" || key == "␣" {
+      item.keyEquivalent = " "
+      item.keyEquivalentModifierMask = modifiers
+    } else if key == "↵" || key == "return" || key == "enter" {
+      item.keyEquivalent = "\r"
+      item.keyEquivalentModifierMask = modifiers
+    } else if key == "⌫" || key == "delete" || key == "backspace" {
+      item.keyEquivalent = "\u{8}"
+      item.keyEquivalentModifierMask = modifiers
+    } else if key.count == 1 {
+      item.keyEquivalent = key
+      item.keyEquivalentModifierMask = modifiers
+    }
+  }
+
+  // MARK: - Pasteboard File Operations
+
+  static func writeFiles(_ filePaths: [String], to pasteboard: NSPasteboard) -> Bool {
+    let fm = FileManager.default
+    let urls = filePaths
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && fm.fileExists(atPath: $0) }
+      .map { URL(fileURLWithPath: $0) as NSURL }
+    guard !urls.isEmpty else {
+      return false
+    }
+    pasteboard.clearContents()
+    return pasteboard.writeObjects(urls)
+  }
+
+  static func readFiles(from pasteboard: NSPasteboard) -> [String] {
+    let urls = pasteboard.readObjects(
+      forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]
+    ) as? [URL] ?? []
+    return urls.map(\.path).filter { !$0.isEmpty }
+  }
+
+  // MARK: - Drag Out
+
+  private func beginFileDrag(filePaths: [String], result: @escaping FlutterResult) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self,
+            let window = self.window,
+            let contentView = window.contentView else {
+        result(false)
+        return
+      }
+      let fm = FileManager.default
+      let existingPaths = filePaths
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty && fm.fileExists(atPath: $0) }
+      guard !existingPaths.isEmpty else {
+        result(false)
+        return
+      }
+
+      let current = NSApp.currentEvent
+      let dragEvent: NSEvent?
+      if let e = current, e.type == .leftMouseDown || e.type == .leftMouseDragged {
+        dragEvent = e
+      } else if let tracked = (window as? MainFlutterWindow)?.lastLeftMouseEvent,
+                tracked.type == .leftMouseDown || tracked.type == .leftMouseDragged {
+        dragEvent = tracked
+      } else {
+        dragEvent = NSEvent.mouseEvent(
+          with: .leftMouseDragged,
+          location: window.mouseLocationOutsideOfEventStream,
+          modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber,
+          context: nil,
+          eventNumber: 0,
+          clickCount: 1,
+          pressure: 1.0
+        )
+      }
+
+      guard let event = dragEvent else {
+        result(false)
+        return
+      }
+
+      let localPoint = contentView.convert(event.locationInWindow, from: nil)
+      let draggingItems: [NSDraggingItem] = existingPaths.enumerated().map { index, path in
+        let fileURL = URL(fileURLWithPath: path) as NSURL
+        let item = NSDraggingItem(pasteboardWriter: fileURL)
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        let iconSize = NSSize(width: 48, height: 48)
+        icon.size = iconSize
+        let offset = CGFloat(min(index, 4)) * 6.0
+        let yOffset = contentView.isFlipped ? offset : -offset
+        let dragRect = NSRect(
+          x: localPoint.x - iconSize.width / 2.0 + offset,
+          y: localPoint.y - iconSize.height / 2.0 + yOffset,
+          width: iconSize.width,
+          height: iconSize.height
+        )
+        item.setDraggingFrame(dragRect, contents: icon)
+        return item
+      }
+
+      let session = contentView.beginDraggingSession(
+        with: draggingItems,
+        event: event,
+        source: self
+      )
+      session.animatesToStartingPositionsOnCancelOrFail = true
+      session.draggingFormation = existingPaths.count > 1 ? .pile : .default
+      result(true)
+    }
+  }
+
+  // MARK: - File & Folder Pickers
+
+  private func presentOpenPanelForUpload(
+    allowDirectories: Bool,
+    allowMultiple: Bool,
+    result: @escaping FlutterResult
+  ) {
+    DispatchQueue.main.async { [weak self] in
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = true
+      panel.canChooseDirectories = allowDirectories
+      panel.allowsMultipleSelection = allowMultiple
+      panel.resolvesAliases = true
+      panel.prompt = "Upload"
+
+      let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+        guard response == .OK else {
+          result([String]())
+          return
+        }
+        result(panel.urls.map(\.path))
+      }
+
+      if let window = self?.window {
+        panel.beginSheetModal(for: window, completionHandler: handleResponse)
+      } else {
+        panel.begin(completionHandler: handleResponse)
+      }
+    }
+  }
+
+  private func presentOpenPanelForDirectory(
+    initialDirectory: String?,
+    result: @escaping FlutterResult
+  ) {
+    DispatchQueue.main.async { [weak self] in
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      panel.allowsMultipleSelection = false
+      panel.canCreateDirectories = true
+      panel.prompt = "Choose"
+      if let initial = initialDirectory,
+         !initial.isEmpty,
+         FileManager.default.fileExists(atPath: initial) {
+        panel.directoryURL = URL(fileURLWithPath: initial, isDirectory: true)
+      }
+
+      let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+        guard response == .OK else {
+          result(nil)
+          return
+        }
+        result(panel.url?.path)
+      }
+
+      if let window = self?.window {
+        panel.beginSheetModal(for: window, completionHandler: handleResponse)
+      } else {
+        panel.begin(completionHandler: handleResponse)
+      }
+    }
+  }
+
+  // MARK: - User Notifications
+
+  private func deliverUserNotification(
+    title: String,
+    body: String,
+    identifier: String?,
+    force: Bool,
+    result: @escaping FlutterResult
+  ) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      guard force || self.window?.isKeyWindow != true else {
+        result(nil)
+        return
+      }
+      guard Bundle.main.bundleIdentifier != nil else {
+        result(nil)
+        return
+      }
+
+      let center = UNUserNotificationCenter.current()
+      let sendContent = {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let requestId = identifier.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+        let request = UNNotificationRequest(
+          identifier: requestId,
+          content: content,
+          trigger: nil
+        )
+        center.add(request) { _ in
+          DispatchQueue.main.async {
+            result(nil)
+          }
+        }
+      }
+
+      center.getNotificationSettings { settings in
+        switch settings.authorizationStatus {
+        case .authorized, .provisional:
+          sendContent()
+        case .notDetermined:
+          center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            if granted {
+              sendContent()
+            } else {
+              DispatchQueue.main.async {
+                result(nil)
+              }
+            }
+          }
+        case .denied:
+          DispatchQueue.main.async {
+            result(nil)
+          }
+        @unknown default:
+          DispatchQueue.main.async {
+            result(nil)
+          }
+        }
+      }
     }
   }
 
@@ -483,6 +1177,22 @@ final class HostBridgePlugin: NSObject {
           result(err == nil && app != nil)
         }
       }
+    }
+  }
+}
+
+extension HostBridgePlugin: NSDraggingSource {
+  func draggingSession(
+    _ session: NSDraggingSession,
+    sourceOperationMaskFor context: NSDraggingContext
+  ) -> NSDragOperation {
+    switch context {
+    case .outsideApplication:
+      return [.copy, .generic]
+    case .withinApplication:
+      return []
+    @unknown default:
+      return .copy
     }
   }
 }
