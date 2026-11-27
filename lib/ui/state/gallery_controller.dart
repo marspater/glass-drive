@@ -42,6 +42,7 @@ class GalleryController extends ChangeNotifier {
     Future<bool> Function(RcloneBackendSettings)? remountCheck,
     FileServices? Function()? createFileServices,
     Future<List<String>> Function()? chooseUploadItems,
+    ThemeMode? initialThemeMode,
   }) : app = AppState(
          libraryService: libraryService,
          hostBridge: hostBridge,
@@ -53,6 +54,7 @@ class GalleryController extends ChangeNotifier {
          remountCheck: remountCheck,
          createFileServices: createFileServices,
          chooseUploadItems: chooseUploadItems,
+         initialThemeMode: initialThemeMode,
        ) {
     app.addListener(_notify);
     app.toasts.addListener(_notify);
@@ -118,6 +120,9 @@ class GalleryController extends ChangeNotifier {
   static const double minCardWidth = BrowserState.minCardWidth;
   static const double maxCardWidth = BrowserState.maxCardWidth;
   static const double defaultCardWidth = BrowserState.defaultCardWidth;
+  static const double minSidebarWidth = AppState.minSidebarWidth;
+  static const double maxSidebarWidth = AppState.maxSidebarWidth;
+  static const double defaultSidebarWidth = AppState.defaultSidebarWidth;
   static const Duration searchDebounceDuration =
       BrowserState.searchDebounceDuration;
   static const Duration syncAutoDismissDuration =
@@ -127,7 +132,14 @@ class GalleryController extends ChangeNotifier {
   /// root so selection, search, scroll, or sync updates never rebuild themes.
   ValueNotifier<Color> get accentColorNotifier => app.accentColorNotifier;
 
+  /// Dedicated appearance mode notifier consumed at the `MaterialApp` root.
+  ValueNotifier<ThemeMode> get themeModeNotifier => app.themeModeNotifier;
+
   Color get accentColor => app.accentColor;
+  ThemeMode get themeMode => app.themeMode;
+  double get sidebarWidth => app.sidebarWidth;
+  UiPreferences get uiPreferences => app.uiPreferences;
+  bool get isAppInBackground => app.isAppInBackground;
   FolderTreeResult? get folderTree => app.folderTree;
   Set<String> get expandedFolderIds => app.expandedFolderIds;
   FileQuery get query => browser.query;
@@ -150,6 +162,11 @@ class GalleryController extends ChangeNotifier {
 
   /// Shim over [selection]'s focus: its index in [videos], if it is a file.
   int? get selectedVideoIndex => browser.selectedVideoIndex;
+  Set<int> get selectedIndices => browser.selectedIndices;
+  bool isIndexSelected(int index) => browser.isIndexSelected(index);
+  bool get canGoBack => browser.canGoBack;
+  bool get canGoForward => browser.canGoForward;
+  bool get canGoToEnclosingFolder => browser.canGoToEnclosingFolder;
 
   int get gridCrossAxisCount => browser.gridCrossAxisCount;
   bool get isInitializing => app.isInitializing;
@@ -254,9 +271,17 @@ class GalleryController extends ChangeNotifier {
   /// Opens [folderId]; All files keeps browsing every type, anything else
   /// browses Home.
   void navigateToFolder(String folderId) => browser.navigateToFolder(folderId);
+  void goBack() => browser.goBack();
+  void goForward() => browser.goForward();
+  void goToEnclosingFolder() => browser.goToEnclosingFolder();
 
   void toggleFolderExpanded(String folderId) =>
       app.toggleFolderExpanded(folderId);
+
+  Future<void> setThemeMode(ThemeMode mode) => app.setThemeMode(mode);
+  void setSidebarWidth(double width) => app.setSidebarWidth(width);
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      app.didChangeAppLifecycleState(state);
 
   void openSearchPopover() => browser.openSearchPopover();
   void closeSearchPopover() => browser.closeSearchPopover();
@@ -276,6 +301,8 @@ class GalleryController extends ChangeNotifier {
 
   /// Shim: selects the file at [index] in [videos], or clears on null.
   void selectVideoIndex(int? index) => browser.selectVideoIndex(index);
+  void toggleVideoSelection(int index) => browser.toggleVideoSelection(index);
+  void selectVideoRangeTo(int index) => browser.selectVideoRangeTo(index);
 
   /// Arrow keys. [extend] (Shift) grows the selection from the anchor.
   void moveSelection({
@@ -323,6 +350,25 @@ class GalleryController extends ChangeNotifier {
   Future<void> openFile(DriveFile file) => app.openFile(file);
 
   Future<void> quickLookVideo(DriveFile video) => app.quickLookVideo(video);
+  Future<void> quickLookSelection() => app.quickLookSelection();
+  Future<List<OpenWithApp>> getOpenWithApps(DriveFile file) =>
+      app.getOpenWithApps(file);
+  Future<bool> openWithApp(DriveFile file, String appPath) =>
+      app.openWithApp(file, appPath);
+  Future<bool> startFileDrag(List<DriveFile> files) => app.startFileDrag(files);
+  Future<bool> copySelectedFilesToPasteboard() =>
+      app.copySelectedFilesToPasteboard();
+  Future<bool> pasteFilesFromPasteboard() => app.pasteFilesFromPasteboard();
+  Future<void> handleDroppedFiles(List<String> paths) =>
+      app.handleDroppedFiles(paths);
+  Future<void> pickAndUploadFiles({bool allowDirectories = false}) =>
+      app.pickAndUploadFiles(allowDirectories: allowDirectories);
+  Future<String?> pickDownloadDirectory() => app.pickDownloadDirectory();
+  Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) =>
+      app.checkExternalEdit(file);
+  Future<DriveFile?> relinkLocalFile(String localPath) =>
+      app.relinkLocalFile(localPath);
+  Future<void> checkPendingExternalEdits() => app.checkPendingExternalEdits();
   Future<void> revealVideoInFinder(DriveFile video) =>
       app.revealVideoInFinder(video);
   Future<void> copyVideoPath(DriveFile video) => app.copyVideoPath(video);

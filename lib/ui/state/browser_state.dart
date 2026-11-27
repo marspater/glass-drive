@@ -63,7 +63,19 @@ class BrowserState extends ChangeNotifier {
   HeaderModifiedFilter _modifiedFilter = HeaderModifiedFilter.any;
   bool _disposed = false;
 
+  final List<({LibraryScope scope, String folderId})> _navHistory =
+      <({LibraryScope scope, String folderId})>[
+        (scope: LibraryScope.myDrive, folderId: ''),
+      ];
+  int _navHistoryIndex = 0;
+
   bool get isActive => app.activeBrowser.value == this;
+  bool get canGoBack => _navHistoryIndex > 0;
+  bool get canGoForward => _navHistoryIndex < _navHistory.length - 1;
+  bool get canGoToEnclosingFolder =>
+      (_query.scope == LibraryScope.myDrive ||
+          _query.scope == LibraryScope.allFiles) &&
+      _query.folderId.isNotEmpty;
 
   /// The grid view key (`scope:folderId`) of [q]: scroll offsets and
   /// skeletons go by it.
@@ -224,33 +236,82 @@ class BrowserState extends ChangeNotifier {
     return true;
   }
 
-  void selectScope(LibraryScope scope) {
-    _searchPopoverOpen = false;
-    _query = _query.copyWith(scope: scope, folderId: '', offset: 0);
-    selection.clear();
-    unawaited(requery());
-  }
-
-  /// Opens [folderId]; All files keeps browsing every type, anything else
-  /// browses Home.
-  void navigateToFolder(String folderId) {
+  void _applyNavigationTarget(
+    LibraryScope scope,
+    String folderId, {
+    required bool pushHistory,
+  }) {
     _searchPopoverOpen = false;
     final tree = app.folderTree;
-    final normalizedId = (tree != null && folderId == tree.rootId)
+    final isFolderScope =
+        scope == LibraryScope.myDrive || scope == LibraryScope.allFiles;
+    final normalizedId =
+        isFolderScope && tree != null && folderId == tree.rootId
         ? ''
-        : folderId;
-    if (normalizedId.isNotEmpty) {
+        : (isFolderScope ? folderId : '');
+    if (isFolderScope && normalizedId.isNotEmpty) {
       app.expandAncestorsOf(normalizedId);
     }
+    if (pushHistory) {
+      final current = _navHistory[_navHistoryIndex];
+      if (current.scope != scope || current.folderId != normalizedId) {
+        if (_navHistoryIndex < _navHistory.length - 1) {
+          _navHistory.removeRange(_navHistoryIndex + 1, _navHistory.length);
+        }
+        _navHistory.add((scope: scope, folderId: normalizedId));
+        _navHistoryIndex = _navHistory.length - 1;
+      }
+    }
     _query = _query.copyWith(
-      scope: _query.scope == LibraryScope.allFiles
-          ? LibraryScope.allFiles
-          : LibraryScope.myDrive,
+      scope: scope,
       folderId: normalizedId,
       offset: 0,
     );
     selection.clear();
     unawaited(requery());
+  }
+
+  void selectScope(LibraryScope scope) {
+    _applyNavigationTarget(scope, '', pushHistory: true);
+  }
+
+  /// Opens [folderId]; All files keeps browsing every type, anything else
+  /// browses Home.
+  void navigateToFolder(String folderId) {
+    final targetScope = _query.scope == LibraryScope.allFiles
+        ? LibraryScope.allFiles
+        : LibraryScope.myDrive;
+    _applyNavigationTarget(targetScope, folderId, pushHistory: true);
+  }
+
+  void goBack() {
+    if (!canGoBack) return;
+    _navHistoryIndex--;
+    final target = _navHistory[_navHistoryIndex];
+    _applyNavigationTarget(target.scope, target.folderId, pushHistory: false);
+  }
+
+  void goForward() {
+    if (!canGoForward) return;
+    _navHistoryIndex++;
+    final target = _navHistory[_navHistoryIndex];
+    _applyNavigationTarget(target.scope, target.folderId, pushHistory: false);
+  }
+
+  void goToEnclosingFolder() {
+    if (!canGoToEnclosingFolder) return;
+    String parentId = '';
+    final crumbs = breadcrumbs;
+    final tree = app.folderTree;
+    if (crumbs.length >= 2) {
+      final candidate = crumbs[crumbs.length - 2].id;
+      parentId = (tree != null && candidate == tree.rootId) ? '' : candidate;
+    } else if (tree != null) {
+      final currentNode = app.findFolderNode(tree.folders, _query.folderId);
+      final rawParent = currentNode?.parentId ?? '';
+      parentId = rawParent == tree.rootId ? '' : rawParent;
+    }
+    navigateToFolder(parentId);
   }
 
   void openSearchPopover() {
@@ -306,6 +367,7 @@ class BrowserState extends ChangeNotifier {
   void setRecursive(bool recursive) {
     if (_query.recursive == recursive) return;
     _query = _query.copyWith(recursive: recursive, offset: 0);
+    app.updateUiPreferences(recursiveDefault: recursive);
     unawaited(requery());
   }
 
@@ -314,6 +376,7 @@ class BrowserState extends ChangeNotifier {
   void setSort(VideoSort sort) {
     if (_query.sort == sort) return;
     _query = _query.copyWith(sort: sort, offset: 0);
+    app.updateUiPreferences(defaultSort: sort);
     unawaited(requery());
   }
 
@@ -321,7 +384,17 @@ class BrowserState extends ChangeNotifier {
     final clamped = width.clamp(minCardWidth, maxCardWidth);
     if ((clamped - cardMinWidth.value).abs() < 0.5) return;
     cardMinWidth.value = clamped;
+    app.updateUiPreferences(cardMinWidth: clamped);
     app.saveViewPrefsSoon();
+  }
+
+  /// Applies saved Phase 5 UI preferences without saving them back.
+  void applyUiPreferences(UiPreferences prefs) {
+    cardMinWidth.value = prefs.cardMinWidth.clamp(minCardWidth, maxCardWidth);
+    _query = _query.copyWith(
+      sort: prefs.defaultSort,
+      recursive: prefs.recursiveDefault,
+    );
   }
 
   /// Applies saved view options without saving them back.
@@ -354,6 +427,29 @@ class BrowserState extends ChangeNotifier {
     } else {
       selection.clear();
     }
+  }
+
+  /// Compatibility shims over [selection] for index-based Phase 5 callers.
+  Set<int> get selectedIndices => <int>{
+    for (var i = 0; i < videos.length; i++)
+      if (selection.contains(videos[i].id)) i,
+  };
+
+  bool isIndexSelected(int index) =>
+      index >= 0 &&
+      index < videos.length &&
+      selection.contains(videos[index].id);
+
+  void toggleVideoSelection(int index) {
+    final list = videos;
+    if (index < 0 || index >= list.length) return;
+    selection.toggle(list[index].id);
+  }
+
+  void selectVideoRangeTo(int index) {
+    final list = videos;
+    if (index < 0 || index >= list.length) return;
+    selection.extendTo(list[index].id);
   }
 
   /// Arrow keys. [extend] (Shift) grows the selection from the anchor.

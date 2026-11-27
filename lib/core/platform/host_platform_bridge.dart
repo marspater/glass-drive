@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 
 import '../models/drive_models.dart';
 
+export '../models/drive_models.dart' show NativeMenuEntry, OpenWithApp;
+
 enum GlassVariant { sidebar, toolbar, hud, popover }
 
 abstract class HostPlatformBridge {
@@ -11,8 +13,33 @@ abstract class HostPlatformBridge {
   Stream<P3ColorData> get accentColorP3Changes;
   Future<bool> supportsLiquidGlass();
   Future<void> showQuickLook(String filePath);
+  Future<void> showQuickLookFiles(
+    List<String> filePaths, {
+    int initialIndex = 0,
+  });
   Future<bool> openInIina(String filePath);
   Future<bool> openInPlayer(String filePath, {String? playerAppPath});
+  Future<List<OpenWithApp>> getOpenWithApps(String filePath);
+  Future<bool> openWithApp(String filePath, String appPath);
+  Future<String?> showNativeContextMenu({
+    required Offset position,
+    required List<NativeMenuEntry> items,
+    List<OpenWithApp> openWithApps = const <OpenWithApp>[],
+  });
+  Future<bool> startFileDrag(List<String> filePaths);
+  Stream<List<String>> get droppedFilesStream;
+  Future<bool> copyFilesToPasteboard(List<String> filePaths);
+  Future<List<String>> readFilesFromPasteboard();
+  Future<List<String>> pickFilesForUpload({
+    bool allowDirectories = false,
+    bool allowMultiple = true,
+  });
+  Future<String?> pickDownloadDirectory();
+  Future<void> sendTaskNotification({
+    required String title,
+    required String body,
+    String? identifier,
+  });
   Future<bool> revealInFinder(String filePath);
   Future<bool> openUrl(String url);
   Future<bool> openTerminalWithCommand(String command);

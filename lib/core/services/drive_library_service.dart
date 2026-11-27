@@ -33,5 +33,15 @@ abstract class DriveLibraryService {
   Future<Map<String, Object?>> getViewPrefs();
   Future<void> saveViewPrefs(Map<String, Object?> prefs);
 
+  Future<UiPreferences> getUiPreferences();
+  Future<void> saveUiPreferences(UiPreferences prefs);
+
+  Future<ExternalEditStatus?> checkExternalEdit(DriveFile file);
+  Future<DriveFile?> relinkLocalFile(String localPath);
+  Future<int> uploadLocalFiles(
+    List<String> localPaths, {
+    String targetFolderRelPath = '',
+  });
+
   Future<void> dispose();
 }
