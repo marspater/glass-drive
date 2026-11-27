@@ -18,6 +18,7 @@ import 'glass_toolbar.dart';
 import 'search_popover.dart';
 import 'settings_sheet.dart';
 import 'subfolder_card.dart';
+import 'task_panel.dart';
 import 'video_card.dart';
 import 'video_inspector_sheet.dart';
 
@@ -53,6 +54,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'search');
   final FocusNode _workspaceFocusNode = FocusNode(debugLabel: 'workspace');
+  bool _tasksOpen = false;
 
   @override
   void dispose() {
@@ -72,6 +74,19 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       extentOffset: _searchController.text.length,
     );
   }
+
+  void _openTasks() {
+    widget.controller.closeSettings();
+    widget.controller.closeInspector();
+    setState(() => _tasksOpen = true);
+  }
+
+  void _closeTasks() {
+    setState(() => _tasksOpen = false);
+    _workspaceFocusNode.requestFocus();
+  }
+
+  void _toggleTasks() => _tasksOpen ? _closeTasks() : _openTasks();
 
   void _applySearchQuery(String query, {bool saveHistory = false}) {
     _searchController.value = TextEditingValue(
@@ -115,6 +130,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       _workspaceFocusNode.requestFocus();
       return;
     }
+    if (_tasksOpen) {
+      _closeTasks();
+      return;
+    }
     if (controller.searchPopoverOpen &&
         _searchController.text.isEmpty &&
         controller.query.searchQuery.isEmpty) {
@@ -153,6 +172,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     }
 
     if (_isEditingText() ||
+        _tasksOpen ||
         widget.controller.settingsOpen ||
         widget.controller.inspectorVideo != null) {
       return KeyEventResult.ignored;
@@ -288,6 +308,15 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                 ? controller.toggleRecursive
                 : null,
           ),
+          PlatformMenuItem(
+            label: 'Tasks',
+            shortcut: const SingleActivator(
+              LogicalKeyboardKey.keyT,
+              meta: true,
+              alt: true,
+            ),
+            onSelected: _toggleTasks,
+          ),
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(
@@ -384,6 +413,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           unawaited(controller.triggerSync()),
       const SingleActivator(LogicalKeyboardKey.comma, meta: true):
           controller.toggleSettings,
+      const SingleActivator(LogicalKeyboardKey.keyT, meta: true, alt: true):
+          _toggleTasks,
       for (final (i, scope) in sidebarScopes.indexed)
         SingleActivator(_digitKeys[i], meta: true, control: true): () =>
             controller.selectScope(scope),
@@ -418,6 +449,14 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         video: controller.inspectorVideo!,
         controller: controller,
         hostBridge: widget.hostBridge,
+      );
+    } else if (_tasksOpen) {
+      modalKey = 'tasks';
+      modalDismiss = _closeTasks;
+      activeModal = TaskPanel(
+        controller: controller,
+        hostBridge: widget.hostBridge,
+        onClose: _closeTasks,
       );
     }
 
@@ -532,6 +571,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                             child: FloatingHud(
                               controller: controller,
                               hostBridge: widget.hostBridge,
+                              onOpenTaskPanel: _openTasks,
                             ),
                           ),
                           Positioned(
