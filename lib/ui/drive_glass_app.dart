@@ -28,6 +28,7 @@ import '../data/upload_service.dart';
 import 'state/gallery_controller.dart';
 import 'theme/drive_glass_theme.dart';
 import 'widgets/drive_glass_shell.dart';
+import 'widgets/motion_scope.dart';
 import 'widgets/thumbnail_image.dart';
 
 /// Tunes Flutter's image cache for 120Hz scrolling across 3,700+ local
@@ -278,9 +279,12 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
             brightness: Brightness.dark,
             accentColor: accent,
           ),
+          builder: (context, child) => MotionScope(child: child!),
           home: shell,
         );
       },
+      // The controller's coarse signal skips download progress ticks; the
+      // shell still rebuilds on everything else until it listens scoped.
       child: ListenableBuilder(
         listenable: _controller,
         builder: (context, _) {
