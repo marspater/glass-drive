@@ -1061,7 +1061,9 @@ class RcloneBackendSettings {
       vfsReadChunkSizeLimit: '64M',
       vfsReadAhead: '16M',
       bufferSize: '16M',
-      dirCacheTime: '15m',
+      // rclone hears of Drive changes through --poll-interval, so listings
+      // can stay cached far longer than the old 15m.
+      dirCacheTime: '24h',
       pollInterval: '1m',
       readOnly: false,
       bwLimit: '',
@@ -1260,7 +1262,7 @@ class RcloneBackendSettings {
   }
 
   /// Written with every save; JSON without it predates [RcloneProfile.upgradeLegacy].
-  static const int settingsVersion = 1;
+  static const int settingsVersion = 2;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'settingsVersion': settingsVersion,
@@ -1579,6 +1581,11 @@ enum RcloneProfile {
   /// The pre-Phase-2 defaults become the measured ones, each on its own and
   /// whatever else was tweaked: 1M read chunks -> 128M, 4G cache -> 10G
   /// (docs/phase2/streaming.md).
+  /// Version 2 raised the folder listing cache from 15m to 24h. Only the old
+  /// default moves; any other saved value is the user's own.
+  static RcloneBackendSettings upgradeTo2(RcloneBackendSettings s) =>
+      s.dirCacheTime.trim() == '15m' ? s.copyWith(dirCacheTime: '24h') : s;
+
   static RcloneBackendSettings upgradeLegacy(RcloneBackendSettings s) {
     final d = RcloneBackendSettings.defaults(homeDir: '/');
     return s.copyWith(

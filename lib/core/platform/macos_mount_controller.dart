@@ -393,8 +393,24 @@ class MacosMountController implements MountController {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
           settings = RcloneBackendSettings.fromJson(decoded, homeDir: _homeDir);
-          // Saved since versioning: the values are the user's own choice.
-          if (decoded['settingsVersion'] != null) return settings;
+          // Saved since versioning: the values are the user's own choice,
+          // apart from defaults a later version moved.
+          final version = decoded['settingsVersion'];
+          if (version is int) {
+            if (version >= RcloneBackendSettings.settingsVersion) {
+              return settings;
+            }
+            final moved = RcloneProfile.upgradeTo2(settings);
+            try {
+              await _writeFileAtomically(
+                jsonFile,
+                const JsonEncoder.withIndent('  ').convert(moved.toJson()),
+              );
+            } on FileSystemException {
+              // Moves again on the next load.
+            }
+            return moved;
+          }
           stampJson = true;
         }
       } catch (e, st) {
@@ -406,7 +422,9 @@ class MacosMountController implements MountController {
       }
     }
 
-    final upgraded = RcloneProfile.upgradeLegacy(settings);
+    final upgraded = RcloneProfile.upgradeTo2(
+      RcloneProfile.upgradeLegacy(settings),
+    );
     if (stampJson) {
       try {
         await _writeFileAtomically(

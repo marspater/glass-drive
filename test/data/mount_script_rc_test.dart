@@ -253,6 +253,28 @@ void main() {
     expect(MacosMountController.requiresRemount(old, a), isTrue);
   });
 
+  test('a version 1 file moves the old 15m listing cache to 24h, once; '
+      'a chosen value stays', () async {
+    final f = File(ctl.settingsFilePath)..createSync(recursive: true);
+    Future<String> loadWith(String dirCache, {int version = 1}) async {
+      f.writeAsStringSync(
+        jsonEncode({
+          ...base.copyWith(dirCacheTime: dirCache).toJson(),
+          'settingsVersion': version,
+        }),
+      );
+      return (await ctl.loadSettings()).dirCacheTime;
+    }
+
+    expect(await loadWith('15m'), '24h');
+    final saved = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+    expect((saved['settingsVersion'], saved['dirCacheTime']), (2, '24h'));
+    expect(await loadWith('30m'), '30m');
+    // Chosen again after the move: it is the user's own value now.
+    expect(await loadWith('15m', version: 2), '15m');
+    expect(RcloneBackendSettings.defaults(homeDir: home.path).dirCacheTime, '24h');
+  });
+
   test('rclone is not started at reduced priority', () async {
     final script = ctl.renderMountScript(base);
     expect(script, contains('setopt NO_BG_NICE'));

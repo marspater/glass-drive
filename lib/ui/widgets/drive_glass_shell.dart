@@ -1493,6 +1493,34 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
     });
   }
 
+  int? _columns;
+  double _rowStride = 0;
+
+  /// Keeps the same videos in view when the column count changes (a panel
+  /// opened or closed, the window or the cards were resized). The pixel
+  /// offset alone would then show rows far from where the user was.
+  // shortcut: counts every scrolled pixel as video rows, so a folder section
+  // above the videos puts it off by part of a row; anchor on an item if seen.
+  void _reanchor(int columns, double rowStride) {
+    final oldColumns = _columns, oldStride = _rowStride;
+    _columns = columns;
+    _rowStride = rowStride;
+    if (oldColumns == null ||
+        oldColumns == columns ||
+        oldStride <= 0 ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    final rows = _scrollController.offset / oldStride;
+    final target = rows * oldColumns / columns * rowStride;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.jumpTo(
+        target.clamp(0.0, _scrollController.position.maxScrollExtent),
+      );
+    });
+  }
+
   bool _onScroll(ScrollNotification n) {
     final c = widget.controller;
     if (n is ScrollStartNotification) {
@@ -1580,6 +1608,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         final videoCardExtent = videoThumbHeight + (mixed && subfolders.isNotEmpty
             ? math.max(videoMetaHeight, SubfolderMosaicCard.metaHeightFor(density))
             : videoMetaHeight);
+
+        if (controller.viewMode != GalleryViewMode.list) {
+          _reanchor(videoCrossAxisCount, videoCardExtent + gridSpacing);
+        }
 
         final folderCrossAxisCount = math.max(
           1,
