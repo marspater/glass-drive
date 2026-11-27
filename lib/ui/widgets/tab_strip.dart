@@ -1,0 +1,403 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/platform/host_platform_bridge.dart';
+import '../state/tab_state.dart';
+import '../theme/drive_glass_theme.dart';
+import '../utils/formatters.dart';
+import 'glass_controls.dart';
+
+/// Liquid Glass browser-style tab strip rendered in the top chrome of
+/// `DriveGlassShell`.
+///
+/// Supports new tab (`+` / `⌘T`), close (`×` / `⌘W`), native right-click
+/// context menu (Duplicate / Close / Reopen Closed Tab), drag-and-drop tab
+/// reordering, keyboard focus, and VoiceOver semantics.
+class TabStrip extends StatelessWidget {
+  const TabStrip({
+    super.key,
+    required this.tabs,
+    required this.activeTabIndex,
+    required this.canReopenClosedTab,
+    required this.hostBridge,
+    required this.onSelectTab,
+    required this.onNewTab,
+    required this.onCloseTab,
+    required this.onDuplicateTab,
+    required this.onReorderTab,
+    required this.onReopenClosedTab,
+  });
+
+  final List<BrowserTabState> tabs;
+  final int activeTabIndex;
+  final bool canReopenClosedTab;
+  final HostPlatformBridge hostBridge;
+  final ValueChanged<int> onSelectTab;
+  final VoidCallback onNewTab;
+  final ValueChanged<int> onCloseTab;
+  final ValueChanged<int> onDuplicateTab;
+  final void Function(int oldIndex, int newIndex) onReorderTab;
+  final VoidCallback onReopenClosedTab;
+
+  static const double height = 36.0;
+
+  Future<void> _showTabContextMenu(Offset globalPosition, int index) async {
+    final items = <NativeMenuEntry>[
+      const NativeMenuEntry(id: 'duplicate', title: 'Duplicate Tab'),
+      NativeMenuEntry(
+        id: 'close',
+        title: 'Close Tab',
+        enabled: tabs.length > 1,
+        shortcut: '⌘W',
+      ),
+      const NativeMenuEntry.separator(),
+      NativeMenuEntry(
+        id: 'reopen',
+        title: 'Reopen Closed Tab',
+        enabled: canReopenClosedTab,
+        shortcut: '⇧⌘T',
+      ),
+    ];
+
+    final action = await hostBridge.showNativeContextMenu(
+      position: globalPosition,
+      items: items,
+    );
+    switch (action) {
+      case 'duplicate':
+        onDuplicateTab(index);
+      case 'close':
+        onCloseTab(index);
+      case 'reopen':
+        onReopenClosedTab();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+
+    return Semantics(
+      container: true,
+      label: 'Browser tabs',
+      child: FocusTraversalGroup(
+        policy: OrderedTraversalPolicy(),
+        child: GlassSurface(
+          key: const Key('tab_strip_surface'),
+          hostBridge: hostBridge,
+          variant: GlassVariant.toolbar,
+          child: GestureDetector(
+            key: const Key('tab_strip_drag_region'),
+            behavior: HitTestBehavior.translucent,
+            onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
+            child: SizedBox(
+              height: height,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.xsPlus,
+                  vertical: GlassSpace.xs,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (var i = 0; i < tabs.length; i++) ...<Widget>[
+                              _DraggableTabPill(
+                                key: Key('tab_item_${tabs[i].id}'),
+                                tab: tabs[i],
+                                index: i,
+                                totalTabs: tabs.length,
+                                isActive: i == activeTabIndex,
+                                canClose: tabs.length > 1,
+                                palette: palette,
+                                onSelect: () => onSelectTab(i),
+                                onClose: () => onCloseTab(i),
+                                onReorderFrom: (fromIndex) {
+                                  if (fromIndex != i) {
+                                    onReorderTab(fromIndex, i);
+                                  }
+                                },
+                                onSecondaryTap: (pos) =>
+                                    unawaited(_showTabContextMenu(pos, i)),
+                              ),
+                              if (i < tabs.length - 1)
+                                const SizedBox(width: GlassSpace.xs),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: GlassSpace.xsPlus),
+                    Semantics(
+                      button: true,
+                      label: 'New tab',
+                      hint: 'Shortcut Command T',
+                      onTap: onNewTab,
+                      child: GlassPressable(
+                        key: const Key('tab_strip_new_tab_button'),
+                        tooltip: 'New Tab (⌘T)',
+                        pressScale: 0.92,
+                        onTap: onNewTab,
+                        builder: (context, hovered, _) => AnimatedContainer(
+                          duration: GlassMotion.fast,
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: hovered
+                                ? palette.controlHoverSurface
+                                : palette.controlSurface,
+                            borderRadius: BorderRadius.circular(
+                              GlassRadii.small,
+                            ),
+                            border: Border.all(
+                              color: hovered
+                                  ? palette.strongHairline
+                                  : palette.hairlineBorder,
+                              width: GlassControl.hairline,
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.add_rounded,
+                            size: 15,
+                            color: hovered
+                                ? palette.textPrimary
+                                : palette.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DraggableTabPill extends StatefulWidget {
+  const _DraggableTabPill({
+    super.key,
+    required this.tab,
+    required this.index,
+    required this.totalTabs,
+    required this.isActive,
+    required this.canClose,
+    required this.palette,
+    required this.onSelect,
+    required this.onClose,
+    required this.onReorderFrom,
+    required this.onSecondaryTap,
+  });
+
+  final BrowserTabState tab;
+  final int index;
+  final int totalTabs;
+  final bool isActive;
+  final bool canClose;
+  final DriveGlassPalette palette;
+  final VoidCallback onSelect;
+  final VoidCallback onClose;
+  final ValueChanged<int> onReorderFrom;
+  final ValueChanged<Offset> onSecondaryTap;
+
+  @override
+  State<_DraggableTabPill> createState() => _DraggableTabPillState();
+}
+
+class _DraggableTabPillState extends State<_DraggableTabPill> {
+  bool _hovered = false;
+  bool _focused = false;
+  bool _dragOver = false;
+
+  IconData _tabIcon() {
+    if (widget.tab.query.smartFolderId != null) {
+      return Icons.auto_awesome_rounded;
+    }
+    return scopeIcon(widget.tab.query.scope);
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (HardwareKeyboard.instance.isMetaPressed ||
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+        event.logicalKey == LogicalKeyboardKey.space) {
+      widget.onSelect();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Widget _buildPillBody({bool isFeedback = false}) {
+    final palette = widget.palette;
+    final active = widget.isActive;
+    final showClose = widget.canClose && (active || _hovered);
+    final shortcutNumber = widget.index < 8
+        ? '⌘${widget.index + 1}'
+        : (widget.index == widget.totalTabs - 1 ? '⌘9' : null);
+
+    return AnimatedContainer(
+      duration: GlassMotion.fast,
+      curve: GlassMotion.standard,
+      constraints: const BoxConstraints(minWidth: 108, maxWidth: 210),
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
+      decoration: BoxDecoration(
+        color: isFeedback
+            ? palette.cardHoverSurface
+            : (_dragOver
+                  ? palette.accentSoft
+                  : (active
+                        ? palette.accentSoft
+                        : (_hovered
+                              ? palette.controlHoverSurface
+                              : palette.controlSurface.withValues(alpha: 0.55)))),
+        borderRadius: BorderRadius.circular(GlassRadii.control),
+        border: Border.all(
+          color: _dragOver || _focused
+              ? palette.accent
+              : (active
+                    ? palette.accentBorder.withValues(alpha: 0.65)
+                    : (_hovered
+                          ? palette.strongHairline
+                          : palette.hairlineBorder)),
+          width: _dragOver || _focused ? 1.4 : GlassControl.hairline,
+        ),
+        boxShadow: isFeedback ? GlassElevation.floating : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          ExcludeSemantics(
+            child: Icon(
+              _tabIcon(),
+              size: 13,
+              color: active ? palette.accent : palette.textSecondary,
+            ),
+          ),
+          const SizedBox(width: GlassSpace.xsPlus),
+          Flexible(
+            child: Text(
+              widget.tab.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: GlassType.callout,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                color: active ? palette.textPrimary : palette.textSecondary,
+              ),
+            ),
+          ),
+          if (!isFeedback && showClose) ...<Widget>[
+            const SizedBox(width: GlassSpace.xs),
+            Semantics(
+              button: true,
+              label: 'Close tab ${widget.tab.title}',
+              onTap: widget.onClose,
+              child: GestureDetector(
+                key: Key('tab_close_${widget.tab.id}'),
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onClose,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 12.5,
+                    color: active
+                        ? palette.textPrimary.withValues(alpha: 0.8)
+                        : palette.textTertiary,
+                  ),
+                ),
+              ),
+            ),
+          ] else if (!isFeedback && shortcutNumber != null && active) ...<Widget>[
+            const SizedBox(width: GlassSpace.xsPlus),
+            ExcludeSemantics(
+              child: Text(
+                shortcutNumber,
+                style: DriveGlassTheme.tabularStyle.copyWith(
+                  fontSize: GlassType.micro,
+                  color: palette.textTertiary,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pill = Semantics(
+      button: true,
+      selected: widget.isActive,
+      focused: _focused,
+      label:
+          'Tab ${widget.index + 1} of ${widget.totalTabs}: ${widget.tab.title}',
+      hint: 'Click to switch tab, right-click for tab options, drag to reorder',
+      onTap: widget.onSelect,
+      child: Focus(
+        onFocusChange: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+        },
+        onKeyEvent: _handleKeyEvent,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onSelect,
+            onSecondaryTapDown: (details) =>
+                widget.onSecondaryTap(details.globalPosition),
+            child: _buildPillBody(),
+          ),
+        ),
+      ),
+    );
+
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (details) {
+        final accept = details.data != widget.index;
+        if (accept && !_dragOver) {
+          setState(() => _dragOver = true);
+        }
+        return accept;
+      },
+      onLeave: (_) {
+        if (_dragOver) setState(() => _dragOver = false);
+      },
+      onAcceptWithDetails: (details) {
+        if (_dragOver) setState(() => _dragOver = false);
+        widget.onReorderFrom(details.data);
+      },
+      builder: (context, candidateData, rejectedData) {
+        return Draggable<int>(
+          data: widget.index,
+          axis: Axis.horizontal,
+          maxSimultaneousDrags: widget.totalTabs > 1 ? 1 : 0,
+          feedback: Material(
+            color: Colors.transparent,
+            child: _buildPillBody(isFeedback: true),
+          ),
+          childWhenDragging: Opacity(opacity: 0.45, child: pill),
+          child: pill,
+        );
+      },
+    );
+  }
+}

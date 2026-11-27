@@ -10,6 +10,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
+import 'smart_folder_dialog.dart' show colorLabelDisplayName, colorLabelSwatch;
 import 'thumbnail_image.dart';
 
 /// Pure GPU-accelerated Flutter (Impeller) video/file grid card.
@@ -40,6 +41,9 @@ class VideoGridCard extends StatefulWidget {
     this.onStartDrag,
     this.onToggleSelect,
     this.onRangeSelect,
+    this.onToggleStar,
+    this.onBulkRename,
+    this.selectedCount = 1,
     required this.onPlay,
     required this.onDownload,
     required this.onQuickLook,
@@ -65,6 +69,9 @@ class VideoGridCard extends StatefulWidget {
   final VoidCallback? onStartDrag;
   final VoidCallback? onToggleSelect;
   final VoidCallback? onRangeSelect;
+  final VoidCallback? onToggleStar;
+  final VoidCallback? onBulkRename;
+  final int selectedCount;
   final VoidCallback onPlay;
   final VoidCallback onDownload;
   final VoidCallback onQuickLook;
@@ -171,6 +178,13 @@ class _VideoGridCardState extends State<VideoGridCard> {
         id: 'open_in_drive_web',
         title: 'Open in Google Drive Web',
       ),
+      if (widget.onBulkRename != null && widget.selectedCount > 1) ...<NativeMenuEntry>[
+        const NativeMenuEntry.separator(),
+        NativeMenuEntry(
+          id: 'bulk_rename',
+          title: 'Bulk Rename (${widget.selectedCount} items)…',
+        ),
+      ],
     ];
 
     final actionId = await bridge.showNativeContextMenu(
@@ -205,6 +219,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
         widget.onRevealInFinder();
       case 'open_in_drive_web':
         widget.onOpenInDriveWeb();
+      case 'bulk_rename':
+        widget.onBulkRename?.call();
     }
   }
 
@@ -328,6 +344,11 @@ class _VideoGridCardState extends State<VideoGridCard> {
       video.formattedSize,
       if (formattedDate.isNotEmpty) 'modified $formattedDate',
       if (watched) 'recently watched',
+      if (video.starred) 'favorited',
+      if (video.rating > 0) 'rated ${video.rating} of 5 stars',
+      if (video.colorLabel != null && video.colorLabel!.isNotEmpty)
+        'label ${colorLabelDisplayName(video.colorLabel!)}',
+      if (video.tags.isNotEmpty) 'tags ${video.tags.join(', ')}',
       if (!video.inMyDrive) 'web only',
     ];
     return parts.join(', ');
@@ -376,6 +397,12 @@ class _VideoGridCardState extends State<VideoGridCard> {
             widget.onRevealInFinder,
       const CustomSemanticsAction(label: 'Open in Google Drive Web'):
           widget.onOpenInDriveWeb,
+      if (widget.onToggleStar != null)
+        CustomSemanticsAction(
+          label: video.starred ? 'Remove from Favorites' : 'Add to Favorites',
+        ): widget.onToggleStar!,
+      if (widget.onBulkRename != null)
+        const CustomSemanticsAction(label: 'Bulk Rename'): widget.onBulkRename!,
     };
 
     return Semantics(
@@ -624,48 +651,76 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                     ),
                                   ),
                                 ),
-                              // Top-right hover quick actions.
+                              // Top-right hover quick actions + Favorites heart.
                               Positioned(
                                 top: 7,
                                 right: 7,
-                                child: AnimatedOpacity(
-                                  opacity: showOverlays ? 1.0 : 0.0,
-                                  duration: GlassMotion.fast,
-                                  child: IgnorePointer(
-                                    ignoring: !showOverlays,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: <Widget>[
-                                        if (video.inMyDrive)
-                                          _CardQuickActionButton(
-                                            key: Key(
-                                              'video_download_${video.id}',
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    AnimatedOpacity(
+                                      opacity: showOverlays ? 1.0 : 0.0,
+                                      duration: GlassMotion.fast,
+                                      child: IgnorePointer(
+                                        ignoring: !showOverlays,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: <Widget>[
+                                            if (video.inMyDrive) ...<Widget>[
+                                              _CardQuickActionButton(
+                                                key: Key(
+                                                  'video_download_${video.id}',
+                                                ),
+                                                semanticLabel:
+                                                    'Fast download ${video.name}',
+                                                tooltip:
+                                                    'Fast multi-stream download to ~/Downloads',
+                                                icon: Icons.download_rounded,
+                                                accentColor: palette.accent,
+                                                onTap: widget.onDownload,
+                                              ),
+                                              const SizedBox(
+                                                width: GlassSpace.xsPlus,
+                                              ),
+                                            ],
+                                            _CardQuickActionButton(
+                                              key: Key(
+                                                'video_quicklook_${video.id}',
+                                              ),
+                                              semanticLabel:
+                                                  'Quick Look ${video.name}',
+                                              tooltip: 'Quick Look (Space)',
+                                              icon: Icons.visibility_outlined,
+                                              accentColor: palette.accent,
+                                              onTap: widget.onQuickLook,
                                             ),
-                                            semanticLabel:
-                                                'Fast download ${video.name}',
-                                            tooltip:
-                                                'Fast multi-stream download to ~/Downloads',
-                                            icon: Icons.download_rounded,
-                                            accentColor: palette.accent,
-                                            onTap: widget.onDownload,
-                                          ),
-                                        const SizedBox(
-                                          width: GlassSpace.xsPlus,
+                                          ],
                                         ),
-                                        _CardQuickActionButton(
-                                          key: Key(
-                                            'video_quicklook_${video.id}',
-                                          ),
-                                          semanticLabel:
-                                              'Quick Look ${video.name}',
-                                          tooltip: 'Quick Look (Space)',
-                                          icon: Icons.visibility_outlined,
-                                          accentColor: palette.accent,
-                                          onTap: widget.onQuickLook,
-                                        ),
-                                      ],
+                                      ),
                                     ),
-                                  ),
+                                    if (widget.onToggleStar != null ||
+                                        video.starred) ...<Widget>[
+                                      if (showOverlays)
+                                        const SizedBox(width: GlassSpace.xsPlus),
+                                      AnimatedOpacity(
+                                        opacity: (video.starred || showOverlays)
+                                            ? 1.0
+                                            : 0.0,
+                                        duration: GlassMotion.fast,
+                                        child: IgnorePointer(
+                                          ignoring: !(video.starred ||
+                                              showOverlays),
+                                          child: _CardStarButton(
+                                            key: Key('video_star_${video.id}'),
+                                            starred: video.starred,
+                                            videoName: video.name,
+                                            heartColor: palette.statusRed,
+                                            onTap: widget.onToggleStar,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
                             ],
@@ -709,6 +764,41 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                     children: <Widget>[
                                       Row(
                                         children: <Widget>[
+                                          if (video.colorLabel != null &&
+                                              video.colorLabel!
+                                                  .isNotEmpty) ...<Widget>[
+                                            Tooltip(
+                                              message: colorLabelDisplayName(
+                                                video.colorLabel!,
+                                              ),
+                                              child: Container(
+                                                key: Key(
+                                                  'video_color_label_${video.id}',
+                                                ),
+                                                width: 7,
+                                                height: 7,
+                                                margin: const EdgeInsets.only(
+                                                  right: GlassSpace.xsPlus,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: colorLabelSwatch(
+                                                    video.colorLabel,
+                                                    palette,
+                                                  ),
+                                                  boxShadow: <BoxShadow>[
+                                                    BoxShadow(
+                                                      color: colorLabelSwatch(
+                                                        video.colorLabel,
+                                                        palette,
+                                                      ).withValues(alpha: 0.45),
+                                                      blurRadius: 4,
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                           if (watched) ...<Widget>[
                                             Tooltip(
                                               message: 'Recently watched',
@@ -751,8 +841,63 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                   ),
                                             ),
                                           ),
+                                          if (video.rating > 0) ...<Widget>[
+                                            const SizedBox(width: GlassSpace.xs),
+                                            Container(
+                                              key: Key(
+                                                'video_rating_${video.id}',
+                                              ),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal:
+                                                        GlassSpace.xsPlus,
+                                                    vertical: 1,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: palette.badge4kGold
+                                                    .withValues(alpha: 0.16),
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      GlassRadii.badge,
+                                                    ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: <Widget>[
+                                                  Icon(
+                                                    Icons.star_rounded,
+                                                    size: 10.5,
+                                                    color: palette.badge4kGold,
+                                                  ),
+                                                  const SizedBox(width: 2),
+                                                  Text(
+                                                    '${video.rating}',
+                                                    style: DriveGlassTheme
+                                                        .tabularStyle
+                                                        .copyWith(
+                                                          fontSize:
+                                                              GlassType.micro,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: palette
+                                                              .badge4kGold,
+                                                        ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
                                         ],
                                       ),
+                                      if (video.tags.isNotEmpty) ...<Widget>[
+                                        const SizedBox(height: GlassSpace.xs),
+                                        _CardTagChipsRow(
+                                          key: Key('video_tags_${video.id}'),
+                                          videoId: video.id,
+                                          tags: video.tags,
+                                          palette: palette,
+                                        ),
+                                      ],
                                       if (widget.showFolderPath &&
                                           video.relPath.isNotEmpty) ...<Widget>[
                                         const SizedBox(height: GlassSpace.xxs),
@@ -992,6 +1137,123 @@ class _CardQuickActionButton extends StatelessWidget {
           child: Icon(icon, size: 14, color: GlassMedia.onMedia),
         ),
       ),
+    );
+  }
+}
+
+class _CardStarButton extends StatelessWidget {
+  const _CardStarButton({
+    super.key,
+    required this.starred,
+    required this.videoName,
+    required this.heartColor,
+    required this.onTap,
+  });
+
+  final bool starred;
+  final String videoName;
+  final Color heartColor;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = starred
+        ? 'Remove $videoName from Favorites'
+        : 'Add $videoName to Favorites';
+    return Semantics(
+      button: onTap != null,
+      toggled: starred,
+      label: label,
+      child: GlassPressable(
+        tooltip: starred ? 'Remove from Favorites' : 'Add to Favorites',
+        onTap: onTap,
+        pressScale: 0.88,
+        builder: (context, hovered, _) => AnimatedContainer(
+          duration: GlassMotion.fast,
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: hovered
+                ? heartColor.withValues(alpha: 0.90)
+                : GlassMedia.scrimStrong,
+            borderRadius: BorderRadius.circular(GlassRadii.small),
+            border: Border.all(
+              color: starred
+                  ? heartColor.withValues(alpha: 0.72)
+                  : (hovered
+                        ? GlassMedia.onMedia.withValues(alpha: 0.55)
+                        : GlassMedia.highlight),
+              width: GlassControl.hairline,
+            ),
+          ),
+          child: Icon(
+            starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            size: 14,
+            color: starred && !hovered ? heartColor : GlassMedia.onMedia,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CardTagChipsRow extends StatelessWidget {
+  const _CardTagChipsRow({
+    super.key,
+    required this.videoId,
+    required this.tags,
+    required this.palette,
+  });
+
+  final String videoId;
+  final List<String> tags;
+  final DriveGlassPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = tags.take(2).toList(growable: false);
+    final overflow = tags.length - visible.length;
+    return Row(
+      children: <Widget>[
+        for (final tag in visible) ...<Widget>[
+          Flexible(
+            child: Container(
+              key: Key('video_tag_${videoId}_$tag'),
+              margin: const EdgeInsets.only(right: GlassSpace.xs),
+              padding: const EdgeInsets.symmetric(
+                horizontal: GlassSpace.xsPlus,
+                vertical: 1,
+              ),
+              decoration: BoxDecoration(
+                color: palette.controlSurface,
+                borderRadius: BorderRadius.circular(GlassRadii.pill),
+                border: Border.all(
+                  color: palette.hairlineBorder,
+                  width: 0.6,
+                ),
+              ),
+              child: Text(
+                tag,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: GlassType.micro,
+                  fontWeight: FontWeight.w500,
+                  color: palette.textSecondary,
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (overflow > 0)
+          Text(
+            '+$overflow',
+            style: DriveGlassTheme.tabularStyle.copyWith(
+              fontSize: GlassType.micro,
+              color: palette.textTertiary,
+            ),
+          ),
+      ],
     );
   }
 }

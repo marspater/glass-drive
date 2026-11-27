@@ -27,6 +27,7 @@ class GlassToolbar extends StatelessWidget {
     required this.searchFocusNode,
     required this.onClearSearch,
     required this.onSubmitSearch,
+    this.onOpenCommandPalette,
   });
 
   final GalleryController controller;
@@ -35,6 +36,7 @@ class GlassToolbar extends StatelessWidget {
   final FocusNode searchFocusNode;
   final VoidCallback onClearSearch;
   final ValueChanged<String> onSubmitSearch;
+  final VoidCallback? onOpenCommandPalette;
 
   static const double height = 56.0;
 
@@ -65,10 +67,36 @@ class GlassToolbar extends StatelessWidget {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     // Upload, New Folder and the view toggle need room: labels go first.
-                    final compact = constraints.maxWidth < 1100;
+                    final maxWidth = constraints.maxWidth;
+                    final compact = maxWidth < 960;
+                    final ultraCompact = maxWidth < 740;
+                    final narrow = maxWidth < 540;
+                    final showRecursiveLabel = maxWidth >= 1220;
+                    final showFoldersFirstLabel = maxWidth >= 1260;
+                    final gap = ultraCompact ? GlassSpace.xs : GlassSpace.sm;
+                    final searchBaseWidth = narrow
+                        ? (maxWidth < 300 ? 72.0 : 86.0)
+                        : (ultraCompact ? 112.0 : (compact ? 142.0 : 172.0));
+                    final searchFocusedWidth = narrow
+                        ? (maxWidth < 300 ? 80.0 : 98.0)
+                        : (ultraCompact ? 128.0 : (compact ? 158.0 : 200.0));
                     return Row(
                       children: <Widget>[
-                        if (constraints.maxWidth >= 600) ...<Widget>[
+                        _ToolbarIconToggleButton(
+                          buttonKey: const Key('toolbar_sidebar_toggle'),
+                          icon: controller.sidebarCollapsed
+                              ? Icons.view_sidebar_outlined
+                              : Icons.view_sidebar_rounded,
+                          label: controller.sidebarCollapsed
+                              ? 'Show Sidebar'
+                              : 'Hide Sidebar',
+                          tooltip: 'Toggle Sidebar (⌥⌘S)',
+                          active: !controller.sidebarCollapsed,
+                          palette: palette,
+                          onTap: controller.toggleSidebarCollapsed,
+                        ),
+                        SizedBox(width: gap),
+                        if (maxWidth >= 600) ...<Widget>[
                           _HistoryNavButton(
                             buttonKey: const Key('toolbar_back_button'),
                             icon: Icons.chevron_left_rounded,
@@ -92,7 +120,7 @@ class GlassToolbar extends StatelessWidget {
                                 ? controller.goForward
                                 : null,
                           ),
-                          const SizedBox(width: GlassSpace.xsPlus),
+                          SizedBox(width: gap),
                         ],
                         // The breadcrumb lives in the main pane header; this
                         // space stays a window drag region.
@@ -101,19 +129,21 @@ class GlassToolbar extends StatelessWidget {
                           controller: searchController,
                           focusNode: searchFocusNode,
                           palette: palette,
-                          baseWidth: compact ? 145 : 172,
-                          focusedWidth: compact ? 166 : 200,
+                          baseWidth: searchBaseWidth,
+                          focusedWidth: searchFocusedWidth,
+                          compactShortcutHint: ultraCompact,
                           onFocusOpen: controller.openSearchPopover,
                           onChanged: controller.setSearchQueryDebounced,
                           onSubmitted: onSubmitSearch,
                           onClear: onClearSearch,
+                          onOpenCommandPalette: onOpenCommandPalette,
                           hint: isVideoScope(controller.query.scope)
                               ? 'Search videos, 4k, >10m…'
                               : 'Search files',
                         ),
-                        if (controller.query.scope ==
-                            LibraryScope.myDrive) ...<Widget>[
-                          const SizedBox(width: GlassSpace.sm),
+                        if (controller.query.scope == LibraryScope.myDrive &&
+                            maxWidth >= 540) ...<Widget>[
+                          SizedBox(width: gap),
                           _FocusableToolbarControl(
                             semanticLabel: 'Include Subfolders',
                             semanticHint:
@@ -122,39 +152,89 @@ class GlassToolbar extends StatelessWidget {
                             borderRadius: GlassRadii.pill,
                             palette: palette,
                             onActivate: controller.toggleRecursive,
-                            child: GlassPill(
-                              key: const Key('toolbar_recursive_toggle'),
-                              tooltip: 'Include videos from nested subfolders',
-                              icon: controller.query.recursive
-                                  ? Icons.layers_rounded
-                                  : Icons.layers_outlined,
-                              label: compact ? null : 'Include Subfolders',
-                              active: controller.query.recursive,
-                              onTap: controller.toggleRecursive,
+                            child: Semantics(
+                              label: 'Include Subfolders',
+                              child: GlassPill(
+                                key: const Key('toolbar_recursive_toggle'),
+                                tooltip: 'Include videos from nested subfolders',
+                                icon: controller.query.recursive
+                                    ? Icons.layers_rounded
+                                    : Icons.layers_outlined,
+                                label: showRecursiveLabel
+                                    ? 'Include Subfolders'
+                                    : null,
+                                active: controller.query.recursive,
+                                onTap: controller.toggleRecursive,
+                              ),
                             ),
                           ),
                         ],
-                        const SizedBox(width: GlassSpace.sm),
+                        if (maxWidth >= 760) ...<Widget>[
+                          SizedBox(width: gap),
+                          _FocusableToolbarControl(
+                            semanticLabel: 'Keep Folders First',
+                            semanticHint:
+                                'Toggle showing folders before files',
+                            toggled: controller.foldersFirst,
+                            borderRadius: GlassRadii.pill,
+                            palette: palette,
+                            onActivate: controller.toggleFoldersFirst,
+                            child: Semantics(
+                              label: 'Keep Folders First',
+                              child: GlassPill(
+                                key: const Key('toolbar_folders_first_toggle'),
+                                tooltip: 'Keep Folders First',
+                                icon: controller.foldersFirst
+                                    ? Icons.create_new_folder_rounded
+                                    : Icons.folder_off_outlined,
+                                label: showFoldersFirstLabel
+                                    ? 'Folders First'
+                                    : null,
+                                active: controller.foldersFirst,
+                                onTap: controller.toggleFoldersFirst,
+                              ),
+                            ),
+                          ),
+                        ],
+                        SizedBox(width: gap),
                         _SortDropdownButton(
                           currentSort: controller.query.sort,
-                          compact: compact,
+                          foldersFirst: controller.foldersFirst,
+                          compact: ultraCompact || compact,
                           palette: palette,
                           onSelected: controller.setSort,
+                          onToggleFoldersFirst: controller.toggleFoldersFirst,
                         ),
-                        if (constraints.maxWidth >= 540) ...<Widget>[
-                          const SizedBox(width: GlassSpace.sm),
+                        if (maxWidth >= 540) ...<Widget>[
+                          SizedBox(width: gap),
                           ValueListenableBuilder<double>(
                             valueListenable: controller.browser.cardMinWidth,
                             builder: (context, width, _) =>
                                 _ThumbnailSizeSlider(
                                   value: width,
                                   palette: palette,
-                                  width: compact ? 58 : 72,
+                                  width: ultraCompact
+                                      ? 42
+                                      : (compact ? 56 : 72),
                                   onChanged: controller.setCardMinWidth,
                                 ),
                           ),
                         ],
-                        const SizedBox(width: GlassSpace.sm),
+                        SizedBox(width: gap),
+                        _ToolbarIconToggleButton(
+                          buttonKey: const Key('toolbar_preview_toggle'),
+                          icon: controller.previewPanelOpen
+                              ? Icons.vertical_split_rounded
+                              : Icons.vertical_split_outlined,
+                          label: controller.previewPanelOpen
+                              ? 'Hide Preview Panel'
+                              : 'Show Preview Panel',
+                          tooltip: 'Toggle Preview Panel (⌥⌘I)',
+                          active: controller.previewPanelOpen,
+                          palette: palette,
+                          onTap: controller.togglePreviewPanel,
+                        ),
+                        SizedBox(width: gap),
                         _FocusableToolbarControl(
                           semanticLabel: listMode
                               ? 'Show as icons'
@@ -171,29 +251,31 @@ class GlassToolbar extends StatelessWidget {
                             onTap: controller.toggleViewMode,
                           ),
                         ),
-                        const SizedBox(width: GlassSpace.sm),
-                        _FocusableToolbarControl(
-                          semanticLabel: 'New Folder',
-                          semanticHint: folderRefusal,
-                          enabled: folderRefusal == null,
-                          borderRadius: GlassRadii.pill,
-                          palette: palette,
-                          onActivate: folderRefusal == null
-                              ? () => unawaited(controller.newFolder())
-                              : null,
-                          child: GlassPill(
-                            key: const Key('toolbar_new_folder'),
-                            tooltip: folderRefusal ?? 'New Folder',
-                            icon: Icons.create_new_folder_rounded,
-                            onTap: folderRefusal == null
+                        if (maxWidth >= 540) ...<Widget>[
+                          SizedBox(width: gap),
+                          _FocusableToolbarControl(
+                            semanticLabel: 'New Folder',
+                            semanticHint: folderRefusal,
+                            enabled: folderRefusal == null,
+                            borderRadius: GlassRadii.pill,
+                            palette: palette,
+                            onActivate: folderRefusal == null
                                 ? () => unawaited(controller.newFolder())
                                 : null,
+                            child: GlassPill(
+                              key: const Key('toolbar_new_folder'),
+                              tooltip: folderRefusal ?? 'New Folder',
+                              icon: Icons.create_new_folder_rounded,
+                              onTap: folderRefusal == null
+                                  ? () => unawaited(controller.newFolder())
+                                  : null,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: GlassSpace.sm),
+                        ],
+                        SizedBox(width: gap),
                         _SyncButton(
                           status: controller.syncStatus,
-                          compact: compact,
+                          compact: ultraCompact,
                           palette: palette,
                           onPressed: () => unawaited(controller.triggerSync()),
                         ),
@@ -410,6 +492,8 @@ class _SearchPill extends StatefulWidget {
     required this.onSubmitted,
     required this.onClear,
     required this.hint,
+    this.compactShortcutHint = false,
+    this.onOpenCommandPalette,
   });
 
   final String hint;
@@ -422,6 +506,8 @@ class _SearchPill extends StatefulWidget {
   final ValueChanged<String> onChanged;
   final ValueChanged<String> onSubmitted;
   final VoidCallback onClear;
+  final bool compactShortcutHint;
+  final VoidCallback? onOpenCommandPalette;
 
   @override
   State<_SearchPill> createState() => _SearchPillState();
@@ -574,27 +660,30 @@ class _SearchPillState extends State<_SearchPill> {
                 : (!focused
                       ? ExcludeSemantics(
                           key: const ValueKey<String>('shortcut'),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: GlassSpace.xsPlus,
-                              vertical: GlassSpace.xxs,
-                            ),
-                            decoration: BoxDecoration(
-                              color: palette.controlSurface,
-                              borderRadius: BorderRadius.circular(
-                                GlassRadii.badge,
+                          child: GestureDetector(
+                            onTap: widget.onOpenCommandPalette,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: GlassSpace.xsPlus,
+                                vertical: GlassSpace.xxs,
                               ),
-                              border: Border.all(
-                                color: palette.hairlineBorder,
-                                width: 0.65,
+                              decoration: BoxDecoration(
+                                color: palette.controlSurface,
+                                borderRadius: BorderRadius.circular(
+                                  GlassRadii.badge,
+                                ),
+                                border: Border.all(
+                                  color: palette.hairlineBorder,
+                                  width: 0.65,
+                                ),
                               ),
-                            ),
-                            child: Text(
-                              '⌘F',
-                              style: TextStyle(
-                                fontSize: GlassType.micro,
-                                fontWeight: FontWeight.w500,
-                                color: palette.textTertiary,
+                              child: Text(
+                                widget.compactShortcutHint ? '⌘K' : '⌘F / ⌘K',
+                                style: TextStyle(
+                                  fontSize: GlassType.micro,
+                                  fontWeight: FontWeight.w500,
+                                  color: palette.textTertiary,
+                                ),
                               ),
                             ),
                           ),
@@ -607,24 +696,124 @@ class _SearchPillState extends State<_SearchPill> {
   }
 }
 
+class _ToolbarIconToggleButton extends StatefulWidget {
+  const _ToolbarIconToggleButton({
+    required this.buttonKey,
+    required this.icon,
+    required this.label,
+    required this.tooltip,
+    required this.active,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final Key buttonKey;
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final bool active;
+  final DriveGlassPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  State<_ToolbarIconToggleButton> createState() =>
+      _ToolbarIconToggleButtonState();
+}
+
+class _ToolbarIconToggleButtonState extends State<_ToolbarIconToggleButton> {
+  bool _focused = false;
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+        event.logicalKey == LogicalKeyboardKey.space) {
+      widget.onTap();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    return Semantics(
+      button: true,
+      toggled: widget.active,
+      focused: _focused,
+      label: widget.label,
+      hint: widget.tooltip,
+      onTap: widget.onTap,
+      child: Focus(
+        onFocusChange: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+        },
+        onKeyEvent: _handleKeyEvent,
+        child: GlassPressable(
+          key: widget.buttonKey,
+          tooltip: widget.tooltip,
+          onTap: widget.onTap,
+          pressScale: 0.94,
+          builder: (context, hovered, _) => AnimatedContainer(
+            duration: GlassMotion.fast,
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: widget.active
+                  ? palette.accentSoft
+                  : (hovered
+                        ? palette.controlHoverSurface
+                        : palette.controlSurface),
+              borderRadius: BorderRadius.circular(GlassRadii.small),
+              border: Border.all(
+                color: _focused
+                    ? palette.accent
+                    : (widget.active
+                          ? palette.accentBorder.withValues(alpha: 0.55)
+                          : (hovered
+                                ? palette.strongHairline
+                                : palette.hairlineBorder)),
+                width: _focused ? 1.4 : GlassControl.hairline,
+              ),
+            ),
+            child: Icon(
+              widget.icon,
+              size: 15,
+              color: widget.active
+                  ? palette.accent
+                  : (hovered ? palette.textPrimary : palette.textSecondary),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SortDropdownButton extends StatefulWidget {
   const _SortDropdownButton({
     required this.currentSort,
+    required this.foldersFirst,
     required this.compact,
     required this.palette,
     required this.onSelected,
+    required this.onToggleFoldersFirst,
   });
 
   final VideoSort currentSort;
+  final bool foldersFirst;
   final bool compact;
   final DriveGlassPalette palette;
   final ValueChanged<VideoSort> onSelected;
+  final VoidCallback onToggleFoldersFirst;
 
   @override
   State<_SortDropdownButton> createState() => _SortDropdownButtonState();
 }
 
 class _SortDropdownButtonState extends State<_SortDropdownButton> {
+  static const String _foldersFirstAction = '__folders_first__';
+
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
@@ -632,45 +821,80 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
       button: true,
       label: 'Sort by ${widget.currentSort.label}',
       hint: 'Opens sort order menu',
-      child: PopupMenuButton<VideoSort>(
+      child: PopupMenuButton<Object>(
         key: const Key('toolbar_sort_button'),
-        tooltip: 'Sort videos',
-        initialValue: widget.currentSort,
-        onSelected: widget.onSelected,
+        tooltip: 'Sort files',
+        onSelected: (value) {
+          if (value == _foldersFirstAction) {
+            widget.onToggleFoldersFirst();
+          } else if (value is VideoSort) {
+            widget.onSelected(value);
+          }
+        },
         position: PopupMenuPosition.under,
         offset: const Offset(0, 6),
-        itemBuilder: (context) => VideoSort.values
-            .map(
-              (option) => PopupMenuItem<VideoSort>(
-                value: option,
-                height: 32,
-                child: Row(
-                  children: <Widget>[
-                    SizedBox(
-                      width: 18,
-                      child: option == widget.currentSort
-                          ? Icon(
-                              Icons.check_rounded,
-                              size: 14,
-                              color: palette.accent,
-                            )
-                          : null,
+        itemBuilder: (context) => <PopupMenuEntry<Object>>[
+          ...VideoSort.values.map(
+            (option) => PopupMenuItem<Object>(
+              value: option,
+              height: 32,
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: 18,
+                    child: option == widget.currentSort
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: 14,
+                            color: palette.accent,
+                          )
+                        : null,
+                  ),
+                  Text(
+                    option.label,
+                    style: TextStyle(
+                      fontSize: GlassType.body,
+                      fontWeight: option == widget.currentSort
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: palette.textPrimary,
                     ),
-                    Text(
-                      option.label,
-                      style: TextStyle(
-                        fontSize: GlassType.body,
-                        fontWeight: option == widget.currentSort
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        color: palette.textPrimary,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            )
-            .toList(growable: false),
+            ),
+          ),
+          const PopupMenuDivider(height: 8),
+          PopupMenuItem<Object>(
+            key: const Key('toolbar_folders_first_menu_item'),
+            value: _foldersFirstAction,
+            height: 32,
+            child: Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 18,
+                  child: widget.foldersFirst
+                      ? Icon(
+                          Icons.check_rounded,
+                          size: 14,
+                          color: palette.accent,
+                        )
+                      : null,
+                ),
+                Text(
+                  'Keep Folders First',
+                  style: TextStyle(
+                    fontSize: GlassType.body,
+                    fontWeight: widget.foldersFirst
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                    color: palette.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         child: GlassPill(
           cursor: SystemMouseCursors.click,
           child: ExcludeSemantics(

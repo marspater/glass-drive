@@ -1,0 +1,769 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/drive_models.dart';
+import '../../core/platform/host_platform_bridge.dart';
+import '../../data/bulk_rename_engine.dart';
+import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
+
+/// Liquid Glass Bulk Rename dialog with live `old -> new` preview table,
+/// validation error highlights blocking execution, Execute, and 1-step Undo.
+class BulkRenameDialog extends StatefulWidget {
+  const BulkRenameDialog({
+    super.key,
+    required this.files,
+    required this.hostBridge,
+    required this.onPreview,
+    required this.onExecute,
+    required this.onUndo,
+    required this.canUndo,
+    required this.onClose,
+  });
+
+  final List<DriveFile> files;
+  final HostPlatformBridge hostBridge;
+  final List<BulkRenamePreviewItem> Function(
+    List<DriveFile> files,
+    BulkRenameRule rule,
+  )
+  onPreview;
+  final Future<bool> Function(List<({String fileId, String newName})> renames)
+  onExecute;
+  final Future<void> Function() onUndo;
+  final bool canUndo;
+  final VoidCallback onClose;
+
+  @override
+  State<BulkRenameDialog> createState() => _BulkRenameDialogState();
+}
+
+class _BulkRenameDialogState extends State<BulkRenameDialog> {
+  final TextEditingController _findCtrl = TextEditingController();
+  final TextEditingController _replaceCtrl = TextEditingController();
+  final TextEditingController _prefixCtrl = TextEditingController();
+  final TextEditingController _suffixCtrl = TextEditingController();
+  final TextEditingController _startCtrl = TextEditingController(text: '1');
+  final TextEditingController _paddingCtrl = TextEditingController(text: '2');
+  final TextEditingController _separatorCtrl = TextEditingController(text: '_');
+
+  bool _useRegex = false;
+  bool _caseSensitive = false;
+  bool _preserveExtension = true;
+  BulkRenameNumberPlacement _numberPlacement = BulkRenameNumberPlacement.none;
+  BulkRenameCaseTransform _caseTransform = BulkRenameCaseTransform.none;
+
+  bool _executing = false;
+  bool _undoing = false;
+  bool _completedOnce = false;
+  String? _statusMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final ctrl in <TextEditingController>[
+      _findCtrl,
+      _replaceCtrl,
+      _prefixCtrl,
+      _suffixCtrl,
+      _startCtrl,
+      _paddingCtrl,
+      _separatorCtrl,
+    ]) {
+      ctrl.addListener(_onRuleInputChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final ctrl in <TextEditingController>[
+      _findCtrl,
+      _replaceCtrl,
+      _prefixCtrl,
+      _suffixCtrl,
+      _startCtrl,
+      _paddingCtrl,
+      _separatorCtrl,
+    ]) {
+      ctrl.removeListener(_onRuleInputChanged);
+      ctrl.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onRuleInputChanged() {
+    if (mounted) {
+      setState(() {
+        _statusMessage = null;
+      });
+    }
+  }
+
+  BulkRenameRule _currentRule() {
+    return BulkRenameRule(
+      find: _findCtrl.text,
+      replace: _replaceCtrl.text,
+      useRegex: _useRegex,
+      caseSensitive: _caseSensitive,
+      prefix: _prefixCtrl.text,
+      suffix: _suffixCtrl.text,
+      numberPlacement: _numberPlacement,
+      numberStart: int.tryParse(_startCtrl.text.trim()) ?? 1,
+      numberPadding: (int.tryParse(_paddingCtrl.text.trim()) ?? 2).clamp(1, 8),
+      numberSeparator: _separatorCtrl.text,
+      caseTransform: _caseTransform,
+      preserveExtension: _preserveExtension,
+    );
+  }
+
+  Future<void> _handleExecute(List<BulkRenamePreviewItem> previewItems) async {
+    final hasErrors = previewItems.any((item) => !item.isValid);
+    final changed = previewItems
+        .where((item) => item.isValid && item.hasChanged)
+        .toList(growable: false);
+    if (hasErrors || changed.isEmpty) return;
+
+    setState(() {
+      _executing = true;
+      _statusMessage = null;
+    });
+    final pairs = <({String fileId, String newName})>[
+      for (final item in changed)
+        (fileId: item.file.id, newName: item.newName),
+    ];
+    final ok = await widget.onExecute(pairs);
+    if (!mounted) return;
+    setState(() {
+      _executing = false;
+      if (ok) {
+        _completedOnce = true;
+        _statusMessage =
+            'Renamed ${pairs.length} ${pairs.length == 1 ? 'file' : 'files'}. You can undo this batch below.';
+      }
+    });
+  }
+
+  Future<void> _handleUndo() async {
+    setState(() {
+      _undoing = true;
+      _statusMessage = null;
+    });
+    await widget.onUndo();
+    if (!mounted) return;
+    setState(() {
+      _undoing = false;
+      _completedOnce = false;
+      _statusMessage = 'Reverted last bulk rename.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    final rule = _currentRule();
+    final previewItems = widget.onPreview(widget.files, rule);
+    final invalidCount = previewItems.where((i) => !i.isValid).length;
+    final changedCount = previewItems
+        .where((i) => i.isValid && i.hasChanged)
+        .length;
+    final canExecute =
+        !_executing && !_undoing && invalidCount == 0 && changedCount > 0;
+    final showUndo = widget.canUndo || _completedOnce;
+
+    return Semantics(
+      container: true,
+      label: 'Bulk Rename dialog',
+      child: Focus(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.escape) {
+            widget.onClose();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: 780,
+            minWidth: 520,
+            maxHeight: 680,
+          ),
+          child: GlassSurface(
+            key: const Key('bulk_rename_dialog_surface'),
+            hostBridge: widget.hostBridge,
+            variant: GlassVariant.popover,
+            elevated: true,
+            child: Padding(
+              padding: const EdgeInsets.all(GlassSpace.lgPlus),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.drive_file_rename_outline_rounded,
+                        size: 19,
+                        color: palette.accent,
+                      ),
+                      const SizedBox(width: GlassSpace.sm),
+                      Expanded(
+                        child: Text(
+                          'Bulk Rename (${widget.files.length} ${widget.files.length == 1 ? 'item' : 'items'})',
+                          style: TextStyle(
+                            fontFamily: DriveGlassTheme.displayFont,
+                            fontSize: GlassType.headline,
+                            fontWeight: FontWeight.w600,
+                            color: palette.textPrimary,
+                          ),
+                        ),
+                      ),
+                      Semantics(
+                        button: true,
+                        label: 'Close Bulk Rename dialog',
+                        child: IconButton(
+                          key: const Key('bulk_rename_close_button'),
+                          onPressed: widget.onClose,
+                          icon: Icon(
+                            Icons.cancel_rounded,
+                            size: 19,
+                            color: palette.textTertiary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: GlassSpace.md),
+                  // Find & Replace row.
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _LabeledInput(
+                          label: 'Find',
+                          fieldKey: const Key('bulk_rename_find_field'),
+                          controller: _findCtrl,
+                          hint: 'Text or regex pattern…',
+                          palette: palette,
+                        ),
+                      ),
+                      const SizedBox(width: GlassSpace.smPlus),
+                      Expanded(
+                        child: _LabeledInput(
+                          label: 'Replace',
+                          fieldKey: const Key('bulk_rename_replace_field'),
+                          controller: _replaceCtrl,
+                          hint: 'Replacement text…',
+                          palette: palette,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: GlassSpace.sm),
+                  Wrap(
+                    spacing: GlassSpace.sm,
+                    runSpacing: GlassSpace.xsPlus,
+                    children: <Widget>[
+                      GlassPill(
+                        key: const Key('bulk_rename_regex_toggle'),
+                        chip: true,
+                        icon: Icons.code_rounded,
+                        label: 'Regex',
+                        active: _useRegex,
+                        onTap: () => setState(() => _useRegex = !_useRegex),
+                      ),
+                      GlassPill(
+                        key: const Key('bulk_rename_case_sensitive_toggle'),
+                        chip: true,
+                        icon: Icons.text_fields_rounded,
+                        label: 'Match Case',
+                        active: _caseSensitive,
+                        onTap: () =>
+                            setState(() => _caseSensitive = !_caseSensitive),
+                      ),
+                      GlassPill(
+                        key: const Key('bulk_rename_preserve_ext_toggle'),
+                        chip: true,
+                        icon: Icons.extension_outlined,
+                        label: 'Preserve Extension',
+                        active: _preserveExtension,
+                        onTap: () => setState(
+                          () => _preserveExtension = !_preserveExtension,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: GlassSpace.md),
+                  // Prefix, Suffix, Case row.
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _LabeledInput(
+                          label: 'Prefix',
+                          fieldKey: const Key('bulk_rename_prefix_field'),
+                          controller: _prefixCtrl,
+                          hint: 'Added before name',
+                          palette: palette,
+                        ),
+                      ),
+                      const SizedBox(width: GlassSpace.smPlus),
+                      Expanded(
+                        child: _LabeledInput(
+                          label: 'Suffix',
+                          fieldKey: const Key('bulk_rename_suffix_field'),
+                          controller: _suffixCtrl,
+                          hint: 'Added after name',
+                          palette: palette,
+                        ),
+                      ),
+                      const SizedBox(width: GlassSpace.smPlus),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Case Transform',
+                              style: TextStyle(
+                                fontSize: GlassType.caption,
+                                fontWeight: FontWeight.w500,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: GlassSpace.xs),
+                            _DropdownBox<BulkRenameCaseTransform>(
+                              dropdownKey: const Key(
+                                'bulk_rename_case_dropdown',
+                              ),
+                              value: _caseTransform,
+                              values: BulkRenameCaseTransform.values,
+                              labelOf: (v) => v.label,
+                              palette: palette,
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _caseTransform = v);
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: GlassSpace.md),
+                  // Numbering row.
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        flex: 2,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              'Numbering',
+                              style: TextStyle(
+                                fontSize: GlassType.caption,
+                                fontWeight: FontWeight.w500,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: GlassSpace.xs),
+                            _DropdownBox<BulkRenameNumberPlacement>(
+                              dropdownKey: const Key(
+                                'bulk_rename_numbering_dropdown',
+                              ),
+                              value: _numberPlacement,
+                              values: BulkRenameNumberPlacement.values,
+                              labelOf: (v) => v.label,
+                              palette: palette,
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _numberPlacement = v);
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_numberPlacement !=
+                          BulkRenameNumberPlacement.none) ...<Widget>[
+                        const SizedBox(width: GlassSpace.sm),
+                        SizedBox(
+                          width: 82,
+                          child: _LabeledInput(
+                            label: 'Start At',
+                            fieldKey: const Key('bulk_rename_start_field'),
+                            controller: _startCtrl,
+                            hint: '1',
+                            palette: palette,
+                          ),
+                        ),
+                        const SizedBox(width: GlassSpace.sm),
+                        SizedBox(
+                          width: 82,
+                          child: _LabeledInput(
+                            label: 'Digits',
+                            fieldKey: const Key('bulk_rename_padding_field'),
+                            controller: _paddingCtrl,
+                            hint: '2',
+                            palette: palette,
+                          ),
+                        ),
+                        const SizedBox(width: GlassSpace.sm),
+                        SizedBox(
+                          width: 82,
+                          child: _LabeledInput(
+                            label: 'Separator',
+                            fieldKey: const Key('bulk_rename_separator_field'),
+                            controller: _separatorCtrl,
+                            hint: '_',
+                            palette: palette,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: GlassSpace.md),
+                  // Preview table header + summary pill.
+                  Row(
+                    children: <Widget>[
+                      Text(
+                        'LIVE PREVIEW',
+                        style: TextStyle(
+                          fontSize: GlassType.caption,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.7,
+                          color: palette.textTertiary,
+                        ),
+                      ),
+                      const SizedBox(width: GlassSpace.sm),
+                      Text(
+                        '$changedCount ${changedCount == 1 ? 'change' : 'changes'}',
+                        style: DriveGlassTheme.tabularStyle.copyWith(
+                          fontSize: GlassType.caption,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                      if (invalidCount > 0) ...<Widget>[
+                        const SizedBox(width: GlassSpace.sm),
+                        Container(
+                          key: const Key('bulk_rename_error_badge'),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: GlassSpace.sm,
+                            vertical: GlassSpace.xxs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.statusRed.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(GlassRadii.pill),
+                            border: Border.all(
+                              color: palette.statusRed.withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: Text(
+                            '$invalidCount validation ${invalidCount == 1 ? 'error' : 'errors'}',
+                            style: TextStyle(
+                              fontSize: GlassType.caption,
+                              fontWeight: FontWeight.w600,
+                              color: palette.statusRed,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: GlassSpace.sm),
+                  Flexible(
+                    child: Container(
+                      key: const Key('bulk_rename_preview_table'),
+                      decoration: BoxDecoration(
+                        color: palette.wellSurface,
+                        borderRadius: BorderRadius.circular(GlassRadii.menu),
+                        border: Border.all(
+                          color: invalidCount > 0
+                              ? palette.statusRed.withValues(alpha: 0.55)
+                              : palette.hairlineBorder,
+                          width: GlassControl.hairline,
+                        ),
+                      ),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.all(GlassSpace.sm),
+                        itemCount: previewItems.length,
+                        separatorBuilder: (_, _) => Divider(
+                          height: 1,
+                          color: palette.hairlineBorder,
+                        ),
+                        itemBuilder: (context, index) {
+                          final item = previewItems[index];
+                          final hasErr = !item.isValid;
+                          return Container(
+                            key: Key('bulk_rename_preview_row_${item.file.id}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: GlassSpace.sm,
+                              vertical: GlassSpace.xsPlus,
+                            ),
+                            decoration: BoxDecoration(
+                              color: hasErr
+                                  ? palette.statusRed.withValues(alpha: 0.12)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(
+                                GlassRadii.small,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Text(
+                                        item.oldName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: GlassType.callout,
+                                          color: palette.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: GlassSpace.sm,
+                                      ),
+                                      child: Icon(
+                                        Icons.arrow_forward_rounded,
+                                        size: 13,
+                                        color: hasErr
+                                            ? palette.statusRed
+                                            : (item.hasChanged
+                                                  ? palette.accent
+                                                  : palette.textTertiary),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Text(
+                                        item.newName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: GlassType.callout,
+                                          fontWeight: item.hasChanged || hasErr
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
+                                          color: hasErr
+                                              ? palette.statusRed
+                                              : (item.hasChanged
+                                                    ? palette.textPrimary
+                                                    : palette.textTertiary),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (hasErr) ...<Widget>[
+                                  const SizedBox(height: GlassSpace.xxs),
+                                  Text(
+                                    item.error!,
+                                    style: TextStyle(
+                                      fontSize: GlassType.caption,
+                                      color: palette.statusRed,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  if (_statusMessage != null) ...<Widget>[
+                    const SizedBox(height: GlassSpace.sm),
+                    Text(
+                      _statusMessage!,
+                      style: TextStyle(
+                        fontSize: GlassType.callout,
+                        color: palette.statusGreen,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: GlassSpace.lg),
+                  Row(
+                    children: <Widget>[
+                      if (showUndo)
+                        GlassPill(
+                          key: const Key('bulk_rename_undo_button'),
+                          icon: Icons.undo_rounded,
+                          label: _undoing ? 'Undoing…' : 'Undo Last Rename',
+                          onTap: (_executing || _undoing)
+                              ? null
+                              : () => unawaited(_handleUndo()),
+                        ),
+                      const Spacer(),
+                      GlassPill(
+                        key: const Key('bulk_rename_cancel_button'),
+                        label: 'Close',
+                        onTap: (_executing || _undoing) ? null : widget.onClose,
+                      ),
+                      const SizedBox(width: GlassSpace.sm),
+                      GlassPill(
+                        key: const Key('bulk_rename_execute_button'),
+                        prominent: true,
+                        icon: Icons.check_rounded,
+                        label: _executing
+                            ? 'Renaming…'
+                            : 'Rename $changedCount ${changedCount == 1 ? 'File' : 'Files'}',
+                        onTap: canExecute
+                            ? () => unawaited(_handleExecute(previewItems))
+                            : null,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LabeledInput extends StatelessWidget {
+  const _LabeledInput({
+    required this.label,
+    required this.fieldKey,
+    required this.controller,
+    required this.hint,
+    required this.palette,
+  });
+
+  final String label;
+  final Key fieldKey;
+  final TextEditingController controller;
+  final String hint;
+  final DriveGlassPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: GlassType.caption,
+            fontWeight: FontWeight.w500,
+            color: palette.textSecondary,
+          ),
+        ),
+        const SizedBox(height: GlassSpace.xs),
+        Container(
+          height: GlassControl.height,
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
+          decoration: BoxDecoration(
+            color: palette.isDark
+                ? p3Color(0.045, 0.055, 0.08, 0.72)
+                : p3Color(1.0, 1.0, 1.0, 0.85),
+            borderRadius: BorderRadius.circular(GlassRadii.control),
+            border: Border.all(
+              color: palette.strongHairline,
+              width: GlassControl.hairline,
+            ),
+          ),
+          child: Semantics(
+            textField: true,
+            label: label,
+            child: TextField(
+              key: fieldKey,
+              controller: controller,
+              style: TextStyle(
+                fontSize: GlassType.body,
+                color: palette.textPrimary,
+              ),
+              cursorColor: palette.accent,
+              decoration: InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                contentPadding: EdgeInsets.zero,
+                hintText: hint,
+                hintStyle: TextStyle(
+                  fontSize: GlassType.callout,
+                  color: palette.textTertiary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _DropdownBox<T> extends StatelessWidget {
+  const _DropdownBox({
+    required this.dropdownKey,
+    required this.value,
+    required this.values,
+    required this.labelOf,
+    required this.palette,
+    required this.onChanged,
+  });
+
+  final Key dropdownKey;
+  final T value;
+  final List<T> values;
+  final String Function(T) labelOf;
+  final DriveGlassPalette palette;
+  final ValueChanged<T?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: GlassControl.height,
+      padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
+      decoration: BoxDecoration(
+        color: palette.controlSurface,
+        borderRadius: BorderRadius.circular(GlassRadii.control),
+        border: Border.all(
+          color: palette.hairlineBorder,
+          width: GlassControl.hairline,
+        ),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          key: dropdownKey,
+          value: value,
+          isExpanded: true,
+          isDense: true,
+          icon: Icon(
+            Icons.keyboard_arrow_down_rounded,
+            size: 16,
+            color: palette.textTertiary,
+          ),
+          dropdownColor: palette.isDark
+              ? p3Color(0.12, 0.135, 0.175, 0.98)
+              : p3Color(0.99, 0.995, 1.0, 0.98),
+          style: TextStyle(
+            fontSize: GlassType.callout,
+            color: palette.textPrimary,
+          ),
+          items: values
+              .map(
+                (v) => DropdownMenuItem<T>(
+                  value: v,
+                  child: Text(
+                    labelOf(v),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              )
+              .toList(growable: false),
+          onChanged: onChanged,
+        ),
+      ),
+    );
+  }
+}
