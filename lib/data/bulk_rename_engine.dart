@@ -303,8 +303,8 @@ class BulkRenameEngine {
   static String _expand(Match m, String template) =>
       template.replaceAllMapped(_groupRef, (r) {
         if (r[0] == r'$$') return r'$';
-        final n = int.parse(r[1] ?? r[2]!);
-        return n <= m.groupCount ? (m[n] ?? '') : r[0]!;
+        final n = int.tryParse(r[1] ?? r[2]!); // null: too long to be a group
+        return n != null && n <= m.groupCount ? (m[n] ?? '') : r[0]!;
       });
 
   static final RegExp _letterOrDigit = RegExp(r'[\p{L}\p{N}]', unicode: true);

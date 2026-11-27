@@ -104,7 +104,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
          initialThemeMode ?? ThemeMode.system,
        ),
        _syncStatus = libraryService.currentSyncStatus,
-       _chooseUploadItems = chooseUploadItems ?? open_panel.chooseUploadItems {
+       _chooseUploadItems = chooseUploadItems ?? open_panel.chooseUploadItems,
+       // An injected picker (tests) also answers the image picker.
+       _chooseImage = chooseUploadItems == null
+           ? open_panel.chooseImage
+           : (() async => (await chooseUploadItems()).firstOrNull) {
     _browsers.add(BrowserState(this));
     activeBrowser = ValueNotifier<BrowserState>(_browsers.first);
   }
@@ -129,6 +133,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final FileServices? Function()? createFileServices;
 
   final Future<List<String>> Function() _chooseUploadItems;
+  final Future<String?> Function() _chooseImage;
   final Future<String?> Function()? chooseCustomThumbnailImage;
 
   /// The shell fills this with its conflict dialog.
@@ -3443,9 +3448,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<String?> pickCustomThumbnailImage() async {
     final override = chooseCustomThumbnailImage;
     if (override != null) return override();
-    final chosen = await _chooseUploadItems();
-    if (chosen.isEmpty || _disposed) return null;
-    final path = chosen.first;
+    final path = await _chooseImage();
+    if (path == null || _disposed) return null;
     final stat = File(path).statSync();
     const types = <String>{'.jpg', '.jpeg', '.png'};
     if (stat.type != FileSystemEntityType.file ||

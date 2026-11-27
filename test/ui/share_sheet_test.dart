@@ -53,4 +53,65 @@ void main() {
       ('bob@x.io', ShareRole.editor, false),
     ]);
   });
+
+  testWidgets('F-12: busy blocks remove, raw roles show, email kept on fail', (
+    tester,
+  ) async {
+    final removed = <String>[];
+    Widget sheet({required bool busy, List<SharePerson> extra = const []}) =>
+        MaterialApp(
+          theme: DriveGlassTheme.build(
+            brightness: Brightness.dark,
+            accentColor: const Color(0xFF007AFF),
+          ),
+          home: Scaffold(
+            body: ShareSheet(
+              hostBridge: FakeHostPlatformBridge(),
+              itemName: 'Trip.mov',
+              people: <SharePerson>[
+                const SharePerson(
+                  id: 'p',
+                  name: 'Pat',
+                  email: 'p@x.io',
+                  roleLabel: 'fileOrganizer',
+                ),
+                ...extra,
+              ],
+              busy: busy,
+              onAddPerson: (_, _, _) {},
+              onRemove: removed.add,
+              onClose: () {},
+            ),
+          ),
+        );
+    await tester.pumpWidget(sheet(busy: true));
+    await tester.tap(find.byKey(const Key('share_remove_p')));
+    expect(removed, isEmpty);
+    expect(find.text('fileOrganizer'), findsOneWidget);
+    expect(find.text('Editor'), findsNothing);
+
+    await tester.pumpWidget(sheet(busy: false));
+    await tester.enterText(
+      find.byKey(const Key('share_email_field')),
+      'bob@x.io',
+    );
+    await tester.tap(find.byKey(const Key('share_add')));
+    await tester.pumpWidget(sheet(busy: true));
+    await tester.pumpWidget(sheet(busy: false)); // the add failed
+    expect(find.text('bob@x.io'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('share_add')));
+    await tester.pumpWidget(
+      sheet(
+        busy: false,
+        extra: const <SharePerson>[
+          SharePerson(id: 'b', name: 'Bob', email: 'bob@x.io'),
+        ],
+      ),
+    );
+    final field = tester.widget<TextField>(
+      find.byKey(const Key('share_email_field')),
+    );
+    expect(field.controller!.text, isEmpty);
+  });
 }

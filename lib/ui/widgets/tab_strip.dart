@@ -218,6 +218,32 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
   bool _focused = false;
   bool _dragOver = false;
 
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isActive) _revealSoon();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DraggableTabPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) _revealSoon();
+  }
+
+  /// Scrolls the strip so the active tab (e.g. picked with ⌘9) is visible.
+  void _revealSoon() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isActive) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          context,
+          duration: GlassMotion.base,
+          curve: GlassMotion.standard,
+        ),
+      );
+    });
+  }
+
   IconData _tabIcon() {
     if (widget.tab.query.smartFolderId != null) {
       return Icons.auto_awesome_rounded;

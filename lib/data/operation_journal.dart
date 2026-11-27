@@ -392,9 +392,13 @@ class OperationJournal {
               ))
                 r['id'] as String,
             ]
-          // Only an undo knows what the trash took; items trashed on their
-          // own before it stay in the trash, as on Drive.
-          : (op.undoOf == null ? null : get(op.undoOf!).cascade) ?? const [];
+          // A restore brings back what the trash took (the undone op's, or
+          // for a plain Restore the folder's latest trash); items trashed on
+          // their own before it stay in the trash, as on Drive.
+          : (op.undoOf != null
+                    ? get(op.undoOf!).cascade
+                    : _lastTrashCascade(op.fileId)) ??
+                const [];
       db.execute(
         "UPDATE operations SET payload = json_set(payload, '\$.cascade', "
         'json(?)) WHERE id = ?',
@@ -402,6 +406,15 @@ class OperationJournal {
       );
     }
     _setTrashed(ids, op.after['trashed']);
+  }
+
+  List<String>? _lastTrashCascade(String fileId) {
+    final v = db.select(
+      "SELECT json_extract(payload, '\$.cascade') AS c FROM operations "
+      'WHERE file_id = ? AND kind = ? AND state = ? ORDER BY id DESC LIMIT 1',
+      [fileId, OpKind.trash.name, OpState.done.db],
+    ).firstOrNull?['c'];
+    return v is String ? (jsonDecode(v) as List).cast<String>() : null;
   }
 
   void _setTrashed(List<String> ids, Object? trashed) {
@@ -554,7 +567,11 @@ class OperationJournal {
     withSqliteBusyRetry(
       () => db.execute(
         'DELETE FROM operations WHERE state IN (?, ?, ?) '
-        'AND COALESCE(finished_at, created_at) < ?',
+        'AND COALESCE(finished_at, created_at) < ? '
+        // An unfinished undo still reads its original's cascade.
+        "AND id NOT IN (SELECT json_extract(u.payload, '\$.undoOf') "
+        'FROM operations u WHERE u.state NOT IN (?1, ?2, ?3) '
+        "AND json_extract(u.payload, '\$.undoOf') IS NOT NULL)",
         [
           OpState.done.db,
           OpState.failed.db,

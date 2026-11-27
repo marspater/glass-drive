@@ -171,7 +171,12 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                 _nameView(palette, item!),
                 const SizedBox(height: GlassSpace.sm),
                 if (!item.isFolder)
-                  _row(palette, 'Size', formatBytes(item.sizeBytes ?? 0)),
+                  _row(
+                    palette,
+                    'Size',
+                    // Google Docs report no byte size.
+                    (item.sizeBytes ?? 0) > 0 ? formatBytes(item.sizeBytes!) : '—',
+                  ),
                 _row(palette, 'Location', item.location),
                 _row(palette, 'Modified', item.modified),
                 _row(palette, 'Sync status', _syncLabel(item)),
@@ -270,7 +275,11 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
       color: palette.textPrimary,
     );
     if (!_editing) {
-      return Text(item.name, key: const Key('details_name'), style: style);
+      return SelectableText(
+        item.name,
+        key: const Key('details_name'),
+        style: style,
+      );
     }
     return Focus(
       onKeyEvent: (_, event) {
@@ -320,7 +329,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
           ),
         ),
         Expanded(
-          child: Text(
+          child: SelectableText(
             value,
             key: Key('details_value_$label'),
             style: TextStyle(

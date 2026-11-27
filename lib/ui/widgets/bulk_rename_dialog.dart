@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,7 +33,8 @@ class BulkRenameDialog extends StatefulWidget {
   onPreview;
   final Future<bool> Function(List<({String fileId, String newName})> renames)
   onExecute;
-  final Future<void> Function() onUndo;
+  /// Resolves to whether the last batch was actually reverted.
+  final Future<bool> Function() onUndo;
   final bool canUndo;
   final VoidCallback onClose;
 
@@ -59,10 +61,14 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   bool _undoing = false;
   bool _completedOnce = false;
   String? _statusMessage;
+  bool _statusIsError = false;
+  List<BulkRenamePreviewItem> _previewItems = const <BulkRenamePreviewItem>[];
+  Timer? _previewDebounce;
 
   @override
   void initState() {
     super.initState();
+    _previewItems = widget.onPreview(widget.files, _currentRule());
     for (final ctrl in <TextEditingController>[
       _findCtrl,
       _replaceCtrl,
@@ -77,7 +83,14 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   }
 
   @override
+  void didUpdateWidget(covariant BulkRenameDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!listEquals(oldWidget.files, widget.files)) _recomputePreview();
+  }
+
+  @override
   void dispose() {
+    _previewDebounce?.cancel();
     for (final ctrl in <TextEditingController>[
       _findCtrl,
       _replaceCtrl,
@@ -98,7 +111,29 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
       setState(() {
         _statusMessage = null;
       });
+      _schedulePreview();
     }
+  }
+
+  /// Applies a rule option change and refreshes the preview after a pause.
+  void _setRule(VoidCallback change) {
+    setState(change);
+    _schedulePreview();
+  }
+
+  // The preview runs a sibling query and the user's regex per file, so it is
+  // kept out of build() and coalesced while typing.
+  void _schedulePreview() {
+    _previewDebounce?.cancel();
+    _previewDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) setState(_recomputePreview);
+    });
+  }
+
+  void _recomputePreview() {
+    _previewDebounce?.cancel();
+    _previewDebounce = null;
+    _previewItems = widget.onPreview(widget.files, _currentRule());
   }
 
   BulkRenameRule _currentRule() {
@@ -118,7 +153,9 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
     );
   }
 
-  Future<void> _handleExecute(List<BulkRenamePreviewItem> previewItems) async {
+  Future<void> _handleExecute() async {
+    if (_previewDebounce != null) setState(_recomputePreview);
+    final previewItems = _previewItems;
     final hasErrors = previewItems.any((item) => !item.isValid);
     final changed = previewItems
         .where((item) => item.isValid && item.hasChanged)
@@ -139,6 +176,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
       _executing = false;
       if (ok) {
         _completedOnce = true;
+        _statusIsError = false;
         _statusMessage =
             'Renamed ${pairs.length} ${pairs.length == 1 ? 'file' : 'files'}. You can undo this batch below.';
       }
@@ -150,20 +188,24 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
       _undoing = true;
       _statusMessage = null;
     });
-    await widget.onUndo();
+    final ok = await widget.onUndo();
     if (!mounted) return;
     setState(() {
       _undoing = false;
-      _completedOnce = false;
-      _statusMessage = 'Reverted last bulk rename.';
+      _statusIsError = !ok;
+      if (ok) {
+        _completedOnce = false;
+        _statusMessage = 'Reverted last bulk rename.';
+      } else {
+        _statusMessage = 'Could not undo the last bulk rename.';
+      }
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final rule = _currentRule();
-    final previewItems = widget.onPreview(widget.files, rule);
+    final previewItems = _previewItems;
     final invalidCount = previewItems.where((i) => !i.isValid).length;
     final changedCount = previewItems
         .where((i) => i.isValid && i.hasChanged)
@@ -271,7 +313,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         icon: Icons.code_rounded,
                         label: 'Regex',
                         active: _useRegex,
-                        onTap: () => setState(() => _useRegex = !_useRegex),
+                        onTap: () => _setRule(() => _useRegex = !_useRegex),
                       ),
                       GlassPill(
                         key: const Key('bulk_rename_case_sensitive_toggle'),
@@ -280,7 +322,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         label: 'Match Case',
                         active: _caseSensitive,
                         onTap: () =>
-                            setState(() => _caseSensitive = !_caseSensitive),
+                            _setRule(() => _caseSensitive = !_caseSensitive),
                       ),
                       GlassPill(
                         key: const Key('bulk_rename_preserve_ext_toggle'),
@@ -288,7 +330,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         icon: Icons.extension_outlined,
                         label: 'Preserve Extension',
                         active: _preserveExtension,
-                        onTap: () => setState(
+                        onTap: () => _setRule(
                           () => _preserveExtension = !_preserveExtension,
                         ),
                       ),
@@ -341,7 +383,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                               palette: palette,
                               onChanged: (v) {
                                 if (v != null) {
-                                  setState(() => _caseTransform = v);
+                                  _setRule(() => _caseTransform = v);
                                 }
                               },
                             ),
@@ -378,7 +420,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                               palette: palette,
                               onChanged: (v) {
                                 if (v != null) {
-                                  setState(() => _numberPlacement = v);
+                                  _setRule(() => _numberPlacement = v);
                                 }
                               },
                             ),
@@ -583,7 +625,9 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                       _statusMessage!,
                       style: TextStyle(
                         fontSize: GlassType.callout,
-                        color: palette.statusGreen,
+                        color: _statusIsError
+                            ? palette.statusRed
+                            : palette.statusGreen,
                       ),
                     ),
                   ],
@@ -614,7 +658,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                             ? 'Renaming…'
                             : 'Rename $changedCount ${changedCount == 1 ? 'File' : 'Files'}',
                         onTap: canExecute
-                            ? () => unawaited(_handleExecute(previewItems))
+                            ? () => unawaited(_handleExecute())
                             : null,
                       ),
                     ],

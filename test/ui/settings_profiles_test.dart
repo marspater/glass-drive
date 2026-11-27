@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/rclone_rc_client.dart';
@@ -341,5 +343,66 @@ void main() {
       ),
       hasLength(3),
     );
+  });
+
+  Future<void> typePlayer(WidgetTester tester, String text) async {
+    final f = find.byKey(const Key('settings_player_app_field'));
+    await tester.ensureVisible(f);
+    await tester.enterText(f, text);
+    await tester.pump();
+  }
+
+  String playerText(WidgetTester tester) => tester
+      .widget<TextField>(find.byKey(const Key('settings_player_app_field')))
+      .controller!
+      .text;
+
+  testWidgets('F-01: an edit typed during Apply survives the apply', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    await typePlayer(tester, '/Applications/VLC.app');
+    mount.applyGate = Completer<void>();
+    await tap(tester, 'settings_apply_remount_button');
+    await typePlayer(tester, '/Applications/mpv.app');
+    mount.applyGate!.complete();
+    await tester.pumpAndSettle();
+    await c.app.refreshMountStatus(); // a later notify must not reload it
+    await tester.pumpAndSettle();
+    expect(mount.appliedSettings.single.preferredPlayerApp,
+        '/Applications/VLC.app');
+    expect(playerText(tester), '/Applications/mpv.app');
+    await tester.pump(const Duration(seconds: 10)); // feedback and toast timers
+  });
+
+  testWidgets('F-02: Reset to Defaults only loads the draft', (tester) async {
+    await pumpSheet(tester);
+    await typePlayer(tester, '/Applications/VLC.app');
+    await tap(tester, 'settings_reset_defaults_button');
+    expect(mount.resetDefaultsCalls, 0);
+    expect(mount.appliedSettings, isEmpty);
+    expect(
+      playerText(tester),
+      RcloneBackendSettings.defaults().preferredPlayerApp,
+    );
+    await tap(tester, 'settings_apply_remount_button');
+    expect(mount.appliedSettings, hasLength(1));
+    await tester.pump(const Duration(seconds: 10)); // feedback and toast timers
+  });
+
+  testWidgets('F-09: closing with unsaved edits asks first', (tester) async {
+    await pumpSheet(tester);
+    c.openSettings();
+    await tester.pumpAndSettle();
+    await typePlayer(tester, '/Applications/VLC.app');
+    await tap(tester, 'settings_close_button');
+    expect(c.settingsOpen, isTrue);
+    expect(find.text('Discard changes?'), findsOneWidget);
+    await tap(tester, 'settings_keep_editing_button');
+    expect(find.text('Discard changes?'), findsNothing);
+    expect(playerText(tester), '/Applications/VLC.app');
+    await tap(tester, 'settings_close_button');
+    await tap(tester, 'settings_discard_button');
+    expect(c.settingsOpen, isFalse);
   });
 }

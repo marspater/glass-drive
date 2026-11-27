@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/platform/host_platform_bridge.dart';
@@ -53,6 +54,7 @@ class GlassPressable extends StatefulWidget {
     this.tooltip,
     this.cursor,
     this.pressScale = GlassMotion.pressScale,
+    this.focusable = true,
   });
 
   final Widget Function(BuildContext context, bool hovered, bool pressed)
@@ -62,6 +64,9 @@ class GlassPressable extends StatefulWidget {
   final MouseCursor? cursor;
   final double pressScale;
 
+  /// False when an enclosing widget is already the keyboard stop for it.
+  final bool focusable;
+
   @override
   State<GlassPressable> createState() => _GlassPressableState();
 }
@@ -69,6 +74,15 @@ class GlassPressable extends StatefulWidget {
 class _GlassPressableState extends State<GlassPressable> {
   bool _hovered = false;
   bool _pressed = false;
+  bool _focusHighlight = false;
+
+  // Bound here so the shell's global Enter / Space shortcuts never see them.
+  static const Map<ShortcutActivator, Intent> _activateKeys =
+      <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter): ActivateIntent(),
+        SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+      };
 
   void _setPressed(bool value) {
     if (_pressed != value) setState(() => _pressed = value);
@@ -91,6 +105,32 @@ class _GlassPressableState extends State<GlassPressable> {
         onTapCancel: () => _setPressed(false),
         onTap: widget.onTap,
         child: child,
+      );
+      child = FocusableActionDetector(
+        enabled: widget.focusable,
+        shortcuts: _activateKeys,
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              widget.onTap?.call();
+              return null;
+            },
+          ),
+        },
+        onShowFocusHighlight: (v) => setState(() => _focusHighlight = v),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: _focusHighlight
+              ? BoxDecoration(
+                  border: Border.all(
+                    color: DriveGlassPalette.of(context).accent,
+                    width: 2,
+                  ),
+                  borderRadius: BorderRadius.circular(GlassRadii.control),
+                )
+              : const BoxDecoration(),
+          child: child,
+        ),
       );
     }
     child = Semantics(

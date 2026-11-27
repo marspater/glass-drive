@@ -464,6 +464,9 @@ class FakeMountController implements MountController {
   /// When set, [loadSettings] waits for it.
   Completer<void>? loadSettingsGate;
 
+  /// When set, [applySettingsAndRemount] waits for it.
+  Completer<void>? applyGate;
+
   @override
   Future<MountStatus> startOrRestartMount() async {
     startOrRestartCalls++;
@@ -531,6 +534,7 @@ class FakeMountController implements MountController {
     void Function()? beforeRemount,
   }) async {
     appliedSettings.add(nextSettings);
+    await applyGate?.future;
     if (remountOnApply || simulateRollbackOnApply) beforeRemount?.call();
     if (simulateRollbackOnApply) {
       return MountApplyResult(
@@ -2218,14 +2222,16 @@ class FakeShareDrive implements DriveApiClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// Records rc calls instead of using a socket (the allowlist is tested in
-/// test/data/rc_client_test.dart).
+/// Records rc calls instead of using a socket; enforces the real allowlist.
 class FakeRcClient extends RcloneRcClient {
   FakeRcClient() : super('/nonexistent/rc.sock');
 
   final List<(String, Map<String, Object?>)> calls =
       <(String, Map<String, Object?>)>[];
   RcException? failWith;
+
+  /// When set, every [call] waits for it.
+  Completer<void>? callGate;
 
   /// Per-method replies; `isAvailable` answers [available].
   final Map<String, Map<String, dynamic>> replies =
@@ -2243,7 +2249,12 @@ class FakeRcClient extends RcloneRcClient {
     Map<String, Object?> params = const <String, Object?>{},
     Duration? timeout,
   ]) async {
+    // Same guard as the real client, so a forbidden method fails UI tests.
+    if (!RcloneRcClient.allowed.contains(method)) {
+      throw ArgumentError.value(method, 'method', 'rc method not allowed');
+    }
     calls.add((method, params));
+    await callGate?.future;
     if (failWith case final e?) throw e;
     return replies[method] ?? <String, dynamic>{};
   }

@@ -130,6 +130,7 @@ class CleanupView extends StatefulWidget {
 class _CleanupViewState extends State<CleanupView> {
   final ScrollController _scrollController = ScrollController();
   List<TrashConfirmItem>? _pendingConfirmItems;
+  bool _trashing = false;
 
   @override
   void dispose() {
@@ -154,10 +155,17 @@ class _CleanupViewState extends State<CleanupView> {
 
   Future<void> _executeConfirmTrash() async {
     final items = _pendingConfirmItems;
-    if (items == null || items.isEmpty) return;
+    if (items == null || items.isEmpty || _trashing) return;
     final ids = <String>[for (final i in items) i.id];
-    setState(() => _pendingConfirmItems = null);
-    await widget.onMoveToTrash(ids);
+    setState(() {
+      _pendingConfirmItems = null;
+      _trashing = true;
+    });
+    try {
+      await widget.onMoveToTrash(ids);
+    } finally {
+      if (mounted) setState(() => _trashing = false);
+    }
   }
 
   @override
@@ -484,9 +492,9 @@ class _CleanupViewState extends State<CleanupView> {
           GlassPill(
             key: const Key('cleanup_trash_empty_folders'),
             icon: Icons.delete_outline_rounded,
-            label: 'Move to Trash…',
+            label: _trashing ? 'Moving to Trash…' : 'Move to Trash…',
             tint: palette.statusRed,
-            onTap: () => _confirmTrashFolders(folders),
+            onTap: _trashing ? null : () => _confirmTrashFolders(folders),
           ),
       ],
     );

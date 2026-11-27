@@ -1967,6 +1967,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                   },
                                   onSelect: () =>
                                       _clickWithModifiers(controller, video.id),
+                                  onFocusSelect: () =>
+                                      controller.selectItem(video.id),
                                   onToggleStar: () =>
                                       unawaited(controller.toggleStar(video)),
                                   onBulkRename: widget.onOpenBulkRename,
@@ -2315,6 +2317,7 @@ class _ShareSheetHostState extends State<_ShareSheetHost> {
                       .firstOrNull
                       ?.key ??
                   ShareRole.editor,
+              roleLabel: _roles.containsValue(p.role) ? null : p.role,
               isOwner: p.role == 'owner',
             ),
       ],

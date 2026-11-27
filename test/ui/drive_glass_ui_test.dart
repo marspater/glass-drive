@@ -400,12 +400,12 @@ void main() {
           findsOneWidget,
         );
 
-        // Reset to Defaults calls resetSettingsToDefaults.
+        // Reset to Defaults loads the defaults into the draft.
         await tester.tap(
           find.byKey(const Key('settings_reset_defaults_button')),
         );
         await tester.pumpAndSettle();
-        expect(env.mount.resetDefaultsCalls, 1);
+        expect(env.mount.resetDefaultsCalls, 0); // F-02: only the draft changes
 
         // Esc closes Settings.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -608,7 +608,7 @@ void main() {
           expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
           expect(
             tester
-                .widget<Text>(
+                .widget<SelectableText>(
                   find.byKey(const Key('details_value_Sync status')),
                 )
                 .data,

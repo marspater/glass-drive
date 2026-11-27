@@ -20,6 +20,7 @@ class SharePerson {
     this.email,
     this.role = ShareRole.viewer,
     this.isOwner = false,
+    this.roleLabel,
   });
 
   final String id;
@@ -27,6 +28,9 @@ class SharePerson {
   final String? email;
   final ShareRole role;
   final bool isOwner;
+
+  /// Drive's own role name, shown when it is none of [ShareRole].
+  final String? roleLabel;
 }
 
 /// People with access, Copy link, and add-a-person. The owner has no remove
@@ -63,6 +67,20 @@ class _ShareSheetState extends State<ShareSheet> {
   final TextEditingController _email = TextEditingController();
   ShareRole _role = ShareRole.viewer;
   bool _notify = true;
+  String? _pendingEmail;
+
+  @override
+  void didUpdateWidget(covariant ShareSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The add succeeded once its address shows up; a failed add keeps it typed.
+    final pending = _pendingEmail;
+    bool listed(List<SharePerson> people) =>
+        people.any((p) => p.email?.toLowerCase() == pending?.toLowerCase());
+    if (pending != null && listed(widget.people) && !listed(oldWidget.people)) {
+      _pendingEmail = null;
+      if (_email.text.trim() == pending) _email.clear();
+    }
+  }
 
   @override
   void dispose() {
@@ -77,8 +95,8 @@ class _ShareSheetState extends State<ShareSheet> {
 
   void _add() {
     if (!_valid || widget.busy) return;
-    widget.onAddPerson(_email.text.trim(), _role, _notify);
-    setState(_email.clear);
+    _pendingEmail = _email.text.trim();
+    widget.onAddPerson(_pendingEmail!, _role, _notify);
   }
 
   Widget _rolePicker(Key key, ShareRole value, ValueChanged<ShareRole> pick) =>
@@ -189,13 +207,15 @@ class _ShareSheetState extends State<ShareSheet> {
                                 )
                               else ...<Widget>[
                                 Text(
-                                  p.role.label,
+                                  p.roleLabel ?? p.role.label,
                                   style: small(palette.textSecondary),
                                 ),
                                 GlassPressable(
                                   key: Key('share_remove_${p.id}'),
                                   tooltip: 'Remove access',
-                                  onTap: () => widget.onRemove(p.id),
+                                  onTap: widget.busy
+                                      ? null
+                                      : () => widget.onRemove(p.id),
                                   builder: (_, _, _) => Padding(
                                     padding: const EdgeInsets.only(
                                       left: GlassSpace.sm,

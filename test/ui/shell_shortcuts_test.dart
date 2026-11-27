@@ -402,6 +402,13 @@ void main() {
       find.byKey(const Key('smart_folder_name_field')),
       'Clips',
     );
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('smart_folder_rule_0')),
+        matching: find.byType(TextField),
+      ),
+      'clip',
+    );
     lib.failSaveSmartFolder = true;
     await tester.tap(find.byKey(const Key('smart_folder_save_button')));
     await tester.pumpAndSettle();
@@ -424,6 +431,53 @@ void main() {
     // Nothing to undo yet: the shell must hand the dialog `false`.
     final Object? result = await (dialog.onUndo() as Future<Object?>);
     expect(result, isFalse);
+  });
+
+  testWidgets('U-05: the mount dot does not pulse while simply mounted', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    await c.app.refreshMountStatus();
+    await tester.pumpAndSettle();
+    expect(c.mountStatus?.mounted, isTrue);
+    final dot = tester.widget(
+      find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_BreathingStatusDot',
+      ),
+    );
+    expect((dot as dynamic).pulsing, isFalse);
+  });
+
+  testWidgets('V-09: the tag draft does not follow a new selection', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('preview_tag_input')), 'Hero');
+    c.selectItem('vid_root_portrait');
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(
+      find.byKey(const Key('preview_tag_input')),
+    );
+    expect(field.controller!.text, isEmpty);
+  });
+
+  testWidgets('V-11: a long tag chip ellipsises instead of overflowing', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('preview_tag_input')),
+      'An extremely long tag name that keeps going well past the panel edge',
+    );
+    await tester.tap(find.byKey(const Key('preview_add_tag_button')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('U-12: deleting a smart folder offers Undo', (tester) async {

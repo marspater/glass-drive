@@ -658,6 +658,24 @@ void main() {
         j.revert(undo, 'x');
         expect(trashed(), {...allLive, 'a': 1, 'd': 1, 'p2': 1});
       });
+
+      test('a plain Restore brings back what the trash took', () async {
+        final trash = j.record(
+          OpKind.trash,
+          'p1',
+          before: {'trashed': 0},
+          after: {'trashed': 1},
+        );
+        expect(await j.execute(trash, (_) async {}), OpState.done);
+        final restore = j.record(
+          OpKind.restore,
+          'p1',
+          before: {'trashed': 1},
+          after: {'trashed': 0},
+        );
+        j.applyLocal(restore);
+        expect(trashed(), allLive);
+      });
     });
 
     test('matches: kind field, or existence for new items', () {

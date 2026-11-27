@@ -57,6 +57,7 @@ class CustomThumbnailSheet extends StatefulWidget {
     this.onExtractFrameAt,
     this.onPickCustomImage,
     this.onScoreCurrent,
+    this.onDiscardCandidates,
   });
 
   final HostPlatformBridge hostBridge;
@@ -83,6 +84,9 @@ class CustomThumbnailSheet extends StatefulWidget {
   /// Applies the selected local image path as the file's custom thumbnail.
   final Future<bool> Function(String imagePath) onApplyThumbnail;
   final VoidCallback onClose;
+
+  /// Deletes sampled candidate frames; called on close without a saved Apply.
+  final VoidCallback? onDiscardCandidates;
 
   static const List<double> defaultPositions = <double>[
     0.10,
@@ -111,7 +115,12 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
   bool _extracting = false;
   bool _scoring = false;
   bool _applying = false;
+  bool _applied = false;
   String? _statusMessage;
+
+  /// Bumped on every selection, so a slow sample or extract that finishes
+  /// after the user picked something else does not replace it.
+  int _selectionSeq = 0;
 
   @override
   void initState() {
@@ -135,6 +144,12 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     }
   }
 
+  @override
+  void dispose() {
+    if (!_applied) widget.onDiscardCandidates?.call();
+    super.dispose();
+  }
+
   List<ThumbnailCandidateFrame> _placeholderCandidates() {
     final dur = widget.file.durationMs;
     return <ThumbnailCandidateFrame>[
@@ -149,6 +164,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
   Future<void> _sampleCandidates() async {
     final cb = widget.onSampleCandidates;
     if (cb == null || _sampling) return;
+    final seq = ++_selectionSeq;
     setState(() {
       _sampling = true;
       _statusMessage = 'Sampling 5 candidate frames…';
@@ -170,7 +186,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
             : sampled.indexWhere((c) => c.imagePath != null);
         setState(() {
           _candidates = sampled;
-          if (pickIdx >= 0) {
+          if (pickIdx >= 0 && seq == _selectionSeq) {
             _selectedCandidateIndex = pickIdx;
             _selectedImagePath = sampled[pickIdx].imagePath;
             _selectedLabel =
@@ -191,6 +207,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     final cb = widget.onExtractFrameAt;
     if (cb == null || _extracting) return;
     final ms = _scrubMs.round();
+    final seq = ++_selectionSeq;
     setState(() {
       _extracting = true;
       _statusMessage = 'Extracting frame at ${_formatMs(ms)}…';
@@ -199,6 +216,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
       final path = await cb(ms);
       if (!mounted) return;
       if (path != null && path.isNotEmpty) {
+        if (seq != _selectionSeq) return; // the user chose something since
         setState(() {
           _selectedCandidateIndex = null;
           _selectedImagePath = path;
@@ -225,6 +243,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
       final path = await cb();
       if (!mounted || path == null || path.isEmpty) return;
       final fileName = path.split('/').last;
+      _selectionSeq++;
       setState(() {
         _selectedCandidateIndex = null;
         _selectedImagePath = path;
@@ -264,6 +283,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
       final ok = await widget.onApplyThumbnail(path);
       if (!mounted) return;
       if (ok) {
+        _applied = true;
         widget.onClose();
       } else {
         setState(() => _statusMessage = 'Could not save custom thumbnail.');
@@ -287,6 +307,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
       }
       return;
     }
+    _selectionSeq++;
     setState(() {
       _selectedCandidateIndex = index;
       _selectedImagePath = candidate.imagePath;

@@ -71,6 +71,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
   late List<SmartFolderGroup> _subGroups;
   late VideoSort _sort;
   bool _saving = false;
+  bool _confirmingDelete = false;
   String? _validationError;
 
   @override
@@ -192,8 +193,19 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
   ) {
     final ops = operatorsForField(nextField);
     final nextOp = ops.contains(rule.operator) ? rule.operator : ops.first;
-    final nextValue = operatorNeedsValue(nextOp) ? rule.value : '';
+    final nextValue = operatorNeedsValue(nextOp)
+        ? defaultValueForField(nextField)
+        : '';
     return SmartFolderRule(field: nextField, operator: nextOp, value: nextValue);
+  }
+
+  /// The value a fresh rule stores, matching what its value editor shows.
+  static String defaultValueForField(SmartRuleField field) {
+    return switch (field) {
+      SmartRuleField.colorLabel => kColorLabelNames.first,
+      SmartRuleField.rating => '4',
+      _ => '',
+    };
   }
 
   SmartFolderGroup _buildGroup() {
@@ -254,6 +266,11 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
       );
       return;
     }
+    final ruleError = _firstRuleError(group);
+    if (ruleError != null) {
+      setState(() => _validationError = ruleError);
+      return;
+    }
 
     setState(() {
       _saving = true;
@@ -279,6 +296,18 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
         });
       }
     }
+  }
+
+  static String? _firstRuleError(SmartFolderGroup group) {
+    for (final rule in group.rules) {
+      final error = SmartFolderSqlCompiler.validateRule(rule);
+      if (error != null) return error;
+    }
+    for (final child in group.groups) {
+      final error = _firstRuleError(child);
+      if (error != null) return error;
+    }
+    return null;
   }
 
   Future<void> _handleDelete() async {
@@ -543,13 +572,30 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                   Row(
                     children: <Widget>[
                       if (isEditing && widget.onDelete != null)
-                        GlassPill(
-                          key: const Key('smart_folder_delete_button'),
-                          icon: Icons.delete_outline_rounded,
-                          label: 'Delete',
-                          tint: palette.statusRed,
-                          onTap: _saving ? null : () => unawaited(_handleDelete()),
-                        ),
+                        _confirmingDelete
+                            ? GlassPill(
+                                key: const Key(
+                                  'smart_folder_confirm_delete_button',
+                                ),
+                                icon: Icons.delete_forever_rounded,
+                                label: 'Delete This Smart Folder?',
+                                tint: palette.statusRed,
+                                prominent: true,
+                                onTap: _saving
+                                    ? null
+                                    : () => unawaited(_handleDelete()),
+                              )
+                            : GlassPill(
+                                key: const Key('smart_folder_delete_button'),
+                                icon: Icons.delete_outline_rounded,
+                                label: 'Delete',
+                                tint: palette.statusRed,
+                                onTap: _saving
+                                    ? null
+                                    : () => setState(
+                                        () => _confirmingDelete = true,
+                                      ),
+                              ),
                       const Spacer(),
                       GlassPill(
                         key: const Key('smart_folder_cancel_button'),
@@ -655,6 +701,7 @@ class _NestedGroupCard extends StatelessWidget {
                 label: 'Remove nested group',
                 child: GlassPressable(
                   key: Key('smart_folder_group_remove_$groupIndex'),
+                  tooltip: 'Remove nested group',
                   onTap: onRemoveGroup,
                   builder: (context, hovered, _) => Padding(
                     padding: const EdgeInsets.all(GlassSpace.xs),
@@ -783,9 +830,11 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
               widget.onChanged(
                 rule.copyWith(
                   operator: nextOp,
-                  value: _SmartFolderDialogState.operatorNeedsValue(nextOp)
-                      ? rule.value
-                      : '',
+                  value: !_SmartFolderDialogState.operatorNeedsValue(nextOp)
+                      ? ''
+                      : rule.value.isEmpty
+                      ? _SmartFolderDialogState.defaultValueForField(rule.field)
+                      : rule.value,
                 ),
               );
             },
@@ -804,6 +853,7 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
             label: 'Remove rule',
             child: GlassPressable(
               onTap: widget.onRemove,
+              tooltip: 'Remove rule',
               builder: (context, hovered, _) => Padding(
                 padding: const EdgeInsets.all(GlassSpace.xs),
                 child: Icon(

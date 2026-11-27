@@ -378,6 +378,7 @@ class _HistoryNavButtonState extends State<_HistoryNavButton> {
         },
         onKeyEvent: _handleKeyEvent,
         child: GlassPressable(
+          focusable: false, // the Focus above is the tab stop
           key: widget.buttonKey,
           tooltip: widget.tooltip,
           onTap: widget.onTap,
@@ -483,7 +484,8 @@ class _FocusableToolbarControlState extends State<_FocusableToolbarControl> {
                 ? Border.all(color: widget.palette.accent, width: 1.5)
                 : null,
           ),
-          child: widget.child,
+          // This wrapper is the tab stop; the pill inside must not be another.
+          child: ExcludeFocus(child: widget.child),
         ),
       ),
     );
@@ -757,6 +759,7 @@ class _ToolbarIconToggleButtonState extends State<_ToolbarIconToggleButton> {
         },
         onKeyEvent: _handleKeyEvent,
         child: GlassPressable(
+          focusable: false, // the Focus above is the tab stop
           key: widget.buttonKey,
           tooltip: widget.tooltip,
           onTap: widget.onTap,

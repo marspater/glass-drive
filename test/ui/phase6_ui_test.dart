@@ -385,6 +385,13 @@ void main() {
         // Remove the nested group and extra rule, set rule value to "Alpine", save.
         await tester.tap(find.byKey(const Key('smart_folder_group_remove_0')));
         await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('smart_folder_rule_1')),
+            matching: find.byIcon(Icons.remove_circle_outline_rounded),
+          ),
+        );
+        await tester.pumpAndSettle();
 
         final ruleTextFields = find.descendant(
           of: find.byKey(const Key('smart_folder_rule_0')),
@@ -613,6 +620,8 @@ void main() {
           find.byKey(const Key('bulk_rename_prefix_field')),
           'bad/',
         );
+        // The preview is debounced while typing.
+        await tester.pump(const Duration(milliseconds: 200));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('bulk_rename_error_badge')), findsOneWidget);
         final disabledExec = tester.widget<GlassPill>(
@@ -625,6 +634,8 @@ void main() {
           find.byKey(const Key('bulk_rename_prefix_field')),
           '2026_',
         );
+        // The preview is debounced while typing.
+        await tester.pump(const Duration(milliseconds: 200));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('bulk_rename_error_badge')), findsNothing);
         expect(find.text('2026_Alpine Sunrise 4K.mov'), findsOneWidget);

@@ -546,10 +546,8 @@ void main() {
 
       // Open Analytics from sidebar quota meter.
       expect(find.textContaining('85.0 GB / 200 GB'), findsOneWidget);
-      final sw = Stopwatch()..start();
       await tester.tap(find.byKey(const Key('sidebar_storage_meter')));
       await tester.pumpAndSettle();
-      sw.stop();
 
       expect(find.byKey(const Key('workspace_analytics_view')), findsOneWidget);
       expect(find.byKey(const Key('analytics_freshness')), findsOneWidget);
