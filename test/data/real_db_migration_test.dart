@@ -45,7 +45,13 @@ void main() {
         .first;
 
     final before = sqlite3.open(copy);
-    final expected = fingerprint(before, legacy: true);
+    // The live library may already be migrated; read whichever shape it has.
+    final legacy = before
+        .select(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'videos'",
+        )
+        .isNotEmpty;
+    final expected = fingerprint(before, legacy: legacy);
     before.close();
 
     final db = openLibraryDatabase(copy);
