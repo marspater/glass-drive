@@ -1,13 +1,372 @@
+import AVFoundation
 import Cocoa
+import CoreGraphics
+import CoreVideo
 import FlutterMacOS
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
+@testable import Glass_Drive
 
 struct RunnerTests {
 
-  func testExample() {
-    // If you add code to the Runner application, consider adding tests here.
-    // See https://developer.apple.com/xcode/swift-testing/ for more information about using
-    // Swift Testing.
+  private func makeTempDir() throws -> URL {
+    let dir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("glass_drive_runner_tests_\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
   }
 
+  private func makeSolidImage(width: Int, height: Int, gray: UInt8) -> CGImage? {
+    var pixels = [UInt8](repeating: gray, count: width * height)
+    guard let ctx = CGContext(
+      data: &pixels,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: width,
+      space: CGColorSpaceCreateDeviceGray(),
+      bitmapInfo: CGImageAlphaInfo.none.rawValue
+    ) else {
+      return nil
+    }
+    return ctx.makeImage()
+  }
+
+  private func makeTexturedImage(width: Int, height: Int, inverted: Bool = false) -> CGImage? {
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    for y in 0..<height {
+      for x in 0..<width {
+        let offset = (y * width + x) * 4
+        let tile = ((x / 16) + (y / 16)) % 2 == 0
+        let stripe = (x / 4) % 3 == 0
+        let base: UInt8 = tile ? 220 : 40
+        let accent: UInt8 = stripe ? 180 : 70
+        let r = inverted ? UInt8(255 - Int(base)) : base
+        let g = inverted ? UInt8(255 - Int(accent)) : accent
+        let b = UInt8((x * 255) / max(1, width - 1))
+        pixels[offset] = r
+        pixels[offset + 1] = g
+        pixels[offset + 2] = inverted ? UInt8(255 - Int(b)) : b
+        pixels[offset + 3] = 255
+      }
+    }
+    guard let ctx = CGContext(
+      data: &pixels,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: width * 4,
+      space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+      return nil
+    }
+    return ctx.makeImage()
+  }
+
+  private func makeGradientImage(width: Int, height: Int, leftToRight: Bool) -> CGImage? {
+    var pixels = [UInt8](repeating: 0, count: width * height)
+    for y in 0..<height {
+      for x in 0..<width {
+        let t = leftToRight
+          ? Double(x) / Double(max(1, width - 1))
+          : Double(width - 1 - x) / Double(max(1, width - 1))
+        let verticalWave = 0.15 * Double(y) / Double(max(1, height - 1))
+        let val = min(255, max(0, Int(((t * 0.85 + verticalWave) * 255.0).rounded())))
+        pixels[y * width + x] = UInt8(val)
+      }
+    }
+    guard let ctx = CGContext(
+      data: &pixels,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: width,
+      space: CGColorSpaceCreateDeviceGray(),
+      bitmapInfo: CGImageAlphaInfo.none.rawValue
+    ) else {
+      return nil
+    }
+    return ctx.makeImage()
+  }
+
+  private func writePNG(_ image: CGImage, to url: URL) -> Bool {
+    guard let dest = CGImageDestinationCreateWithURL(
+      url as CFURL,
+      UTType.png.identifier as CFString,
+      1,
+      nil
+    ) else {
+      return false
+    }
+    CGImageDestinationAddImage(dest, image, nil)
+    return CGImageDestinationFinalize(dest)
+  }
+
+  private func writeJPEG(_ image: CGImage, to url: URL, quality: Double = 0.7) -> Bool {
+    guard let dest = CGImageDestinationCreateWithURL(
+      url as CFURL,
+      UTType.jpeg.identifier as CFString,
+      1,
+      nil
+    ) else {
+      return false
+    }
+    let opts: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+    CGImageDestinationAddImage(dest, image, opts as CFDictionary)
+    return CGImageDestinationFinalize(dest)
+  }
+
+  private func createTestMP4(at url: URL) throws {
+    if FileManager.default.fileExists(atPath: url.path) {
+      try FileManager.default.removeItem(at: url)
+    }
+    let width = 320
+    let height = 180
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    let settings: [String: Any] = [
+      AVVideoCodecKey: AVVideoCodecType.h264,
+      AVVideoWidthKey: width,
+      AVVideoHeightKey: height,
+    ]
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+    input.expectsMediaDataInRealTime = false
+
+    let attrs: [String: Any] = [
+      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+      kCVPixelBufferWidthKey as String: width,
+      kCVPixelBufferHeightKey as String: height,
+    ]
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+      assetWriterInput: input,
+      sourcePixelBufferAttributes: attrs
+    )
+    #expect(writer.canAdd(input))
+    writer.add(input)
+    #expect(writer.startWriting())
+    writer.startSession(atSourceTime: .zero)
+
+    // 2.0s video at 10 fps = 20 frames.
+    // Frames 0..4 (0.0s..0.4s): pure black.
+    // Frames 5..19 (0.5s..1.9s): crisp textured checkerboard/stripes.
+    for frameIndex in 0..<20 {
+      while !input.isReadyForMoreMediaData {
+        Thread.sleep(forTimeInterval: 0.005)
+      }
+      var pixelBuffer: CVPixelBuffer?
+      let status = CVPixelBufferCreate(
+        kCFAllocatorDefault,
+        width,
+        height,
+        kCVPixelFormatType_32BGRA,
+        attrs as CFDictionary,
+        &pixelBuffer
+      )
+      #expect(status == kCVReturnSuccess)
+      guard let buffer = pixelBuffer else { continue }
+
+      CVPixelBufferLockBaseAddress(buffer, [])
+      if let baseAddr = CVPixelBufferGetBaseAddress(buffer) {
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let ptr = baseAddr.assumingMemoryBound(to: UInt8.self)
+        let isBlackIntro = frameIndex < 5
+        for y in 0..<height {
+          for x in 0..<width {
+            let offset = y * bytesPerRow + x * 4
+            if isBlackIntro {
+              ptr[offset] = 0
+              ptr[offset + 1] = 0
+              ptr[offset + 2] = 0
+              ptr[offset + 3] = 255
+            } else {
+              let tile = ((x / 16) + (y / 16)) % 2 == 0
+              let stripe = ((x + frameIndex * 4) / 8) % 2 == 0
+              ptr[offset] = tile ? 210 : 35      // B
+              ptr[offset + 1] = stripe ? 235 : 65 // G
+              ptr[offset + 2] = tile ? 50 : 200   // R
+              ptr[offset + 3] = 255               // A
+            }
+          }
+        }
+      }
+      CVPixelBufferUnlockBaseAddress(buffer, [])
+
+      let presentationTime = CMTime(value: CMTimeValue(frameIndex), timescale: 10)
+      #expect(adaptor.append(buffer, withPresentationTime: presentationTime))
+    }
+
+    input.markAsFinished()
+    let semaphore = DispatchSemaphore(value: 0)
+    writer.finishWriting {
+      semaphore.signal()
+    }
+    semaphore.wait()
+    #expect(writer.status == .completed)
+  }
+
+  @Test func scoreThumbnailFlagsBlackFlatAndBlurryAsBadAndTexturedAsGood() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let blackImage = try #require(makeSolidImage(width: 160, height: 90, gray: 0))
+    let blackURL = dir.appendingPathComponent("black.png")
+    #expect(writePNG(blackImage, to: blackURL))
+    let blackScore = ThumbnailQuality.scoreThumbnail(atPath: blackURL.path)
+    #expect(blackScore.isBad)
+    #expect(blackScore.score < 0.35)
+    #expect(blackScore.reason == "dark")
+
+    let flatImage = try #require(makeSolidImage(width: 160, height: 90, gray: 140))
+    let flatURL = dir.appendingPathComponent("flat.png")
+    #expect(writePNG(flatImage, to: flatURL))
+    let flatScore = ThumbnailQuality.scoreThumbnail(atPath: flatURL.path)
+    #expect(flatScore.isBad)
+    #expect(flatScore.score < 0.35)
+    #expect(flatScore.reason == "flat")
+
+    let smoothGradient = try #require(makeGradientImage(width: 160, height: 90, leftToRight: true))
+    let blurryURL = dir.appendingPathComponent("smooth.png")
+    #expect(writePNG(smoothGradient, to: blurryURL))
+    let blurryScore = ThumbnailQuality.scoreThumbnail(atPath: blurryURL.path)
+    #expect(blurryScore.isBad)
+    #expect(blurryScore.score < 0.35)
+
+    let texturedImage = try #require(makeTexturedImage(width: 320, height: 180))
+    let goodURL = dir.appendingPathComponent("good.png")
+    #expect(writePNG(texturedImage, to: goodURL))
+    let goodScore = ThumbnailQuality.scoreThumbnail(atPath: goodURL.path)
+    #expect(!goodScore.isBad)
+    #expect(goodScore.score >= 0.35)
+    #expect(goodScore.score <= 1.0)
+    #expect(goodScore.reason == "ok")
+
+    let missingScore = ThumbnailQuality.scoreThumbnail(atPath: dir.appendingPathComponent("missing.png").path)
+    #expect(missingScore.isBad)
+    #expect(missingScore.score == 0.0)
+    #expect(missingScore.reason == "unreadable")
+  }
+
+  private func resizeImage(_ image: CGImage, width: Int, height: Int) -> CGImage? {
+    guard let ctx = CGContext(
+      data: nil,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: width * 4,
+      space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+      return nil
+    }
+    ctx.interpolationQuality = .high
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return ctx.makeImage()
+  }
+
+  @Test func dHashIsStableAcrossResizingAndCompressionAndSeparatesDistinctImages() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let large = try #require(makeTexturedImage(width: 320, height: 180, inverted: false))
+    let small = try #require(resizeImage(large, width: 160, height: 90))
+    let largeURL = dir.appendingPathComponent("large.png")
+    let smallURL = dir.appendingPathComponent("small.jpg")
+    #expect(writePNG(large, to: largeURL))
+    #expect(writeJPEG(small, to: smallURL, quality: 0.55))
+
+    let largeScore = ThumbnailQuality.scoreThumbnail(atPath: largeURL.path)
+    let smallScore = ThumbnailQuality.scoreThumbnail(atPath: smallURL.path)
+    let similarDistance = ThumbnailQuality.hammingDistance(largeScore.phash, smallScore.phash)
+    #expect(similarDistance <= 6)
+
+    let leftBright = try #require(makeGradientImage(width: 160, height: 90, leftToRight: false))
+    let rightBright = try #require(makeGradientImage(width: 160, height: 90, leftToRight: true))
+    let leftURL = dir.appendingPathComponent("left_bright.png")
+    let rightURL = dir.appendingPathComponent("right_bright.png")
+    #expect(writePNG(leftBright, to: leftURL))
+    #expect(writePNG(rightBright, to: rightURL))
+
+    let leftHash = ThumbnailQuality.scoreThumbnail(atPath: leftURL.path).phash
+    let rightHash = ThumbnailQuality.scoreThumbnail(atPath: rightURL.path).phash
+    let distinctDistance = ThumbnailQuality.hammingDistance(leftHash, rightHash)
+    #expect(distinctDistance >= 20)
+  }
+
+  @Test func sampleVideoFramesSelectsNonBlackFrameAndRespectsCapsAndUnsupportedContainers() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let videoURL = dir.appendingPathComponent("sample.mp4")
+    try createTestMP4(at: videoURL)
+
+    let destURL = dir.appendingPathComponent("best_frame.jpg")
+    let result = ThumbnailQuality.sampleVideoFrames(
+      videoPath: videoURL.path,
+      positions: [0.1, 0.25, 0.5, 0.75, 0.9],
+      maxBytes: 20 * 1024 * 1024,
+      destPath: destURL.path
+    )
+
+    #expect(result.success)
+    #expect(!result.unsupported)
+    #expect(result.bestScore >= 0.35)
+    #expect(result.timestampMs >= 400)
+    #expect(result.bytesRead > 0)
+    #expect(result.bytesRead <= 20 * 1024 * 1024)
+    #expect(FileManager.default.fileExists(atPath: destURL.path))
+
+    let writtenScore = ThumbnailQuality.scoreThumbnail(atPath: destURL.path)
+    #expect(!writtenScore.isBad)
+    #expect(ThumbnailQuality.hammingDistance(writtenScore.phash, result.phash) <= 4)
+
+    // Tiny byte cap (< file size) must not exceed maxBytes and should report failure cleanly.
+    let tinyCapDest = dir.appendingPathComponent("tiny_cap.jpg")
+    let tinyCapResult = ThumbnailQuality.sampleVideoFrames(
+      videoPath: videoURL.path,
+      positions: [0.1, 0.5, 0.9],
+      maxBytes: 128,
+      destPath: tinyCapDest.path
+    )
+    #expect(!tinyCapResult.success)
+    #expect(tinyCapResult.unsupported)
+    #expect(tinyCapResult.bytesRead <= 128)
+    #expect(!FileManager.default.fileExists(atPath: tinyCapDest.path))
+
+    // Unsupported containers return {success: false, unsupported: true}.
+    for ext in ["mkv", "webm", "wmv"] {
+      let unsupportedURL = dir.appendingPathComponent("clip.\(ext)")
+      try Data("fake".utf8).write(to: unsupportedURL)
+      let res = ThumbnailQuality.sampleVideoFrames(
+        videoPath: unsupportedURL.path,
+        positions: [0.5],
+        maxBytes: 1024 * 1024,
+        destPath: dir.appendingPathComponent("out_\(ext).jpg").path
+      )
+      #expect(!res.success)
+      #expect(res.unsupported)
+    }
+
+    // Single frame extraction for custom thumbnail selection.
+    let blackExtractURL = dir.appendingPathComponent("extract_black.jpg")
+    let blackExtract = ThumbnailQuality.extractFrameAt(
+      videoPath: videoURL.path,
+      timestampMs: 100,
+      destPath: blackExtractURL.path
+    )
+    #expect(blackExtract.success)
+    #expect(blackExtract.isBad)
+    #expect(FileManager.default.fileExists(atPath: blackExtractURL.path))
+
+    let goodExtractURL = dir.appendingPathComponent("extract_good.jpg")
+    let goodExtract = ThumbnailQuality.extractFrameAt(
+      videoPath: videoURL.path,
+      timestampMs: 1200,
+      destPath: goodExtractURL.path
+    )
+    #expect(goodExtract.success)
+    #expect(!goodExtract.isBad)
+    #expect(goodExtract.score >= 0.35)
+    #expect(FileManager.default.fileExists(atPath: goodExtractURL.path))
+  }
 }
