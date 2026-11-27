@@ -14,7 +14,11 @@
 #   <kind> <profile> <nfs|http> <V1,V2,..> <reps> [probe args...]
 #     kind: raw | av | mpv (args: playSecs [mpv-opt=val ...]) | seq (args: secs)
 #           | evict (cache eviction check, args: none)
+#           | dl (read-only rclone copyto of the file into the temp dir with the
+#             profile's transfer flags, e.g. --multi-thread-streams; no serve)
 # Env: BUDGET_GB (default 40) aborts once the out file's Drive bytes exceed it.
+#      BENCH_FILE=<rel path in the remote>: use that file as V1 instead of a pick.
+#      tool/profile_bench/emit_plan.dart prints a plan from the app's presets.
 #      PICKS_FILE: reuse the V1..V6 selection across runs. It holds Drive paths,
 #      so it is written 0600; keep it outside the repo and delete it when done.
 set -euo pipefail
@@ -80,8 +84,9 @@ free_port() {
 }
 
 typeset -A PROFILES
-# Production line today (macos_mount_controller.dart defaults), minus rc.
-PROD_FLAGS="--vfs-cache-mode full --vfs-cache-max-size 4G --vfs-cache-min-free-space 10G --vfs-cache-max-age 24h --vfs-cache-poll-interval 1m --vfs-read-chunk-size 1M --vfs-read-chunk-size-limit 64M --vfs-read-ahead 16M --buffer-size 16M --dir-cache-time 15m --poll-interval 1m --vfs-fast-fingerprint"
+# Balanced = the app's defaults (emitted from drive_models.dart so it cannot
+# drift), plus the mount flags the presets do not carry, minus rc.
+PROD_FLAGS="--vfs-cache-mode full --vfs-cache-min-free-space 10G --vfs-cache-poll-interval 1m --dir-cache-time 15m --poll-interval 1m --vfs-fast-fingerprint $(command dart "$HERE/../profile_bench/emit_plan.dart" flags balanced)"
 PROFILES[baseline]=$PROD_FLAGS
 
 # Flags of a profile: later flags win in rclone, so overrides are appended.
@@ -214,6 +219,30 @@ run_cell() {
       rangeOpensCold:$opens, cacheKB:$cacheKB}' >> "$OUT"
 }
 
+# run_dl <profile> <V> <rep>: read-only download of one file with the profile's
+# transfer flags (no serve), so transfer-only differences show up. The cutoff
+# is lowered so a 100-400 MB file really uses --multi-thread-streams.
+run_dl() {
+  local prof=$1 v=$2 rep=$3 k keep=() all=(${(z)$(profile_flags $prof)})
+  for (( k = 1; k <= $#all; k++ )); do
+    case $all[k] in
+      --multi-thread-streams|--bwlimit|--timeout|--contimeout|--retries|--low-level-retries|--tpslimit|--drive-chunk-size|--drive-pacer-min-sleep)
+        keep+=($all[k] $all[k+1]) ;;
+    esac
+  done
+  local dst="$T/dl/out"; mkdir -p "$T/dl"
+  local s=$EPOCHREALTIME rc=0
+  "$RCLONE" copyto "gdrive:${PICK_REL[$v]}" "$dst" --config "$T/rclone.conf" \
+    --multi-thread-cutoff 1M $keep --log-level ERROR 2>/dev/null || rc=$?
+  local secs=$(( EPOCHREALTIME - s )) bytes=$(stat -f %z "$dst" 2>/dev/null || print 0)
+  rm -rf "$T/dl"
+  jq -nc --arg vpn "$VPN" --arg prof $prof --arg v $v --argjson rep $rep --argjson rc $rc \
+    --argjson bytes ${bytes:-0} --argjson secs $secs --arg flags "$keep" --argjson meta "${PICK_META[$v]}" \
+    '{ts:(now|todate), vpn:$vpn, kind:"dl", profile:$prof, transport:"nfs", video:$v, rep:$rep, args:"",
+      video_meta:$meta, flags:$flags, exit:$rc, bytes:$bytes, secs:(($secs*100|round)/100),
+      MBps:(if $secs>0 then (($bytes/1e6/$secs*10|round)/10) else 0 end), bytesCold:(if $rc==0 then $bytes else 0 end)}' >> "$OUT"
+}
+
 # Eviction: a cache capped below what one viewing pulls; is the start of the
 # file still cached after the cap is enforced, and what is left on disk?
 run_evict() {
@@ -282,6 +311,10 @@ PROFILES[__pick]="--vfs-read-chunk-size 1M --vfs-read-chunk-size-limit 4M --vfs-
 if [[ -n ${PICKS_FILE:-} && -s $PICKS_FILE ]]; then
   while IFS=$'\t' read -r v meta rel; do PICK_META[$v]=$meta; PICK_REL[$v]=$rel; done < "$PICKS_FILE"
 fi
+if [[ -n ${BENCH_FILE:-} ]]; then
+  [[ $BENCH_FILE != *$'\t'* && $BENCH_FILE != *$'\n'* && $BENCH_FILE != /* ]] || { print -u2 "BENCH_FILE must be a relative path without tabs/newlines"; exit 2; }
+  PICK_REL[V1]=$BENCH_FILE; PICK_META[V1]='{"explicit":true}'
+fi
 for v in V1 V2 V3 V4 V5 V6; do [[ -n ${PICK_META[$v]-} ]] || { start_serve nfs __pick "$T/cache-pick"; break; }; done
 for v in V1 V2 V3 V4 V5 V6; do
   [[ -n ${PICK_META[$v]-} ]] && continue
@@ -345,6 +378,7 @@ for rep in {1..$MAXREP}; do
       if (( $(ledger) > BUDGET )); then ABORTED=true; break 3; fi
       print -u2 "[$(date +%T)] rep $rep: $w[1] $w[2] $w[3] $v"
       if [[ $w[1] == evict ]]; then run_evict $w[2] $v $rep
+      elif [[ $w[1] == dl ]]; then run_dl $w[2] $v $rep
       else run_cell $w[1] $w[2] $w[3] $v $rep ${w[6,-1]}; fi
     done
   done

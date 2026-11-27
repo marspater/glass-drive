@@ -8,6 +8,7 @@
 //   rc_gate recover <sock> <state.json>
 //   rc_gate bulk    <sock> <list.sel> <dstDir> <concurrency>
 //   rc_gate final   <sock>
+//   rc_gate options_live <sock> <srcRemote-file> <rclone.log>
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -36,6 +37,7 @@ Future<void> main(List<String> args) async {
       'recover' => await _recover(rc, args[2]),
       'bulk' => await _bulk(rc, args[2], args[3], int.parse(args[4])),
       'final' => await _final(rc),
+      'options_live' => await _optionsLive(rc, args[1], args[2], args[3]),
       _ => throw ArgumentError(args[0]),
     };
     stdout.writeln(jsonEncode(out));
@@ -253,4 +255,84 @@ Future<Map<String, Object?>> _final(RcloneRcClient rc) async {
     'jobListReplyBytes': jsonEncode(list).length,
     'coreStatsErrors': all['errors'],
   };
+}
+
+/// Which `options/set` keys take effect on a running rclone (Phase 8). Run on
+/// the throwaway gate rclone only: it changes its log level and TPS limit,
+/// then puts both back.
+Future<Map<String, Object?>> _optionsLive(
+  RcloneRcClient rc,
+  String sock,
+  String remoteFile,
+  String logPath,
+) async {
+  final remote = File(remoteFile).readAsLinesSync().first;
+  final log = File(logPath);
+  int debugLines() => log.existsSync()
+      ? log.readAsLinesSync().where((l) => l.contains(' DEBUG ')).length
+      : 0;
+
+  // Control: at NOTICE an rc call adds no DEBUG lines.
+  await rc.setLogLevel('NOTICE');
+  final debugStart = debugLines();
+  await _remoteSize(rc, remote);
+  await Future<void>.delayed(const Duration(seconds: 1));
+  final debugBefore = debugLines();
+  await rc.setLogLevel('DEBUG');
+  await _remoteSize(rc, remote);
+  await Future<void>.delayed(const Duration(seconds: 1));
+  final debugAfter = debugLines();
+  await rc.setLogLevel('NOTICE');
+
+  Future<double> time20() async {
+    final sw = Stopwatch()..start();
+    for (var i = 0; i < 20; i++) {
+      await _remoteSize(rc, remote);
+    }
+    return sw.elapsedMilliseconds / 1000;
+  }
+
+  final tpsBefore = await time20();
+  await _rawOptionsSet(sock, {
+    'main': {'TPSLimit': 2},
+  });
+  final double tpsAfter;
+  try {
+    tpsAfter = await time20();
+  } finally {
+    await _rawOptionsSet(sock, {
+      'main': {'TPSLimit': 0},
+    });
+  }
+  return {
+    'logLevelLive': debugBefore == debugStart && debugAfter > debugBefore,
+    'debugLinesAtNotice': debugBefore - debugStart,
+    'debugLinesAdded': debugAfter - debugBefore,
+    'tps20SecondsBefore': tpsBefore,
+    'tps20SecondsAtLimit2': tpsAfter,
+    // 20 calls at 2/s take at least about 9.5 s when the limit applies.
+    'tpsLimitLive': tpsAfter >= tpsBefore + 5,
+  };
+}
+
+/// The app's client only lets `main.LogLevel` through `options/set`; this
+/// gate-only probe also needs `main.TPSLimit`.
+Future<void> _rawOptionsSet(String sock, Map<String, Object?> body) async {
+  final http = HttpClient()
+    ..connectionFactory = ((_, _, _) => Socket.startConnect(
+      InternetAddress(sock, type: InternetAddressType.unix),
+      0,
+    ));
+  try {
+    final req = await http.postUrl(Uri.parse('http://rc/options/set'));
+    req.headers.contentType = ContentType.json;
+    req.write(jsonEncode(body));
+    final res = await req.close();
+    await res.drain<void>();
+    if (res.statusCode != 200) {
+      throw StateError('options/set HTTP ${res.statusCode}');
+    }
+  } finally {
+    http.close(force: true);
+  }
 }

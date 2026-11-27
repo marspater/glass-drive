@@ -7,12 +7,16 @@ import '../../core/logging/app_logger.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/perf/perf_marks.dart';
 import '../../core/platform/host_platform_bridge.dart';
+import '../../core/platform/macos_mount_controller.dart'
+    show MacosMountController;
 import '../../core/platform/open_panel.dart' as open_panel;
 import '../../core/services/drive_library_service.dart';
 import '../../core/tasks/task_models.dart';
 import '../../data/drive_api_client.dart';
 import '../../data/file_operations_service.dart';
 import '../../data/operation_journal.dart' show OpExecutionError;
+import '../../data/network_watch.dart' show NetworkWatch;
+import '../../data/rclone_rc_client.dart' show RcException, RcloneRcClient;
 import '../../data/task_centre.dart';
 import '../../data/thumbnail_fetcher.dart';
 import '../../data/transfer_runner.dart';
@@ -21,6 +25,18 @@ import '../theme/drive_glass_theme.dart';
 import '../widgets/conflict_dialog.dart' show ConflictDialogAction;
 import '../widgets/thumbnail_image.dart';
 import 'browser_state.dart';
+
+/// Live objects the Diagnostics panel reads; each is null when the app runs
+/// without it (tests, no rc socket).
+class DiagnosticsSource {
+  const DiagnosticsSource({this.rc, this.watch, this.refreshToken});
+
+  final RcloneRcClient? rc;
+  final NetworkWatch? watch;
+
+  /// Throws when the app token cannot be refreshed.
+  final Future<void> Function()? refreshToken;
+}
 
 /// Transient user notification toast, optionally with one action (Undo).
 class GalleryToast {
@@ -71,6 +87,7 @@ class AppState extends ChangeNotifier {
     this.transfers,
     this.uploadTransfers,
     this.rcRemountCheck,
+    this.remountCheck,
     this.createFileServices,
     Future<List<String>> Function()? chooseUploadItems,
   }) : _syncStatus = libraryService.currentSyncStatus,
@@ -103,6 +120,18 @@ class AppState extends ChangeNotifier {
 
   /// True when rc is unreachable and the deployed mount script lacks `--rc`.
   final Future<bool> Function()? rcRemountCheck;
+
+  /// The mount controller's own answer to "would applying these settings
+  /// restart the LaunchAgent?", read from the deployed script.
+  final Future<bool> Function(RcloneBackendSettings)? remountCheck;
+
+  /// [remountCheck] for the current settings: true when the deployed script
+  /// is not what they render (an older script) or the mount needs a restart
+  /// anyway, so any apply remounts.
+  var _deployedNeedsRemount = false;
+
+  /// The shell sets this once rc and the network watch exist.
+  DiagnosticsSource? diagnostics;
 
   static const Duration syncAutoDismissDuration = Duration(seconds: 4);
 
@@ -565,10 +594,31 @@ class AppState extends ChangeNotifier {
       if (_disposed || token != _settingsToken) return;
       _backendSettings = loaded;
       libraryService.updateBackendSettings(loaded);
+      taskCentre.setTransferCap(loaded.maxConcurrentDownloads);
       _notify();
     } catch (e) {
       AppLogger.instance.warn('GalleryController', 'Load settings failed', e);
     }
+    await _refreshDeployedNeedsRemount();
+  }
+
+  /// [remountCheck] for [next]; true (say Remount) when it fails.
+  Future<bool> _askRemount(RcloneBackendSettings next) async {
+    final check = remountCheck;
+    if (check == null) return false;
+    try {
+      return await check(next);
+    } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'Remount check failed', e);
+      return true;
+    }
+  }
+
+  Future<void> _refreshDeployedNeedsRemount() async {
+    final needed = await _askRemount(_backendSettings);
+    if (_disposed || needed == _deployedNeedsRemount) return;
+    _deployedNeedsRemount = needed;
+    _notify();
   }
 
   Future<void> refreshAvailableRemotes({
@@ -1139,6 +1189,50 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  /// Mirrors MacosMountController's apply decision: false only when the mount
+  /// is up, the deployed script is what the current settings render, and
+  /// nothing but live fields (bwlimit, log level, app-only settings) differs
+  /// from them.
+  bool settingsNeedRemount(RcloneBackendSettings next) {
+    final cur = _backendSettings;
+    return _deployedNeedsRemount ||
+        !(_mountStatus?.mounted ?? false) ||
+        next.mountDir != cur.mountDir ||
+        next.mountHost != cur.mountHost ||
+        next.rcloneConfigPath != cur.rcloneConfigPath ||
+        next.enableRc != cur.enableRc ||
+        MacosMountController.requiresRemount(
+          cur.buildServeNfsCommandPreview(),
+          next.buildServeNfsCommandPreview(),
+        );
+  }
+
+  /// After an apply that kept the mount: pushes the rc-live fields. The script
+  /// already holds them, so a failure only delays them to the next remount.
+  Future<void> _applyLiveSettings(
+    RcloneBackendSettings previous,
+    RcloneBackendSettings s,
+  ) async {
+    final bw = s.bwLimit.trim() != previous.bwLimit.trim();
+    final log = s.logLevel != previous.logLevel;
+    final rc = s.enableRc ? transfers?.rc : null;
+    var live = rc != null || !(bw || log);
+    if (rc != null) {
+      try {
+        if (bw) await rc.setBwLimit(s.bwLimit);
+        if (log) await rc.setLogLevel(s.logLevel);
+      } on RcException catch (e) {
+        live = false;
+        AppLogger.instance.warn('GalleryController', 'Live rc apply failed', e);
+      }
+    }
+    if (_disposed) return;
+    showToast(
+      live ? 'Settings applied without remounting' : 'Settings saved. Bandwidth limit and log level apply at the next remount.',
+      isError: !live,
+    );
+  }
+
   /// Running rc jobs die with a remount: pause them first, resume after.
   List<int> _pauseRunningTransfers() {
     final ids = <int>[
@@ -1275,16 +1369,27 @@ class AppState extends ChangeNotifier {
     _lastApplyResult = null;
     _notify();
 
-    final paused = _pauseRunningTransfers();
+    // A live-only apply keeps the mount, so running rc jobs keep going. Pause
+    // only when the controller is about to restart it, at its own decision.
+    final paused = <int>[];
     try {
-      final result = await mountController.applySettingsAndRemount(settings);
+      final result = await mountController.applySettingsAndRemount(
+        settings,
+        beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
+      );
       if (_disposed) return null;
       _lastApplyResult = result;
       _mountStatus = result.status;
       if (result.success) {
+        final previous = _backendSettings;
         _backendSettings = settings;
         libraryService.updateBackendSettings(settings);
-        showToast('Settings applied and RcloneDrive remounted');
+        taskCentre.setTransferCap(settings.maxConcurrentDownloads);
+        if (result.remounted) {
+          showToast('Settings applied and RcloneDrive remounted');
+        } else {
+          await _applyLiveSettings(previous, settings);
+        }
       } else if (result.rolledBack) {
         showToast(
           result.error ??
@@ -1314,6 +1419,7 @@ class AppState extends ChangeNotifier {
         _isApplyingSettings = false;
         _notify();
         unawaited(refreshRcRemountNotice());
+        unawaited(_refreshDeployedNeedsRemount());
       }
     }
   }
@@ -1327,6 +1433,7 @@ class AppState extends ChangeNotifier {
       if (_disposed) return null;
       _backendSettings = defaults;
       libraryService.updateBackendSettings(defaults);
+      taskCentre.setTransferCap(defaults.maxConcurrentDownloads);
       _lastApplyResult = null;
       showToast('Reset backend settings to defaults');
       return defaults;

@@ -1,0 +1,220 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/core/platform/network_path.dart';
+import 'package:drive_glass/data/network_watch.dart';
+import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/data/task_centre.dart';
+import 'package:drive_glass/data/rclone_config.dart';
+import 'package:drive_glass/data/transfer_runner.dart';
+import 'package:drive_glass/ui/drive_glass_app.dart';
+import 'package:drive_glass/ui/state/gallery_controller.dart';
+import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
+import 'package:drive_glass/ui/widgets/diagnostics_panel.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'fakes.dart';
+
+void main() {
+  test('report redacts tokens and replaces home with ~', () {
+    final out = buildDiagnosticsReport(
+      summary: {'lastError': 'Authorization: Bearer ya29.abcDEF-123'},
+      appLog: 'opened /Users/me/Movies/a.mp4',
+      mountLog: 'token = {"access_token":"ya29.secret","refresh_token":"1//x"}',
+      home: '/Users/me',
+    );
+    expect(out, isNot(contains('ya29')));
+    expect(out, isNot(contains('1//x')));
+    expect(out, contains('[redacted]'));
+    expect(out, contains('~/Movies/a.mp4'));
+    expect(out, isNot(contains('/Users/me')));
+  });
+
+  test(
+    'the app hands rc, the watch and the token manager to Diagnostics; '
+    'a refresh before the token manager exists fails, never passes',
+    () async {
+      final rc = FakeRcClient();
+      GoogleTokenManager? tokens;
+      final src = buildDiagnosticsSource(rc: rc, tokens: () => tokens);
+      expect(src.rc, same(rc));
+      expect(src.watch, isNull);
+      await expectLater(src.refreshToken!(), throwsStateError);
+      tokens = GoogleTokenManager(rcloneConfPath: '/nonexistent/rclone.conf');
+      // Now it really calls the manager, which fails on the missing conf.
+      await expectLater(
+        src.refreshToken!(),
+        throwsA(
+          isNot(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('not loaded'),
+            ),
+          ),
+        ),
+      );
+      rc.close();
+    },
+  );
+
+  group('panel', () {
+    late FakeRcClient rc;
+    late GalleryController c;
+    late StreamController<NetworkPath> paths;
+    late Directory tmp;
+    late NetworkWatch watch;
+    late File conf;
+    var refreshOk = true;
+
+    Future<void> pump(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1200, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      tmp = Directory.systemTemp.createTempSync('diag');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      rc = FakeRcClient()
+        ..replies['core/version'] = {
+          'version': 'v1.76.0',
+          'os': 'darwin',
+          'arch': 'arm64',
+        }
+        ..replies['vfs/stats'] = {
+          'diskCache': {'uploadsInProgress': 1, 'uploadsQueued': 2},
+        }
+        ..replies['core/stats'] = {'errors': 3, 'lastError': 'boom'};
+      paths = StreamController<NetworkPath>.broadcast();
+      final tasks = TaskCentre(runners: const []);
+      watch = NetworkWatch(
+        paths: paths.stream,
+        probe: () async {},
+        tasks: tasks,
+        progressOf: (_) => null,
+      );
+      addTearDown(() {
+        watch.dispose();
+        unawaited(paths.close());
+      });
+      conf = File('${tmp.path}/rclone.conf')..writeAsStringSync('x');
+      Process.runSync('chmod', ['644', conf.path]);
+      final mount = FakeMountController(
+        initialSettings: RcloneBackendSettings.defaults().copyWith(
+          rcloneConfigPath: conf.path,
+        ),
+      );
+      c = GalleryController(
+        libraryService: FakeDriveLibraryService(),
+        hostBridge: FakeHostPlatformBridge(),
+        mountController: mount,
+        taskCentre: tasks,
+        transfers: TransferRunner(rc: rc),
+      );
+      c.diagnostics = DiagnosticsSource(
+        rc: rc,
+        watch: watch,
+        refreshToken: () async {
+          if (!refreshOk) throw StateError('invalid_grant');
+        },
+      );
+      await c.app.loadBackendSettings();
+      await c.app.refreshMountStatus();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DriveGlassTheme.build(
+            brightness: Brightness.dark,
+            accentColor: const Color(0xFF007AFF),
+          ),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: DiagnosticsPanel(
+                controller: c,
+                palette: DriveGlassPalette.dark(const Color(0xFF007AFF)),
+                readAppLog: () async => 'app ya29.leaked /Users/me/x',
+                exportDir: tmp.path,
+                home: '/Users/me',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    int aboutCalls() =>
+        rc.calls.where((e) => e.$1 == 'operations/about').length;
+
+    testWidgets('shows mount health and network; no Drive call on open', (
+      tester,
+    ) async {
+      await pump(tester);
+      paths.add((reachable: true, interfaces: ['utun4', 'en0']));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('vpn: true'), findsOneWidget);
+      expect(find.textContaining('v1.76.0'), findsOneWidget);
+      expect(
+        find.textContaining('uploads in progress 1, queued 2'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('errors 3, last error boom'), findsOneWidget);
+      expect(aboutCalls(), 0);
+    });
+
+    testWidgets('Test remote runs 3 about calls and refreshes the token', (
+      tester,
+    ) async {
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('diagnostics_test_remote')));
+      await tester.pumpAndSettle();
+      expect(aboutCalls(), 3);
+      expect(find.textContaining('reachable: true'), findsOneWidget);
+      expect(find.textContaining('tokenRefresh: ok'), findsOneWidget);
+    });
+
+    testWidgets('failed remote test reports the failure class, not text', (
+      tester,
+    ) async {
+      await pump(tester);
+      rc.failWith = RcException(0, 'dial tcp x: i/o timeout');
+      refreshOk = false;
+      await tester.tap(find.byKey(const Key('diagnostics_test_remote')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('failure: transport'), findsOneWidget);
+      refreshOk = true;
+    });
+
+    testWidgets('export writes one redacted file to the chosen folder', (
+      tester,
+    ) async {
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('diagnostics_export')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Drive file and folder names stay in'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('diagnostics_export_confirm')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pumpAndSettle();
+      final files = tmp.listSync();
+      final out = files.where((f) => f.path.endsWith('.txt')).toList();
+      expect(out, hasLength(1));
+      final text = File(out.single.path).readAsStringSync();
+      expect(text, contains('app [redacted] ~/x'));
+      expect(text, contains('== Mount log =='));
+      expect(text, isNot(contains('ya29')));
+      expect(text, isNot(contains('/Users/me')));
+    });
+
+    testWidgets('conf mode other than 600 warns and is never changed', (
+      tester,
+    ) async {
+      await pump(tester);
+      expect(find.textContaining('not mode 600'), findsOneWidget);
+      expect(conf.statSync().mode & 0x1ff, 420); // 0644
+    });
+  });
+}

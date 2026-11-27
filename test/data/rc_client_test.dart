@@ -86,6 +86,69 @@ void main() {
     expect(calls, isEmpty);
   });
 
+  test('options/set only passes exactly main.LogLevel with a known level', () {
+    for (final bad in <Map<String, Object?>>[
+      {},
+      {
+        'log': {'File': '/tmp/x'},
+      },
+      {
+        'main': {'DryRun': true},
+      },
+      {
+        'main': {'LogLevel': 'notice'},
+      },
+      {
+        'main': {'LogLevel': 'DEBUG', 'DryRun': true},
+      },
+      {
+        'main': {'LogLevel': 'DEBUG'},
+        'log': {'File': '/tmp/x'},
+      },
+      {
+        'main': {'LogLevel': 'DEBUG'},
+        '_async': true,
+      },
+      {'main': 'LogLevel=DEBUG'},
+    ]) {
+      expect(
+        () => client.call('options/set', bad),
+        throwsArgumentError,
+        reason: '$bad',
+      );
+    }
+    expect(() => client.call('options/get'), throwsArgumentError);
+    expect(calls, isEmpty);
+  });
+
+  test('typed wrappers send the documented params', () async {
+    await client.setLogLevel('DEBUG');
+    await client.setBwLimit('2M:8M');
+    await client.setBwLimit(' ');
+    await client.about('gdrive:');
+    await client.vfsStats();
+    await client.version();
+    expect(calls.map((c) => c.$1), [
+      'options/set',
+      'core/bwlimit',
+      'core/bwlimit',
+      'operations/about',
+      'vfs/stats',
+      'core/version',
+    ]);
+    expect(calls.map((c) => c.$2), [
+      {
+        'main': {'LogLevel': 'DEBUG'},
+      },
+      {'rate': '2M:8M'},
+      {'rate': 'off'},
+      {'fs': 'gdrive:'},
+      isEmpty,
+      isEmpty,
+    ]);
+    expect(() => client.setLogLevel('TRACE'), throwsArgumentError);
+  });
+
   test('sync/copy is allowed and reaches the socket', () async {
     await client.call('sync/copy', {'srcFs': '/a', 'dstFs': 'gdrive:b'});
     expect(calls.single.$1, 'sync/copy');

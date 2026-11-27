@@ -8,6 +8,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/models/drive_models.dart';
 import '../core/platform/host_platform_bridge.dart';
 import '../core/platform/macos_mount_controller.dart';
+import '../core/platform/network_path.dart';
 import '../core/platform/platform_factory.dart';
 import '../core/platform/power_source.dart';
 import '../core/services/drive_library_service.dart';
@@ -16,6 +17,7 @@ import '../data/drive_library_service_impl.dart';
 import '../data/drive_rate_gate.dart';
 import '../data/file_operations_service.dart';
 import '../data/library_database.dart';
+import '../data/network_watch.dart';
 import '../data/operation_journal.dart';
 import '../data/rclone_config.dart';
 import '../data/rclone_rc_client.dart';
@@ -79,6 +81,22 @@ FileServices buildFileServices({
   return (ops: ops, uploads: uploads, drive: drive);
 }
 
+/// What Settings > Diagnostics reads in the real app. [tokens] is read when
+/// the test runs: the token manager exists only once file services are built.
+DiagnosticsSource buildDiagnosticsSource({
+  RcloneRcClient? rc,
+  NetworkWatch? watch,
+  required GoogleTokenManager? Function() tokens,
+}) => DiagnosticsSource(
+  rc: rc,
+  watch: watch,
+  refreshToken: () async {
+    final t = tokens();
+    if (t == null) throw StateError('Drive token manager not loaded yet');
+    await t.getToken(forceRefresh: true);
+  },
+);
+
 /// Root widget for Glass Drive.
 ///
 /// Wraps [MaterialApp] strictly in a [ValueListenableBuilder] listening to
@@ -118,6 +136,9 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
   Database? _taskDb;
   RcloneRcClient? _rc;
   PowerSource? _power;
+  NetworkPathSource? _netPath;
+  NetworkWatch? _netWatch;
+  GoogleTokenManager? _tokens;
   void Function(String fileId)? _requestThumbnail;
 
   @override
@@ -188,12 +209,45 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
       rcRemountCheck: rc != null && mount is MacosMountController
           ? () => _rcNeedsRemount(rc, mount.mountScriptPath)
           : null,
+      remountCheck: _ownsLibraryService && mount is MacosMountController
+          ? mount.needsRemount
+          : null,
       createFileServices:
           db != null && opRunner != null && lib is DriveLibraryServiceImpl
           ? () => _fileServices(db, gate, opRunner, lib)
           : null,
     );
+    if (_ownsLibraryService && rc != null) {
+      final source = _netPath = NetworkPathSource();
+      _netWatch = NetworkWatch(
+        paths: source.paths,
+        probe: () => _probeRemote(rc),
+        tasks: _taskCentre,
+        progressOf: (id) =>
+            transfers.progressOf(id) ?? uploadRunner?.progressOf(id),
+        refreshToken: () async => _tokens?.getToken(),
+        pollPath: source.pollNow,
+      );
+      source.start();
+    }
+    if (_ownsLibraryService) {
+      _controller.diagnostics = buildDiagnosticsSource(
+        rc: rc,
+        watch: _netWatch,
+        tokens: () => _tokens,
+      );
+    }
     unawaited(_controller.initialize());
+  }
+
+  /// One read-only Drive call through rclone's own network path and auth.
+  Future<void> _probeRemote(RcloneRcClient rc) async {
+    // A dead socket says nothing about the network; leave the queue alone.
+    if (!await rc.isAvailable()) throw const ProbeSkipped();
+    final name = _controller.backendSettings.remoteName.trim();
+    await rc.call('operations/about', {
+      'fs': '${name.isEmpty ? 'gdrive' : name}:',
+    }, NetworkWatch.probeTimeout);
   }
 
   /// Runs after migrations (the journal reads `operations` at once) and after
@@ -208,7 +262,7 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
     // shortcut: a remote or rclone.conf change in Settings reaches the token
     // manager only after a relaunch; rebuild the client on change if needed.
     final drive = DriveApiClient(
-      tokens: GoogleTokenManager(
+      tokens: _tokens = GoogleTokenManager(
         rcloneConfPath: s.rcloneConfigPath,
         remoteName: s.remoteName.trim().isEmpty
             ? 'gdrive'
@@ -247,6 +301,8 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
   void dispose() {
     _controller.dispose();
     _power?.dispose();
+    _netWatch?.dispose();
+    _netPath?.dispose();
     final lib = _libraryService;
     if (lib is DriveLibraryServiceImpl && lib.taskCentre == _taskCentre) {
       lib.taskCentre = null;

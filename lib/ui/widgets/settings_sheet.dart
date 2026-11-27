@@ -8,6 +8,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
+import 'diagnostics_panel.dart';
 import 'glass_controls.dart';
 import '../utils/formatters.dart';
 
@@ -15,7 +16,7 @@ enum _SettingsTab {
   mountAndPaths('Mount & Paths', Icons.dns_rounded),
   vfsCache('VFS Streaming Cache', Icons.storage_rounded),
   transfersAndSync('Transfers & Sync', Icons.bolt_rounded),
-  commandAndLogs('Command & Logs', Icons.terminal_rounded);
+  commandAndLogs('Diagnostics', Icons.terminal_rounded);
 
   const _SettingsTab(this.label, this.icon);
   final String label;
@@ -48,6 +49,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
   bool _dirty = false;
   bool _confirmingClearCache = false;
   bool _commandPreviewExpanded = true;
+  bool _advancedExpanded = false;
 
   bool _remountCompleted = false;
   bool _clearCacheCompleted = false;
@@ -74,6 +76,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
   late final TextEditingController _dirCacheTimeCtrl;
   late final TextEditingController _pollIntervalCtrl;
   late final TextEditingController _bwLimitCtrl;
+  late final TextEditingController _driveChunkCtrl;
+  late final TextEditingController _pacerCtrl;
+  late final TextEditingController _timeoutCtrl;
+  late final TextEditingController _conTimeoutCtrl;
 
   @override
   void initState() {
@@ -98,6 +104,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
     _dirCacheTimeCtrl = TextEditingController(text: _draft.dirCacheTime);
     _pollIntervalCtrl = TextEditingController(text: _draft.pollInterval);
     _bwLimitCtrl = TextEditingController(text: _draft.bwLimit);
+    _driveChunkCtrl = TextEditingController(text: _draft.driveChunkSize);
+    _pacerCtrl = TextEditingController(text: _draft.drivePacerMinSleep);
+    _timeoutCtrl = TextEditingController(text: _draft.timeout);
+    _conTimeoutCtrl = TextEditingController(text: _draft.connectTimeout);
 
     widget.controller.addListener(_syncFromController);
   }
@@ -137,6 +147,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
     _setText(_dirCacheTimeCtrl, next.dirCacheTime);
     _setText(_pollIntervalCtrl, next.pollInterval);
     _setText(_bwLimitCtrl, next.bwLimit);
+    _setText(_driveChunkCtrl, next.driveChunkSize);
+    _setText(_pacerCtrl, next.drivePacerMinSleep);
+    _setText(_timeoutCtrl, next.timeout);
+    _setText(_conTimeoutCtrl, next.connectTimeout);
     if (mounted) setState(() {});
   }
 
@@ -177,7 +191,19 @@ class _SettingsSheetState extends State<SettingsSheet> {
     _dirCacheTimeCtrl.dispose();
     _pollIntervalCtrl.dispose();
     _bwLimitCtrl.dispose();
+    _driveChunkCtrl.dispose();
+    _pacerCtrl.dispose();
+    _timeoutCtrl.dispose();
+    _conTimeoutCtrl.dispose();
     super.dispose();
+  }
+
+  /// Copies the preset's values into the draft; any later edit makes the
+  /// picker show Custom, because the profile is matched, never stored.
+  void _applyProfile(RcloneProfile p) {
+    final next = p.applyTo(_draft);
+    _loadDraftIntoFields(next);
+    _updateDraft(next);
   }
 
   Future<void> _handleRemount() async {
@@ -238,6 +264,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
     final stats = controller.stats;
     final validationError = _draft.validate();
     final applyResult = controller.lastApplyResult;
+    final remount = controller.settingsNeedRemount(_draft);
+    final warnings = settingsWarnings(_draft);
 
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 740, maxHeight: 740),
@@ -432,6 +460,15 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     ),
                     const SizedBox(height: GlassSpace.smPlus),
                   ],
+                  for (final (i, w) in warnings.indexed) ...<Widget>[
+                    _InlineNoticeBanner(
+                      key: Key('settings_warning_$i'),
+                      message: w,
+                      color: palette.statusAmber,
+                      icon: Icons.warning_amber_rounded,
+                    ),
+                    const SizedBox(height: GlassSpace.smPlus),
+                  ],
                   Row(
                     children: <Widget>[
                       GlassPill(
@@ -463,11 +500,15 @@ class _SettingsSheetState extends State<SettingsSheet> {
                                   : Icons.save_rounded),
                         label: controller.isApplyingSettings
                             ? null
-                            : (_applyCompleted ? 'Applied' : 'Apply & Remount'),
+                            : (_applyCompleted
+                                  ? 'Applied'
+                                  : (remount ? 'Apply & Remount' : 'Apply')),
                         child: controller.isApplyingSettings
                             ? _BusyLabel(
                                 palette: palette,
-                                label: 'Applying & Remounting…',
+                                label: remount
+                                    ? 'Applying & Remounting…'
+                                    : 'Applying…',
                               )
                             : null,
                       ),
@@ -771,9 +812,45 @@ class _SettingsSheetState extends State<SettingsSheet> {
     final vfsBytes = mount?.vfsCacheBytes ?? 0;
     final freeDiskBytes = mount?.freeDiskBytes ?? 0;
 
+    final profile = RcloneProfile.match(_draft);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        _SettingsSectionCard(
+          title: 'Profile',
+          palette: palette,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Wrap(
+                spacing: GlassSpace.sm,
+                runSpacing: GlassSpace.xsPlus,
+                children: <Widget>[
+                  for (final p in RcloneProfile.values)
+                    GlassPill(
+                      key: Key('settings_profile_${p.name}'),
+                      chip: true,
+                      label: p.label,
+                      prominent: profile == p,
+                      onTap: p == RcloneProfile.custom
+                          ? null
+                          : () => _applyProfile(p),
+                    ),
+                ],
+              ),
+              _HelpText(switch (profile) {
+                RcloneProfile.balanced => 'Measured streaming defaults.',
+                RcloneProfile.performance => 'Balanced streaming, more transfer slots and larger upload chunks.',
+                RcloneProfile.lowResource =>
+                  'Smaller cache, buffers and fewer parallel jobs.',
+                RcloneProfile.limitedBandwidth => 'Caps bandwidth at 2M up, 8M down (also slows playback) and keeps cache longer.',
+                RcloneProfile.custom =>
+                  'Your own values. Pick a profile to replace them.',
+              }, palette),
+            ],
+          ),
+        ),
+        const SizedBox(height: GlassSpace.md),
         _SegmentedStorageBar(
           key: const Key('settings_storage_comparison_bar'),
           permanentThumbBytes: thumbBytes,
@@ -953,12 +1030,16 @@ class _SettingsSheetState extends State<SettingsSheet> {
         ),
         const SizedBox(height: GlassSpace.md),
         _SettingsSectionCard(
-          title: 'VFS Cache & Streaming Tuning',
+          title: 'Standard',
           palette: palette,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              _FieldLabel('VFS Cache Mode (--vfs-cache-mode)', palette),
+              _FieldLabel(
+                'VFS Cache Mode (--vfs-cache-mode)',
+                palette,
+                live: false,
+              ),
               const SizedBox(height: GlassSpace.xsPlus),
               Wrap(
                 spacing: GlassSpace.sm,
@@ -982,6 +1063,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
               ),
               const SizedBox(height: GlassSpace.md),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Expanded(
                     child: _LabeledTextField(
@@ -989,6 +1071,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       label: 'Max Age (e.g. 24h)',
                       controller: _vfsMaxAgeCtrl,
                       palette: palette,
+                      live: false,
+                      help: 'How long unused cached chunks stay on disk.',
                       onChanged: (v) => _updateDraft(
                         _draft.copyWith(vfsCacheMaxAge: v.trim()),
                       ),
@@ -1001,6 +1085,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       label: 'Max Cache Size (e.g. 4G)',
                       controller: _vfsMaxSizeCtrl,
                       palette: palette,
+                      live: false,
+                      help: 'Disk space the streaming cache may use.',
                       onChanged: (v) => _updateDraft(
                         _draft.copyWith(vfsCacheMaxSize: v.trim()),
                       ),
@@ -1012,6 +1098,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       label: 'Min Free Space (e.g. 10G)',
                       controller: _vfsMinFreeCtrl,
                       palette: palette,
+                      live: false,
+                      help: 'The cache shrinks to keep this much disk free.',
                       onChanged: (v) => _updateDraft(
                         _draft.copyWith(vfsCacheMinFreeSpace: v.trim()),
                       ),
@@ -1021,58 +1109,15 @@ class _SettingsSheetState extends State<SettingsSheet> {
               ),
               const SizedBox(height: GlassSpace.smPlus),
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Expanded(
-                    child: _LabeledTextField(
-                      label: 'Read Chunk Size',
-                      controller: _vfsChunkSizeCtrl,
-                      palette: palette,
-                      onChanged: (v) => _updateDraft(
-                        _draft.copyWith(vfsReadChunkSize: v.trim()),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: GlassSpace.smPlus),
-                  Expanded(
-                    child: _LabeledTextField(
-                      label: 'Read Chunk Limit',
-                      controller: _vfsChunkLimitCtrl,
-                      palette: palette,
-                      onChanged: (v) => _updateDraft(
-                        _draft.copyWith(vfsReadChunkSizeLimit: v.trim()),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: GlassSpace.smPlus),
-                  Expanded(
-                    child: _LabeledTextField(
-                      label: 'Read Ahead',
-                      controller: _vfsReadAheadCtrl,
-                      palette: palette,
-                      onChanged: (v) =>
-                          _updateDraft(_draft.copyWith(vfsReadAhead: v.trim())),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: GlassSpace.smPlus),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: _LabeledTextField(
-                      label: 'Buffer Size',
-                      controller: _bufferSizeCtrl,
-                      palette: palette,
-                      onChanged: (v) =>
-                          _updateDraft(_draft.copyWith(bufferSize: v.trim())),
-                    ),
-                  ),
-                  const SizedBox(width: GlassSpace.smPlus),
                   Expanded(
                     child: _LabeledTextField(
                       label: 'Dir Cache Time',
                       controller: _dirCacheTimeCtrl,
                       palette: palette,
+                      live: false,
+                      help: 'How long folder listings are trusted.',
                       onChanged: (v) =>
                           _updateDraft(_draft.copyWith(dirCacheTime: v.trim())),
                     ),
@@ -1083,6 +1128,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                       label: 'Poll Interval',
                       controller: _pollIntervalCtrl,
                       palette: palette,
+                      live: false,
+                      help: 'How often Drive is asked for changes.',
                       onChanged: (v) =>
                           _updateDraft(_draft.copyWith(pollInterval: v.trim())),
                     ),
@@ -1096,11 +1143,200 @@ class _SettingsSheetState extends State<SettingsSheet> {
                     'Prevent accidental writes or deletes on mounted Drive',
                 value: _draft.readOnly,
                 palette: palette,
+                live: false,
                 onChanged: (v) => _updateDraft(_draft.copyWith(readOnly: v)),
               ),
             ],
           ),
         ),
+        const SizedBox(height: GlassSpace.md),
+        _SettingsSectionCard(
+          title: 'Advanced',
+          palette: palette,
+          trailing: GlassPill(
+            key: const Key('settings_advanced_toggle'),
+            chip: true,
+            borderless: true,
+            label: _advancedExpanded ? 'Hide' : 'Show',
+            onTap: () => setState(() => _advancedExpanded = !_advancedExpanded),
+          ),
+          child: !_advancedExpanded
+              ? _HelpText('Read, network, upload and logging tuning.', palette)
+              : _buildAdvanced(palette),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAdvanced(DriveGlassPalette palette) {
+    Widget text(
+      String label,
+      TextEditingController ctrl,
+      String help,
+      RcloneBackendSettings Function(String v) apply,
+    ) => _LabeledTextField(
+      label: label,
+      controller: ctrl,
+      palette: palette,
+      live: false,
+      help: help,
+      onChanged: (v) => _updateDraft(apply(v.trim())),
+    );
+    Widget row(List<Widget> children) => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        for (var i = 0; i < children.length; i++) ...<Widget>[
+          if (i > 0) const SizedBox(width: GlassSpace.smPlus),
+          Expanded(child: children[i]),
+        ],
+      ],
+    );
+    const gap = SizedBox(height: GlassSpace.smPlus);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _FieldLabel('Read', palette),
+        const SizedBox(height: GlassSpace.xsPlus),
+        row(<Widget>[
+          text(
+            'Read Chunk Size',
+            _vfsChunkSizeCtrl,
+            'First read per open file; doubles up to the limit.',
+            (v) => _draft.copyWith(vfsReadChunkSize: v),
+          ),
+          text(
+            'Read Chunk Limit',
+            _vfsChunkLimitCtrl,
+            'Largest read chunk.',
+            (v) => _draft.copyWith(vfsReadChunkSizeLimit: v),
+          ),
+        ]),
+        gap,
+        row(<Widget>[
+          text(
+            'Read Ahead',
+            _vfsReadAheadCtrl,
+            'Extra data fetched past each read.',
+            (v) => _draft.copyWith(vfsReadAhead: v),
+          ),
+          text(
+            'Buffer Size',
+            _bufferSizeCtrl,
+            'Memory buffer per open file.',
+            (v) => _draft.copyWith(bufferSize: v),
+          ),
+        ]),
+        gap,
+        _IntSliderRow(
+          label: 'Read Chunk Streams',
+          value: _draft.vfsReadChunkStreams,
+          min: 0,
+          max: 16,
+          suffix: 'streams',
+          palette: palette,
+          live: false,
+          help: 'Parallel chunk readers; 0 reads in order (measured faster).',
+          onChanged: (v) =>
+              _updateDraft(_draft.copyWith(vfsReadChunkStreams: v)),
+        ),
+        const SizedBox(height: GlassSpace.md),
+        _FieldLabel('Network', palette),
+        const SizedBox(height: GlassSpace.xsPlus),
+        row(<Widget>[
+          text(
+            'Timeout',
+            _timeoutCtrl,
+            'Idle time before a stalled connection is dropped.',
+            (v) => _draft.copyWith(timeout: v),
+          ),
+          text(
+            'Connect Timeout',
+            _conTimeoutCtrl,
+            'Time allowed to open a connection.',
+            (v) => _draft.copyWith(connectTimeout: v),
+          ),
+          text(
+            'Pacer Min Sleep',
+            _pacerCtrl,
+            'Minimum gap between Drive API calls.',
+            (v) => _draft.copyWith(drivePacerMinSleep: v),
+          ),
+        ]),
+        gap,
+        _IntSliderRow(
+          label: 'Retries',
+          value: _draft.retries,
+          min: 1,
+          max: 10,
+          suffix: 'tries',
+          palette: palette,
+          live: false,
+          help: 'Retries of a whole failed operation.',
+          onChanged: (v) => _updateDraft(_draft.copyWith(retries: v)),
+        ),
+        _IntSliderRow(
+          label: 'Low-Level Retries',
+          value: _draft.lowLevelRetries,
+          min: 1,
+          max: 100,
+          suffix: 'tries',
+          palette: palette,
+          live: false,
+          help: 'Retries of a single HTTP request.',
+          onChanged: (v) => _updateDraft(_draft.copyWith(lowLevelRetries: v)),
+        ),
+        _IntSliderRow(
+          label: 'Transactions per Second Limit',
+          value: _draft.tpsLimit,
+          min: 0,
+          max: 100,
+          suffix: 'tps',
+          palette: palette,
+          live: false,
+          help: 'Drive API calls per second; 0 is unlimited.',
+          onChanged: (v) => _updateDraft(_draft.copyWith(tpsLimit: v)),
+        ),
+        _SettingsSwitchRow(
+          title: 'HTTP/2 to Drive',
+          subtitle: 'rclone keeps HTTP/2 off for Drive by default.',
+          value: _draft.driveHttp2,
+          palette: palette,
+          live: false,
+          onChanged: (v) => _updateDraft(_draft.copyWith(driveHttp2: v)),
+        ),
+        const SizedBox(height: GlassSpace.md),
+        _FieldLabel('Upload & Logging', palette),
+        const SizedBox(height: GlassSpace.xsPlus),
+        text(
+          'Upload Chunk Size',
+          _driveChunkCtrl,
+          'Memory used is chunk × concurrent transfers.',
+          (v) => _draft.copyWith(driveChunkSize: v),
+        ),
+        gap,
+        _FieldLabel('Log Level', palette, live: true),
+        const SizedBox(height: GlassSpace.xsPlus),
+        Wrap(
+          spacing: GlassSpace.sm,
+          runSpacing: GlassSpace.xsPlus,
+          children: <Widget>[
+            for (final level in const <String>[
+              'DEBUG',
+              'INFO',
+              'NOTICE',
+              'ERROR',
+            ])
+              GlassPill(
+                key: Key('settings_log_level_$level'),
+                chip: true,
+                label: level,
+                prominent: _draft.logLevel == level,
+                onTap: () => _updateDraft(_draft.copyWith(logLevel: level)),
+              ),
+          ],
+        ),
+        _HelpText('Detail written to the mount log.', palette),
       ],
     );
   }
@@ -1122,6 +1358,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 max: 16,
                 suffix: 'streams',
                 palette: palette,
+                live: true,
+                help: 'Parallel streams per download; new transfers use it.',
                 onChanged: (v) =>
                     _updateDraft(_draft.copyWith(multiThreadStreams: v)),
               ),
@@ -1133,6 +1371,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 max: 4,
                 suffix: 'jobs',
                 palette: palette,
+                live: true,
+                help: 'Transfers running at once; lowering never stops one.',
                 onChanged: (v) =>
                     _updateDraft(_draft.copyWith(maxConcurrentDownloads: v)),
               ),
@@ -1144,6 +1384,8 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 max: 24,
                 suffix: 'workers',
                 palette: palette,
+                live: true,
+                help: 'Parallel thumbnail downloads during a sync.',
                 onChanged: (v) =>
                     _updateDraft(_draft.copyWith(thumbSyncConcurrency: v)),
               ),
@@ -1152,8 +1394,10 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 fieldKey: const Key('settings_bwlimit_field'),
                 label: 'Bandwidth Limit (--bwlimit, blank = unlimited)',
                 controller: _bwLimitCtrl,
-                hintText: 'e.g. 50M',
+                hintText: 'e.g. 50M or 2M:8M',
                 palette: palette,
+                live: true,
+                help: 'One rate or UP:DOWN; it also slows playback.',
                 onChanged: (v) =>
                     _updateDraft(_draft.copyWith(bwLimit: v.trim())),
               ),
@@ -1169,6 +1413,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
             subtitle: 'Run incremental metadata & missing thumbnail sync automatically at startup',
             value: _draft.autoSyncOnLaunch,
             palette: palette,
+            live: true,
             onChanged: (v) =>
                 _updateDraft(_draft.copyWith(autoSyncOnLaunch: v)),
           ),
@@ -1222,6 +1467,12 @@ class _SettingsSheetState extends State<SettingsSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        _SettingsSectionCard(
+          title: 'Diagnostics',
+          palette: palette,
+          child: DiagnosticsPanel(controller: controller, palette: palette),
+        ),
+        const SizedBox(height: GlassSpace.md),
         _SettingsSectionCard(
           title: 'Generated rclone Command Preview',
           palette: palette,
@@ -1377,6 +1628,32 @@ class _SettingsSheetState extends State<SettingsSheet> {
   }
 }
 
+/// Bytes in an rclone size (`8M`, `1.5G`, binary units; bare numbers are
+/// KiB), or null.
+int? _bytes(String s) {
+  final m = RegExp(
+    r'^(\d+(?:\.\d+)?)([KMGTP]?)$',
+    caseSensitive: false,
+  ).firstMatch(s.trim());
+  if (m == null) return null;
+  final unit = m[2]!.toUpperCase();
+  final exp = unit.isEmpty ? 1 : 'KMGTP'.indexOf(unit) + 1;
+  return (double.parse(m[1]!) * math.pow(1024, exp)).round();
+}
+
+/// Risky but valid choices: shown as warnings, never blocking Apply.
+@visibleForTesting
+List<String> settingsWarnings(RcloneBackendSettings d) {
+  final chunk = _bytes(d.driveChunkSize);
+  return <String>[
+    if (d.vfsReadChunkStreams > 0)
+      'Read chunk streams above 0 measured slower on seeks.',
+    if (d.driveHttp2) 'HTTP/2 to Drive is off in rclone by default; turning it on is untested here.',
+    if (chunk != null && chunk * d.maxConcurrentDownloads > 256 << 20)
+      'Upload chunk × concurrent transfers uses more than 256M of memory.',
+  ];
+}
+
 class _LabeledTextField extends StatelessWidget {
   const _LabeledTextField({
     this.fieldKey,
@@ -1385,6 +1662,8 @@ class _LabeledTextField extends StatelessWidget {
     required this.palette,
     required this.onChanged,
     this.hintText,
+    this.live,
+    this.help,
   });
 
   final Key? fieldKey;
@@ -1394,12 +1673,18 @@ class _LabeledTextField extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final String? hintText;
 
+  /// Badge: true "Live", false "Remount", null none.
+  final bool? live;
+
+  /// One-line explanation under the field.
+  final String? help;
+
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        _FieldLabel(label, palette),
+        _FieldLabel(label, palette, live: live),
         const SizedBox(height: GlassSpace.xsPlus),
         TextField(
           key: fieldKey,
@@ -1451,20 +1736,22 @@ class _LabeledTextField extends StatelessWidget {
             ),
           ),
         ),
+        if (help != null) _HelpText(help!, palette),
       ],
     );
   }
 }
 
 class _FieldLabel extends StatelessWidget {
-  const _FieldLabel(this.text, this.palette);
+  const _FieldLabel(this.text, this.palette, {this.live});
 
   final String text;
   final DriveGlassPalette palette;
+  final bool? live;
 
   @override
   Widget build(BuildContext context) {
-    return Text(
+    final label = Text(
       text,
       style: TextStyle(
         fontSize: GlassType.caption,
@@ -1472,7 +1759,53 @@ class _FieldLabel extends StatelessWidget {
         color: palette.textSecondary,
       ),
     );
+    final l = live;
+    if (l == null) return label;
+    return Row(
+      children: <Widget>[
+        Flexible(child: label),
+        const SizedBox(width: GlassSpace.xsPlus),
+        _ApplyBadge(live: l, palette: palette),
+      ],
+    );
   }
+}
+
+/// "Live" (applied without a remount) or "Remount".
+class _ApplyBadge extends StatelessWidget {
+  const _ApplyBadge({required this.live, required this.palette});
+
+  final bool live;
+  final DriveGlassPalette palette;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    live ? 'Live' : 'Remount',
+    style: TextStyle(
+      fontSize: GlassType.caption,
+      fontWeight: FontWeight.w600,
+      color: live ? palette.statusGreen : palette.statusAmber,
+    ),
+  );
+}
+
+class _HelpText extends StatelessWidget {
+  const _HelpText(this.text, this.palette);
+
+  final String text;
+  final DriveGlassPalette palette;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: GlassSpace.xxs),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: GlassType.caption,
+        color: palette.textTertiary,
+      ),
+    ),
+  );
 }
 
 class _IntSliderRow extends StatelessWidget {
@@ -1484,6 +1817,8 @@ class _IntSliderRow extends StatelessWidget {
     required this.suffix,
     required this.palette,
     required this.onChanged,
+    this.live,
+    this.help,
   });
 
   final String label;
@@ -1493,6 +1828,8 @@ class _IntSliderRow extends StatelessWidget {
   final String suffix;
   final DriveGlassPalette palette;
   final ValueChanged<int> onChanged;
+  final bool? live;
+  final String? help;
 
   @override
   Widget build(BuildContext context) {
@@ -1511,6 +1848,10 @@ class _IntSliderRow extends StatelessWidget {
                 ),
               ),
             ),
+            if (live != null) ...<Widget>[
+              _ApplyBadge(live: live!, palette: palette),
+              const SizedBox(width: GlassSpace.sm),
+            ],
             Text(
               '$value $suffix',
               style: DriveGlassTheme.tabularStyle.copyWith(
@@ -1528,6 +1869,7 @@ class _IntSliderRow extends StatelessWidget {
           value: value.clamp(min, max).toDouble(),
           onChanged: (v) => onChanged(v.round()),
         ),
+        if (help != null) _HelpText(help!, palette),
       ],
     );
   }
@@ -1540,6 +1882,7 @@ class _SettingsSwitchRow extends StatelessWidget {
     required this.value,
     required this.palette,
     required this.onChanged,
+    this.live,
   });
 
   final String title;
@@ -1547,6 +1890,7 @@ class _SettingsSwitchRow extends StatelessWidget {
   final bool value;
   final DriveGlassPalette palette;
   final ValueChanged<bool> onChanged;
+  final bool? live;
 
   @override
   Widget build(BuildContext context) {
@@ -1564,6 +1908,7 @@ class _SettingsSwitchRow extends StatelessWidget {
                   color: palette.textPrimary,
                 ),
               ),
+              if (live != null) _ApplyBadge(live: live!, palette: palette),
               const SizedBox(height: GlassSpace.xxs),
               Text(
                 subtitle,

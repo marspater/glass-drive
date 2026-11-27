@@ -1,0 +1,224 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+
+import '../core/platform/network_path.dart';
+import '../core/tasks/task_models.dart';
+import 'rclone_rc_client.dart';
+import 'task_centre.dart';
+import 'transfer_runner.dart';
+
+enum NetworkState { online, checking, offline, authError }
+
+/// What a failed probe or token refresh says about the network. [skipped]:
+/// the probe could not run (rclone down), so it says nothing.
+enum ProbeFailure { transport, auth, other, skipped }
+
+/// Thrown by a probe that cannot test the network, such as a dead rc socket.
+class ProbeSkipped implements Exception {
+  const ProbeSkipped();
+}
+
+ProbeFailure classifyProbeError(Object e) {
+  if (e is ProbeSkipped) return ProbeFailure.skipped;
+  // Status 0 is the rc socket timing out or failing; a dead socket is
+  // filtered out before the probe.
+  if (e is TimeoutException || (e is RcException && e.status == 0)) {
+    return ProbeFailure.transport;
+  }
+  if (e is RcException && e.status == 401) return ProbeFailure.auth;
+  final m = '$e';
+  if (isNetworkError(m)) return ProbeFailure.transport;
+  if (m.contains('invalid_grant') || RegExp(r'\b401\b').hasMatch(m)) {
+    return ProbeFailure.auth;
+  }
+  return ProbeFailure.other;
+}
+
+/// Watches the network path and pauses transfers only once a real request
+/// confirms the network is gone, then resumes them when it is back.
+class NetworkWatch extends ChangeNotifier {
+  NetworkWatch({
+    required Stream<NetworkPath> paths,
+    required this._probe,
+    required TaskCentre tasks,
+    required this._progressOf,
+    this._refreshToken,
+    this._pollPath,
+    TimerFactory? timer,
+    math.Random? random,
+    DateTime Function()? now,
+  }) : _tasks = tasks,
+       _timer = timer ?? Timer.new,
+       _random = random ?? math.Random(),
+       _now = now ?? DateTime.now {
+    _sub = paths.listen(_onPath);
+    tasks.onNetworkError = _onTaskNetworkError;
+  }
+
+  static const probeTimeout = Duration(seconds: 10);
+  static const failureDelay = Duration(seconds: 2);
+  static const minProbeGap = Duration(seconds: 5);
+  static const stallCheck = Duration(seconds: 20);
+  static const backoff = [5, 10, 20, 40, 60];
+
+  final Future<void> Function() _probe;
+  final TaskCentre _tasks;
+  final TransferProgress? Function(int taskId) _progressOf;
+  final Future<void> Function()? _refreshToken;
+  final void Function()? _pollPath;
+  final TimerFactory _timer;
+  final math.Random _random;
+  final DateTime Function() _now;
+  late final StreamSubscription<NetworkPath> _sub;
+
+  var _state = NetworkState.online;
+  NetworkPath? _path;
+  DateTime? _lastProbe;
+  Timer? _probeTimer;
+  Timer? _stallTimer;
+  var _probing = false;
+  var _again = false;
+  var _step = 0;
+  var _disposed = false;
+
+  NetworkState get state => _state;
+  NetworkPath? get path => _path;
+  DateTime? get lastProbe => _lastProbe;
+
+  void _onPath(NetworkPath p) {
+    final first = _path == null;
+    _path = p;
+    notifyListeners();
+    if (first && p.reachable) return; // launch state, nothing changed
+    _step = 0;
+    _scheduleStallCheck();
+    _probeIn(Duration.zero);
+  }
+
+  void _onTaskNetworkError() {
+    _pollPath?.call();
+    if (_probeTimer != null || _probing) return;
+    final last = _lastProbe;
+    var wait = failureDelay;
+    if (last != null) {
+      final gap = minProbeGap - _now().difference(last);
+      if (gap > wait) wait = gap;
+    }
+    _probeIn(wait);
+  }
+
+  void _probeIn(Duration d) {
+    _probeTimer?.cancel();
+    _probeTimer = _timer(d, () {
+      _probeTimer = null;
+      unawaited(_run());
+    });
+  }
+
+  Future<void> _run() async {
+    if (_disposed) return;
+    if (_probing) {
+      _again = true; // a path change while probing: probe again after
+      return;
+    }
+    _probing = true;
+    final before = _state;
+    if (_state != NetworkState.offline) _set(NetworkState.checking);
+    _lastProbe = _now();
+    ProbeFailure? failure;
+    try {
+      await _probe().timeout(probeTimeout);
+    } on Object catch (e) {
+      failure = classifyProbeError(e);
+    }
+    if (_disposed) return;
+    switch (failure) {
+      case ProbeFailure.transport:
+        _tasks.setOffline(true);
+        _set(NetworkState.offline);
+        _probeAfterBackoff();
+      case ProbeFailure.skipped:
+        // No verdict: keep the queue as it is. Offline must look again, as
+        // nothing runs to report a failure that would trigger a probe.
+        _set(before);
+        if (before == NetworkState.offline) _probeAfterBackoff();
+      case ProbeFailure.auth:
+        _tasks.setOffline(false);
+        _set(NetworkState.authError);
+      case null || ProbeFailure.other:
+        _step = 0;
+        _tasks.setOffline(false);
+        final next = await _tokenState();
+        if (_disposed) return;
+        _set(next);
+    }
+    _probing = false;
+    if (_again && !_disposed) {
+      _again = false;
+      _probeIn(Duration.zero);
+    }
+  }
+
+  void _probeAfterBackoff() {
+    final s = backoff[math.min(_step++, backoff.length - 1)];
+    _probeIn(
+      Duration(
+        milliseconds: (s * 1000 * (0.8 + 0.4 * _random.nextDouble())).round(),
+      ),
+    );
+  }
+
+  /// Online, unless the app's own token refresh fails with a clear auth error
+  /// (anything else, such as a DNS blip, is left to the next probe).
+  Future<NetworkState> _tokenState() async {
+    try {
+      await _refreshToken?.call();
+    } on Object catch (e) {
+      if (classifyProbeError(e) == ProbeFailure.auth) {
+        return NetworkState.authError;
+      }
+    }
+    return NetworkState.online;
+  }
+
+  /// Restarts transfers whose bytes did not move in the [stallCheck] after a
+  /// path change: an open connection can hang for rclone's whole --timeout.
+  /// Transfers at 0 bytes are skipped: rclone may still be listing or
+  /// checking, and a restart would only start that over.
+  // shortcut: a folder copy back in a checking pass after some bytes can
+  // still be restarted; use core/stats `transferring` if that shows up.
+  void _scheduleStallCheck() {
+    final before = {
+      for (final t in _tasks.live)
+        if (t.state == TaskState.running) t.id: _progressOf(t.id)?.bytes,
+    }..removeWhere((_, b) => b == null || b == 0);
+    _stallTimer?.cancel();
+    _stallTimer = _timer(stallCheck, () {
+      _stallTimer = null;
+      for (final MapEntry(key: id, value: bytes) in before.entries) {
+        final now = _progressOf(id)?.bytes;
+        if (now != null && now == bytes) _tasks.restartRunning(id);
+      }
+    });
+  }
+
+  void _set(NetworkState s) {
+    if (_state == s) return;
+    _state = s;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _probeTimer?.cancel();
+    _stallTimer?.cancel();
+    unawaited(_sub.cancel());
+    if (_tasks.onNetworkError == _onTaskNetworkError) {
+      _tasks.onNetworkError = null;
+    }
+    super.dispose();
+  }
+}

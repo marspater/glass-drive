@@ -92,16 +92,41 @@ class TaskError implements Exception {
     this.message, {
     this.retryable = false,
     this.rateLimited = false,
+    this.network = false,
   });
 
   final String message;
   final bool retryable;
+
+  /// A transport failure (VPN drop, no route, timeout). Implies retryable.
+  final bool network;
 
   /// Drive answered 429 or a rate-limit 403. Implies retryable.
   final bool rateLimited;
 
   @override
   String toString() => 'TaskError: $message';
+}
+
+const _transportErrors = [
+  'no such host',
+  'dial tcp',
+  'i/o timeout',
+  'unreachable',
+  'no route',
+  'connection reset',
+  'connection refused',
+  'tls handshake',
+  'context deadline',
+  'unexpected eof',
+  'broken pipe',
+];
+
+/// True when an rclone or socket error [message] reads like a lost network
+/// rather than a problem with the file or the account.
+bool isNetworkError(String message) {
+  final m = message.toLowerCase();
+  return _transportErrors.any(m.contains);
 }
 
 /// What a running task can see and report.

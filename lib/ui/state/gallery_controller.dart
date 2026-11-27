@@ -39,6 +39,7 @@ class GalleryController extends ChangeNotifier {
     TransferRunner? transfers,
     TransferRunner? uploadTransfers,
     Future<bool> Function()? rcRemountCheck,
+    Future<bool> Function(RcloneBackendSettings)? remountCheck,
     FileServices? Function()? createFileServices,
     Future<List<String>> Function()? chooseUploadItems,
   }) : app = AppState(
@@ -49,6 +50,7 @@ class GalleryController extends ChangeNotifier {
          transfers: transfers,
          uploadTransfers: uploadTransfers,
          rcRemountCheck: rcRemountCheck,
+         remountCheck: remountCheck,
          createFileServices: createFileServices,
          chooseUploadItems: chooseUploadItems,
        ) {
@@ -109,6 +111,9 @@ class GalleryController extends ChangeNotifier {
 
   /// True when rc is unreachable and the deployed mount script lacks `--rc`.
   Future<bool> Function()? get rcRemountCheck => app.rcRemountCheck;
+
+  DiagnosticsSource? get diagnostics => app.diagnostics;
+  set diagnostics(DiagnosticsSource? value) => app.diagnostics = value;
 
   static const double minCardWidth = BrowserState.minCardWidth;
   static const double maxCardWidth = BrowserState.maxCardWidth;
@@ -341,6 +346,8 @@ class GalleryController extends ChangeNotifier {
   Future<MountApplyResult?> applyBackendSettingsAndRemount(
     RcloneBackendSettings settings,
   ) => app.applyBackendSettingsAndRemount(settings);
+  bool settingsNeedRemount(RcloneBackendSettings next) =>
+      app.settingsNeedRemount(next);
   Future<RcloneBackendSettings?> resetBackendSettingsToDefaults() =>
       app.resetBackendSettingsToDefaults();
   Future<bool> updateMountHost(String newHost) => app.updateMountHost(newHost);

@@ -330,18 +330,19 @@ class MacosMountController implements MountController {
       }
     }
 
-    return settings.withStreamingDefaults();
+    return RcloneProfile.upgradeLegacy(settings);
   }
 
   @override
   Future<MountApplyResult> applySettingsAndRemount(
-    RcloneBackendSettings settings,
-  ) {
+    RcloneBackendSettings settings, {
+    void Function()? beforeRemount,
+  }) {
     final existing = _applyInFlight;
     if (existing != null) {
       return existing;
     }
-    final future = _performApplySettingsAndRemount(settings);
+    final future = _performApplySettingsAndRemount(settings, beforeRemount);
     _applyInFlight = future;
     unawaited(
       future.whenComplete(() {
@@ -355,6 +356,7 @@ class MacosMountController implements MountController {
 
   Future<MountApplyResult> _performApplySettingsAndRemount(
     RcloneBackendSettings settings,
+    void Function()? beforeRemount,
   ) async {
     final validationError = settings.validate(rcSocketPath: rcSocketPath);
     if (validationError != null) {
@@ -377,26 +379,7 @@ class MacosMountController implements MountController {
       );
     }
 
-    final normalizedSettings = settings.copyWith(
-      remoteName: settings.remoteName.trim(),
-      rcloneBinaryPath: settings.rcloneBinaryPath.trim(),
-      rcloneConfigPath: settings.rcloneConfigPath.trim(),
-      mountDir: normalizedMountDir,
-      mountHost: settings.mountHost.trim(),
-      downloadsDir: settings.downloadsDir.trim(),
-      preferredPlayerApp: settings.preferredPlayerApp.trim(),
-      vfsCacheMode: settings.vfsCacheMode.trim(),
-      vfsCacheMaxAge: settings.vfsCacheMaxAge.trim(),
-      vfsCacheMaxSize: settings.vfsCacheMaxSize.trim(),
-      vfsCacheMinFreeSpace: settings.vfsCacheMinFreeSpace.trim(),
-      vfsReadChunkSize: settings.vfsReadChunkSize.trim(),
-      vfsReadChunkSizeLimit: settings.vfsReadChunkSizeLimit.trim(),
-      vfsReadAhead: settings.vfsReadAhead.trim(),
-      bufferSize: settings.bufferSize.trim(),
-      dirCacheTime: settings.dirCacheTime.trim(),
-      pollInterval: settings.pollInterval.trim(),
-      bwLimit: settings.bwLimit.trim(),
-    );
+    final normalizedSettings = _normalized(settings);
 
     if (!await File(normalizedSettings.rcloneBinaryPath).exists()) {
       return MountApplyResult(
@@ -426,12 +409,29 @@ class MacosMountController implements MountController {
 
     try {
       final newScript = _renderMountScript(normalizedSettings);
+      // Live fields only: keep the running mount. The script is still written
+      // because loadSettings reads values back from it.
+      final remount = await _remountNeeded(
+        normalizedSettings,
+        originalScript,
+        newScript,
+      );
       await _writeFileAtomically(scriptFile, newScript, executable: true);
       await _writeFileAtomically(
         jsonFile,
         const JsonEncoder.withIndent('  ').convert(normalizedSettings.toJson()),
       );
 
+      if (!remount) {
+        await _deleteQuietly(backupFile);
+        return MountApplyResult(
+          success: true,
+          remounted: false,
+          status: await _collectStatus(settings: normalizedSettings),
+        );
+      }
+
+      beforeRemount?.call();
       var mountErr = await _restartLaunchAgentAndWait(
         mountDir: normalizedSettings.mountDir,
       );
@@ -439,13 +439,7 @@ class MacosMountController implements MountController {
         mountErr = await _probeRc(const Duration(seconds: 3));
       }
       if (mountErr == null) {
-        if (await backupFile.exists()) {
-          try {
-            await backupFile.delete();
-          } on FileSystemException {
-            // Best-effort cleanup.
-          }
-        }
+        await _deleteQuietly(backupFile);
         return MountApplyResult(
           success: true,
           status: await _collectStatus(settings: normalizedSettings),
@@ -509,6 +503,69 @@ class MacosMountController implements MountController {
       );
     }
   }
+
+  static RcloneBackendSettings _normalized(RcloneBackendSettings settings) =>
+      settings.copyWith(
+        remoteName: settings.remoteName.trim(),
+        rcloneBinaryPath: settings.rcloneBinaryPath.trim(),
+        rcloneConfigPath: settings.rcloneConfigPath.trim(),
+        mountDir: p.normalize(settings.mountDir.trim()),
+        mountHost: settings.mountHost.trim(),
+        downloadsDir: settings.downloadsDir.trim(),
+        preferredPlayerApp: settings.preferredPlayerApp.trim(),
+        vfsCacheMode: settings.vfsCacheMode.trim(),
+        vfsCacheMaxAge: settings.vfsCacheMaxAge.trim(),
+        vfsCacheMaxSize: settings.vfsCacheMaxSize.trim(),
+        vfsCacheMinFreeSpace: settings.vfsCacheMinFreeSpace.trim(),
+        vfsReadChunkSize: settings.vfsReadChunkSize.trim(),
+        vfsReadChunkSizeLimit: settings.vfsReadChunkSizeLimit.trim(),
+        vfsReadAhead: settings.vfsReadAhead.trim(),
+        bufferSize: settings.bufferSize.trim(),
+        dirCacheTime: settings.dirCacheTime.trim(),
+        pollInterval: settings.pollInterval.trim(),
+        bwLimit: settings.bwLimit.trim(),
+      );
+
+  /// Whether applying [settings] now would restart the LaunchAgent: the same
+  /// decision [applySettingsAndRemount] makes, against the deployed script.
+  /// The app labels Apply on it; pausing hangs on `beforeRemount` instead.
+  Future<bool> needsRemount(RcloneBackendSettings settings) async {
+    final s = _normalized(settings);
+    final file = File(mountScriptPath);
+    final old = await file.exists() ? await file.readAsString() : null;
+    return _remountNeeded(s, old, _renderMountScript(s));
+  }
+
+  Future<bool> _remountNeeded(
+    RcloneBackendSettings s,
+    String? oldScript,
+    String newScript,
+  ) async =>
+      oldScript == null ||
+      requiresRemount(oldScript, newScript) ||
+      !await _isMounted(mountDir: s.mountDir) ||
+      (s.enableRc && await _probeRc(Duration.zero) != null);
+
+  Future<void> _deleteQuietly(File f) async {
+    try {
+      if (await f.exists()) await f.delete();
+    } on FileSystemException {
+      // Best-effort cleanup.
+    }
+  }
+
+  static final RegExp _liveFlagRegex = RegExp(
+    r'^\s*--(bwlimit|log-level)\s.*$\n?',
+    multiLine: true,
+  );
+
+  /// Whether going from [oldScript] to [newScript] needs the LaunchAgent
+  /// restarted: true unless they differ only in live (rc-settable) flags.
+  /// Compares script text, not settings, so a legacy upgrade the running
+  /// mount has not picked up still counts as a change.
+  static bool requiresRemount(String oldScript, String newScript) =>
+      oldScript.replaceAll(_liveFlagRegex, '') !=
+      newScript.replaceAll(_liveFlagRegex, '');
 
   @override
   Future<RcloneBackendSettings> resetSettingsToDefaults() async {
@@ -681,6 +738,17 @@ class MacosMountController implements MountController {
       r'(?:^|\s)--rc(?:\s|\\|$)',
       multiLine: true,
     ).hasMatch(scriptText);
+    final hasHttp2 = RegExp(
+      r'(?:^|\s)--drive-disable-http2=false(?:\s|\\|$)',
+      multiLine: true,
+    ).hasMatch(scriptText);
+    // An absent flag (older script) keeps the value already loaded.
+    String? str(String flag) {
+      final v = extractFlag(flag);
+      return (v != null && v.isNotEmpty) ? v : null;
+    }
+
+    int? num(String flag) => int.tryParse(extractFlag(flag) ?? '');
 
     return result.copyWith(
       rcloneConfigPath: (configFlag != null && configFlag.isNotEmpty)
@@ -718,6 +786,16 @@ class MacosMountController implements MountController {
           ? true
           : null, // no --rc in an old script: keep the default
       bwLimit: bwLimitFlag ?? '',
+      vfsReadChunkStreams: num('--vfs-read-chunk-streams'),
+      driveChunkSize: str('--drive-chunk-size'),
+      drivePacerMinSleep: str('--drive-pacer-min-sleep'),
+      tpsLimit: num('--tpslimit'),
+      timeout: str('--timeout'),
+      connectTimeout: str('--contimeout'),
+      retries: num('--retries'),
+      lowLevelRetries: num('--low-level-retries'),
+      driveHttp2: hasHttp2,
+      logLevel: str('--log-level'),
     );
   }
 
@@ -761,7 +839,7 @@ class MacosMountController implements MountController {
         '--rc-no-auth',
         '--rc-job-expire-duration 2h',
       ],
-      '--log-level NOTICE',
+      ...s.networkFlags,
     ];
 
     final flagsBlock = flags.map((f) => '  $f \\').join('\n');
