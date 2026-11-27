@@ -116,9 +116,12 @@ void main() {
     tester,
   ) async {
     await pumpShell(tester);
-    expect(find.byKey(const Key('file_details_panel')), findsNothing);
+    // Wide window: the panel is docked from the start, empty until a pick.
+    expect(find.byKey(const Key('file_details_empty')), findsOneWidget);
+    expect(find.byKey(const Key('details_rename')), findsNothing);
     await select(tester, 'vid_root_4k');
     expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
+    expect(find.byKey(const Key('file_details_empty')), findsNothing);
 
     // Rename in place: Return commits inside the field.
     await tester.tap(find.byKey(const Key('details_rename')));

@@ -132,14 +132,22 @@ void main() {
         );
         final env = await pumpGlassDrive(tester, host: bridge);
 
+        // The menu must appear at once, so the first right-click for a file
+        // type shows no apps and looks them up in the background.
+        final card = find.byKey(const Key('video_card_vid_root_4k'));
+        bridge.nextContextMenuResult = null;
+        await tester.tap(card, buttons: kSecondaryMouseButton);
+        await tester.pumpAndSettle();
+        expect(bridge.contextMenuCalls, hasLength(1));
+        expect(bridge.contextMenuCalls.single.openWithApps, isEmpty);
+
         // Select an alternative app from the Open With submenu.
         bridge.nextContextMenuResult = 'openWith:/Applications/VLC.app';
-        final card = find.byKey(const Key('video_card_vid_root_4k'));
         await tester.tap(card, buttons: kSecondaryMouseButton);
         await tester.pumpAndSettle();
 
-        expect(bridge.contextMenuCalls, hasLength(1));
-        final call = bridge.contextMenuCalls.single;
+        expect(bridge.contextMenuCalls, hasLength(2));
+        final call = bridge.contextMenuCalls.last;
         expect(call.openWithApps, hasLength(3));
         expect(call.openWithApps.first.name, 'IINA');
         expect(call.openWithApps.first.isDefault, isTrue);
@@ -240,14 +248,16 @@ void main() {
         await tester.pumpAndSettle();
         expect(env.host.quickLookFilesCalls, hasLength(1));
 
-        // Get Info action opens FileDetailsPanel; Esc clears selection and closes it.
+        // Get Info action opens FileDetailsPanel; Esc clears the selection.
         env.host.nextContextMenuResult = 'get_info';
         await tester.tap(card, buttons: kSecondaryMouseButton);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
+        expect(find.byKey(const Key('file_details_empty')), findsNothing);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('file_details_panel')), findsNothing);
+        // A 1440-wide window keeps the panel docked, now empty.
+        expect(find.byKey(const Key('file_details_empty')), findsOneWidget);
 
         // Fast Download action.
         env.host.nextContextMenuResult = 'fast_download';
@@ -671,12 +681,14 @@ void main() {
         await sendShortcut(tester, LogicalKeyboardKey.keyO, meta: true);
         expect(env.host.openedInPlayerCalls, hasLength(1));
 
-        // ⌘I -> Get Info opens FileDetailsPanel; Esc closes it.
+        // ⌘I -> Get Info opens FileDetailsPanel; Esc clears the selection.
         await sendShortcut(tester, LogicalKeyboardKey.keyI, meta: true);
         expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
+        expect(find.byKey(const Key('file_details_empty')), findsNothing);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('file_details_panel')), findsNothing);
+        // A 1440-wide window keeps the panel docked, now empty.
+        expect(find.byKey(const Key('file_details_empty')), findsOneWidget);
 
         // ⌘D -> Fast Download to ~/Downloads.
         await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));

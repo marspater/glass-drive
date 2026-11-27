@@ -147,6 +147,7 @@ class UiPreferences {
     this.previewPanelOpen = false,
     this.previewPanelWidth = defaultPreviewPanelWidth,
     this.foldersFirst = true,
+    this.fixThumbnails = false,
   });
 
   factory UiPreferences.fromJson(Map<String, dynamic> json) {
@@ -170,6 +171,7 @@ class UiPreferences {
                   : defaultPreviewPanelWidth)
               .clamp(minPreviewPanelWidth, maxPreviewPanelWidth),
       foldersFirst: (json['foldersFirst'] as bool?) ?? true,
+      fixThumbnails: (json['fixThumbnails'] as bool?) ?? false,
     );
   }
 
@@ -193,6 +195,9 @@ class UiPreferences {
   final double previewPanelWidth;
   final bool foldersFirst;
 
+  /// Score cached thumbnails in the background and replace poor ones.
+  final bool fixThumbnails;
+
   UiPreferences copyWith({
     AppThemeMode? themeMode,
     double? sidebarWidth,
@@ -203,6 +208,7 @@ class UiPreferences {
     bool? previewPanelOpen,
     double? previewPanelWidth,
     bool? foldersFirst,
+    bool? fixThumbnails,
   }) {
     return UiPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -223,6 +229,7 @@ class UiPreferences {
         maxPreviewPanelWidth,
       ),
       foldersFirst: foldersFirst ?? this.foldersFirst,
+      fixThumbnails: fixThumbnails ?? this.fixThumbnails,
     );
   }
 
@@ -236,6 +243,7 @@ class UiPreferences {
     'previewPanelOpen': previewPanelOpen,
     'previewPanelWidth': previewPanelWidth,
     'foldersFirst': foldersFirst,
+    'fixThumbnails': fixThumbnails,
   };
 
   @override
@@ -250,7 +258,8 @@ class UiPreferences {
             other.sidebarCollapsed == sidebarCollapsed &&
             other.previewPanelOpen == previewPanelOpen &&
             _q(other.previewPanelWidth) == _q(previewPanelWidth) &&
-            other.foldersFirst == foldersFirst);
+            other.foldersFirst == foldersFirst &&
+            other.fixThumbnails == fixThumbnails);
   }
 
   /// Widths compare in hundredths of a point, the same in == and hashCode.
@@ -267,6 +276,7 @@ class UiPreferences {
     previewPanelOpen,
     _q(previewPanelWidth),
     foldersFirst,
+    fixThumbnails,
   );
 }
 

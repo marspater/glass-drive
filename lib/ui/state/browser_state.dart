@@ -196,6 +196,9 @@ class BrowserState extends ChangeNotifier {
   /// user closed it ([closeDetails]); [showDetails] opens it again.
   bool get detailsOpen => _detailsOpen && !selection.isEmpty;
 
+  /// Whether the user keeps the details panel docked, selection or not.
+  bool get detailsPinned => _detailsOpen;
+
   List<DriveFile> get videos => _queryResult?.files ?? const <DriveFile>[];
   List<SubfolderCard> get subfolders =>
       _queryResult?.subfolders ?? const <SubfolderCard>[];

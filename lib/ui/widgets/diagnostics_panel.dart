@@ -304,14 +304,34 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListenableBuilder(
-          listenable: watch ?? _noWatch,
-          builder: (_, _) => _group('Network', _network()),
+        // The same recessed well as the command preview and the mount log.
+        Container(
+          margin: const EdgeInsets.only(bottom: GlassSpace.sm),
+          padding: const EdgeInsets.fromLTRB(
+            GlassSpace.md,
+            GlassSpace.md,
+            GlassSpace.md,
+            GlassSpace.xs,
+          ),
+          decoration: BoxDecoration(
+            color: widget.palette.wellSurface,
+            borderRadius: BorderRadius.circular(GlassRadii.control),
+            border: Border.all(color: widget.palette.hairlineBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListenableBuilder(
+                listenable: watch ?? _noWatch,
+                builder: (_, _) => _group('Network', _network()),
+              ),
+              _group('Remote', _remote),
+              _group('Auth', _auth),
+              _group('Mount health', _mount),
+              _group('Config', _config),
+            ],
+          ),
         ),
-        _group('Remote', _remote),
-        _group('Auth', _auth),
-        _group('Mount health', _mount),
-        _group('Config', _config),
         Wrap(
           spacing: 8,
           children: [

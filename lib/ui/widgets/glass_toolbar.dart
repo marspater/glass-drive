@@ -390,8 +390,11 @@ class _HistoryNavButtonState extends State<_HistoryNavButton> {
             decoration: BoxDecoration(
               color: (widget.enabled && hovered)
                   ? palette.controlHoverSurface
+                  // Scale the token's own alpha: setting it makes solid white.
                   : palette.controlSurface.withValues(
-                      alpha: widget.enabled ? 1.0 : 0.45,
+                      alpha:
+                          palette.controlSurface.a *
+                          (widget.enabled ? 1.0 : 0.45),
                     ),
               borderRadius: BorderRadius.circular(GlassRadii.small),
               border: Border.all(

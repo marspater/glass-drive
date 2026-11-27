@@ -22,6 +22,7 @@ import '../../data/rclone_rc_client.dart' show RcException, RcloneRcClient;
 import '../../data/smart_folder_rules.dart';
 import '../../data/task_centre.dart';
 import '../../data/thumbnail_fetcher.dart';
+import '../../data/thumbnail_quality_runner.dart' show thumbQualityKind;
 import '../../data/transfer_runner.dart';
 import '../../data/upload_service.dart';
 import '../theme/drive_glass_theme.dart';
@@ -869,8 +870,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     bool? previewPanelOpen,
     double? previewPanelWidth,
     bool? foldersFirst,
+    bool? fixThumbnails,
   }) {
     _uiPreferences = _uiPreferences.copyWith(
+      fixThumbnails: fixThumbnails,
       defaultSort: defaultSort,
       recursiveDefault: recursiveDefault,
       cardMinWidth: cardMinWidth,
@@ -885,6 +888,40 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } else {
       unawaited(_persistUiPreferences());
     }
+  }
+
+  bool get fixThumbnails => _uiPreferences.fixThumbnails;
+
+  /// Settings > Fix thumbnails. On: score cached thumbnails in the background
+  /// (a local check; only a poor one samples frames from its video) and keep
+  /// doing so as new ones arrive. Off: drop what is still queued.
+  void setFixThumbnails(bool on) {
+    if (on == fixThumbnails) return;
+    updateUiPreferences(fixThumbnails: on);
+    _notify();
+    if (on) {
+      _queueThumbnailFix();
+    } else {
+      for (final t in taskCentre.live.toList()) {
+        if (t.kind == thumbQualityKind) taskCentre.cancel(t.id);
+      }
+    }
+  }
+
+  /// The next batch of unscored thumbnails, when the setting is on.
+  void _queueThumbnailFix() {
+    if (!fixThumbnails || _disposed) return;
+    unawaited(
+      libraryService.queueThumbnailQualityScan().then(
+        (_) {},
+        onError: (Object e, StackTrace st) => AppLogger.instance.error(
+          'GalleryController',
+          'Thumbnail fix scan could not be queued',
+          e,
+          st,
+        ),
+      ),
+    );
   }
 
   void _persistUiPreferencesSoon() {
@@ -1084,6 +1121,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _refreshingAll = false;
       done.complete();
     }
+    // shortcut: a thumbnail that cannot be scored stays unscored and is
+    // queued again on each refresh; give it a "failed" mark if that shows up.
+    _queueThumbnailFix();
   }
 
   bool _refreshingAll = false;
@@ -2039,19 +2079,40 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await hostBridge.showQuickLookFiles(paths, initialIndex: initialIndex);
   }
 
-  Future<List<OpenWithApp>> getOpenWithApps(DriveFile file) async {
+  // Apps depend on the file type, not the file: one lookup per extension.
+  final _openWithByExt = <String, List<OpenWithApp>>{};
+
+  /// The apps that can open [file]. With [wait] false (a context menu, which
+  /// must appear at once) a type not seen yet answers empty and is looked up
+  /// in the background for the next time.
+  Future<List<OpenWithApp>> getOpenWithApps(
+    DriveFile file, {
+    bool wait = true,
+  }) async {
     if (file.isGoogleWorkspaceFile ||
         !file.inMyDrive ||
         file.relPath.isEmpty) {
       return const <OpenWithApp>[];
     }
-    final mounted = await mountController.ensureMounted();
-    if (_disposed || !mounted) return const <OpenWithApp>[];
-    final localPath = await libraryService.resolveLocalFilePath(file.relPath);
-    if (_disposed || localPath == null || localPath.isEmpty) {
-      return const <OpenWithApp>[];
+    final ext = p.extension(file.name).toLowerCase();
+    final cached = _openWithByExt[ext];
+    if (cached != null) return cached;
+    Future<List<OpenWithApp>> lookUp() async {
+      // No ensureMounted: a right-click must never restart the mount.
+      final localPath = await libraryService.resolveLocalFilePath(
+        file.relPath,
+      );
+      if (_disposed || localPath == null || localPath.isEmpty) {
+        return const <OpenWithApp>[];
+      }
+      final apps = await hostBridge.getOpenWithApps(localPath);
+      if (apps.isNotEmpty) _openWithByExt[ext] = apps;
+      return apps;
     }
-    return hostBridge.getOpenWithApps(localPath);
+
+    if (wait) return lookUp();
+    unawaited(lookUp().then((_) {}, onError: (Object _) {}));
+    return const <OpenWithApp>[];
   }
 
   Future<bool> openWithApp(DriveFile file, String appPath) async {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -214,6 +215,7 @@ class _DraggableTabPill extends StatefulWidget {
 }
 
 class _DraggableTabPillState extends State<_DraggableTabPill> {
+  bool _closePressed = false;
   bool _hovered = false;
   bool _focused = false;
   bool _dragOver = false;
@@ -290,7 +292,9 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                         ? palette.accentSoft
                         : (_hovered
                               ? palette.controlHoverSurface
-                              : palette.controlSurface.withValues(alpha: 0.55)))),
+                              : palette.controlSurface.withValues(
+                                  alpha: palette.controlSurface.a * 0.55,
+                                )))),
         borderRadius: BorderRadius.circular(GlassRadii.control),
         border: Border.all(
           color: _dragOver || _focused
@@ -337,7 +341,11 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                 key: Key('tab_close_${widget.tab.id}'),
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onClose,
-                child: Padding(
+                // Fires before the pill's own Listener: a press on the
+                // close button must not switch to the tab first.
+                child: Listener(
+                  onPointerDown: (_) => _closePressed = true,
+                  child: Padding(
                   padding: const EdgeInsets.all(2),
                   child: Icon(
                     Icons.close_rounded,
@@ -346,6 +354,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                         ? palette.textPrimary.withValues(alpha: 0.8)
                         : palette.textTertiary,
                   ),
+                ),
                 ),
               ),
             ),
@@ -385,12 +394,26 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
           cursor: SystemMouseCursors.click,
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onSelect,
-            onSecondaryTapDown: (details) =>
-                widget.onSecondaryTap(details.globalPosition),
-            child: _buildPillBody(),
+          // Switch on the press, as macOS tabs do: a mouse moves a pixel
+          // during most clicks, and that pixel starts the reorder drag or
+          // the window drag and cancels a tap.
+          child: Listener(
+            onPointerDown: (event) {
+              final onClose = _closePressed;
+              _closePressed = false;
+              if (!onClose &&
+                  event.buttons == kPrimaryMouseButton &&
+                  !widget.isActive) {
+                widget.onSelect();
+              }
+            },
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.isActive ? null : widget.onSelect,
+              onSecondaryTapDown: (details) =>
+                  widget.onSecondaryTap(details.globalPosition),
+              child: _buildPillBody(),
+            ),
           ),
         ),
       ),

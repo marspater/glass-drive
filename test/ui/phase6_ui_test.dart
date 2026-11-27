@@ -293,7 +293,13 @@ void main() {
           videos: videos,
           folders: const <DriveFolder>[],
         );
-        await pumpGlassDrive(tester, library: library);
+        // Wide enough that all four cards share one row beside the docked
+        // details panel, so their x order shows the sort order.
+        await pumpGlassDrive(
+          tester,
+          library: library,
+          viewport: const Size(1800, 900),
+        );
 
         // Select Name A–Z from Sort menu.
         await tester.tap(find.byKey(const Key('toolbar_sort_button')));

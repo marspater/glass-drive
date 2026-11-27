@@ -1,0 +1,254 @@
+import 'dart:async';
+
+import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/data/task_centre.dart';
+import 'package:drive_glass/ui/state/gallery_controller.dart';
+import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
+import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
+import 'package:drive_glass/ui/widgets/preview_panel.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'fakes.dart';
+
+/// An Open With lookup that never answers, like a stalled mount.
+class _HangingOpenWithBridge extends FakeHostPlatformBridge {
+  int openWithLookups = 0;
+
+  @override
+  Future<List<OpenWithApp>> getOpenWithApps(String filePath) {
+    openWithLookups++;
+    return Completer<List<OpenWithApp>>().future;
+  }
+}
+
+void main() {
+  late FakeDriveLibraryService lib;
+  late FakeHostPlatformBridge host;
+  late TaskCentre centre;
+  late GalleryController c;
+
+  Future<void> pumpShell(
+    WidgetTester tester, {
+    Size size = const Size(1440, 900),
+    FakeHostPlatformBridge? bridge,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    lib = FakeDriveLibraryService();
+    host = bridge ?? FakeHostPlatformBridge();
+    centre = TaskCentre(runners: const []);
+    c = GalleryController(
+      libraryService: lib,
+      hostBridge: host,
+      mountController: FakeMountController(),
+      taskCentre: centre,
+      createFileServices: () =>
+          (ops: FakeFileOps(), uploads: FakeUploads(), drive: FakeShareDrive()),
+    );
+    addTearDown(() async {
+      c.dispose();
+      centre.dispose();
+      await lib.dispose();
+      await host.dispose();
+    });
+    unawaited(c.initialize());
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF007AFF),
+        ),
+        // Bare, as DriveGlassApp mounts it: an outer rebuild on every
+        // controller change would hide parts that fail to listen.
+        home: DriveGlassShell(controller: c, hostBridge: host),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  final card = find.byKey(const Key('video_card_vid_root_4k'));
+  final grid = find.byKey(const Key('gallery_scroll_view'));
+  final panel = find.byKey(const Key('file_details_panel'));
+  final empty = find.byKey(const Key('file_details_empty'));
+  double gridWidth(WidgetTester tester) => tester.getSize(grid).width;
+
+  group('details panel never reflows the grid on selection', () {
+    testWidgets('wide window docks the panel, empty with no selection', (
+      tester,
+    ) async {
+      await pumpShell(tester);
+      expect(empty, findsOneWidget);
+      final before = gridWidth(tester);
+      final cardWidth = tester.getSize(card).width;
+
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(c.selectedIds, contains('vid_root_4k'));
+      expect(panel, findsOneWidget);
+      expect(empty, findsNothing);
+      expect(gridWidth(tester), before);
+      expect(tester.getSize(card).width, cardWidth);
+
+      c.clearSelection();
+      await tester.pumpAndSettle();
+      expect(empty, findsOneWidget);
+      expect(gridWidth(tester), before);
+      expect(tester.getSize(card).width, cardWidth);
+    });
+
+    testWidgets('narrow window floats the panel only for a selection', (
+      tester,
+    ) async {
+      await pumpShell(tester, size: const Size(1100, 800));
+      expect(panel, findsNothing);
+      final before = gridWidth(tester);
+
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
+      expect(empty, findsNothing);
+      expect(gridWidth(tester), before);
+
+      c.clearSelection();
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(gridWidth(tester), before);
+    });
+
+    testWidgets('toggling the preview panel re-lays out the grid', (
+      tester,
+    ) async {
+      await pumpShell(tester);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
+      final docked = gridWidth(tester);
+
+      c.togglePreviewPanel();
+      await tester.pumpAndSettle();
+      expect(c.previewPanelOpen, isTrue);
+      expect(panel, findsNothing);
+      // No stale details gutter is left between the grid and the preview.
+      expect(
+        tester.getTopRight(grid).dx,
+        closeTo(tester.getTopLeft(find.byType(PreviewPanel)).dx, 1),
+      );
+
+      c.togglePreviewPanel();
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
+      expect(gridWidth(tester), docked);
+    });
+  });
+
+  testWidgets('a context menu does not wait for the Open With lookup', (
+    tester,
+  ) async {
+    final bridge = _HangingOpenWithBridge();
+    await pumpShell(tester, bridge: bridge);
+
+    await tester.tap(card, buttons: kSecondaryMouseButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(bridge.contextMenuCalls, hasLength(1));
+    expect(bridge.contextMenuCalls.single.openWithApps, isEmpty);
+    expect(bridge.openWithLookups, 1);
+  });
+
+  group('tab strip', () {
+    Future<void> pumpTwoTabs(WidgetTester tester) async {
+      await pumpShell(tester);
+      c.newTab();
+      await tester.pumpAndSettle();
+      c.selectTab(0);
+      await tester.pumpAndSettle();
+      expect(c.tabs, hasLength(2));
+      expect(c.activeTabIndex, 0);
+    }
+
+    Finder pill(int i) => find.byKey(Key('tab_item_${c.tabs[i].id}'));
+
+    testWidgets('a press activates an inactive tab even if the mouse moves', (
+      tester,
+    ) async {
+      await pumpTwoTabs(tester);
+      final gesture = await tester.startGesture(
+        tester.getCenter(pill(1)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      expect(c.activeTabIndex, 1);
+      await gesture.moveBy(const Offset(8, 2));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(c.activeTabIndex, 1);
+    });
+
+    testWidgets('a press on an inactive tab close button does not switch', (
+      tester,
+    ) async {
+      await pumpTwoTabs(tester);
+      final secondId = c.tabs[1].id;
+      final firstId = c.tabs[0].id;
+      // The close button of an inactive tab shows on hover.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(pill(1)));
+      addTearDown(mouse.removePointer);
+      await tester.pumpAndSettle();
+      final close = find.byKey(Key('tab_close_$secondId'));
+      expect(close, findsOneWidget);
+
+      await mouse.moveTo(tester.getCenter(close));
+      await tester.pump();
+      await mouse.down(tester.getCenter(close));
+      await tester.pump();
+      expect(c.activeTabIndex, 0);
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(c.tabs.map((t) => t.id), <String>[firstId]);
+      expect(c.activeTab.id, firstId);
+    });
+
+    testWidgets('an inactive pill is fainter than the control surface', (
+      tester,
+    ) async {
+      await pumpTwoTabs(tester);
+      final palette = DriveGlassPalette.of(tester.element(pill(1)));
+      final body = tester.widget<AnimatedContainer>(
+        find.descendant(of: pill(1), matching: find.byType(AnimatedContainer))
+            .first,
+      );
+      final color = (body.decoration! as BoxDecoration).color!;
+      expect(color.a, lessThan(palette.controlSurface.a));
+    });
+  });
+
+  testWidgets('disabled Back/Forward stay fainter than the control surface', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    expect(c.canGoBack, isFalse);
+    expect(c.canGoForward, isFalse);
+    for (final key in const <Key>[
+      Key('toolbar_back_button'),
+      Key('toolbar_forward_button'),
+    ]) {
+      final button = find.byKey(key);
+      final palette = DriveGlassPalette.of(tester.element(button));
+      final box = tester.widget<AnimatedContainer>(
+        find.descendant(of: button, matching: find.byType(AnimatedContainer))
+            .first,
+      );
+      final color = (box.decoration! as BoxDecoration).color!;
+      expect(color.a, lessThan(palette.controlSurface.a), reason: '$key');
+    }
+  });
+}

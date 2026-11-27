@@ -594,7 +594,7 @@ void main() {
           env.host.nextContextMenuResult = null;
 
           // Keyboard ⌃⌘6 -> Shared scope -> Space shows the web-only file in
-          // the docked details panel; Esc clears the selection and hides it.
+          // the docked details panel; Esc clears the selection and empties it.
           await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
           await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
           await tester.sendKeyEvent(LogicalKeyboardKey.digit6);
@@ -617,7 +617,9 @@ void main() {
 
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await tester.pumpAndSettle();
-          expect(find.byKey(const Key('file_details_panel')), findsNothing);
+          // 1440 wide: the panel stays docked, so the grid does not reflow.
+          expect(find.byKey(const Key('file_details_empty')), findsOneWidget);
+          expect(find.byKey(const Key('details_value_Sync status')), findsNothing);
 
           // Empty state with Browse My Drive action.
           await tester.enterText(

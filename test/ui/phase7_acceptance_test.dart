@@ -615,6 +615,18 @@ void main() {
       env.library.failCandidateSampling = true;
 
       // Select dup_keep (thumbScore = 0.14 -> Low quality) and open Choose Thumbnail….
+      // The docked details panel narrows the grid, so it sits below the fold.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('video_card_dup_keep')),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('gallery_scroll_view')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('video_card_dup_keep')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('details_choose_thumbnail')));

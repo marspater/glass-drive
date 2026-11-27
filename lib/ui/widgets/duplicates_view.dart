@@ -326,6 +326,7 @@ class DuplicatesView extends StatefulWidget {
     this.onRescan,
     this.onSyncNow,
     this.onVerifyHash,
+    this.onOpenFile,
     this.topInset = GlassToolbar.height + GlassSpace.xl,
   });
 
@@ -338,6 +339,9 @@ class DuplicatesView extends StatefulWidget {
   final VoidCallback? onRescan;
   final VoidCallback? onSyncNow;
   final void Function(DuplicateGroupItem group)? onVerifyHash;
+
+  /// Opens (plays) the file of a double-clicked row.
+  final void Function(String fileId)? onOpenFile;
   final double topInset;
 
   @override
@@ -898,7 +902,14 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             ),
             const SizedBox(width: GlassSpace.smPlus),
             Expanded(
-              child: Column(
+              // Not on the checkbox: a double-tap there would delay its tap.
+              child: GestureDetector(
+                key: Key('dup_open_${file.id}'),
+                behavior: HitTestBehavior.opaque,
+                onDoubleTap: widget.onOpenFile == null
+                    ? null
+                    : () => widget.onOpenFile!(file.id),
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Wrap(
@@ -961,6 +972,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     ),
                   ),
                 ],
+              ),
               ),
             ),
             if (file.shared)

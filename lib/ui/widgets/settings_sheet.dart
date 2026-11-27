@@ -842,6 +842,22 @@ class SettingsSheetState extends State<SettingsSheet> {
         ),
         const SizedBox(height: GlassSpace.md),
         _SettingsSectionCard(
+          title: 'Thumbnails',
+          palette: palette,
+          child: _SettingsSwitchRow(
+            key: const Key('settings_fix_thumbnails'),
+            title: 'Fix thumbnails',
+            subtitle:
+                'Check thumbnails in the background and replace black, '
+                'blurry or blank ones with a better frame from the video',
+            value: controller.fixThumbnails,
+            palette: palette,
+            live: true,
+            onChanged: controller.setFixThumbnails,
+          ),
+        ),
+        const SizedBox(height: GlassSpace.md),
+        _SettingsSectionCard(
           title: 'Remote, Mount Host & Paths',
           palette: palette,
           child: Column(
@@ -2071,6 +2087,7 @@ class _IntSliderRow extends StatelessWidget {
 
 class _SettingsSwitchRow extends StatelessWidget {
   const _SettingsSwitchRow({
+    super.key,
     required this.title,
     required this.subtitle,
     required this.value,

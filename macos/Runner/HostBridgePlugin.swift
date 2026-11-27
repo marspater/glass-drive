@@ -481,6 +481,7 @@ final class HostBridgePlugin: NSObject {
         }
         if let event = dragEvent {
           window.performDrag(with: event)
+          (window as? MainFlutterWindow)?.resyncFlutterMouseButtons()
         }
         result(nil)
       }
@@ -751,6 +752,7 @@ final class HostBridgePlugin: NSObject {
       let didSelect = withExtendedLifetime(target) {
         menu.popUp(positioning: nil, at: location, in: contentView)
       }
+      (self.window as? MainFlutterWindow)?.resyncFlutterMouseButtons()
       result(didSelect ? target.selectedValue : nil)
     }
   }
@@ -1300,5 +1302,13 @@ extension HostBridgePlugin: NSDraggingSource {
     @unknown default:
       return .copy
     }
+  }
+
+  func draggingSession(
+    _ session: NSDraggingSession,
+    endedAt screenPoint: NSPoint,
+    operation: NSDragOperation
+  ) {
+    (window as? MainFlutterWindow)?.resyncFlutterMouseButtons()
   }
 }

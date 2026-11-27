@@ -85,7 +85,88 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     default:
       break
     }
+    if routeTitlebarEventToFlutter(event) { return }
     super.sendEvent(event)
+  }
+
+  // Presses that AppKit's title bar took for itself and we gave to Flutter instead.
+  private var titlebarLeftPress = false
+  private var titlebarRightPress = false
+
+  /// The transparent title bar lies above the Flutter view and takes every
+  /// press in its band, so the tab strip drawn under it never saw a click.
+  /// Presses there (not on the traffic lights) go to Flutter, which starts
+  /// the window drag itself from empty areas.
+  private func routeTitlebarEventToFlutter(_ event: NSEvent) -> Bool {
+    guard let flutter = contentViewController as? FlutterViewController else { return false }
+    switch event.type {
+    case .leftMouseDown, .rightMouseDown:
+      guard !styleMask.contains(.fullScreen),
+            let content = contentView,
+            let themeFrame = content.superview,
+            let hit = themeFrame.hitTest(event.locationInWindow),
+            !hit.isDescendant(of: content),
+            !(hit is NSControl)
+      else { return false }
+      if event.type == .leftMouseDown {
+        if event.clickCount == 2 {
+          // Keep the system's double-click on the title bar (zoom or minimize).
+          return false
+        }
+        titlebarLeftPress = true
+        flutter.mouseDown(with: event)
+      } else {
+        titlebarRightPress = true
+        flutter.rightMouseDown(with: event)
+      }
+      return true
+    case .leftMouseDragged where titlebarLeftPress:
+      flutter.mouseDragged(with: event)
+      return true
+    case .leftMouseUp where titlebarLeftPress:
+      titlebarLeftPress = false
+      flutter.mouseUp(with: event)
+      return true
+    case .rightMouseDragged where titlebarRightPress:
+      flutter.rightMouseDragged(with: event)
+      return true
+    case .rightMouseUp where titlebarRightPress:
+      titlebarRightPress = false
+      flutter.rightMouseUp(with: event)
+      return true
+    default:
+      return false
+    }
+  }
+
+  /// A window drag, a file drag and a context menu each run their own event
+  /// loop and swallow the mouse-up. Flutter then believes the button is still
+  /// held and ignores the next clicks. Tell it about every button that is up.
+  func resyncFlutterMouseButtons() {
+    guard let flutter = contentViewController as? FlutterViewController else { return }
+    let pressed = NSEvent.pressedMouseButtons
+    func up(_ type: NSEvent.EventType) -> NSEvent? {
+      NSEvent.mouseEvent(
+        with: type,
+        location: mouseLocationOutsideOfEventStream,
+        modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: windowNumber,
+        context: nil,
+        eventNumber: 0,
+        clickCount: 1,
+        pressure: 0
+      )
+    }
+    if pressed & 1 == 0 {
+      titlebarLeftPress = false
+      lastLeftMouseEvent = nil
+      if let e = up(.leftMouseUp) { flutter.mouseUp(with: e) }
+    }
+    if pressed & 2 == 0 {
+      titlebarRightPress = false
+      if let e = up(.rightMouseUp) { flutter.rightMouseUp(with: e) }
+    }
   }
 
   override func layoutIfNeeded() {

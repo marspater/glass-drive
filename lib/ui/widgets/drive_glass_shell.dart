@@ -533,23 +533,34 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     );
   }
 
-  bool _showsDetails(GalleryController c) =>
+  bool _detailsPinned(GalleryController c) =>
       c.activeSection == WorkspaceSection.browser &&
       !c.previewPanelOpen &&
-      c.detailsOpen &&
-      (c.selectedFolders.isNotEmpty || c.selectedFiles.isNotEmpty);
+      c.detailsPinned;
 
-  /// The docked File details panel for the selection, or null.
+  /// Below this window width a docked panel would leave the grid one column.
+  static const double _dockDetailsMinWidth = 1200;
+
+  /// Whether the details panel keeps its own gutter beside the grid. The
+  /// answer never depends on the selection, so a click cannot reflow the
+  /// grid under the pointer: wide windows always reserve it, narrow ones
+  /// never do and float the panel over the grid instead.
+  bool _detailsReserveSpace(BuildContext context, GalleryController c) =>
+      _detailsPinned(c) &&
+      MediaQuery.sizeOf(context).width >= _dockDetailsMinWidth;
+
+  /// The File details panel, or null.
   Widget? _detailsPanel(GalleryController c, DriveGlassPalette palette) {
-    if (c.activeSection != WorkspaceSection.browser ||
-        c.previewPanelOpen ||
-        !c.detailsOpen) {
-      return null;
-    }
+    if (!_detailsPinned(c)) return null;
     final folders = c.selectedFolders;
     final files = c.selectedFiles;
+    // Floating over a narrow window, it shows only for a selection.
+    if (folders.isEmpty &&
+        files.isEmpty &&
+        !_detailsReserveSpace(context, c)) {
+      return null;
+    }
     final count = folders.length + files.length;
-    if (count == 0) return null;
     final inTrash = c.query.scope == LibraryScope.trash;
     final ids = c.selectedIds;
     final file = count == 1 ? files.firstOrNull : null;
@@ -661,7 +672,19 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
             ]),
             builder: (context, _) => _buildGridLayer(controller),
           ),
-          builder: (context, grid) => _buildChrome(context, grid!),
+          // The panel inset lives here, where app and browser changes are
+          // both heard, so toggling the preview panel re-lays out the grid.
+          builder: (context, grid) => _buildChrome(
+            context,
+            Padding(
+              padding: EdgeInsets.only(
+                right: _detailsReserveSpace(context, controller)
+                    ? _detailsInset
+                    : 0,
+              ),
+              child: grid,
+            ),
+          ),
         );
       },
     );
@@ -686,9 +709,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
     // Cross-fade view transitions across scope/folder/tab switches.
     return Padding(
-      padding: EdgeInsets.only(
-        right: _showsDetails(controller) ? _detailsInset : 0,
-      ),
+      padding: EdgeInsets.zero,
       child: AnimatedSwitcher(
         duration: GlassMotion.base,
         switchInCurve: GlassMotion.standard,
@@ -766,6 +787,14 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       },
       onMoveToTrash: (ids) async {
         await controller.trashConfirmedDuplicates(ids);
+      },
+      onOpenFile: (id) {
+        final file = <DriveFile?>[
+          for (final g in scan?.groups ?? const <DuplicateGroup>[])
+            for (final f in g.files)
+              if (f.id == id) f,
+        ].firstOrNull;
+        if (file != null) unawaited(controller.openFile(file));
       },
     );
   }
@@ -1947,8 +1976,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                   density: density,
                                   matchedTerms: matchedTerms,
                                   hostBridge: hostBridge,
-                                  onLoadOpenWithApps: () =>
-                                      controller.getOpenWithApps(video),
+                                  onLoadOpenWithApps: () => controller
+                                      .getOpenWithApps(video, wait: false),
                                   onOpenWithApp: (appPath) => unawaited(
                                     controller.openWithApp(video, appPath),
                                   ),

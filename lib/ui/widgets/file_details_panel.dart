@@ -162,6 +162,21 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                 ],
               ),
               const SizedBox(height: GlassSpace.md),
+              // The panel stays docked with nothing selected, so selecting
+              // never changes the grid's width under the pointer.
+              if (widget.count == 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: GlassSpace.lg),
+                  child: Text(
+                    'Select a file or folder to see its details.',
+                    key: const Key('file_details_empty'),
+                    style: TextStyle(
+                      fontSize: GlassType.body,
+                      color: palette.textTertiary,
+                    ),
+                  ),
+                )
+              else ...<Widget>[
               ClipRRect(
                 borderRadius: BorderRadius.circular(GlassRadii.menu),
                 child: AspectRatio(aspectRatio: 16 / 10, child: widget.preview),
@@ -260,6 +275,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                     ),
                 ],
               ),
+              ],
             ],
           ),
         ),
