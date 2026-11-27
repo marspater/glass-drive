@@ -95,8 +95,9 @@ class _RubberBandAreaState extends State<RubberBandArea> {
   }
 
   void _down(PointerDownEvent e) {
-    if (e.kind != PointerDeviceKind.mouse || e.buttons != kPrimaryButton)
+    if (e.kind != PointerDeviceKind.mouse || e.buttons != kPrimaryButton) {
       return;
+    }
     final p = _box.globalToLocal(e.position);
     if (_itemRects().any((i) => i.rect.contains(p))) return;
     _start = p;

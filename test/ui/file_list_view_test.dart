@@ -138,8 +138,7 @@ void main() {
     await tester.pumpWidget(
       host(
         RubberBandArea(
-          onHits: (hits, {required additive}) =>
-              sel.rubberBand(hits, additive: additive),
+          onHits: sel.rubberBand,
           onEnd: sel.endRubberBand,
           child: FileListView(
             files: files,
