@@ -267,10 +267,12 @@ class DriveApiClient implements DriveItemProbe {
         'pageSize': '1',
         'spaces': 'drive',
         'includeItemsFromAllDrives': 'true',
-        if (page != null) 'pageToken': page,
+        'pageToken': ?page,
       });
       if (result['incompleteSearch'] == true || result['files'] is! List ||
-          (result['files'] as List).isNotEmpty) return false;
+          (result['files'] as List).isNotEmpty) {
+        return false;
+      }
       page = result['nextPageToken'] as String?;
     } while (page != null && page.isNotEmpty);
     return true;
@@ -284,7 +286,9 @@ class DriveApiClient implements DriveItemProbe {
     final size = int.tryParse(data['size']?.toString() ?? '');
     final modified = data['modifiedTime'] as String?;
     if (data['id'] != fileId || data['trashed'] != false ||
-        version == null || version.isEmpty || size == null || modified == null) return null;
+        version == null || version.isEmpty || size == null || modified == null) {
+      return null;
+    }
     return (version: version, size: size, modifiedTime: modified);
   }
 
@@ -293,7 +297,7 @@ class DriveApiClient implements DriveItemProbe {
     final uri = Uri.https('www.googleapis.com', '/drive/v3/files/${Uri.encodeComponent(fileId)}',
       {'alt': 'media', 'supportsAllDrives': 'true'});
     for (var attempt = 0; attempt < 2; attempt++) {
-      await _gate.acquire(write: false);
+      await _gate.acquire();
       final token = await _tokens.getToken(forceRefresh: attempt > 0);
       final response = await _client.send(http.Request('GET', uri)
         ..headers['Authorization'] = 'Bearer $token').timeout(const Duration(seconds: 30));

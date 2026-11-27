@@ -369,10 +369,13 @@ void main() {
       final cardCenter = tester.getCenter(
         find.byKey(const Key('video_card_vid_root_4k')),
       );
+      env.host.nextContextMenuResult = 'choose_thumbnail';
       await tester.tapAt(cardCenter, buttons: kSecondaryMouseButton);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Choose Thumbnail…').last);
-      await tester.pumpAndSettle();
+      expect(
+        env.host.contextMenuCalls.last.items.map((e) => e.title),
+        contains('Choose Thumbnail…'),
+      );
       expect(find.byKey(const Key('custom_thumbnail_sheet')), findsOneWidget);
     },
   );

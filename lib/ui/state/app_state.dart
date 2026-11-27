@@ -12,11 +12,13 @@ import '../../core/platform/macos_mount_controller.dart'
 import '../../core/platform/open_panel.dart' as open_panel;
 import '../../core/services/drive_library_service.dart';
 import '../../core/tasks/task_models.dart';
+import '../../data/bulk_rename_engine.dart';
 import '../../data/drive_api_client.dart';
 import '../../data/file_operations_service.dart';
 import '../../data/operation_journal.dart' show OpExecutionError;
 import '../../data/network_watch.dart' show NetworkWatch;
 import '../../data/rclone_rc_client.dart' show RcException, RcloneRcClient;
+import '../../data/smart_folder_rules.dart';
 import '../../data/task_centre.dart';
 import '../../data/thumbnail_fetcher.dart';
 import '../../data/transfer_runner.dart';
@@ -25,6 +27,7 @@ import '../theme/drive_glass_theme.dart';
 import '../widgets/conflict_dialog.dart' show ConflictDialogAction;
 import '../widgets/thumbnail_image.dart';
 import 'browser_state.dart';
+import 'tab_state.dart';
 
 /// Top-level workspace section displayed in the main pane.
 enum WorkspaceSection { browser, duplicates, analytics, cleanup }
@@ -81,7 +84,7 @@ typedef ConflictPrompt = Future<ConflictPromptAnswer?> Function(
 /// settings, banners). Narrower signals: [toasts], [hudVisible],
 /// [transferTicks] (every transfer change, byte progress included) and
 /// [activeBrowser].
-class AppState extends ChangeNotifier {
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
   AppState({
     required this.libraryService,
     required this.hostBridge,
@@ -94,11 +97,18 @@ class AppState extends ChangeNotifier {
     this.createFileServices,
     Future<List<String>> Function()? chooseUploadItems,
     this.chooseCustomThumbnailImage,
-  }) : _syncStatus = libraryService.currentSyncStatus,
+    ThemeMode? initialThemeMode,
+  }) : _initialThemeMode = initialThemeMode,
+       themeModeNotifier = ValueNotifier<ThemeMode>(
+         initialThemeMode ?? ThemeMode.system,
+       ),
+       _syncStatus = libraryService.currentSyncStatus,
        _chooseUploadItems = chooseUploadItems ?? open_panel.chooseUploadItems {
     _browsers.add(BrowserState(this));
     activeBrowser = ValueNotifier<BrowserState>(_browsers.first);
   }
+
+  final ThemeMode? _initialThemeMode;
 
   final DriveLibraryService libraryService;
   final HostPlatformBridge hostBridge;
@@ -139,6 +149,14 @@ class AppState extends ChangeNotifier {
   DiagnosticsSource? diagnostics;
 
   static const Duration syncAutoDismissDuration = Duration(seconds: 4);
+  static const double minSidebarWidth = UiPreferences.minSidebarWidth;
+  static const double maxSidebarWidth = UiPreferences.maxSidebarWidth;
+  static const double defaultSidebarWidth = UiPreferences.defaultSidebarWidth;
+  static const double minPreviewPanelWidth = UiPreferences.minPreviewPanelWidth;
+  static const double maxPreviewPanelWidth = UiPreferences.maxPreviewPanelWidth;
+  static const double defaultPreviewPanelWidth =
+      UiPreferences.defaultPreviewPanelWidth;
+  static const int maxClosedTabsHistory = 20;
 
   /// Dedicated Display P3 accent notifier — consumed ONLY at the `MaterialApp`
   /// root so selection, search, scroll, or sync updates never rebuild themes.
@@ -146,9 +164,13 @@ class AppState extends ChangeNotifier {
     DriveGlassPalette.defaultAccentP3,
   );
 
+  /// Dedicated appearance mode notifier consumed at the `MaterialApp` root.
+  final ValueNotifier<ThemeMode> themeModeNotifier;
+
   StreamSubscription<P3ColorData>? _accentP3Sub;
   StreamSubscription<int>? _accentArgbSub;
   StreamSubscription<SyncStatus>? _syncSub;
+  StreamSubscription<List<String>>? _droppedFilesSub;
 
   Timer? _syncAutoDismissTimer;
   final Map<int, Timer> _toastTimers = <int, Timer>{};
@@ -165,6 +187,8 @@ class AppState extends ChangeNotifier {
   int _duplicatesToken = 0;
   int _analyticsToken = 0;
   int _cleanupToken = 0;
+  int _tagsToken = 0;
+  int _smartFoldersToken = 0;
 
   // Re-entrancy guards.
   bool _isSyncTriggerBusy = false;
@@ -177,6 +201,8 @@ class AppState extends ChangeNotifier {
 
   bool _disposed = false;
   bool _wasSyncRunning = false;
+  bool _observerRegistered = false;
+  AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
 
   /// Active main-pane workspace section (browser grid vs Phase 7 tools).
   final ValueNotifier<WorkspaceSection> activeSectionNotifier =
@@ -204,16 +230,30 @@ class AppState extends ChangeNotifier {
 
   /// Live download tasks plus cancelled ones, in first-seen order.
   final Map<int, TaskRecord> _transfers = <int, TaskRecord>{};
+  final Map<int, TaskState> _previousTransferStates = <int, TaskState>{};
   int _transfersSig = 0;
   int _transfersShape = 0;
   bool _thumbsBusy = false;
   Timer? _thumbsSettledTimer;
   bool _rcRemountNeeded = false;
+  final Map<String, DriveFile> _openedExternalFiles = <String, DriveFile>{};
   RcloneBackendSettings _backendSettings = RcloneBackendSettings.defaults();
+  UiPreferences _uiPreferences = const UiPreferences();
+  double _sidebarWidth = defaultSidebarWidth;
+  bool _sidebarCollapsed = false;
+  bool _previewPanelOpen = false;
+  double _previewPanelWidth = defaultPreviewPanelWidth;
   List<String> _availableRemotes = const <String>['gdrive'];
   String _recentMountLogs = '';
   MountApplyResult? _lastApplyResult;
   List<String> _recentSearches = const <String>[];
+  List<TagItem> _allTags = const <TagItem>[];
+  List<SmartFolder> _smartFolders = const <SmartFolder>[];
+  List<({String fileId, String newName})>? _lastBulkRenameInverse;
+  String? _lastBulkRenameBatchId;
+  int _nextTabSequence = 2;
+  final List<BrowserTabState> _closedTabs = <BrowserTabState>[];
+  bool _hasRestoredTabsSession = false;
 
   SyncErrorKind _quietErrorKind = SyncErrorKind.none;
   bool _syncBannerDismissed = false;
@@ -259,6 +299,30 @@ class AppState extends ChangeNotifier {
   String? loadError;
 
   Color get accentColor => accentColorNotifier.value;
+  ThemeMode get themeMode => themeModeNotifier.value;
+  double get sidebarWidth => _sidebarWidth;
+  bool get sidebarCollapsed => _sidebarCollapsed;
+  bool get previewPanelOpen => _previewPanelOpen;
+  double get previewPanelWidth => _previewPanelWidth;
+  UiPreferences get uiPreferences => _uiPreferences;
+  List<TagItem> get allTags => List<TagItem>.unmodifiable(_allTags);
+  List<SmartFolder> get smartFolders =>
+      List<SmartFolder>.unmodifiable(_smartFolders);
+  bool get canUndoBulkRename =>
+      _lastBulkRenameInverse != null && _lastBulkRenameInverse!.isNotEmpty &&
+      (_lastBulkRenameBatchId == null || fileOps?.latestUndoBatchId == _lastBulkRenameBatchId);
+  List<BrowserTabState> get tabs => List<BrowserTabState>.unmodifiable(<BrowserTabState>[
+    for (final b in _browsers) b.toTabState(),
+  ]);
+  int get activeTabIndex =>
+      _browsers.indexOf(activeBrowser.value).clamp(0, _browsers.length - 1);
+  BrowserTabState get activeTab => browser.toTabState();
+  bool get canReopenClosedTab => _closedTabs.isNotEmpty;
+  bool get isAppInBackground =>
+      _appLifecycleState == AppLifecycleState.inactive ||
+      _appLifecycleState == AppLifecycleState.hidden ||
+      _appLifecycleState == AppLifecycleState.paused ||
+      _appLifecycleState == AppLifecycleState.detached;
   FolderTreeResult? get folderTree => _folderTree;
   Set<String> get expandedFolderIds =>
       Set<String>.unmodifiable(_expandedFolderIds);
@@ -374,12 +438,22 @@ class AppState extends ChangeNotifier {
 
   // ---- browsers (tabs) ----
 
+  String _allocateTabId() => 'tab_${_nextTabSequence++}';
+
+  void _markOtherTabsStale() {
+    final active = browser;
+    for (final b in _browsers) {
+      if (b != active) b.stale = true;
+    }
+  }
+
   /// Adds a browser on Home; [activate] (default) shows it at once.
   BrowserState openBrowser({bool activate = true}) {
-    final b = BrowserState(this);
+    final b = BrowserState(this, id: _allocateTabId());
     _browsers.add(b);
     if (activate) this.activate(b);
     notifyListeners();
+    unawaited(_persistTabsSession());
     return b;
   }
 
@@ -388,12 +462,7 @@ class AppState extends ChangeNotifier {
   void closeBrowser(BrowserState b) {
     final i = _browsers.indexOf(b);
     if (i < 0 || _browsers.length == 1) return;
-    _browsers.removeAt(i);
-    if (activeBrowser.value == b) {
-      activate(_browsers[i.clamp(0, _browsers.length - 1)]);
-    }
-    notifyListeners();
-    b.dispose();
+    closeTab(i);
   }
 
   /// Shows [b]: requeries it if the index changed since its last query,
@@ -401,11 +470,174 @@ class AppState extends ChangeNotifier {
   void activate(BrowserState b) {
     if (!_browsers.contains(b) || activeBrowser.value == b) return;
     activeBrowser.value = b;
-    if (b.stale) {
+    if (b.stale || b.queryResult == null) {
       unawaited(b.requery());
     } else {
       b.refreshPlaceholders();
       b.updateWindowTitle();
+    }
+    notifyListeners();
+  }
+
+  void newTab({FileQuery? initialQuery}) {
+    final queryToUse =
+        initialQuery ??
+        FileQuery(
+          sort: _uiPreferences.defaultSort,
+          recursive: _uiPreferences.recursiveDefault,
+          foldersFirst: _uiPreferences.foldersFirst,
+        );
+    final created = BrowserState(
+      this,
+      id: _allocateTabId(),
+      initialQuery: queryToUse,
+    );
+    _browsers.add(created);
+    activeBrowser.value = created;
+    notifyListeners();
+    unawaited(_persistTabsSession());
+    unawaited(created.requery());
+  }
+
+  void closeTab(int index) {
+    if (_browsers.length <= 1 || index < 0 || index >= _browsers.length) return;
+    final closingActive = index == activeTabIndex;
+    final removed = _browsers.removeAt(index);
+    _closedTabs.add(removed.toTabState(includeTransient: false));
+    while (_closedTabs.length > maxClosedTabsHistory) {
+      _closedTabs.removeAt(0);
+    }
+    if (closingActive) {
+      final next = _browsers[index.clamp(0, _browsers.length - 1)];
+      activeBrowser.value = next;
+      if (next.stale || next.queryResult == null) {
+        unawaited(next.requery());
+      } else {
+        next.refreshPlaceholders();
+        next.updateWindowTitle();
+      }
+    }
+    notifyListeners();
+    unawaited(_persistTabsSession());
+    removed.dispose();
+  }
+
+  void duplicateTab(int index) {
+    if (index < 0 || index >= _browsers.length) return;
+    final source = _browsers[index];
+    final copy = source.cloneWithId(_allocateTabId());
+    _browsers.insert(index + 1, copy);
+    activeBrowser.value = copy;
+    notifyListeners();
+    unawaited(_persistTabsSession());
+    if (copy.queryResult == null || copy.stale) {
+      unawaited(copy.requery());
+    } else {
+      copy.refreshPlaceholders();
+      copy.updateWindowTitle();
+    }
+  }
+
+  void selectTab(int index) {
+    if (index < 0 || index >= _browsers.length || index == activeTabIndex) {
+      return;
+    }
+    activate(_browsers[index]);
+    unawaited(_persistTabsSession());
+  }
+
+  void selectLastTab() {
+    if (_browsers.isEmpty) return;
+    selectTab(_browsers.length - 1);
+  }
+
+  /// Reorders the tab at [oldIndex] to final list position [newIndex].
+  void reorderTab(int oldIndex, int newIndex) {
+    if (oldIndex < 0 || oldIndex >= _browsers.length) return;
+    final targetIndex = newIndex.clamp(0, _browsers.length - 1);
+    if (oldIndex == targetIndex) return;
+    final moved = _browsers.removeAt(oldIndex);
+    _browsers.insert(targetIndex, moved);
+    notifyListeners();
+    unawaited(_persistTabsSession());
+  }
+
+  void reopenClosedTab() {
+    if (_closedTabs.isEmpty) return;
+    final restored = _closedTabs.removeLast();
+    final created = BrowserState(
+      this,
+      id: restored.id,
+      initialQuery: restored.query,
+      backStack: restored.backStack,
+      forwardStack: restored.forwardStack,
+      scrollOffset: restored.scrollOffset,
+    );
+    _browsers.add(created);
+    activeBrowser.value = created;
+    notifyListeners();
+    unawaited(_persistTabsSession());
+    unawaited(created.requery());
+  }
+
+  void persistTabsSessionSoon() {
+    if (_disposed || _isInitializing) return;
+    unawaited(_persistTabsSession());
+  }
+
+  Future<void> _loadTabsSession() async {
+    try {
+      final raw = await libraryService.getTabsSessionJson();
+      if (_disposed) return;
+      final decoded = TabsSessionData.tryDecode(raw);
+      if (decoded == null || decoded.tabs.isEmpty) return;
+      final oldBrowsers = List<BrowserState>.of(_browsers);
+      _browsers.clear();
+      for (final tab in decoded.tabs) {
+        _browsers.add(
+          BrowserState(
+            this,
+            id: tab.id,
+            initialQuery: tab.query,
+            backStack: tab.backStack,
+            forwardStack: tab.forwardStack,
+            scrollOffset: tab.scrollOffset,
+          ),
+        );
+        final match = RegExp(r'^tab_(\d+)').firstMatch(tab.id);
+        if (match != null) {
+          final parsed = int.tryParse(match.group(1)!) ?? 0;
+          if (parsed >= _nextTabSequence) {
+            _nextTabSequence = parsed + 1;
+          }
+        }
+      }
+      final safeIdx = decoded.activeTabIndex.clamp(0, _browsers.length - 1);
+      activeBrowser.value = _browsers[safeIdx];
+      _hasRestoredTabsSession = true;
+      for (final old in oldBrowsers) {
+        old.dispose();
+      }
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Load tabs session failed',
+        e,
+      );
+    }
+  }
+
+  Future<void> _persistTabsSession() async {
+    if (_disposed) return;
+    try {
+      final json = TabsSessionData.encode(tabs, activeTabIndex);
+      await libraryService.saveTabsSessionJson(json);
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Save tabs session failed',
+        e,
+      );
     }
   }
 
@@ -423,8 +655,14 @@ class AppState extends ChangeNotifier {
         onInactive: flushViewPrefs,
         onDetach: flushViewPrefs,
       );
+      WidgetsBinding.instance.addObserver(this);
+      _observerRegistered = true;
+      _appLifecycleState =
+          WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     } on FlutterError {
       // Plain unit tests run without a widgets binding.
+    } catch (_) {
+      // Safe fallback when invoked without a WidgetsBinding in pure unit tests.
     }
     _accentP3Sub = hostBridge.accentColorP3Changes.listen((p3) {
       _applyAccentColor(colorFromP3Data(p3));
@@ -437,6 +675,10 @@ class AppState extends ChangeNotifier {
 
     _syncSub = libraryService.syncStatusStream.listen(_handleSyncStatus);
     taskCentre.addListener(_onTasksChanged);
+    _droppedFilesSub = hostBridge.droppedFilesStream.listen((paths) {
+      if (_disposed) return;
+      unawaited(handleDroppedFiles(paths));
+    });
 
     try {
       final p3 = await hostBridge.getAccentColorP3();
@@ -463,6 +705,8 @@ class AppState extends ChangeNotifier {
     try {
       await loadBackendSettings();
       await libraryService.initialize();
+      await _loadTabsSession();
+      await _loadUiPreferences();
       await loadViewPrefs();
       _attachFileServices();
       await Future.wait<void>(<Future<void>>[
@@ -471,6 +715,8 @@ class AppState extends ChangeNotifier {
         refreshMountStatus(),
         refreshDriveQuota(),
         loadRecentSearches(),
+        refreshTags(),
+        refreshSmartFolders(),
         browser.requery(),
         taskCentre.restore(),
       ]);
@@ -518,6 +764,175 @@ class AppState extends ChangeNotifier {
       await fileOps?.recoverAtLaunch();
     } catch (e) {
       AppLogger.instance.warn('GalleryController', 'Op recovery failed', e);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appLifecycleState = state;
+    if (state == AppLifecycleState.resumed && _openedExternalFiles.isNotEmpty) {
+      unawaited(checkPendingExternalEdits());
+    }
+  }
+
+  static ThemeMode _themeModeFromAppTheme(AppThemeMode mode) => switch (mode) {
+    AppThemeMode.system => ThemeMode.system,
+    AppThemeMode.light => ThemeMode.light,
+    AppThemeMode.dark => ThemeMode.dark,
+  };
+
+  static AppThemeMode _appThemeFromThemeMode(ThemeMode mode) => switch (mode) {
+    ThemeMode.system => AppThemeMode.system,
+    ThemeMode.light => AppThemeMode.light,
+    ThemeMode.dark => AppThemeMode.dark,
+  };
+
+  Future<void> _loadUiPreferences() async {
+    try {
+      final prefs = await libraryService.getUiPreferences();
+      if (_disposed) return;
+      _uiPreferences = prefs;
+      _sidebarWidth = prefs.sidebarWidth.clamp(minSidebarWidth, maxSidebarWidth);
+      _sidebarCollapsed = prefs.sidebarCollapsed;
+      _previewPanelOpen = prefs.previewPanelOpen;
+      _previewPanelWidth = prefs.previewPanelWidth.clamp(
+        minPreviewPanelWidth,
+        maxPreviewPanelWidth,
+      );
+      if (!_hasRestoredTabsSession) {
+        browser.applyUiPreferences(prefs);
+      }
+      if (_initialThemeMode == null) {
+        final loadedTheme = _themeModeFromAppTheme(prefs.themeMode);
+        if (themeModeNotifier.value != loadedTheme) {
+          themeModeNotifier.value = loadedTheme;
+        }
+      }
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Load UI preferences failed',
+        e,
+      );
+    }
+  }
+
+  Future<void> _persistUiPreferences() async {
+    if (_disposed) return;
+    try {
+      await libraryService.saveUiPreferences(_uiPreferences);
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Save UI preferences failed',
+        e,
+      );
+    }
+  }
+
+  void updateUiPreferences({
+    VideoSort? defaultSort,
+    bool? recursiveDefault,
+    double? cardMinWidth,
+    bool? sidebarCollapsed,
+    bool? previewPanelOpen,
+    double? previewPanelWidth,
+    bool? foldersFirst,
+  }) {
+    _uiPreferences = _uiPreferences.copyWith(
+      defaultSort: defaultSort,
+      recursiveDefault: recursiveDefault,
+      cardMinWidth: cardMinWidth,
+      sidebarCollapsed: sidebarCollapsed,
+      previewPanelOpen: previewPanelOpen,
+      previewPanelWidth: previewPanelWidth,
+      foldersFirst: foldersFirst,
+    );
+    unawaited(_persistUiPreferences());
+  }
+
+  void setSidebarCollapsed(bool collapsed) {
+    if (_sidebarCollapsed == collapsed) return;
+    _sidebarCollapsed = collapsed;
+    _uiPreferences = _uiPreferences.copyWith(sidebarCollapsed: collapsed);
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
+
+  void toggleSidebarCollapsed() => setSidebarCollapsed(!_sidebarCollapsed);
+
+  void setPreviewPanelOpen(bool open) {
+    if (_previewPanelOpen == open) return;
+    _previewPanelOpen = open;
+    _uiPreferences = _uiPreferences.copyWith(previewPanelOpen: open);
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
+
+  void togglePreviewPanel() => setPreviewPanelOpen(!_previewPanelOpen);
+
+  void setPreviewPanelWidth(double width) {
+    final clamped = width.clamp(minPreviewPanelWidth, maxPreviewPanelWidth);
+    if ((clamped - _previewPanelWidth).abs() < 0.5) return;
+    _previewPanelWidth = clamped;
+    _uiPreferences = _uiPreferences.copyWith(previewPanelWidth: clamped);
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    final appMode = _appThemeFromThemeMode(mode);
+    final changed =
+        themeModeNotifier.value != mode || _uiPreferences.themeMode != appMode;
+    if (!changed) return;
+    themeModeNotifier.value = mode;
+    _uiPreferences = _uiPreferences.copyWith(themeMode: appMode);
+    _notify();
+    await _persistUiPreferences();
+  }
+
+  void setSidebarWidth(double width) {
+    final clamped = width.clamp(minSidebarWidth, maxSidebarWidth);
+    if ((clamped - _sidebarWidth).abs() < 0.5) return;
+    _sidebarWidth = clamped;
+    _uiPreferences = _uiPreferences.copyWith(sidebarWidth: clamped);
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
+
+  void _notifyDownloadIfBackground(TaskRecord t) {
+    final prev = _previousTransferStates[t.id];
+    final transitionedToDone =
+        t.state == TaskState.done &&
+        (prev == null || prev == TaskState.running || prev == TaskState.queued);
+    final transitionedToError =
+        t.state == TaskState.failed &&
+        (prev == null || prev == TaskState.running || prev == TaskState.queued);
+    if (isAppInBackground) {
+      final fileId = t.args['fileId'] as String? ?? '${t.id}';
+      final name = t.args['name'] as String? ?? fileId;
+      if (transitionedToDone) {
+        unawaited(
+          hostBridge.sendTaskNotification(
+            title: 'Download Complete',
+            body: '$name finished downloading.',
+            identifier: 'download_$fileId',
+          ),
+        );
+      } else if (transitionedToError) {
+        unawaited(
+          hostBridge.sendTaskNotification(
+            title: 'Download Failed',
+            body: t.error ?? 'Failed to download $name.',
+            identifier: 'download_err_$fileId',
+          ),
+        );
+      }
+    }
+    if (t.state.isTerminal) {
+      _previousTransferStates.remove(t.id);
+    } else {
+      _previousTransferStates[t.id] = t.state;
     }
   }
 
@@ -579,24 +994,469 @@ class AppState extends ChangeNotifier {
     if (finishedNow && !nothingChanged) {
       unawaited(refreshAllAfterSync());
     }
+    if (finishedNow && isAppInBackground) {
+      if (status.phase == SyncPhase.done && !nothingChanged) {
+        unawaited(
+          hostBridge.sendTaskNotification(
+            title: 'Glass Drive Sync Complete',
+            body: status.message.isNotEmpty
+                ? status.message
+                : 'Library sync finished.',
+            identifier: 'sync_done',
+          ),
+        );
+      } else if (status.phase == SyncPhase.error) {
+        unawaited(
+          hostBridge.sendTaskNotification(
+            title: 'Glass Drive Sync Failed',
+            body:
+                status.error ??
+                'Check your connection or Google Drive sign-in.',
+            identifier: 'sync_error',
+          ),
+        );
+      }
+    }
   }
 
   /// Refreshes the tree and stats and requeries the active browser; the
   /// others requery when they are next activated.
   Future<void> refreshAllAfterSync() async {
     final active = browser;
-    for (final b in _browsers) {
-      if (b != active) b.stale = true;
-    }
+    _markOtherTabsStale();
     await Future.wait<void>(<Future<void>>[
       refreshFolderTree(),
       refreshStats(),
       refreshDriveQuota(forceRefresh: true),
+      refreshTags(),
+      refreshSmartFolders(),
       active.requery(),
       if (activeSection == WorkspaceSection.duplicates) loadDuplicates(),
       if (activeSection == WorkspaceSection.analytics) loadStorageAnalytics(),
       if (activeSection == WorkspaceSection.cleanup) loadCleanupAssistant(),
     ]);
+  }
+
+  // ---- Phase 6: organize (tags, ratings, color labels, smart folders, star, bulk rename) ----
+
+  Future<void> refreshTags() async {
+    final token = ++_tagsToken;
+    try {
+      final loaded = await libraryService.getAllTags();
+      if (_disposed || token != _tagsToken) return;
+      _allTags = List<TagItem>.unmodifiable(loaded);
+      _notify();
+    } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'Refresh tags failed', e);
+    }
+  }
+
+  Future<void> refreshSmartFolders() async {
+    final token = ++_smartFoldersToken;
+    try {
+      final loaded = await libraryService.getSmartFolders();
+      if (_disposed || token != _smartFoldersToken) return;
+      _smartFolders = List<SmartFolder>.unmodifiable(loaded);
+      if (browser.query.smartFolderId != null) {
+        browser.updateWindowTitle();
+      }
+      _notify();
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Refresh smart folders failed',
+        e,
+      );
+    }
+  }
+
+  Future<SmartFolder?> saveSmartFolder(SmartFolder folder) async {
+    try {
+      final saved = await libraryService.saveSmartFolder(folder);
+      if (_disposed) return saved;
+      await refreshSmartFolders();
+      if (_disposed) return saved;
+      _markOtherTabsStale();
+      if (browser.query.smartFolderId == saved.id) {
+        await browser.requery();
+      } else {
+        _notify();
+      }
+      persistTabsSessionSoon();
+      return saved;
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Save smart folder failed',
+        e,
+        st,
+      );
+      showToast('Failed to save smart folder: $e', isError: true);
+      return null;
+    }
+  }
+
+  Future<void> deleteSmartFolder(int id) async {
+    try {
+      await libraryService.deleteSmartFolder(id);
+      if (_disposed) return;
+      _smartFolders = List<SmartFolder>.unmodifiable(
+        _smartFolders.where((sf) => sf.id != id),
+      );
+      for (final b in _browsers) {
+        if (b != browser) {
+          b.resetDeletedSmartFolder(id);
+        }
+      }
+      if (browser.query.smartFolderId == id) {
+        browser.selectScope(LibraryScope.myDrive);
+      } else {
+        _notify();
+        persistTabsSessionSoon();
+      }
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Delete smart folder failed',
+        e,
+        st,
+      );
+      showToast('Failed to delete smart folder: $e', isError: true);
+    }
+  }
+
+  Future<void> toggleStar(DriveFile file) async {
+    final nextStarred = !file.starred;
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(
+      <String>{file.id},
+      (f) => f.copyWith(starred: nextStarred),
+    );
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      final ops = fileOps;
+      if (ops != null) {
+        final result = await ops.star(<String>[file.id], nextStarred);
+        final settled = await result.settled;
+        if (_disposed) return;
+        if (!settled) {
+          if (_browsers.contains(origin)) {
+            origin.restoreFileSnapshots(
+              previousById,
+              fileIdFallback: file.id,
+              rollback: (f) => f.copyWith(starred: file.starred),
+            );
+          }
+          showToast(
+            'Failed to update favorite for "${file.name}".',
+            isError: true,
+          );
+          return;
+        }
+      } else {
+        await libraryService.setFileStarred(file.id, nextStarred);
+      }
+      if (_disposed) return;
+
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Toggle star failed for ${file.id}',
+        e,
+        st,
+      );
+      if (_disposed) return;
+      if (_browsers.contains(origin)) {
+        origin.restoreFileSnapshots(
+          previousById,
+          fileIdFallback: file.id,
+          rollback: (f) => f.copyWith(starred: file.starred),
+        );
+      }
+      showToast('Failed to update favorite: $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
+    }
+  }
+
+  Future<void> setRating(List<DriveFile> files, int rating) async {
+    if (files.isEmpty) return;
+    final clamped = rating.clamp(0, 5);
+    final targetIds = <String>{for (final f in files) f.id};
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(
+      targetIds,
+      (f) => f.copyWith(rating: clamped),
+    );
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      await libraryService.setFilesRating(
+        targetIds.toList(growable: false),
+        clamped,
+      );
+      if (_disposed) return;
+
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'Set rating failed', e, st);
+      if (_disposed) return;
+      if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
+      showToast('Failed to update rating: $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
+    }
+  }
+
+  Future<void> setColorLabel(
+    List<DriveFile> files,
+    String? colorLabel,
+  ) async {
+    if (files.isEmpty) return;
+    final normalized =
+        colorLabel != null && colorLabel.trim().isNotEmpty
+            ? colorLabel.trim()
+            : null;
+    final targetIds = <String>{for (final f in files) f.id};
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(
+      targetIds,
+      (f) => normalized == null
+          ? f.copyWith(clearColorLabel: true)
+          : f.copyWith(colorLabel: normalized),
+    );
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      await libraryService.setFilesColorLabel(
+        targetIds.toList(growable: false),
+        normalized,
+      );
+      if (_disposed) return;
+
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Set color label failed',
+        e,
+        st,
+      );
+      if (_disposed) return;
+      if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
+      showToast('Failed to update color label: $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
+    }
+  }
+
+  Future<void> addTagToFiles(List<DriveFile> files, String tagName) async {
+    final trimmed = tagName.trim();
+    if (files.isEmpty || trimmed.isEmpty) return;
+    final targetIds = <String>{for (final f in files) f.id};
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(targetIds, (f) {
+      if (f.tags.any((t) => t.toLowerCase() == trimmed.toLowerCase())) {
+        return f;
+      }
+      final next = <String>[...f.tags, trimmed]
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      return f.copyWith(tags: next);
+    });
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      await libraryService.setFilesTags(
+        targetIds.toList(growable: false),
+        addTags: <String>[trimmed],
+      );
+      if (_disposed) return;
+      await refreshTags();
+      if (_disposed) return;
+
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'Add tag failed', e, st);
+      if (_disposed) return;
+      if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
+      showToast('Failed to add tag "$trimmed": $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
+    }
+  }
+
+  Future<void> removeTagFromFiles(List<DriveFile> files, String tagName) async {
+    final trimmed = tagName.trim();
+    if (files.isEmpty || trimmed.isEmpty) return;
+    final targetIds = <String>{for (final f in files) f.id};
+    final lower = trimmed.toLowerCase();
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(targetIds, (f) {
+      final next = f.tags
+          .where((t) => t.toLowerCase() != lower)
+          .toList(growable: false);
+      return f.copyWith(tags: next);
+    });
+    _markOtherTabsStale();
+    _notify();
+
+    try {
+      await libraryService.setFilesTags(
+        targetIds.toList(growable: false),
+        removeTags: <String>[trimmed],
+      );
+      if (_disposed) return;
+
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Remove tag failed',
+        e,
+        st,
+      );
+      if (_disposed) return;
+      if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
+      showToast('Failed to remove tag "$trimmed": $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
+    }
+  }
+
+  List<BulkRenamePreviewItem> previewBulkRename(
+    List<DriveFile> files,
+    BulkRenameRule rule,
+  ) {
+    return BulkRenameEngine.preview(
+      files, rule,
+      existingNamesByParent: libraryService.siblingNamesExcluding({for (final f in files) f.id}),
+      existingNamesExcludeBatch: true,
+    );
+  }
+
+  Future<bool> executeBulkRename(
+    List<({String fileId, String newName})> renames,
+  ) async {
+    if (renames.isEmpty) return true;
+    try {
+      final ops = fileOps;
+      late final List<({String fileId, String newName})> inverse;
+      String? batchId;
+      if (ops != null) {
+        final byId = <String, DriveFile>{
+          for (final f in browser.videos) f.id: f,
+        };
+        final nameMap = <String, String>{};
+        final builtInverse = <({String fileId, String newName})>[];
+        for (final entry in renames) {
+          nameMap[entry.fileId] = entry.newName;
+          final cur = byId[entry.fileId];
+          if (cur != null && cur.name != entry.newName) {
+            builtInverse.add((fileId: entry.fileId, newName: cur.name));
+          }
+        }
+        final result = await ops.renameAll(nameMap);
+        final settled = await result.settled;
+        if (!settled || _disposed) return false;
+        inverse = builtInverse.reversed.toList(growable: false);
+        batchId = result.batchId;
+      } else {
+        inverse = await libraryService.executeBulkRename(renames);
+      }
+      if (_disposed) return false;
+      _lastBulkRenameInverse = inverse.isEmpty ? null : inverse;
+      _lastBulkRenameBatchId = inverse.isNotEmpty ? batchId : null;
+      _markOtherTabsStale();
+      await Future.wait<void>(<Future<void>>[
+        refreshFolderTree(),
+        browser.requery(),
+      ]);
+      if (!_disposed && inverse.isNotEmpty) {
+        final count = inverse.length;
+        final label = count == 1 ? '1 file' : '$count files';
+        final old = _undoToastId;
+        if (old != null) dismissToast(old);
+        _undoToastId = showToast(
+          'Renamed $label',
+          actionLabel: 'Undo',
+          onAction: () => unawaited(undoLastBulkRename()),
+        );
+      }
+      return true;
+    } on FileOpException catch (e) {
+      if (!_disposed) {
+        showToast(e.message, isError: true);
+      }
+      return false;
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Bulk rename failed',
+        e,
+        st,
+      );
+      if (!_disposed) {
+        showToast('Bulk rename failed: $e', isError: true);
+      }
+      return false;
+    }
+  }
+
+  Future<bool> undoLastBulkRename() async {
+    final inverse = _lastBulkRenameInverse;
+    if (inverse == null || inverse.isEmpty || !canUndoBulkRename) return false;
+    final batchId = _lastBulkRenameBatchId;
+    _lastBulkRenameInverse = null;
+    _lastBulkRenameBatchId = null;
+    _notify();
+    try {
+      final ops = fileOps;
+      if (batchId != null) {
+        if (ops == null || !await ops.undoBatchIfLatest(batchId)) {
+          if (!_disposed) showToast('Bulk rename could not be undone.', isError: true);
+          return false;
+        }
+      } else {
+        await libraryService.executeBulkRename(inverse);
+      }
+      if (_disposed) return false;
+      _markOtherTabsStale();
+      await Future.wait<void>(<Future<void>>[
+        refreshFolderTree(),
+        browser.requery(),
+      ]);
+      if (!_disposed) {
+        showToast('Undid bulk rename');
+      }
+      return true;
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Undo bulk rename failed',
+        e,
+        st,
+      );
+      if (!_disposed) {
+        showToast('Failed to undo bulk rename: $e', isError: true);
+      }
+      return false;
+    }
   }
 
   Future<void> refreshFolderTree() async {
@@ -831,6 +1691,15 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  DriveFolder? findFolderNode(List<DriveFolder> nodes, String targetId) {
+    for (final node in nodes) {
+      if (node.id == targetId) return node;
+      final hit = findFolderNode(node.children, targetId);
+      if (hit != null) return hit;
+    }
+    return null;
+  }
+
   Future<void> triggerSync({bool retryFailed = false}) async {
     if (_isSyncTriggerBusy || _syncStatus.running) return;
     _isSyncTriggerBusy = true;
@@ -1001,7 +1870,342 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    await hostBridge.showQuickLook(localPath);
+    await hostBridge.showQuickLookFiles(<String>[localPath]);
+  }
+
+  Future<void> quickLookSelection() async {
+    final files = browser.selectedFiles;
+    if (files.isEmpty) return;
+    if (files.length == 1) {
+      await quickLookVideo(files.first);
+      return;
+    }
+
+    final mounted = await mountController.ensureMounted();
+    await refreshMountStatus();
+    if (_disposed) return;
+    if (!mounted) {
+      showToast(
+        'RcloneDrive is offline. Open Settings (⌘,) to start the mount.',
+        isError: true,
+      );
+      return;
+    }
+
+    final paths = <String>[];
+    final primaryId = browser.selectedVideo?.id;
+    var initialIndex = 0;
+    for (final file in files) {
+      if (!file.inMyDrive || file.relPath.isEmpty) continue;
+      final localPath = await libraryService.resolveLocalFilePath(file.relPath);
+      if (_disposed) return;
+      if (localPath != null && localPath.isNotEmpty) {
+        if (file.id == primaryId) {
+          initialIndex = paths.length;
+        }
+        paths.add(localPath);
+      }
+    }
+
+    if (paths.isEmpty) {
+      openInspector(files.first);
+      return;
+    }
+    await hostBridge.showQuickLookFiles(paths, initialIndex: initialIndex);
+  }
+
+  Future<List<OpenWithApp>> getOpenWithApps(DriveFile file) async {
+    if (file.isGoogleWorkspaceFile ||
+        !file.inMyDrive ||
+        file.relPath.isEmpty) {
+      return const <OpenWithApp>[];
+    }
+    final mounted = await mountController.ensureMounted();
+    if (_disposed || !mounted) return const <OpenWithApp>[];
+    final localPath = await libraryService.resolveLocalFilePath(file.relPath);
+    if (_disposed || localPath == null || localPath.isEmpty) {
+      return const <OpenWithApp>[];
+    }
+    return hostBridge.getOpenWithApps(localPath);
+  }
+
+  Future<bool> openWithApp(DriveFile file, String appPath) async {
+    final b = browser;
+    if (file.isGoogleWorkspaceFile || !file.inMyDrive) {
+      final opened = await hostBridge.openUrl(file.driveWebUrl);
+      if (_disposed) return false;
+      if (opened) {
+        showToast('Opened in Google Drive Web: ${file.name}');
+      } else {
+        showToast(
+          'Unable to open Google Drive Web for ${file.name}',
+          isError: true,
+        );
+      }
+      return opened;
+    }
+
+    final mounted = await mountController.ensureMounted();
+    await refreshMountStatus();
+    if (_disposed) return false;
+    if (!mounted) {
+      showToast(
+        'RcloneDrive is offline. Open Settings (⌘,) to start the mount.',
+        isError: true,
+      );
+      return false;
+    }
+
+    final localPath = await libraryService.resolveLocalFilePath(file.relPath);
+    if (_disposed) return false;
+    if (localPath == null || localPath.isEmpty) {
+      showToast(
+        'File not found on RcloneDrive: ${file.relPath}',
+        isError: true,
+      );
+      return false;
+    }
+
+    final appName = appPath.split('/').last.replaceAll('.app', '');
+    final opened = await hostBridge.openWithApp(localPath, appPath);
+    if (_disposed) return false;
+    if (!opened) {
+      showToast(
+        '${appName.isEmpty ? 'App' : appName} not found or could not open "${file.name}".',
+        isError: true,
+      );
+      return false;
+    }
+
+    _openedExternalFiles[file.id] = file;
+    await libraryService.markFileOpened(file.id);
+    if (_disposed) return true;
+    showToast('Opened "${file.name}" with ${appName.isEmpty ? 'app' : appName}');
+
+    await refreshFolderTree();
+    if (_disposed) return true;
+    if (b.query.scope == LibraryScope.recentlyWatched ||
+        b.query.sort == VideoSort.openedDesc) {
+      await b.requery();
+    }
+    return true;
+  }
+
+  Future<bool> startFileDrag(List<DriveFile> files) async {
+    if (files.isEmpty) return false;
+    final mounted = await mountController.ensureMounted();
+    if (_disposed || !mounted) return false;
+
+    final paths = <String>[];
+    for (final file in files) {
+      if (!file.inMyDrive || file.relPath.isEmpty) continue;
+      final localPath = await libraryService.resolveLocalFilePath(file.relPath);
+      if (_disposed) return false;
+      if (localPath != null && localPath.isNotEmpty) {
+        paths.add(localPath);
+      }
+    }
+    if (paths.isEmpty) return false;
+    return hostBridge.startFileDrag(paths);
+  }
+
+  Future<bool> copySelectedFilesToPasteboard() async {
+    final files = browser.selectedFiles;
+    if (files.isEmpty) return false;
+
+    final localPaths = <String>[];
+    if (await mountController.ensureMounted()) {
+      for (final file in files) {
+        if (!file.inMyDrive || file.relPath.isEmpty) continue;
+        final resolved = await libraryService.resolveLocalFilePath(file.relPath);
+        if (_disposed) return false;
+        if (resolved != null && resolved.isNotEmpty) {
+          localPaths.add(resolved);
+        }
+      }
+    }
+
+    if (localPaths.isNotEmpty) {
+      final ok = await hostBridge.copyFilesToPasteboard(localPaths);
+      if (_disposed) return ok;
+      if (ok) {
+        showToast(
+          localPaths.length == 1
+              ? 'Copied "${files.first.name}" to clipboard'
+              : 'Copied ${localPaths.length} files to clipboard',
+        );
+      } else {
+        showToast('Could not copy files to clipboard', isError: true);
+      }
+      return ok;
+    }
+
+    final urls = files.map((f) => f.driveWebUrl).join('\n');
+    await hostBridge.copyToClipboard(urls);
+    if (_disposed) return true;
+    showToast(
+      files.length == 1
+          ? 'Copied link for "${files.first.name}"'
+          : 'Copied ${files.length} Drive links to clipboard',
+    );
+    return true;
+  }
+
+  Future<bool> pasteFilesFromPasteboard() async {
+    final paths = await hostBridge.readFilesFromPasteboard();
+    if (_disposed) return false;
+    if (paths.isEmpty) {
+      showToast('No files on clipboard to paste');
+      return false;
+    }
+    await handleDroppedFiles(paths);
+    return true;
+  }
+
+  Future<void> handleDroppedFiles(List<String> paths) async {
+    final clean = paths
+        .map((path) => path.trim())
+        .where((path) => path.isNotEmpty)
+        .toList(growable: false);
+    if (clean.isEmpty) return;
+
+    final mountAbs = p.normalize(p.absolute(libraryService.mountDirPath));
+    final internalPaths = <String>[];
+    final externalPaths = <String>[];
+    for (final rawPath in clean) {
+      final absPath = p.normalize(p.absolute(rawPath));
+      if (p.isWithin(mountAbs, absPath)) {
+        internalPaths.add(absPath);
+      } else {
+        externalPaths.add(absPath);
+      }
+    }
+
+    var relinkedCount = 0;
+    for (final internal in internalPaths) {
+      final relinked = await relinkLocalFile(internal);
+      if (_disposed) return;
+      if (relinked != null) relinkedCount++;
+    }
+    if (relinkedCount > 0) {
+      showToast(
+        relinkedCount == 1
+            ? 'Re-linked 1 local file'
+            : 'Re-linked $relinkedCount local files',
+      );
+    }
+
+    if (externalPaths.isEmpty) return;
+
+    final mounted = await mountController.ensureMounted();
+    await refreshMountStatus();
+    if (_disposed) return;
+    if (!mounted) {
+      showToast(
+        'RcloneDrive is offline. Connect mount in Settings to upload files.',
+        isError: true,
+      );
+      return;
+    }
+
+    final targetFolderRelPath = _currentFolderRelPath();
+    final uploaded = await libraryService.uploadLocalFiles(
+      externalPaths,
+      targetFolderRelPath: targetFolderRelPath,
+    );
+    if (_disposed) return;
+
+    if (uploaded > 0) {
+      final destLabel = targetFolderRelPath.isEmpty
+          ? 'My Drive'
+          : targetFolderRelPath.split('/').last;
+      showToast(
+        uploaded == 1
+            ? 'Added 1 file to $destLabel'
+            : 'Added $uploaded files to $destLabel',
+      );
+      unawaited(triggerSync());
+    } else {
+      showToast(
+        'No dropped files could be copied to RcloneDrive',
+        isError: true,
+      );
+    }
+  }
+
+  String _currentFolderRelPath() {
+    final q = browser.query;
+    if ((q.scope != LibraryScope.myDrive && q.scope != LibraryScope.allFiles) ||
+        q.folderId.isEmpty) {
+      return '';
+    }
+    final node = _folderTree != null
+        ? findFolderNode(_folderTree!.folders, q.folderId)
+        : null;
+    return node?.relPath ?? '';
+  }
+
+  Future<void> pickAndUploadFiles({bool allowDirectories = false}) async {
+    final picked = await hostBridge.pickFilesForUpload(
+      allowDirectories: allowDirectories,
+    );
+    if (_disposed || picked.isEmpty) return;
+    await handleDroppedFiles(picked);
+  }
+
+  Future<String?> pickDownloadDirectory() async {
+    final picked = await hostBridge.pickDownloadDirectory();
+    if (_disposed || picked == null || picked.isEmpty) return null;
+    final nextSettings = _backendSettings.copyWith(downloadsDir: picked);
+    _backendSettings = nextSettings;
+    libraryService.updateBackendSettings(nextSettings);
+    _notify();
+    showToast('Downloads folder set to $picked');
+    return picked;
+  }
+
+  Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) async {
+    final status = await libraryService.checkExternalEdit(file);
+    if (_disposed || status == null) return status;
+    if (status.modifiedExternally) {
+      showToast('Updated "${file.name}" after external edit');
+      await Future.wait<void>(<Future<void>>[
+        refreshStats(),
+        browser.requery(),
+      ]);
+    }
+    return status;
+  }
+
+  Future<DriveFile?> relinkLocalFile(String localPath) async {
+    final matched = await libraryService.relinkLocalFile(localPath);
+    if (_disposed || matched == null) return matched;
+    await Future.wait<void>(<Future<void>>[
+      refreshFolderTree(),
+      refreshStats(),
+      browser.requery(),
+    ]);
+    return matched;
+  }
+
+  Future<void> checkPendingExternalEdits() async {
+    if (_disposed || _openedExternalFiles.isEmpty) return;
+    final tracked = List<DriveFile>.of(_openedExternalFiles.values);
+    var anyModified = false;
+    for (final file in tracked) {
+      final status = await libraryService.checkExternalEdit(file);
+      if (_disposed) return;
+      if (status != null && status.modifiedExternally) {
+        anyModified = true;
+        showToast('Updated "${file.name}" after external edit');
+      }
+    }
+    if (anyModified) {
+      await Future.wait<void>(<Future<void>>[
+        refreshStats(),
+        browser.requery(),
+      ]);
+    }
   }
 
   Future<void> revealVideoInFinder(DriveFile video) async {
@@ -1186,6 +2390,14 @@ class AppState extends ChangeNotifier {
       });
     }
     _thumbsBusy = thumbsBusy;
+    for (final t in _transfers.values) {
+      _notifyDownloadIfBackground(t);
+    }
+    for (final t in live.values) {
+      if (!_transfers.containsKey(t.id)) {
+        _notifyDownloadIfBackground(t);
+      }
+    }
     // Done rows leave at once; cancelled ones stay (until the same file runs
     // again) so the HUD can offer them under Clear.
     _transfers.removeWhere(
@@ -2239,6 +3451,14 @@ class AppState extends ChangeNotifier {
     flushViewPrefs();
     _lifecycle?.dispose();
     _disposed = true;
+    if (_observerRegistered) {
+      try {
+        WidgetsBinding.instance.removeObserver(this);
+      } catch (_) {
+        // Ignore if binding is unavailable.
+      }
+      _observerRegistered = false;
+    }
     _syncAutoDismissTimer?.cancel();
     _thumbsSettledTimer?.cancel();
     _viewPrefsTimer?.cancel();
@@ -2249,6 +3469,7 @@ class AppState extends ChangeNotifier {
     unawaited(_accentP3Sub?.cancel());
     unawaited(_accentArgbSub?.cancel());
     unawaited(_syncSub?.cancel());
+    unawaited(_droppedFilesSub?.cancel());
     taskCentre.removeListener(_onTasksChanged);
     conflictPrompt = null;
     final files = _files;
@@ -2269,6 +3490,7 @@ class AppState extends ChangeNotifier {
     transferTicks.dispose();
     density.dispose();
     accentColorNotifier.dispose();
+    themeModeNotifier.dispose();
     super.dispose();
   }
 }

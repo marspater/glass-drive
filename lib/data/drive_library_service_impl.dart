@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../core/logging/app_logger.dart';
@@ -11,15 +12,18 @@ import '../core/platform/host_platform_bridge.dart';
 import '../core/platform/macos_host_bridge.dart';
 import '../core/services/drive_library_service.dart';
 import '../core/tasks/task_models.dart';
+import 'bulk_rename_engine.dart';
 import 'cleanup_assistant.dart';
 import 'drive_api_client.dart';
 import 'drive_rate_gate.dart';
 import 'drive_sync_isolate.dart';
+import 'drive_write_client.dart';
 import 'duplicate_finder.dart';
 import 'library_database.dart';
 import 'path_utils.dart';
 import 'rclone_config.dart';
 import 'rclone_downloader.dart';
+import 'smart_folder_rules.dart';
 import 'storage_analytics.dart';
 import 'task_centre.dart';
 import 'thumbnail_fetcher.dart';
@@ -43,10 +47,13 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     this.hostBridge,
     this.driveApiClient,
     this.onThumbnailUpdated,
+    DriveWriteClient? writeClient,
+    this._httpClient,
   }) : _dbPath = dbPath ?? _defaultDbPath(),
        _thumbsDirPath = thumbsDirPath ?? _defaultThumbsDirPath(),
        _mountDirPath = mountDirPath ?? _defaultMountDirPath(),
        _rcloneConfPath = rcloneConfPath ?? _defaultRcloneConfPath(),
+       _injectedWriteClient = writeClient,
        _downloader = RcloneDownloader(
          downloadsDir: downloadsDirPath ?? _defaultDownloadsDirPath(),
          rcloneBin: rcloneBin,
@@ -64,6 +71,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   late final LibraryDatabase _db;
   final RcloneDownloader _downloader;
+  final DriveWriteClient? _injectedWriteClient;
+  final http.Client? _httpClient;
+  DriveWriteClient? _ownedWriteClient;
 
   final _syncController = StreamController<SyncStatus>.broadcast();
   SyncStatus _currentSyncStatus = const SyncStatus();
@@ -176,12 +186,28 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   void updateBackendSettings(RcloneBackendSettings settings) {
     _mountDirPath = settings.mountDir;
-    _rcloneConfPath = settings.rcloneConfigPath;
-    _remoteName = settings.remoteName.trim().isEmpty
+    final nextConf = settings.rcloneConfigPath;
+    final nextRemote = settings.remoteName.trim().isEmpty
         ? 'gdrive'
         : settings.remoteName.trim();
+    if (nextConf != _rcloneConfPath || nextRemote != _remoteName) {
+      _ownedWriteClient?.close();
+      _ownedWriteClient = null;
+    }
+    _rcloneConfPath = nextConf;
+    _remoteName = nextRemote;
     _thumbSyncConcurrency = settings.thumbSyncConcurrency.clamp(4, 24);
     _downloader.updateBackendSettings(settings);
+  }
+
+  DriveWriteClient _getOrCreateWriteClient() {
+    final injected = _injectedWriteClient;
+    if (injected != null) return injected;
+    return _ownedWriteClient ??= DriveWriteClient.fromRcloneConfig(
+      rcloneConfPath: _rcloneConfPath,
+      remoteName: _remoteName,
+      httpClient: _httpClient,
+    );
   }
 
   @override
@@ -551,11 +577,306 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       ).clearThumbnailCache(orphanedOnly: orphanedOnly);
 
   @override
+  Future<UiPreferences> getUiPreferences() async {
+    return _db.getUiPreferences();
+  }
+
+  @override
+  Future<void> saveUiPreferences(UiPreferences prefs) async {
+    _db.saveUiPreferences(prefs);
+  }
+
+  @override
+  Future<void> setFileStarred(String fileId, bool starred) async {
+    final prev = _db.setFileStarred(fileId, starred);
+    try {
+      await _getOrCreateWriteClient().setStarred(fileId, starred);
+    } catch (_) {
+      if (prev != null) {
+        _db.setFileStarred(fileId, prev);
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<TagItem>> getAllTags() async => _db.getAllTags();
+
+  @override
+  Future<TagItem> createTag(String name, {String? color}) async =>
+      _db.createTag(name, color: color);
+
+  @override
+  Future<void> deleteTag(int id) async => _db.deleteTag(id);
+
+  @override
+  Future<void> setFilesTags(
+    List<String> fileIds, {
+    List<String> addTags = const <String>[],
+    List<String> removeTags = const <String>[],
+  }) async {
+    _db.setFilesTags(fileIds, addTags: addTags, removeTags: removeTags);
+  }
+
+  @override
+  Future<void> setFilesRating(List<String> fileIds, int rating) async {
+    _db.setFilesRating(fileIds, rating);
+  }
+
+  @override
+  Future<void> setFilesColorLabel(
+    List<String> fileIds,
+    String? colorLabel,
+  ) async {
+    _db.setFilesColorLabel(fileIds, colorLabel);
+  }
+
+  @override
+  Future<List<SmartFolder>> getSmartFolders() async => _db.getSmartFolders();
+
+  @override
+  Future<SmartFolder> saveSmartFolder(SmartFolder folder) async =>
+      _db.saveSmartFolder(folder);
+
+  @override
+  Future<void> deleteSmartFolder(int id) async => _db.deleteSmartFolder(id);
+
+  @override
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) => _db.siblingNamesExcluding(ids);
+
+  @override
+  Future<List<({String fileId, String newName})>> executeBulkRename(
+    List<({String fileId, String newName})> renames,
+  ) async {
+    if (renames.isEmpty) {
+      return const <({String fileId, String newName})>[];
+    }
+    final filesById = <String, DriveFile>{};
+    for (final entry in renames) {
+      final f = _db.findFileById(entry.fileId);
+      if (f == null) {
+        throw BulkRenameException('File not found: ${entry.fileId}');
+      }
+      filesById[entry.fileId] = f;
+    }
+
+    final validationError = BulkRenameEngine.validateBatchRenames(
+      renames,
+      filesById,
+    );
+    if (validationError != null) {
+      throw BulkRenameException(validationError);
+    }
+
+    final writeClient = _getOrCreateWriteClient();
+    final inverse = <({String fileId, String newName})>[];
+
+    for (final entry in renames) {
+      final current = filesById[entry.fileId]!;
+      if (current.name == entry.newName) continue;
+      try {
+        await writeClient.renameFile(entry.fileId, entry.newName);
+        _db.renameFileLocally(entry.fileId, entry.newName);
+        inverse.add((fileId: entry.fileId, newName: current.name));
+      } catch (e) {
+        throw BulkRenameException(
+          e.toString(),
+          completedInverse: inverse.reversed.toList(),
+        );
+      }
+    }
+
+    return inverse.reversed.toList();
+  }
+
+  @override
+  Future<String?> getTabsSessionJson() async => _db.getTabsSessionJson();
+
+  @override
+  Future<void> saveTabsSessionJson(String json) async {
+    _db.saveTabsSessionJson(json);
+  }
+
+  @override
+  Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) async {
+    if (!file.inMyDrive || file.relPath.isEmpty) return null;
+    final localPath = await resolveLocalFilePath(file.relPath);
+    if (localPath == null || localPath.isEmpty) return null;
+
+    final snap = await Isolate.run(() => _probeLocalFile(localPath, computeMd5: file.md5 != null && file.md5!.isNotEmpty));
+    if (snap == null) return null;
+
+    final indexedTime = DateTime.tryParse(file.modifiedTime)?.toUtc();
+    final localTime = snap.modifiedUtc;
+    final timeChanged =
+        indexedTime == null ||
+        localTime.difference(indexedTime).inSeconds.abs() > 2;
+    final sizeChanged = snap.size != file.size;
+    final md5Changed =
+        snap.md5 != null &&
+        file.md5 != null &&
+        file.md5!.isNotEmpty &&
+        snap.md5!.toLowerCase() != file.md5!.toLowerCase();
+
+    final modifiedExternally = sizeChanged || timeChanged || md5Changed;
+    if (modifiedExternally) {
+      _db.updateFileExternalMetadata(
+        fileId: file.id,
+        size: snap.size,
+        modifiedTime: snap.modifiedUtc.toIso8601String(),
+        md5: snap.md5,
+      );
+    }
+
+    return ExternalEditStatus(
+      fileId: file.id,
+      localPath: localPath,
+      modifiedExternally: modifiedExternally,
+      localSize: snap.size,
+      localModifiedTime: snap.modifiedUtc.toIso8601String(),
+      localMd5: snap.md5,
+      relinked: modifiedExternally,
+    );
+  }
+
+  @override
+  Future<DriveFile?> relinkLocalFile(String localPath) async {
+    if (localPath.isEmpty) return null;
+    final mountAbs = p.normalize(p.absolute(_mountDirPath));
+    final targetAbs = p.normalize(p.absolute(localPath));
+
+    String? relPathInMount;
+    if (p.isWithin(mountAbs, targetAbs)) {
+      relPathInMount = p.relative(targetAbs, from: mountAbs).replaceAll('\\', '/');
+      final byPath = _db.findFileByRelPath(relPathInMount);
+      if (byPath != null) {
+        final snap = await Isolate.run(() => _probeLocalFile(targetAbs, computeMd5: false));
+        if (snap != null) {
+          final indexedTime = DateTime.tryParse(byPath.modifiedTime)?.toUtc();
+          final timeDiff =
+              indexedTime == null ||
+              snap.modifiedUtc.difference(indexedTime).inSeconds.abs() > 2;
+          if (snap.size != byPath.size || timeDiff) {
+            _db.updateFileExternalMetadata(
+              fileId: byPath.id,
+              size: snap.size,
+              modifiedTime: snap.modifiedUtc.toIso8601String(),
+            );
+            return _db.findFileById(byPath.id) ?? byPath;
+          }
+        }
+        return byPath;
+      }
+    }
+
+    final snap = await Isolate.run(() => _probeLocalFile(targetAbs, computeMd5: true));
+    if (snap == null) return null;
+
+    DriveFile? match;
+    if (snap.md5 != null && snap.md5!.isNotEmpty) {
+      match = _db.findFileByMd5(snap.md5!);
+    }
+    match ??= _db.findFileByNameAndSizeOrModTime(
+      p.basename(targetAbs),
+      size: snap.size,
+      modifiedTime: snap.modifiedUtc.toIso8601String(),
+    );
+    if (match == null) return null;
+
+    _db.updateFileExternalMetadata(
+      fileId: match.id,
+      relPath: relPathInMount,
+      size: snap.size,
+      modifiedTime: snap.modifiedUtc.toIso8601String(),
+      md5: snap.md5,
+    );
+    return _db.findFileById(match.id) ?? match;
+  }
+
+  @override
+  Future<int> uploadLocalFiles(
+    List<String> localPaths, {
+    String targetFolderRelPath = '',
+  }) async {
+    if (localPaths.isEmpty) return 0;
+    final mountAbs = p.normalize(p.absolute(_mountDirPath));
+    return Isolate.run(() {
+      final mountDir = Directory(mountAbs);
+      if (!mountDir.existsSync()) return 0;
+
+      final destDirPath = targetFolderRelPath.trim().isEmpty
+          ? mountAbs
+          : p.normalize(p.join(mountAbs, targetFolderRelPath.trim()));
+      if (destDirPath != mountAbs && !p.isWithin(mountAbs, destDirPath)) {
+        return 0;
+      }
+      final destDir = Directory(destDirPath);
+      if (!destDir.existsSync()) {
+        destDir.createSync(recursive: true);
+      }
+
+      var copied = 0;
+      for (final rawPath in localPaths) {
+        if (rawPath.isEmpty) continue;
+        final srcFile = File(rawPath);
+        if (!srcFile.existsSync()) continue;
+        final destFile = _uniqueDestinationFile(destDirPath, p.basename(rawPath));
+        try {
+          srcFile.copySync(destFile.path);
+          copied++;
+        } on FileSystemException {
+          // Skip files that fail to copy.
+        }
+      }
+      return copied;
+    });
+  }
+
+  static File _uniqueDestinationFile(String dirPath, String fileName) {
+    var candidate = File(p.join(dirPath, fileName));
+    if (!candidate.existsSync()) return candidate;
+    final stem = p.basenameWithoutExtension(fileName);
+    final ext = p.extension(fileName);
+    for (var i = 1; i < 1000; i++) {
+      candidate = File(p.join(dirPath, '$stem ($i)$ext'));
+      if (!candidate.existsSync()) return candidate;
+    }
+    return candidate;
+  }
+
+  static ({int size, DateTime modifiedUtc, String? md5})? _probeLocalFile(
+    String path, {
+    required bool computeMd5,
+  }) {
+    try {
+      final file = File(path);
+      if (!file.existsSync()) return null;
+      final stat = file.statSync();
+      String? md5;
+      if (computeMd5 && stat.size <= 256 * 1024 * 1024) {
+        final md5Bin = File('/sbin/md5');
+        if (md5Bin.existsSync()) {
+          final res = Process.runSync('/sbin/md5', <String>['-q', path]);
+          if (res.exitCode == 0) {
+            final out = (res.stdout as String).trim();
+            if (out.isNotEmpty) md5 = out;
+          }
+        }
+      }
+      return (size: stat.size, modifiedUtc: stat.modified.toUtc(), md5: md5);
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  @override
   Future<void> dispose() async {
     _disposed = true;
     _pollTimer?.cancel();
     _activeSyncIsolate?.kill();
     _activeSyncIsolate = null;
+    _ownedWriteClient?.close();
+    _ownedWriteClient = null;
     _db.close();
     _thumbnails?.close();
     _contentHashes?.close();

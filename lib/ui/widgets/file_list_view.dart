@@ -8,6 +8,7 @@ import 'rubber_band.dart';
 
 /// Short kind label for the Kind column: the extension, else the mime subtype.
 String fileKindLabel(DriveFile f) {
+  if (f.isFolder) return 'Folder';
   final dot = f.name.lastIndexOf('.');
   if (dot > 0 && f.name.length - dot <= 6) {
     return f.name.substring(dot + 1).toUpperCase();
@@ -26,7 +27,9 @@ String _modified(String iso) {
   return t == null ? '' : '${_months[t.month - 1]} ${t.day}, ${t.year}';
 }
 
-IconData _iconFor(DriveFile f) => f.isVideo
+IconData _iconFor(DriveFile f) => f.isFolder
+    ? Icons.folder_rounded
+    : f.isVideo
     ? Icons.movie_rounded
     : f.isImage
     ? Icons.image_rounded

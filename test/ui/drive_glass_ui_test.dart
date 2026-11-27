@@ -451,10 +451,10 @@ void main() {
         const cardKey = Key('video_card_vid_root_4k');
         const cancelKey = Key('hud_cancel_download_vid_root_4k');
         const retryKey = Key('hud_retry_download_vid_root_4k');
+        env.host.nextContextMenuResult = 'fast_download';
         await tester.tap(find.byKey(cardKey), buttons: kSecondaryMouseButton);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Fast Download to ~/Downloads'));
-        await tester.pumpAndSettle();
+        env.host.nextContextMenuResult = null;
         expect(env.library.startedDownloadVideoIds, <String>['vid_root_4k']);
         expect(find.byKey(const Key('floating_hud_surface')), findsOneWidget);
         expect(find.text('50%'), findsOneWidget);
@@ -490,7 +490,12 @@ void main() {
 
         // Missing preferred player triggers fallback to system default + toast.
         env.host.failPreferredPlayer = true;
-        // The card's lower half sits under the toast stack here.
+        // Scroll the card clear of the floating HUD/toast stack (taller chrome with TabStrip).
+        await tester.drag(
+          find.byKey(const Key('gallery_scroll_view')),
+          const Offset(0, -100),
+        );
+        await tester.pumpAndSettle();
         final top =
             tester.getTopLeft(find.byKey(cardKey)) + const Offset(40, 40);
         await tester.tapAt(top);
@@ -569,15 +574,20 @@ void main() {
           expect(env.mount.ensureMountedCalls, 1);
           expect(env.library.markedOpenedIds, <String>['vid_root_4k']);
 
-          // Right-click context menu -> Copy Path & Reveal in Finder.
+          // Right-click native context menu -> Reveal in Finder.
+          env.host.nextContextMenuResult = 'reveal_in_finder';
           final cardFinder = find.byKey(const Key('video_card_vid_root_4k'));
           await tester.tap(cardFinder, buttons: kSecondaryMouseButton);
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Reveal in Finder'));
-          await tester.pumpAndSettle();
+          expect(env.host.contextMenuCalls, hasLength(1));
+          expect(
+            env.host.contextMenuCalls.single.items.map((e) => e.id),
+            contains('reveal_in_finder'),
+          );
           expect(env.host.revealedPaths, <String>[
             '/Users/marspater/RcloneDrive/Alpine Sunrise 4K.mov',
           ]);
+          env.host.nextContextMenuResult = null;
 
           // Keyboard ⌃⌘6 -> Shared scope -> Space shows the web-only file in
           // the docked details panel; Esc clears the selection and hides it.

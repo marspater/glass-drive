@@ -202,6 +202,24 @@ class FileOperationsService extends ChangeNotifier {
 
   TaskRunner get runner => _runner;
   bool get canUndo => _undo.isNotEmpty;
+  String? get latestUndoBatchId => _undo.lastOrNull?.batchId;
+
+  /// All live siblings, excluding the selected file IDs, even when filtered out.
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) {
+    final result = <String, Set<String>>{};
+    final parents = {for (final id in ids) _item(id).parentId};
+    for (final parent in parents) {
+      result[parent ?? ''] = {
+        for (final row in _db.select(
+          'SELECT id, name FROM files WHERE parent_id IS ?1 AND trashed = 0 '
+          'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0',
+          [parent],
+        ))
+          if (!ids.contains(row['id'])) row['name'] as String,
+      };
+    }
+    return result;
+  }
   bool get canRedo => _redo.isNotEmpty;
 
   /// Action names, such as "Rename" or "Move to Trash"; the UI adds "Undo".
@@ -239,8 +257,12 @@ class FileOperationsService extends ChangeNotifier {
       final taken = claimed.putIfAbsent(
         item.parentId,
         () => {
-          for (final MapEntry(:key, :value) in _names(item.parentId).entries)
-            if (!renamed.contains(value)) key,
+          for (final row in _db.select(
+            'SELECT id, name FROM files WHERE parent_id IS ?1 AND trashed = 0 '
+            'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0',
+            [item.parentId],
+          ))
+            if (!renamed.contains(row['id'])) (row['name'] as String).toLowerCase(),
         },
       );
       if (!taken.add(name.toLowerCase())) {
@@ -452,12 +474,17 @@ class FileOperationsService extends ChangeNotifier {
 
   /// Undoes the newest batch once it has settled. Undo of a copy or a new
   /// folder trashes it.
-  Future<void> undo() => _unwind(_undo, _redo);
+  Future<void> undo() async { await _unwind(_undo, _redo); }
 
-  Future<void> redo() => _unwind(_redo, _undo);
+  Future<bool> undoBatchIfLatest(String batchId) async {
+    if (latestUndoBatchId != batchId) return false;
+    return await _unwind(_undo, _redo, waitForSettlement: true);
+  }
 
-  Future<void> _unwind(List<_Entry> from, List<_Entry> to) async {
-    if (from.isEmpty) return;
+  Future<void> redo() async { await _unwind(_redo, _undo); }
+
+  Future<bool> _unwind(List<_Entry> from, List<_Entry> to, {bool waitForSettlement = false}) async {
+    if (from.isEmpty) return false;
     final e = from.removeLast();
     notifyListeners();
     final b = _Batch('undo:${e.batchId}', e.ids, e.label);
@@ -469,7 +496,7 @@ class FileOperationsService extends ChangeNotifier {
       _settle(b, false);
       rethrow;
     }
-    if (opIds.isEmpty) return _settle(b, true);
+    if (opIds.isEmpty) { _settle(b, true); return true; }
     b.opIds = opIds;
     for (final id in opIds) {
       final op = _journal.get(id);
@@ -479,6 +506,7 @@ class FileOperationsService extends ChangeNotifier {
       b,
       () => _push(to, (batchId: b.id, label: e.label, ids: e.ids)),
     );
+    return waitForSettlement ? await b.done.future : true;
   }
 
   void _push(List<_Entry> stack, _Entry e) {
