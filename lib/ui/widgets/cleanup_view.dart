@@ -94,6 +94,7 @@ class CleanupView extends StatefulWidget {
     required this.data,
     required this.onMoveToTrash,
     this.isLoading = false,
+    this.isRefreshing = false,
     this.isClearingVfs = false,
     this.isClearingThumbs = false,
     this.onReviewDuplicates,
@@ -111,6 +112,7 @@ class CleanupView extends StatefulWidget {
   final CleanupAssistantData? data;
   final Future<void> Function(List<String> ids) onMoveToTrash;
   final bool isLoading;
+  final bool isRefreshing;
   final bool isClearingVfs;
   final bool isClearingThumbs;
   final VoidCallback? onReviewDuplicates;
@@ -200,6 +202,11 @@ class _CleanupViewState extends State<CleanupView> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       _buildHeader(palette, data),
+                      if ((widget.isRefreshing || _trashing) &&
+                          data != null) ...<Widget>[
+                        const SizedBox(height: GlassSpace.md),
+                        _buildProgressStrip(palette),
+                      ],
                       const SizedBox(height: GlassSpace.lg),
                       if (widget.isLoading && data == null)
                         const Padding(
@@ -368,8 +375,9 @@ class _CleanupViewState extends State<CleanupView> {
                 GlassPill(
                   key: const Key('cleanup_refresh'),
                   icon: Icons.refresh_rounded,
-                  label: 'Refresh',
-                  onTap: widget.onRefresh,
+                  label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
+                  active: widget.isRefreshing,
+                  onTap: widget.isRefreshing ? null : widget.onRefresh,
                 ),
               if (widget.onSyncNow != null)
                 GlassPill(
@@ -379,6 +387,63 @@ class _CleanupViewState extends State<CleanupView> {
                   onTap: widget.onSyncNow,
                 ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProgressStrip(DriveGlassPalette palette) {
+    final label = _trashing
+        ? 'Moving empty folders to Trash…'
+        : 'Refreshing cleanup suggestions…';
+    return Container(
+      key: const Key('cleanup_progress_strip'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.md,
+        vertical: GlassSpace.smPlus,
+      ),
+      decoration: ShapeDecoration(
+        color: palette.cardSurface,
+        shape: ContinuousRectangleBorder(
+          borderRadius: BorderRadius.circular(GlassRadii.control),
+          side: BorderSide(color: palette.accentBorder, width: 0.9),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: palette.accent,
+                ),
+              ),
+              const SizedBox(width: GlassSpace.sm),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: GlassType.callout,
+                    fontWeight: FontWeight.w500,
+                    color: palette.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: GlassSpace.sm),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(GlassRadii.pill),
+            child: LinearProgressIndicator(
+              minHeight: 3,
+              backgroundColor: palette.accentSoft,
+              valueColor: AlwaysStoppedAnimation<Color>(palette.accent),
+            ),
           ),
         ],
       ),

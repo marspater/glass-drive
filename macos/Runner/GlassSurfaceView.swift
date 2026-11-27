@@ -33,14 +33,22 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
     let root = PassthroughGlassContainerView(frame: .zero)
     root.wantsLayer = true
     root.autoresizesSubviews = true
+    let clampedRadius = max(0, CGFloat(cornerRadius))
+    if clampedRadius > 0 {
+      root.layer?.cornerRadius = clampedRadius
+      root.layer?.masksToBounds = true
+      if #available(macOS 10.15, *) {
+        root.layer?.cornerCurve = .continuous
+      }
+    }
     if let brightness = params?["brightness"] as? String {
       root.appearance = NSAppearance(named: brightness == "light" ? .aqua : .darkAqua)
     }
 
     if #available(macOS 26.0, *) {
-      configureLiquidGlass(in: root, variant: variant, cornerRadius: CGFloat(cornerRadius))
+      configureLiquidGlass(in: root, variant: variant, cornerRadius: clampedRadius)
     } else {
-      configureVisualEffectFallback(in: root, variant: variant, cornerRadius: CGFloat(cornerRadius))
+      configureVisualEffectFallback(in: root, variant: variant, cornerRadius: clampedRadius)
     }
 
     return root
@@ -54,11 +62,23 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
   ) {
     let container = NSGlassEffectContainerView(frame: root.bounds)
     container.autoresizingMask = [.width, .height]
+    container.wantsLayer = true
     container.spacing = 0
+    if cornerRadius > 0 {
+      container.layer?.cornerRadius = cornerRadius
+      container.layer?.masksToBounds = true
+      container.layer?.cornerCurve = .continuous
+    }
 
     let glassView = NSGlassEffectView(frame: container.bounds)
     glassView.autoresizingMask = [.width, .height]
+    glassView.wantsLayer = true
     glassView.cornerRadius = max(0, cornerRadius)
+    if cornerRadius > 0 {
+      glassView.layer?.cornerRadius = cornerRadius
+      glassView.layer?.masksToBounds = true
+      glassView.layer?.cornerCurve = .continuous
+    }
 
     let innerContent = NSView(frame: glassView.bounds)
     innerContent.autoresizingMask = [.width, .height]

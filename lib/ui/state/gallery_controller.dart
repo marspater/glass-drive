@@ -230,6 +230,11 @@ class GalleryController extends ChangeNotifier {
   void setFixThumbnails(bool on) => app.setFixThumbnails(on);
   bool get useGenericFolderArt => app.useGenericFolderArt;
   void setUseGenericFolderArt(bool on) => app.setUseGenericFolderArt(on);
+  Set<String> get genericArtFolderIds => app.genericArtFolderIds.value;
+  bool folderUsesGenericArt(String folderId) =>
+      app.folderUsesGenericArt(folderId);
+  void toggleFolderGenericArt(String folderId, {String? folderName}) =>
+      app.toggleFolderGenericArt(folderId, folderName: folderName);
 
   bool get canUndo => app.canUndo;
   bool get canRedo => app.canRedo;
@@ -323,11 +328,14 @@ class GalleryController extends ChangeNotifier {
 
   Future<void> refreshDriveQuota({bool forceRefresh = false}) =>
       app.refreshDriveQuota(forceRefresh: forceRefresh);
-  Future<void> loadDuplicates() => app.loadDuplicates();
+  Future<void> loadDuplicates({bool notifyOnComplete = false}) =>
+      app.loadDuplicates(notifyOnComplete: notifyOnComplete);
   Future<void> queueDuplicateHashCheck(DuplicateGroup group) =>
       app.queueDuplicateHashCheck(group);
-  Future<void> loadStorageAnalytics() => app.loadStorageAnalytics();
-  Future<void> loadCleanupAssistant() => app.loadCleanupAssistant();
+  Future<void> loadStorageAnalytics({bool notifyOnComplete = false}) =>
+      app.loadStorageAnalytics(notifyOnComplete: notifyOnComplete);
+  Future<void> loadCleanupAssistant({bool notifyOnComplete = false}) =>
+      app.loadCleanupAssistant(notifyOnComplete: notifyOnComplete);
   Future<void> clearThumbnailCache({bool orphanedOnly = false}) =>
       app.clearThumbnailCache(orphanedOnly: orphanedOnly);
   Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) =>
@@ -641,11 +649,13 @@ class GalleryController extends ChangeNotifier {
   int showToast(
     String message, {
     bool isError = false,
+    ToastSeverity? severity,
     String? actionLabel,
     VoidCallback? onAction,
   }) => app.showToast(
     message,
     isError: isError,
+    severity: severity,
     actionLabel: actionLabel,
     onAction: onAction,
   );

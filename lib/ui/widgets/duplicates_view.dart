@@ -321,6 +321,8 @@ class DuplicatesView extends StatefulWidget {
     required this.groups,
     required this.onMoveToTrash,
     this.isLoading = false,
+    this.isRescanning = false,
+    this.trashProgress,
     this.lastSynced,
     this.scanElapsedMs,
     this.onRescan,
@@ -334,6 +336,8 @@ class DuplicatesView extends StatefulWidget {
   final List<DuplicateGroupItem> groups;
   final Future<void> Function(List<String> fileIds) onMoveToTrash;
   final bool isLoading;
+  final bool isRescanning;
+  final ({int done, int total, String label})? trashProgress;
   final String? lastSynced;
   final int? scanElapsedMs;
   final VoidCallback? onRescan;
@@ -504,6 +508,12 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       _buildHeader(palette),
+                      if (widget.isRescanning ||
+                          widget.trashProgress != null ||
+                          _trashing) ...<Widget>[
+                        const SizedBox(height: GlassSpace.sm),
+                        _buildProgressStrip(palette),
+                      ],
                       const SizedBox(height: GlassSpace.md),
                       _buildReclaimableBanner(palette, groups),
                       const SizedBox(height: GlassSpace.md),
@@ -619,16 +629,21 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                 GlassPill(
                   key: const Key('duplicates_trash_selected'),
                   icon: Icons.delete_outline_rounded,
-                  label: 'Move ${_selectedForTrash.length} to Trash…',
+                  label: (_trashing || widget.trashProgress != null)
+                      ? 'Moving to Trash…'
+                      : 'Move ${_selectedForTrash.length} to Trash…',
                   tint: palette.statusRed,
-                  onTap: _trashing ? null : _requestTrashSelected,
+                  onTap: (_trashing || widget.trashProgress != null)
+                      ? null
+                      : _requestTrashSelected,
                 ),
               if (widget.onRescan != null)
                 GlassPill(
                   key: const Key('duplicates_rescan'),
                   icon: Icons.refresh_rounded,
-                  label: 'Rescan Index',
-                  onTap: widget.onRescan,
+                  label: widget.isRescanning ? 'Rescanning…' : 'Rescan Index',
+                  active: widget.isRescanning,
+                  onTap: widget.isRescanning ? null : widget.onRescan,
                 ),
               if (widget.onSyncNow != null)
                 GlassPill(
@@ -638,6 +653,86 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                   onTap: widget.onSyncNow,
                 ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProgressStrip(DriveGlassPalette palette) {
+    final tp = widget.trashProgress;
+    final label = tp != null
+        ? tp.label
+        : (_trashing
+              ? 'Moving selected duplicates to Trash…'
+              : 'Rescanning local index for duplicates…');
+    final double? value = tp != null && tp.total > 0
+        ? (tp.done / tp.total).clamp(0.0, 1.0)
+        : null;
+    return Container(
+      key: const Key('duplicates_progress_strip'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.md,
+        vertical: GlassSpace.sm,
+      ),
+      decoration: BoxDecoration(
+        color: palette.cardSurface,
+        borderRadius: BorderRadius.circular(GlassRadii.control),
+        border: Border.all(
+          color: palette.hairlineBorder,
+          width: GlassControl.hairline,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              SizedBox(
+                width: 13,
+                height: 13,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.8,
+                  color: tp != null || _trashing
+                      ? palette.statusRed
+                      : palette.accent,
+                ),
+              ),
+              const SizedBox(width: GlassSpace.sm),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: GlassType.caption,
+                    fontWeight: FontWeight.w500,
+                    color: palette.textSecondary,
+                  ),
+                ),
+              ),
+              if (value != null)
+                Text(
+                  '${(value * 100).round()}%',
+                  style: DriveGlassTheme.tabularStyle.copyWith(
+                    fontSize: GlassType.caption,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: GlassSpace.xsPlus),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(GlassRadii.pill),
+            child: LinearProgressIndicator(
+              value: value,
+              minHeight: 4,
+              backgroundColor: palette.controlSurface,
+              color: tp != null || _trashing
+                  ? palette.statusRed
+                  : palette.accent,
+            ),
           ),
         ],
       ),

@@ -140,6 +140,7 @@ class AnalyticsView extends StatefulWidget {
     super.key,
     required this.data,
     this.isLoading = false,
+    this.isRefreshing = false,
     this.onSyncNow,
     this.onRefresh,
     this.onOpenFolder,
@@ -148,6 +149,7 @@ class AnalyticsView extends StatefulWidget {
 
   final StorageAnalyticsData? data;
   final bool isLoading;
+  final bool isRefreshing;
   final VoidCallback? onSyncNow;
   final VoidCallback? onRefresh;
   final ValueChanged<String>? onOpenFolder;
@@ -204,6 +206,10 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _buildHeader(palette, data),
+                  if (widget.isRefreshing && data != null) ...<Widget>[
+                    const SizedBox(height: GlassSpace.md),
+                    _buildRefreshStrip(palette),
+                  ],
                   const SizedBox(height: GlassSpace.lg),
                   if (widget.isLoading && data == null)
                     const Padding(
@@ -338,8 +344,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                 GlassPill(
                   key: const Key('analytics_refresh'),
                   icon: Icons.refresh_rounded,
-                  label: 'Refresh',
-                  onTap: widget.onRefresh,
+                  label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
+                  active: widget.isRefreshing,
+                  onTap: widget.isRefreshing ? null : widget.onRefresh,
                 ),
               if (widget.onSyncNow != null)
                 GlassPill(
@@ -350,6 +357,60 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   onTap: widget.onSyncNow,
                 ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRefreshStrip(DriveGlassPalette palette) {
+    return Container(
+      key: const Key('analytics_refresh_strip'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.md,
+        vertical: GlassSpace.smPlus,
+      ),
+      decoration: ShapeDecoration(
+        color: palette.cardSurface,
+        shape: ContinuousRectangleBorder(
+          borderRadius: BorderRadius.circular(GlassRadii.control),
+          side: BorderSide(color: palette.accentBorder, width: 0.9),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: palette.accent,
+                ),
+              ),
+              const SizedBox(width: GlassSpace.sm),
+              Expanded(
+                child: Text(
+                  'Refreshing storage analytics…',
+                  style: TextStyle(
+                    fontSize: GlassType.callout,
+                    fontWeight: FontWeight.w500,
+                    color: palette.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: GlassSpace.sm),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(GlassRadii.pill),
+            child: LinearProgressIndicator(
+              minHeight: 3,
+              backgroundColor: palette.accentSoft,
+              valueColor: AlwaysStoppedAnimation<Color>(palette.accent),
+            ),
           ),
         ],
       ),

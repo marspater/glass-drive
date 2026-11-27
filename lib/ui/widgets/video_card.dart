@@ -483,27 +483,29 @@ class _VideoGridCardState extends State<VideoGridCard> {
               child: AnimatedScale(
                 scale: scale,
                 duration: GlassMotion.base,
-                curve: GlassMotion.standard,
+                curve: _pressed ? GlassMotion.standard : GlassMotion.spring,
                 child: AnimatedContainer(
                   duration: GlassMotion.base,
                   curve: GlassMotion.standard,
                   transform: Matrix4.translationValues(0, liftY, 0),
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: _hovered
                         ? palette.cardHoverSurface
                         : palette.cardSurface,
-                    borderRadius: BorderRadius.circular(GlassRadii.card),
-                    border: Border.all(
-                      color: isHighlighted
-                          ? palette.accent
-                          : (_hovered
-                                ? (palette.isDark
-                                      ? palette.specularEdge
-                                      : palette.accentBorder)
-                                : palette.hairlineBorder),
-                      width: isHighlighted ? 2.0 : (_hovered ? 1.05 : 0.8),
+                    shape: ContinuousRectangleBorder(
+                      borderRadius: BorderRadius.circular(GlassRadii.card),
+                      side: BorderSide(
+                        color: isHighlighted
+                            ? palette.accent
+                            : (_hovered
+                                  ? (palette.isDark
+                                        ? palette.specularEdge
+                                        : palette.accentBorder)
+                                  : palette.hairlineBorder),
+                        width: isHighlighted ? 2.0 : (_hovered ? 1.05 : 0.8),
+                      ),
                     ),
-                    boxShadow: _perfNoShadow
+                    shadows: _perfNoShadow
                         ? const <BoxShadow>[]
                         : <BoxShadow>[
                             if (isHighlighted)
@@ -526,8 +528,14 @@ class _VideoGridCardState extends State<VideoGridCard> {
                               ),
                           ],
                   ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(GlassRadii.card - 1.0),
+                  child: ClipPath(
+                    clipper: ShapeBorderClipper(
+                      shape: ContinuousRectangleBorder(
+                        borderRadius: BorderRadius.circular(
+                          GlassRadii.card - 1.0,
+                        ),
+                      ),
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[

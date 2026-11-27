@@ -54,6 +54,8 @@ class FileDetailsPanel extends StatefulWidget {
     this.onTrash,
     this.onRestore,
     this.onChooseThumbnail,
+    this.useGenericFolderArt = false,
+    this.onToggleGenericFolderArt,
     this.onClose,
   });
 
@@ -75,6 +77,8 @@ class FileDetailsPanel extends StatefulWidget {
   final VoidCallback? onTrash;
   final VoidCallback? onRestore;
   final VoidCallback? onChooseThumbnail;
+  final bool useGenericFolderArt;
+  final VoidCallback? onToggleGenericFolderArt;
   final VoidCallback? onClose;
 
   @override
@@ -177,8 +181,12 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                   ),
                 )
               else ...<Widget>[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(GlassRadii.menu),
+              ClipPath(
+                clipper: ShapeBorderClipper(
+                  shape: ContinuousRectangleBorder(
+                    borderRadius: BorderRadius.circular(GlassRadii.menu),
+                  ),
+                ),
                 child: AspectRatio(aspectRatio: 16 / 10, child: widget.preview),
               ),
               const SizedBox(height: GlassSpace.md),
@@ -244,6 +252,19 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                         icon: Icons.photo_camera_back_rounded,
                         label: 'Choose Thumbnail…',
                         onTap: widget.onChooseThumbnail,
+                      ),
+                    if (item!.isFolder &&
+                        widget.onToggleGenericFolderArt != null)
+                      GlassPill(
+                        key: const Key('details_toggle_generic_art'),
+                        icon: widget.useGenericFolderArt
+                            ? Icons.grid_view_rounded
+                            : Icons.auto_awesome_rounded,
+                        label: widget.useGenericFolderArt
+                            ? 'Use Thumbnail Mosaic'
+                            : 'Use Generic Artwork',
+                        active: widget.useGenericFolderArt,
+                        onTap: widget.onToggleGenericFolderArt,
                       ),
                   ],
                   GlassPill(

@@ -595,6 +595,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
             sync: sync(folder.id),
           )
         : null;
+    final bool folderGenericArt =
+        folder != null && c.folderUsesGenericArt(folder.id);
     final Widget preview = file != null && (file.isVideo || file.isImage)
         ? ThumbnailImage(
             thumbsDirPath: c.libraryService.thumbsDirPath,
@@ -602,6 +604,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
             hasThumb: file.hasThumb,
             isPortrait: file.isPortrait,
             targetLogicalWidth: 300,
+          )
+        : folderGenericArt
+        ? LiquidGlassFolderArt(
+            seed: folder.name.hashCode ^ folder.id.hashCode,
+            palette: palette,
           )
         : ColoredBox(
             color: palette.cardInsetSurface,
@@ -648,6 +655,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           file != null && !inTrash && (file.isVideo || file.isImage)
           ? () => _openCustomThumbnail(file)
           : null,
+      useGenericFolderArt: folderGenericArt,
+      onToggleGenericFolderArt: folder == null
+          ? null
+          : () => c.toggleFolderGenericArt(folder.id, folderName: folder.name),
       onClose: c.closeDetails,
     );
   }
@@ -769,34 +780,41 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           ],
         ),
     ];
-    return DuplicatesView(
-      key: const Key('workspace_duplicates_view'),
-      topInset: TabStrip.height +
-          GlassSpace.xsPlus +
-          GlassToolbar.height +
-          GlassSpace.xl,
-      hostBridge: widget.hostBridge,
-      groups: groups,
-      isLoading: controller.isLoadingDuplicates && scan == null,
-      lastSynced: scan?.lastSync ?? controller.stats?.lastSync,
-      scanElapsedMs: scan?.elapsedMs,
-      onRescan: () => unawaited(controller.loadDuplicates()),
-      onSyncNow: () => unawaited(controller.triggerSync()),
-      onVerifyHash: (item) {
-        final raw = groupMap[item.id];
-        if (raw != null) unawaited(controller.queueDuplicateHashCheck(raw));
-      },
-      onMoveToTrash: (ids) async {
-        await controller.trashConfirmedDuplicates(ids);
-      },
-      onOpenFile: (id) {
-        final file = <DriveFile?>[
-          for (final g in scan?.groups ?? const <DuplicateGroup>[])
-            for (final f in g.files)
-              if (f.id == id) f,
-        ].firstOrNull;
-        if (file != null) unawaited(controller.openFile(file));
-      },
+    return ValueListenableBuilder<({int done, int total, String label})?>(
+      valueListenable: controller.app.duplicateTrashProgress,
+      builder: (context, trashProgress, _) => DuplicatesView(
+        key: const Key('workspace_duplicates_view'),
+        topInset:
+            TabStrip.height +
+            GlassSpace.xsPlus +
+            GlassToolbar.height +
+            GlassSpace.xl,
+        hostBridge: widget.hostBridge,
+        groups: groups,
+        isLoading: controller.isLoadingDuplicates && scan == null,
+        isRescanning: controller.isLoadingDuplicates,
+        trashProgress: trashProgress,
+        lastSynced: scan?.lastSync ?? controller.stats?.lastSync,
+        scanElapsedMs: scan?.elapsedMs,
+        onRescan: () =>
+            unawaited(controller.loadDuplicates(notifyOnComplete: true)),
+        onSyncNow: () => unawaited(controller.triggerSync()),
+        onVerifyHash: (item) {
+          final raw = groupMap[item.id];
+          if (raw != null) unawaited(controller.queueDuplicateHashCheck(raw));
+        },
+        onMoveToTrash: (ids) async {
+          await controller.trashConfirmedDuplicates(ids);
+        },
+        onOpenFile: (id) {
+          final file = <DriveFile?>[
+            for (final g in scan?.groups ?? const <DuplicateGroup>[])
+              for (final f in g.files)
+                if (f.id == id) f,
+          ].firstOrNull;
+          if (file != null) unawaited(controller.openFile(file));
+        },
+      ),
     );
   }
 
@@ -874,8 +892,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           GlassSpace.xl,
       data: data,
       isLoading: controller.isLoadingAnalytics && data == null,
+      isRefreshing: controller.isLoadingAnalytics,
       onSyncNow: () => unawaited(controller.triggerSync()),
-      onRefresh: () => unawaited(controller.loadStorageAnalytics()),
+      onRefresh: () =>
+          unawaited(controller.loadStorageAnalytics(notifyOnComplete: true)),
       onOpenFolder: controller.navigateToFolder,
     );
   }
@@ -932,6 +952,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       hostBridge: widget.hostBridge,
       data: data,
       isLoading: controller.isLoadingCleanup && data == null,
+      isRefreshing: controller.isLoadingCleanup,
       isClearingVfs: controller.isClearingCache,
       isClearingThumbs: controller.isClearingThumbCache,
       onReviewDuplicates: () =>
@@ -942,7 +963,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onOpenDriveTrash: () =>
           unawaited(widget.hostBridge.openUrl('https://drive.google.com/drive/trash')),
       onSyncNow: () => unawaited(controller.triggerSync()),
-      onRefresh: () => unawaited(controller.loadCleanupAssistant()),
+      onRefresh: () =>
+          unawaited(controller.loadCleanupAssistant(notifyOnComplete: true)),
       onMoveToTrash: (ids) async {
         await controller.trashEmptyFolders(ids);
       },
@@ -1120,13 +1142,46 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                 child: grid,
                               ),
                             ),
-                            if (details != null)
-                              Positioned(
-                                top: topChromeHeight + GlassSpace.xl,
-                                right: GlassSpace.mdPlus,
-                                bottom: GlassSpace.lg,
-                                child: details,
+                            Positioned(
+                              top: topChromeHeight + GlassSpace.xl,
+                              right: GlassSpace.mdPlus,
+                              bottom: GlassSpace.lg,
+                              child: AnimatedSwitcher(
+                                duration: GlassMotion.slow,
+                                reverseDuration: GlassMotion.base,
+                                transitionBuilder: (child, animation) =>
+                                    FadeTransition(
+                                      opacity: CurvedAnimation(
+                                        parent: animation,
+                                        curve: GlassMotion.standard,
+                                        reverseCurve: GlassMotion.exit,
+                                      ),
+                                      child: SlideTransition(
+                                        position: Tween<Offset>(
+                                          begin: const Offset(0.08, 0),
+                                          end: Offset.zero,
+                                        ).animate(
+                                          CurvedAnimation(
+                                            parent: animation,
+                                            curve: GlassMotion.spring,
+                                            reverseCurve: GlassMotion.exit,
+                                          ),
+                                        ),
+                                        child: child,
+                                      ),
+                                    ),
+                                // The switcher's Stack is loose: without a
+                                // height the panel shrinks to its content.
+                                child: details == null
+                                    ? const SizedBox.shrink(
+                                        key: ValueKey<String>('details_closed'),
+                                      )
+                                    : SizedBox(
+                                        height: double.infinity,
+                                        child: details,
+                                      ),
                               ),
+                            ),
                             // Progressive top fade scrim so scrolled thumbnails melt
                             // softly behind the floating Liquid Glass tab strip & toolbar.
                             Positioned(
@@ -1220,27 +1275,62 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                             ),
                             // Floating Liquid Glass smart search popover anchored
                             // directly beneath the search bar.
-                            if (controller.searchPopoverOpen)
-                              Positioned(
-                                top: 0,
-                                left: 0,
-                                child: CompositedTransformFollower(
-                                  link: _searchBarLink,
-                                  showWhenUnlinked: false,
-                                  targetAnchor: Alignment.bottomLeft,
-                                  offset: const Offset(0, GlassSpace.sm),
-                                  child: SearchPopover(
-                                    controller: controller,
-                                    hostBridge: widget.hostBridge,
-                                    searchController: _searchController,
-                                    onApplyQuery: (q) => _applySearchQuery(
-                                      q,
-                                      saveHistory: q.isNotEmpty,
-                                    ),
-                                    onClose: _closeSearchPopover,
-                                  ),
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              child: CompositedTransformFollower(
+                                link: _searchBarLink,
+                                showWhenUnlinked: false,
+                                targetAnchor: Alignment.bottomLeft,
+                                offset: const Offset(0, GlassSpace.sm),
+                                child: AnimatedSwitcher(
+                                  duration: GlassMotion.base,
+                                  reverseDuration: GlassMotion.fast,
+                                  transitionBuilder: (child, animation) =>
+                                      FadeTransition(
+                                        opacity: CurvedAnimation(
+                                          parent: animation,
+                                          curve: GlassMotion.standard,
+                                          reverseCurve: GlassMotion.exit,
+                                        ),
+                                        child: ScaleTransition(
+                                          alignment: Alignment.topLeft,
+                                          scale: Tween<double>(
+                                            begin: 0.94,
+                                            end: 1.0,
+                                          ).animate(
+                                            CurvedAnimation(
+                                              parent: animation,
+                                              curve: GlassMotion.spring,
+                                              reverseCurve: GlassMotion.exit,
+                                            ),
+                                          ),
+                                          child: child,
+                                        ),
+                                      ),
+                                  child: controller.searchPopoverOpen
+                                      ? SearchPopover(
+                                          key: const ValueKey<String>(
+                                            'search_popover_open',
+                                          ),
+                                          controller: controller,
+                                          hostBridge: widget.hostBridge,
+                                          searchController: _searchController,
+                                          onApplyQuery: (q) =>
+                                              _applySearchQuery(
+                                                q,
+                                                saveHistory: q.isNotEmpty,
+                                              ),
+                                          onClose: _closeSearchPopover,
+                                        )
+                                      : const SizedBox.shrink(
+                                          key: ValueKey<String>(
+                                            'search_popover_closed',
+                                          ),
+                                        ),
                                 ),
                               ),
+                            ),
                             Positioned(
                               left: GlassSpace.lg,
                               right: details == null
@@ -1802,15 +1892,22 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               final folderPath = _mountedFolderPath(folder);
                               return RubberBandItem(
                                 id: folder.id,
-                                child: ValueListenableBuilder<bool>(
-                                  valueListenable:
-                                      controller.app.genericFolderArt,
-                                  builder: (context, genericArt, _) =>
-                                      SubfolderMosaicCard(
-                                        key: Key('subfolder_card_${folder.id}'),
-                                        folder: folder,
-                                        density: density,
-                                        useGenericArt: genericArt,
+                                child: ListenableBuilder(
+                                  listenable: Listenable.merge(<Listenable>[
+                                    controller.app.genericFolderArt,
+                                    controller.app.genericArtFolderIds,
+                                  ]),
+                                  builder: (context, _) => SubfolderMosaicCard(
+                                    key: Key('subfolder_card_${folder.id}'),
+                                    folder: folder,
+                                    density: density,
+                                    useGenericArt: controller
+                                        .folderUsesGenericArt(folder.id),
+                                    onToggleGenericArt: () =>
+                                        controller.toggleFolderGenericArt(
+                                          folder.id,
+                                          folderName: folder.name,
+                                        ),
                                         thumbsDirPath: controller
                                             .libraryService
                                             .thumbsDirPath,
@@ -1979,15 +2076,22 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               final folderPath = _mountedFolderPath(folder);
                               return RubberBandItem(
                                 id: folder.id,
-                                child: ValueListenableBuilder<bool>(
-                                  valueListenable:
-                                      controller.app.genericFolderArt,
-                                  builder: (context, genericArt, _) =>
-                                      SubfolderMosaicCard(
-                                        key: Key('subfolder_card_${folder.id}'),
-                                        folder: folder,
-                                        density: density,
-                                        useGenericArt: genericArt,
+                                child: ListenableBuilder(
+                                  listenable: Listenable.merge(<Listenable>[
+                                    controller.app.genericFolderArt,
+                                    controller.app.genericArtFolderIds,
+                                  ]),
+                                  builder: (context, _) => SubfolderMosaicCard(
+                                    key: Key('subfolder_card_${folder.id}'),
+                                    folder: folder,
+                                    density: density,
+                                    useGenericArt: controller
+                                        .folderUsesGenericArt(folder.id),
+                                    onToggleGenericArt: () =>
+                                        controller.toggleFolderGenericArt(
+                                          folder.id,
+                                          folderName: folder.name,
+                                        ),
                                         thumbsDirPath: controller
                                             .libraryService
                                             .thumbsDirPath,
@@ -2894,71 +2998,131 @@ class _ToastStack extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         for (final toast in toasts)
-          Padding(
-            padding: const EdgeInsets.only(top: GlassSpace.xsPlus),
-            child: GestureDetector(
-              onTap: () => onDismiss(toast.id),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 380),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: GlassSpace.md,
-                  vertical: GlassSpace.smPlus,
-                ),
-                decoration: BoxDecoration(
-                  color: palette.overlaySurface,
-                  borderRadius: BorderRadius.circular(GlassRadii.control),
-                  border: Border.all(
-                    color: toast.isError
-                        ? palette.statusRed.withValues(alpha: 0.75)
-                        : GlassMedia.hairline,
-                  ),
-                  boxShadow: GlassElevation.floating,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(
-                      toast.isError
-                          ? Icons.error_rounded
-                          : Icons.check_circle_rounded,
-                      size: 15,
-                      color: toast.isError
-                          ? palette.statusRed
-                          : palette.statusGreen,
-                    ),
-                    const SizedBox(width: GlassSpace.sm),
-                    Flexible(
-                      child: Text(
-                        toast.message,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: GlassType.callout,
-                          color: GlassMedia.onMedia,
-                        ),
-                      ),
-                    ),
-                    if (toast.actionLabel != null) ...<Widget>[
-                      const SizedBox(width: GlassSpace.md),
-                      GlassPressable(
-                        key: Key('toast_action_${toast.id}'),
-                        onTap: () => onAction(toast.id),
-                        builder: (context, _, _) => Text(
-                          toast.actionLabel!,
-                          style: TextStyle(
-                            fontSize: GlassType.callout,
-                            fontWeight: FontWeight.w600,
-                            color: palette.accent,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
+          _AnimatedToastItem(
+            key: ValueKey<int>(toast.id),
+            toast: toast,
+            palette: palette,
+            onDismiss: onDismiss,
+            onAction: onAction,
           ),
       ],
+    );
+  }
+}
+
+class _AnimatedToastItem extends StatelessWidget {
+  const _AnimatedToastItem({
+    super.key,
+    required this.toast,
+    required this.palette,
+    required this.onDismiss,
+    required this.onAction,
+  });
+
+  final GalleryToast toast;
+  final DriveGlassPalette palette;
+  final ValueChanged<int> onDismiss;
+  final ValueChanged<int> onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final (IconData icon, Color iconColor, Color borderColor) =
+        switch (toast.resolvedSeverity) {
+          ToastSeverity.error => (
+            Icons.error_rounded,
+            palette.statusRed,
+            palette.statusRed.withValues(alpha: 0.72),
+          ),
+          ToastSeverity.warning => (
+            Icons.warning_amber_rounded,
+            palette.statusAmber,
+            palette.statusAmber.withValues(alpha: 0.72),
+          ),
+          ToastSeverity.info => (
+            Icons.info_rounded,
+            palette.accent,
+            palette.accent.withValues(alpha: 0.55),
+          ),
+          ToastSeverity.success => (
+            Icons.check_circle_rounded,
+            palette.statusGreen,
+            palette.statusGreen.withValues(alpha: 0.45),
+          ),
+        };
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: GlassMotion.base,
+      curve: GlassMotion.spring,
+      builder: (context, t, child) {
+        final clampedOpacity = t.clamp(0.0, 1.0);
+        return Opacity(
+          opacity: clampedOpacity,
+          child: Transform.translate(
+            offset: Offset(0, (1.0 - t) * 10.0),
+            child: Transform.scale(
+              scale: 0.96 + 0.04 * t,
+              alignment: Alignment.bottomLeft,
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.only(top: GlassSpace.xsPlus),
+        child: GestureDetector(
+          onTap: () => onDismiss(toast.id),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 400),
+            padding: const EdgeInsets.symmetric(
+              horizontal: GlassSpace.md,
+              vertical: GlassSpace.smPlus,
+            ),
+            decoration: ShapeDecoration(
+              color: palette.overlaySurface,
+              shape: ContinuousRectangleBorder(
+                borderRadius: BorderRadius.circular(GlassRadii.control),
+                side: BorderSide(color: borderColor),
+              ),
+              shadows: GlassElevation.floating,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(icon, size: 16, color: iconColor),
+                const SizedBox(width: GlassSpace.sm),
+                Flexible(
+                  child: Text(
+                    toast.message,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: GlassType.callout,
+                      height: 1.32,
+                      color: GlassMedia.onMedia,
+                    ),
+                  ),
+                ),
+                if (toast.actionLabel != null) ...<Widget>[
+                  const SizedBox(width: GlassSpace.md),
+                  GlassPressable(
+                    key: Key('toast_action_${toast.id}'),
+                    onTap: () => onAction(toast.id),
+                    builder: (context, _, _) => Text(
+                      toast.actionLabel!,
+                      style: TextStyle(
+                        fontSize: GlassType.callout,
+                        fontWeight: FontWeight.w600,
+                        color: palette.accent,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
