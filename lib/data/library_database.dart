@@ -316,10 +316,7 @@ class LibraryDatabase {
       final parsed = SmartSearchParser.parse(query.searchQuery);
       final isSearching = query.searchQuery.trim().isNotEmpty;
 
-      var sortSql = _sortSqlFor(
-        query.sort,
-        foldersFirst: query.foldersFirst,
-      );
+      var sortSql = _sortSqlFor(query.sort, foldersFirst: query.foldersFirst);
       final isNaturalNameSort =
           (query.sort == VideoSort.nameAsc ||
               query.sort == VideoSort.nameDesc) &&
@@ -693,14 +690,11 @@ class LibraryDatabase {
             ? <DriveFile>[for (var i = offset; i < end; i++) matched[i].video]
             : const <DriveFile>[];
       } else if (isNaturalNameSort) {
-        final rows = db.select(
-          '''
+        final rows = db.select('''
           SELECT $_fileCols
           FROM $_fileFrom
           WHERE $baseWhereClause
-          ''',
-          args,
-        );
+          ''', args);
         final all = <DriveFile>[for (final r in rows) _videoFromRow(r)];
         all.sort(
           (a, b) => _compareNaturalFiles(
@@ -933,15 +927,22 @@ class LibraryDatabase {
       final db = _conn;
       final parents = <String?>{};
       for (final id in ids) {
-        final row = db.select('SELECT parent_id FROM files WHERE id = ?', [id]).firstOrNull;
+        final row = db.select('SELECT parent_id FROM files WHERE id = ?', [
+          id,
+        ]).firstOrNull;
         if (row != null) parents.add(row['parent_id'] as String?);
       }
-      return {for (final parent in parents) parent ?? '': {
-        for (final row in db.select(
-          'SELECT id, name FROM files WHERE parent_id IS ?1 AND trashed = 0 '
-          'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0', [parent]))
-          if (!ids.contains(row['id'])) row['name'] as String,
-      }};
+      return {
+        for (final parent in parents)
+          parent ?? '': {
+            for (final row in db.select(
+              'SELECT id, name FROM files WHERE parent_id IS ?1 AND trashed = 0 '
+              'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0',
+              [parent],
+            ))
+              if (!ids.contains(row['id'])) row['name'] as String,
+          },
+      };
     });
   }
 
@@ -1283,8 +1284,9 @@ class LibraryDatabase {
     if (trimmed.isEmpty) {
       throw ArgumentError.value(name, 'name', 'Tag name must not be empty.');
     }
-    final normalizedColor =
-        color != null && color.trim().isNotEmpty ? color.trim() : null;
+    final normalizedColor = color != null && color.trim().isNotEmpty
+        ? color.trim()
+        : null;
     return withSqliteBusyRetry(() {
       final db = _conn;
       db.execute('BEGIN IMMEDIATE;');
@@ -1294,12 +1296,10 @@ class LibraryDatabase {
           'ON CONFLICT(name) DO UPDATE SET color = COALESCE(excluded.color, tags.color)',
           [trimmed, normalizedColor],
         );
-        final row = db
-            .select(
-              'SELECT id, name, color FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
-              [trimmed],
-            )
-            .first;
+        final row = db.select(
+          'SELECT id, name, color FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
+          [trimmed],
+        ).first;
         db.execute('COMMIT;');
         return TagItem(
           id: row['id'] as int,
@@ -1357,12 +1357,10 @@ class LibraryDatabase {
             [tagName],
           );
           final tagId =
-              db
-                  .select(
+              db.select(
                     'SELECT id FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
                     [tagName],
-                  )
-                  .first['id']
+                  ).first['id']
                   as int;
           for (final fid in cleanIds) {
             db.execute(
@@ -1430,10 +1428,9 @@ class LibraryDatabase {
         if (id.isNotEmpty) id,
     ];
     if (cleanIds.isEmpty) return;
-    final normalized =
-        colorLabel != null && colorLabel.trim().isNotEmpty
-            ? colorLabel.trim()
-            : null;
+    final normalized = colorLabel != null && colorLabel.trim().isNotEmpty
+        ? colorLabel.trim()
+        : null;
     withSqliteBusyRetry(() {
       final db = _conn;
       db.execute('BEGIN IMMEDIATE;');
@@ -1492,9 +1489,7 @@ class LibraryDatabase {
         'SELECT id, name, query, sort, created_at FROM smart_folders '
         'ORDER BY name COLLATE NOCASE ASC, id ASC',
       );
-      return <SmartFolder>[
-        for (final r in rows) ?_smartFolderFromRow(r),
-      ];
+      return <SmartFolder>[for (final r in rows) ?_smartFolderFromRow(r)];
     });
   }
 
@@ -1580,10 +1575,11 @@ class LibraryDatabase {
               ? '${oldRelPath.substring(0, slash)}/$sanitized'
               : sanitized;
         }
-        db.execute(
-          'UPDATE files SET name = ?, rel_path = ? WHERE id = ?',
-          [newName, newRelPath, fileId],
-        );
+        db.execute('UPDATE files SET name = ?, rel_path = ? WHERE id = ?', [
+          newName,
+          newRelPath,
+          fileId,
+        ]);
         db.execute('COMMIT;');
         return oldName;
       } catch (_) {
@@ -1698,10 +1694,7 @@ class LibraryDatabase {
       }
       if (sets.isEmpty) return;
       args.add(fileId);
-      _conn.execute(
-        'UPDATE files SET ${sets.join(', ')} WHERE id = ?',
-        args,
-      );
+      _conn.execute('UPDATE files SET ${sets.join(', ')} WHERE id = ?', args);
     });
   }
 
@@ -1712,7 +1705,8 @@ class LibraryDatabase {
 
   static String _sortSqlFor(VideoSort sort, {bool foldersFirst = true}) {
     final base = switch (sort) {
-      VideoSort.modifiedDesc => 'f.modified_time DESC, f.name COLLATE NOCASE ASC',
+      VideoSort.modifiedDesc =>
+        'f.modified_time DESC, f.name COLLATE NOCASE ASC',
       VideoSort.modifiedAsc => 'f.modified_time ASC, f.name COLLATE NOCASE ASC',
       VideoSort.nameAsc => 'f.name COLLATE NOCASE ASC',
       VideoSort.nameDesc => 'f.name COLLATE NOCASE DESC',
@@ -1720,11 +1714,12 @@ class LibraryDatabase {
       VideoSort.durationAsc => 'f.duration_ms ASC, f.name COLLATE NOCASE ASC',
       VideoSort.sizeDesc => 'f.size DESC, f.name COLLATE NOCASE ASC',
       VideoSort.sizeAsc => 'f.size ASC, f.name COLLATE NOCASE ASC',
-      VideoSort.resolutionDesc => '(f.width * f.height) DESC, f.duration_ms DESC',
+      VideoSort.resolutionDesc =>
+        '(f.width * f.height) DESC, f.duration_ms DESC',
       VideoSort.openedDesc => '$_lastOpened DESC, f.modified_time DESC',
-      VideoSort.ratingDesc => 'COALESCE(l.rating, 0) DESC, f.name COLLATE NOCASE ASC',
-      VideoSort.createdDesc =>
-        "COALESCE(f.created_time, f.modified_time, '') DESC, f.name COLLATE NOCASE ASC",
+      VideoSort.ratingDesc =>
+        'COALESCE(l.rating, 0) DESC, f.name COLLATE NOCASE ASC',
+      VideoSort.createdDesc => "COALESCE(f.created_time, f.modified_time, '') DESC, f.name COLLATE NOCASE ASC",
       VideoSort.kindAsc =>
         "LOWER(COALESCE(f.mime_type, '')) ASC, f.name COLLATE NOCASE ASC",
       VideoSort.kindDesc =>

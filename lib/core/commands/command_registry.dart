@@ -127,8 +127,7 @@ class CommandMenuState {
     final order = selection.order;
     final files = controller.selectedFiles;
     final hasSelection = selected != null || !selection.isEmpty;
-    final allSelected =
-        order.isNotEmpty && selection.length >= order.length;
+    final allSelected = order.isNotEmpty && selection.length >= order.length;
     final selectedInMyDrive =
         files.any((f) => f.inMyDrive) || (selected?.inMyDrive ?? false);
     final sfSig = controller.smartFolders
@@ -566,7 +565,8 @@ class CommandRegistry {
   List<AppCommand> _buildCommands(CommandMenuState state) {
     final hasSel = state.hasSelection;
     final hasFile = state.selectedVideoId != null;
-    final canOpen = hasFile ||
+    final canOpen =
+        hasFile ||
         (state.singleFolderSelected && state.scope != LibraryScope.trash);
     final canDownloadOrReveal = hasFile && state.selectedVideoInMyDrive;
     final canCopyFiles = state.hasFileSelected && state.selectedInMyDrive;
@@ -974,8 +974,7 @@ class CommandRegistry {
             control: true,
           ),
           shortcutLabel: '⌃⌘${i + 1}',
-          checked:
-              state.selectedSmartFolderId == null && state.scope == scope,
+          checked: state.selectedSmartFolderId == null && state.scope == scope,
           execute: () => controller.selectScope(scope),
         ),
       if (onOpenNewSmartFolder != null)
@@ -984,7 +983,13 @@ class CommandRegistry {
           label: 'New Smart Folder…',
           category: CommandCategory.library,
           subtitle: 'Create a rule-based smart folder',
-          keywords: const <String>['smart', 'folder', 'rules', 'filter', 'saved'],
+          keywords: const <String>[
+            'smart',
+            'folder',
+            'rules',
+            'filter',
+            'saved',
+          ],
           execute: onOpenNewSmartFolder,
         ),
       for (final SmartFolder sf in controller.smartFolders)
@@ -1113,7 +1118,8 @@ class CommandRegistry {
   List<PlatformMenu> _buildPlatformMenus(CommandMenuState state) {
     final hasSel = state.hasSelection;
     final hasFile = state.selectedVideoId != null;
-    final canOpen = hasFile ||
+    final canOpen =
+        hasFile ||
         (state.singleFolderSelected && state.scope != LibraryScope.trash);
     final canDownloadOrReveal = hasFile && state.selectedVideoInMyDrive;
     final canCopyFiles = state.hasFileSelected && state.selectedInMyDrive;
@@ -1151,10 +1157,7 @@ class CommandRegistry {
                     LogicalKeyboardKey.keyK,
                     meta: true,
                   ),
-                  onSelected: _gate(
-                    'app.commandPalette',
-                    onOpenCommandPalette,
-                  ),
+                  onSelected: _gate('app.commandPalette', onOpenCommandPalette),
                 ),
               PlatformMenuItem(
                 label: 'Settings…',
@@ -1202,9 +1205,9 @@ class CommandRegistry {
                   meta: true,
                   shift: true,
                 ),
-                onSelected: _m(state.canReopenClosedTab
-                    ? controller.reopenClosedTab
-                    : null),
+                onSelected: _m(
+                  state.canReopenClosedTab ? controller.reopenClosedTab : null,
+                ),
               ),
             ],
           ),
@@ -1250,9 +1253,9 @@ class CommandRegistry {
               ),
               PlatformMenuItem(
                 label: 'Reveal in Finder',
-                onSelected: _m(canDownloadOrReveal
-                    ? _revealSelectedInFinder
-                    : null),
+                onSelected: _m(
+                  canDownloadOrReveal ? _revealSelectedInFinder : null,
+                ),
               ),
               PlatformMenuItem(
                 label: 'Open in Google Drive Web',
@@ -1348,7 +1351,9 @@ class CommandRegistry {
               ),
               PlatformMenuItem(
                 label: 'Undo Last Bulk Rename',
-                onSelected: _m(state.canUndoBulkRename ? _undoBulkRename : null),
+                onSelected: _m(
+                  state.canUndoBulkRename ? _undoBulkRename : null,
+                ),
               ),
             ],
           ),
@@ -1411,9 +1416,11 @@ class CommandRegistry {
                 label: state.recursive
                     ? 'Hide Nested Subfolders'
                     : 'Include Subfolders',
-                onSelected: _m(state.scope == LibraryScope.myDrive
-                    ? controller.toggleRecursive
-                    : null),
+                onSelected: _m(
+                  state.scope == LibraryScope.myDrive
+                      ? controller.toggleRecursive
+                      : null,
+                ),
               ),
               PlatformMenuItem(
                 label: _checkedLabel('Keep Folders First', state.foldersFirst),
@@ -1455,9 +1462,11 @@ class CommandRegistry {
                   LogicalKeyboardKey.digit0,
                   meta: true,
                 ),
-                onSelected: _m(() => controller.setCardMinWidth(
-                  GalleryController.defaultCardWidth,
-                )),
+                onSelected: _m(
+                  () => controller.setCardMinWidth(
+                    GalleryController.defaultCardWidth,
+                  ),
+                ),
               ),
             ],
           ),
@@ -1480,21 +1489,24 @@ class CommandRegistry {
                   'System',
                   state.themeMode == ThemeMode.system,
                 ),
-                onSelected: _m(() =>
-                    unawaited(controller.setThemeMode(ThemeMode.system))),
+                onSelected: _m(
+                  () => unawaited(controller.setThemeMode(ThemeMode.system)),
+                ),
               ),
               PlatformMenuItem(
                 label: _checkedLabel(
                   'Light',
                   state.themeMode == ThemeMode.light,
                 ),
-                onSelected: _m(() =>
-                    unawaited(controller.setThemeMode(ThemeMode.light))),
+                onSelected: _m(
+                  () => unawaited(controller.setThemeMode(ThemeMode.light)),
+                ),
               ),
               PlatformMenuItem(
                 label: _checkedLabel('Dark', state.themeMode == ThemeMode.dark),
-                onSelected: _m(() =>
-                    unawaited(controller.setThemeMode(ThemeMode.dark))),
+                onSelected: _m(
+                  () => unawaited(controller.setThemeMode(ThemeMode.dark)),
+                ),
               ),
             ],
           ),
@@ -1519,7 +1531,9 @@ class CommandRegistry {
                   LogicalKeyboardKey.bracketRight,
                   meta: true,
                 ),
-                onSelected: _m(state.canGoForward ? controller.goForward : null),
+                onSelected: _m(
+                  state.canGoForward ? controller.goForward : null,
+                ),
               ),
               PlatformMenuItem(
                 label: 'Enclosing Folder',
@@ -1527,9 +1541,11 @@ class CommandRegistry {
                   LogicalKeyboardKey.arrowUp,
                   meta: true,
                 ),
-                onSelected: _m(state.canGoToEnclosingFolder
-                    ? controller.goToEnclosingFolder
-                    : null),
+                onSelected: _m(
+                  state.canGoToEnclosingFolder
+                      ? controller.goToEnclosingFolder
+                      : null,
+                ),
               ),
             ],
           ),
@@ -1537,7 +1553,9 @@ class CommandRegistry {
             members: <PlatformMenuItem>[
               PlatformMenuItem(
                 label: 'Home',
-                onSelected: _m(() => controller.selectScope(LibraryScope.myDrive)),
+                onSelected: _m(
+                  () => controller.selectScope(LibraryScope.myDrive),
+                ),
               ),
             ],
           ),
@@ -1581,21 +1599,27 @@ class CommandRegistry {
             members: <PlatformMenuItem>[
               PlatformMenuItem(
                 label: 'Duplicates',
-                onSelected: _m(() => controller.selectWorkspaceSection(
-                  WorkspaceSection.duplicates,
-                )),
+                onSelected: _m(
+                  () => controller.selectWorkspaceSection(
+                    WorkspaceSection.duplicates,
+                  ),
+                ),
               ),
               PlatformMenuItem(
                 label: 'Storage Analytics',
-                onSelected: _m(() => controller.selectWorkspaceSection(
-                  WorkspaceSection.analytics,
-                )),
+                onSelected: _m(
+                  () => controller.selectWorkspaceSection(
+                    WorkspaceSection.analytics,
+                  ),
+                ),
               ),
               PlatformMenuItem(
                 label: 'Smart Cleanup',
-                onSelected: _m(() => controller.selectWorkspaceSection(
-                  WorkspaceSection.cleanup,
-                )),
+                onSelected: _m(
+                  () => controller.selectWorkspaceSection(
+                    WorkspaceSection.cleanup,
+                  ),
+                ),
               ),
             ],
           ),
@@ -1620,14 +1644,15 @@ class CommandRegistry {
       PlatformMenu(
         label: 'Window',
         menus: <PlatformMenuItem>[
-          if (windowItems.isNotEmpty) PlatformMenuItemGroup(members: windowItems),
+          if (windowItems.isNotEmpty)
+            PlatformMenuItemGroup(members: windowItems),
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(
                 label: 'Switch to Last Tab',
-                onSelected: _m(state.tabCount > 0
-                    ? controller.selectLastTab
-                    : null),
+                onSelected: _m(
+                  state.tabCount > 0 ? controller.selectLastTab : null,
+                ),
               ),
               if (windowItems.isEmpty)
                 PlatformMenuItem(

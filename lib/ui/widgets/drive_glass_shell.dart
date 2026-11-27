@@ -161,7 +161,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   /// Text fields keep their keys and modals block the window's commands;
   /// only the shortcut that closes the open modal still runs.
   bool _shortcutBlocked(String id) => switch (id) {
-    'app.commandPalette' => _conflict != null || (_modalOpen && !_commandPaletteOpen),
+    'app.commandPalette' =>
+      _conflict != null || (_modalOpen && !_commandPaletteOpen),
     'app.settings' =>
       _conflict != null || (_modalOpen && !widget.controller.settingsOpen),
     'view.tasks' => _conflict != null || (_modalOpen && !_tasksOpen),
@@ -556,9 +557,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     final folders = c.selectedFolders;
     final files = c.selectedFiles;
     // Floating over a narrow window, it shows only for a selection.
-    if (folders.isEmpty &&
-        files.isEmpty &&
-        !_detailsReserveSpace(context, c)) {
+    if (folders.isEmpty && files.isEmpty && !_detailsReserveSpace(context, c)) {
       return null;
     }
     final count = folders.length + files.length;
@@ -771,8 +770,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                 sizeBytes: f.size,
                 modifiedTime: f.modifiedTime,
                 isRecommendedKeeper: f.id == g.recommendedKeeperId,
-                keeperReason:
-                    f.id == g.recommendedKeeperId ? g.keeperReason : null,
+                keeperReason: f.id == g.recommendedKeeperId
+                    ? g.keeperReason
+                    : null,
                 shared: f.shared,
                 starred: f.starred,
                 resolutionLabel: f.isVideo ? f.resolutionLabel : '',
@@ -886,7 +886,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           );
     return AnalyticsView(
       key: const Key('workspace_analytics_view'),
-      topInset: TabStrip.height +
+      topInset:
+          TabStrip.height +
           GlassSpace.xsPlus +
           GlassToolbar.height +
           GlassSpace.xl,
@@ -906,11 +907,20 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         ? null
         : CleanupAssistantData(
             duplicateGroupCount: report.duplicates.groups.length,
-            duplicateRedundantCount: report.duplicates.groups.where((g) => g.checksumVerified && g.confidence == DuplicateConfidence.confirmedIdentical).fold<int>(
-              0,
-              (s, g) => s + g.removableFiles.length,
-            ),
-            duplicateReclaimableBytes: report.duplicates.groups.where((g) => g.checksumVerified && g.confidence == DuplicateConfidence.confirmedIdentical).fold<int>(0, (s, g) => s + g.reclaimableBytes),
+            duplicateRedundantCount: report.duplicates.groups
+                .where(
+                  (g) =>
+                      g.checksumVerified &&
+                      g.confidence == DuplicateConfidence.confirmedIdentical,
+                )
+                .fold<int>(0, (s, g) => s + g.removableFiles.length),
+            duplicateReclaimableBytes: report.duplicates.groups
+                .where(
+                  (g) =>
+                      g.checksumVerified &&
+                      g.confidence == DuplicateConfidence.confirmedIdentical,
+                )
+                .fold<int>(0, (s, g) => s + g.reclaimableBytes),
             emptyFolders: <EmptyFolderEntry>[
               for (final f in report.emptyFolders)
                 EmptyFolderEntry(id: f.id, name: f.name, relPath: f.relPath),
@@ -945,7 +955,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           );
     return CleanupView(
       key: const Key('workspace_cleanup_view'),
-      topInset: TabStrip.height +
+      topInset:
+          TabStrip.height +
           GlassSpace.xsPlus +
           GlassToolbar.height +
           GlassSpace.xl,
@@ -960,8 +971,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onClearVfsCache: () => unawaited(controller.clearVfsStreamingCache()),
       onClearThumbnailCache: () => unawaited(controller.clearThumbnailCache()),
       onViewTrashScope: () => controller.selectScope(LibraryScope.trash),
-      onOpenDriveTrash: () =>
-          unawaited(widget.hostBridge.openUrl('https://drive.google.com/drive/trash')),
+      onOpenDriveTrash: () => unawaited(
+        widget.hostBridge.openUrl('https://drive.google.com/drive/trash'),
+      ),
       onSyncNow: () => unawaited(controller.triggerSync()),
       onRefresh: () =>
           unawaited(controller.loadCleanupAssistant(notifyOnComplete: true)),
@@ -1157,16 +1169,17 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                         reverseCurve: GlassMotion.exit,
                                       ),
                                       child: SlideTransition(
-                                        position: Tween<Offset>(
-                                          begin: const Offset(0.08, 0),
-                                          end: Offset.zero,
-                                        ).animate(
-                                          CurvedAnimation(
-                                            parent: animation,
-                                            curve: GlassMotion.spring,
-                                            reverseCurve: GlassMotion.exit,
-                                          ),
-                                        ),
+                                        position:
+                                            Tween<Offset>(
+                                              begin: const Offset(0.08, 0),
+                                              end: Offset.zero,
+                                            ).animate(
+                                              CurvedAnimation(
+                                                parent: animation,
+                                                curve: GlassMotion.spring,
+                                                reverseCurve: GlassMotion.exit,
+                                              ),
+                                            ),
                                         child: child,
                                       ),
                                     ),
@@ -1295,16 +1308,18 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                         ),
                                         child: ScaleTransition(
                                           alignment: Alignment.topLeft,
-                                          scale: Tween<double>(
-                                            begin: 0.94,
-                                            end: 1.0,
-                                          ).animate(
-                                            CurvedAnimation(
-                                              parent: animation,
-                                              curve: GlassMotion.spring,
-                                              reverseCurve: GlassMotion.exit,
-                                            ),
-                                          ),
+                                          scale:
+                                              Tween<double>(
+                                                begin: 0.94,
+                                                end: 1.0,
+                                              ).animate(
+                                                CurvedAnimation(
+                                                  parent: animation,
+                                                  curve: GlassMotion.spring,
+                                                  reverseCurve:
+                                                      GlassMotion.exit,
+                                                ),
+                                              ),
                                           child: child,
                                         ),
                                       ),
@@ -1363,8 +1378,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                         ),
                       ),
                       if (controller.previewPanelOpen &&
-                          controller.activeSection ==
-                              WorkspaceSection.browser)
+                          controller.activeSection == WorkspaceSection.browser)
                         FocusTraversalOrder(
                           order: const NumericFocusOrder(4),
                           child: PreviewPanel(
@@ -1676,7 +1690,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
     final videos = mixed ? controller.browser.mixedItems : controller.videos;
     final selectedFileCount = controller.browser.selectedFileCount;
     final foldersById = {for (final folder in subfolders) folder.id: folder};
-    final total = (controller.queryResult?.total ?? controller.videos.length) + (mixed ? subfolders.length : 0);
+    final total =
+        (controller.queryResult?.total ?? controller.videos.length) +
+        (mixed ? subfolders.length : 0);
     final matchedTerms = controller.matchedTerms;
     final showFolderPath =
         controller.query.scope != LibraryScope.myDrive ||
@@ -1708,9 +1724,14 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         final videoMetaHeight =
             (showFolderPath ? density.metaHeightWithPath : density.metaHeight) +
             (hasAnyTags ? 22.0 : 0.0);
-        final videoCardExtent = videoThumbHeight + (mixed && subfolders.isNotEmpty
-            ? math.max(videoMetaHeight, SubfolderMosaicCard.metaHeightFor(density))
-            : videoMetaHeight);
+        final videoCardExtent =
+            videoThumbHeight +
+            (mixed && subfolders.isNotEmpty
+                ? math.max(
+                    videoMetaHeight,
+                    SubfolderMosaicCard.metaHeightFor(density),
+                  )
+                : videoMetaHeight);
 
         if (controller.viewMode != GalleryViewMode.list) {
           _reanchor(videoCrossAxisCount, videoCardExtent + gridSpacing);
@@ -1908,41 +1929,38 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                           folder.id,
                                           folderName: folder.name,
                                         ),
-                                        thumbsDirPath: controller
-                                            .libraryService
-                                            .thumbsDirPath,
-                                        targetCardWidth: actualFolderCardWidth,
-                                        hostBridge: hostBridge,
-                                        selected: selection.contains(folder.id),
-                                        onSelect: () => _clickWithModifiers(
-                                          controller,
-                                          folder.id,
-                                        ),
-                                        // A trashed folder is selected, never opened.
-                                        onTap: inTrash
-                                            ? () {}
-                                            : () => controller.navigateToFolder(
-                                                folder.id,
-                                              ),
-                                        onRevealInFinder: () => unawaited(
-                                          hostBridge.revealInFinder(folderPath),
-                                        ),
-                                        onCopyPath: () {
-                                          unawaited(
-                                            hostBridge.copyToClipboard(
-                                              folderPath,
-                                            ),
-                                          );
-                                          controller.showToast(
-                                            'Copied folder path to clipboard',
-                                          );
-                                        },
-                                        onOpenInDriveWeb: () => unawaited(
-                                          hostBridge.openUrl(
-                                            'https://drive.google.com/drive/folders/${folder.id}',
+                                    thumbsDirPath:
+                                        controller.libraryService.thumbsDirPath,
+                                    targetCardWidth: actualFolderCardWidth,
+                                    hostBridge: hostBridge,
+                                    selected: selection.contains(folder.id),
+                                    onSelect: () => _clickWithModifiers(
+                                      controller,
+                                      folder.id,
+                                    ),
+                                    // A trashed folder is selected, never opened.
+                                    onTap: inTrash
+                                        ? () {}
+                                        : () => controller.navigateToFolder(
+                                            folder.id,
                                           ),
-                                        ),
+                                    onRevealInFinder: () => unawaited(
+                                      hostBridge.revealInFinder(folderPath),
+                                    ),
+                                    onCopyPath: () {
+                                      unawaited(
+                                        hostBridge.copyToClipboard(folderPath),
+                                      );
+                                      controller.showToast(
+                                        'Copied folder path to clipboard',
+                                      );
+                                    },
+                                    onOpenInDriveWeb: () => unawaited(
+                                      hostBridge.openUrl(
+                                        'https://drive.google.com/drive/folders/${folder.id}',
                                       ),
+                                    ),
+                                  ),
                                 ),
                               );
                             }, childCount: subfolders.length),
@@ -1952,7 +1970,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       if (videos.isNotEmpty || subfolders.isEmpty)
                         SliverToBoxAdapter(
                           child: _GridSectionHeader(
-                            title: !mixed && isVideoScope(controller.query.scope)
+                            title:
+                                !mixed && isVideoScope(controller.query.scope)
                                 ? 'Videos'
                                 : 'Files',
                             count: total,
@@ -2073,62 +2092,62 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               final video = videos[index];
                               final folder = foldersById[video.id];
                               if (mixed && folder != null) {
-                              final folderPath = _mountedFolderPath(folder);
-                              return RubberBandItem(
-                                id: folder.id,
-                                child: ListenableBuilder(
-                                  listenable: Listenable.merge(<Listenable>[
-                                    controller.app.genericFolderArt,
-                                    controller.app.genericArtFolderIds,
-                                  ]),
-                                  builder: (context, _) => SubfolderMosaicCard(
-                                    key: Key('subfolder_card_${folder.id}'),
-                                    folder: folder,
-                                    density: density,
-                                    useGenericArt: controller
-                                        .folderUsesGenericArt(folder.id),
-                                    onToggleGenericArt: () =>
-                                        controller.toggleFolderGenericArt(
-                                          folder.id,
-                                          folderName: folder.name,
-                                        ),
-                                        thumbsDirPath: controller
-                                            .libraryService
-                                            .thumbsDirPath,
-                                        targetCardWidth: actualVideoCardWidth,
-                                        hostBridge: hostBridge,
-                                        selected: selection.contains(folder.id),
-                                        onSelect: () => _clickWithModifiers(
-                                          controller,
-                                          folder.id,
-                                        ),
-                                        // A trashed folder is selected, never opened.
-                                        onTap: inTrash
-                                            ? () {}
-                                            : () => controller.navigateToFolder(
-                                                folder.id,
-                                              ),
-                                        onRevealInFinder: () => unawaited(
-                                          hostBridge.revealInFinder(folderPath),
-                                        ),
-                                        onCopyPath: () {
-                                          unawaited(
-                                            hostBridge.copyToClipboard(
-                                              folderPath,
-                                            ),
-                                          );
-                                          controller.showToast(
-                                            'Copied folder path to clipboard',
-                                          );
-                                        },
-                                        onOpenInDriveWeb: () => unawaited(
-                                          hostBridge.openUrl(
-                                            'https://drive.google.com/drive/folders/${folder.id}',
+                                final folderPath = _mountedFolderPath(folder);
+                                return RubberBandItem(
+                                  id: folder.id,
+                                  child: ListenableBuilder(
+                                    listenable: Listenable.merge(<Listenable>[
+                                      controller.app.genericFolderArt,
+                                      controller.app.genericArtFolderIds,
+                                    ]),
+                                    builder: (context, _) => SubfolderMosaicCard(
+                                      key: Key('subfolder_card_${folder.id}'),
+                                      folder: folder,
+                                      density: density,
+                                      useGenericArt: controller
+                                          .folderUsesGenericArt(folder.id),
+                                      onToggleGenericArt: () =>
+                                          controller.toggleFolderGenericArt(
+                                            folder.id,
+                                            folderName: folder.name,
                                           ),
+                                      thumbsDirPath: controller
+                                          .libraryService
+                                          .thumbsDirPath,
+                                      targetCardWidth: actualVideoCardWidth,
+                                      hostBridge: hostBridge,
+                                      selected: selection.contains(folder.id),
+                                      onSelect: () => _clickWithModifiers(
+                                        controller,
+                                        folder.id,
+                                      ),
+                                      // A trashed folder is selected, never opened.
+                                      onTap: inTrash
+                                          ? () {}
+                                          : () => controller.navigateToFolder(
+                                              folder.id,
+                                            ),
+                                      onRevealInFinder: () => unawaited(
+                                        hostBridge.revealInFinder(folderPath),
+                                      ),
+                                      onCopyPath: () {
+                                        unawaited(
+                                          hostBridge.copyToClipboard(
+                                            folderPath,
+                                          ),
+                                        );
+                                        controller.showToast(
+                                          'Copied folder path to clipboard',
+                                        );
+                                      },
+                                      onOpenInDriveWeb: () => unawaited(
+                                        hostBridge.openUrl(
+                                          'https://drive.google.com/drive/folders/${folder.id}',
                                         ),
                                       ),
-                                ),
-                              );
+                                    ),
+                                  ),
+                                );
                               }
                               return RubberBandItem(
                                 id: video.id,
@@ -3026,29 +3045,32 @@ class _AnimatedToastItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (IconData icon, Color iconColor, Color borderColor) =
-        switch (toast.resolvedSeverity) {
-          ToastSeverity.error => (
-            Icons.error_rounded,
-            palette.statusRed,
-            palette.statusRed.withValues(alpha: 0.72),
-          ),
-          ToastSeverity.warning => (
-            Icons.warning_amber_rounded,
-            palette.statusAmber,
-            palette.statusAmber.withValues(alpha: 0.72),
-          ),
-          ToastSeverity.info => (
-            Icons.info_rounded,
-            palette.accent,
-            palette.accent.withValues(alpha: 0.55),
-          ),
-          ToastSeverity.success => (
-            Icons.check_circle_rounded,
-            palette.statusGreen,
-            palette.statusGreen.withValues(alpha: 0.45),
-          ),
-        };
+    final (
+      IconData icon,
+      Color iconColor,
+      Color borderColor,
+    ) = switch (toast.resolvedSeverity) {
+      ToastSeverity.error => (
+        Icons.error_rounded,
+        palette.statusRed,
+        palette.statusRed.withValues(alpha: 0.72),
+      ),
+      ToastSeverity.warning => (
+        Icons.warning_amber_rounded,
+        palette.statusAmber,
+        palette.statusAmber.withValues(alpha: 0.72),
+      ),
+      ToastSeverity.info => (
+        Icons.info_rounded,
+        palette.accent,
+        palette.accent.withValues(alpha: 0.55),
+      ),
+      ToastSeverity.success => (
+        Icons.check_circle_rounded,
+        palette.statusGreen,
+        palette.statusGreen.withValues(alpha: 0.45),
+      ),
+    };
 
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0.0, end: 1.0),

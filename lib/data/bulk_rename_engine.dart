@@ -234,11 +234,13 @@ class BulkRenameEngine {
               final batchOld =
                   batchOldNamesByParent[parentKey] ?? const <String>{};
               final collidesWithUnrenamed = existing.any(
-                (n) => n.toLowerCase() == nameKey &&
+                (n) =>
+                    n.toLowerCase() == nameKey &&
                     (existingNamesExcludeBatch || !batchOld.contains(nameKey)),
               );
               if (collidesWithUnrenamed) {
-                err = 'A file named "${item.newName}" already exists in this folder.';
+                err =
+                    'A file named "${item.newName}" already exists in this folder.';
               }
             }
           }

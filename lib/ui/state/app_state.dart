@@ -297,6 +297,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final ValueNotifier<GlassDensity> density = ValueNotifier<GlassDensity>(
     GlassDensity.comfortable,
   );
+
   /// One debounce for view prefs and UI preferences (panel widths, card
   /// size); [flushViewPrefs] writes whatever is pending.
   Timer? _viewPrefsTimer;
@@ -331,11 +332,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<SmartFolder> get smartFolders =>
       List<SmartFolder>.unmodifiable(_smartFolders);
   bool get canUndoBulkRename =>
-      _lastBulkRenameInverse != null && _lastBulkRenameInverse!.isNotEmpty &&
-      (_lastBulkRenameBatchId == null || fileOps?.latestUndoBatchId == _lastBulkRenameBatchId);
-  List<BrowserTabState> get tabs => List<BrowserTabState>.unmodifiable(<BrowserTabState>[
-    for (final b in _browsers) b.toTabState(),
-  ]);
+      _lastBulkRenameInverse != null &&
+      _lastBulkRenameInverse!.isNotEmpty &&
+      (_lastBulkRenameBatchId == null ||
+          fileOps?.latestUndoBatchId == _lastBulkRenameBatchId);
+  List<BrowserTabState> get tabs => List<BrowserTabState>.unmodifiable(
+    <BrowserTabState>[for (final b in _browsers) b.toTabState()],
+  );
   int get activeTabIndex =>
       _browsers.indexOf(activeBrowser.value).clamp(0, _browsers.length - 1);
   BrowserTabState get activeTab => browser.toTabState();
@@ -766,7 +769,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _notify();
       await _recoverOps();
 
-      if (!_disposed && initError == null && _backendSettings.autoSyncOnLaunch) {
+      if (!_disposed &&
+          initError == null &&
+          _backendSettings.autoSyncOnLaunch) {
         unawaited(triggerSync());
       }
     } catch (e, st) {
@@ -843,7 +848,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _uiPreferences = prefs;
       genericFolderArt.value = prefs.useGenericFolderArt;
       genericArtFolderIds.value = prefs.genericArtFolderIds;
-      _sidebarWidth = prefs.sidebarWidth.clamp(minSidebarWidth, maxSidebarWidth);
+      _sidebarWidth = prefs.sidebarWidth.clamp(
+        minSidebarWidth,
+        maxSidebarWidth,
+      );
       _sidebarCollapsed = prefs.sidebarCollapsed;
       _previewPanelOpen = prefs.previewPanelOpen;
       _previewPanelWidth = prefs.previewPanelWidth.clamp(
@@ -1346,10 +1354,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> toggleStar(DriveFile file) async {
     final nextStarred = !file.starred;
     final origin = browser;
-    final previousById = origin.applyOptimisticFileUpdates(
-      <String>{file.id},
-      (f) => f.copyWith(starred: nextStarred),
-    );
+    final previousById = origin.applyOptimisticFileUpdates(<String>{
+      file.id,
+    }, (f) => f.copyWith(starred: nextStarred));
     _markOtherTabsStale();
     _notify();
 
@@ -1377,7 +1384,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         await libraryService.setFileStarred(file.id, nextStarred);
       }
       if (_disposed) return;
-
     } catch (e, st) {
       AppLogger.instance.error(
         'GalleryController',
@@ -1420,7 +1426,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         clamped,
       );
       if (_disposed) return;
-
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Set rating failed', e, st);
       if (_disposed) return;
@@ -1434,15 +1439,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> setColorLabel(
-    List<DriveFile> files,
-    String? colorLabel,
-  ) async {
+  Future<void> setColorLabel(List<DriveFile> files, String? colorLabel) async {
     if (files.isEmpty) return;
-    final normalized =
-        colorLabel != null && colorLabel.trim().isNotEmpty
-            ? colorLabel.trim()
-            : null;
+    final normalized = colorLabel != null && colorLabel.trim().isNotEmpty
+        ? colorLabel.trim()
+        : null;
     final targetIds = <String>{for (final f in files) f.id};
     final origin = browser;
     final previousById = origin.applyOptimisticFileUpdates(
@@ -1460,7 +1461,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         normalized,
       );
       if (_disposed) return;
-
     } catch (e, st) {
       AppLogger.instance.error(
         'GalleryController',
@@ -1503,7 +1503,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed) return;
       await refreshTags();
       if (_disposed) return;
-
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Add tag failed', e, st);
       if (_disposed) return;
@@ -1538,14 +1537,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         removeTags: <String>[trimmed],
       );
       if (_disposed) return;
-
     } catch (e, st) {
-      AppLogger.instance.error(
-        'GalleryController',
-        'Remove tag failed',
-        e,
-        st,
-      );
+      AppLogger.instance.error('GalleryController', 'Remove tag failed', e, st);
       if (_disposed) return;
       if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
       showToast('Failed to remove tag "$trimmed": $e', isError: true);
@@ -1562,8 +1555,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     BulkRenameRule rule,
   ) {
     return BulkRenameEngine.preview(
-      files, rule,
-      existingNamesByParent: libraryService.siblingNamesExcluding({for (final f in files) f.id}),
+      files,
+      rule,
+      existingNamesByParent: libraryService.siblingNamesExcluding({
+        for (final f in files) f.id,
+      }),
       existingNamesExcludeBatch: true,
     );
   }
@@ -1647,7 +1643,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final ops = fileOps;
       if (batchId != null) {
         if (ops == null || !await ops.undoBatchIfLatest(batchId)) {
-          if (!_disposed) showToast('Bulk rename could not be undone.', isError: true);
+          if (!_disposed) {
+            showToast('Bulk rename could not be undone.', isError: true);
+          }
           return false;
         }
       } else {
@@ -2009,8 +2007,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> playVideo(DriveFile video) =>
-      _userAction('Could not play “${video.name}”', null, () => _playVideo(video));
+  Future<void> playVideo(DriveFile video) => _userAction(
+    'Could not play “${video.name}”',
+    null,
+    () => _playVideo(video),
+  );
 
   Future<void> _playVideo(DriveFile video) async {
     final b = browser;
@@ -2188,9 +2189,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     DriveFile file, {
     bool wait = true,
   }) async {
-    if (file.isGoogleWorkspaceFile ||
-        !file.inMyDrive ||
-        file.relPath.isEmpty) {
+    if (file.isGoogleWorkspaceFile || !file.inMyDrive || file.relPath.isEmpty) {
       return const <OpenWithApp>[];
     }
     final ext = p.extension(file.name).toLowerCase();
@@ -2198,9 +2197,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (cached != null) return cached;
     Future<List<OpenWithApp>> lookUp() async {
       // No ensureMounted: a right-click must never restart the mount.
-      final localPath = await libraryService.resolveLocalFilePath(
-        file.relPath,
-      );
+      final localPath = await libraryService.resolveLocalFilePath(file.relPath);
       if (_disposed || localPath == null || localPath.isEmpty) {
         return const <OpenWithApp>[];
       }
@@ -2265,7 +2262,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _openedExternalFiles[file.id] = file;
     await libraryService.markFileOpened(file.id);
     if (_disposed) return true;
-    showToast('Opened "${file.name}" with ${appName.isEmpty ? 'app' : appName}');
+    showToast(
+      'Opened "${file.name}" with ${appName.isEmpty ? 'app' : appName}',
+    );
 
     await refreshFolderTree();
     if (_disposed) return true;
@@ -2294,8 +2293,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return hostBridge.startFileDrag(paths);
   }
 
-  Future<bool> copySelectedFilesToPasteboard() =>
-      _userAction('Could not copy the files', false, _copySelectedFilesToPasteboard);
+  Future<bool> copySelectedFilesToPasteboard() => _userAction(
+    'Could not copy the files',
+    false,
+    _copySelectedFilesToPasteboard,
+  );
 
   Future<bool> _copySelectedFilesToPasteboard() async {
     final files = browser.selectedFiles;
@@ -2305,7 +2307,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (await mountController.ensureMounted()) {
       for (final file in files) {
         if (!file.inMyDrive || file.relPath.isEmpty) continue;
-        final resolved = await libraryService.resolveLocalFilePath(file.relPath);
+        final resolved = await libraryService.resolveLocalFilePath(
+          file.relPath,
+        );
         if (_disposed) return false;
         if (resolved != null && resolved.isNotEmpty) {
           localPaths.add(resolved);
@@ -2339,8 +2343,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  Future<bool> pasteFilesFromPasteboard() =>
-      _userAction('Could not paste the files', false, _pasteFilesFromPasteboard);
+  Future<bool> pasteFilesFromPasteboard() => _userAction(
+    'Could not paste the files',
+    false,
+    _pasteFilesFromPasteboard,
+  );
 
   Future<bool> _pasteFilesFromPasteboard() async {
     final paths = await hostBridge.readFilesFromPasteboard();
@@ -3221,8 +3228,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           }
         }
 
-        final workerCount =
-            concurrency < totalGroups ? concurrency : totalGroups;
+        final workerCount = concurrency < totalGroups
+            ? concurrency
+            : totalGroups;
         await Future.wait<void>([
           for (var i = 0; i < workerCount; i++) worker(),
         ]);
@@ -3254,22 +3262,34 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> trashEmptyFolders(List<String> ids) async {
     final drive = _files?.drive;
     if (drive == null) {
-      showToast('Cannot verify empty folders while Drive is unavailable.', isError: true);
+      showToast(
+        'Cannot verify empty folders while Drive is unavailable.',
+        isError: true,
+      );
       return;
     }
     try {
       for (final id in ids) {
         if (!await drive.isFolderEmpty(id)) {
-          if (!_disposed) showToast('A selected folder is no longer empty. Nothing was trashed.', isError: true);
+          if (!_disposed) {
+            showToast(
+              'A selected folder is no longer empty. Nothing was trashed.',
+              isError: true,
+            );
+          }
           return;
         }
         if (_disposed) return;
       }
       if (!_disposed && ids.isNotEmpty) {
-        final result = await _op((ops) => ops.trashEmptyFolders(ids),
-          (r) => 'Moved ${r.applied} empty folder(s) to Trash');
+        final result = await _op(
+          (ops) => ops.trashEmptyFolders(ids),
+          (r) => 'Moved ${r.applied} empty folder(s) to Trash',
+        );
         if (result != null) await result.settled;
-        if (!_disposed && activeSection == WorkspaceSection.cleanup) await loadCleanupAssistant();
+        if (!_disposed && activeSection == WorkspaceSection.cleanup) {
+          await loadCleanupAssistant();
+        }
       }
     } catch (e) {
       if (!_disposed) showToast('Could not verify folders: $e', isError: true);
@@ -3283,7 +3303,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       (ops) => ops.trash(ids),
       (r) => 'Moved ${_count(r.applied, '“${b.nameOf(ids.first)}”')} to Trash',
     );
-    if (result != null && !_disposed && activeSection != WorkspaceSection.browser) {
+    if (result != null &&
+        !_disposed &&
+        activeSection != WorkspaceSection.browser) {
       unawaited(refreshStats());
       if (activeSection == WorkspaceSection.duplicates) {
         unawaited(loadDuplicates());
@@ -3524,7 +3546,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Duplicate scan failed', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Duplicate scan failed',
+        e,
+        st,
+      );
       if (!_disposed) showToast('Could not scan duplicates: $e', isError: true);
     } finally {
       if (!_disposed && token == _duplicatesToken) {
@@ -3545,7 +3572,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _bumpPhase7();
       showToast('Queued content hash verification in Tasks');
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Hash check queue failed', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Hash check queue failed',
+        e,
+        st,
+      );
       if (!_disposed) {
         showToast('Could not queue hash check: $e', isError: true);
       }
@@ -3576,7 +3608,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Analytics load failed', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Analytics load failed',
+        e,
+        st,
+      );
       if (!_disposed) {
         showToast('Could not load storage analytics: $e', isError: true);
       }
@@ -3606,7 +3643,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Cleanup load failed', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Cleanup load failed',
+        e,
+        st,
+      );
       if (!_disposed) {
         showToast('Could not load cleanup suggestions: $e', isError: true);
       }

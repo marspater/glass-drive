@@ -370,7 +370,8 @@ class UploadService {
         final idList = ids.cast<String>();
         final pending = _loadPending();
         pending.add(<String, Object?>{
-          'txId': 'restore_${t.id}_${_now().microsecondsSinceEpoch}_${_txSeq++}',
+          'txId':
+              'restore_${t.id}_${_now().microsecondsSinceEpoch}_${_txSeq++}',
           'destFolderId': t.args['destFolderId'],
           'name': t.args['name'],
           'taskKey': t.key,
@@ -493,9 +494,9 @@ class UploadService {
   List<Map<String, Object?>> _loadPending() {
     if (_disposed) return [];
     final raw = withSqliteBusyRetry(
-      () => _db
-          .select('SELECT value FROM meta WHERE key = ?', [_pendingMetaKey])
-          .firstOrNull?['value'],
+      () => _db.select('SELECT value FROM meta WHERE key = ?', [
+        _pendingMetaKey,
+      ]).firstOrNull?['value'],
     );
     if (raw is! String || raw.isEmpty) return [];
     try {

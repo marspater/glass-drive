@@ -34,10 +34,12 @@ class CleanupAssistant {
       final duplicates = DuplicateFinder(_db).scan();
       final emptyFolders = _findEmptyFolders();
 
-      final trashRow = _db.select(
-        'SELECT COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS bytes '
-        'FROM files WHERE trashed = 1',
-      ).first;
+      final trashRow = _db
+          .select(
+            'SELECT COUNT(*) AS cnt, COALESCE(SUM(size), 0) AS bytes '
+            'FROM files WHERE trashed = 1',
+          )
+          .first;
       final driveTrashCount = (trashRow['cnt'] as int?) ?? 0;
       final driveTrashBytes = (trashRow['bytes'] as int?) ?? 0;
 
@@ -49,8 +51,7 @@ class CleanupAssistant {
         limit: topInformationalLimit,
       );
       final oldestFiles = _queryTopFiles(
-        orderBy:
-            "COALESCE(NULLIF(f.created_time, ''), f.modified_time) ASC, f.name COLLATE NOCASE ASC",
+        orderBy: "COALESCE(NULLIF(f.created_time, ''), f.modified_time) ASC, f.name COLLATE NOCASE ASC",
         whereExtra:
             "COALESCE(NULLIF(f.created_time, ''), f.modified_time) != ''",
         limit: topInformationalLimit,
@@ -58,9 +59,17 @@ class CleanupAssistant {
 
       final suggestions = <CleanupSuggestion>[];
 
-      final confirmed = duplicates.groups.where((g) =>
-        g.confidence == DuplicateConfidence.confirmedIdentical && g.checksumVerified).toList();
-      final confirmedBytes = confirmed.fold<int>(0, (sum, g) => sum + g.reclaimableBytes);
+      final confirmed = duplicates.groups
+          .where(
+            (g) =>
+                g.confidence == DuplicateConfidence.confirmedIdentical &&
+                g.checksumVerified,
+          )
+          .toList();
+      final confirmedBytes = confirmed.fold<int>(
+        0,
+        (sum, g) => sum + g.reclaimableBytes,
+      );
       if (duplicates.groups.isNotEmpty) {
         final removable = <CleanupItemRef>[];
         final ids = <String>[];
@@ -97,8 +106,7 @@ class CleanupAssistant {
             id: 'cleanup_empty_folders',
             category: CleanupCategory.emptyFolders,
             title: 'Empty folders (${emptyFolders.length})',
-            reason:
-                'These folders contain no indexed files or subfolders.',
+            reason: 'These folders contain no indexed files or subfolders.',
             reclaimableBytes: 0,
             totalBytes: 0,
             itemCount: emptyFolders.length,
@@ -127,8 +135,7 @@ class CleanupAssistant {
             id: 'cleanup_vfs_cache',
             category: CleanupCategory.rcloneVfsCache,
             title: 'rclone VFS streaming cache',
-            reason:
-                'Local cached video chunks on your Mac. Clearing re-downloads only when replayed.',
+            reason: 'Local cached video chunks on your Mac. Clearing re-downloads only when replayed.',
             reclaimableBytes: vfsCacheBytes,
             totalBytes: vfsCacheBytes,
             itemCount: 1,
@@ -164,8 +171,7 @@ class CleanupAssistant {
             id: 'cleanup_drive_trash',
             category: CleanupCategory.driveTrash,
             title: 'Google Drive Trash ($driveTrashCount items)',
-            reason:
-                'Trashed items still count toward Drive quota until permanently emptied in Google Drive.',
+            reason: 'Trashed items still count toward Drive quota until permanently emptied in Google Drive.',
             reclaimableBytes: 0,
             totalBytes: driveTrashBytes,
             itemCount: driveTrashCount,
@@ -181,8 +187,7 @@ class CleanupAssistant {
             id: 'info_largest_files',
             category: CleanupCategory.largestFiles,
             title: 'Largest files (top ${largestFiles.length})',
-            reason:
-                'Informational overview of your largest files. Never recommended for automatic removal.',
+            reason: 'Informational overview of your largest files. Never recommended for automatic removal.',
             reclaimableBytes: 0,
             totalBytes: totalLarge,
             itemCount: largestFiles.length,
@@ -201,8 +206,7 @@ class CleanupAssistant {
             id: 'info_oldest_files',
             category: CleanupCategory.oldestFiles,
             title: 'Oldest files (top ${oldestFiles.length})',
-            reason:
-                'Informational overview of your oldest indexed files. Never recommended for automatic removal.',
+            reason: 'Informational overview of your oldest indexed files. Never recommended for automatic removal.',
             reclaimableBytes: 0,
             totalBytes: totalOld,
             itemCount: oldestFiles.length,
@@ -215,9 +219,7 @@ class CleanupAssistant {
       }
 
       final totalReclaimable =
-          confirmedBytes +
-          vfsCacheBytes +
-          thumbStats.totalBytes;
+          confirmedBytes + vfsCacheBytes + thumbStats.totalBytes;
 
       sw.stop();
       return CleanupReport(
@@ -336,29 +338,14 @@ class CleanupAssistant {
     ];
   }
 
-  ({
-    int totalFiles,
-    int totalBytes,
-    int orphanedFiles,
-    int orphanedBytes,
-  })
+  ({int totalFiles, int totalBytes, int orphanedFiles, int orphanedBytes})
   _scanThumbnails() {
     if (thumbsDirPath.isEmpty) {
-      return (
-        totalFiles: 0,
-        totalBytes: 0,
-        orphanedFiles: 0,
-        orphanedBytes: 0,
-      );
+      return (totalFiles: 0, totalBytes: 0, orphanedFiles: 0, orphanedBytes: 0);
     }
     final dir = Directory(thumbsDirPath);
     if (!dir.existsSync()) {
-      return (
-        totalFiles: 0,
-        totalBytes: 0,
-        orphanedFiles: 0,
-        orphanedBytes: 0,
-      );
+      return (totalFiles: 0, totalBytes: 0, orphanedFiles: 0, orphanedBytes: 0);
     }
 
     final liveIds = <String>{

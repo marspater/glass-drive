@@ -116,28 +116,26 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   /// The runner for Stage 3 opt-in duplicate content hash verification.
   ContentHashRunner createContentHashRunner({
     Future<String?> Function(String fileId, String relPath)? resolveLocalPath,
-  }) =>
-      _contentHashes ??= ContentHashRunner(
-        dbPath: _dbPath,
-        mountDir: () => _mountDirPath,
-        resolveLocalPath: resolveLocalPath,
-        driveClient: () => driveApiClient,
-      );
+  }) => _contentHashes ??= ContentHashRunner(
+    dbPath: _dbPath,
+    mountDir: () => _mountDirPath,
+    resolveLocalPath: resolveLocalPath,
+    driveClient: () => driveApiClient,
+  );
 
   /// The runner for thumbnail quality scoring and bad-frame replacement.
   ThumbnailQualityRunner createThumbnailQualityRunner({
     HostPlatformBridge? bridge,
     void Function(String fileId)? onUpdated,
     Future<String?> Function(String fileId, String relPath)? resolveLocalPath,
-  }) =>
-      _thumbQualityRunner ??= ThumbnailQualityRunner(
-        dbPath: _dbPath,
-        thumbsDirPath: _thumbsDirPath,
-        mountDir: () => _mountDirPath,
-        hostBridge: bridge ?? (hostBridge ??= MacosHostBridge()),
-        onThumbnailUpdated: onUpdated ?? onThumbnailUpdated,
-        resolveLocalPath: resolveLocalPath,
-      );
+  }) => _thumbQualityRunner ??= ThumbnailQualityRunner(
+    dbPath: _dbPath,
+    thumbsDirPath: _thumbsDirPath,
+    mountDir: () => _mountDirPath,
+    hostBridge: bridge ?? (hostBridge ??= MacosHostBridge()),
+    onThumbnailUpdated: onUpdated ?? onThumbnailUpdated,
+    resolveLocalPath: resolveLocalPath,
+  );
 
   /// The runner for daily `snapshots` persistence.
   SnapshotRunner createSnapshotRunner({DateTime Function()? now}) =>
@@ -442,7 +440,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
           includeVisuallySimilar: includeVisuallySimilar,
           maxHammingDistance: maxHammingDistance,
         );
-      } finally { db.close(); }
+      } finally {
+        db.close();
+      }
     });
   }
 
@@ -587,7 +587,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
           vfsCacheBytes: vfsCacheBytes ?? 0,
           topInformationalLimit: topInformationalLimit,
         );
-      } finally { db.close(); }
+      } finally {
+        db.close();
+      }
     });
   }
 
@@ -664,7 +666,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<void> deleteSmartFolder(int id) async => _db.deleteSmartFolder(id);
 
   @override
-  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) => _db.siblingNamesExcluding(ids);
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) =>
+      _db.siblingNamesExcluding(ids);
 
   @override
   Future<List<({String fileId, String newName})>> executeBulkRename(
@@ -725,7 +728,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     final localPath = await resolveLocalFilePath(file.relPath);
     if (localPath == null || localPath.isEmpty) return null;
 
-    final snap = await Isolate.run(() => _probeLocalFile(localPath, computeMd5: file.md5 != null && file.md5!.isNotEmpty));
+    final snap = await Isolate.run(
+      () => _probeLocalFile(
+        localPath,
+        computeMd5: file.md5 != null && file.md5!.isNotEmpty,
+      ),
+    );
     if (snap == null) return null;
 
     final indexedTime = DateTime.tryParse(file.modifiedTime)?.toUtc();
@@ -769,10 +777,14 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
     String? relPathInMount;
     if (p.isWithin(mountAbs, targetAbs)) {
-      relPathInMount = p.relative(targetAbs, from: mountAbs).replaceAll('\\', '/');
+      relPathInMount = p
+          .relative(targetAbs, from: mountAbs)
+          .replaceAll('\\', '/');
       final byPath = _db.findFileByRelPath(relPathInMount);
       if (byPath != null) {
-        final snap = await Isolate.run(() => _probeLocalFile(targetAbs, computeMd5: false));
+        final snap = await Isolate.run(
+          () => _probeLocalFile(targetAbs, computeMd5: false),
+        );
         if (snap != null) {
           final indexedTime = DateTime.tryParse(byPath.modifiedTime)?.toUtc();
           final timeDiff =
@@ -791,7 +803,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       }
     }
 
-    final snap = await Isolate.run(() => _probeLocalFile(targetAbs, computeMd5: true));
+    final snap = await Isolate.run(
+      () => _probeLocalFile(targetAbs, computeMd5: true),
+    );
     if (snap == null) return null;
 
     DriveFile? match;
@@ -842,7 +856,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         if (rawPath.isEmpty) continue;
         final srcFile = File(rawPath);
         if (!srcFile.existsSync()) continue;
-        final destFile = _uniqueDestinationFile(destDirPath, p.basename(rawPath));
+        final destFile = _uniqueDestinationFile(
+          destDirPath,
+          p.basename(rawPath),
+        );
         try {
           srcFile.copySync(destFile.path);
           copied++;
