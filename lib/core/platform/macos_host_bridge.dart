@@ -10,6 +10,13 @@ import 'package:flutter/widgets.dart';
 import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';
 
+/// Perf-session variant (`--dart-define=GD_PERF_NO_FROST=1`): drops the
+/// Impeller BackdropFilter frost so one run can measure its cost.
+const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
+
+Widget _frost(ImageFilter filter, Widget child) =>
+    _perfNoFrost ? child : BackdropFilter(filter: filter, child: child);
+
 class MacosHostBridge implements HostPlatformBridge {
   static const MethodChannel _methodChannel = MethodChannel(
     'drive_glass/host_bridge',
@@ -298,9 +305,9 @@ class MacosHostBridge implements HostPlatformBridge {
       };
       foreground = ClipRRect(
         borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: DecoratedBox(
+        child: _frost(
+          ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          DecoratedBox(
             decoration: BoxDecoration(
               color: tintColor,
               borderRadius: borderRadius,
@@ -355,9 +362,9 @@ class MacosHostBridge implements HostPlatformBridge {
 
     return ClipRRect(
       borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-        child: DecoratedBox(
+      child: _frost(
+        ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        DecoratedBox(
           decoration: BoxDecoration(
             color: baseColor.withValues(alpha: opacity),
             borderRadius: borderRadius,

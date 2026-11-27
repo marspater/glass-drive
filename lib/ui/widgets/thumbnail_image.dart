@@ -231,6 +231,10 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
   }
 }
 
+/// Perf-session variant (`--dart-define=GD_PERF_NO_SHIMMER=1`): static
+/// placeholder, no shimmer controllers.
+const bool _perfNoShimmer = bool.fromEnvironment('GD_PERF_NO_SHIMMER');
+
 class _ShimmerPlaceholder extends StatefulWidget {
   const _ShimmerPlaceholder({required this.palette, required this.compact});
 
@@ -248,7 +252,7 @@ class _ShimmerPlaceholderState extends State<_ShimmerPlaceholder>
   @override
   void initState() {
     super.initState();
-    if (isAmbientMotionEnabled) {
+    if (isAmbientMotionEnabled && !_perfNoShimmer) {
       _controller = AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 1350),

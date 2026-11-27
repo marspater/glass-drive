@@ -228,6 +228,11 @@ Future<Map<String, Object?>> runGalleryBenchmark(
       'max_rss': ProcessInfo.maxRss >> 20,
     },
     'scenarios': scenarios,
+    // Acceptance gate: build+raster fits 16.7 ms (scroll >= 99).
+    'under_budget_sum_pct': <String, Object?>{
+      for (final k in const ['scroll', 'slider'])
+        k: (scenarios[k]! as Map<String, Object>)['under_budget_sum_pct'],
+    },
     'scroll_cycle_frame_p90': cycleP90,
   };
 }
