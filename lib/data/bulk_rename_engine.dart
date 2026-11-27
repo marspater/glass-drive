@@ -140,6 +140,7 @@ class BulkRenameEngine {
     List<DriveFile> files,
     BulkRenameRule rule, {
     Map<String, Set<String>>? existingNamesByParent,
+    bool existingNamesExcludeBatch = false,
   }) {
     RegExp? pattern;
     String? regexError;
@@ -231,7 +232,8 @@ class BulkRenameEngine {
               final batchOld =
                   batchOldNamesByParent[parentKey] ?? const <String>{};
               final collidesWithUnrenamed = existing.any(
-                (n) => n.toLowerCase() == nameKey && !batchOld.contains(nameKey),
+                (n) => n.toLowerCase() == nameKey &&
+                    (existingNamesExcludeBatch || !batchOld.contains(nameKey)),
               );
               if (collidesWithUnrenamed) {
                 err = 'A file named "${item.newName}" already exists in this folder.';

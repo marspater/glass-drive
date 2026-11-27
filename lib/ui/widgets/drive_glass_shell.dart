@@ -1178,8 +1178,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         controller.isInitializing ||
         (controller.isLoadingVideos && !_ownResults);
     final subfolders = controller.subfolders;
-    final videos = controller.videos;
-    final total = controller.queryResult?.total ?? videos.length;
+    final mixed = !controller.query.foldersFirst;
+    final videos = mixed ? mixedBrowserFiles(subfolders, controller.videos, controller.query.sort) : controller.videos;
+    final foldersById = {for (final folder in subfolders) folder.id: folder};
+    final total = (controller.queryResult?.total ?? controller.videos.length) + (mixed ? subfolders.length : 0);
     final matchedTerms = controller.matchedTerms;
     final showFolderPath =
         controller.query.scope != LibraryScope.myDrive ||
@@ -1358,7 +1360,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                         ),
                       )
                     else ...<Widget>[
-                      if (subfolders.isNotEmpty) ...<Widget>[
+                      if (!mixed && subfolders.isNotEmpty) ...<Widget>[
                         SliverToBoxAdapter(
                           child: _GridSectionHeader(
                             title: 'Folders',
@@ -1433,7 +1435,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       if (videos.isNotEmpty || subfolders.isEmpty)
                         SliverToBoxAdapter(
                           child: _GridSectionHeader(
-                            title: isVideoScope(controller.query.scope)
+                            title: !mixed && isVideoScope(controller.query.scope)
                                 ? 'Videos'
                                 : 'Files',
                             count: total,
@@ -1525,7 +1527,13 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                             sort: controller.query.sort,
                             rowExtent: density.listRowHeight,
                             onSortChanged: controller.setSort,
-                            onOpen: (f) => unawaited(controller.openFile(f)),
+                            onOpen: (f) {
+                              if (foldersById.containsKey(f.id)) {
+                                if (!inTrash) controller.navigateToFolder(f.id);
+                              } else {
+                                unawaited(controller.openFile(f));
+                              }
+                            },
                           ),
                         )
                       else if (videos.isNotEmpty)
@@ -1546,6 +1554,49 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               index,
                             ) {
                               final video = videos[index];
+                              final folder = foldersById[video.id];
+                              if (mixed && folder != null) {
+                              final folderPath = _mountedFolderPath(folder);
+                              return RubberBandItem(
+                                id: folder.id,
+                                child: SubfolderMosaicCard(
+                                  key: Key('subfolder_card_${folder.id}'),
+                                  folder: folder,
+                                  density: density,
+                                  thumbsDirPath:
+                                      controller.libraryService.thumbsDirPath,
+                                  targetCardWidth: actualVideoCardWidth,
+                                  hostBridge: hostBridge,
+                                  selected: selection.contains(folder.id),
+                                  onSelect: () => _clickWithModifiers(
+                                    controller,
+                                    folder.id,
+                                  ),
+                                  // A trashed folder is selected, never opened.
+                                  onTap: inTrash
+                                      ? () {}
+                                      : () => controller.navigateToFolder(
+                                          folder.id,
+                                        ),
+                                  onRevealInFinder: () => unawaited(
+                                    hostBridge.revealInFinder(folderPath),
+                                  ),
+                                  onCopyPath: () {
+                                    unawaited(
+                                      hostBridge.copyToClipboard(folderPath),
+                                    );
+                                    controller.showToast(
+                                      'Copied folder path to clipboard',
+                                    );
+                                  },
+                                  onOpenInDriveWeb: () => unawaited(
+                                    hostBridge.openUrl(
+                                      'https://drive.google.com/drive/folders/${folder.id}',
+                                    ),
+                                  ),
+                                ),
+                              );
+                              }
                               return RubberBandItem(
                                 id: video.id,
                                 child: VideoGridCard(

@@ -222,7 +222,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<TagItem> _allTags = const <TagItem>[];
   List<SmartFolder> _smartFolders = const <SmartFolder>[];
   List<({String fileId, String newName})>? _lastBulkRenameInverse;
-  bool _lastBulkRenameViaOps = false;
+  String? _lastBulkRenameBatchId;
   int _nextTabSequence = 2;
   final List<BrowserTabState> _closedTabs = <BrowserTabState>[];
   bool _hasRestoredTabsSession = false;
@@ -281,7 +281,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<SmartFolder> get smartFolders =>
       List<SmartFolder>.unmodifiable(_smartFolders);
   bool get canUndoBulkRename =>
-      _lastBulkRenameInverse != null && _lastBulkRenameInverse!.isNotEmpty;
+      _lastBulkRenameInverse != null && _lastBulkRenameInverse!.isNotEmpty &&
+      (_lastBulkRenameBatchId == null || fileOps?.latestUndoBatchId == _lastBulkRenameBatchId);
   List<BrowserTabState> get tabs => List<BrowserTabState>.unmodifiable(<BrowserTabState>[
     for (final b in _browsers) b.toTabState(),
   ]);
@@ -1079,7 +1080,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> toggleStar(DriveFile file) async {
     final nextStarred = !file.starred;
-    final previousById = browser.applyOptimisticFileUpdates(
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(
       <String>{file.id},
       (f) => f.copyWith(starred: nextStarred),
     );
@@ -1093,7 +1095,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         final settled = await result.settled;
         if (_disposed) return;
         if (!settled) {
-          browser.restoreFileSnapshots(
+          if (_browsers.contains(origin)) origin.restoreFileSnapshots(
             previousById,
             fileIdFallback: file.id,
             rollback: (f) => f.copyWith(starred: file.starred),
@@ -1108,10 +1110,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         await libraryService.setFileStarred(file.id, nextStarred);
       }
       if (_disposed) return;
-      if (browser.query.scope == LibraryScope.favorites ||
-          browser.query.smartFolderId != null) {
-        await browser.requery();
-      }
+
     } catch (e, st) {
       AppLogger.instance.error(
         'GalleryController',
@@ -1120,12 +1119,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         st,
       );
       if (_disposed) return;
-      browser.restoreFileSnapshots(
+      if (_browsers.contains(origin)) origin.restoreFileSnapshots(
         previousById,
         fileIdFallback: file.id,
         rollback: (f) => f.copyWith(starred: file.starred),
       );
       showToast('Failed to update favorite: $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
     }
   }
 
@@ -1133,7 +1137,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (files.isEmpty) return;
     final clamped = rating.clamp(0, 5);
     final targetIds = <String>{for (final f in files) f.id};
-    final previousById = browser.applyOptimisticFileUpdates(
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(
       targetIds,
       (f) => f.copyWith(rating: clamped),
     );
@@ -1146,15 +1151,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         clamped,
       );
       if (_disposed) return;
-      if (browser.query.smartFolderId != null ||
-          browser.query.sort == VideoSort.ratingDesc) {
-        await browser.requery();
-      }
+
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Set rating failed', e, st);
       if (_disposed) return;
-      browser.restoreFileSnapshots(previousById);
+      if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
       showToast('Failed to update rating: $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
     }
   }
 
@@ -1168,7 +1175,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
             ? colorLabel.trim()
             : null;
     final targetIds = <String>{for (final f in files) f.id};
-    final previousById = browser.applyOptimisticFileUpdates(
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(
       targetIds,
       (f) => normalized == null
           ? f.copyWith(clearColorLabel: true)
@@ -1183,9 +1191,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         normalized,
       );
       if (_disposed) return;
-      if (browser.query.smartFolderId != null) {
-        await browser.requery();
-      }
+
     } catch (e, st) {
       AppLogger.instance.error(
         'GalleryController',
@@ -1194,8 +1200,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         st,
       );
       if (_disposed) return;
-      browser.restoreFileSnapshots(previousById);
+      if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
       showToast('Failed to update color label: $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
     }
   }
 
@@ -1203,7 +1214,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final trimmed = tagName.trim();
     if (files.isEmpty || trimmed.isEmpty) return;
     final targetIds = <String>{for (final f in files) f.id};
-    final previousById = browser.applyOptimisticFileUpdates(targetIds, (f) {
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(targetIds, (f) {
       if (f.tags.any((t) => t.toLowerCase() == trimmed.toLowerCase())) {
         return f;
       }
@@ -1222,14 +1234,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed) return;
       await refreshTags();
       if (_disposed) return;
-      if (browser.query.smartFolderId != null) {
-        await browser.requery();
-      }
+
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Add tag failed', e, st);
       if (_disposed) return;
-      browser.restoreFileSnapshots(previousById);
+      if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
       showToast('Failed to add tag "$trimmed": $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
     }
   }
 
@@ -1238,7 +1253,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (files.isEmpty || trimmed.isEmpty) return;
     final targetIds = <String>{for (final f in files) f.id};
     final lower = trimmed.toLowerCase();
-    final previousById = browser.applyOptimisticFileUpdates(targetIds, (f) {
+    final origin = browser;
+    final previousById = origin.applyOptimisticFileUpdates(targetIds, (f) {
       final next = f.tags
           .where((t) => t.toLowerCase() != lower)
           .toList(growable: false);
@@ -1253,9 +1269,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         removeTags: <String>[trimmed],
       );
       if (_disposed) return;
-      if (browser.query.smartFolderId != null) {
-        await browser.requery();
-      }
+
     } catch (e, st) {
       AppLogger.instance.error(
         'GalleryController',
@@ -1264,8 +1278,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         st,
       );
       if (_disposed) return;
-      browser.restoreFileSnapshots(previousById);
+      if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
       showToast('Failed to remove tag "$trimmed": $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _markOtherTabsStale();
+        await browser.requery();
+      }
     }
   }
 
@@ -1273,6 +1292,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     List<DriveFile> files,
     BulkRenameRule rule,
   ) {
+    final ops = fileOps;
+    if (ops != null) {
+      return BulkRenameEngine.preview(files, rule,
+        existingNamesByParent: ops.siblingNamesExcluding({for (final f in files) f.id}),
+        existingNamesExcludeBatch: true,
+      );
+    }
     final existingNamesByParent = <String, Set<String>>{};
     for (final file in browser.videos) {
       existingNamesByParent
@@ -1293,7 +1319,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final ops = fileOps;
       late final List<({String fileId, String newName})> inverse;
-      var viaOps = false;
+      String? batchId;
       if (ops != null) {
         final byId = <String, DriveFile>{
           for (final f in browser.videos) f.id: f,
@@ -1311,13 +1337,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         final settled = await result.settled;
         if (!settled || _disposed) return false;
         inverse = builtInverse.reversed.toList(growable: false);
-        viaOps = true;
+        batchId = result.batchId;
       } else {
         inverse = await libraryService.executeBulkRename(renames);
       }
       if (_disposed) return false;
       _lastBulkRenameInverse = inverse.isEmpty ? null : inverse;
-      _lastBulkRenameViaOps = viaOps && inverse.isNotEmpty;
+      _lastBulkRenameBatchId = inverse.isNotEmpty ? batchId : null;
       _markOtherTabsStale();
       await Future.wait<void>(<Future<void>>[
         refreshFolderTree(),
@@ -1356,15 +1382,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<bool> undoLastBulkRename() async {
     final inverse = _lastBulkRenameInverse;
-    if (inverse == null || inverse.isEmpty) return false;
-    final viaOps = _lastBulkRenameViaOps;
+    if (inverse == null || inverse.isEmpty || !canUndoBulkRename) return false;
+    final batchId = _lastBulkRenameBatchId;
     _lastBulkRenameInverse = null;
-    _lastBulkRenameViaOps = false;
+    _lastBulkRenameBatchId = null;
     _notify();
     try {
       final ops = fileOps;
-      if (viaOps && ops != null && ops.canUndo) {
-        await ops.undo();
+      if (batchId != null) {
+        if (ops == null || !await ops.undoBatchIfLatest(batchId)) {
+          if (!_disposed) showToast('Bulk rename could not be undone.', isError: true);
+          return false;
+        }
       } else {
         await libraryService.executeBulkRename(inverse);
       }

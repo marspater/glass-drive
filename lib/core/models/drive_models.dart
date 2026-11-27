@@ -516,6 +516,42 @@ class TagItem {
 /// Kept until the PR6 rename so existing code compiles unchanged.
 
 /// Any indexed Drive file (video, image, document, ...).
+
+/// Unified order for the mixed browser view. Folder-only metadata not indexed
+/// (size, dates, ratings) sorts as zero/empty, consistently with missing files.
+List<DriveFile> mixedBrowserFiles(List<SubfolderCard> folders, List<DriveFile> files, VideoSort sort) {
+  final items = <DriveFile>[
+    for (final f in folders)
+      DriveFile(id: f.id, name: f.name, parentId: null, relPath: f.relPath,
+        inMyDrive: true, mimeType: 'application/vnd.google-apps.folder',
+        size: 0, modifiedTime: '', durationMs: 0, width: 0, height: 0,
+        thumbStatus: 'pending', lastOpened: 0),
+    ...files,
+  ];
+  items.sort((a, b) {
+    final cmp = switch (sort) {
+      VideoSort.nameAsc => compareNatural(a.name, b.name),
+      VideoSort.nameDesc => compareNatural(b.name, a.name),
+      VideoSort.modifiedDesc => b.modifiedTime.compareTo(a.modifiedTime),
+      VideoSort.modifiedAsc => a.modifiedTime.compareTo(b.modifiedTime),
+      VideoSort.createdDesc => (b.createdTime ?? b.modifiedTime).compareTo(a.createdTime ?? a.modifiedTime),
+      VideoSort.sizeDesc => b.size.compareTo(a.size),
+      VideoSort.sizeAsc => a.size.compareTo(b.size),
+      VideoSort.durationDesc => b.durationMs.compareTo(a.durationMs),
+      VideoSort.durationAsc => a.durationMs.compareTo(b.durationMs),
+      VideoSort.resolutionDesc => (b.width * b.height).compareTo(a.width * a.height),
+      VideoSort.openedDesc => b.lastOpened.compareTo(a.lastOpened),
+      VideoSort.ratingDesc => b.rating.compareTo(a.rating),
+      VideoSort.kindAsc => a.mimeType.toLowerCase().compareTo(b.mimeType.toLowerCase()),
+      VideoSort.kindDesc => b.mimeType.toLowerCase().compareTo(a.mimeType.toLowerCase()),
+    };
+    if (cmp != 0) return cmp;
+    final name = compareNatural(a.name, b.name);
+    return name != 0 ? name : a.id.compareTo(b.id);
+  });
+  return items;
+}
+
 class DriveFile {
   const DriveFile({
     required this.id,

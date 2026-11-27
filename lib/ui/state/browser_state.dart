@@ -41,10 +41,7 @@ class BrowserState extends ChangeNotifier {
     }
     if (initialResult != null) {
       _resultViewKey = viewKeyOf(_query);
-      selection.order = <String>[
-        for (final f in initialResult.subfolders) f.id,
-        for (final f in initialResult.files) f.id,
-      ];
+      selection.order = _orderedIds(initialResult);
       if (initialSelectedIndices != null && initialSelectedIndices.isNotEmpty) {
         final ids = <String>[
           for (final i in initialSelectedIndices)
@@ -250,6 +247,10 @@ class BrowserState extends ChangeNotifier {
       videos.where((f) => f.id == id).firstOrNull?.name ??
       'item';
 
+  List<String> _orderedIds(FileQueryResult result) => _query.foldersFirst
+      ? <String>[for (final f in result.subfolders) f.id, for (final f in result.files) f.id]
+      : mixedBrowserFiles(result.subfolders, result.files, _query.sort).map((f) => f.id).toList();
+
   /// Runs the query again and replaces the results.
   Future<void> requery() async {
     stale = false;
@@ -272,10 +273,7 @@ class BrowserState extends ChangeNotifier {
       if (_disposed || token != _queryToken) return;
       _queryResult = result;
       _resultViewKey = viewKeyOf(q);
-      selection.order = <String>[
-        for (final f in result.subfolders) f.id,
-        for (final f in result.files) f.id,
-      ];
+      selection.order = _orderedIds(result);
       selection.retain(selection.order);
       refreshPlaceholders();
       if (isActive) updateWindowTitle();
