@@ -22,6 +22,7 @@ class FakeRc extends RcloneRcClient {
   final jobs = <int, Map<String, Object?>>{};
   final calls = <(String, Map<String, Object?>)>[];
   int bytes = 0;
+  Map<String, dynamic> statReply = {'item': null};
 
   void restart() {
     executeIdNow = 'exec-${executeIdNow.hashCode}';
@@ -37,6 +38,10 @@ class FakeRc extends RcloneRcClient {
   int get copies => calls.where((c) => c.$1 == 'operations/copyfile').length;
   Map<String, Object?> get lastCopy =>
       calls.lastWhere((c) => c.$1 == 'operations/copyfile').$2;
+  List<Map<String, Object?>> of(String method) => [
+    for (final c in calls)
+      if (c.$1 == method) c.$2,
+  ];
 
   @override
   Future<bool> isAvailable({
@@ -82,7 +87,7 @@ class FakeRc extends RcloneRcClient {
     Duration? timeout,
   ]) async {
     calls.add((method, params));
-    return {};
+    return method == 'operations/stat' ? statReply : {};
   }
 }
 
@@ -121,6 +126,11 @@ void main() {
         TransferRunner(
           rc: rc,
           legacy: legacy,
+          pollInterval: const Duration(milliseconds: 1),
+        ),
+        TransferRunner(
+          rc: rc,
+          kind: TransferRunner.uploadKind,
           pollInterval: const Duration(milliseconds: 1),
         ),
       ],
@@ -165,6 +175,26 @@ void main() {
     t.id = TaskStore(db).insert(t);
     return t;
   }
+
+  RcloneBackendSettings settings() =>
+      RcloneBackendSettings.defaults(homeDir: dir.path)
+          .copyWith(downloadsDir: dir.path);
+
+  TaskRecord upload(TaskCentre c, String src, String name, {bool? folder}) =>
+      c.enqueue(
+        TransferRunner.uploadKind,
+        key: 'upload:F1/$name',
+        cls: TaskClass.transfer,
+        args: uploadArgs(
+          src: src,
+          name: name,
+          isFolder: folder ?? false,
+          destFolderId: 'F1',
+          destRelPath: 'Work',
+          settings: settings(),
+          size: 100,
+        ),
+      );
 
   TaskRecord? live(TaskCentre c, int id) =>
       c.live.where((t) => t.id == id).firstOrNull;
@@ -348,6 +378,156 @@ void main() {
     final c2 = centre(legacy: lib);
     await c2.restore();
     expect(live(c2, o.id)!.state, TaskState.paused);
+  });
+
+  test('uploadFile: stat first, then copyfile by folder id with '
+      'IgnoreExisting', () async {
+    final src = File('${dir.path}/a.mov')
+      ..writeAsBytesSync(List.filled(100, 1));
+    final c = centre();
+    final t = upload(c, src.path, 'a (2).mov');
+    await waitFor(() => rc.copies == 1);
+    expect(rc.of('operations/stat').single, {
+      'fs': 'gdrive,root_folder_id=F1:',
+      'remote': 'a (2).mov',
+    });
+    expect(rc.lastCopy, {
+      'srcFs': dir.path,
+      'srcRemote': 'a.mov',
+      'dstFs': 'gdrive,root_folder_id=F1:',
+      'dstRemote': 'a (2).mov',
+      '_group': 'task/${t.id}',
+      '_config': {'IgnoreExisting': true},
+    });
+    expect(t.resume.containsKey('dst'), isFalse);
+    rc.finish(1);
+    await waitFor(() => t.state == TaskState.done);
+  });
+
+  test(
+    'uploadFolder: sync/copy into <folder id>:<name>, empty dirs too',
+    () async {
+      final src = Directory('${dir.path}/Pics')..createSync();
+      final c = centre();
+      final t = upload(c, src.path, 'Pics', folder: true);
+      await waitFor(() => rc.of('sync/copy').isNotEmpty);
+      expect(rc.of('sync/copy').single, {
+        'srcFs': src.path,
+        'dstFs': 'gdrive,root_folder_id=F1:Pics',
+        'createEmptySrcDirs': true,
+        '_group': 'task/${t.id}',
+        '_config': {'IgnoreExisting': true},
+      });
+      rc.finish(1);
+      await waitFor(() => t.state == TaskState.done);
+    },
+  );
+
+  test('an upload whose name is taken fails at once, nothing copied', () async {
+    rc.statReply = {
+      'item': {'Name': 'a.mov', 'IsDir': false},
+    };
+    final c = centre();
+    final t = upload(c, '${dir.path}/a.mov', 'a.mov');
+    await waitFor(() => t.state == TaskState.failed);
+    expect(t.error, contains('already exists'));
+    expect(t.attempts, 1); // not retried
+    expect(rc.copies, 0);
+  });
+
+  test('an interrupted upload pauses (never "done" from the local source) '
+      'and its Resume skips the stat check', () async {
+    File('${dir.path}/a.mov').writeAsBytesSync(List.filled(100, 1));
+    rc.statReply = {
+      'item': {'Name': 'a.mov'}, // its own first attempt landed
+    };
+    final o = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/a.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+      state: TaskState.running,
+      attempts: 1,
+      resume: {'jobId': 3, 'executeId': 'old', 'group': 'task/9'},
+      args: uploadArgs(
+        src: '${dir.path}/a.mov',
+        name: 'a.mov',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+        size: 100,
+      ),
+    );
+    o.id = TaskStore(db).insert(o);
+    final c = centre();
+    await c.restore();
+    expect(live(c, o.id)!.state, TaskState.paused);
+    c.resume(o.id);
+    await waitFor(() => rc.copies == 1);
+    expect(rc.of('operations/stat'), isEmpty);
+    expect(rc.lastCopy['_config'], {'IgnoreExisting': true});
+  });
+
+  test(
+    'downloadFolder: sync/copy from the folder id into a free local name',
+    () async {
+      Directory('${dir.path}/Pics').createSync();
+      final c = centre();
+      final t = c.enqueue(
+        TransferRunner.kindName,
+        key: 'download:FOLD',
+        cls: TaskClass.transfer,
+        args: downloadFolderArgs(
+          const SubfolderCard(
+            id: 'FOLD',
+            name: 'Pics',
+            relPath: 'Work/Pics',
+            videoCount: 0,
+          ),
+          settings(),
+        ),
+      );
+      await waitFor(() => rc.of('sync/copy').isNotEmpty);
+      expect(rc.of('sync/copy').single, {
+        'srcFs': 'gdrive,root_folder_id=FOLD:',
+        'dstFs': '${dir.path}/Pics (2)',
+        'createEmptySrcDirs': true,
+        '_group': 'task/${t.id}',
+        '_config': {'MultiThreadStreams': 8},
+      });
+      expect(t.resume['dst'], 'Pics (2)');
+      expect(t.args['fileId'], 'FOLD'); // task views key downloads by it
+      rc.finish(1);
+      await waitFor(() => t.state == TaskState.done);
+    },
+  );
+
+  test('new ops have no legacy fallback without rc', () async {
+    rc.available = false;
+    final lib = FakeDriveLibraryService();
+    addTearDown(lib.dispose);
+    final c = centre(legacy: lib);
+    final t = c.enqueue(
+      TransferRunner.kindName,
+      key: 'download:FOLD',
+      cls: TaskClass.transfer,
+      args: downloadFolderArgs(
+        const SubfolderCard(id: 'FOLD', name: 'P', relPath: 'P', videoCount: 0),
+        settings(),
+      ),
+    );
+    await waitFor(() => t.state == TaskState.failed);
+    expect(lib.startedDownloadVideoIds, isEmpty);
+  });
+
+  test('driveFolderFs refuses ids and remotes that would change options', () {
+    expect(driveFolderFs('gdrive', 'a-B_9'), 'gdrive,root_folder_id=a-B_9:');
+    for (final bad in ['a,b', 'a:b', 'a/b', '', 'x y']) {
+      expect(() => driveFolderFs('gdrive', bad), throwsArgumentError);
+    }
+    expect(() => driveFolderFs('g,x=1', 'id'), throwsArgumentError);
+    expect(() => driveFolderFs('g:', 'id'), throwsArgumentError);
   });
 }
 

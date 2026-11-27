@@ -1,0 +1,240 @@
+import 'dart:io';
+
+import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/core/tasks/task_models.dart';
+import 'package:drive_glass/data/migrations.dart';
+import 'package:drive_glass/data/task_centre.dart';
+import 'package:drive_glass/data/transfer_runner.dart';
+import 'package:drive_glass/data/upload_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import '../tasks/fakes.dart';
+import 'transfer_runner_test.dart' show FakeRc, waitFor;
+
+void main() {
+  late Directory dir;
+  late Database db;
+  late FakeRunner runner;
+  late TaskCentre tasks;
+  late FakeRc rc;
+  late UploadService svc;
+  late RcloneBackendSettings settings;
+  late List<String> trashed;
+  late int kicks;
+  var now = DateTime(2026);
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('up');
+    db = sqlite3.openInMemory();
+    runLibraryMigrations(db);
+    db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'ROOT')");
+    db.execute('''
+      INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES
+        ('F1', 'Work', 'ROOT', 'Work', 1, 0),
+        ('SH', 'Shared', NULL, '', 0, 0),
+        ('TR', 'Old', 'ROOT', 'Old', 1, 1),
+        ('E2', 'Pics', 'F1', 'Work/Pics', 1, 0)
+    ''');
+    db.execute('''
+      INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES
+        ('E1', 'A.mov', 'F1', 'Work/A.mov', 1, 0),
+        ('GONE', 'b.mov', 'F1', 'Work/b.mov', 1, 1)
+    ''');
+    runner = FakeRunner(TransferRunner.uploadKind);
+    tasks = TaskCentre(runners: [runner, FakeRunner(TransferRunner.kindName)]);
+    rc = FakeRc();
+    settings = RcloneBackendSettings.defaults(homeDir: dir.path)
+        .copyWith(downloadsDir: dir.path);
+    trashed = [];
+    kicks = 0;
+    now = DateTime(2026);
+    svc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async => trashed.add(id),
+      kickSync: () async {
+        kicks++;
+        return true;
+      },
+      rc: rc,
+      now: () => now,
+    );
+  });
+  tearDown(() {
+    svc.dispose();
+    tasks.dispose();
+    rc.close();
+    db.close();
+    dir.deleteSync(recursive: true);
+  });
+
+  String local(String name, {bool folder = false}) {
+    final path = '${dir.path}/src/$name';
+    if (folder) {
+      Directory(path).createSync(recursive: true);
+    } else {
+      File(path)
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(List.filled(7, 0));
+    }
+    return path;
+  }
+
+  Future<UploadConflictChoice?> never(UploadConflict c) =>
+      fail('unexpected conflict ${c.name}');
+
+  test(
+    'refuses read-only mounts, shared, trashed and unknown folders',
+    () async {
+      expect(svc.refusal('F1'), isNull);
+      expect(svc.refusal('ROOT'), isNull); // root is never a folders row
+      expect(svc.refusal('SH'), contains('My Drive'));
+      expect(svc.refusal('TR'), contains('Trash'));
+      expect(svc.refusal('nope'), isNotNull);
+      settings = settings.copyWith(readOnly: true);
+      expect(svc.refusal('F1'), contains('read-only'));
+      await expectLater(
+        svc.plan([local('x.mov')], 'F1', never),
+        throwsStateError,
+      );
+      expect(tasks.live, isEmpty);
+    },
+  );
+
+  test(
+    'no conflict: one upload task per item with file size and folder op',
+    () async {
+      final out = await svc.plan(
+        [local('x.mov'), local('Album', folder: true), local('b.mov')],
+        'F1',
+        never, // b.mov is only in the Trash
+      );
+      expect(out.map((t) => t.kind).toSet(), {TransferRunner.uploadKind});
+      expect(out.map((t) => t.args['name']), ['x.mov', 'Album', 'b.mov']);
+      expect(out[0].args['op'], 'uploadFile');
+      expect(out[0].args['size'], 7);
+      expect(out[1].args['op'], 'uploadFolder');
+      expect(out[0].args['destRelPath'], 'Work');
+      expect(out[0].key, 'upload:F1/x.mov');
+      expect(
+        out.every((t) => t.persistent && t.cls == TaskClass.transfer),
+        isTrue,
+      );
+    },
+  );
+
+  test('keep both renames case-insensitively; skip drops; apply-to-all '
+      'answers the rest', () async {
+    final asked = <String>[];
+    final out = await svc.plan(
+      [local('a.mov'), local('pics', folder: true), local('extra.txt')],
+      'F1',
+      (c) async {
+        asked.add(c.name);
+        expect(c.remaining, 2);
+        expect(c.existingId, 'E1');
+        return (action: UploadConflictAction.keepBoth, applyToAll: true);
+      },
+    );
+    expect(asked, ['a.mov']); // pics reused the apply-to-all answer
+    expect(out.map((t) => t.args['name']), [
+      'a (2).mov',
+      'pics (2)',
+      'extra.txt',
+    ]);
+
+    final skipped = await svc.plan(
+      [local('a.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.skip, applyToAll: false),
+    );
+    expect(skipped, isEmpty);
+  });
+
+  test(
+    'replace trashes the existing item first, then uploads the name',
+    () async {
+      final out = await svc.plan(
+        [local('a.mov')],
+        'F1',
+        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      );
+      expect(trashed, ['E1']);
+      expect(out.single.args['name'], 'a.mov');
+    },
+  );
+
+  test('a cancelled resolver queues nothing and trashes nothing', () async {
+    final out = await svc.plan(
+      [local('x.mov'), local('a.mov')],
+      'F1',
+      (c) async => null,
+    );
+    expect(out, isEmpty);
+    expect(trashed, isEmpty);
+    expect(tasks.live, isEmpty);
+  });
+
+  test('two items of one name, or one in flight, get free names', () async {
+    final first = await svc.plan([local('x.mov')], 'F1', never);
+    final out = await svc.plan(
+      [local('x.mov'), '${dir.path}/other/x.mov'],
+      'F1',
+      never,
+    );
+    expect(first.single.args['name'], 'x.mov');
+    expect(out.map((t) => t.args['name']), ['x (2).mov', 'x (3).mov']);
+  });
+
+  test('placeholders follow the live task until the synced row lands; '
+      'the end refreshes the destination and kicks a sync', () async {
+    final t = (await svc.plan([local('new.mov')], 'F1', never)).single;
+    await waitFor(() => runner.started.contains(t.id));
+    expect(svc.placeholders('F1').single.name, 'new.mov');
+    expect(svc.placeholders('ROOT'), isEmpty);
+
+    runner.complete(t.id);
+    await waitFor(() => kicks == 1);
+    expect(rc.of('vfs/refresh').single, {'dir': 'Work', 'recursive': false});
+    expect(svc.placeholders('F1').single.state, TaskState.done);
+
+    db.execute(
+      "INSERT INTO files(id, name, parent_id, in_my_drive) VALUES('N', 'new.mov', 'F1', 1)",
+    );
+    expect(svc.placeholders('F1'), isEmpty);
+  });
+
+  test('a failed upload into the root refreshes the root; a done one that '
+      'never syncs drops after 5 minutes', () async {
+    final a = (await svc.plan([local('a.mov')], 'ROOT', never)).single;
+    final b = (await svc.plan([local('b.mov')], 'ROOT', never)).single;
+    await waitFor(() => runner.started.length == 2);
+    runner.fail(a.id, const TaskError('boom'));
+    await waitFor(() => kicks == 1);
+    expect(rc.of('vfs/refresh').single, {'recursive': false});
+    expect(svc.placeholders('ROOT').map((u) => u.name), ['b.mov']);
+    runner.complete(b.id);
+    await waitFor(() => kicks == 2);
+    expect(svc.placeholders('ROOT'), hasLength(1));
+    now = now.add(const Duration(minutes: 6));
+    expect(svc.placeholders('ROOT'), isEmpty);
+  });
+
+  test('downloadFolder queues a download task keyed by the folder id', () {
+    final t = svc.downloadFolder(
+      const SubfolderCard(
+        id: 'E2',
+        name: 'Pics',
+        relPath: 'Work/Pics',
+        videoCount: 3,
+      ),
+    );
+    expect(t.kind, TransferRunner.kindName);
+    expect(t.key, 'download:E2');
+    expect(t.args['op'], 'downloadFolder');
+    expect(t.args['fileId'], 'E2');
+    expect(t.args['dir'], dir.path);
+  });
+}
