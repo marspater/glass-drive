@@ -34,9 +34,12 @@ abstract class MountController {
   Future<int> clearVfsStreamingCache();
   Future<bool> updateMountHost(String newHost);
   Future<RcloneBackendSettings> loadSettings();
+
+  /// [beforeRemount] runs right before the mount restarts, and only then.
   Future<MountApplyResult> applySettingsAndRemount(
-    RcloneBackendSettings settings,
-  );
+    RcloneBackendSettings settings, {
+    void Function()? beforeRemount,
+  });
   Future<RcloneBackendSettings> resetSettingsToDefaults();
   Future<List<String>> listRemotes({
     String? rcloneBinaryPath,

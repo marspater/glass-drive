@@ -70,8 +70,9 @@ class TaskCentre extends ChangeNotifier {
   // relaunch.
   final _networkFailed = <int>{};
   // Network failures charged an attempt while the probe they triggered has
-  // not answered; refunded only if it confirms offline.
-  final _unconfirmed = <int>{};
+  // not answered, counted per task (it can fail again before the verdict);
+  // refunded only if it confirms offline.
+  final _unconfirmed = <int, int>{};
 
   /// Set by the network monitor; called after each network-tagged failure.
   /// While it is set, such a failure uses up an attempt only if the probe
@@ -294,10 +295,10 @@ class TaskCentre extends ChangeNotifier {
   void setOffline(bool v) {
     if (v) {
       final refunded = _unconfirmed.isNotEmpty;
-      for (final id in _unconfirmed) {
+      for (final MapEntry(key: id, value: n) in _unconfirmed.entries) {
         final t = _all[id];
         if (t == null || t.state == TaskState.failed) continue;
-        t.attempts = math.max(0, t.attempts - 1);
+        t.attempts = math.max(0, t.attempts - n);
         if (t.state == TaskState.retrying) t.error = waitingForNetwork;
         _persist(t);
       }
@@ -512,7 +513,9 @@ class TaskCentre extends ChangeNotifier {
       final monitored = f.network && onNetworkError != null;
       final waiting = monitored && _offline;
       if (waiting) t.attempts -= 1; // not the task's fault
-      if (monitored && !waiting) _unconfirmed.add(t.id);
+      if (monitored && !waiting) {
+        _unconfirmed.update(t.id, (n) => n + 1, ifAbsent: () => 1);
+      }
       if ((f.retryable || f.rateLimited || f.network) &&
           t.attempts < maxTaskAttempts) {
         final delay = retryDelay(math.max(1, t.attempts));

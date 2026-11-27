@@ -602,7 +602,7 @@ class AppState extends ChangeNotifier {
     await _refreshDeployedNeedsRemount();
   }
 
-  /// [remountCheck] for [next]; true (pause, say Remount) when it fails.
+  /// [remountCheck] for [next]; true (say Remount) when it fails.
   Future<bool> _askRemount(RcloneBackendSettings next) async {
     final check = remountCheck;
     if (check == null) return false;
@@ -1369,14 +1369,14 @@ class AppState extends ChangeNotifier {
     _lastApplyResult = null;
     _notify();
 
-    // A live-only apply keeps the mount, so running rc jobs keep going. The
-    // controller decides from the deployed script; ask it fresh when we can.
-    final remount = remountCheck != null
-        ? await _askRemount(settings)
-        : settingsNeedRemount(settings);
-    final paused = remount ? _pauseRunningTransfers() : const <int>[];
+    // A live-only apply keeps the mount, so running rc jobs keep going. Pause
+    // only when the controller is about to restart it, at its own decision.
+    final paused = <int>[];
     try {
-      final result = await mountController.applySettingsAndRemount(settings);
+      final result = await mountController.applySettingsAndRemount(
+        settings,
+        beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
+      );
       if (_disposed) return null;
       _lastApplyResult = result;
       _mountStatus = result.status;

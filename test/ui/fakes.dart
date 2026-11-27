@@ -265,9 +265,11 @@ class FakeMountController implements MountController {
 
   @override
   Future<MountApplyResult> applySettingsAndRemount(
-    RcloneBackendSettings nextSettings,
-  ) async {
+    RcloneBackendSettings nextSettings, {
+    void Function()? beforeRemount,
+  }) async {
     appliedSettings.add(nextSettings);
+    if (remountOnApply || simulateRollbackOnApply) beforeRemount?.call();
     if (simulateRollbackOnApply) {
       return MountApplyResult(
         success: false,

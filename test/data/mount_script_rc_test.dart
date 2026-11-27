@@ -270,6 +270,39 @@ void main() {
     },
   );
 
+  test('apply calls beforeRemount only when it restarts the LaunchAgent, '
+      'deciding at apply time', () async {
+    final fakeMount = File('${home.path}/fake-mount')
+      ..writeAsStringSync('#!/bin/sh\necho "x on ${base.mountDir} (nfs)"\n');
+    final fakeRclone = File('${home.path}/rclone')..writeAsStringSync('');
+    await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+    // No plist under the temp home, so a restart fails before launchctl runs.
+    final c = MacosMountController(
+      homeDir: home.path,
+      mountBinary: fakeMount.path,
+      launchctlBinary: '/usr/bin/false',
+    );
+    final s = base.copyWith(rcloneBinaryPath: fakeRclone.path);
+    File(c.mountScriptPath)
+      ..createSync(recursive: true)
+      ..writeAsStringSync(c.renderMountScript(s));
+    var calls = 0;
+
+    final live = await c.applySettingsAndRemount(
+      s.copyWith(bwLimit: '5M'),
+      beforeRemount: () => calls++,
+    );
+    expect((live.success, live.remounted, calls), (true, false, 0));
+
+    // The drive dropped after any earlier check: apply restarts, and says so.
+    fakeMount.writeAsStringSync('#!/bin/sh\n');
+    final restart = await c.applySettingsAndRemount(
+      s.copyWith(bwLimit: '6M'),
+      beforeRemount: () => calls++,
+    );
+    expect((restart.rolledBack, calls), (true, 1));
+  });
+
   test('real home socket path is within 103 bytes', () {
     final real = MacosMountController(homeDir: requireHomeDir());
     expect(

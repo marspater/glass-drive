@@ -335,13 +335,14 @@ class MacosMountController implements MountController {
 
   @override
   Future<MountApplyResult> applySettingsAndRemount(
-    RcloneBackendSettings settings,
-  ) {
+    RcloneBackendSettings settings, {
+    void Function()? beforeRemount,
+  }) {
     final existing = _applyInFlight;
     if (existing != null) {
       return existing;
     }
-    final future = _performApplySettingsAndRemount(settings);
+    final future = _performApplySettingsAndRemount(settings, beforeRemount);
     _applyInFlight = future;
     unawaited(
       future.whenComplete(() {
@@ -355,6 +356,7 @@ class MacosMountController implements MountController {
 
   Future<MountApplyResult> _performApplySettingsAndRemount(
     RcloneBackendSettings settings,
+    void Function()? beforeRemount,
   ) async {
     final validationError = settings.validate(rcSocketPath: rcSocketPath);
     if (validationError != null) {
@@ -429,6 +431,7 @@ class MacosMountController implements MountController {
         );
       }
 
+      beforeRemount?.call();
       var mountErr = await _restartLaunchAgentAndWait(
         mountDir: normalizedSettings.mountDir,
       );
@@ -525,7 +528,7 @@ class MacosMountController implements MountController {
 
   /// Whether applying [settings] now would restart the LaunchAgent: the same
   /// decision [applySettingsAndRemount] makes, against the deployed script.
-  /// The app pauses running transfers on it.
+  /// The app labels Apply on it; pausing hangs on `beforeRemount` instead.
   Future<bool> needsRemount(RcloneBackendSettings settings) async {
     final s = _normalized(settings);
     final file = File(mountScriptPath);

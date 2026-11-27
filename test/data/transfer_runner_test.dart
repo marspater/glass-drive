@@ -506,6 +506,90 @@ void main() {
     expect(rc.lastCopy['_config'], {'IgnoreExisting': true});
   });
 
+  test('a retried upload that rclone skipped over someone else\'s file is '
+      'a name collision, not done; its own file counts as done', () async {
+    final src = File('${dir.path}/a.mov')
+      ..writeAsBytesSync(List.filled(100, 1));
+    final mod = src.statSync().modified.toUtc().toIso8601String();
+    TaskRecord retried(String key) {
+      final o = TaskRecord(
+        kind: TransferRunner.uploadKind,
+        key: key,
+        cls: TaskClass.transfer,
+        createdAt: DateTime(2026),
+        state: TaskState.paused,
+        attempts: 1,
+        resume: {'jobId': 3, 'executeId': 'old', 'group': 'task/9'},
+        args: uploadArgs(
+          src: src.path,
+          name: 'a.mov',
+          isFolder: false,
+          destFolderId: 'F1',
+          destRelPath: 'Work',
+          settings: settings(),
+          size: 100,
+        ),
+      );
+      o.id = TaskStore(db).insert(o);
+      return o;
+    }
+
+    final other = retried('upload:F1/a.mov');
+    final c = centre();
+    await c.restore();
+    rc.statReply = {
+      'item': {'Name': 'a.mov', 'Size': 42, 'ModTime': mod},
+    };
+    c.resume(other.id);
+    await waitFor(() => rc.copies == 1);
+    rc.finish(1);
+    await waitFor(() => live(c, other.id)?.state == TaskState.failed);
+    expect(live(c, other.id)!.error, contains('already exists'));
+
+    final own = retried('upload:F1/b.mov');
+    await c.restore();
+    rc.statReply = {
+      'item': {'Name': 'a.mov', 'Size': 100, 'ModTime': mod},
+    };
+    c.resume(own.id);
+    await waitFor(() => rc.copies == 2);
+    rc.finish(2);
+    await waitFor(() => live(c, own.id) == null);
+  });
+
+  test('an upload job that finished while the app was away is checked the '
+      'same way', () async {
+    final src = File('${dir.path}/a.mov')
+      ..writeAsBytesSync(List.filled(100, 1));
+    rc.jobs[1] = {'executeId': 'exec-1', 'finished': true, 'success': true};
+    rc.statReply = {
+      'item': {'Name': 'a.mov', 'Size': 42, 'ModTime': '2020-01-01T00:00:00Z'},
+    };
+    final o = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/a.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+      state: TaskState.running,
+      attempts: 2,
+      resume: {'jobId': 1, 'executeId': 'exec-1', 'group': 'task/9'},
+      args: uploadArgs(
+        src: src.path,
+        name: 'a.mov',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+        size: 100,
+      ),
+    );
+    o.id = TaskStore(db).insert(o);
+    final c = centre();
+    await c.restore();
+    expect(live(c, o.id)!.state, TaskState.failed);
+    expect(live(c, o.id)!.error, contains('already exists'));
+  });
+
   test(
     'downloadFolder: sync/copy from the folder id into a free local name',
     () async {

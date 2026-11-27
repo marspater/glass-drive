@@ -131,7 +131,8 @@ class TransferRunner implements TaskRunner {
         final path = _dstPath(t);
         if (path != null) _claimed.add(path);
         try {
-          return await _poll(client!, t, ctx);
+          await _poll(client!, t, ctx);
+          return await _checkUploaded(client, t);
         } catch (_) {
           _claimed.remove(path);
           _cleanup(t);
@@ -179,7 +180,16 @@ class TransferRunner implements TaskRunner {
           _reattached.add(t.id);
           return TaskState.running;
         }
-        if (st.success) return TaskState.done;
+        if (st.success) {
+          try {
+            await _checkUploaded(client, t);
+            return TaskState.done;
+          } on TaskError catch (e) {
+            if (e.retryable) return TaskState.paused; // rc hiccup: ask later
+            t.error = e.message;
+            return TaskState.failed;
+          }
+        }
         t.error = st.error;
         _cleanup(t);
         return TaskState.failed;
@@ -259,7 +269,8 @@ class TransferRunner implements TaskRunner {
     await _stopStale(t);
     // A later attempt would find its own earlier upload; IgnoreExisting
     // already keeps that from being overwritten.
-    if (t.resume['jobId'] == null) {
+    final retry = t.resume['jobId'] != null;
+    if (!retry) {
       final Map<String, dynamic> st;
       try {
         st = await client.call('operations/stat', {
@@ -289,6 +300,39 @@ class TransferRunner implements TaskRunner {
             },
       config: {'IgnoreExisting': true},
     );
+    if (retry && !folder) await _checkUploaded(client, t);
+  }
+
+  /// IgnoreExisting skips a taken name without an error, so a retry (which
+  /// skipped the stat) is done only when the file there is this one by
+  /// rclone's own test: same size and modification time. A no-op for other
+  /// ops, so reattached jobs can call it too.
+  Future<void> _checkUploaded(RcloneRcClient client, TaskRecord t) async {
+    final a = t.args;
+    if (a['op'] != 'uploadFile') return;
+    final name = a['name']! as String, src = a['src']! as String;
+    final dstFs = driveFolderFs(
+      a['remote']! as String,
+      a['destFolderId']! as String,
+    );
+    final Map<String, dynamic> st;
+    try {
+      st = await client.call('operations/stat', {'fs': dstFs, 'remote': name});
+    } on RcException catch (e) {
+      throw _rcError(e);
+    }
+    final item = st['item'];
+    if (item is! Map) {
+      throw TaskError('"$name" did not reach the destination folder');
+    }
+    final local = File(src).statSync();
+    final mod = DateTime.tryParse('${item['ModTime']}');
+    if (item['Size'] == local.size &&
+        mod != null &&
+        mod.difference(local.modified).abs() < const Duration(seconds: 1)) {
+      return;
+    }
+    throw TaskError('"$name" already exists in the destination folder');
   }
 
   Future<void> _start(

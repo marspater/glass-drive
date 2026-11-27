@@ -323,6 +323,26 @@ void main() {
     });
   });
 
+  test('two network failures before one offline verdict are both refunded; '
+      'an online verdict keeps both charged', () {
+    for (final offline in [true, false]) {
+      _withCentre((async, centre, runner) {
+        centre.onNetworkError = () {};
+        final t = _add(centre, 'dl', TaskClass.transfer);
+        async.flushMicrotasks();
+        runner.fail(t.id, const TaskError('i/o timeout', network: true));
+        async.flushMicrotasks();
+        async.elapse(t.notBefore!.difference(_t0.add(async.elapsed)));
+        expect(t.state, TaskState.running); // retried before the verdict
+        runner.fail(t.id, const TaskError('i/o timeout', network: true));
+        async.flushMicrotasks();
+        expect((t.state, t.attempts), (TaskState.retrying, 2));
+        centre.setOffline(offline);
+        expect(t.attempts, offline ? 0 : 2);
+      });
+    }
+  });
+
   test('a slow network failure keeps using attempts while each probe says '
       'online, and ends failed', () {
     _withCentre((async, centre, runner) {

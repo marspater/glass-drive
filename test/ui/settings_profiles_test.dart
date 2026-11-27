@@ -153,14 +153,43 @@ void main() {
     await c.applyBackendSettingsAndRemount(next);
     expect(runner.cancelled, [t.id]); // paused before the restart
 
-    // The apply asks afresh: once the controller says no remount, nothing is
-    // paused even before the cached label catches up.
+    // Pausing follows the controller's restart, not the label: once it says
+    // no remount, nothing is paused even before the cached label catches up.
     stale = false;
+    m.remountOnApply = false;
     await Future<void>.delayed(Duration.zero);
     await c.applyBackendSettingsAndRemount(next.copyWith(bwLimit: '6M'));
     expect(runner.cancelled, [t.id]);
     await c.app.loadBackendSettings();
     expect(c.settingsNeedRemount(next.copyWith(bwLimit: '7M')), isFalse);
+    c.dispose();
+    tasks.dispose();
+  });
+
+  test('a restart the pre-check did not predict still pauses transfers '
+      'first and resumes them after', () async {
+    final runner = FakeRunner(TransferRunner.kindName);
+    final tasks = TaskCentre(runners: [runner]);
+    final m = FakeMountController(); // restarts on apply
+    final c = GalleryController(
+      libraryService: FakeDriveLibraryService(),
+      hostBridge: FakeHostPlatformBridge(),
+      mountController: m,
+      taskCentre: tasks,
+      remountCheck: (_) async => false, // rc answered during the pre-check
+    );
+    await c.app.loadBackendSettings();
+    final t = tasks.enqueue(
+      TransferRunner.kindName,
+      key: 'a',
+      cls: TaskClass.transfer,
+    );
+    await Future<void>.delayed(Duration.zero);
+    await c.applyBackendSettingsAndRemount(
+      c.backendSettings.copyWith(bwLimit: '5M'),
+    );
+    expect(runner.cancelled, [t.id]);
+    expect(t.state, isNot(TaskState.paused)); // resumed after the restart
     c.dispose();
     tasks.dispose();
   });
