@@ -44,6 +44,7 @@ class FileListView extends StatelessWidget {
     required this.onSortChanged,
     required this.onOpen,
     this.controller,
+    this.asSliver = false,
   });
 
   static const double rowHeight = 36;
@@ -56,11 +57,47 @@ class FileListView extends StatelessWidget {
   final ValueChanged<DriveFile> onOpen;
   final ScrollController? controller;
 
+  /// Header and rows as slivers, for a [CustomScrollView] that scrolls the
+  /// folder cards above them too ([controller] is then unused).
+  final bool asSliver;
+
+  Widget _item(BuildContext context, int i) {
+    final f = files[i];
+    return RubberBandItem(
+      key: ValueKey<String>(f.id),
+      id: f.id,
+      child: _Row(
+        file: f,
+        selected: selection.contains(f.id),
+        onTap: () => _tap(f),
+        onOpen: () => onOpen(f),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final header = _Header(sort: sort, onSortChanged: onSortChanged);
+    if (asSliver) {
+      return SliverMainAxisGroup(
+        slivers: <Widget>[
+          SliverToBoxAdapter(child: header),
+          ListenableBuilder(
+            listenable: selection,
+            builder: (context, _) => SliverFixedExtentList(
+              itemExtent: rowHeight,
+              delegate: SliverChildBuilderDelegate(
+                _item,
+                childCount: files.length,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Column(
       children: <Widget>[
-        _Header(sort: sort, onSortChanged: onSortChanged),
+        header,
         Expanded(
           child: ListenableBuilder(
             listenable: selection,
@@ -68,19 +105,7 @@ class FileListView extends StatelessWidget {
               controller: controller,
               itemExtent: rowHeight,
               itemCount: files.length,
-              itemBuilder: (context, i) {
-                final f = files[i];
-                return RubberBandItem(
-                  key: ValueKey<String>(f.id),
-                  id: f.id,
-                  child: _Row(
-                    file: f,
-                    selected: selection.contains(f.id),
-                    onTap: () => _tap(f),
-                    onOpen: () => onOpen(f),
-                  ),
-                );
-              },
+              itemBuilder: _item,
             ),
           ),
         ),

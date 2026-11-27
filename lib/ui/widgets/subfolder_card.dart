@@ -4,6 +4,7 @@ import '../../core/models/drive_models.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'thumbnail_image.dart';
+import 'video_card.dart' show isSelectionModifierHeld;
 
 /// Pure GPU-accelerated Flutter subfolder mosaic card (2x2 thumbnail preview).
 ///
@@ -16,12 +17,18 @@ class SubfolderMosaicCard extends StatefulWidget {
     required this.thumbsDirPath,
     required this.targetCardWidth,
     required this.onTap,
+    this.selected = false,
+    this.onSelect,
   });
 
   final SubfolderCard folder;
   final String thumbsDirPath;
   final double targetCardWidth;
+
+  /// A plain click; Shift or Cmd clicks go to [onSelect] instead.
   final VoidCallback onTap;
+  final bool selected;
+  final VoidCallback? onSelect;
 
   @override
   State<SubfolderMosaicCard> createState() => _SubfolderMosaicCardState();
@@ -49,7 +56,14 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
         onTapDown: (_) => setState(() => _pressed = true),
         onTapUp: (_) => setState(() => _pressed = false),
         onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
+        onTap: () {
+          final select = widget.onSelect;
+          if (select != null && isSelectionModifierHeld()) {
+            select();
+          } else {
+            widget.onTap();
+          }
+        },
         child: AnimatedScale(
           scale: scale,
           duration: GlassMotion.base,
@@ -62,12 +76,14 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
               color: _hovered ? palette.cardHoverSurface : palette.cardSurface,
               borderRadius: BorderRadius.circular(GlassRadii.card),
               border: Border.all(
-                color: _hovered
-                    ? (palette.isDark
-                          ? palette.specularEdge
-                          : palette.accentBorder)
-                    : palette.hairlineBorder,
-                width: _hovered ? 1.05 : 0.8,
+                color: widget.selected
+                    ? palette.accent
+                    : (_hovered
+                          ? (palette.isDark
+                                ? palette.specularEdge
+                                : palette.accentBorder)
+                          : palette.hairlineBorder),
+                width: widget.selected ? 2.0 : (_hovered ? 1.05 : 0.8),
               ),
               boxShadow: GlassElevation.card(
                 palette.cardShadow,

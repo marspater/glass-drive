@@ -11,15 +11,20 @@ import '../core/platform/macos_mount_controller.dart';
 import '../core/platform/platform_factory.dart';
 import '../core/platform/power_source.dart';
 import '../core/services/drive_library_service.dart';
+import '../data/drive_api_client.dart';
 import '../data/drive_library_service_impl.dart';
 import '../data/drive_rate_gate.dart';
+import '../data/file_operations_service.dart';
 import '../data/library_database.dart';
+import '../data/operation_journal.dart';
+import '../data/rclone_config.dart';
 import '../data/rclone_rc_client.dart';
 import '../data/task_centre.dart';
 import '../core/tasks/task_models.dart';
 import '../data/task_store.dart';
 import '../data/thumbnail_fetcher.dart';
 import '../data/transfer_runner.dart';
+import '../data/upload_service.dart';
 import 'state/gallery_controller.dart';
 import 'theme/drive_glass_theme.dart';
 import 'widgets/drive_glass_shell.dart';
@@ -31,6 +36,46 @@ void configureDriveGlassImageCache() {
   final cache = PaintingBinding.instance.imageCache;
   cache.maximumSize = 600;
   cache.maximumSizeBytes = 180 << 20;
+}
+
+/// The file-operation stack on the library [db], wired to [controller]
+/// (index refresh, conflict prompt, toasts). Call after migrations.
+FileServices buildFileServices({
+  required Database db,
+  required DriveApiClient drive,
+  required TaskCentre tasks,
+  required FileOpRunner runner,
+  required GalleryController controller,
+  required Future<bool> Function() kickSync,
+  RcloneRcClient? rc,
+}) {
+  final c = controller;
+  final ops = FileOperationsService(
+    db: db,
+    journal: OperationJournal(db),
+    drive: drive,
+    tasks: tasks,
+    runner: runner,
+    rc: rc,
+    onIndexChanged: () => unawaited(c.refreshAllAfterSync()),
+    kickSync: kickSync,
+    resolver: c.resolveConflict,
+    onMessage: (m) => c.showToast(m, isError: true),
+  );
+  final uploads = UploadService(
+    db: db,
+    tasks: tasks,
+    settings: () => c.backendSettings,
+    // Replace uploads only once Drive has the old item in the Trash.
+    trashExisting: (id) async {
+      if (!await (await ops.trash([id])).settled) {
+        throw StateError('Could not move the existing item to Trash');
+      }
+    },
+    kickSync: kickSync,
+    rc: rc,
+  );
+  return (ops: ops, uploads: uploads, drive: drive);
 }
 
 /// Root widget for Glass Drive.
@@ -100,6 +145,7 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
       );
     }
     final transfers = TransferRunner(rc: _rc, legacy: _libraryService);
+    // One gate for every Drive call: thumbnails, the task centre, file ops.
     final gate = DriveRateGate();
     final lib = _libraryService;
     final thumbs = lib is DriveLibraryServiceImpl
@@ -110,8 +156,15 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
             ))
         : null;
     final db = _taskDb;
+    // File ops and uploads exist only for the real library; tests with an
+    // injected service never reach the user's data or Drive.
+    final real = db != null && lib is DriveLibraryServiceImpl;
+    final opRunner = real ? FileOpRunner() : null;
+    final uploadRunner = real
+        ? TransferRunner(rc: _rc, kind: TransferRunner.uploadKind)
+        : null;
     _taskCentre = TaskCentre(
-      runners: [transfers, ?thumbs],
+      runners: [transfers, ?uploadRunner, ?opRunner, ?thumbs],
       store: db == null ? null : TaskStore(db),
       rateGate: gate,
     );
@@ -130,11 +183,47 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
       mountController: _mountController,
       taskCentre: _taskCentre,
       transfers: transfers,
+      uploadTransfers: uploadRunner,
       rcRemountCheck: rc != null && mount is MacosMountController
           ? () => _rcNeedsRemount(rc, mount.mountScriptPath)
           : null,
+      createFileServices:
+          db != null && opRunner != null && lib is DriveLibraryServiceImpl
+          ? () => _fileServices(db, gate, opRunner, lib)
+          : null,
     );
     unawaited(_controller.initialize());
+  }
+
+  /// Runs after migrations (the journal reads `operations` at once) and after
+  /// the settings load (the token manager takes their conf path and remote).
+  FileServices _fileServices(
+    Database db,
+    DriveRateGate gate,
+    FileOpRunner runner,
+    DriveLibraryServiceImpl lib,
+  ) {
+    final s = _controller.backendSettings;
+    // shortcut: a remote or rclone.conf change in Settings reaches the token
+    // manager only after a relaunch; rebuild the client on change if needed.
+    final drive = DriveApiClient(
+      tokens: GoogleTokenManager(
+        rcloneConfPath: s.rcloneConfigPath,
+        remoteName: s.remoteName.trim().isEmpty
+            ? 'gdrive'
+            : s.remoteName.trim(),
+      ),
+      gate: gate,
+    );
+    return buildFileServices(
+      db: db,
+      drive: drive,
+      tasks: _taskCentre,
+      runner: runner,
+      controller: _controller,
+      kickSync: () => lib.startSync(quiet: true),
+      rc: _rc,
+    );
   }
 
   static Future<bool> _rcNeedsRemount(

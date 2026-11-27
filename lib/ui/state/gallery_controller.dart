@@ -7,27 +7,56 @@ import '../../core/logging/app_logger.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/perf/perf_marks.dart';
 import '../../core/platform/host_platform_bridge.dart';
+import '../../core/platform/open_panel.dart' as open_panel;
 import '../../core/services/drive_library_service.dart';
 import '../../core/tasks/task_models.dart';
+import '../../data/drive_api_client.dart';
+import '../../data/file_operations_service.dart';
+import '../../data/operation_journal.dart' show OpExecutionError;
 import '../../data/task_centre.dart';
 import '../../data/thumbnail_fetcher.dart';
 import '../../data/transfer_runner.dart';
+import '../../data/upload_service.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/conflict_dialog.dart' show ConflictDialogAction;
+import '../widgets/main_pane_header.dart' show HeaderModifiedFilter;
 import '../widgets/thumbnail_image.dart';
+import 'file_selection.dart';
 
-/// Transient user notification toast.
+/// Transient user notification toast, optionally with one action (Undo).
 class GalleryToast {
   const GalleryToast({
     required this.id,
     required this.message,
     this.isError = false,
+    this.actionLabel,
+    this.onAction,
   });
 
   final int id;
   final String message;
   final bool isError;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 }
+
+/// The file-operation services, built once the library's migrations ran.
+/// [uploads] and [drive] are null where uploads or sharing are unavailable.
+typedef FileServices = ({
+  FileOperationsService ops,
+  UploadService? uploads,
+  DriveApiClient? drive,
+});
+
+typedef ConflictPromptAnswer = ({ConflictDialogAction action, bool applyToAll});
+
+/// Asks the user about one name conflict; null cancels the whole operation.
+typedef ConflictPrompt = Future<ConflictPromptAnswer?> Function(
+  NameConflict conflict,
+);
+
+enum GalleryViewMode { grid, list }
 
 /// Central controller for Glass Drive.
 ///
@@ -43,8 +72,14 @@ class GalleryController extends ChangeNotifier {
     required this.mountController,
     required this.taskCentre,
     this.transfers,
+    this.uploadTransfers,
     this.rcRemountCheck,
-  }) : _syncStatus = libraryService.currentSyncStatus;
+    this.createFileServices,
+    Future<List<String>> Function()? chooseUploadItems,
+  }) : _syncStatus = libraryService.currentSyncStatus,
+       _chooseUploadItems = chooseUploadItems ?? open_panel.chooseUploadItems {
+    selection.addListener(_notify);
+  }
 
   final DriveLibraryService libraryService;
   final HostPlatformBridge hostBridge;
@@ -55,6 +90,21 @@ class GalleryController extends ChangeNotifier {
 
   /// Source of byte-level progress for running downloads.
   final TransferRunner? transfers;
+
+  /// Source of byte-level progress for running uploads.
+  final TransferRunner? uploadTransfers;
+
+  /// Called once after migrations, before any user action. Null (tests with
+  /// an injected library) leaves file operations unavailable.
+  final FileServices? Function()? createFileServices;
+
+  final Future<List<String>> Function() _chooseUploadItems;
+
+  /// Selected folders and files, by id, in display order.
+  final FileSelection selection = FileSelection();
+
+  /// The shell fills this with its conflict dialog.
+  ConflictPrompt? conflictPrompt;
 
   /// True when rc is unreachable and the deployed mount script lacks `--rc`.
   final Future<bool> Function()? rcRemountCheck;
@@ -126,16 +176,23 @@ class GalleryController extends ChangeNotifier {
   bool _searchPopoverOpen = false;
 
   double _cardMinWidth = defaultCardWidth;
-  int? _selectedVideoIndex;
   int _gridCrossAxisCount = 4;
 
   bool _isInitializing = true;
   bool _isLoadingVideos = false;
   bool _isLoadingLogs = false;
   bool _settingsOpen = false;
-  DriveFile? _inspectorVideo;
+  bool _detailsOpen = true;
   String? _loadError;
   final List<GalleryToast> _toasts = <GalleryToast>[];
+
+  FileServices? _files;
+  // shortcut: the view mode lives in memory only; persist it with the other
+  // view settings if users ask for it.
+  GalleryViewMode _viewMode = GalleryViewMode.grid;
+  HeaderModifiedFilter _modifiedFilter = HeaderModifiedFilter.any;
+  List<UploadPlaceholder> _placeholders = const <UploadPlaceholder>[];
+  int? _undoToastId;
 
   Color get accentColor => accentColorNotifier.value;
   FolderTreeResult? get folderTree => _folderTree;
@@ -157,7 +214,15 @@ class GalleryController extends ChangeNotifier {
   List<String> get recentSearches => List<String>.unmodifiable(_recentSearches);
   bool get searchPopoverOpen => _searchPopoverOpen;
   double get cardMinWidth => _cardMinWidth;
-  int? get selectedVideoIndex => _selectedVideoIndex;
+
+  /// Shim over [selection]'s focus: its index in [videos], if it is a file.
+  int? get selectedVideoIndex {
+    final focus = selection.focus;
+    if (focus == null) return null;
+    final i = videos.indexWhere((v) => v.id == focus);
+    return i < 0 ? null : i;
+  }
+
   int get gridCrossAxisCount => _gridCrossAxisCount;
   bool get isInitializing => _isInitializing;
   bool get isLoadingVideos => _isLoadingVideos;
@@ -168,9 +233,90 @@ class GalleryController extends ChangeNotifier {
   bool get isApplyingSettings => _isApplyingSettings;
   bool get isResettingSettings => _isResettingSettings;
   bool get settingsOpen => _settingsOpen;
-  DriveFile? get inspectorVideo => _inspectorVideo;
   String? get loadError => _loadError;
   List<GalleryToast> get toasts => List<GalleryToast>.unmodifiable(_toasts);
+
+  FileOperationsService? get fileOps => _files?.ops;
+  UploadService? get uploads => _files?.uploads;
+  GalleryViewMode get viewMode => _viewMode;
+  FileKindFilter get kindFilter => _query.kind;
+  HeaderModifiedFilter get modifiedFilter => _modifiedFilter;
+
+  /// The docked details panel shows while something is selected, unless the
+  /// user closed it ([closeDetails]); [showDetails] opens it again.
+  bool get detailsOpen => _detailsOpen && !selection.isEmpty;
+
+  bool get canUndo => fileOps?.canUndo ?? false;
+  bool get canRedo => fileOps?.canRedo ?? false;
+  String? get undoLabel => fileOps?.undoLabel;
+  String? get redoLabel => fileOps?.redoLabel;
+
+  /// Ids whose changes are not on Drive yet ("Saving…").
+  Set<String> get pendingIds => fileOps?.pendingIds ?? const <String>{};
+
+  /// Uploads into the folder shown, before their synced rows exist.
+  List<UploadPlaceholder> get uploadPlaceholders => _placeholders;
+
+  /// Selected ids in display order (folders first).
+  List<String> get selectedIds => <String>[
+    for (final id in selection.order)
+      if (selection.contains(id)) id,
+  ];
+
+  List<SubfolderCard> get selectedFolders => <SubfolderCard>[
+    for (final f in subfolders)
+      if (selection.contains(f.id)) f,
+  ];
+
+  List<DriveFile> get selectedFiles => <DriveFile>[
+    for (final f in videos)
+      if (selection.contains(f.id)) f,
+  ];
+
+  /// The folder being browsed (Home or All files, not searching), which is
+  /// where uploads, new folders and pastes go. Null elsewhere.
+  String? get currentFolderId {
+    final scope = _query.scope;
+    if (_query.searchQuery.isNotEmpty ||
+        (scope != LibraryScope.myDrive && scope != LibraryScope.allFiles)) {
+      return null;
+    }
+    if (_query.folderId.isNotEmpty) return _query.folderId;
+    final root = _folderTree?.rootId ?? '';
+    return root.isEmpty ? null : root;
+  }
+
+  /// Why Upload is disabled here, or null when it is allowed.
+  String? get uploadRefusal {
+    final up = uploads;
+    if (up == null) return 'Uploads are not available';
+    final dest = currentFolderId;
+    if (dest == null) return 'Open a folder in Home or All files to upload';
+    return up.refusal(dest);
+  }
+
+  /// Why New Folder is disabled here, or null when it is allowed.
+  String? get newFolderRefusal {
+    if (fileOps == null) return 'File operations are not available';
+    if (currentFolderId == null) {
+      return 'Open a folder in Home or All files to add a folder';
+    }
+    return null;
+  }
+
+  /// Byte progress of a running download or upload task.
+  TransferProgress? progressOf(TaskRecord t) =>
+      (t.kind == TransferRunner.uploadKind ? uploadTransfers : transfers)
+          ?.progressOf(t.id);
+
+  static bool isTransferTask(TaskRecord t) =>
+      t.kind == TransferRunner.kindName || t.kind == TransferRunner.uploadKind;
+
+  /// The id a transfer row goes by: the Drive id for downloads (file or
+  /// folder); uploads have none yet, so `upload_<task id>`.
+  static String transferKey(TaskRecord t) => t.kind == TransferRunner.uploadKind
+      ? 'upload_${t.id}'
+      : t.args['fileId']! as String;
 
   List<DriveFile> get videos => _queryResult?.files ?? const <DriveFile>[];
   List<SubfolderCard> get subfolders =>
@@ -181,11 +327,10 @@ class GalleryController extends ChangeNotifier {
       _queryResult?.matchedTerms ?? const <String>[];
   int get queryElapsedMs => _queryResult?.queryElapsedMs ?? 0;
 
+  /// Shim over [selection]'s focus, when it is a file.
   DriveFile? get selectedVideo {
-    final idx = _selectedVideoIndex;
-    final list = videos;
-    if (idx == null || idx < 0 || idx >= list.length) return null;
-    return list[idx];
+    final idx = selectedVideoIndex;
+    return idx == null ? null : videos[idx];
   }
 
   String get oauthReconnectCommand =>
@@ -265,6 +410,7 @@ class GalleryController extends ChangeNotifier {
     try {
       await loadBackendSettings();
       await libraryService.initialize();
+      _attachFileServices();
       await Future.wait<void>(<Future<void>>[
         refreshFolderTree(),
         refreshStats(),
@@ -273,6 +419,11 @@ class GalleryController extends ChangeNotifier {
         _runVideoQuery(),
         taskCentre.restore(),
       ]);
+      // The grid is ready; unfinished ops from the last run still go to
+      // Drive before the first sync (recovery may wait on the network).
+      _isInitializing = false;
+      _notify();
+      await _recoverOps();
 
       if (!_disposed && _backendSettings.autoSyncOnLaunch) {
         unawaited(triggerSync());
@@ -292,8 +443,33 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
+  void _attachFileServices() {
+    if (_disposed || _files != null) return;
+    try {
+      _files = createFileServices?.call();
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'File operations unavailable',
+        e,
+        st,
+      );
+    }
+    _files?.ops.addListener(_notify);
+  }
+
+  Future<void> _recoverOps() async {
+    try {
+      await fileOps?.recoverAtLaunch();
+    } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'Op recovery failed', e);
+    }
+  }
+
   void _handleSyncStatus(SyncStatus status) {
     if (_disposed) return;
+    // Recovery that stopped offline retries once a sync gets through.
+    if (status.phase == SyncPhase.done) unawaited(_recoverOps());
     // A background poll surfaces its error once; repeats of the same kind (and
     // the polls' own "running" blips) leave the banner and HUD untouched.
     if (status.quiet &&
@@ -505,12 +681,12 @@ class GalleryController extends ChangeNotifier {
       }
       if (_disposed || token != _queryToken) return;
       _queryResult = result;
-      if (_selectedVideoIndex != null &&
-          _selectedVideoIndex! >= result.files.length) {
-        _selectedVideoIndex = result.files.isEmpty
-            ? null
-            : result.files.length - 1;
-      }
+      selection.order = <String>[
+        for (final f in result.subfolders) f.id,
+        for (final f in result.files) f.id,
+      ];
+      selection.retain(selection.order);
+      _refreshPlaceholders();
       _updateWindowTitle(result);
     } catch (e, st) {
       if (_disposed || token != _queryToken) return;
@@ -534,10 +710,12 @@ class GalleryController extends ChangeNotifier {
   void selectScope(LibraryScope scope) {
     _searchPopoverOpen = false;
     _query = _query.copyWith(scope: scope, folderId: '', offset: 0);
-    _selectedVideoIndex = null;
+    selection.clear();
     unawaited(_runVideoQuery());
   }
 
+  /// Opens [folderId]; All files keeps browsing every type, anything else
+  /// browses Home.
   void navigateToFolder(String folderId) {
     _searchPopoverOpen = false;
     final normalizedId =
@@ -548,11 +726,13 @@ class GalleryController extends ChangeNotifier {
       _expandAncestorsOf(normalizedId);
     }
     _query = _query.copyWith(
-      scope: LibraryScope.myDrive,
+      scope: _query.scope == LibraryScope.allFiles
+          ? LibraryScope.allFiles
+          : LibraryScope.myDrive,
       folderId: normalizedId,
       offset: 0,
     );
-    _selectedVideoIndex = null;
+    selection.clear();
     unawaited(_runVideoQuery());
   }
 
@@ -608,7 +788,6 @@ class GalleryController extends ChangeNotifier {
     _searchDebounce = Timer(searchDebounceDuration, () {
       if (_disposed) return;
       _query = _query.copyWith(searchQuery: trimmed, offset: 0);
-      _selectedVideoIndex = null;
       unawaited(_runVideoQuery());
     });
   }
@@ -619,7 +798,6 @@ class GalleryController extends ChangeNotifier {
     final changed = trimmed != _query.searchQuery;
     if (changed) {
       _query = _query.copyWith(searchQuery: trimmed, offset: 0);
-      _selectedVideoIndex = null;
       unawaited(_runVideoQuery());
     }
     if (saveHistory && trimmed.isNotEmpty) {
@@ -630,7 +808,6 @@ class GalleryController extends ChangeNotifier {
   void setSearchAllDrive(bool allDrive) {
     if (_query.searchAllDrive == allDrive) return;
     _query = _query.copyWith(searchAllDrive: allDrive, offset: 0);
-    _selectedVideoIndex = null;
     unawaited(_runVideoQuery());
   }
 
@@ -638,14 +815,12 @@ class GalleryController extends ChangeNotifier {
     _searchDebounce?.cancel();
     if (_query.searchQuery.isEmpty) return;
     _query = _query.copyWith(searchQuery: '', offset: 0);
-    _selectedVideoIndex = null;
     unawaited(_runVideoQuery());
   }
 
   void setRecursive(bool recursive) {
     if (_query.recursive == recursive) return;
     _query = _query.copyWith(recursive: recursive, offset: 0);
-    _selectedVideoIndex = null;
     unawaited(_runVideoQuery());
   }
 
@@ -656,7 +831,6 @@ class GalleryController extends ChangeNotifier {
   void setSort(VideoSort sort) {
     if (_query.sort == sort) return;
     _query = _query.copyWith(sort: sort, offset: 0);
-    _selectedVideoIndex = null;
     unawaited(_runVideoQuery());
   }
 
@@ -677,32 +851,97 @@ class GalleryController extends ChangeNotifier {
     _gridCrossAxisCount = normalized;
   }
 
+  /// Shim: selects the file at [index] in [videos], or clears on null.
   void selectVideoIndex(int? index) {
     final list = videos;
-    final next = (index != null && index >= 0 && index < list.length)
-        ? index
-        : null;
-    if (_selectedVideoIndex == next) return;
-    _selectedVideoIndex = next;
+    if (index != null && index >= 0 && index < list.length) {
+      selection.click(list[index].id);
+    } else {
+      selection.clear();
+    }
+  }
+
+  /// Arrow keys. [extend] (Shift) grows the selection from the anchor.
+  // shortcut: one step covers folders and files with the file grid's column
+  // count; give folder cards their own count if their grid feels off.
+  void moveSelection({
+    required int deltaRow,
+    required int deltaCol,
+    bool extend = false,
+  }) {
+    final step = _viewMode == GalleryViewMode.list
+        ? deltaRow
+        : deltaCol + deltaRow * _gridCrossAxisCount;
+    if (step == 0) return;
+    selection.move(step, extend: extend);
+  }
+
+  /// A click on [id]: [extend] is Shift (range from the anchor), [toggle] is
+  /// Cmd; both together add the range to the selection.
+  void selectItem(String id, {bool extend = false, bool toggle = false}) {
+    if (extend) {
+      selection.extendTo(id, additive: toggle);
+    } else if (toggle) {
+      selection.toggle(id);
+    } else {
+      selection.click(id);
+    }
+  }
+
+  void selectAll() => selection.selectAll();
+
+  void clearSelection() => selection.clear();
+
+  void showDetails() {
+    if (_detailsOpen) return;
+    _detailsOpen = true;
     _notify();
   }
 
-  void moveSelection({required int deltaRow, required int deltaCol}) {
-    final list = videos;
-    if (list.isEmpty) return;
-    final current = _selectedVideoIndex;
-    if (current == null) {
-      _selectedVideoIndex = 0;
-      _notify();
-      return;
-    }
-    final next = current + deltaCol + (deltaRow * _gridCrossAxisCount);
-    final clamped = next.clamp(0, list.length - 1);
-    if (clamped != _selectedVideoIndex) {
-      _selectedVideoIndex = clamped;
-      _notify();
-    }
+  void closeDetails() {
+    if (!_detailsOpen) return;
+    _detailsOpen = false;
+    _notify();
   }
+
+  void setViewMode(GalleryViewMode mode) {
+    if (_viewMode == mode) return;
+    _viewMode = mode;
+    _notify();
+  }
+
+  void toggleViewMode() => setViewMode(
+    _viewMode == GalleryViewMode.grid
+        ? GalleryViewMode.list
+        : GalleryViewMode.grid,
+  );
+
+  /// The header's Type chip.
+  void setKindFilter(FileKindFilter kind) {
+    if (_query.kind == kind) return;
+    _query = _query.copyWith(kind: kind, offset: 0);
+    unawaited(_runVideoQuery());
+  }
+
+  /// The header's Modified chip; [now] is a clock override for tests.
+  void setModifiedFilter(HeaderModifiedFilter filter, {DateTime? now}) {
+    if (_modifiedFilter == filter) return;
+    _modifiedFilter = filter;
+    final after = modifiedAfterFor(filter, now ?? DateTime.now());
+    _query = after == null
+        ? _query.copyWith(clearModifiedAfter: true, offset: 0)
+        : _query.copyWith(modifiedAfter: after, offset: 0);
+    unawaited(_runVideoQuery());
+  }
+
+  static DateTime? modifiedAfterFor(HeaderModifiedFilter f, DateTime now) =>
+      switch (f) {
+        HeaderModifiedFilter.any => null,
+        HeaderModifiedFilter.today => DateTime(now.year, now.month, now.day),
+        HeaderModifiedFilter.last7 => now.subtract(const Duration(days: 7)),
+        HeaderModifiedFilter.last30 => now.subtract(const Duration(days: 30)),
+        HeaderModifiedFilter.thisYear => DateTime(now.year),
+      };
 
   Future<void> triggerSync({bool retryFailed = false}) async {
     if (_isSyncTriggerBusy || _syncStatus.running) return;
@@ -957,6 +1196,29 @@ class GalleryController extends ChangeNotifier {
   }
 
   Future<void> retryDownload(DownloadJob job) async {
+    // Uploads and folder downloads re-run their own task args.
+    final rec = _transfers.values
+        .where((t) => transferKey(t) == job.id)
+        .lastOrNull;
+    if (rec != null &&
+        (rec.kind == TransferRunner.uploadKind ||
+            rec.args['op'] == 'downloadFolder')) {
+      final live = _liveTransfer(job.id);
+      if (live != null &&
+          (live.state == TaskState.failed || live.state == TaskState.paused)) {
+        taskCentre.retry(live.id);
+      } else if (live == null) {
+        _transfers.remove(rec.id);
+        taskCentre.enqueue(
+          rec.kind,
+          key: rec.key,
+          cls: TaskClass.transfer,
+          args: rec.args,
+        );
+      }
+      showToast('Retrying: ${job.name}');
+      return;
+    }
     final video =
         videos.where((v) => v.id == job.id).firstOrNull ??
         DriveFile(
@@ -981,7 +1243,11 @@ class GalleryController extends ChangeNotifier {
     final t = _liveTransfer(videoId);
     if (t == null) return;
     taskCentre.cancel(t.id);
-    showToast('Download cancelled');
+    showToast(
+      t.kind == TransferRunner.uploadKind
+          ? 'Upload cancelled'
+          : 'Download cancelled',
+    );
   }
 
   /// Resumes a failed or paused download, or queues a new one. A running or
@@ -1008,10 +1274,9 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  TaskRecord? _liveTransfer(String fileId) => taskCentre.live
-      .where(
-        (t) => t.kind == TransferRunner.kindName && t.args['fileId'] == fileId,
-      )
+  /// The live download or upload task for a [transferKey].
+  TaskRecord? _liveTransfer(String key) => taskCentre.live
+      .where((t) => isTransferTask(t) && transferKey(t) == key)
       .firstOrNull;
 
   void _onTasksChanged() {
@@ -1019,7 +1284,7 @@ class GalleryController extends ChangeNotifier {
     final live = <int, TaskRecord>{};
     var thumbsBusy = false;
     for (final t in taskCentre.live) {
-      if (t.kind == TransferRunner.kindName) live[t.id] = t;
+      if (isTransferTask(t)) live[t.id] = t;
       thumbsBusy |= t.kind == thumbnailKind && !t.state.isTerminal;
     }
     // Folder previews and stats read thumb states: refresh once a burst of
@@ -1040,35 +1305,48 @@ class GalleryController extends ChangeNotifier {
     for (final t in live.values) {
       if (_transfers.containsKey(t.id)) continue;
       // A new run of the same file replaces its finished row.
-      _transfers.removeWhere((_, o) => o.args['fileId'] == t.args['fileId']);
+      _transfers.removeWhere((_, o) => transferKey(o) == transferKey(t));
       _transfers[t.id] = t;
     }
-    // Thumbnail tasks churn by the thousand: rebuild only for downloads.
+    // Thumbnail tasks churn by the thousand: rebuild only for transfers.
     final sig = Object.hashAll([
       taskCentre.queuePaused,
       for (final t in _transfers.values) Object.hash(t.id, t.state, t.progress),
     ]);
     if (sig == _transfersSig) return;
     _transfersSig = sig;
+    _refreshPlaceholders();
     _notify();
+  }
+
+  void _refreshPlaceholders() {
+    final up = uploads;
+    final dest = currentFolderId;
+    _placeholders = up == null || dest == null
+        ? const <UploadPlaceholder>[]
+        : up.placeholders(dest);
   }
 
   DownloadJob _jobFor(TaskRecord t) {
     final a = t.args;
     final size = (a['size'] as int?) ?? 0;
     final name = a['name']! as String;
-    final pr = transfers?.progressOf(t.id);
+    final pr = progressOf(t);
     final state = switch (t.state) {
       TaskState.done => DownloadState.done,
       TaskState.cancelled => DownloadState.cancelled,
       TaskState.failed || TaskState.paused => DownloadState.error,
       _ => DownloadState.downloading,
     };
+    final dir = a['dir'] as String?;
     return DownloadJob(
-      id: a['fileId']! as String,
+      id: transferKey(t),
       name: name,
-      relPath: a['relPath']! as String,
-      destPath: p.join(a['dir']! as String, t.resume['dst'] as String? ?? name),
+      // Uploads carry no relPath or local destination.
+      relPath: (a['relPath'] ?? a['destRelPath'] ?? '') as String,
+      destPath: dir == null
+          ? ''
+          : p.join(dir, t.resume['dst'] as String? ?? name),
       state: state,
       startedAt: t.createdAt,
       bytesTransferred:
@@ -1087,8 +1365,7 @@ class GalleryController extends ChangeNotifier {
   List<int> _pauseRunningTransfers() {
     final ids = <int>[
       for (final t in taskCentre.live)
-        if (t.kind == TransferRunner.kindName && t.state == TaskState.running)
-          t.id,
+        if (isTransferTask(t) && t.state == TaskState.running) t.id,
     ];
     ids.forEach(taskCentre.pause);
     return ids;
@@ -1112,7 +1389,6 @@ class GalleryController extends ChangeNotifier {
     if (_settingsOpen) return;
     _settingsOpen = true;
     _searchPopoverOpen = false;
-    _inspectorVideo = null;
     _lastApplyResult = null;
     _notify();
     unawaited(
@@ -1141,17 +1417,13 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  void openInspector(DriveFile video) {
-    _inspectorVideo = video;
+  /// Selects [file] and shows it in the docked details panel (the Quick Look
+  /// fallback for web-only or offline files).
+  void openInspector(DriveFile file) {
     _settingsOpen = false;
     _searchPopoverOpen = false;
-    _notify();
-  }
-
-  void closeInspector() {
-    if (_inspectorVideo == null) return;
-    _inspectorVideo = null;
-    _notify();
+    _detailsOpen = true;
+    selection.click(file.id);
   }
 
   Future<void> startOrRestartMount() async {
@@ -1334,27 +1606,342 @@ class GalleryController extends ChangeNotifier {
     return RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(host);
   }
 
-  void showToast(String message, {bool isError = false}) {
-    if (_disposed) return;
+  // ---- file operations (Phase 5 binds menus, shortcuts and drag to these) ----
+
+  /// Runs one op, toasting [done] with Undo on success and the reason on
+  /// failure. Returns null when it failed or nothing can run.
+  Future<OpResult?> _op(
+    Future<OpResult> Function(FileOperationsService ops) run,
+    String Function(OpResult r) done,
+  ) async {
+    final ops = fileOps;
+    if (ops == null) {
+      showToast('File operations are not available', isError: true);
+      return null;
+    }
+    try {
+      final r = await run(ops);
+      if (!_disposed && r.batchId != null) _showUndoToast(done(r));
+      return r;
+    } on FileOpException catch (e) {
+      showToast(e.message, isError: true);
+    } on OpExecutionError catch (e) {
+      showToast(e.message, isError: true);
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', 'File operation', e, st);
+      showToast('Could not change the file: $e', isError: true);
+    }
+    return null;
+  }
+
+  /// Only the newest change's toast offers Undo, so Undo always undoes it.
+  void _showUndoToast(String message) {
+    final old = _undoToastId;
+    if (old != null) dismissToast(old);
+    _undoToastId = showToast(message, actionLabel: 'Undo', onAction: undo);
+  }
+
+  static String _count(int n, String one) => n == 1 ? one : '$n items';
+
+  String _nameOf(String id) =>
+      subfolders.where((f) => f.id == id).firstOrNull?.name ??
+      videos.where((f) => f.id == id).firstOrNull?.name ??
+      'item';
+
+  Future<OpResult?> renameItem(String id, String name) =>
+      _op((ops) => ops.rename(id, name), (_) => 'Renamed to “${name.trim()}”');
+
+  Future<OpResult?> moveItems(List<String> ids, String destFolderId) => _op(
+    (ops) => ops.move(ids, destFolderId),
+    (r) => 'Moved ${_count(r.applied, '“${_nameOf(ids.first)}”')}',
+  );
+
+  /// Files only: Drive cannot copy folders.
+  Future<OpResult?> copyItems(List<String> fileIds, {String? destFolderId}) =>
+      _op(
+        (ops) => ops.copy(fileIds, destFolderId: destFolderId),
+        (r) => 'Copied ${_count(r.applied, '“${_nameOf(fileIds.first)}”')}',
+      );
+
+  /// Moves to the Drive Trash. Nothing is ever deleted permanently.
+  Future<OpResult?> trashItems(List<String> ids) => _op(
+    (ops) => ops.trash(ids),
+    (r) => 'Moved ${_count(r.applied, '“${_nameOf(ids.first)}”')} to Trash',
+  );
+
+  Future<OpResult?> restoreItems(List<String> ids) => _op(
+    (ops) => ops.restore(ids),
+    (r) => 'Restored ${_count(r.applied, '“${_nameOf(ids.first)}”')}',
+  );
+
+  /// Creates a folder in [parentId] (default: the folder shown) and selects
+  /// it once the view refreshes.
+  Future<OpResult?> newFolder({
+    String? parentId,
+    String name = 'untitled folder',
+  }) async {
+    final dest = parentId ?? currentFolderId;
+    if (dest == null) {
+      showToast(newFolderRefusal ?? 'No folder to add to', isError: true);
+      return null;
+    }
+    final r = await _op(
+      (ops) => ops.newFolder(dest, name: name),
+      (_) => 'Created a new folder',
+    );
+    final id = r?.newIds.firstOrNull;
+    if (id != null && !_disposed) {
+      await _runVideoQuery();
+      if (selection.order.contains(id)) showItemDetails(id);
+    }
+    return r;
+  }
+
+  /// Selects [id] and opens the details panel.
+  void showItemDetails(String id) {
+    _detailsOpen = true;
+    selection.click(id);
+  }
+
+  Future<void> undo() => _unwind(redo: false);
+
+  Future<void> redo() => _unwind(redo: true);
+
+  Future<void> _unwind({required bool redo}) async {
+    final ops = fileOps;
+    if (ops == null || !(redo ? ops.canRedo : ops.canUndo)) return;
+    final old = _undoToastId;
+    if (old != null) dismissToast(old);
+    try {
+      await (redo ? ops.redo() : ops.undo());
+    } catch (e) {
+      showToast(
+        'Could not ${redo ? 'redo' : 'undo'}: ${e is FileOpException ? e.message : e}',
+        isError: true,
+      );
+    }
+  }
+
+  /// Download for a selected file or folder.
+  Future<void> downloadItem(String id) async {
+    final folder = subfolders.where((f) => f.id == id).firstOrNull;
+    if (folder != null) return downloadFolder(folder);
+    final file = videos.where((f) => f.id == id).firstOrNull;
+    if (file != null) await startDownload(file);
+  }
+
+  Future<void> downloadFolder(SubfolderCard folder) async {
+    final up = uploads;
+    if (up == null) {
+      showToast('Folder downloads are not available', isError: true);
+      return;
+    }
+    try {
+      up.downloadFolder(folder);
+      showToast(
+        'Downloading "${folder.name}" to ${_backendSettings.downloadsDir}',
+      );
+    } catch (e) {
+      showToast('Download failed: $e', isError: true);
+    }
+  }
+
+  /// Uploads [paths] (default: asks with the open panel) into [destFolderId]
+  /// (default: the folder shown). Refused per [UploadService.refusal].
+  Future<void> uploadItems({List<String>? paths, String? destFolderId}) async {
+    final up = uploads;
+    final dest = destFolderId ?? currentFolderId;
+    final refused = up == null || dest == null
+        ? uploadRefusal
+        : up.refusal(dest);
+    if (refused != null || up == null || dest == null) {
+      showToast(refused ?? 'Uploads are not available', isError: true);
+      return;
+    }
+    final chosen = paths ?? await _chooseUploadItems();
+    if (chosen.isEmpty || _disposed) return;
+    try {
+      final tasks = await up.plan(
+        chosen,
+        dest,
+        (c) => resolveUploadConflict(c, dest),
+      );
+      if (tasks.isNotEmpty) {
+        showToast(
+          'Uploading ${_count(tasks.length, '“${tasks.first.args['name']}”')}',
+        );
+      }
+    } catch (e) {
+      showToast(
+        e is StateError ? e.message : 'Upload failed: $e',
+        isError: true,
+      );
+    }
+    _refreshPlaceholders();
+    _notify();
+  }
+
+  /// The file-ops resolver: asks [conflictPrompt], keeps both without one.
+  Future<ConflictChoice?> resolveConflict(NameConflict c) async {
+    final prompt = conflictPrompt;
+    if (prompt == null) {
+      return (action: ConflictAction.keepBoth, applyToAll: true);
+    }
+    final answer = await prompt(c);
+    if (answer == null) return null;
+    return (
+      action: switch (answer.action) {
+        ConflictDialogAction.keepBoth => ConflictAction.keepBoth,
+        ConflictDialogAction.replace => ConflictAction.replace,
+        ConflictDialogAction.skip => ConflictAction.skip,
+      },
+      applyToAll: answer.applyToAll,
+    );
+  }
+
+  /// The upload resolver, through the same prompt.
+  Future<UploadConflictChoice?> resolveUploadConflict(
+    UploadConflict c,
+    String destFolderId,
+  ) async {
+    final choice = await resolveConflict(
+      NameConflict(
+        name: c.name,
+        destFolderId: destFolderId,
+        existingId: c.existingId,
+        existingIsFolder: c.existingIsFolder,
+        incomingIsFolder: c.incomingIsFolder,
+        remaining: c.remaining,
+      ),
+    );
+    if (choice == null) return null;
+    return (
+      action: switch (choice.action) {
+        ConflictAction.keepBoth => UploadConflictAction.keepBoth,
+        ConflictAction.replace => UploadConflictAction.replace,
+        ConflictAction.skip => UploadConflictAction.skip,
+      },
+      applyToAll: choice.applyToAll,
+    );
+  }
+
+  // ---- sharing ----
+
+  DriveApiClient? get _drive => _files?.drive;
+
+  bool get canShare => _drive != null;
+
+  Future<List<DrivePermission>> sharePermissions(String id) async {
+    final drive = _drive;
+    if (drive == null) return const <DrivePermission>[];
+    try {
+      return await drive.permissions(id);
+    } catch (e) {
+      showToast('Could not load sharing: ${_why(e)}', isError: true);
+      return const <DrivePermission>[];
+    }
+  }
+
+  Future<String?> shareLink(String id) async {
+    try {
+      return await _drive?.webViewLink(id);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /// [role] is Drive's: reader, commenter or writer.
+  Future<bool> addSharePermission(
+    String id, {
+    required String email,
+    required String role,
+    bool notify = true,
+  }) async {
+    final drive = _drive;
+    if (drive == null) return false;
+    try {
+      await drive.addPermission(
+        id,
+        emailAddress: email,
+        role: role,
+        notify: notify,
+      );
+      showToast('Shared with $email');
+      return true;
+    } catch (e) {
+      showToast('Could not share: ${_why(e)}', isError: true);
+      return false;
+    }
+  }
+
+  Future<bool> removeSharePermission(String id, String permissionId) async {
+    final drive = _drive;
+    if (drive == null) return false;
+    try {
+      await drive.removePermission(id, permissionId);
+      return true;
+    } catch (e) {
+      showToast('Could not remove access: ${_why(e)}', isError: true);
+      return false;
+    }
+  }
+
+  Future<void> copyShareLink(String url) async {
+    await hostBridge.copyToClipboard(url);
+    showToast('Copied link');
+  }
+
+  static String _why(Object e) => e is OpExecutionError ? e.message : '$e';
+
+  /// Returns the toast's id. With [actionLabel] the toast stays longer.
+  int showToast(
+    String message, {
+    bool isError = false,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
     final id = _nextToastId++;
-    _toasts.add(GalleryToast(id: id, message: message, isError: isError));
+    if (_disposed) return id;
+    _toasts.add(
+      GalleryToast(
+        id: id,
+        message: message,
+        isError: isError,
+        actionLabel: actionLabel,
+        onAction: onAction,
+      ),
+    );
     while (_toasts.length > 3) {
       final removed = _toasts.removeAt(0);
       _toastTimers.remove(removed.id)?.cancel();
     }
-    _toastTimers[id] = Timer(const Duration(milliseconds: 3400), () {
-      if (_disposed) return;
-      _toastTimers.remove(id);
-      _toasts.removeWhere((t) => t.id == id);
-      _notify();
-    });
+    _toastTimers[id] = Timer(
+      Duration(milliseconds: onAction == null ? 3400 : 6000),
+      () {
+        if (_disposed) return;
+        _toastTimers.remove(id);
+        _toasts.removeWhere((t) => t.id == id);
+        if (_undoToastId == id) _undoToastId = null;
+        _notify();
+      },
+    );
     _notify();
+    return id;
   }
 
   void dismissToast(int id) {
     _toastTimers.remove(id)?.cancel();
     _toasts.removeWhere((t) => t.id == id);
+    if (_undoToastId == id) _undoToastId = null;
     _notify();
+  }
+
+  /// The toast's action button: runs it and dismisses the toast.
+  void runToastAction(int id) {
+    final toast = _toasts.where((t) => t.id == id).firstOrNull;
+    if (toast == null) return;
+    dismissToast(id);
+    toast.onAction?.call();
   }
 
   void _notify() {
@@ -1377,6 +1964,14 @@ class GalleryController extends ChangeNotifier {
     unawaited(_accentArgbSub?.cancel());
     unawaited(_syncSub?.cancel());
     taskCentre.removeListener(_onTasksChanged);
+    conflictPrompt = null;
+    final files = _files;
+    if (files != null) {
+      files.ops.removeListener(_notify);
+      files.uploads?.dispose();
+      files.ops.dispose();
+    }
+    selection.dispose();
     accentColorNotifier.dispose();
     super.dispose();
   }

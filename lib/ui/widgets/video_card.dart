@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
@@ -7,6 +8,12 @@ import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import '../utils/formatters.dart';
 import 'thumbnail_image.dart';
+
+/// Shift, Cmd or Ctrl: a click then extends or toggles the selection.
+bool isSelectionModifierHeld() {
+  final keys = HardwareKeyboard.instance;
+  return keys.isShiftPressed || keys.isMetaPressed || keys.isControlPressed;
+}
 
 enum _VideoContextAction {
   play,
@@ -301,7 +308,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
         onTapCancel: () => setState(() => _pressed = false),
         onTap: () {
           widget.onSelect();
-          widget.onPlay();
+          // Shift or Cmd only changes the selection.
+          if (!isSelectionModifierHeld()) widget.onPlay();
         },
         onSecondaryTapDown: (details) =>
             unawaited(_showContextMenu(details.globalPosition)),

@@ -18,6 +18,7 @@ import 'fakes.dart';
 void main() {
   late FakeRunner downloads;
   late FakeRunner thumbs;
+  late FakeRunner uploads;
   late TaskCentre centre;
   late GalleryController controller;
   late Database db;
@@ -60,9 +61,13 @@ void main() {
     final host = FakeHostPlatformBridge();
     downloads = FakeRunner('download');
     thumbs = FakeRunner('thumb');
+    uploads = FakeRunner('upload');
     db = sqlite3.openInMemory();
     runLibraryMigrations(db);
-    centre = TaskCentre(runners: [downloads, thumbs], store: TaskStore(db));
+    centre = TaskCentre(
+      runners: [downloads, thumbs, uploads],
+      store: TaskStore(db),
+    );
     controller = GalleryController(
       libraryService: lib,
       hostBridge: host,
@@ -129,6 +134,54 @@ void main() {
     // 2 failed + 2 running candidates, capped at 3.
     expect(keyed('hud_cancel_download_'), findsNWidgets(3));
     expect(keyed('hud_retry_download_'), findsNWidgets(2));
+  });
+
+  testWidgets('uploads show in the HUD and panel; Retry re-runs a cancel', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    final u = centre.enqueue(
+      'upload',
+      key: 'upload:root/clip.mov',
+      cls: TaskClass.transfer,
+      args: <String, Object?>{
+        'op': 'uploadFile',
+        'src': '/tmp/clip.mov',
+        'name': 'clip.mov',
+        'destFolderId': 'root',
+        'destRelPath': '',
+        'remote': 'gdrive',
+        'size': 1000,
+      },
+    );
+    await settle(tester);
+    expect(find.text('1 uploading'), findsOneWidget);
+    expect(find.text('clip.mov'), findsOneWidget);
+
+    await openPanel(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(Key('task_row_${u.id}')),
+        matching: find.byIcon(Icons.upload_rounded),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('task_panel_close')));
+    await settle(tester);
+
+    await tester.tap(find.byKey(Key('hud_cancel_download_upload_${u.id}')));
+    await settle(tester);
+    expect(u.state, TaskState.cancelled);
+    expect(find.text('Cancelled'), findsOneWidget);
+
+    await tester.tap(find.byKey(Key('hud_retry_download_upload_${u.id}')));
+    await settle(tester);
+    final again = centre.live.single;
+    expect(again.id, isNot(u.id));
+    expect(again.kind, 'upload');
+    expect(again.args['name'], 'clip.mov');
+    expect(find.text('Cancelled'), findsNothing);
+    expect(find.text('1 uploading'), findsOneWidget);
   });
 
   testWidgets('maintenance work alone never raises the HUD', (tester) async {

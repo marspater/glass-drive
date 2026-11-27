@@ -54,7 +54,8 @@ class _FloatingHudState extends State<FloatingHud> {
     final live = controller.taskCentre.live;
     final byFile = <String, TaskRecord>{
       for (final t in live)
-        if (t.kind == TransferRunner.kindName) t.args['fileId']! as String: t,
+        if (GalleryController.isTransferTask(t))
+          GalleryController.transferKey(t): t,
     };
     final jobs = controller.downloads;
     _cleared.retainAll(<String>{
@@ -177,7 +178,7 @@ class _FloatingHudCard extends StatelessWidget {
     var total = 0.0;
     for (final t in active) {
       final size = ((t.args['size'] as int?) ?? 0).toDouble();
-      final pr = controller.transfers?.progressOf(t.id);
+      final pr = controller.progressOf(t);
       total += (pr?.total ?? size).toDouble();
       done += pr?.bytes.toDouble() ?? (t.progress ?? 0) * size;
     }
@@ -185,7 +186,9 @@ class _FloatingHudCard extends StatelessWidget {
   }
 
   String _header() {
-    final downloading = active.where((t) => t.state == TaskState.running);
+    final running = active.where((t) => t.state == TaskState.running);
+    final downloading = running.where((t) => t.kind == TransferRunner.kindName);
+    final uploading = running.where((t) => t.kind == TransferRunner.uploadKind);
     final queued = live.where(
       (t) =>
           !isThumbnailTask(t) &&
@@ -199,11 +202,12 @@ class _FloatingHudCard extends StatelessWidget {
               t.state == TaskState.retrying),
     );
     final parts = <String>[
+      if (uploading.isNotEmpty) '${uploading.length} uploading',
       if (downloading.isNotEmpty) '${downloading.length} downloading',
       if (queued.isNotEmpty) '${queued.length} queued',
       if (thumbs.isNotEmpty) '${thumbs.length} thumbnails',
     ];
-    return parts.isEmpty ? 'Downloads' : parts.join(' · ');
+    return parts.isEmpty ? 'Transfers' : parts.join(' · ');
   }
 
   @override
