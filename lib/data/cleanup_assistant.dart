@@ -58,10 +58,13 @@ class CleanupAssistant {
 
       final suggestions = <CleanupSuggestion>[];
 
+      final confirmed = duplicates.groups.where((g) =>
+        g.confidence == DuplicateConfidence.confirmedIdentical && g.checksumVerified).toList();
+      final confirmedBytes = confirmed.fold<int>(0, (sum, g) => sum + g.reclaimableBytes);
       if (duplicates.groups.isNotEmpty) {
         final removable = <CleanupItemRef>[];
         final ids = <String>[];
-        for (final g in duplicates.groups) {
+        for (final g in confirmed) {
           for (final f in g.removableFiles) {
             ids.add(f.id);
             removable.add(_fileRef(f));
@@ -76,11 +79,11 @@ class CleanupAssistant {
                 '${duplicates.confirmedCount} confirmed identical, '
                 '${duplicates.probableCount} probable, '
                 '${duplicates.visuallySimilarCount} visually similar. '
-                'Recommended keepers are preserved.',
-            reclaimableBytes: duplicates.totalReclaimableBytes,
-            totalBytes: duplicates.totalReclaimableBytes,
+                'Only confirmed identical non-keepers are eligible for cleanup.',
+            reclaimableBytes: confirmedBytes,
+            totalBytes: confirmedBytes,
             itemCount: removable.length,
-            isInformationalOnly: false,
+            isInformationalOnly: removable.isEmpty,
             canMoveToTrash: removable.isNotEmpty,
             targetFileIds: ids,
             targetItems: removable,
@@ -212,7 +215,7 @@ class CleanupAssistant {
       }
 
       final totalReclaimable =
-          duplicates.totalReclaimableBytes +
+          confirmedBytes +
           vfsCacheBytes +
           thumbStats.totalBytes;
 

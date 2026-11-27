@@ -792,7 +792,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         if (raw != null) unawaited(controller.queueDuplicateHashCheck(raw));
       },
       onMoveToTrash: (ids) async {
-        await controller.trashItems(ids);
+        await controller.trashConfirmedDuplicates(ids);
       },
     );
   }
@@ -879,11 +879,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         ? null
         : CleanupAssistantData(
             duplicateGroupCount: report.duplicates.groups.length,
-            duplicateRedundantCount: report.duplicates.groups.fold<int>(
+            duplicateRedundantCount: report.duplicates.groups.where((g) => g.checksumVerified && g.confidence == DuplicateConfidence.confirmedIdentical).fold<int>(
               0,
               (s, g) => s + g.removableFiles.length,
             ),
-            duplicateReclaimableBytes: report.duplicates.totalReclaimableBytes,
+            duplicateReclaimableBytes: report.duplicates.groups.where((g) => g.checksumVerified && g.confidence == DuplicateConfidence.confirmedIdentical).fold<int>(0, (s, g) => s + g.reclaimableBytes),
             emptyFolders: <EmptyFolderEntry>[
               for (final f in report.emptyFolders)
                 EmptyFolderEntry(id: f.id, name: f.name, relPath: f.relPath),
@@ -933,7 +933,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onSyncNow: () => unawaited(controller.triggerSync()),
       onRefresh: () => unawaited(controller.loadCleanupAssistant()),
       onMoveToTrash: (ids) async {
-        await controller.trashItems(ids);
+        await controller.trashEmptyFolders(ids);
       },
     );
   }

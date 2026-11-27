@@ -128,6 +128,9 @@ void main() {
         expect(find.byKey(const Key('duplicates_reclaimable_banner')), findsOneWidget);
         expect(find.byKey(const Key('dup_group_g_confirmed')), findsOneWidget);
         expect(find.byKey(const Key('dup_keeper_badge_f1')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('dup_select_f1')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('duplicates_trash_selected')), findsNothing);
 
         // Filter to Visually Similar to confirm all 3 tiers filter accurately.
         await tester.tap(find.byKey(const Key('dup_filter_visuallySimilar')));
@@ -140,6 +143,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('dup_group_g_confirmed')), findsNothing);
         expect(find.byKey(const Key('dup_group_g_probable')), findsOneWidget);
+        expect(find.byKey(const Key('dup_trash_group_g_probable')), findsNothing);
         await tester.tap(find.byKey(const Key('dup_verify_hash_g_probable')));
         await tester.pump();
         expect(verified, <String>['g_probable']);

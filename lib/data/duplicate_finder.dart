@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -9,11 +8,11 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/models/drive_models.dart';
 import '../core/tasks/task_models.dart';
 import 'library_database.dart';
-import 'path_utils.dart';
+import 'drive_api_client.dart';
 import 'task_centre.dart';
 
 const String contentHashKind = 'content_hash';
-const String localHashMetaPrefix = 'local_hash:';
+const String localHashMetaPrefix = 'verified_id_hash:';
 
 String contentHashKey(List<String> fileIds) {
   final sorted = <String>[...fileIds]..sort();
@@ -96,7 +95,8 @@ class DuplicateFinder {
 
       final localHashes = <String, _LocalHashRecord>{};
       for (final r in _db.select(
-        "SELECT key, value FROM meta WHERE key LIKE 'local_hash:%'",
+        'SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?',
+        [localHashMetaPrefix.length, localHashMetaPrefix],
       )) {
         final key = r['key'] as String;
         final fileId = key.substring(localHashMetaPrefix.length);
@@ -612,11 +612,13 @@ class ContentHashRunner implements TaskRunner {
     required this.dbPath,
     required this.mountDir,
     this.resolveLocalPath,
+    this.driveClient,
     this.onCompleted,
   });
 
   final String dbPath;
   final String Function() mountDir;
+  final DriveApiClient? Function()? driveClient;
   final Future<String?> Function(String fileId, String relPath)?
   resolveLocalPath;
 
@@ -655,15 +657,32 @@ class ContentHashRunner implements TaskRunner {
       final relPath = (row['rel_path'] as String?) ?? '';
       final size = (row['size'] as int?) ?? 0;
       final modTime = (row['modified_time'] as String?) ?? '';
-      final localPath = await _resolve(fileId, relPath);
-      if (localPath == null || localPath.isEmpty) continue;
-
-      final file = File(localPath);
-      if (!file.existsSync()) continue;
-
-      final hashes = await _hashFile(file, ctx);
-      if (hashes == null) {
-        throw const TaskError('Cancelled');
+      final api = driveClient?.call();
+      final resolver = resolveLocalPath;
+      late final Stream<List<int>> content;
+      ({String version, int size, String modifiedTime})? before;
+      if (resolver != null) {
+        // Explicit trusted fixture resolver, never the default mount path.
+        final path = await resolver(fileId, relPath);
+        if (path == null || path.isEmpty) throw const TaskError('File unavailable');
+        content = File(path).openRead();
+      } else {
+        if (api == null) throw const TaskError('Drive content verification unavailable', retryable: true);
+        before = await api.contentRevision(fileId);
+        if (before == null || before.size != size ||
+            DateTime.tryParse(before.modifiedTime) != DateTime.tryParse(modTime) ||
+            DateTime.tryParse(modTime) == null) {
+          throw const TaskError('File changed; sync before verifying', retryable: true);
+        }
+        content = api.fileContent(fileId);
+      }
+      final hashes = await _hashContent(content, size, ctx);
+      if (before != null && await api!.contentRevision(fileId) != before) {
+        throw const TaskError('File changed during verification', retryable: true);
+      }
+      final current = db.select('SELECT size, modified_time FROM files WHERE id = ? AND trashed = 0', [fileId]).firstOrNull;
+      if (current == null || current['size'] != size || current['modified_time'] != modTime) {
+        throw const TaskError('Indexed file changed during verification', retryable: true);
       }
 
       final payload = jsonEncode(<String, Object?>{
@@ -687,35 +706,22 @@ class ContentHashRunner implements TaskRunner {
     }
   }
 
-  Future<String?> _resolve(String fileId, String relPath) {
-    final custom = resolveLocalPath;
-    if (custom != null) return custom(fileId, relPath);
-    final mount = mountDir();
-    return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
-  }
-
-  Future<({String sha256, String md5})?> _hashFile(
-    File file,
-    TaskContext ctx,
+  Future<({String sha256, String md5})> _hashContent(
+    Stream<List<int>> content, int expectedSize, TaskContext ctx,
   ) async {
     final sha = Sha256Digest();
     final md5 = Md5Digest();
-    final raf = await file.open();
-    try {
-      final buffer = Uint8List(256 * 1024);
-      while (true) {
-        if (ctx.isCancelled) return null;
-        final read = await raf.readInto(buffer);
-        if (read <= 0) break;
-        sha.add(buffer, 0, read);
-        md5.add(buffer, 0, read);
-      }
-      return (sha256: sha.finishHex(), md5: md5.finishHex());
-    } on FileSystemException catch (e) {
-      throw TaskError('Failed to hash file: ${e.message}', retryable: true);
-    } finally {
-      await raf.close();
+    var bytes = 0;
+    await for (final chunk in content) {
+      if (ctx.isCancelled) throw const TaskError('Cancelled');
+      bytes += chunk.length;
+      if (bytes > expectedSize) throw const TaskError('File size changed', retryable: true);
+      sha.add(chunk);
+      md5.add(chunk);
     }
+    if (ctx.isCancelled) throw const TaskError('Cancelled');
+    if (bytes != expectedSize) throw const TaskError('Incomplete file content', retryable: true);
+    return (sha256: sha.finishHex(), md5: md5.finishHex());
   }
 
   Database _conn() {

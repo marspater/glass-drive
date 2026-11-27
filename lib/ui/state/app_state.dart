@@ -1626,6 +1626,44 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  Future<void> trashConfirmedDuplicates(List<String> ids) async {
+    try {
+      final scan = await libraryService.scanDuplicates(includeVisuallySimilar: false);
+      if (_disposed) return;
+      final eligible = {for (final g in scan.groups)
+        if (g.confidence == DuplicateConfidence.confirmedIdentical && g.checksumVerified && g.files.any((f) => f.id == g.recommendedKeeperId))
+          for (final f in g.removableFiles) f.id};
+      if (ids.isEmpty || !ids.every(eligible.contains)) {
+        showToast('Duplicate selection changed; review the new scan.', isError: true);
+        await loadDuplicates();
+        return;
+      }
+      await trashItems(ids);
+    } catch (e) {
+      if (!_disposed) showToast('Could not verify duplicate selection: $e', isError: true);
+    }
+  }
+
+  Future<void> trashEmptyFolders(List<String> ids) async {
+    final drive = _files?.drive;
+    if (drive == null) {
+      showToast('Cannot verify empty folders while Drive is unavailable.', isError: true);
+      return;
+    }
+    try {
+      for (final id in ids) {
+        if (!await drive.isFolderEmpty(id)) {
+          if (!_disposed) showToast('A selected folder is no longer empty. Nothing was trashed.', isError: true);
+          return;
+        }
+        if (_disposed) return;
+      }
+      if (!_disposed && ids.isNotEmpty) await trashItems(ids);
+    } catch (e) {
+      if (!_disposed) showToast('Could not verify folders: $e', isError: true);
+    }
+  }
+
   /// Moves to the Drive Trash. Nothing is ever deleted permanently.
   Future<OpResult?> trashItems(List<String> ids) async {
     final b = browser;

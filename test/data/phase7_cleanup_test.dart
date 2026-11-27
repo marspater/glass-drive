@@ -533,6 +533,8 @@ void main() {
           'height': 1080,
         },
       ]);
+      fakeDrive.items['h1'] = FakeItem(name: 'Clip.mp4', content: List<int>.filled(22, 42), modifiedTime: '2026-11-20T00:00:00Z');
+      fakeDrive.items['h2'] = FakeItem(name: 'Clip (1).mp4', content: List<int>.filled(22, 42), modifiedTime: '2026-11-21T00:00:00Z');
       File(p.join(mountDir, 'Clip.mp4')).writeAsStringSync('identical-video-bytes!');
       File(p.join(mountDir, 'Clip (1).mp4')).writeAsStringSync('identical-video-bytes!');
       upsertThumbStates(db, [('h1', 'ok', '2026-11-20T00:00:00Z')]);

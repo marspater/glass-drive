@@ -110,6 +110,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         dbPath: _dbPath,
         mountDir: () => _mountDirPath,
         resolveLocalPath: resolveLocalPath,
+        driveClient: () => driveApiClient,
       );
 
   /// The runner for thumbnail quality scoring and bad-frame replacement.
@@ -395,10 +396,18 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<DuplicateScanResult> scanDuplicates({
     bool includeVisuallySimilar = true,
     int maxHammingDistance = 10,
-  }) async => DuplicateFinder(_db.database).scan(
-    includeVisuallySimilar: includeVisuallySimilar,
-    maxHammingDistance: maxHammingDistance,
-  );
+  }) async {
+    final path = _dbPath;
+    return Isolate.run(() {
+      final db = openLibraryDatabase(path);
+      try {
+        return DuplicateFinder(db).scan(
+          includeVisuallySimilar: includeVisuallySimilar,
+          maxHammingDistance: maxHammingDistance,
+        );
+      } finally { db.close(); }
+    });
+  }
 
   @override
   Future<TaskRecord> queueDuplicateHashVerification(
@@ -520,13 +529,19 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<CleanupReport> getCleanupReport({
     int? vfsCacheBytes,
     int topInformationalLimit = 20,
-  }) async => CleanupAssistant(
-    _db.database,
-    thumbsDirPath: _thumbsDirPath,
-  ).buildReport(
-    vfsCacheBytes: vfsCacheBytes ?? 0,
-    topInformationalLimit: topInformationalLimit,
-  );
+  }) async {
+    final path = _dbPath;
+    final thumbs = _thumbsDirPath;
+    return Isolate.run(() {
+      final db = openLibraryDatabase(path);
+      try {
+        return CleanupAssistant(db, thumbsDirPath: thumbs).buildReport(
+          vfsCacheBytes: vfsCacheBytes ?? 0,
+          topInformationalLimit: topInformationalLimit,
+        );
+      } finally { db.close(); }
+    });
+  }
 
   @override
   Future<int> clearThumbnailCache({bool orphanedOnly = false}) async =>

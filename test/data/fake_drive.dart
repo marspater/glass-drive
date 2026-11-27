@@ -15,6 +15,9 @@ class FakeItem {
     this.mimeType = 'video/mp4',
     this.trashed = false,
     this.starred = false,
+    this.content = const <int>[],
+    this.modifiedTime = '2026-01-01T00:00:00Z',
+    this.version = '1',
   });
 
   String name;
@@ -22,6 +25,9 @@ class FakeItem {
   String mimeType;
   bool trashed;
   bool starred;
+  List<int> content;
+  String modifiedTime;
+  String version;
   final permissions = <Map<String, Object?>>[];
 }
 
@@ -110,6 +116,11 @@ class FakeDrive {
     if (m == 'GET' && seg.join('/') == 'about') {
       return _json({'storageQuota': storageQuota});
     }
+    if (m == 'GET' && seg.length == 1 && seg.single == 'files') {
+      final query = q['q'] ?? '';
+      return _json({'files': [for (final entry in items.entries)
+        if (!entry.value.trashed && entry.value.parents.any((p) => query.contains("'$p' in parents"))) {'id': entry.key}], 'incompleteSearch': false});
+    }
     if (m == 'POST' && seg.length == 1) {
       return _create(body['id'] as String?, body, body['parents'] as List?);
     }
@@ -119,6 +130,7 @@ class FakeDrive {
 
     switch ((m, seg.length > 2 ? seg[2] : null)) {
       case ('GET', null):
+        if (q['alt'] == 'media') return http.Response.bytes(item.content, 200);
         return _json({
           'id': id,
           'name': item.name,
@@ -126,6 +138,9 @@ class FakeDrive {
           'trashed': item.trashed,
           'starred': item.starred,
           'mimeType': item.mimeType,
+          'size': '${item.content.length}',
+          'modifiedTime': item.modifiedTime,
+          'version': item.version,
           'webViewLink': 'https://drive.google.com/file/d/$id/view',
         });
       case ('PATCH', null):

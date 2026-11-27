@@ -244,6 +244,63 @@ class DriveApiClient implements DriveItemProbe {
   Future<void> removePermission(String fileId, String permissionId) =>
       _send('DELETE', 'files/$fileId/permissions/$permissionId', write: true);
 
+  /// Verify that a folder has no live children. Fail closed on incomplete
+  /// results or API errors; this is called only after cleanup confirmation.
+  Future<bool> isFolderEmpty(String folderId) async {
+    final folder = await _send('GET', 'files/${Uri.encodeComponent(folderId)}',
+      query: {'fields': 'id,mimeType,trashed'});
+    if (folder['mimeType'] != _folderMime || folder['trashed'] != false) return false;
+    final escaped = folderId.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+    String? page;
+    do {
+      final result = await _send('GET', 'files', query: {
+        'q': "'$escaped' in parents and trashed = false",
+        'fields': 'nextPageToken,incompleteSearch,files(id)',
+        'pageSize': '1',
+        'spaces': 'drive',
+        'includeItemsFromAllDrives': 'true',
+        if (page != null) 'pageToken': page,
+      });
+      if (result['incompleteSearch'] == true || result['files'] is! List ||
+          (result['files'] as List).isNotEmpty) return false;
+      page = result['nextPageToken'] as String?;
+    } while (page != null && page.isNotEmpty);
+    return true;
+  }
+
+  /// Live identity and revision for an ID-addressed content download.
+  Future<({String version, int size, String modifiedTime})?> contentRevision(String fileId) async {
+    final data = await _send('GET', 'files/${Uri.encodeComponent(fileId)}',
+      query: {'fields': 'id,version,size,modifiedTime,trashed'});
+    final version = data['version']?.toString();
+    final size = int.tryParse(data['size']?.toString() ?? '');
+    final modified = data['modifiedTime'] as String?;
+    if (data['id'] != fileId || data['trashed'] != false ||
+        version == null || version.isEmpty || size == null || modified == null) return null;
+    return (version: version, size: size, modifiedTime: modified);
+  }
+
+  /// Stream binary content by unique Drive ID, never by mounted filename.
+  Stream<List<int>> fileContent(String fileId) async* {
+    final uri = Uri.https('www.googleapis.com', '/drive/v3/files/${Uri.encodeComponent(fileId)}',
+      {'alt': 'media', 'supportsAllDrives': 'true'});
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await _gate.acquire(write: false);
+      final token = await _tokens.getToken(forceRefresh: attempt > 0);
+      final response = await _client.send(http.Request('GET', uri)
+        ..headers['Authorization'] = 'Bearer $token').timeout(const Duration(seconds: 30));
+      if (response.statusCode == 401 && attempt == 0) {
+        await response.stream.drain<void>();
+        continue;
+      }
+      if (response.statusCode != 200) {
+        throw _errorOf(await http.Response.fromStream(response).timeout(const Duration(seconds: 30)));
+      }
+      yield* response.stream.timeout(const Duration(seconds: 30));
+      return;
+    }
+  }
+
   // ---- quota ----
 
   /// Reads Drive storage quota via `about?fields=storageQuota`.

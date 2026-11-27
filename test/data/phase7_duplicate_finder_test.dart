@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/drive_library_service_impl.dart';
+import 'package:drive_glass/data/drive_api_client.dart';
+import 'package:drive_glass/data/drive_rate_gate.dart';
+import 'fake_drive.dart';
 import 'package:drive_glass/data/duplicate_finder.dart';
 import 'package:drive_glass/data/index_writer.dart';
 import 'package:drive_glass/data/library_database.dart';
@@ -239,10 +242,16 @@ void main() {
     expect(scan.probableCount, 1);
     expect(scan.confirmedCount, 0);
 
+    final fake = FakeDrive();
+    for (var i = 1; i <= 3; i++) {
+      fake.items['h$i'] = FakeItem(name: 'Clip.mp4', content: i == 3 ? List<int>.filled(1024, 99) : payload,
+        modifiedTime: '2026-01-0${i}T00:00:00Z');
+    }
     final svc = DriveLibraryServiceImpl(
       dbPath: dbPath,
       thumbsDirPath: thumbsDir,
       mountDirPath: mountDir,
+      driveApiClient: DriveApiClient(tokens: fake.tokens(tmp), gate: DriveRateGate(), client: fake.client),
     );
     await svc.initialize();
     final centre = TaskCentre(runners: svc.createPhase7Runners());
@@ -256,6 +265,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(task.state, TaskState.done);
+    expect(fake.log.where((r) => r.url.queryParameters['alt'] == 'media').map((r) => r.url.pathSegments.last).toSet(), {'h1', 'h2', 'h3'});
 
     scan = await svc.scanDuplicates();
     expect(scan.confirmedCount, 1);

@@ -367,15 +367,29 @@ class _DuplicatesViewState extends State<DuplicatesView> {
 
   int get _totalReclaimable => _filteredGroups.fold<int>(
     0,
-    (sum, g) => sum + g.reclaimableBytes,
+    (sum, g) => sum + (g.tier == DuplicateTier.confirmedIdentical ? g.reclaimableBytes : 0),
   );
 
   int get _totalRedundantFiles => _filteredGroups.fold<int>(
     0,
-    (sum, g) => sum + (g.files.length > 1 ? g.files.length - 1 : 0),
+    (sum, g) => sum + (g.tier == DuplicateTier.confirmedIdentical && g.files.length > 1 ? g.files.length - 1 : 0),
   );
 
+  Set<String> get _eligibleIds => {
+    for (final g in widget.groups)
+      if (g.tier == DuplicateTier.confirmedIdentical && g.files.any((f) => f.isRecommendedKeeper))
+        for (final f in g.files)
+          if (!f.isRecommendedKeeper) f.id,
+  };
+
+  @override
+  void didUpdateWidget(covariant DuplicatesView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _selectedForTrash.retainAll(_eligibleIds);
+  }
+
   void _toggleFileSelection(String fileId) {
+    if (!_eligibleIds.contains(fileId)) return;
     setState(() {
       if (!_selectedForTrash.remove(fileId)) {
         _selectedForTrash.add(fileId);
@@ -384,7 +398,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   }
 
   void _requestTrashConfirmation(List<DuplicateFileItem> files) {
-    if (files.isEmpty) return;
+    if (files.isEmpty || !files.every((f) => _eligibleIds.contains(f.id))) return;
     setState(() {
       _pendingConfirmItems = <TrashConfirmItem>[
         for (final f in files)
@@ -414,6 +428,10 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     final items = _pendingConfirmItems;
     if (items == null || items.isEmpty) return;
     final ids = <String>[for (final i in items) i.id];
+    if (!ids.every(_eligibleIds.contains)) {
+      setState(() => _pendingConfirmItems = null);
+      return;
+    }
     setState(() {
       _pendingConfirmItems = null;
       _selectedForTrash.removeAll(ids);
@@ -765,7 +783,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     ),
                   ),
                   Text(
-                    '${group.files.length} copies · Save ${formatBytes(group.reclaimableBytes)}',
+                    group.tier == DuplicateTier.confirmedIdentical
+                        ? '${group.files.length} copies · Save ${formatBytes(group.reclaimableBytes)}'
+                        : '${group.files.length} candidates · Verify before cleanup',
                     style: DriveGlassTheme.tabularStyle.copyWith(
                       fontSize: GlassType.callout,
                       fontWeight: FontWeight.w600,
@@ -790,7 +810,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                           ? null
                           : () => widget.onVerifyHash!(group),
                     ),
-                  GlassPill(
+                  if (group.tier == DuplicateTier.confirmedIdentical && keeper != null) GlassPill(
                     key: Key('dup_trash_group_${group.id}'),
                     chip: true,
                     icon: Icons.delete_outline_rounded,
@@ -852,10 +872,10 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           children: <Widget>[
             GlassPressable(
               key: Key('dup_select_${file.id}'),
-              tooltip: selected
+              tooltip: !_eligibleIds.contains(file.id) ? 'Keeper or unverified file' : selected
                   ? 'Deselect for Trash'
                   : 'Select to Move to Trash',
-              onTap: () => _toggleFileSelection(file.id),
+              onTap: _eligibleIds.contains(file.id) ? () => _toggleFileSelection(file.id) : null,
               builder: (_, _, _) => Icon(
                 selected
                     ? Icons.check_box_rounded
