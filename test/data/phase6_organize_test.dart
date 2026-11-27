@@ -954,4 +954,37 @@ void main() {
       },
     );
   });
+
+  test('tab, smart folder and history navigation leave Phase 7 sections', () async {
+    final library = FakeDriveLibraryService();
+    final host = FakeHostPlatformBridge();
+    final taskCentre = TaskCentre(runners: const []);
+    final controller = GalleryController(
+      libraryService: library,
+      hostBridge: host,
+      mountController: FakeMountController(),
+      taskCentre: taskCentre,
+    );
+    addTearDown(() async {
+      controller.dispose();
+      taskCentre.dispose();
+      await library.dispose();
+      await host.dispose();
+    });
+    await controller.initialize();
+
+    final actions = <void Function()>[
+      controller.newTab,
+      () => controller.selectTab(0),
+      () => controller.selectSmartFolder(
+        const SmartFolder(id: 1, name: 'Any', rules: SmartFolderGroup()),
+      ),
+      controller.goBack,
+    ];
+    for (final action in actions) {
+      controller.selectWorkspaceSection(WorkspaceSection.duplicates);
+      action();
+      expect(controller.activeSection, WorkspaceSection.browser);
+    }
+  });
 }

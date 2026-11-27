@@ -343,9 +343,24 @@ class GalleryController extends ChangeNotifier {
     sourceImagePath: sourceImagePath,
     timestampMs: timestampMs,
   );
-  void goBack() => browser.goBack();
-  void goForward() => browser.goForward();
-  void goToEnclosingFolder() => browser.goToEnclosingFolder();
+
+  /// Browser navigation leaves Duplicates, Analytics or Cleanup.
+  void _showBrowser() => app.selectWorkspaceSection(WorkspaceSection.browser);
+
+  void goBack() {
+    _showBrowser();
+    browser.goBack();
+  }
+
+  void goForward() {
+    _showBrowser();
+    browser.goForward();
+  }
+
+  void goToEnclosingFolder() {
+    _showBrowser();
+    browser.goToEnclosingFolder();
+  }
 
   void toggleFolderExpanded(String folderId) =>
       app.toggleFolderExpanded(folderId);
@@ -359,20 +374,42 @@ class GalleryController extends ChangeNotifier {
   void togglePreviewPanel() => app.togglePreviewPanel();
   void setPreviewPanelWidth(double width) => app.setPreviewPanelWidth(width);
 
-  void newTab({FileQuery? initialQuery}) =>
-      app.newTab(initialQuery: initialQuery);
+  void newTab({FileQuery? initialQuery}) {
+    _showBrowser();
+    app.newTab(initialQuery: initialQuery);
+  }
+
   void closeTab(int index) => app.closeTab(index);
-  void duplicateTab(int index) => app.duplicateTab(index);
-  void selectTab(int index) => app.selectTab(index);
-  void selectLastTab() => app.selectLastTab();
+  void duplicateTab(int index) {
+    _showBrowser();
+    app.duplicateTab(index);
+  }
+
+  void selectTab(int index) {
+    _showBrowser();
+    app.selectTab(index);
+  }
+
+  void selectLastTab() {
+    _showBrowser();
+    app.selectLastTab();
+  }
+
   void reorderTab(int oldIndex, int newIndex) =>
       app.reorderTab(oldIndex, newIndex);
-  void reopenClosedTab() => app.reopenClosedTab();
+  void reopenClosedTab() {
+    _showBrowser();
+    app.reopenClosedTab();
+  }
+
   void saveActiveScrollOffset(double offset) =>
       browser.saveActiveScrollOffset(offset);
 
-  void selectSmartFolder(SmartFolder folder) =>
-      browser.selectSmartFolder(folder);
+  void selectSmartFolder(SmartFolder folder) {
+    _showBrowser();
+    browser.selectSmartFolder(folder);
+  }
+
   Future<void> refreshTags() => app.refreshTags();
   Future<void> refreshSmartFolders() => app.refreshSmartFolders();
   Future<SmartFolder?> saveSmartFolder(SmartFolder folder) =>
@@ -530,8 +567,10 @@ class GalleryController extends ChangeNotifier {
 
   /// Moves to the Drive Trash. Nothing is ever deleted permanently.
   Future<OpResult?> trashItems(List<String> ids) => app.trashItems(ids);
-  Future<void> trashConfirmedDuplicates(List<String> ids) => app.trashConfirmedDuplicates(ids);
-  Future<void> trashEmptyFolders(List<String> ids) => app.trashEmptyFolders(ids);
+  Future<void> trashConfirmedDuplicates(List<String> ids) =>
+      app.trashConfirmedDuplicates(ids);
+  Future<void> trashEmptyFolders(List<String> ids) =>
+      app.trashEmptyFolders(ids);
 
   Future<OpResult?> restoreItems(List<String> ids) => app.restoreItems(ids);
 
