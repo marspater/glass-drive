@@ -133,7 +133,7 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         remoteName: 'myremote',
       );
       expect(oauthErr.kind, SyncErrorKind.oauthExpired);
-      expect(oauthErr.recoveryCommand, 'rclone config reconnect myremote:');
+      expect(oauthErr.recoveryCommand, "rclone config reconnect 'myremote:'");
 
       expect(
         classifySyncError(const SocketException('Failed host lookup')).kind,
@@ -295,6 +295,55 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         // retryDownload on cancelled v1 re-enqueues/starts it
         final retried = await downloader.retryDownload(v1);
         expect(retried.state, DownloadState.downloading);
+      },
+    );
+
+    test(
+      'a restart right after cancel waits for the old rclone to exit and '
+      'keeps its own state',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('dg_dl_');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+        // Takes 0.3 s to exit after SIGTERM, with a non-zero code.
+        final fakeRclone = File(p.join(tmp.path, 'fake_rclone.sh'))
+          ..writeAsStringSync(
+            '#!/bin/sh\ntrap \'sleep 0.3; exit 1\' TERM\n'
+            'sleep 3 &\nwait \$!\n',
+          );
+        Process.runSync('chmod', ['+x', fakeRclone.path]);
+        final downloader = RcloneDownloader(
+          downloadsDir: tmp.path,
+          rcloneBin: fakeRclone.path,
+          maxConcurrentDownloads: 1,
+        );
+        addTearDown(downloader.dispose);
+        const v1 = DriveFile(
+          id: 'v1',
+          name: 'v1.mp4',
+          parentId: 'root',
+          relPath: 'v1.mp4',
+          inMyDrive: true,
+          mimeType: 'video/mp4',
+          size: 1000,
+          modifiedTime: '2026-11-01T00:00:00Z',
+          durationMs: 1000,
+          width: 1920,
+          height: 1080,
+          thumbStatus: 'ok',
+          lastOpened: 0,
+        );
+
+        await downloader.startDownload(v1);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        final cancelled = downloader.cancelDownload('v1');
+        final again = await downloader.startDownload(v1);
+        expect(again.state, DownloadState.downloading);
+        expect(downloader.activeCount, 1);
+        await cancelled;
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        final job = downloader.currentDownloads.single;
+        expect(job.state, DownloadState.downloading);
+        expect(downloader.activeCount, 1);
       },
     );
 

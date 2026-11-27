@@ -63,7 +63,10 @@ class DriveApiClient implements DriveItemProbe {
   final http.Client _client;
   final _rng = math.Random();
 
-  static final _deletable = RegExp(r'^files/[^/]+/permissions/[^/]+$');
+  // Drive ids are [A-Za-z0-9_-]; anything else (`..`, `%2F`) could re-route.
+  static final _deletable = RegExp(
+    r'^files/[A-Za-z0-9_-]+/permissions/[A-Za-z0-9_-]+$',
+  );
 
   /// Throws unless a DELETE of [path] (under `drive/v3/`) is allowed.
   static void checkDelete(String path) {
@@ -167,10 +170,16 @@ class DriveApiClient implements DriveItemProbe {
         );
     if (op.kind == OpKind.trash && a['requireEmptyFolder'] == true) {
       return () async {
+        const notEmpty = 'Folder is no longer empty; cleanup cancelled.';
         if (!await isFolderEmpty(op.fileId)) {
-          throw DriveWriteError('Folder is no longer empty; cleanup cancelled.', retryable: false);
+          throw DriveWriteError(notEmpty, retryable: false);
         }
         await patch({'trashed': true});
+        // A child added between the check and the trash went with it.
+        if (await _trashedWithFolder(op.fileId)) {
+          await patch({'trashed': false});
+          throw DriveWriteError(notEmpty, retryable: false);
+        }
       }();
     }
     return switch (op.kind) {
@@ -213,15 +222,23 @@ class DriveApiClient implements DriveItemProbe {
   // ---- sharing ----
 
   Future<List<DrivePermission>> permissions(String fileId) async {
-    final r = await _send(
-      'GET',
-      'files/$fileId/permissions',
-      query: {'fields': 'permissions($_permissionFields)'},
-    );
-    return [
-      for (final p in (r['permissions'] as List? ?? const []))
-        _permission(p as Map<String, dynamic>),
-    ];
+    final out = <DrivePermission>[];
+    String? page;
+    do {
+      final r = await _send(
+        'GET',
+        'files/$fileId/permissions',
+        query: {
+          'fields': 'nextPageToken,permissions($_permissionFields)',
+          'pageToken': ?page,
+        },
+      );
+      for (final p in (r['permissions'] as List? ?? const [])) {
+        out.add(_permission(p as Map<String, dynamic>));
+      }
+      page = r['nextPageToken'] as String?;
+    } while (page != null && page.isNotEmpty);
+    return out;
   }
 
   Future<String?> webViewLink(String fileId) async =>
@@ -276,6 +293,29 @@ class DriveApiClient implements DriveItemProbe {
       page = result['nextPageToken'] as String?;
     } while (page != null && page.isNotEmpty);
     return true;
+  }
+
+  /// Whether [folderId] (just trashed) has a child that is in the trash only
+  /// because of it. Fails closed (true) on an incomplete listing.
+  Future<bool> _trashedWithFolder(String folderId) async {
+    final escaped = folderId.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+    String? page;
+    do {
+      final result = await _send('GET', 'files', query: {
+        'q': "'$escaped' in parents and trashed = true",
+        'fields': 'nextPageToken,incompleteSearch,files(id,explicitlyTrashed)',
+        'spaces': 'drive',
+        'includeItemsFromAllDrives': 'true',
+        'pageToken': ?page,
+      });
+      final files = result['files'];
+      if (result['incompleteSearch'] == true || files is! List) return true;
+      if (files.any((f) => f is! Map || f['explicitlyTrashed'] != true)) {
+        return true;
+      }
+      page = result['nextPageToken'] as String?;
+    } while (page != null && page.isNotEmpty);
+    return false;
   }
 
   /// Live identity and revision for an ID-addressed content download.
@@ -412,7 +452,7 @@ class DriveApiClient implements DriveItemProbe {
     try {
       final e = (jsonDecode(r.body) as Map<String, dynamic>)['error'] as Map;
       message = e['message'] as String?;
-      reason = ((e['errors'] as List?)?.firstOrNull as Map?)?['reason'];
+      reason = ((e['errors'] as List?)?.firstOrNull as Map?)?['reason'] as String?;
     } catch (_) {}
     final s = r.statusCode;
     final rateLimited =

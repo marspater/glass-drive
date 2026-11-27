@@ -2,6 +2,8 @@ import 'dart:convert' show jsonEncode, utf8;
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
+import 'package:path/path.dart' as p;
+
 /// POSIX single-quote [value] so a shell reads it as one literal word.
 String shellQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
@@ -241,26 +243,29 @@ class UiPreferences {
     return identical(this, other) ||
         (other is UiPreferences &&
             other.themeMode == themeMode &&
-            (other.sidebarWidth - sidebarWidth).abs() < 0.01 &&
-            (other.cardMinWidth - cardMinWidth).abs() < 0.01 &&
+            _q(other.sidebarWidth) == _q(sidebarWidth) &&
+            _q(other.cardMinWidth) == _q(cardMinWidth) &&
             other.defaultSort == defaultSort &&
             other.recursiveDefault == recursiveDefault &&
             other.sidebarCollapsed == sidebarCollapsed &&
             other.previewPanelOpen == previewPanelOpen &&
-            (other.previewPanelWidth - previewPanelWidth).abs() < 0.01 &&
+            _q(other.previewPanelWidth) == _q(previewPanelWidth) &&
             other.foldersFirst == foldersFirst);
   }
+
+  /// Widths compare in hundredths of a point, the same in == and hashCode.
+  static int _q(double width) => (width * 100).round();
 
   @override
   int get hashCode => Object.hash(
     themeMode,
-    sidebarWidth.round(),
-    cardMinWidth.round(),
+    _q(sidebarWidth),
+    _q(cardMinWidth),
     defaultSort,
     recursiveDefault,
     sidebarCollapsed,
     previewPanelOpen,
-    previewPanelWidth.round(),
+    _q(previewPanelWidth),
     foldersFirst,
   );
 }
@@ -1244,7 +1249,11 @@ class RcloneBackendSettings {
     );
   }
 
+  /// Written with every save; JSON without it predates [RcloneProfile.upgradeLegacy].
+  static const int settingsVersion = 1;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
+    'settingsVersion': settingsVersion,
     'remoteName': remoteName,
     'rcloneBinaryPath': rcloneBinaryPath,
     'rcloneConfigPath': rcloneConfigPath,
@@ -1313,10 +1322,53 @@ class RcloneBackendSettings {
     r'^[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,63}$',
   );
 
+  /// [path] trimmed and normalised, with a leading `~/` expanded to [homeDir].
+  static String expandHome(String path, String homeDir) {
+    final t = path.trim();
+    if (t == '~') return p.normalize(homeDir);
+    return p.normalize(t.startsWith('~/') ? p.join(homeDir, t.substring(2)) : t);
+  }
+
+  static const _systemRoots = <String>[
+    '/Applications',
+    '/Library',
+    '/usr',
+    '/bin',
+    '/private',
+    '/Volumes',
+    '/System',
+  ];
+
+  /// Why [mountDir] must not be mounted over, or null when it is safe.
+  static String? mountDirError(String mountDir, String homeDir) {
+    // Lowercased: the Mac volume is case-insensitive.
+    final m = expandHome(mountDir, homeDir).toLowerCase();
+    final home = p.normalize(homeDir).toLowerCase();
+    bool atOrUnder(String root) =>
+        m == root.toLowerCase() || p.isWithin(root.toLowerCase(), m);
+    if (!p.isAbsolute(m)) {
+      return 'Mount folder must be an absolute path (or start with ~/).';
+    }
+    if (m == home || p.isWithin(m, home)) {
+      return 'Mount folder cannot be your home folder or a folder that contains it.';
+    }
+    if (atOrUnder(p.join(home, 'Library')) || _systemRoots.any(atOrUnder)) {
+      return 'Mount folder cannot be inside ~/Library or a system folder.';
+    }
+    return null;
+  }
+
   /// [rcSocketPath] is checked only when [enableRc] is set and it is given.
-  String? validate({String? rcSocketPath}) {
+  /// [homeDir] defaults to `$HOME`.
+  String? validate({String? rcSocketPath, String? homeDir}) {
     if (!remoteNameRegex.hasMatch(remoteName.trim())) {
       return 'Remote name must be 1-64 letters, digits, or _ . + @ - (no colon or spaces).';
+    }
+    final home = homeDir ?? requireHomeDir();
+    final mountErr = mountDirError(mountDir, home);
+    if (mountErr != null) return mountErr;
+    if (!p.isAbsolute(expandHome(downloadsDir, home))) {
+      return 'Downloads folder must be an absolute path (or start with ~/).';
     }
     final host = mountHost.trim();
     if (host.isEmpty ||
@@ -1883,11 +1935,14 @@ class StorageAnalyticsReport {
     required this.resolutionTiers,
     required this.topFolders,
     required this.monthlyGrowth,
+    this.totalFolders = 0,
     this.quota,
     this.lastSync,
     this.elapsedMs = 0,
   });
 
+  /// Live (untrashed) folders in the index.
+  final int totalFolders;
   final int totalBytes;
   final int totalFiles;
   final int myDriveBytes;

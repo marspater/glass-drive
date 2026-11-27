@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:drive_glass/data/drive_rate_gate.dart';
 import 'package:drive_glass/data/rclone_config.dart';
@@ -60,6 +61,12 @@ class FakeDrive {
     'usageInDriveTrash': '0',
   };
 
+  /// Caps every list page (files, permissions), to force paging.
+  int? maxPageSize;
+
+  /// Answer for `incompleteSearch` on files.list.
+  bool incompleteSearch = false;
+
   var _nextId = 0;
   var _nextPermission = 0;
 
@@ -117,9 +124,23 @@ class FakeDrive {
       return _json({'storageQuota': storageQuota});
     }
     if (m == 'GET' && seg.length == 1 && seg.single == 'files') {
+      // Pages over all children, then filters, so a page can come back empty
+      // with a next token, as Drive's can.
       final query = q['q'] ?? '';
-      return _json({'files': [for (final entry in items.entries)
-        if (!entry.value.trashed && entry.value.parents.any((p) => query.contains("'$p' in parents"))) {'id': entry.key}], 'incompleteSearch': false});
+      final children = [
+        for (final MapEntry(key: id, value: item) in items.entries)
+          if (item.parents.any((p) => query.contains("'$p' in parents")))
+            {
+              'id': id,
+              'trashed': _inTrash(id),
+              'explicitlyTrashed': item.trashed,
+            },
+      ];
+      return _page('files', children, q, (f) {
+        if (query.contains('trashed = false')) return f['trashed'] == false;
+        if (query.contains('trashed = true')) return f['trashed'] == true;
+        return true;
+      }, {'incompleteSearch': incompleteSearch});
     }
     if (m == 'POST' && seg.length == 1) {
       return _create(body['id'] as String?, body, body['parents'] as List?);
@@ -164,7 +185,7 @@ class FakeDrive {
           'mimeType': item.mimeType,
         }, body['parents'] as List? ?? item.parents);
       case ('GET', 'permissions'):
-        return _json({'permissions': item.permissions});
+        return _page('permissions', item.permissions, q);
       case ('POST', 'permissions'):
         notified.add(q['sendNotificationEmail'] == 'true');
         final perm = {'id': 'perm${_nextPermission++}', ...body};
@@ -183,7 +204,37 @@ class FakeDrive {
     return _error(400, 'badRequest');
   }
 
-  http.Response _create(String? id, Map<String, dynamic> body, List? parents) {
+  /// Trashed itself or under a trashed folder (Drive's implicit trash).
+  bool _inTrash(String id, [Set<String>? seen]) {
+    final item = items[id];
+    if (item == null || !(seen ??= {}).add(id)) return false;
+    return item.trashed || item.parents.any((p) => _inTrash(p, seen));
+  }
+
+  /// One page of [all] at `pageToken` (an offset), `pageSize` long (100 by
+  /// default, capped by [maxPageSize]), filtered by [keep] after paging.
+  http.Response _page(
+    String key,
+    List<Map<String, Object?>> all,
+    Map<String, String> q, [
+    bool Function(Map<String, Object?>)? keep,
+    Map<String, Object?> extra = const {},
+  ]) {
+    final start = int.tryParse(q['pageToken'] ?? '') ?? 0;
+    var size = int.tryParse(q['pageSize'] ?? '') ?? 100;
+    if (maxPageSize case final cap?) size = math.min(size, cap);
+    final end = math.min(start + size, all.length);
+    return _json({
+      key: [
+        for (final x in all.sublist(start, end))
+          if (keep?.call(x) ?? true) x,
+      ],
+      if (end < all.length) 'nextPageToken': '$end',
+      ...extra,
+    });
+  }
+
+  http.Response _create(String? id, Map<String, dynamic> body, List<dynamic>? parents) {
     id ??= 'gen${_nextId++}';
     if (items.containsKey(id)) return _error(409, 'duplicate');
     items[id] = FakeItem(

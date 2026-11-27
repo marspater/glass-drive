@@ -280,6 +280,30 @@ class CompiledSmartFolderSql {
 /// Compiles [SmartFolderGroup] rules into parameterized SQLite `WHERE` clauses
 /// over `files f`, `file_local l`, and `file_tags`/`tags`.
 class SmartFolderSqlCompiler {
+  /// Why [rule] cannot be evaluated, or null when it can. The editor should
+  /// refuse to save such a rule: an unparsable one makes its group match
+  /// nothing, and one left empty is ignored.
+  static String? validateRule(SmartFolderRule rule) {
+    final args = <Object?>[];
+    if (_compileRule(rule, args: args, nowUtc: DateTime.now().toUtc()) !=
+        null) {
+      return null;
+    }
+    final what = '${rule.field.label} ${rule.operator.label}';
+    return switch (rule.field) {
+      _ when rule.operator == SmartRuleOperator.inLastDays =>
+        '$what: enter a number of days.',
+      SmartRuleField.sizeBytes => '$what: enter a size such as 500mb or 2gb.',
+      SmartRuleField.durationMs =>
+        '$what: enter a duration such as 90s, 10m or 1:30:00.',
+      SmartRuleField.rating => '$what: enter a rating from 0 to 5.',
+      SmartRuleField.resolution =>
+        '$what: enter 4k, 1080p, 720p, portrait, landscape or a pixel count.',
+      SmartRuleField.modifiedTime ||
+      SmartRuleField.createdTime => '$what: enter a date as YYYY-MM-DD.',
+      _ => '$what: enter a value.',
+    };
+  }
   static CompiledSmartFolderSql compile(
     SmartFolderGroup group, {
     DateTime? nowUtc,
@@ -292,7 +316,8 @@ class SmartFolderSqlCompiler {
       nowUtc: (nowUtc ?? DateTime.now()).toUtc(),
     );
     return CompiledSmartFolderSql(
-      whereClause: clause ?? '1=1',
+      // No rules is the whole library; only blank ones is nothing.
+      whereClause: clause ?? (group.isEmpty ? '1=1' : '0'),
       args: args,
     );
   }
@@ -314,6 +339,8 @@ class SmartFolderSqlCompiler {
       final compiled = _compileRule(rule, args: args, nowUtc: nowUtc);
       if (compiled != null) {
         parts.add(compiled);
+      } else if (rule.value.trim().isNotEmpty) {
+        parts.add('0'); // unparsable: match nothing, never the whole library
       }
     }
     for (final child in group.groups) {
@@ -617,24 +644,32 @@ class SmartFolderSqlCompiler {
       args.add(cutoff);
       return '$col >= ?';
     }
-    if (raw.isEmpty) return null;
-    if (op == SmartRuleOperator.greaterThan) {
-      args.add(raw);
-      return '$col > ?';
+    if (!_dayOperators.contains(op)) {
+      return _compileTextExpr(col, op, raw, args);
     }
-    if (op == SmartRuleOperator.greaterOrEqual) {
-      args.add(raw);
-      return '$col >= ?';
+    final bounds = _localDayBounds(raw);
+    if (bounds == null) return null;
+    final (start, end) = bounds;
+    switch (op) {
+      case SmartRuleOperator.equals:
+        args.addAll([start, end]);
+        return '($col >= ? AND $col < ?)';
+      case SmartRuleOperator.notEquals:
+        args.addAll([start, end]);
+        return 'NOT ($col >= ? AND $col < ?)';
+      case SmartRuleOperator.greaterThan:
+        args.add(end);
+        return '$col >= ?';
+      case SmartRuleOperator.greaterOrEqual:
+        args.add(start);
+        return '$col >= ?';
+      case SmartRuleOperator.lessThan:
+        args.add(start);
+        return "($col != '' AND $col < ?)";
+      default: // lessOrEqual
+        args.add(end);
+        return "($col != '' AND $col < ?)";
     }
-    if (op == SmartRuleOperator.lessThan) {
-      args.add(raw);
-      return "($col != '' AND $col < ?)";
-    }
-    if (op == SmartRuleOperator.lessOrEqual) {
-      args.add(raw);
-      return "($col != '' AND $col <= ?)";
-    }
-    return _compileTextExpr(col, op, raw, args);
   }
 }
 
@@ -645,10 +680,11 @@ bool matchesSmartFolderGroup(
   DateTime? nowUtc,
 }) {
   final refNow = (nowUtc ?? DateTime.now()).toUtc();
-  return _evalGroup(file, group, depth: 0, nowUtc: refNow);
+  return _evalGroup(file, group, depth: 0, nowUtc: refNow) ?? group.isEmpty;
 }
 
-bool _evalGroup(
+/// Null when no rule in [group] counts, as the SQL compiler drops it.
+bool? _evalGroup(
   DriveFile file,
   SmartFolderGroup group, {
   required int depth,
@@ -660,14 +696,17 @@ bool _evalGroup(
   final results = <bool>[];
   for (final r in group.rules) {
     final res = _evalRule(file, r, nowUtc: nowUtc);
-    if (res != null) results.add(res);
-  }
-  for (final g in group.groups) {
-    if (!g.isEmpty) {
-      results.add(_evalGroup(file, g, depth: depth + 1, nowUtc: nowUtc));
+    if (res != null) {
+      results.add(res);
+    } else if (r.value.trim().isNotEmpty) {
+      results.add(false);
     }
   }
-  if (results.isEmpty) return true;
+  for (final g in group.groups) {
+    final res = _evalGroup(file, g, depth: depth + 1, nowUtc: nowUtc);
+    if (res != null) results.add(res);
+  }
+  if (results.isEmpty) return null;
   return group.combinator == SmartRuleCombinator.or
       ? results.any((v) => v)
       : results.every((v) => v);
@@ -845,15 +884,44 @@ bool? _evalDate(
     final cutoff = nowUtc.subtract(Duration(days: days)).toIso8601String();
     return actual.compareTo(cutoff) >= 0;
   }
-  if (raw.isEmpty) return null;
+  if (!_dayOperators.contains(op)) return _evalText(actual, op, raw);
+  final bounds = _localDayBounds(raw);
+  if (bounds == null) return null;
+  final (start, end) = bounds;
+  final inDay = actual.compareTo(start) >= 0 && actual.compareTo(end) < 0;
   return switch (op) {
-    SmartRuleOperator.greaterThan => actual.compareTo(raw) > 0,
-    SmartRuleOperator.greaterOrEqual => actual.compareTo(raw) >= 0,
-    SmartRuleOperator.lessThan => actual.isNotEmpty && actual.compareTo(raw) < 0,
-    SmartRuleOperator.lessOrEqual =>
-      actual.isNotEmpty && actual.compareTo(raw) <= 0,
-    _ => _evalText(actual, op, raw),
+    SmartRuleOperator.equals => inDay,
+    SmartRuleOperator.notEquals => !inDay,
+    SmartRuleOperator.greaterThan => actual.compareTo(end) >= 0,
+    SmartRuleOperator.greaterOrEqual => actual.compareTo(start) >= 0,
+    SmartRuleOperator.lessThan => actual.isNotEmpty && actual.compareTo(start) < 0,
+    _ => actual.isNotEmpty && actual.compareTo(end) < 0, // lessOrEqual
   };
+}
+
+const _dayOperators = <SmartRuleOperator>{
+  SmartRuleOperator.equals,
+  SmartRuleOperator.notEquals,
+  SmartRuleOperator.greaterThan,
+  SmartRuleOperator.greaterOrEqual,
+  SmartRuleOperator.lessThan,
+  SmartRuleOperator.lessOrEqual,
+};
+
+final _dayRegex = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+
+/// `[start, end)` of the local day [raw] (`YYYY-MM-DD`) as UTC RFC 3339
+/// strings, comparable with Drive's timestamps; null if [raw] is no date.
+(String, String)? _localDayBounds(String raw) {
+  final m = _dayRegex.firstMatch(raw);
+  if (m == null) return null;
+  final (y, mo, d) = (int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+  final start = DateTime(y, mo, d);
+  if (start.month != mo || start.day != d) return null; // e.g. 2026-02-31
+  return (
+    start.toUtc().toIso8601String(),
+    DateTime(y, mo, d + 1).toUtc().toIso8601String(), // not +24h: DST
+  );
 }
 
 int? _parseSizeBytes(String raw) {
@@ -875,7 +943,16 @@ int? _parseSizeBytes(String raw) {
   return (numVal * mult).round();
 }
 
+final _clockRegex = RegExp(r'^\s*(\d+):([0-5]?\d)(?::([0-5]?\d))?\s*$');
+
 int? _parseDurationMs(String raw) {
+  // h:mm:ss, or m:ss with two parts.
+  final clock = _clockRegex.firstMatch(raw);
+  if (clock != null) {
+    final a = int.parse(clock[1]!), b = int.parse(clock[2]!);
+    final c = clock[3];
+    return (c == null ? a * 60 + b : (a * 60 + b) * 60 + int.parse(c)) * 1000;
+  }
   final match = RegExp(
     r'^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$',
     caseSensitive: false,

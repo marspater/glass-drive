@@ -24,7 +24,7 @@ class FakeRc extends RcloneRcClient {
   final timeouts = <String, Duration?>{};
   int bytes = 0;
   Map<String, dynamic> statReply = {'item': null};
-  Map<String, dynamic> listReply = {'list': []};
+  Map<String, dynamic> listReply = {'list': <Object?>[]};
   Object? startError;
 
   void restart() {
@@ -592,6 +592,41 @@ void main() {
     await waitFor(() => rc.copies == 2);
     rc.finish(2);
     await waitFor(() => live(c, own.id) == null);
+  });
+
+  test('a retried upload whose local source is gone says so', () async {
+    final src = File('${dir.path}/a.mov')
+      ..writeAsBytesSync(List.filled(100, 1));
+    final o = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/a.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+      state: TaskState.paused,
+      attempts: 1,
+      resume: {'jobId': 3, 'executeId': 'old', 'group': 'task/9'},
+      args: uploadArgs(
+        src: src.path,
+        name: 'a.mov',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+        size: 100,
+      ),
+    );
+    o.id = TaskStore(db).insert(o);
+    final c = centre();
+    await c.restore();
+    rc.statReply = {
+      'item': {'Name': 'a.mov', 'Size': 42, 'ModTime': '2020-01-01T00:00:00Z'},
+    };
+    src.deleteSync();
+    c.resume(o.id);
+    await waitFor(() => rc.copies == 1);
+    rc.finish(1);
+    await waitFor(() => live(c, o.id)?.state == TaskState.failed);
+    expect(live(c, o.id)!.error, contains('no longer exists'));
   });
 
   test('an upload job that finished while the app was away is checked the '

@@ -98,6 +98,13 @@ void main() {
     test('shellQuote escapes single quotes', () {
       expect(shellQuote("a'b"), r"'a'\''b'");
     });
+
+    test('the OAuth recovery command quotes the remote name', () {
+      expect(
+        const OAuthExpiredException('x', remoteName: 'my drive').recoveryCommand,
+        "rclone config reconnect 'my drive:'",
+      );
+    });
   });
 
   test('tightenFilePermissions chmods broad files to 0600', () {

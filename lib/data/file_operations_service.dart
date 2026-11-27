@@ -35,7 +35,7 @@ class NameConflict {
   final bool existingIsFolder;
   final bool incomingIsFolder;
 
-  /// Items after this one still to place, for an "Apply to all" label.
+  /// Conflicts after this one, for an "Apply to all" label.
   final int remaining;
 }
 
@@ -195,6 +195,10 @@ class FileOperationsService extends ChangeNotifier {
   final _redo = <_Entry>[];
 
   var _seq = 0;
+
+  /// Tail of the chain that runs name checks through the local commit one
+  /// at a time, so two overlapping operations never pick the same name.
+  Future<void> _namesLock = Future<void>.value();
   Future<void>? _recovering;
   var _recovered = false;
   var _recoveryRetries = 0;
@@ -242,7 +246,10 @@ class FileOperationsService extends ChangeNotifier {
 
   /// One batch, so a bulk rename undoes in one step. Throws
   /// [FileOpException] if a name is empty or taken in its folder.
-  Future<OpResult> renameAll(Map<String, String> names) async {
+  Future<OpResult> renameAll(Map<String, String> names) =>
+      _naming(names.keys, () => _renameAll(names));
+
+  Future<OpResult> _renameAll(Map<String, String> names) async {
     final changes = <(_Item, String)>[];
     for (final MapEntry(key: id, value: raw) in names.entries) {
       final name = raw.trim();
@@ -286,7 +293,13 @@ class FileOperationsService extends ChangeNotifier {
     List<String> ids,
     String destFolderId, {
     ConflictResolver? onConflict,
-  }) async {
+  }) => _naming(ids, () => _move(ids, destFolderId, onConflict));
+
+  Future<OpResult> _move(
+    List<String> ids,
+    String destFolderId,
+    ConflictResolver? onConflict,
+  ) async {
     _checkFolder(destFolderId);
     final items = [
       for (final id in {...ids}) _item(id),
@@ -327,15 +340,31 @@ class FileOperationsService extends ChangeNotifier {
     String? destFolderId,
     ConflictResolver? onConflict,
   }) async {
+    final unique = {...fileIds};
+    // Ids first: the names lock is never held through a network call.
+    final newIds = unique.isEmpty
+        ? const <String>[]
+        : await _drive.takeIds(unique.length);
+    return _naming(
+      unique,
+      () => _copy(unique, destFolderId, onConflict, newIds),
+    );
+  }
+
+  Future<OpResult> _copy(
+    Set<String> fileIds,
+    String? destFolderId,
+    ConflictResolver? onConflict,
+    List<String> newIds,
+  ) async {
     final items = [
-      for (final id in {...fileIds}) _item(id),
+      for (final id in fileIds) _item(id),
     ];
     if (items.any((i) => i.isFolder)) {
       throw const FileOpException('Folders can’t be copied.');
     }
     if (destFolderId != null) _checkFolder(destFolderId);
     if (items.isEmpty) return _cancelled(0);
-    final newIds = await _drive.takeIds(items.length);
     final newIdOf = {
       for (var k = 0; k < items.length; k++) items[k].id: newIds[k],
     };
@@ -427,12 +456,17 @@ class FileOperationsService extends ChangeNotifier {
     String name = 'untitled folder',
   }) async {
     _checkFolder(parentId);
+    final [id] = await _drive.takeIds(1); // before the lock, as in copy
+    return _naming(const [], () => _newFolder(parentId, name, id));
+  }
+
+  Future<OpResult> _newFolder(String parentId, String name, String id) async {
+    _checkFolder(parentId);
     final taken = _names(parentId);
     final free = freeName(
       name.trim().isEmpty ? 'untitled folder' : name.trim(),
       (c) => taken.containsKey(c.toLowerCase()),
     );
-    final [id] = await _drive.takeIds(1);
     return _commit(
       'New Folder',
       [
@@ -623,7 +657,12 @@ class FileOperationsService extends ChangeNotifier {
                       existingId: existing,
                       existingIsFolder: _find(existing)?.isFolder ?? false,
                       incomingIsFolder: item.isFolder,
-                      remaining: incoming.length - k - 1,
+                      remaining: incoming
+                          .skip(k + 1)
+                          .where(
+                            (e) => names.containsKey(e.item.name.toLowerCase()),
+                          )
+                          .length,
                     ),
                   ));
         if (choice == null) return null;
@@ -648,6 +687,24 @@ class FileOperationsService extends ChangeNotifier {
       applied++;
     }
     return (intents: intents, applied: applied);
+  }
+
+  /// Runs [body] after every earlier one has finished, failed or not. Waits
+  /// for [ids]' unsettled batches first, so the lock is not held through them.
+  Future<T> _naming<T>(Iterable<String> ids, Future<T> Function() body) async {
+    final wanted = {...ids};
+    for (var p = _unsettled(wanted); p.isNotEmpty; p = _unsettled(wanted)) {
+      await Future.wait(p);
+    }
+    final prior = _namesLock;
+    final done = Completer<void>();
+    _namesLock = done.future;
+    try {
+      await prior;
+      return await body();
+    } finally {
+      done.complete();
+    }
   }
 
   OpResult _cancelled(int n) =>
@@ -721,19 +778,20 @@ class FileOperationsService extends ChangeNotifier {
   /// Waits until no id of [b] has an unsettled batch, then claims them all.
   /// The claim happens in the same synchronous stretch as the last check.
   Future<void> _claim(_Batch b) async {
-    while (true) {
-      final prior = {
-        for (final id in b.ids)
-          if (_latest[id] case final p? when p != b) p.done.future,
-      };
-      if (prior.isEmpty) break;
-      await Future.wait(prior);
+    for (var p = _unsettled(b.ids, b); p.isNotEmpty; p = _unsettled(b.ids, b)) {
+      await Future.wait(p);
     }
     for (final id in b.ids) {
       _latest[id] = b;
     }
     notifyListeners();
   }
+
+  /// Settlement of the unsettled batches on [ids], other than [self].
+  Set<Future<bool>> _unsettled(Set<String> ids, [_Batch? self]) => {
+    for (final id in ids)
+      if (_latest[id] case final p? when p != self) p.done.future,
+  };
 
   void _settle(_Batch b, bool ok) {
     if (b.done.isCompleted) return;

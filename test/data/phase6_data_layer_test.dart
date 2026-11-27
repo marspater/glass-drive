@@ -16,9 +16,32 @@ import 'package:drive_glass/data/rclone_config.dart';
 import 'package:drive_glass/data/smart_folder_rules.dart';
 
 import '../ui/fakes.dart';
+import 'fake_drive.dart';
 
 void main() {
   group('DriveWriteClient & Drive stars', () {
+    test('retries both rate-limit reasons; refreshes the token only on 401', () async {
+      final tmp = Directory.systemTemp.createTempSync('dg_wc_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final drive = FakeDrive()..items['f1'] = FakeItem(name: 'a');
+      final wc = DriveWriteClient(
+        tokenManager: drive.tokens(tmp),
+        httpClient: drive.client,
+        retryDelay: (_) => Duration.zero,
+      );
+      drive
+        ..failNext(403, reason: 'userRateLimitExceeded')
+        ..failNext(429);
+      await wc.setStarred('f1', true);
+      expect(drive.items['f1']!.starred, isTrue);
+      expect(drive.tokenRefreshes, 1);
+
+      drive.failNext(401);
+      await wc.renameFile('f1', 'b');
+      expect(drive.items['f1']!.name, 'b');
+      expect(drive.tokenRefreshes, 2);
+    });
+
     late Directory tmp;
     late String confPath;
     late String dbPath;

@@ -32,7 +32,7 @@ Map<String, dynamic> _item(
   'trashed': trashed,
   'driveId': ?driveId,
   if (thumb && mime != _folderMime)
-    'thumbnailLink': 'https://lh3.example.com/$id=s220',
+    'thumbnailLink': 'https://lh3.googleusercontent.com/$id=s220',
   ...?extra,
 };
 
@@ -47,6 +47,10 @@ void main() {
   // Response for /changes: status code and JSON body.
   late (int, Object) Function(String pageToken) changes;
   late Set<String> badThumbs; // served as non-JPEG bytes
+  late String? accountId; // about.user.permissionId; null: not answered
+  late String rootId;
+  // Response for one /files page, by pageToken (null for the first).
+  late Map<String, dynamic> Function(String? pageToken) filesPage;
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('gd_sync_');
@@ -61,8 +65,11 @@ void main() {
     Process.runSync('/bin/chmod', ['600', conf]);
     requests = [];
     badThumbs = {};
+    accountId = 'acctA';
+    rootId = 'root';
+    filesPage = (_) => {'files': listing};
     startToken = 'tok1';
-    changes = (_) => (200, {'newStartPageToken': 'tok1', 'changes': []});
+    changes = (_) => (200, {'newStartPageToken': 'tok1', 'changes': <Object>[]});
     listing = [
       _item('f1', 'Trips', mime: _folderMime),
       _item('v1', 'clip.mp4', parent: 'f1'),
@@ -93,17 +100,26 @@ void main() {
         200,
       );
     }
-    if (req.url.host == 'lh3.example.com') {
+    if (req.url.host == 'lh3.googleusercontent.com') {
       final bad = badThumbs.any((id) => req.url.path.startsWith('/$id='));
       return http.Response.bytes(bad ? List<int>.filled(300, 1) : _jpeg, 200);
     }
     final (int, Object) out = switch (path) {
-      '/drive/v3/files/root' => (200, {'id': 'root'}),
+      '/drive/v3/files/root' => (200, {'id': rootId}),
+      '/drive/v3/about' => (
+        200,
+        {
+          if (accountId != null) 'user': {'permissionId': accountId},
+        },
+      ),
       '/drive/v3/changes/startPageToken' => (
         200,
         {'startPageToken': startToken},
       ),
-      '/drive/v3/files' => (200, {'files': listing}),
+      '/drive/v3/files' => (
+        200,
+        filesPage(req.url.queryParameters['pageToken']),
+      ),
       '/drive/v3/changes' => changes(req.url.queryParameters['pageToken']!),
       _ => (404, 'unexpected $path'),
     };
@@ -127,7 +143,7 @@ void main() {
   }
 
   Iterable<http.BaseRequest> thumbGets() =>
-      requests.where((r) => r.url.host == 'lh3.example.com');
+      requests.where((r) => r.url.host == 'lh3.googleusercontent.com');
   bool listedFiles() => requests.any((r) => r.url.path == '/drive/v3/files');
   Row file(String id) =>
       db.select('SELECT * FROM files WHERE id = ?', [id]).single;
@@ -154,8 +170,8 @@ void main() {
   test('full run indexes every type and stores the changes token', () async {
     final s = await sync();
     final nonThumb = requests.length - thumbGets().length;
-    expect(s.apiCalls, nonThumb); // refresh + root + token + 1 page
-    expect(s.apiCalls, 4);
+    expect(s.apiCalls, nonThumb); // refresh + about + root + token + 1 page
+    expect(s.apiCalls, 5);
 
     expect(file('v1')['rel_path'], 'Trips/clip.mp4');
     expect(file('i1')['width'], 4000);
@@ -369,9 +385,9 @@ void main() {
     expect(
       {for (final t in first.pendingThumbs) t.id: t.link},
       {
-        'v1': 'https://lh3.example.com/v1=s220',
-        'i1': 'https://lh3.example.com/i1=s220',
-        's1': 'https://lh3.example.com/s1=s220',
+        'v1': 'https://lh3.googleusercontent.com/v1=s220',
+        'i1': 'https://lh3.googleusercontent.com/i1=s220',
+        's1': 'https://lh3.googleusercontent.com/s1=s220',
       },
     );
     expect(first.pendingThumbs.map((t) => t.modTime).toSet(), {
@@ -392,6 +408,168 @@ void main() {
       "UPDATE file_local SET thumb_status = 'ok' WHERE file_id IN ('v1', 'i1')",
     );
     expect((await run()).pendingThumbs.map((t) => t.id), ['s1']);
+  });
+
+  Map<String, Object?> meta() => {
+    for (final r in db.select('SELECT key, value FROM meta'))
+      r['key'] as String: r['value'],
+  };
+
+  /// Serves [listing] in pages of 2; [incompleteFrom] marks that page and
+  /// later ones `incompleteSearch` and drops their last item.
+  void pagedListing({int? incompleteFrom}) => filesPage = (token) {
+    final page = int.tryParse(token ?? '') ?? 0;
+    final incomplete = incompleteFrom != null && page >= incompleteFrom;
+    final items = listing.skip(page * 2).take(incomplete ? 1 : 2).toList();
+    return {
+      'files': items,
+      if ((page + 1) * 2 < listing.length) 'nextPageToken': '${page + 1}',
+      'incompleteSearch': incomplete,
+    };
+  };
+  List<String?> filePageTokens() => [
+    for (final r in requests)
+      if (r.url.path == '/drive/v3/files') r.url.queryParameters['pageToken'],
+  ];
+
+  test(
+    'a full listing over 3 pages indexes everything, prunes nothing',
+    () async {
+      await sync();
+      db.execute("DELETE FROM meta WHERE key = 'changes_token'");
+      pagedListing();
+      await sync();
+      expect(filePageTokens(), [null, '1', '2']);
+      expect(
+        requests
+            .firstWhere((r) => r.url.path == '/drive/v3/files')
+            .url
+            .queryParameters['fields'],
+        contains('incompleteSearch'),
+      );
+      expect(
+        db.select('SELECT id FROM files ORDER BY id').map((r) => r['id']),
+        ['i1', 's1', 't1', 'v1'],
+      );
+      expect(file('v1')['rel_path'], 'Trips/clip.mp4');
+      for (final id in ['v1', 'i1', 's1']) {
+        expect(thumb(id).existsSync(), isTrue, reason: id);
+      }
+    },
+  );
+
+  test(
+    'a 2-page changes feed applies both and stores the last token',
+    () async {
+      await sync();
+      changes = (token) => token == 'tok1'
+          ? (
+              200,
+              {
+                'nextPageToken': 'c2',
+                'changes': [fileChange(_item('v1', 'a.mp4', parent: 'f1'))],
+              },
+            )
+          : (
+              200,
+              {
+                'newStartPageToken': 'tok3',
+                'changes': [
+                  fileChange(_item('i1', 'b.jpg', mime: 'image/jpeg')),
+                ],
+              },
+            );
+      await sync();
+      expect(file('v1')['name'], 'a.mp4');
+      expect(file('i1')['name'], 'b.jpg');
+      expect(meta()['changes_token'], 'tok3');
+    },
+  );
+
+  test('incompleteSearch aborts the full listing before any prune', () async {
+    await sync();
+    db.execute("DELETE FROM meta WHERE key = 'changes_token'");
+    pagedListing(incompleteFrom: 1);
+    final before = db.select('SELECT id FROM files ORDER BY id').toString();
+    requests.clear();
+    final s = await runDriveSync(
+      db: db,
+      client: client,
+      rcloneConfPath: conf,
+      thumbsDirPath: thumbs,
+    );
+    expect(s.phase, SyncPhase.error);
+    expect(db.select('SELECT id FROM files ORDER BY id').toString(), before);
+    expect(db.select('SELECT 1 FROM folders'), hasLength(1));
+    expect(meta().containsKey('changes_token'), isFalse);
+    for (final id in ['v1', 'i1', 's1']) {
+      expect(thumb(id).existsSync(), isTrue, reason: id);
+    }
+  });
+
+  test(
+    'an install without account_id records it and keeps its index',
+    () async {
+      await sync();
+      db.execute("DELETE FROM meta WHERE key = 'account_id'");
+      db.execute(
+        "INSERT INTO file_local(file_id, rating) VALUES('v1', 5) "
+        'ON CONFLICT(file_id) DO UPDATE SET rating = 5',
+      );
+      await sync();
+      expect(listedFiles(), isFalse);
+      expect(meta()['account_id'], 'acctA');
+      expect(
+        db
+            .select("SELECT rating FROM file_local WHERE file_id = 'v1'")
+            .single
+            .columnAt(0),
+        5,
+      );
+
+      accountId = null; // identity unknown: nothing wiped, nothing recorded
+      await sync();
+      expect(listedFiles(), isFalse);
+      expect(meta()['account_id'], 'acctA');
+    },
+  );
+
+  test('an account switch forgets the old index and re-lists', () async {
+    await sync();
+    db.execute("UPDATE file_local SET rating = 4 WHERE file_id = 'v1'");
+    db.execute("INSERT INTO tags(id, name) VALUES(1, 'keep')");
+    db.execute("INSERT INTO file_tags(file_id, tag_id) VALUES('v1', 1)");
+    db.execute(
+      "INSERT INTO meta(key, value) VALUES('drive_storage_quota', '{}')",
+    );
+    expect(thumb('v1').existsSync(), isTrue);
+
+    accountId = 'acctB';
+    rootId = 'rootB';
+    listing = [
+      _item('fB', 'Work', mime: _folderMime, parent: 'rootB'),
+      _item('vB', 'b.mp4', parent: 'fB'),
+    ];
+    await sync();
+
+    expect(listedFiles(), isTrue);
+    expect(db.select('SELECT id FROM files').map((r) => r['id']), ['vB']);
+    expect(file('vB')['rel_path'], 'Work/b.mp4');
+    expect(file('vB')['in_my_drive'], 1);
+    // The user's own ratings and tags survive for a switch back.
+    final local = db.select(
+      "SELECT rating, thumb_status FROM file_local WHERE file_id = 'v1'",
+    ).single;
+    expect((local['rating'], local['thumb_status']), (4, 'pending'));
+    expect(db.select('SELECT 1 FROM file_tags'), hasLength(1));
+    expect(db.select('SELECT name FROM tags').single['name'], 'keep');
+    expect(ftsHits('clip'), isEmpty);
+    expect(ftsHits('Work'), ['vB']);
+    expect(thumb('v1').existsSync(), isFalse);
+    final m = meta();
+    expect(m['account_id'], 'acctB');
+    expect(m['root_id'], 'rootB');
+    expect(m.containsKey('drive_storage_quota'), isFalse);
   });
 
   test('hasChangesToken reads a WAL library, open or closed', () async {

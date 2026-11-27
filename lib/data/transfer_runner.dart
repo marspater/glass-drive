@@ -336,6 +336,9 @@ class TransferRunner implements TaskRunner {
       throw TaskError('"$name" did not reach the destination folder');
     }
     final local = File(src).statSync();
+    if (local.type == FileSystemEntityType.notFound) {
+      throw TaskError('"$name" no longer exists on this Mac');
+    }
     final mod = DateTime.tryParse('${item['ModTime']}');
     if (item['Size'] == local.size &&
         mod != null &&

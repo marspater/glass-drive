@@ -255,9 +255,19 @@ class DuplicateFinder {
 
       // Stage 4b: Visually similar (Hamming distance <= maxHammingDistance on phash).
       if (includeVisuallySimilar) {
+        // A near-uniform frame (dark, white) hashes to almost all 0 or 1 bits
+        // and would chain unrelated videos together.
+        bool informative(int h) {
+          final ones = hammingDistance(h, 0);
+          return ones > 2 && ones < 62;
+        }
+
         final visualPool = <_Candidate>[
           for (final c in candidates)
-            if (!assignedIds.contains(c.file.id) && c.file.phash != null) c,
+            if (!assignedIds.contains(c.file.id) &&
+                c.file.phash != null &&
+                informative(c.file.phash!))
+              c,
         ];
         if (visualPool.length >= 2) {
           final n = visualPool.length;

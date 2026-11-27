@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/migrations.dart';
@@ -63,4 +64,53 @@ void main() {
     expect(versionOf(db), latestLibrarySchemaVersion);
     db.close();
   });
+
+  test('a failed schema open is closed and its error cached', () {
+    final path = dbAt(3);
+    final raw = sqlite3.open(path)..execute('PRAGMA user_version = 99;');
+    raw.close();
+    final lib = LibraryDatabase(dbPath: path, thumbsDirPath: dir.path);
+    Object? first, second;
+    try {
+      lib.database;
+    } catch (e) {
+      first = e;
+    }
+    try {
+      lib.database;
+    } catch (e) {
+      second = e;
+    }
+    expect(first, isA<StateError>());
+    expect(identical(first, second), isTrue);
+  });
+
+  test(
+    'open waits out a brief write lock held by another connection',
+    () async {
+      final path = p.join(dir.path, 'locked.db');
+      sqlite3.open(path)
+        ..execute('CREATE TABLE t(x)')
+        ..close();
+      final locked = ReceivePort();
+      final done = ReceivePort();
+      await Isolate.spawn(
+        (SendPort port) {
+          final db = sqlite3.open(path)..execute('BEGIN EXCLUSIVE;');
+          port.send(null);
+          sleep(const Duration(milliseconds: 300));
+          db
+            ..execute('COMMIT;')
+            ..close();
+        },
+        locked.sendPort,
+        onExit: done.sendPort,
+      );
+      await locked.first;
+      final db = openLibraryDatabase(path);
+      expect(db.select('PRAGMA journal_mode').single.columnAt(0), 'wal');
+      db.close();
+      await done.first;
+    },
+  );
 }

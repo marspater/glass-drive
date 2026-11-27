@@ -273,6 +273,20 @@ void main() {
     });
   });
 
+  test('pause, resume, pause on a settling run ends paused', () {
+    _withCentre((async, centre, runner) {
+      final tr = _add(centre, 'tr', TaskClass.transfer);
+      async.flushMicrotasks();
+      expect(tr.state, TaskState.running);
+      centre.pause(tr.id);
+      centre.resume(tr.id);
+      centre.pause(tr.id);
+      async.flushMicrotasks();
+      expect(tr.state, TaskState.paused);
+      expect(runner.started, [tr.id]);
+    });
+  });
+
   test('offline holds all but Interactive; the user pause is kept', () {
     _withCentre((async, centre, runner) {
       centre.setOffline(true);

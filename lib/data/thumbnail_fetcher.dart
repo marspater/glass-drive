@@ -45,10 +45,19 @@ List<String> thumbnailUrls(String link) {
   return hi == link ? [link] : [hi, link];
 }
 
+/// Hosts allowed to receive the Drive token, with their subdomains.
+const _googleHosts = ['googleapis.com', 'googleusercontent.com', 'google.com'];
+
+/// Whether [uri] is https on a Google host, so a bearer token may go there.
+bool _isGoogleHttps(Uri uri) =>
+    uri.scheme == 'https' &&
+    _googleHosts.any((d) => uri.host == d || uri.host.endsWith('.$d'));
+
 /// One GET of [url]. A valid JPEG is written to `<fileId>.jpg` through a
 /// temp file and rename, so readers never see a partial file. Returns 200
 /// when written, 0 for a 200 that was not a JPEG, 429 for any rate-limit
-/// answer, else the HTTP status. Network errors are thrown.
+/// answer, 400 without a request for a URL off Google, else the HTTP status.
+/// Network errors are thrown.
 Future<int> fetchThumbnailOnce({
   required http.Client client,
   required String token,
@@ -56,9 +65,11 @@ Future<int> fetchThumbnailOnce({
   required String thumbsDirPath,
   required String fileId,
 }) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !_isGoogleHttps(uri)) return 400;
   final resp = await client
       .get(
-        Uri.parse(url),
+        uri,
         headers: <String, String>{
           'Authorization': 'Bearer $token',
           'User-Agent': 'GlassDrive/1.0',

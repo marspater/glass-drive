@@ -15,7 +15,10 @@ LIBRARY_DB="$HOME/Library/Application Support/DriveGallery/library.db"
 REMOTE=${SPIKE_REMOTE:-gdrive}
 N=${SPIKE_FOLDERS:-3}
 
-T=$(cd "$(mktemp -d)" && pwd -P)
+T=$(mktemp -d) || exit 1
+T=$(cd -- "$T" && pwd -P) || exit 1
+# Never fall back to the current directory: rclone.conf is copied into $T.
+[[ $T == /private/var/folders/* ]] || { print -u2 "unexpected temp dir: $T"; exit 1; }
 SOCK="$T/rc.sock"
 PID=
 teardown() {

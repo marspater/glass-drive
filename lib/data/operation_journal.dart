@@ -78,6 +78,10 @@ class OpRow {
   /// The id the copy or new folder gets on Drive (pre-generated, so replay is
   /// idempotent).
   String? get newId => after['newId'] as String?;
+
+  /// Descendants a folder trash or restore flipped with it, fixed on first
+  /// apply; null until then.
+  List<String>? get cascade => (_payload['cascade'] as List?)?.cast<String>();
 }
 
 /// What Drive says about a file now. Phase 4 supplies the real probe.
@@ -302,6 +306,7 @@ class OperationJournal {
         db.execute('DELETE FROM folders WHERE id = ?', [op.newId]);
       } else {
         _setColumns(op.fileId, op.before);
+        _setTrashed(op.cascade ?? const [], op.before['trashed']);
       }
     },
   );
@@ -318,6 +323,9 @@ class OperationJournal {
     if (op.kind == OpKind.createFolder) return _insertFolder(op);
     if (op.kind != OpKind.copy) {
       _setColumns(op.fileId, op.after);
+      if (op.kind == OpKind.trash || op.kind == OpKind.restore) {
+        _cascadeTrash(op);
+      }
       return;
     }
     // A fresh copy is neither starred nor trashed, whatever the source is.
@@ -364,6 +372,47 @@ class OperationJournal {
       'VALUES (?, ?, ?, ?, ?, 0)',
       [op.newId, name, op.fileId, relPath, inMd],
     );
+  }
+
+  /// Live (or, for restore, trashed-with-it) items under a folder, walked by
+  /// parent id: rel_path is not unique, as Drive allows same-named siblings.
+  void _cascadeTrash(OpRow op) {
+    var ids = op.cascade;
+    if (ids == null) {
+      ids = op.kind == OpKind.trash
+          ? [
+              for (final r in db.select(
+                'WITH RECURSIVE sub(id) AS (SELECT ?1 UNION '
+                'SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id) '
+                'SELECT id FROM folders '
+                'WHERE id IN sub AND id <> ?1 AND trashed = 0 '
+                'UNION ALL SELECT id FROM files '
+                'WHERE parent_id IN sub AND trashed = 0',
+                [op.fileId],
+              ))
+                r['id'] as String,
+            ]
+          // Only an undo knows what the trash took; items trashed on their
+          // own before it stay in the trash, as on Drive.
+          : (op.undoOf == null ? null : get(op.undoOf!).cascade) ?? const [];
+      db.execute(
+        "UPDATE operations SET payload = json_set(payload, '\$.cascade', "
+        'json(?)) WHERE id = ?',
+        [jsonEncode(ids), op.id],
+      );
+    }
+    _setTrashed(ids, op.after['trashed']);
+  }
+
+  void _setTrashed(List<String> ids, Object? trashed) {
+    if (ids.isEmpty) return;
+    for (final table in ['files', 'folders']) {
+      db.execute(
+        'UPDATE $table SET trashed = ? '
+        'WHERE id IN (SELECT value FROM json_each(?))',
+        [_sql(trashed), jsonEncode(ids)],
+      );
+    }
   }
 
   static Object? _sql(Object? v) => v is bool ? (v ? 1 : 0) : v;
@@ -443,7 +492,8 @@ class OperationJournal {
   /// Reconciles unfinished ops with Drive after a launch or crash. Compares
   /// only the kind's field. Does not call Drive's write side: ids in
   /// `requeued` and `replay` are for the caller to run again. [upTo] (taken
-  /// from [maxId] at startup) leaves ops recorded since then alone.
+  /// from [maxId] at startup) leaves ops recorded since then alone. Then
+  /// deletes settled ops finished more than 30 days ago.
   Future<RecoveryReport> recover(
     DriveItemProbe probe, {
     int? upTo,
@@ -500,6 +550,19 @@ class OperationJournal {
         report.conflicts.add(op.id);
       }
     }
+    // Undo works on this session's batches only, so old settled ops are dead.
+    withSqliteBusyRetry(
+      () => db.execute(
+        'DELETE FROM operations WHERE state IN (?, ?, ?) '
+        'AND COALESCE(finished_at, created_at) < ?',
+        [
+          OpState.done.db,
+          OpState.failed.db,
+          OpState.reverted.db,
+          _now() - const Duration(days: 30).inSeconds,
+        ],
+      ),
+    );
     return report;
   }
 

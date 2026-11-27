@@ -87,6 +87,18 @@ void main() {
     expect(ids, isEmpty);
   });
 
+  test('near-blank thumbnails (almost all 0 or 1 bits) are never grouped', () {
+    final hashes = {'dark1': 0, 'dark2': 1, 'light1': -1, 'light2': -2};
+    upsertFiles(db, [
+      for (final (i, id) in hashes.keys.indexed)
+        {'id': id, 'name': '$id.mp4', 'size': 1000 + i, 'owned_by_me': 1},
+    ]);
+    for (final MapEntry(key: id, value: h) in hashes.entries) {
+      db.execute('INSERT INTO file_local(file_id, phash) VALUES(?, ?)', [id, h]);
+    }
+    expect(DuplicateFinder(db).scan().visuallySimilarCount, 0);
+  });
+
   test('Stage 1 & 2: groups non-trashed size>0 files by provider checksums', () {
     upsertFiles(db, [
       {

@@ -121,6 +121,16 @@ class MacosMountController implements MountController {
 
   @override
   Future<bool> ensureMounted() async {
+    // A kickstart now would kill the mount an apply or restart is waiting for.
+    while (true) {
+      final busy = _applyInFlight ?? _restartInFlight;
+      if (busy == null) break;
+      try {
+        await busy;
+      } on Object {
+        // Its caller handles the failure; the checks below see the outcome.
+      }
+    }
     final settings = await loadSettings();
     final targetMountDir = settings.mountDir;
     if (await _isMounted(mountDir: targetMountDir)) {
@@ -376,12 +386,16 @@ class MacosMountController implements MountController {
     }
 
     final jsonFile = File(settingsFilePath);
+    var stampJson = false;
     if (await jsonFile.exists()) {
       try {
         final raw = await jsonFile.readAsString();
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
           settings = RcloneBackendSettings.fromJson(decoded, homeDir: _homeDir);
+          // Saved since versioning: the values are the user's own choice.
+          if (decoded['settingsVersion'] != null) return settings;
+          stampJson = true;
         }
       } catch (e, st) {
         AppLogger.instance.warn(
@@ -392,7 +406,18 @@ class MacosMountController implements MountController {
       }
     }
 
-    return RcloneProfile.upgradeLegacy(settings);
+    final upgraded = RcloneProfile.upgradeLegacy(settings);
+    if (stampJson) {
+      try {
+        await _writeFileAtomically(
+          jsonFile,
+          const JsonEncoder.withIndent('  ').convert(upgraded.toJson()),
+        );
+      } on FileSystemException {
+        // Migrates again on the next load.
+      }
+    }
+    return upgraded;
   }
 
   @override
@@ -441,7 +466,10 @@ class MacosMountController implements MountController {
   Future<MountApplyResult> _performApplySettingsAndRemount(
     RcloneBackendSettings settings,
   ) async {
-    final validationError = settings.validate(rcSocketPath: rcSocketPath);
+    final validationError = settings.validate(
+      rcSocketPath: rcSocketPath,
+      homeDir: _homeDir,
+    );
     if (validationError != null) {
       return MountApplyResult(
         success: false,
@@ -450,11 +478,9 @@ class MacosMountController implements MountController {
       );
     }
 
-    final normalizedMountDir = p.normalize(settings.mountDir.trim());
-    if (normalizedMountDir.isEmpty ||
-        normalizedMountDir == '/' ||
-        normalizedMountDir.startsWith('/System') ||
-        normalizedMountDir.contains('DriveGallery')) {
+    if (RcloneBackendSettings.mountDirError(settings.mountDir, _homeDir) !=
+            null ||
+        settings.mountDir.contains('DriveGallery')) {
       return MountApplyResult(
         success: false,
         status: await getStatus(),
@@ -544,6 +570,8 @@ class MacosMountController implements MountController {
           originalScript,
           executable: true,
         );
+      } else {
+        await _deleteQuietly(scriptFile);
       }
       if (originalJson != null) {
         await _writeFileAtomically(jsonFile, originalJson);
@@ -572,6 +600,8 @@ class MacosMountController implements MountController {
           originalScript,
           executable: true,
         );
+      } else {
+        await _deleteQuietly(scriptFile);
       }
       if (originalJson != null) {
         await _writeFileAtomically(jsonFile, originalJson);
@@ -591,14 +621,17 @@ class MacosMountController implements MountController {
     }
   }
 
-  static RcloneBackendSettings _normalized(RcloneBackendSettings settings) =>
+  RcloneBackendSettings _normalized(RcloneBackendSettings settings) =>
       settings.copyWith(
         remoteName: settings.remoteName.trim(),
         rcloneBinaryPath: settings.rcloneBinaryPath.trim(),
         rcloneConfigPath: settings.rcloneConfigPath.trim(),
-        mountDir: p.normalize(settings.mountDir.trim()),
+        mountDir: RcloneBackendSettings.expandHome(settings.mountDir, _homeDir),
         mountHost: settings.mountHost.trim(),
-        downloadsDir: settings.downloadsDir.trim(),
+        downloadsDir: RcloneBackendSettings.expandHome(
+          settings.downloadsDir,
+          _homeDir,
+        ),
         preferredPlayerApp: settings.preferredPlayerApp.trim(),
         vfsCacheMode: settings.vfsCacheMode.trim(),
         vfsCacheMaxAge: settings.vfsCacheMaxAge.trim(),
@@ -1040,8 +1073,13 @@ wait "\${RCLONE_PID}"
       final res = await Process.run(mountBinary, const <String>[]);
       if (res.exitCode != 0) return false;
       final out = res.stdout as String? ?? '';
-      return out.contains(' on $mountDir ');
+      if (out.contains(' on $mountDir ')) return true;
+      // The mount table shows the real path of a symlinked folder.
+      final real = await Directory(mountDir).resolveSymbolicLinks();
+      return real != mountDir && out.contains(' on $real ');
     } on ProcessException {
+      return false;
+    } on FileSystemException {
       return false;
     }
   }

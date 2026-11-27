@@ -50,17 +50,26 @@ String redactAndCap(String input) {
 ///
 /// Safe no-op in widget/unit test environments.
 class AppLogger {
-  AppLogger._();
+  AppLogger._() : _maxLogBytes = 5 * 1024 * 1024, _inTest = false;
+
+  /// A logger that writes to [path] even under `flutter test`.
+  @visibleForTesting
+  AppLogger.at(String path, {required int maxBytes})
+    : _logFilePath = path,
+      _maxLogBytes = maxBytes,
+      _inTest = true;
 
   static final AppLogger instance = AppLogger._();
-  static const int _maxLogBytes = 5 * 1024 * 1024; // 5 MB
+  final int _maxLogBytes;
+  final bool _inTest;
 
   String? _logFilePath;
   bool _initialized = false;
 
   bool get _isFlutterTest =>
-      Platform.environment.containsKey('FLUTTER_TEST') ||
-      kDebugMode && Platform.environment['GLASS_DRIVE_DISABLE_LOG'] == '1';
+      !_inTest &&
+      (Platform.environment.containsKey('FLUTTER_TEST') ||
+          kDebugMode && Platform.environment['GLASS_DRIVE_DISABLE_LOG'] == '1');
 
   String get logFilePath {
     if (_logFilePath != null) return _logFilePath!;
@@ -77,13 +86,7 @@ class AppLogger {
       if (!file.parent.existsSync()) {
         file.parent.createSync(recursive: true);
       }
-      if (file.existsSync() && file.lengthSync() > _maxLogBytes) {
-        final backup = File('$logFilePath.1');
-        if (backup.existsSync()) {
-          backup.deleteSync();
-        }
-        file.renameSync(backup.path);
-      }
+      if (file.existsSync() && file.lengthSync() > _maxLogBytes) _rotate(file);
       info('AppLogger', 'Glass Drive logger initialized');
     } catch (_) {
       // Never crash app startup due to log directory permissions.
@@ -126,9 +129,20 @@ class AppLogger {
       if (!file.parent.existsSync()) {
         file.parent.createSync(recursive: true);
       }
+      if (file.existsSync() &&
+          file.lengthSync() + buf.length > _maxLogBytes) {
+        _rotate(file);
+      }
       file.writeAsStringSync(buf.toString(), mode: FileMode.append);
     } catch (_) {
       // Swallow logging I/O failures.
     }
+  }
+
+  /// Keeps one previous log as `<log>.1`.
+  void _rotate(File file) {
+    final backup = File('$logFilePath.1');
+    if (backup.existsSync()) backup.deleteSync();
+    file.renameSync(backup.path);
   }
 }

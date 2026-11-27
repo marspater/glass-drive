@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import '../core/logging/app_logger.dart';
+import '../core/models/drive_models.dart' show shellQuote;
 
 /// Thrown when Google OAuth returns `invalid_grant` (e.g. 7-day Testing-mode refresh token expiry).
 class OAuthExpiredException implements Exception {
@@ -12,7 +13,8 @@ class OAuthExpiredException implements Exception {
   final String message;
   final String remoteName;
 
-  String get recoveryCommand => 'rclone config reconnect $remoteName:';
+  String get recoveryCommand =>
+      'rclone config reconnect ${shellQuote('$remoteName:')}';
 
   @override
   String toString() => message;

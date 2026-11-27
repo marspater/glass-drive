@@ -487,6 +487,37 @@ void main() {
     );
   });
 
+  group('overlapping operations', () {
+    test('two New Folders at once get different names', () async {
+      final a = svc.newFolder('p2');
+      final b = svc.newFolder('p2');
+      final names = {
+        for (final r in [await a, await b]) folder(r.newIds.single)['name'],
+      };
+      expect(names, {'untitled folder', 'untitled folder (2)'});
+    });
+
+    test('two renames to the same free name at once: one is refused', () async {
+      final a = svc.rename('a', 'z.mp4');
+      final b = svc.rename('b', 'Z.MP4');
+      await a;
+      await expectLater(b, throwsA(isA<FileOpException>()));
+      // The lock is released after a refusal.
+      expect(await (await svc.rename('b', 'y.mp4')).settled, isTrue);
+    });
+
+    test('a conflict counts the conflicts left, not the items left', () async {
+      addFile('x', 'a.mp4', 'p2');
+      addFile('c', 'c.mp4', 'sub');
+      await svc.move(
+        ['a', 'b', 'c'],
+        'p2',
+        onConflict: answer(ConflictAction.keepBoth),
+      );
+      expect(asked.single.remaining, 0);
+    });
+  });
+
   group('trash and restore', () {
     test('a folder trash or restore forces the next sync to be full', () async {
       expect(await (await svc.trash(['a'])).settled, isTrue);

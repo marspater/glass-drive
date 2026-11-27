@@ -136,4 +136,22 @@ void main() {
     expect(deleteMissing(db, 'folders', ['f1']), 0);
     expect(deleteMissing(db, 'folders', const <String>[]), 1);
   });
+
+  test(
+    'a new thumbnail drops the old score and phash, a same one keeps them',
+    () {
+      db.execute(
+        "INSERT INTO file_local(file_id, thumb_status, thumb_modified, thumb_score, phash) "
+        "VALUES ('a', 'ok', 'm1', 0.5, 7), ('b', 'pending', 'm1', 0.9, 8)",
+      );
+      expect(upsertThumbStates(db, [('a', 'ok', 'm2'), ('b', 'ok', 'm1')]), 2);
+      Object? col(String id, String c) => db
+          .select('SELECT $c FROM file_local WHERE file_id = ?', [id])
+          .single
+          .columnAt(0);
+      expect([col('a', 'thumb_score'), col('a', 'phash')], [null, null]);
+      expect([col('b', 'thumb_score'), col('b', 'phash')], [0.9, 8]);
+      expect(upsertThumbStates(db, [('a', 'ok', 'm2')]), 0);
+    },
+  );
 }

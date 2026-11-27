@@ -14,6 +14,7 @@ import 'index_writer.dart';
 import 'library_database.dart';
 import 'path_utils.dart';
 import 'rclone_config.dart';
+import 'storage_analytics.dart' show driveQuotaMetaKey;
 import 'thumbnail_fetcher.dart';
 
 class _SyncIsolateArgs {
@@ -370,7 +371,18 @@ Future<SyncStatus> runDriveSync({
 
   try {
     Directory(thumbsDirPath).createSync(recursive: true);
-    final meta = sync.readMeta();
+    final about = await sync.get('about', const {
+      'fields': 'user(permissionId)',
+    });
+    final accountId = (about['user'] as Map?)?['permissionId'] as String?;
+    var meta = sync.readMeta();
+    final knownAccount = meta['account_id'];
+    if (accountId != null && accountId != knownAccount) {
+      // A missing id is an install from before this check: adopt, never wipe.
+      if (knownAccount != null) sync.forgetAccount();
+      withSqliteBusyRetry(() => upsertMeta(db, {'account_id': accountId}));
+      meta = sync.readMeta();
+    }
     final token = meta['changes_token'];
     final lastFull = int.tryParse(meta['last_full_sync'] ?? '') ?? 0;
     final incremental =
@@ -382,15 +394,17 @@ Future<SyncStatus> runDriveSync({
           ? 'Checking Google Drive for changes...'
           : 'Fetching the file list from Google Drive...',
     );
-    final rootId =
-        meta['root_id'] ??
-        (await sync.get('files/root', const {'fields': 'id'}))['id'] as String;
-    var result = incremental ? await sync.incremental(rootId, token) : null;
+    final storedRoot = meta['root_id'];
+    var result = incremental && storedRoot != null
+        ? await sync.incremental(storedRoot, token)
+        : null;
     if (result == null) {
       if (incremental) {
         progress(SyncPhase.listing, 'Re-listing Google Drive...');
       }
-      result = await sync.full(rootId);
+      result = await sync.full(
+        (await sync.get('files/root', const {'fields': 'id'}))['id'] as String,
+      );
     }
     rowsWritten = result.written;
 
@@ -510,6 +524,24 @@ class _Sync {
     for (final r in db.select('SELECT key, value FROM meta'))
       r['key'] as String: r['value'] as String,
   };
+
+  /// Drops the previous account's index. Ratings, labels and tags stay:
+  /// Drive ids are unique across accounts, so they attach to nothing here
+  /// and are back if the user returns to that account. Thumbnail state is
+  /// reset because the full sync prunes that account's thumbnail files.
+  void forgetAccount() => _inTransaction(db, () {
+    db.execute(
+      'DELETE FROM files; DELETE FROM folders; '
+      "UPDATE file_local SET thumb_status = 'pending', thumb_modified = NULL, "
+      'thumb_score = NULL, phash = NULL;',
+    );
+    db.execute(
+      'DELETE FROM meta WHERE key IN '
+      "('root_id', 'changes_token', 'last_full_sync', 'last_sync', ?)",
+      [driveQuotaMetaKey],
+    );
+    return 0;
+  });
 
   /// Lists everything (all types, trashed included) and makes the index
   /// match it: upserts, deletes what is gone, prunes orphan thumbnails.
@@ -926,7 +958,8 @@ Future<Map<String, dynamic>> _driveApiGet(
     final isRateOrServer =
         resp.statusCode == 429 ||
         resp.statusCode >= 500 ||
-        (resp.statusCode == 403 && resp.body.contains('rateLimitExceeded'));
+        // Also matches userRateLimitExceeded (capital R).
+        (resp.statusCode == 403 && resp.body.contains('ateLimitExceeded'));
     if (isRateOrServer) {
       if (attempt < 3) {
         final delayMs = (600 * (1 << attempt)) + rng.nextInt(300);
@@ -943,7 +976,7 @@ Future<Map<String, dynamic>> _driveApiGet(
 }
 
 /// Every item visible to the user (all types, trashed included, shared
-/// drives too), 1000 per page.
+/// drives too), 1000 per page. Throws if Drive reports the search incomplete.
 Future<List<Map<String, dynamic>>> _listAllDriveItems(
   http.Client client,
   GoogleTokenManager tokenMgr,
@@ -955,7 +988,7 @@ Future<List<Map<String, dynamic>>> _listAllDriveItems(
   while (true) {
     final params = <String, String>{
       'pageSize': '1000',
-      'fields': 'nextPageToken,files($fields)',
+      'fields': 'nextPageToken,incompleteSearch,files($fields)',
       'supportsAllDrives': 'true',
       'includeItemsFromAllDrives': 'true',
     };
@@ -963,6 +996,10 @@ Future<List<Map<String, dynamic>>> _listAllDriveItems(
       params['pageToken'] = pageToken;
     }
     final data = await _driveApiGet(client, tokenMgr, 'files', params);
+    // A partial listing would make the full sync delete what it missed.
+    if (data['incompleteSearch'] == true) {
+      throw StateError('Google Drive returned an incomplete file list.');
+    }
     final files = (data['files'] as List<dynamic>?) ?? const <dynamic>[];
     items.addAll(files.whereType<Map<String, dynamic>>());
     pageToken = data['nextPageToken'] as String?;

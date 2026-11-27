@@ -113,4 +113,47 @@ void main() {
       isNull,
     );
   });
+
+  test('mount and downloads folders must be safe absolute paths', () {
+    expect(d.validate(homeDir: '/h'), isNull);
+    expect(d.copyWith(mountDir: '~/Drive').validate(homeDir: '/h'), isNull);
+    for (final bad in <String>[
+      '',
+      'Drive',
+      '/h',
+      '/h/',
+      '~',
+      '~/',
+      '/',
+      '/h/Library',
+      '/h/Library/Mount',
+      '~/Library/Caches/x',
+      '/Applications/X',
+      '/Library/X',
+      '/usr/local/x',
+      '/bin',
+      '/private/tmp/x',
+      '/Volumes/Ext',
+      '/System/X',
+      '/applications/x',
+      '~/library/x',
+      '/h/x/../..',
+    ]) {
+      expect(
+        d.copyWith(mountDir: bad).validate(homeDir: '/h'),
+        isNotNull,
+        reason: bad,
+      );
+    }
+    expect(d.copyWith(downloadsDir: 'dl').validate(homeDir: '/h'), isNotNull);
+    expect(d.copyWith(downloadsDir: '~/dl').validate(homeDir: '/h'), isNull);
+  });
+
+  test('UiPreferences equal by width also hash equal', () {
+    const a = UiPreferences(sidebarWidth: 264.499, previewPanelWidth: 300.004);
+    const b = UiPreferences(sidebarWidth: 264.501, previewPanelWidth: 299.996);
+    expect(a, b);
+    expect(a.hashCode, b.hashCode);
+    expect(a == const UiPreferences(sidebarWidth: 265), isFalse);
+  });
 }

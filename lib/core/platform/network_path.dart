@@ -76,5 +76,5 @@ class NetworkPathSource {
   }
 
   static Future<String> _runScutil() async =>
-      (await Process.run('scutil', ['--nwi'])).stdout as String;
+      (await Process.run('/usr/sbin/scutil', ['--nwi'])).stdout as String;
 }

@@ -199,6 +199,11 @@ class StorageAnalyticsService {
 
       sw.stop();
       return StorageAnalyticsReport(
+        totalFolders:
+            _db.select(
+                  'SELECT COUNT(*) AS c FROM folders WHERE trashed = 0',
+                ).first['c']
+                as int,
         totalBytes: totalBytes,
         totalFiles: totalFiles,
         myDriveBytes: myDriveBytes,

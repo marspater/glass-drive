@@ -80,6 +80,10 @@ class RcloneDownloader {
   final Queue<DriveFile> _queue = Queue<DriveFile>();
   final Set<String> _queuedIds = <String>{};
   final Set<String> _cancelledIds = <String>{};
+  // The current job's token per id: a run whose token is stale leaves state alone.
+  final Map<String, int> _tokens = <String, int>{};
+  int _nextToken = 0;
+  final Map<String, Future<void>> _runs = <String, Future<void>>{};
   bool _disposed = false;
 
   Stream<List<DownloadJob>> get stream => _controller.stream;
@@ -148,11 +152,14 @@ class RcloneDownloader {
     );
 
     _jobs[video.id] = initialJob;
+    _tokens[video.id] = ++_nextToken;
     _emit();
 
-    if (_activeIds.length < _maxConcurrentDownloads) {
+    // An id still active is a cancelled run whose rclone has not exited yet.
+    if (_activeIds.length < _maxConcurrentDownloads &&
+        !_activeIds.contains(video.id)) {
       _activeIds.add(video.id);
-      unawaited(_runProcess(video, initialJob));
+      _runs[video.id] = _runProcess(video, initialJob, _tokens[video.id]!);
     } else if (!_queuedIds.contains(video.id)) {
       _queuedIds.add(video.id);
       _queue.addLast(video);
@@ -171,18 +178,31 @@ class RcloneDownloader {
 
   void _pumpQueue() {
     if (_disposed) return;
+    final waiting = <DriveFile>[];
     while (_activeIds.length < _maxConcurrentDownloads && _queue.isNotEmpty) {
       final next = _queue.removeFirst();
+      if (_activeIds.contains(next.id)) {
+        waiting.add(next); // its previous run is still exiting
+        continue;
+      }
       _queuedIds.remove(next.id);
       if (_cancelledIds.contains(next.id)) continue;
       final job = _jobs[next.id];
       if (job == null || job.state != DownloadState.downloading) continue;
       _activeIds.add(next.id);
-      unawaited(_runProcess(next, job));
+      _runs[next.id] = _runProcess(next, job, _tokens[next.id]!);
+    }
+    for (final w in waiting.reversed) {
+      _queue.addFirst(w);
     }
   }
 
-  Future<void> _runProcess(DriveFile video, DownloadJob initialJob) async {
+  Future<void> _runProcess(
+    DriveFile video,
+    DownloadJob initialJob,
+    int token,
+  ) async {
+    bool isCurrent() => _tokens[video.id] == token;
     final errorLines = <String>[];
     StreamSubscription<String>? stdoutSub;
     StreamSubscription<String>? stderrSub;
@@ -216,9 +236,9 @@ class RcloneDownloader {
       ];
 
       final proc = await Process.start(_rcloneBin, args);
-      if (_cancelledIds.contains(video.id) || _disposed) {
+      if (!isCurrent() || _cancelledIds.contains(video.id) || _disposed) {
         proc.kill();
-        _processes.remove(video.id);
+        await proc.exitCode;
         return;
       }
       _processes[video.id] = proc;
@@ -226,6 +246,7 @@ class RcloneDownloader {
       void handleLine(String line) {
         final stats = parseRcloneJsonLogLine(line);
         if (stats != null) {
+          if (!isCurrent()) return;
           final current = _jobs[video.id] ?? initialJob;
           if (current.state == DownloadState.downloading) {
             _jobs[video.id] = DownloadJob(
@@ -266,6 +287,7 @@ class RcloneDownloader {
       final exitCode = await proc.exitCode;
       await Future.wait(<Future<void>>[stdoutSub.cancel(), stderrSub.cancel()]);
       _processes.remove(video.id);
+      if (!isCurrent()) return;
 
       final current = _jobs[video.id] ?? initialJob;
       if (_cancelledIds.contains(video.id)) {
@@ -323,6 +345,7 @@ class RcloneDownloader {
         e,
         st,
       );
+      if (!isCurrent()) return;
       final current = _jobs[video.id] ?? initialJob;
       _jobs[video.id] = DownloadJob(
         id: current.id,
@@ -338,6 +361,7 @@ class RcloneDownloader {
       _emit();
     } finally {
       _activeIds.remove(video.id);
+      unawaited(_runs.remove(video.id)); // this run's own future
       _pumpQueue();
     }
   }
@@ -346,12 +370,8 @@ class RcloneDownloader {
     _cancelledIds.add(videoId);
     _queuedIds.remove(videoId);
     _queue.removeWhere((v) => v.id == videoId);
-    _activeIds.remove(videoId);
-
-    final proc = _processes.remove(videoId);
-    if (proc != null) {
-      proc.kill();
-    }
+    // The slot stays taken until rclone has exited: the run frees it.
+    _processes[videoId]?.kill();
 
     final current = _jobs[videoId];
     if (current != null && current.state == DownloadState.downloading) {
@@ -367,7 +387,12 @@ class RcloneDownloader {
       );
       _emit();
     }
-    _pumpQueue();
+    final run = _runs[videoId];
+    if (run != null) {
+      await run;
+    } else {
+      _pumpQueue();
+    }
   }
 
   void clearFinishedDownloads() {
