@@ -240,15 +240,17 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     _currentSyncStatus = status;
     final centre = taskCentre;
     if (centre != null && !_disposed) {
-      for (final t in status.pendingThumbs) {
-        enqueueThumbnail(
-          centre,
-          t.id,
-          TaskClass.maintenance,
-          link: t.link,
-          modTime: t.modTime,
-        );
-      }
+      centre.batch(() {
+        for (final t in status.pendingThumbs) {
+          enqueueThumbnail(
+            centre,
+            t.id,
+            TaskClass.maintenance,
+            link: t.link,
+            modTime: t.modTime,
+          );
+        }
+      });
     }
     if (status.phase == SyncPhase.done) {
       _quietFailures = 0;

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
@@ -55,10 +56,6 @@ class _TaskPanelState extends State<TaskPanel> {
   List<TaskRecord> _history = const <TaskRecord>[];
   String _signature = '';
 
-  /// History rows hidden by Clear when the centre could not be cleared
-  /// without also dropping failed tasks still listed under Needs attention.
-  final Set<int> _hidden = <int>{};
-
   TaskCentre get _centre => widget.controller.taskCentre;
 
   @override
@@ -84,21 +81,28 @@ class _TaskPanelState extends State<TaskPanel> {
 
   Future<void> _loadHistory() async {
     _signature = _liveSignature();
-    final rows = await _centre.history(limit: _historyRows);
+    final rows = await _centre.history();
     if (mounted) setState(() => _history = rows);
   }
 
-  void _clearHistory(List<TaskRecord> shown) {
-    setState(() => _hidden.addAll(shown.map((t) => t.id)));
-    // clearFinished also forgets failed tasks; keep those while any are listed.
-    if (!_centre.live.any((t) => t.state == TaskState.failed)) {
-      _centre.clearFinished();
-    }
+  void _clearHistory() {
+    _centre.clearHistory();
     unawaited(_loadHistory());
   }
 
+  /// Where a finished download landed.
+  String _downloadPath(TaskRecord t) => p.join(
+    t.args['dir']! as String,
+    (t.resume['dst'] as String?) ?? t.args['name']! as String,
+  );
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _centre,
+    builder: (context, _) => _buildPanel(context),
+  );
+
+  Widget _buildPanel(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final live = _centre.live;
     final thumbs = live.where(isThumbnailTask).toList();
@@ -121,7 +125,7 @@ class _TaskPanelState extends State<TaskPanel> {
     final liveIds = live.map((t) => t.id).toSet();
     // A failed persistent task is in both live and history; list it once.
     final history = _history
-        .where((t) => !liveIds.contains(t.id) && !_hidden.contains(t.id))
+        .where((t) => !liveIds.contains(t.id))
         .take(_historyRows)
         .toList();
     final empty =
@@ -280,7 +284,7 @@ class _TaskPanelState extends State<TaskPanel> {
                             key: const Key('task_panel_clear_history'),
                             chip: true,
                             label: 'Clear',
-                            onTap: () => _clearHistory(history),
+                            onTap: _clearHistory,
                           ),
                           children: <Widget>[
                             for (final t in history)
@@ -304,6 +308,20 @@ class _TaskPanelState extends State<TaskPanel> {
                                   _ => palette.textTertiary,
                                 },
                                 palette: palette,
+                                actions: <Widget>[
+                                  if (t.state == TaskState.done &&
+                                      t.kind == TransferRunner.kindName)
+                                    GlassPill(
+                                      key: Key('task_reveal_${t.id}'),
+                                      chip: true,
+                                      label: 'Show in Finder',
+                                      onTap: () => unawaited(
+                                        widget.hostBridge.revealInFinder(
+                                          _downloadPath(t),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                           ],
                         ),

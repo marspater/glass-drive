@@ -44,7 +44,12 @@ class _FloatingHudState extends State<FloatingHud> {
   final Set<String> _cleared = <String>{};
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller.taskCentre,
+    builder: (context, _) => _buildHud(),
+  );
+
+  Widget _buildHud() {
     final controller = widget.controller;
     final live = controller.taskCentre.live;
     final byFile = <String, TaskRecord>{
@@ -595,6 +600,7 @@ class _DownloadJobRow extends StatelessWidget {
 /// downloads or incremental thumbnail sync.
 class SheenProgressBar extends StatefulWidget {
   const SheenProgressBar({
+    super.key,
     required this.progress,
     required this.color,
     required this.trackColor,

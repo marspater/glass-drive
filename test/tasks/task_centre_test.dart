@@ -390,4 +390,53 @@ void main() {
     expect(parsePmsetOnBattery("Now drawing from 'AC Power'\n"), isFalse);
     expect(parsePmsetOnBattery(''), isNull);
   });
+
+  test('batch notifies once and 3,000 enqueues are fast; live is cached', () {
+    _withCentre((async, centre, runner) {
+      var n = 0;
+      centre.addListener(() => n++);
+      final sw = Stopwatch()..start();
+      centre.batch(() {
+        for (var i = 0; i < 3000; i++) {
+          _add(centre, 'b$i', TaskClass.maintenance);
+        }
+      });
+      sw.stop();
+      expect(n, lessThanOrEqualTo(2));
+      expect(sw.elapsedMilliseconds, lessThan(200));
+      expect(centre.live, hasLength(3000));
+      expect(identical(centre.live, centre.live), isTrue);
+    });
+  });
+
+  test('clearHistory deletes terminal rows of one kind, never live ones', () {
+    final db = _db();
+    final store = TaskStore(db);
+    fakeAsync((async) {
+      final a = FakeRunner('a'), b = FakeRunner('b');
+      final centre = TaskCentre(runners: [a, b], store: store);
+      TaskRecord add(String kind, String key) => centre.enqueue(
+        kind,
+        key: key,
+        cls: kind == 'a' ? TaskClass.transfer : TaskClass.maintenance,
+      );
+      final done = add('a', 'd');
+      final failed = add('a', 'f');
+      final otherDone = add('b', 'o');
+      async.flushMicrotasks();
+      a.complete(done.id);
+      a.fail(failed.id, const TaskError('boom'));
+      b.complete(otherDone.id);
+      async.flushMicrotasks();
+      centre.clearHistory(kind: 'a');
+      expect(
+        store.history().map((t) => t.id),
+        unorderedEquals([failed.id, otherDone.id]),
+      );
+      centre.clearHistory();
+      expect(store.history().map((t) => t.id), [failed.id]);
+      expect(centre.live, [failed]);
+      centre.dispose();
+    });
+  });
 }

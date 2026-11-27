@@ -108,8 +108,7 @@ class GalleryController extends ChangeNotifier {
   MountStatus? _mountStatus;
   SyncStatus _syncStatus;
 
-  /// Download tasks shown in the HUD, in first-seen order: live ones plus
-  /// done and cancelled ones until Clear.
+  /// Live download tasks plus cancelled ones, in first-seen order.
   final Map<int, TaskRecord> _transfers = <int, TaskRecord>{};
   int _transfersSig = 0;
   bool _thumbsBusy = false;
@@ -985,16 +984,6 @@ class GalleryController extends ChangeNotifier {
     showToast('Download cancelled');
   }
 
-  /// Drops finished rows; paused (interrupted) downloads are cancelled.
-  void clearFinishedDownloads() {
-    for (final t in _transfers.values.toList()) {
-      if (t.state == TaskState.paused) taskCentre.cancel(t.id);
-    }
-    taskCentre.clearFinished();
-    _transfers.removeWhere((_, t) => t.state.isTerminal);
-    _notify();
-  }
-
   /// Resumes a failed or paused download, or queues a new one. A running or
   /// queued download of the same file is left as it is.
   bool _enqueueDownload(DriveFile video) {
@@ -1043,11 +1032,10 @@ class GalleryController extends ChangeNotifier {
       });
     }
     _thumbsBusy = thumbsBusy;
+    // Done rows leave at once; cancelled ones stay (until the same file runs
+    // again) so the HUD can offer them under Clear.
     _transfers.removeWhere(
-      (id, t) =>
-          !live.containsKey(id) &&
-          t.state != TaskState.done &&
-          t.state != TaskState.cancelled,
+      (id, t) => !live.containsKey(id) && t.state != TaskState.cancelled,
     );
     for (final t in live.values) {
       if (_transfers.containsKey(t.id)) continue;

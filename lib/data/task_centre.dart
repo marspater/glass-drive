@@ -67,7 +67,14 @@ class TaskCentre extends ChangeNotifier {
   var _pumping = false;
   var _repump = false;
 
-  List<TaskRecord> get live => List.unmodifiable(_all.values);
+  List<TaskRecord>? _liveCache;
+  var _batchDepth = 0;
+  var _batchDirty = false;
+  var _flushing = false;
+
+  /// Cached until a task is added or forgotten, so callers can read it on
+  /// every notification without copying.
+  List<TaskRecord> get live => _liveCache ??= List.unmodifiable(_all.values);
   bool get queuePaused => _queuePaused;
 
   /// Terminal persistent tasks, newest first.
@@ -84,6 +91,7 @@ class TaskCentre extends ChangeNotifier {
       if (_all.containsKey(t.id)) continue;
       _seq[t.id] = _nextSeq++;
       _all[t.id] = t;
+      _liveCache = null;
       _byKey.putIfAbsent(t.key, () => t);
       switch (t.state) {
         case TaskState.queued || TaskState.retrying:
@@ -129,11 +137,33 @@ class TaskCentre extends ChangeNotifier {
     t.id = persistent && store != null ? store.insert(t) : _nextLocalId--;
     _seq[t.id] = _nextSeq++;
     _all[t.id] = t;
+    _liveCache = null;
     _byKey[key] = t;
     _queues[cls]!.add(t);
     _changed();
     _pump();
     return t;
+  }
+
+  /// Runs [body] (typically many [enqueue] calls) and notifies and pumps
+  /// once at the end instead of per task.
+  void batch(void Function() body) {
+    _batchDepth++;
+    try {
+      body();
+    } finally {
+      if (_batchDepth == 1 && _batchDirty) {
+        _batchDirty = false;
+        _flushing = true; // starts inside this pump notify once, below
+        _pump();
+        _flushing = false;
+        _batchDirty = false;
+        _batchDepth--;
+        _changed();
+      } else {
+        _batchDepth--;
+      }
+    }
   }
 
   void cancel(int id) {
@@ -228,6 +258,16 @@ class TaskCentre extends ChangeNotifier {
     _pump();
   }
 
+  /// Deletes finished history rows (of one [kind], or all), never a failed
+  /// task still in [live].
+  void clearHistory({String? kind}) => _store?.clearHistory(
+    kind: kind,
+    keep: [
+      for (final t in _all.values)
+        if (t.persistent) t.id,
+    ],
+  );
+
   /// Drops failed tasks from [live] and terminal rows from the DB.
   void clearFinished() {
     _all.values.where((t) => t.state.isTerminal).toList().forEach(_forget);
@@ -288,6 +328,10 @@ class TaskCentre extends ChangeNotifier {
 
   void _pump() {
     if (_disposed) return;
+    if (_batchDepth > 0 && !_flushing) {
+      _batchDirty = true;
+      return;
+    }
     // Listeners run synchronously from _start and may pump again; defer that
     // to this loop so no task starts twice and no cap is exceeded.
     if (_pumping) {
@@ -454,6 +498,7 @@ class TaskCentre extends ChangeNotifier {
 
   void _forget(TaskRecord t) {
     _all.remove(t.id);
+    _liveCache = null;
     _seq.remove(t.id);
   }
 
@@ -468,7 +513,11 @@ class TaskCentre extends ChangeNotifier {
   }
 
   void _changed() {
-    if (!_disposed) notifyListeners();
+    if (_batchDepth > 0) {
+      _batchDirty = true;
+    } else if (!_disposed) {
+      notifyListeners();
+    }
   }
 }
 

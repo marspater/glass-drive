@@ -77,6 +77,19 @@ class TaskStore {
     );
   });
 
+  /// Deletes terminal rows of [kind] (all kinds when null) except ids in [keep].
+  void clearHistory({String? kind, Iterable<int> keep = const []}) {
+    final ids = keep.toList();
+    withSqliteBusyRetry(
+      () => _db.execute(
+        'DELETE FROM tasks WHERE state IN $_terminal'
+        '${kind == null ? '' : ' AND kind = ?'}'
+        '${ids.isEmpty ? '' : ' AND id NOT IN (${List.filled(ids.length, '?').join(',')})'}',
+        [?kind, ...ids],
+      ),
+    );
+  }
+
   void clearFinished() => withSqliteBusyRetry(
     () => _db.execute('DELETE FROM tasks WHERE state IN $_terminal'),
   );
