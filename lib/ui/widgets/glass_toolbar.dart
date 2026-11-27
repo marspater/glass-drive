@@ -131,7 +131,6 @@ class GlassToolbar extends StatelessWidget {
                           palette: palette,
                           baseWidth: searchBaseWidth,
                           focusedWidth: searchFocusedWidth,
-                          compactShortcutHint: ultraCompact,
                           onFocusOpen: controller.openSearchPopover,
                           onChanged: controller.setSearchQueryDebounced,
                           onSubmitted: onSubmitSearch,
@@ -196,15 +195,17 @@ class GlassToolbar extends StatelessWidget {
                             ),
                           ),
                         ],
-                        SizedBox(width: gap),
-                        _SortDropdownButton(
-                          currentSort: controller.query.sort,
-                          foldersFirst: controller.foldersFirst,
-                          compact: ultraCompact || compact,
-                          palette: palette,
-                          onSelected: controller.setSort,
-                          onToggleFoldersFirst: controller.toggleFoldersFirst,
-                        ),
+                        if (maxWidth >= 300) ...<Widget>[
+                          SizedBox(width: gap),
+                          _SortDropdownButton(
+                            currentSort: controller.query.sort,
+                            foldersFirst: controller.foldersFirst,
+                            compact: ultraCompact || compact,
+                            palette: palette,
+                            onSelected: controller.setSort,
+                            onToggleFoldersFirst: controller.toggleFoldersFirst,
+                          ),
+                        ],
                         if (maxWidth >= 540) ...<Widget>[
                           SizedBox(width: gap),
                           ValueListenableBuilder<double>(
@@ -272,14 +273,16 @@ class GlassToolbar extends StatelessWidget {
                             ),
                           ),
                         ],
+                        if (maxWidth >= 250) ...<Widget>[
+                          SizedBox(width: gap),
+                          _SyncButton(
+                            status: controller.syncStatus,
+                            compact: ultraCompact,
+                            palette: palette,
+                            onPressed: () => unawaited(controller.triggerSync()),
+                          ),
+                        ],
                         SizedBox(width: gap),
-                        _SyncButton(
-                          status: controller.syncStatus,
-                          compact: ultraCompact,
-                          palette: palette,
-                          onPressed: () => unawaited(controller.triggerSync()),
-                        ),
-                        const SizedBox(width: GlassSpace.sm),
                         _FocusableToolbarControl(
                           semanticLabel: 'Upload',
                           semanticHint: uploadRefusal,
@@ -492,7 +495,6 @@ class _SearchPill extends StatefulWidget {
     required this.onSubmitted,
     required this.onClear,
     required this.hint,
-    this.compactShortcutHint = false,
     this.onOpenCommandPalette,
   });
 
@@ -506,7 +508,6 @@ class _SearchPill extends StatefulWidget {
   final ValueChanged<String> onChanged;
   final ValueChanged<String> onSubmitted;
   final VoidCallback onClear;
-  final bool compactShortcutHint;
   final VoidCallback? onOpenCommandPalette;
 
   @override
@@ -588,109 +589,108 @@ class _SearchPillState extends State<_SearchPill> {
               ]
             : const <BoxShadow>[],
       ),
-      child: Row(
-        children: <Widget>[
-          ExcludeSemantics(
-            child: Icon(
-              Icons.search_rounded,
-              size: 15,
-              color: focused ? palette.accent : palette.textSecondary,
-            ),
-          ),
-          const SizedBox(width: GlassSpace.xsPlus),
-          Expanded(
-            child: Semantics(
-              textField: true,
-              label: 'Search library',
-              hint: 'Shortcut Command F',
-              child: TextField(
-                key: const Key('toolbar_search_field'),
-                controller: widget.controller,
-                focusNode: widget.focusNode,
-                onTap: widget.onFocusOpen,
-                onChanged: widget.onChanged,
-                onSubmitted: widget.onSubmitted,
-                style: TextStyle(
-                  fontSize: GlassType.body,
-                  fontWeight: FontWeight.w400,
-                  color: palette.textPrimary,
+      child: LayoutBuilder(
+        builder: (context, innerConstraints) {
+          final innerWidth = innerConstraints.maxWidth;
+          final showFullShortcut = innerWidth >= 166;
+          final showCompactShortcut = !showFullShortcut && innerWidth >= 96;
+          return Row(
+            children: <Widget>[
+              ExcludeSemantics(
+                child: Icon(
+                  Icons.search_rounded,
+                  size: 15,
+                  color: focused ? palette.accent : palette.textSecondary,
                 ),
-                cursorColor: palette.accent,
-                decoration: InputDecoration(
-                  isDense: true,
-                  border: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                  hintText: widget.hint,
-                  hintStyle: TextStyle(
-                    fontSize: GlassType.body,
-                    color: palette.textTertiary,
+              ),
+              const SizedBox(width: GlassSpace.xsPlus),
+              Expanded(
+                child: Semantics(
+                  textField: true,
+                  label: 'Search library',
+                  hint: 'Shortcut Command F',
+                  child: TextField(
+                    key: const Key('toolbar_search_field'),
+                    controller: widget.controller,
+                    focusNode: widget.focusNode,
+                    onTap: widget.onFocusOpen,
+                    onChanged: widget.onChanged,
+                    onSubmitted: widget.onSubmitted,
+                    style: TextStyle(
+                      fontSize: GlassType.body,
+                      fontWeight: FontWeight.w400,
+                      color: palette.textPrimary,
+                    ),
+                    cursorColor: palette.accent,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.zero,
+                      hintText: widget.hint,
+                      hintStyle: TextStyle(
+                        fontSize: GlassType.body,
+                        color: palette.textTertiary,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-          AnimatedSwitcher(
-            duration: GlassMotion.fast,
-            transitionBuilder: (child, anim) => ScaleTransition(
-              scale: anim,
-              child: FadeTransition(opacity: anim, child: child),
-            ),
-            child: hasText
-                ? Semantics(
-                    key: const ValueKey<String>('clear'),
-                    button: true,
-                    label: 'Clear search',
-                    onTap: widget.onClear,
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: GestureDetector(
-                        key: const Key('toolbar_search_clear'),
-                        onTap: widget.onClear,
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: GlassSpace.xs),
-                          child: Icon(
-                            Icons.cancel_rounded,
-                            size: 15,
-                            color: palette.textSecondary,
-                          ),
+              if (hasText)
+                Semantics(
+                  key: const ValueKey<String>('clear'),
+                  button: true,
+                  label: 'Clear search',
+                  onTap: widget.onClear,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      key: const Key('toolbar_search_clear'),
+                      onTap: widget.onClear,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: GlassSpace.xs),
+                        child: Icon(
+                          Icons.cancel_rounded,
+                          size: 15,
+                          color: palette.textSecondary,
                         ),
                       ),
                     ),
-                  )
-                : (!focused
-                      ? ExcludeSemantics(
-                          key: const ValueKey<String>('shortcut'),
-                          child: GestureDetector(
-                            onTap: widget.onOpenCommandPalette,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: GlassSpace.xsPlus,
-                                vertical: GlassSpace.xxs,
-                              ),
-                              decoration: BoxDecoration(
-                                color: palette.controlSurface,
-                                borderRadius: BorderRadius.circular(
-                                  GlassRadii.badge,
-                                ),
-                                border: Border.all(
-                                  color: palette.hairlineBorder,
-                                  width: 0.65,
-                                ),
-                              ),
-                              child: Text(
-                                widget.compactShortcutHint ? '⌘K' : '⌘F / ⌘K',
-                                style: TextStyle(
-                                  fontSize: GlassType.micro,
-                                  fontWeight: FontWeight.w500,
-                                  color: palette.textTertiary,
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      : const SizedBox.shrink(key: ValueKey<String>('empty'))),
-          ),
-        ],
+                  ),
+                )
+              else if (!focused && (showFullShortcut || showCompactShortcut))
+                ExcludeSemantics(
+                  key: const ValueKey<String>('shortcut'),
+                  child: GestureDetector(
+                    onTap: widget.onOpenCommandPalette,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: GlassSpace.xsPlus,
+                        vertical: GlassSpace.xxs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.controlSurface,
+                        borderRadius: BorderRadius.circular(GlassRadii.badge),
+                        border: Border.all(
+                          color: palette.hairlineBorder,
+                          width: 0.65,
+                        ),
+                      ),
+                      child: Text(
+                        showFullShortcut ? '⌘F / ⌘K' : '⌘K',
+                        maxLines: 1,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontSize: GlassType.micro,
+                          fontWeight: FontWeight.w500,
+                          color: palette.textTertiary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
