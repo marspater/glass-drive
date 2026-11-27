@@ -1,0 +1,15 @@
+# Phase 2: production baseline vs the recommended line, as the player sees it.
+profile best --vfs-read-chunk-size 128M
+
+mpv baseline nfs  V1,V2,V3,V4,V5,V6 3 0
+mpv best     nfs  V1,V2,V3,V4,V5,V6 3 0
+mpv best     http V1,V4,V5,V6 3 0
+av  baseline nfs  V1,V4,V6 3
+av  best     nfs  V1,V4,V6 3
+# Playback from the start for 10 s on the 30 Mbit/s 4K file: stalls, cache fill.
+mpv best     nfs  V4 3 10
+mpv best     nfs  V4 3 10 cache=yes demuxer-max-bytes=400MiB demuxer-readahead-secs=300
+seq baseline nfs  V4 3 60
+seq best     nfs  V4 3 60
+seq best     http V4 3 15
+evict best nfs V2 1

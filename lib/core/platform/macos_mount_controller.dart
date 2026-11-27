@@ -330,7 +330,7 @@ class MacosMountController implements MountController {
       }
     }
 
-    return settings;
+    return settings.withStreamingDefaults();
   }
 
   @override
