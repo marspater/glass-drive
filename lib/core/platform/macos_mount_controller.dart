@@ -820,7 +820,7 @@ for _ in {1..50}; do
   sleep 0.2
 done
 
-/sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT}" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
+/sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT},actimeo=1,nonegnamecache" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
 
 wait "\${RCLONE_PID}"
 ''';

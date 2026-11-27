@@ -233,7 +233,7 @@ void main() {
         await pumpEventQueue();
         expect(drive.items['a']!.name, 'z.mp4');
         expect(svc.pendingIds, isEmpty);
-        expect(rc.calls, ['vfs/refresh {"dir":"P1","recursive":false}']);
+        expect(rc.calls, ['vfs/refresh {"dir":"P1","recursive":"false"}']);
         expect(kicks, 1);
         expect(svc.undoLabel, 'Rename');
       },
@@ -277,7 +277,7 @@ void main() {
       expect(folder('p1')['name'], 'Q1');
       expect(rc.calls, [
         'vfs/forget {"dir":"P1"}',
-        'vfs/refresh {"dir":"","recursive":false}',
+        'vfs/refresh {"dir":"","recursive":"false"}',
       ]);
     });
   });
@@ -291,7 +291,7 @@ void main() {
       await pumpEventQueue();
       expect(drive.items['a']!.parents, ['p2']);
       expect(rc.calls, [
-        'vfs/refresh {"dir":"P1","dir2":"P2","recursive":false}',
+        'vfs/refresh {"dir":"P1","dir2":"P2","recursive":"false"}',
       ]);
       expect(kicks, 1);
     });

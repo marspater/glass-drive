@@ -283,7 +283,7 @@ class UploadService {
       try {
         await rc!.call('vfs/refresh', {
           if (d.isNotEmpty) 'dir': d,
-          'recursive': false,
+          'recursive': 'false', // rclone rc wants a string here
         });
       } on RcException {
         // A stale path only delays what the mount shows until its next poll.

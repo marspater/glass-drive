@@ -197,7 +197,7 @@ void main() {
 
     runner.complete(t.id);
     await waitFor(() => kicks == 1);
-    expect(rc.of('vfs/refresh').single, {'dir': 'Work', 'recursive': false});
+    expect(rc.of('vfs/refresh').single, {'dir': 'Work', 'recursive': 'false'});
     expect(svc.placeholders('F1').single.state, TaskState.done);
 
     db.execute(
@@ -213,7 +213,7 @@ void main() {
     await waitFor(() => runner.started.length == 2);
     runner.fail(a.id, const TaskError('boom'));
     await waitFor(() => kicks == 1);
-    expect(rc.of('vfs/refresh').single, {'recursive': false});
+    expect(rc.of('vfs/refresh').single, {'recursive': 'false'});
     expect(svc.placeholders('ROOT').map((u) => u.name), ['b.mov']);
     runner.complete(b.id);
     await waitFor(() => kicks == 2);

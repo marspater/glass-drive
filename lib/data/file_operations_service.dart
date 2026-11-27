@@ -527,7 +527,8 @@ class FileOperationsService extends ChangeNotifier {
     for (final b in _held.values) {
       final ids = rerun[b.id];
       if (ids == null) {
-        _settle(b, _allDone(b.opIds));
+        // Drive already had it: still refresh the mount and the UI.
+        unawaited(_finish(b, b.opIds));
       } else {
         _enqueue(b, ids);
       }
@@ -886,7 +887,7 @@ class FileOperationsService extends ChangeNotifier {
           await rc.call('vfs/refresh', {
             for (var k = 0; k < dirs.length; k++)
               'dir${k == 0 ? '' : k + 1}': dirs[k],
-            'recursive': false,
+            'recursive': 'false', // rclone rc wants a string here
           });
         } catch (_) {}
       }
