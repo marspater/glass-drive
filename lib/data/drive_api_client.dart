@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 
 import '../core/logging/app_logger.dart';
+import '../core/models/drive_models.dart';
 import 'drive_rate_gate.dart';
 import 'operation_journal.dart';
 import 'rclone_config.dart';
@@ -242,6 +243,20 @@ class DriveApiClient implements DriveItemProbe {
 
   Future<void> removePermission(String fileId, String permissionId) =>
       _send('DELETE', 'files/$fileId/permissions/$permissionId', write: true);
+
+  // ---- quota ----
+
+  /// Reads Drive storage quota via `about?fields=storageQuota`.
+  Future<DriveStorageQuota> getStorageQuota() async {
+    final r = await _send(
+      'GET',
+      'about',
+      query: {'fields': 'storageQuota'},
+      allDrives: false,
+    );
+    final raw = (r['storageQuota'] as Map?)?.cast<String, dynamic>() ?? const {};
+    return DriveStorageQuota.fromJson(raw);
+  }
 
   static DrivePermission _permission(Map<String, dynamic> p) => (
     id: p['id'] as String,

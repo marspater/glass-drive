@@ -46,6 +46,25 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   final List<GlassVariant> builtGlassVariants = <GlassVariant>[];
   int windowDragCalls = 0;
 
+  final List<String> scoredThumbnailPaths = <String>[];
+  final List<({String videoPath, String destPath, List<double> positions, int maxBytes})>
+  sampledVideoFrameCalls =
+      <({String videoPath, String destPath, List<double> positions, int maxBytes})>[];
+  final List<({String videoPath, int timestampMs, String destPath})>
+  extractedFrameCalls =
+      <({String videoPath, int timestampMs, String destPath})>[];
+
+  ThumbnailScoreResult? Function(String path)? onScoreThumbnail;
+  VideoFrameSampleResult Function(
+    String videoPath,
+    String destPath,
+    List<double> positions,
+    int maxBytes,
+  )?
+  onSampleVideoFrames;
+  bool Function(String videoPath, int timestampMs, String destPath)?
+  onExtractFrameAt;
+
   void emitAccentColor(int argb) {
     accentController.add(argb);
   }
@@ -129,6 +148,61 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   @override
   Future<void> performWindowDrag() async {
     windowDragCalls++;
+  }
+
+  @override
+  Future<ThumbnailScoreResult?> scoreThumbnail(String path) async {
+    scoredThumbnailPaths.add(path);
+    final custom = onScoreThumbnail;
+    if (custom != null) return custom(path);
+    return const ThumbnailScoreResult(
+      score: 0.85,
+      isBad: false,
+      phash: 0x0102030405060708,
+      reason: 'ok',
+    );
+  }
+
+  @override
+  Future<VideoFrameSampleResult> sampleVideoFrames({
+    required String videoPath,
+    required String destPath,
+    List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+    int maxBytes = 20 * 1024 * 1024,
+  }) async {
+    sampledVideoFrameCalls.add((
+      videoPath: videoPath,
+      destPath: destPath,
+      positions: positions,
+      maxBytes: maxBytes,
+    ));
+    final custom = onSampleVideoFrames;
+    if (custom != null) {
+      return custom(videoPath, destPath, positions, maxBytes);
+    }
+    return const VideoFrameSampleResult(
+      success: true,
+      bestScore: 0.88,
+      phash: 0x1122334455667788,
+      timestampMs: 5000,
+      bytesRead: 512 * 1024,
+    );
+  }
+
+  @override
+  Future<bool> extractFrameAt({
+    required String videoPath,
+    required int timestampMs,
+    required String destPath,
+  }) async {
+    extractedFrameCalls.add((
+      videoPath: videoPath,
+      timestampMs: timestampMs,
+      destPath: destPath,
+    ));
+    final custom = onExtractFrameAt;
+    if (custom != null) return custom(videoPath, timestampMs, destPath);
+    return true;
   }
 
   @override
@@ -356,6 +430,31 @@ class FakeDriveLibraryService implements DriveLibraryService {
   final List<String> cancelledDownloadIds = <String>[];
   int startSyncCalls = 0;
   int clearFinishedDownloadsCalls = 0;
+
+  // Phase 7 fake state & call logs
+  DuplicateScanResult? duplicateScanOverride;
+  StorageAnalyticsReport? analyticsOverride;
+  CleanupReport? cleanupOverride;
+  DriveStorageQuota? driveQuota = DriveStorageQuota(
+    limitBytes: 2 * 1024 * 1024 * 1024 * 1024,
+    usageBytes: 512 * 1024 * 1024 * 1024,
+    usageInDriveBytes: 480 * 1024 * 1024 * 1024,
+    usageInDriveTrashBytes: 32 * 1024 * 1024 * 1024,
+    fetchedAt: DateTime(2026, 11, 26, 18, 30),
+  );
+  final List<StorageSnapshot> snapshots = <StorageSnapshot>[];
+  final Map<String, ThumbnailScoreInfo> thumbnailScores =
+      <String, ThumbnailScoreInfo>{};
+  final List<List<String>> queuedHashVerifications = <List<String>>[];
+  final List<List<String>?> queuedThumbQualityScans = <List<String>?>[];
+  final List<({String fileId, String? sourceImagePath, int? timestampMs})>
+  customThumbnailCalls =
+      <({String fileId, String? sourceImagePath, int? timestampMs})>[];
+  int queuedSnapshotCalls = 0;
+  int clearThumbnailCacheCalls = 0;
+  int clearedThumbnailFreedBytes = 48 * 1024 * 1024;
+  int refreshDriveQuotaCalls = 0;
+  var _nextFakeTaskId = -100;
 
   @override
   final String thumbsDirPath;
@@ -805,6 +904,372 @@ class FakeDriveLibraryService implements DriveLibraryService {
   @override
   Future<void> clearRecentSearches() async {
     _recentSearches.clear();
+  }
+
+  @override
+  Future<DuplicateScanResult> scanDuplicates({
+    bool includeVisuallySimilar = true,
+    int maxHammingDistance = 10,
+  }) async {
+    if (duplicateScanOverride != null) return duplicateScanOverride!;
+    final bySize = <int, List<DriveFile>>{};
+    for (final f in _videos.where((v) => !v.trashed && v.size > 0)) {
+      bySize.putIfAbsent(f.size, () => <DriveFile>[]).add(f);
+    }
+    final groups = <DuplicateGroup>[];
+    var reclaimable = 0;
+    for (final entry in bySize.entries) {
+      if (entry.value.length < 2) continue;
+      final files = entry.value;
+      final groupSave = (files.length - 1) * entry.key;
+      reclaimable += groupSave;
+      groups.add(
+        DuplicateGroup(
+          id: 'fake_dup_${files.first.id}',
+          confidence: files.every((f) => (f.md5 ?? '').isNotEmpty)
+              ? DuplicateConfidence.confirmedIdentical
+              : DuplicateConfidence.probable,
+          files: files,
+          recommendedKeeperId: files.first.id,
+          keeperReason: 'Primary copy',
+          reclaimableBytes: groupSave,
+          matchReason: files.every((f) => (f.md5 ?? '').isNotEmpty)
+              ? 'Matching MD5 checksum'
+              : 'Same size & similar name',
+          checksumVerified: files.every((f) => (f.md5 ?? '').isNotEmpty),
+        ),
+      );
+    }
+    return DuplicateScanResult(
+      groups: groups,
+      totalReclaimableBytes: reclaimable,
+      scannedFiles: _videos.where((v) => !v.trashed).length,
+      elapsedMs: 2,
+      lastSync: '2026-11-26T18:30:00Z',
+    );
+  }
+
+  @override
+  Future<TaskRecord> queueDuplicateHashVerification(
+    List<String> fileIds, {
+    TaskClass cls = TaskClass.maintenance,
+    int priority = 0,
+  }) async {
+    queuedHashVerifications.add(List<String>.of(fileIds));
+    return TaskRecord(
+      kind: 'content_hash',
+      key: 'content_hash:${fileIds.join(',')}',
+      cls: cls,
+      priority: priority,
+      createdAt: DateTime(2026, 11, 26, 18, 30),
+      args: <String, Object?>{'fileIds': fileIds},
+    )..id = _nextFakeTaskId--;
+  }
+
+  @override
+  Future<List<TaskRecord>> queueThumbnailQualityScan({
+    List<String>? fileIds,
+    TaskClass cls = TaskClass.maintenance,
+    int priority = 0,
+  }) async {
+    queuedThumbQualityScans.add(fileIds);
+    final ids = fileIds ?? [for (final v in _videos) v.id];
+    return <TaskRecord>[
+      for (final id in ids)
+        TaskRecord(
+          kind: 'thumb_quality',
+          key: 'thumb_quality:$id',
+          cls: cls,
+          priority: priority,
+          createdAt: DateTime(2026, 11, 26, 18, 30),
+          args: <String, Object?>{'fileId': id},
+        )..id = _nextFakeTaskId--,
+    ];
+  }
+
+  @override
+  Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) async {
+    if (thumbnailScores.containsKey(fileId)) return thumbnailScores[fileId];
+    final file = _videos.where((v) => v.id == fileId).firstOrNull;
+    if (file == null) return null;
+    return ThumbnailScoreInfo(
+      fileId: fileId,
+      thumbStatus: file.thumbStatus,
+      score: file.thumbScore ?? 0.82,
+      isBad: (file.thumbScore ?? 0.82) < 0.35,
+      phash: file.phash ?? 0x0102030405060708,
+      reason: 'ok',
+    );
+  }
+
+  @override
+  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
+    String fileId, {
+    List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+  }) async {
+    final file = _videos.where((v) => v.id == fileId).firstOrNull;
+    final dur = file?.durationMs ?? 10000;
+    return <ThumbnailCandidate>[
+      for (final pos in positions)
+        ThumbnailCandidate(
+          timestampMs: (dur * pos).round(),
+          position: pos,
+          filePath: '$thumbsDirPath/.candidates/${fileId}_${(dur * pos).round()}.jpg',
+          score: 0.75 + pos * 0.1,
+          phash: 0x0102030405060708,
+        ),
+    ];
+  }
+
+  @override
+  Future<ThumbnailCandidate?> extractThumbnailAt(
+    String fileId,
+    int timestampMs,
+  ) async {
+    final file = _videos.where((v) => v.id == fileId).firstOrNull;
+    final dur = file?.durationMs ?? 10000;
+    return ThumbnailCandidate(
+      timestampMs: timestampMs,
+      position: dur > 0 ? (timestampMs / dur).clamp(0.0, 1.0) : 0.0,
+      filePath: '$thumbsDirPath/.candidates/${fileId}_$timestampMs.jpg',
+      score: 0.84,
+      phash: 0x0102030405060708,
+    );
+  }
+
+  @override
+  Future<ThumbnailScoreInfo?> setCustomThumbnail(
+    String fileId, {
+    String? sourceImagePath,
+    int? timestampMs,
+  }) async {
+    customThumbnailCalls.add((
+      fileId: fileId,
+      sourceImagePath: sourceImagePath,
+      timestampMs: timestampMs,
+    ));
+    final info = ThumbnailScoreInfo(
+      fileId: fileId,
+      thumbStatus: 'ok',
+      score: 0.92,
+      phash: 0x1122334455667788,
+      reason: 'ok',
+      thumbPath: '$thumbsDirPath/$fileId.jpg',
+    );
+    thumbnailScores[fileId] = info;
+    return info;
+  }
+
+  @override
+  Future<StorageAnalyticsReport> getStorageAnalytics({
+    int topFoldersLimit = 10,
+  }) async {
+    if (analyticsOverride != null) return analyticsOverride!;
+    final live = _videos.where((v) => !v.trashed).toList();
+    final trashed = _videos.where((v) => v.trashed).toList();
+    final totalBytes = live.fold<int>(0, (s, v) => s + v.size);
+    final myDrive = live.where((v) => v.inMyDrive).toList();
+    final shared = live.where((v) => !v.inMyDrive).toList();
+    final videos = live.where((v) => v.isVideo).toList();
+    final videoBytes = videos.fold<int>(0, (s, v) => s + v.size);
+    return StorageAnalyticsReport(
+      totalBytes: totalBytes,
+      totalFiles: live.length,
+      myDriveBytes: myDrive.fold<int>(0, (s, v) => s + v.size),
+      myDriveFiles: myDrive.length,
+      sharedBytes: shared.fold<int>(0, (s, v) => s + v.size),
+      sharedFiles: shared.length,
+      trashedBytes: trashed.fold<int>(0, (s, v) => s + v.size),
+      trashedFiles: trashed.length,
+      videoCount: videos.length,
+      videoBytes: videoBytes,
+      categories: <StorageCategoryStat>[
+        if (videos.isNotEmpty)
+          StorageCategoryStat(
+            category: StorageCategory.videos,
+            label: 'Videos',
+            fileCount: videos.length,
+            totalBytes: videoBytes,
+            fraction: totalBytes > 0 ? videoBytes / totalBytes : 0.0,
+          ),
+      ],
+      resolutionTiers: <ResolutionTierStat>[
+        ResolutionTierStat(
+          tier: '4K',
+          fileCount: videos.where((v) => v.resolutionLabel == '4K').length,
+          totalBytes: videos
+              .where((v) => v.resolutionLabel == '4K')
+              .fold<int>(0, (s, v) => s + v.size),
+          fraction: 0.5,
+        ),
+      ],
+      topFolders: <FolderStorageStat>[
+        for (final f in _folders.take(topFoldersLimit))
+          FolderStorageStat(
+            folderId: f.id,
+            name: f.name,
+            relPath: f.relPath,
+            directFiles: f.directCount,
+            directBytes: 0,
+            totalFiles: f.totalCount,
+            totalBytes: _videos
+                .where(
+                  (v) =>
+                      !v.trashed &&
+                      (v.parentId == f.id ||
+                          v.relPath.startsWith('${f.relPath}/')),
+                )
+                .fold<int>(0, (s, v) => s + v.size),
+          ),
+      ],
+      monthlyGrowth: <MonthlyGrowthPoint>[
+        MonthlyGrowthPoint(
+          month: '2026-11',
+          fileCount: live.length,
+          addedBytes: totalBytes,
+          cumulativeBytes: totalBytes,
+        ),
+      ],
+      quota: driveQuota,
+      lastSync: '2026-11-26T18:30:00Z',
+      elapsedMs: 3,
+    );
+  }
+
+  @override
+  Future<List<StorageSnapshot>> getStorageSnapshots({int limit = 90}) async =>
+      snapshots.take(limit).toList();
+
+  @override
+  Future<DriveStorageQuota?> getDriveQuota({bool forceRefresh = false}) async {
+    if (forceRefresh) refreshDriveQuotaCalls++;
+    return driveQuota;
+  }
+
+  @override
+  Future<TaskRecord> queueStorageSnapshot({
+    TaskClass cls = TaskClass.maintenance,
+    int priority = 0,
+  }) async {
+    queuedSnapshotCalls++;
+    return TaskRecord(
+      kind: 'snapshot',
+      key: 'snapshot:2026-11-26',
+      cls: cls,
+      priority: priority,
+      createdAt: DateTime(2026, 11, 26, 18, 30),
+    )..id = _nextFakeTaskId--;
+  }
+
+  @override
+  Future<CleanupReport> getCleanupReport({
+    int? vfsCacheBytes,
+    int topInformationalLimit = 20,
+  }) async {
+    if (cleanupOverride != null) return cleanupOverride!;
+    final dups = await scanDuplicates();
+    final live = _videos.where((v) => !v.trashed).toList();
+    final largest = List<DriveFile>.of(live)
+      ..sort((a, b) => b.size.compareTo(a.size));
+    final oldest = List<DriveFile>.of(live)
+      ..sort((a, b) => a.modifiedTime.compareTo(b.modifiedTime));
+    final vfsBytes = vfsCacheBytes ?? 0;
+    const thumbBytes = 148 * 1024 * 1024;
+    return CleanupReport(
+      suggestions: <CleanupSuggestion>[
+        if (dups.groups.isNotEmpty)
+          CleanupSuggestion(
+            id: 'cleanup_duplicates',
+            category: CleanupCategory.duplicates,
+            title: 'Duplicate files (${dups.groups.length} groups)',
+            reason: 'Matching files found in index.',
+            reclaimableBytes: dups.totalReclaimableBytes,
+            totalBytes: dups.totalReclaimableBytes,
+            itemCount: dups.groups.fold<int>(
+              0,
+              (s, g) => s + g.removableFiles.length,
+            ),
+            isInformationalOnly: false,
+            canMoveToTrash: true,
+            targetFileIds: <String>[
+              for (final g in dups.groups)
+                for (final f in g.removableFiles) f.id,
+            ],
+            targetItems: <CleanupItemRef>[
+              for (final g in dups.groups)
+                for (final f in g.removableFiles)
+                  CleanupItemRef(
+                    id: f.id,
+                    name: f.name,
+                    relPath: f.relPath,
+                    size: f.size,
+                    modifiedTime: f.modifiedTime,
+                    mimeType: f.mimeType,
+                  ),
+            ],
+          ),
+        if (vfsBytes > 0)
+          CleanupSuggestion(
+            id: 'cleanup_vfs_cache',
+            category: CleanupCategory.rcloneVfsCache,
+            title: 'rclone VFS streaming cache',
+            reason: 'Local cached video chunks on disk.',
+            reclaimableBytes: vfsBytes,
+            totalBytes: vfsBytes,
+            itemCount: 1,
+            isInformationalOnly: false,
+            canClearLocalCache: true,
+          ),
+        CleanupSuggestion(
+          id: 'info_largest_files',
+          category: CleanupCategory.largestFiles,
+          title: 'Largest files',
+          reason: 'Informational only — never recommended for removal.',
+          reclaimableBytes: 0,
+          totalBytes: largest.take(topInformationalLimit).fold<int>(
+            0,
+            (s, f) => s + f.size,
+          ),
+          itemCount: largest.take(topInformationalLimit).length,
+          isInformationalOnly: true,
+        ),
+        CleanupSuggestion(
+          id: 'info_oldest_files',
+          category: CleanupCategory.oldestFiles,
+          title: 'Oldest files',
+          reason: 'Informational only — never recommended for removal.',
+          reclaimableBytes: 0,
+          totalBytes: oldest.take(topInformationalLimit).fold<int>(
+            0,
+            (s, f) => s + f.size,
+          ),
+          itemCount: oldest.take(topInformationalLimit).length,
+          isInformationalOnly: true,
+        ),
+      ],
+      duplicates: dups,
+      emptyFolders: const <DriveFolder>[],
+      driveTrashBytes: _videos
+          .where((v) => v.trashed)
+          .fold<int>(0, (s, v) => s + v.size),
+      driveTrashCount: _videos.where((v) => v.trashed).length,
+      vfsCacheBytes: vfsBytes,
+      thumbnailCacheBytes: thumbBytes,
+      thumbnailCacheFiles: live.where((v) => v.hasThumb).length,
+      orphanedThumbnailBytes: 0,
+      orphanedThumbnailFiles: 0,
+      largestFiles: largest.take(topInformationalLimit).toList(),
+      oldestFiles: oldest.take(topInformationalLimit).toList(),
+      totalReclaimableBytes: dups.totalReclaimableBytes + vfsBytes + thumbBytes,
+      lastSync: '2026-11-26T18:30:00Z',
+      elapsedMs: 3,
+    );
+  }
+
+  @override
+  Future<int> clearThumbnailCache({bool orphanedOnly = false}) async {
+    clearThumbnailCacheCalls++;
+    return clearedThumbnailFreedBytes;
   }
 
   @override

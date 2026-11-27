@@ -1,0 +1,476 @@
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+import '../core/models/drive_models.dart';
+import '../core/platform/host_platform_bridge.dart';
+import '../core/tasks/task_models.dart';
+import 'library_database.dart';
+import 'path_utils.dart';
+import 'task_centre.dart';
+
+const String thumbQualityKind = 'thumb_quality';
+const double badThumbnailScoreThreshold = 0.35;
+const int maxFrameSampleReadBytes = 20 * 1024 * 1024;
+const List<double> defaultSamplePositions = <double>[0.1, 0.25, 0.5, 0.75, 0.9];
+
+String thumbQualityKey(String fileId) => 'thumb_quality:$fileId';
+
+/// Queues thumbnail quality scoring (and bad-frame replacement) on [TaskCentre].
+TaskRecord enqueueThumbnailQuality(
+  TaskCentre centre,
+  String fileId, {
+  TaskClass cls = TaskClass.maintenance,
+  int priority = 0,
+}) => centre.enqueue(
+  thumbQualityKind,
+  key: thumbQualityKey(fileId),
+  cls: cls,
+  priority: priority,
+  persistent: false,
+  args: <String, Object?>{'fileId': fileId},
+);
+
+/// Scores cached thumbnails via [HostPlatformBridge.scoreThumbnail], persists
+/// `thumb_score` & `phash` in `file_local`, and samples up to 5 frames
+/// (`<= 20 MB`) via `sampleVideoFrames` when a thumbnail scores `< 0.35`.
+///
+/// Falls back to the existing Drive thumbnail if the container is unsupported
+/// or local video sampling fails.
+class ThumbnailQualityRunner implements TaskRunner {
+  ThumbnailQualityRunner({
+    required this.dbPath,
+    required this.thumbsDirPath,
+    required this.mountDir,
+    required this.hostBridge,
+    this.onThumbnailUpdated,
+    this.resolveLocalPath,
+  });
+
+  final String dbPath;
+  final String thumbsDirPath;
+  final String Function() mountDir;
+  final HostPlatformBridge hostBridge;
+  void Function(String fileId)? onThumbnailUpdated;
+  final Future<String?> Function(String fileId, String relPath)?
+  resolveLocalPath;
+
+  Database? _db;
+  bool _closed = false;
+
+  @override
+  String get kind => thumbQualityKind;
+
+  @override
+  Future<void> run(TaskRecord t, TaskContext ctx) async {
+    final fileId = t.args['fileId'] as String?;
+    if (fileId == null || fileId.isEmpty) return;
+
+    final thumbPath = p.join(thumbsDirPath, '$fileId.jpg');
+    final thumbFile = File(thumbPath);
+    if (!thumbFile.existsSync()) return;
+
+    final db = _conn();
+    final row = withSqliteBusyRetry(
+      () => db.select(
+        'SELECT rel_path, mime_type, modified_time FROM files WHERE id = ?',
+        [fileId],
+      ),
+    ).firstOrNull;
+    if (row == null) return;
+
+    if (ctx.isCancelled) throw const TaskError('Cancelled');
+
+    final score = await hostBridge.scoreThumbnail(thumbPath);
+    if (score == null) return;
+
+    _saveQuality(
+      db,
+      fileId: fileId,
+      score: score.score,
+      phash: score.phash,
+      status: 'ok',
+    );
+    ctx.progress(0.5);
+
+    final isBad = score.isBad || score.score < badThumbnailScoreThreshold;
+    final mimeType = (row['mime_type'] as String?) ?? '';
+    if (!isBad || !mimeType.startsWith('video/')) {
+      ctx.progress(1.0);
+      return;
+    }
+
+    if (ctx.isCancelled) throw const TaskError('Cancelled');
+
+    final relPath = (row['rel_path'] as String?) ?? '';
+    final videoPath = await _resolve(fileId, relPath);
+    if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+      ctx.progress(1.0);
+      return;
+    }
+
+    final tmpPath = p.join(thumbsDirPath, '.$fileId.quality.jpg.tmp');
+    final tmpFile = File(tmpPath);
+    try {
+      final sampled = await hostBridge.sampleVideoFrames(
+        videoPath: videoPath,
+        destPath: tmpPath,
+      );
+
+      if (ctx.isCancelled) {
+        _deleteIfExists(tmpFile);
+        throw const TaskError('Cancelled');
+      }
+
+      if (sampled.success &&
+          !sampled.unsupported &&
+          tmpFile.existsSync() &&
+          sampled.bestScore > score.score) {
+        await tmpFile.rename(thumbPath);
+        _saveQuality(
+          db,
+          fileId: fileId,
+          score: sampled.bestScore,
+          phash: sampled.phash,
+          status: 'ok',
+          modifiedTime: row['modified_time'] as String?,
+        );
+        onThumbnailUpdated?.call(fileId);
+      } else {
+        // Unsupported container or no better frame: keep the Drive thumbnail.
+        _deleteIfExists(tmpFile);
+      }
+    } finally {
+      _deleteIfExists(tmpFile);
+    }
+    ctx.progress(1.0);
+  }
+
+  Future<String?> _resolve(String fileId, String relPath) {
+    final custom = resolveLocalPath;
+    if (custom != null) return custom(fileId, relPath);
+    final mount = mountDir();
+    return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
+  }
+
+  void _saveQuality(
+    Database db, {
+    required String fileId,
+    required double score,
+    required int phash,
+    required String status,
+    String? modifiedTime,
+  }) {
+    withSqliteBusyRetry(() {
+      db.execute(
+        '''
+        INSERT INTO file_local(
+          file_id, thumb_status, thumb_modified, thumb_score, phash
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(file_id) DO UPDATE SET
+          thumb_status = excluded.thumb_status,
+          thumb_modified = COALESCE(excluded.thumb_modified, file_local.thumb_modified),
+          thumb_score = excluded.thumb_score,
+          phash = excluded.phash
+        ''',
+        [fileId, status, modifiedTime, score, phash],
+      );
+    });
+  }
+
+  Database _conn() {
+    if (_closed) throw const TaskError('Closed');
+    return _db ??= openLibraryDatabase(dbPath);
+  }
+
+  @override
+  Future<void> cancel(TaskRecord t) async {}
+
+  @override
+  Future<TaskState> reattach(TaskRecord t) async => TaskState.queued;
+
+  void close() {
+    _closed = true;
+    _db?.close();
+    _db = null;
+  }
+}
+
+/// Interactive custom thumbnail extraction and replacement service.
+class ThumbnailQualityService {
+  ThumbnailQualityService({
+    required this.db,
+    required this.thumbsDirPath,
+    required this.mountDir,
+    required this.hostBridge,
+    this.onThumbnailUpdated,
+    this.resolveLocalPath,
+  });
+
+  final LibraryDatabase db;
+  final String thumbsDirPath;
+  final String Function() mountDir;
+  final HostPlatformBridge hostBridge;
+  void Function(String fileId)? onThumbnailUpdated;
+  final Future<String?> Function(String fileId, String relPath)?
+  resolveLocalPath;
+
+  String get _candidatesDir => p.join(thumbsDirPath, '.candidates');
+
+  Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) async {
+    final row = withSqliteBusyRetry(
+      () => db.database.select(
+        '''
+        SELECT f.id, COALESCE(l.thumb_status, 'pending') AS thumb_status,
+               l.thumb_score, l.phash
+        FROM files f
+        LEFT JOIN file_local l ON l.file_id = f.id
+        WHERE f.id = ?
+        ''',
+        [fileId],
+      ),
+    ).firstOrNull;
+    if (row == null) return null;
+
+    final status = (row['thumb_status'] as String?) ?? 'pending';
+    var score = (row['thumb_score'] as num?)?.toDouble();
+    var phash = row['phash'] as int?;
+    final thumbPath = p.join(thumbsDirPath, '$fileId.jpg');
+    final exists = File(thumbPath).existsSync();
+    var reason = '';
+
+    if (score == null && exists) {
+      final scored = await hostBridge.scoreThumbnail(thumbPath);
+      if (scored != null) {
+        score = scored.score;
+        phash = scored.phash;
+        reason = scored.reason;
+        db.upsertThumbQuality(
+          fileId,
+          thumbStatus: status,
+          thumbScore: score,
+          phash: phash,
+        );
+      }
+    }
+
+    return ThumbnailScoreInfo(
+      fileId: fileId,
+      thumbStatus: status,
+      score: score,
+      isBad: score != null && score < badThumbnailScoreThreshold,
+      phash: phash,
+      reason: reason,
+      thumbPath: exists ? thumbPath : null,
+    );
+  }
+
+  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
+    String fileId, {
+    List<double> positions = defaultSamplePositions,
+  }) async {
+    final row = withSqliteBusyRetry(
+      () => db.database.select(
+        'SELECT rel_path, duration_ms FROM files WHERE id = ?',
+        [fileId],
+      ),
+    ).firstOrNull;
+    if (row == null) return const <ThumbnailCandidate>[];
+
+    final relPath = (row['rel_path'] as String?) ?? '';
+    final durationMs = (row['duration_ms'] as int?) ?? 0;
+    if (durationMs <= 0) return const <ThumbnailCandidate>[];
+
+    final videoPath = await _resolve(fileId, relPath);
+    if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+      return const <ThumbnailCandidate>[];
+    }
+
+    final dir = Directory(_candidatesDir);
+    if (!dir.existsSync()) {
+      dir.createSync(recursive: true);
+    }
+
+    final out = <ThumbnailCandidate>[];
+    for (final pos in positions) {
+      final clamped = pos.clamp(0.0, 1.0);
+      final tsMs = (durationMs * clamped).round();
+      final dest = p.join(_candidatesDir, '${fileId}_$tsMs.jpg');
+      final ok = await hostBridge.extractFrameAt(
+        videoPath: videoPath,
+        timestampMs: tsMs,
+        destPath: dest,
+      );
+      if (!ok || !File(dest).existsSync()) continue;
+      final scored = await hostBridge.scoreThumbnail(dest);
+      out.add(
+        ThumbnailCandidate(
+          timestampMs: tsMs,
+          position: clamped,
+          filePath: dest,
+          score: scored?.score,
+          phash: scored?.phash,
+        ),
+      );
+    }
+    return out;
+  }
+
+  Future<ThumbnailCandidate?> extractThumbnailAt(
+    String fileId,
+    int timestampMs,
+  ) async {
+    final row = withSqliteBusyRetry(
+      () => db.database.select(
+        'SELECT rel_path, duration_ms FROM files WHERE id = ?',
+        [fileId],
+      ),
+    ).firstOrNull;
+    if (row == null) return null;
+
+    final relPath = (row['rel_path'] as String?) ?? '';
+    final durationMs = (row['duration_ms'] as int?) ?? 0;
+    final videoPath = await _resolve(fileId, relPath);
+    if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+      return null;
+    }
+
+    final dir = Directory(_candidatesDir);
+    if (!dir.existsSync()) {
+      dir.createSync(recursive: true);
+    }
+    final dest = p.join(_candidatesDir, '${fileId}_$timestampMs.jpg');
+    final ok = await hostBridge.extractFrameAt(
+      videoPath: videoPath,
+      timestampMs: timestampMs,
+      destPath: dest,
+    );
+    if (!ok || !File(dest).existsSync()) return null;
+
+    final scored = await hostBridge.scoreThumbnail(dest);
+    return ThumbnailCandidate(
+      timestampMs: timestampMs,
+      position: durationMs > 0 ? (timestampMs / durationMs).clamp(0.0, 1.0) : 0.0,
+      filePath: dest,
+      score: scored?.score,
+      phash: scored?.phash,
+    );
+  }
+
+  Future<ThumbnailScoreInfo?> setCustomThumbnail(
+    String fileId, {
+    String? sourceImagePath,
+    int? timestampMs,
+  }) async {
+    if ((sourceImagePath == null || sourceImagePath.isEmpty) &&
+        timestampMs == null) {
+      throw ArgumentError(
+        'Either sourceImagePath or timestampMs must be provided.',
+      );
+    }
+
+    final thumbsDir = Directory(thumbsDirPath);
+    if (!thumbsDir.existsSync()) {
+      thumbsDir.createSync(recursive: true);
+    }
+
+    final destPath = p.join(thumbsDirPath, '$fileId.jpg');
+    final tmpPath = p.join(thumbsDirPath, '.$fileId.custom.jpg.tmp');
+    final tmpFile = File(tmpPath);
+
+    try {
+      if (sourceImagePath != null && sourceImagePath.isNotEmpty) {
+        final src = File(sourceImagePath);
+        if (!src.existsSync()) {
+          throw FileSystemException('Custom thumbnail not found', sourceImagePath);
+        }
+        await src.copy(tmpPath);
+      } else {
+        final row = withSqliteBusyRetry(
+          () => db.database.select('SELECT rel_path FROM files WHERE id = ?', [
+            fileId,
+          ]),
+        ).firstOrNull;
+        if (row == null) return null;
+        final relPath = (row['rel_path'] as String?) ?? '';
+        final videoPath = await _resolve(fileId, relPath);
+        if (videoPath == null ||
+            videoPath.isEmpty ||
+            !File(videoPath).existsSync()) {
+          return null;
+        }
+        final ok = await hostBridge.extractFrameAt(
+          videoPath: videoPath,
+          timestampMs: timestampMs!,
+          destPath: tmpPath,
+        );
+        if (!ok || !tmpFile.existsSync()) {
+          _deleteIfExists(tmpFile);
+          return null;
+        }
+      }
+
+      await tmpFile.rename(destPath);
+      final scored = await hostBridge.scoreThumbnail(destPath);
+      final modRow = withSqliteBusyRetry(
+        () => db.database.select(
+          'SELECT modified_time FROM files WHERE id = ?',
+          [fileId],
+        ),
+      ).firstOrNull;
+      db.upsertThumbQuality(
+        fileId,
+        thumbStatus: 'ok',
+        thumbModified: modRow?['modified_time'] as String?,
+        thumbScore: scored?.score,
+        phash: scored?.phash,
+      );
+      _cleanupCandidates(fileId);
+      onThumbnailUpdated?.call(fileId);
+
+      return ThumbnailScoreInfo(
+        fileId: fileId,
+        thumbStatus: 'ok',
+        score: scored?.score,
+        isBad: scored != null && scored.score < badThumbnailScoreThreshold,
+        phash: scored?.phash,
+        reason: scored?.reason ?? '',
+        thumbPath: destPath,
+      );
+    } finally {
+      _deleteIfExists(tmpFile);
+    }
+  }
+
+  Future<String?> _resolve(String fileId, String relPath) {
+    final custom = resolveLocalPath;
+    if (custom != null) return custom(fileId, relPath);
+    final mount = mountDir();
+    return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
+  }
+
+  void _cleanupCandidates(String fileId) {
+    final dir = Directory(_candidatesDir);
+    if (!dir.existsSync()) return;
+    final prefix = '${fileId}_';
+    try {
+      for (final entity in dir.listSync(followLinks: false)) {
+        if (entity is File && p.basename(entity.path).startsWith(prefix)) {
+          _deleteIfExists(entity);
+        }
+      }
+    } on FileSystemException {
+      // Ignore cleanup errors.
+    }
+  }
+}
+
+void _deleteIfExists(File file) {
+  try {
+    if (file.existsSync()) file.deleteSync();
+  } on FileSystemException {
+    // Ignore transient file cleanup error.
+  }
+}

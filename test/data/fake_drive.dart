@@ -46,6 +46,14 @@ class FakeDrive {
   /// Bodies of permission create requests' `sendNotificationEmail`.
   final notified = <bool>[];
 
+  /// Answer for `GET about?fields=storageQuota`.
+  Map<String, Object?> storageQuota = <String, Object?>{
+    'limit': '2199023255552',
+    'usage': '0',
+    'usageInDrive': '0',
+    'usageInDriveTrash': '0',
+  };
+
   var _nextId = 0;
   var _nextPermission = 0;
 
@@ -98,6 +106,9 @@ class FakeDrive {
       return _json({
         'ids': [for (var i = 0; i < n; i++) 'gen${_nextId++}'],
       });
+    }
+    if (m == 'GET' && seg.join('/') == 'about') {
+      return _json({'storageQuota': storageQuota});
     }
     if (m == 'POST' && seg.length == 1) {
       return _create(body['id'] as String?, body, body['parents'] as List?);

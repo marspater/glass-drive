@@ -1,4 +1,5 @@
 import '../models/drive_models.dart';
+import '../tasks/task_models.dart';
 
 abstract class DriveLibraryService {
   String get thumbsDirPath;
@@ -32,6 +33,63 @@ abstract class DriveLibraryService {
   /// when none were saved.
   Future<Map<String, Object?>> getViewPrefs();
   Future<void> saveViewPrefs(Map<String, Object?> prefs);
+
+  // ---- Phase 7: Duplicates, Thumbnail Quality, Storage Analytics & Cleanup ----
+
+  Future<DuplicateScanResult> scanDuplicates({
+    bool includeVisuallySimilar = true,
+    int maxHammingDistance = 10,
+  });
+
+  Future<TaskRecord> queueDuplicateHashVerification(
+    List<String> fileIds, {
+    TaskClass cls = TaskClass.maintenance,
+    int priority = 0,
+  });
+
+  Future<List<TaskRecord>> queueThumbnailQualityScan({
+    List<String>? fileIds,
+    TaskClass cls = TaskClass.maintenance,
+    int priority = 0,
+  });
+
+  Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId);
+
+  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
+    String fileId, {
+    List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+  });
+
+  Future<ThumbnailCandidate?> extractThumbnailAt(
+    String fileId,
+    int timestampMs,
+  );
+
+  Future<ThumbnailScoreInfo?> setCustomThumbnail(
+    String fileId, {
+    String? sourceImagePath,
+    int? timestampMs,
+  });
+
+  Future<StorageAnalyticsReport> getStorageAnalytics({
+    int topFoldersLimit = 10,
+  });
+
+  Future<List<StorageSnapshot>> getStorageSnapshots({int limit = 90});
+
+  Future<DriveStorageQuota?> getDriveQuota({bool forceRefresh = false});
+
+  Future<TaskRecord> queueStorageSnapshot({
+    TaskClass cls = TaskClass.maintenance,
+    int priority = 0,
+  });
+
+  Future<CleanupReport> getCleanupReport({
+    int? vfsCacheBytes,
+    int topInformationalLimit = 20,
+  });
+
+  Future<int> clearThumbnailCache({bool orphanedOnly = false});
 
   Future<void> dispose();
 }

@@ -20,6 +20,21 @@ abstract class HostPlatformBridge {
   Future<void> setWindowTitle(String title);
   Future<void> performWindowDrag();
 
+  Future<ThumbnailScoreResult?> scoreThumbnail(String path);
+
+  Future<VideoFrameSampleResult> sampleVideoFrames({
+    required String videoPath,
+    required String destPath,
+    List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+    int maxBytes = 20 * 1024 * 1024,
+  });
+
+  Future<bool> extractFrameAt({
+    required String videoPath,
+    required int timestampMs,
+    required String destPath,
+  });
+
   Widget buildGlassSurface({
     required GlassVariant variant,
     required BorderRadius borderRadius,

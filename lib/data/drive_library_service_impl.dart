@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
@@ -6,15 +7,23 @@ import 'package:path/path.dart' as p;
 
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
+import '../core/platform/host_platform_bridge.dart';
+import '../core/platform/macos_host_bridge.dart';
 import '../core/services/drive_library_service.dart';
 import '../core/tasks/task_models.dart';
+import 'cleanup_assistant.dart';
+import 'drive_api_client.dart';
 import 'drive_rate_gate.dart';
 import 'drive_sync_isolate.dart';
+import 'duplicate_finder.dart';
 import 'library_database.dart';
 import 'path_utils.dart';
+import 'rclone_config.dart';
 import 'rclone_downloader.dart';
+import 'storage_analytics.dart';
 import 'task_centre.dart';
 import 'thumbnail_fetcher.dart';
+import 'thumbnail_quality_runner.dart';
 
 DriveLibraryService createDriveLibraryService() => DriveLibraryServiceImpl();
 
@@ -31,6 +40,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     String? rcloneConfPath,
     String? downloadsDirPath,
     String rcloneBin = '/opt/homebrew/bin/rclone',
+    this.hostBridge,
+    this.driveApiClient,
+    this.onThumbnailUpdated,
   }) : _dbPath = dbPath ?? _defaultDbPath(),
        _thumbsDirPath = thumbsDirPath ?? _defaultThumbsDirPath(),
        _mountDirPath = mountDirPath ?? _defaultMountDirPath(),
@@ -63,11 +75,23 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   int _quietFailures = 0;
   int _pollsToSkip = 0;
   ThumbnailRunner? _thumbnails;
+  ContentHashRunner? _contentHashes;
+  ThumbnailQualityRunner? _thumbQualityRunner;
+  SnapshotRunner? _snapshotRunner;
 
   /// Once set, syncs leave thumbnails to this centre as Maintenance work
   /// (register [createThumbnailRunner]'s runner with it) instead of
   /// fetching them in the sync isolate.
   TaskCentre? taskCentre;
+
+  /// Host bridge used for thumbnail quality scoring & video frame extraction.
+  HostPlatformBridge? hostBridge;
+
+  /// Drive API client used to refresh `about?fields=storageQuota`.
+  DriveApiClient? driveApiClient;
+
+  /// Called when a custom or re-sampled thumbnail lands at `<fileId>.jpg`.
+  void Function(String fileId)? onThumbnailUpdated;
 
   /// The runner for the `thumbnail` tasks this service enqueues.
   ThumbnailRunner createThumbnailRunner(DriveRateGate rateGate) =>
@@ -77,6 +101,45 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         auth: () => (_rcloneConfPath, _remoteName),
         rateGate: rateGate,
       );
+
+  /// The runner for Stage 3 opt-in duplicate content hash verification.
+  ContentHashRunner createContentHashRunner({
+    Future<String?> Function(String fileId, String relPath)? resolveLocalPath,
+  }) =>
+      _contentHashes ??= ContentHashRunner(
+        dbPath: _dbPath,
+        mountDir: () => _mountDirPath,
+        resolveLocalPath: resolveLocalPath,
+      );
+
+  /// The runner for thumbnail quality scoring and bad-frame replacement.
+  ThumbnailQualityRunner createThumbnailQualityRunner({
+    HostPlatformBridge? bridge,
+    void Function(String fileId)? onUpdated,
+    Future<String?> Function(String fileId, String relPath)? resolveLocalPath,
+  }) =>
+      _thumbQualityRunner ??= ThumbnailQualityRunner(
+        dbPath: _dbPath,
+        thumbsDirPath: _thumbsDirPath,
+        mountDir: () => _mountDirPath,
+        hostBridge: bridge ?? (hostBridge ??= MacosHostBridge()),
+        onThumbnailUpdated: onUpdated ?? onThumbnailUpdated,
+        resolveLocalPath: resolveLocalPath,
+      );
+
+  /// The runner for daily `snapshots` persistence.
+  SnapshotRunner createSnapshotRunner({DateTime Function()? now}) =>
+      _snapshotRunner ??= SnapshotRunner(dbPath: _dbPath, now: now);
+
+  /// All Phase 7 [TaskRunner]s to register with [TaskCentre].
+  List<TaskRunner> createPhase7Runners({
+    HostPlatformBridge? bridge,
+    void Function(String fileId)? onUpdated,
+  }) => <TaskRunner>[
+    createContentHashRunner(),
+    createThumbnailQualityRunner(bridge: bridge, onUpdated: onUpdated),
+    createSnapshotRunner(),
+  ];
 
   static String get _home => requireHomeDir();
 
@@ -312,6 +375,166 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     _db.saveViewPrefs(prefs);
   }
 
+  TaskCentre _requireTaskCentre() {
+    final centre = taskCentre;
+    if (centre == null) {
+      throw StateError('TaskCentre is required for background Phase 7 tasks.');
+    }
+    return centre;
+  }
+
+  ThumbnailQualityService _thumbQualityService() => ThumbnailQualityService(
+    db: _db,
+    thumbsDirPath: _thumbsDirPath,
+    mountDir: () => _mountDirPath,
+    hostBridge: hostBridge ??= MacosHostBridge(),
+    onThumbnailUpdated: onThumbnailUpdated,
+  );
+
+  @override
+  Future<DuplicateScanResult> scanDuplicates({
+    bool includeVisuallySimilar = true,
+    int maxHammingDistance = 10,
+  }) async => DuplicateFinder(_db.database).scan(
+    includeVisuallySimilar: includeVisuallySimilar,
+    maxHammingDistance: maxHammingDistance,
+  );
+
+  @override
+  Future<TaskRecord> queueDuplicateHashVerification(
+    List<String> fileIds, {
+    TaskClass cls = TaskClass.maintenance,
+    int priority = 0,
+  }) async => enqueueContentHashVerification(
+    _requireTaskCentre(),
+    fileIds,
+    cls: cls,
+    priority: priority,
+  );
+
+  @override
+  Future<List<TaskRecord>> queueThumbnailQualityScan({
+    List<String>? fileIds,
+    TaskClass cls = TaskClass.maintenance,
+    int priority = 0,
+  }) async {
+    final centre = _requireTaskCentre();
+    final ids = fileIds ?? _db.getUnscoredThumbnailIds();
+    if (ids.isEmpty) return const <TaskRecord>[];
+    final tasks = <TaskRecord>[];
+    centre.batch(() {
+      for (final id in ids) {
+        tasks.add(
+          enqueueThumbnailQuality(centre, id, cls: cls, priority: priority),
+        );
+      }
+    });
+    return tasks;
+  }
+
+  @override
+  Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) =>
+      _thumbQualityService().getThumbnailScore(fileId);
+
+  @override
+  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
+    String fileId, {
+    List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+  }) => _thumbQualityService().extractThumbnailCandidates(
+    fileId,
+    positions: positions,
+  );
+
+  @override
+  Future<ThumbnailCandidate?> extractThumbnailAt(
+    String fileId,
+    int timestampMs,
+  ) => _thumbQualityService().extractThumbnailAt(fileId, timestampMs);
+
+  @override
+  Future<ThumbnailScoreInfo?> setCustomThumbnail(
+    String fileId, {
+    String? sourceImagePath,
+    int? timestampMs,
+  }) => _thumbQualityService().setCustomThumbnail(
+    fileId,
+    sourceImagePath: sourceImagePath,
+    timestampMs: timestampMs,
+  );
+
+  @override
+  Future<StorageAnalyticsReport> getStorageAnalytics({
+    int topFoldersLimit = 10,
+  }) async => StorageAnalyticsService(
+    _db.database,
+  ).loadReport(topFoldersLimit: topFoldersLimit);
+
+  @override
+  Future<List<StorageSnapshot>> getStorageSnapshots({int limit = 90}) async =>
+      StorageAnalyticsService(_db.database).getSnapshots(limit: limit);
+
+  @override
+  Future<DriveStorageQuota?> getDriveQuota({bool forceRefresh = false}) async {
+    final analytics = StorageAnalyticsService(_db.database);
+    final cached = analytics.getCachedQuota();
+    if (!forceRefresh && cached != null) {
+      return cached;
+    }
+
+    var client = driveApiClient;
+    if (client == null && File(_rcloneConfPath).existsSync()) {
+      client = driveApiClient = DriveApiClient(
+        tokens: GoogleTokenManager(
+          rcloneConfPath: _rcloneConfPath,
+          remoteName: _remoteName,
+        ),
+        gate: DriveRateGate(),
+      );
+    }
+    if (client == null) return cached;
+
+    try {
+      final fresh = await client.getStorageQuota();
+      analytics.saveCachedQuota(fresh);
+      return fresh;
+    } on Object catch (e) {
+      AppLogger.instance.warn(
+        'DriveLibraryService',
+        'Failed to refresh Drive quota: $e',
+      );
+      return cached;
+    }
+  }
+
+  @override
+  Future<TaskRecord> queueStorageSnapshot({
+    TaskClass cls = TaskClass.maintenance,
+    int priority = 0,
+  }) async => enqueueStorageSnapshot(
+    _requireTaskCentre(),
+    cls: cls,
+    priority: priority,
+  );
+
+  @override
+  Future<CleanupReport> getCleanupReport({
+    int? vfsCacheBytes,
+    int topInformationalLimit = 20,
+  }) async => CleanupAssistant(
+    _db.database,
+    thumbsDirPath: _thumbsDirPath,
+  ).buildReport(
+    vfsCacheBytes: vfsCacheBytes ?? 0,
+    topInformationalLimit: topInformationalLimit,
+  );
+
+  @override
+  Future<int> clearThumbnailCache({bool orphanedOnly = false}) async =>
+      CleanupAssistant(
+        _db.database,
+        thumbsDirPath: _thumbsDirPath,
+      ).clearThumbnailCache(orphanedOnly: orphanedOnly);
+
   @override
   Future<void> dispose() async {
     _disposed = true;
@@ -320,6 +543,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     _activeSyncIsolate = null;
     _db.close();
     _thumbnails?.close();
+    _contentHashes?.close();
+    _thumbQualityRunner?.close();
+    _snapshotRunner?.close();
     await _downloader.dispose();
     await _syncController.close();
   }

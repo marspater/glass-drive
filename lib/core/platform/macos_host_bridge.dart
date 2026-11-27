@@ -250,6 +250,99 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
+  Future<ThumbnailScoreResult?> scoreThumbnail(String path) async {
+    if (!_useNativePlatformViews || path.isEmpty) return null;
+    try {
+      final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
+        'scoreThumbnail',
+        <String, dynamic>{'path': path},
+      );
+      if (raw == null) return null;
+      final reason = (raw['reason'] as String?) ?? '';
+      if (reason == 'unreadable') return null;
+      final score = (raw['score'] as num?)?.toDouble();
+      final phash = (raw['phash'] as num?)?.toInt();
+      if (score == null || phash == null) return null;
+      return ThumbnailScoreResult(
+        score: score.clamp(0.0, 1.0),
+        isBad: (raw['isBad'] as bool?) ?? score < 0.35,
+        phash: phash,
+        reason: reason,
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  @override
+  Future<VideoFrameSampleResult> sampleVideoFrames({
+    required String videoPath,
+    required String destPath,
+    List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+    int maxBytes = 20 * 1024 * 1024,
+  }) async {
+    if (!_useNativePlatformViews || videoPath.isEmpty || destPath.isEmpty) {
+      return const VideoFrameSampleResult(success: false, unsupported: true);
+    }
+    try {
+      final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
+        'sampleVideoFrames',
+        <String, dynamic>{
+          'videoPath': videoPath,
+          'positions': positions,
+          'maxBytes': maxBytes,
+          'destPath': destPath,
+        },
+      );
+      if (raw == null) {
+        return const VideoFrameSampleResult(success: false, unsupported: true);
+      }
+      return VideoFrameSampleResult(
+        success: (raw['success'] as bool?) ?? false,
+        bestScore: (raw['bestScore'] as num?)?.toDouble() ?? 0.0,
+        phash: (raw['phash'] as num?)?.toInt() ?? 0,
+        timestampMs: (raw['timestampMs'] as num?)?.toInt() ?? 0,
+        bytesRead: (raw['bytesRead'] as num?)?.toInt(),
+        unsupported: (raw['unsupported'] as bool?) ?? false,
+      );
+    } on MissingPluginException {
+      return const VideoFrameSampleResult(success: false, unsupported: true);
+    } on PlatformException {
+      return const VideoFrameSampleResult(success: false, unsupported: true);
+    }
+  }
+
+  @override
+  Future<bool> extractFrameAt({
+    required String videoPath,
+    required int timestampMs,
+    required String destPath,
+  }) async {
+    if (!_useNativePlatformViews || videoPath.isEmpty || destPath.isEmpty) {
+      return false;
+    }
+    try {
+      final raw = await _methodChannel.invokeMethod<Object?>(
+        'extractFrameAt',
+        <String, dynamic>{
+          'videoPath': videoPath,
+          'timestampMs': timestampMs,
+          'destPath': destPath,
+        },
+      );
+      if (raw is bool) return raw;
+      if (raw is Map) return raw['success'] == true;
+      return false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
   Widget buildGlassSurface({
     required GlassVariant variant,
     required BorderRadius borderRadius,
