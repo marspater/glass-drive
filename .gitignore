@@ -53,3 +53,6 @@ rclone.conf
 .env
 .env.*
 .claude/settings.local.json
+
+# Bug Hunter scan output and probe tests
+.bug-hunter/
