@@ -752,7 +752,12 @@ void main() {
         // Toggle star on active tab -> still zero queries for inactive tabs!
         library.recordedQueries.clear();
         await controller.toggleStar(controller.videos.first);
-        expect(library.recordedQueries, isEmpty);
+        // The active tab re-queries itself after the star settles; no other tab does.
+        expect(
+          library.recordedQueries.where((q) => q.scope != LibraryScope.myDrive),
+          isEmpty,
+        );
+        library.recordedQueries.clear();
 
         // Switching to Tab 2 (which was marked stale) refreshes Tab 2 lazily once,
         // while Tab 1 (still inactive) has still received zero queries.

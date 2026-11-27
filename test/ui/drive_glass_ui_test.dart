@@ -452,7 +452,11 @@ void main() {
         const cancelKey = Key('hud_cancel_download_vid_root_4k');
         const retryKey = Key('hud_retry_download_vid_root_4k');
         env.host.nextContextMenuResult = 'fast_download';
-        await tester.tap(find.byKey(cardKey), buttons: kSecondaryMouseButton);
+        // Right-click near the card's top-left: the "Copied" toast covers its centre.
+        await tester.tapAt(
+          tester.getTopLeft(find.byKey(cardKey)) + const Offset(24, 24),
+          buttons: kSecondaryMouseButton,
+        );
         await tester.pumpAndSettle();
         env.host.nextContextMenuResult = null;
         expect(env.library.startedDownloadVideoIds, <String>['vid_root_4k']);
