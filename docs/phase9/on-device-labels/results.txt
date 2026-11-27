@@ -1,0 +1,182 @@
+# Raw probe output, counts and timings only. Apple M5 (10 cores), 24 GB, macOS 27.2.1, 2026-11-27.
+# Load average is printed before each full pass. Sets in run order. A and B came from run.sh-style
+# scripts; C and D were direct probe invocations. A pass can hang (see B, D) and must be killed.
+
+######## A. 2026-11-26 first probe (old probe, no per-kind split; run.log)
+thumbs in cache: 3858  sample: 50  text level: accurate
+classify ms: first 78  mean 6.4  median 4.3  p95 14.2  mean-excl-first 4.9
+text ms:     first 26293  mean 540.8  median 12.0  p95 39.6  mean-excl-first 15.2
+wall 27.4 s  per-thumb 547.6 ms  projected all 3858: 35.2 min
+peak RSS 140 MB (start 12 MB)
+labels conf>=0.5: 48 (1.0/thumb), thumbs with >=1: 25, distinct: 16; conf>=0.2: 160
+text: thumbs with text 9, lines 15, chars 174
+       27.57 real         4.12 user         0.28 sys
+           146423808  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+         84829043410  instructions retired
+         18071275493  cycles elapsed
+           132645920  peak memory footprint
+thumbs in cache: 3858  sample: 50  text level: accurate
+classify ms: first 50  mean 6.3  median 4.6  p95 16.5  mean-excl-first 5.4
+text ms:     first 26  mean 14.9  median 13.0  p95 26.4  mean-excl-first 14.6
+wall 1.1 s  per-thumb 21.5 ms  projected all 3858: 1.4 min
+peak RSS 125 MB (start 12 MB)
+labels conf>=0.5: 54 (1.1/thumb), thumbs with >=1: 24, distinct: 17; conf>=0.2: 152
+text: thumbs with text 12, lines 17, chars 249
+        1.09 real         0.36 user         0.19 sys
+           131055616  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+          6567287967  instructions retired
+          2214239992  cycles elapsed
+           119292888  peak memory footprint
+thumbs in cache: 3858  sample: 50  text level: fast
+classify ms: first 46  mean 6.5  median 4.9  p95 15.5  mean-excl-first 5.7
+text ms:     first 22  mean 5.9  median 4.2  p95 14.0  mean-excl-first 5.5
+wall 0.6 s  per-thumb 12.6 ms  projected all 3858: 0.8 min
+peak RSS 112 MB (start 12 MB)
+labels conf>=0.5: 78 (1.6/thumb), thumbs with >=1: 27, distinct: 29; conf>=0.2: 190
+text: thumbs with text 12, lines 14, chars 121
+        0.64 real         0.27 user         0.09 sys
+           116998144  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+          5377584242  instructions retired
+          1411567817  cycles elapsed
+           110740344  peak memory footprint
+== images only
+thumbs in cache: 193  sample: 50  text level: accurate
+classify ms: first 50  mean 7.0  median 4.8  p95 16.8  mean-excl-first 6.1
+text ms:     first 41  mean 14.3  median 12.0  p95 26.5  mean-excl-first 13.7
+wall 1.1 s  per-thumb 21.7 ms  projected all 193: 0.1 min
+peak RSS 126 MB (start 9 MB)
+labels conf>=0.5: 80 (1.6/thumb), thumbs with >=1: 37, distinct: 25; conf>=0.2: 196
+text: thumbs with text 4, lines 6, chars 98
+== full cache
+Swift/ErrorType.swift:254: Fatal error: Error raised at top level: TextRecognition.CRImageReaderError.e5rtError("e5rt_execution_stream_operation_create_precompiled_compute_operation_with_options call failed", 13)
+time: command terminated abnormally
+       25.81 real         8.88 user         4.64 sys
+          1618378752  maximum resident set size
+        153100164682  instructions retired
+         52101167176  cycles elapsed
+          1194740160  peak memory footprint
+== full cache, autoreleasepool
+thumbs in cache: 3858  sample: 3858  text level: accurate
+classify ms: first 60  mean 14.5  median 12.3  p95 30.2  mean-excl-first 14.5
+text ms:     first 36061  mean 52.7  median 35.8  p95 91.6  mean-excl-first 43.4
+wall 263.5 s  per-thumb 68.3 ms  projected all 3858: 4.4 min
+peak RSS 167 MB (start 12 MB)
+labels conf>=0.5: 4502 (0.0/thumb), thumbs with >=1: 2042, distinct: 137; conf>=0.2: 13105
+failures: 0
+text: thumbs with text 1032, lines 1610, chars 21979
+      263.71 real        73.27 user        34.16 sys
+           175259648  maximum resident set size
+        539672035441  instructions retired
+        234139478520  cycles elapsed
+           133022896  peak memory footprint
+
+######## B. 2026-11-27 run.sh (first version). Full pass 1 hung: one text request blocked in
+# VNCRImageReaderDetector on a semaphore, 0% CPU, for 18 min, and was killed (process sample taken).
+== library: files by kind, and how many have a cached thumb
+ 902 image none
+ 211 image thumb
+ 102 other none
+  63 video none
+3626 video thumb
+== cold start: fresh executable name, 50 thumbs
+cache 3858  sample 50  text accurate  only any  pool true
+wall 97.3 s  per-thumb 1945.6 ms  cpu 14.1 s (282.3 ms/thumb)  first-text 92615 ms  peak RSS 86 MB
+cache 3858  sample 50  text accurate  only any  pool true
+wall 87.3 s  per-thumb 1747.0 ms  cpu 13.7 s (274.3 ms/thumb)  first-text 83207 ms  peak RSS 95 MB
+== same executable again (warm)
+cache 3858  sample 50  text accurate  only any  pool true
+wall 3.7 s  per-thumb 74.0 ms  cpu 1.6 s (32.7 ms/thumb)  first-text 141 ms  peak RSS 79 MB
+== cold start with all network denied to the process
+cache 3858  sample 50  text accurate  only any  pool true
+wall 101.8 s  per-thumb 2035.4 ms  cpu 15.9 s (317.3 ms/thumb)  first-text 97310 ms  peak RSS 99 MB
+[image] n 1  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 31.3/31.3  text ms med/p95 68.9/68.9  text ms by lines 0:68.9/68.9 1-3:- 4+:- (n 1/0/0)
+== image thumbs only, accurate then fast
+cache 211  sample 211  text accurate  only image  pool true
+wall 115.9 s  per-thumb 549.1 ms  cpu 19.2 s (91.1 ms/thumb)  first-text 105638 ms  peak RSS 100 MB
+[image] n 211  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 11.1/31.7  text ms med/p95 26.4/65.6  text ms by lines 0:25.8/63.0 1-3:44.7/105638.2 4+:- (n 201/10/0)
+  labelled(>=0.5) 157  labels 279  labels>=0.2 841  with-text 10  lines 14  chars 143  text-shares-a-name-token 0
+labels distinct 40  top-5 share 72%  median hits/label 2  labels with <5 files 32
+cache 211  sample 211  text fast  only image  pool true
+wall 7.8 s  per-thumb 36.7 ms  cpu 4.8 s (22.8 ms/thumb)  first-text 52 ms  peak RSS 70 MB
+[image] n 211  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 12.2/31.0  text ms med/p95 19.1/37.3  text ms by lines 0:19.0/38.8 1-3:20.5/25.0 4+:- (n 198/13/0)
+  labelled(>=0.5) 157  labels 279  labels>=0.2 841  with-text 13  lines 14  chars 51  text-shares-a-name-token 0
+labels distinct 40  top-5 share 72%  median hits/label 2  labels with <5 files 32
+== full cache pass 1; load averages: 27.01 23.72 16.79
+
+######## C. cold start with network denied, then 3 full passes (watchdog build; its strong capture inflated RSS to ~1 GB)
+== cold, network denied
+cache 3858  sample 50  text accurate  only any  pool true
+wall 37.6 s  per-thumb 752.4 ms  cpu 6.0 s (119.4 ms/thumb)  first-text 36304 ms  peak RSS 115 MB
+text requests over 5 s after the first: 0  cancelled after 120 s: 0
+[image] n 2  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 6.7/6.7  text ms med/p95 13.5/13.5  text ms by lines 0:13.5/13.5 1-3:- 4+:- (n 2/0/0)
+  labelled(>=0.5) 2  labels 3  labels>=0.2 10  with-text 0  lines 0  chars 0  text-shares-a-name-token 0
+[video] n 48  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 5.5/13.1  text ms med/p95 13.8/50.1  text ms by lines 0:11.6/29.2 1-3:23.3/50.1 4+:101.0/101.0 (n 35/11/2)
+  labelled(>=0.5) 23  labels 62  labels>=0.2 178  with-text 13  lines 28  chars 595  text-shares-a-name-token 1
+labels distinct 27  top-5 share 60%  median hits/label 1  labels with <5 files 25
+== full pass 1; load averages: 7.42 5.71 8.11
+cache 3858  sample 3858  text accurate  only any  pool true
+wall 89.6 s  per-thumb 23.2 ms  cpu 45.1 s (11.7 ms/thumb)  first-text 39 ms  peak RSS 958 MB
+text requests over 5 s after the first: 0  cancelled after 120 s: 0
+[image] n 211  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 5.9/10.0  text ms med/p95 13.3/22.5  text ms by lines 0:13.2/20.5 1-3:24.2/33.0 4+:- (n 201/10/0)
+  labelled(>=0.5) 157  labels 279  labels>=0.2 841  with-text 10  lines 14  chars 143  text-shares-a-name-token 0
+[other] n 21  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 5.5/6.8  text ms med/p95 12.8/27.4  text ms by lines 0:12.4/27.4 1-3:29.5/29.5 4+:23.7/23.7 (n 18/2/1)
+  labelled(>=0.5) 4  labels 10  labels>=0.2 44  with-text 3  lines 8  chars 100  text-shares-a-name-token 0
+[video] n 3626  long-edge px median 480 max 1280  failures 0
+  classify ms med/p95 5.5/7.1  text ms med/p95 14.6/28.6  text ms by lines 0:12.7/22.6 1-3:21.1/31.6 4+:31.5/61.1 (n 2609/964/53)
+  labelled(>=0.5) 1881  labels 4213  labels>=0.2 12220  with-text 1017  lines 1572  chars 20929  text-shares-a-name-token 56
+labels distinct 137  top-5 share 66%  median hits/label 3  labels with <5 files 80
+       89.66 real        29.24 user        15.86 sys
+== full pass 2; load averages: 4.43 5.05 7.61
+cache 3858  sample 3858  text accurate  only any  pool true
+wall 85.3 s  per-thumb 22.1 ms  cpu 43.9 s (11.4 ms/thumb)  first-text 32 ms  peak RSS 955 MB
+text requests over 5 s after the first: 0  cancelled after 120 s: 0
+[image] n 211  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 5.4/8.9  text ms med/p95 12.4/20.4  text ms by lines 0:12.3/18.9 1-3:22.5/25.1 4+:- (n 201/10/0)
+  labelled(>=0.5) 157  labels 279  labels>=0.2 841  with-text 10  lines 14  chars 143  text-shares-a-name-token 0
+[other] n 21  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 5.4/6.2  text ms med/p95 13.6/30.0  text ms by lines 0:13.3/30.0 1-3:33.0/33.0 4+:27.7/27.7 (n 18/2/1)
+  labelled(>=0.5) 4  labels 10  labels>=0.2 44  with-text 3  lines 8  chars 100  text-shares-a-name-token 0
+[video] n 3626  long-edge px median 480 max 1280  failures 0
+  classify ms med/p95 5.2/6.8  text ms med/p95 13.5/27.1  text ms by lines 0:11.9/21.5 1-3:20.6/30.6 4+:28.2/71.8 (n 2609/964/53)
+  labelled(>=0.5) 1881  labels 4213  labels>=0.2 12220  with-text 1017  lines 1573  chars 20954  text-shares-a-name-token 56
+labels distinct 137  top-5 share 66%  median hits/label 3  labels with <5 files 80
+       85.37 real        28.62 user        15.34 sys
+== full pass 3; load averages: 3.78 4.74 7.25
+cache 3858  sample 3858  text accurate  only any  pool true
+wall 91.8 s  per-thumb 23.8 ms  cpu 46.9 s (12.1 ms/thumb)  first-text 28 ms  peak RSS 986 MB
+text requests over 5 s after the first: 0  cancelled after 120 s: 0
+[image] n 211  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 5.9/7.7  text ms med/p95 13.5/20.7  text ms by lines 0:13.3/19.8 1-3:21.0/24.8 4+:- (n 201/10/0)
+  labelled(>=0.5) 157  labels 279  labels>=0.2 841  with-text 10  lines 14  chars 143  text-shares-a-name-token 0
+[other] n 21  long-edge px median 480 max 480  failures 0
+  classify ms med/p95 6.0/6.9  text ms med/p95 15.2/22.4  text ms by lines 0:14.9/22.4 1-3:30.0/30.0 4+:21.9/21.9 (n 18/2/1)
+  labelled(>=0.5) 4  labels 10  labels>=0.2 44  with-text 3  lines 8  chars 100  text-shares-a-name-token 0
+[video] n 3626  long-edge px median 480 max 1280  failures 0
+  classify ms med/p95 5.8/7.1  text ms med/p95 14.8/29.0  text ms by lines 0:13.4/21.8 1-3:21.3/31.5 4+:29.2/60.5 (n 2609/964/53)
+  labelled(>=0.5) 1881  labels 4213  labels>=0.2 12220  with-text 1017  lines 1573  chars 20954  text-shares-a-name-token 56
+labels distinct 137  top-5 share 66%  median hits/label 3  labels with <5 files 80
+       91.82 real        30.28 user        16.59 sys
+
+######## D. watchdog fixed (weak capture). First launch of the rebuilt binary hung again: text request
+# blocked on the same semaphore for >5 min at load 2.8, a cancel() after 120 s did not unblock it; killed.
+# Next launch of the same binary:
+ 5:25  up 3 days, 10:56, 1 user, load averages: 4.32 3.49 5.33
+cache 3858  sample 3858  text accurate  only any  pool true
+wall 84.0 s  per-thumb 21.8 ms  cpu 43.4 s (11.2 ms/thumb)  first-text 35 ms  peak RSS 156 MB
+text requests over 5 s after the first: 0  cancelled after 120 s: 0

@@ -1,0 +1,37 @@
+# 2026-11-27, MacBook Air M5, busy Mac; framebench timings vary run to run
+== traffic model (project.sql)
+frames|videos|gb_lo|gb_hi|pct_of_library|read_whole|hours_1_worker|hours_at_51MBs
+4|3689|222.0|253.0|22.5|2345|6.6|1.4
+8|3689|333.0|356.0|31.7|2648|10.9|1.9
+16|3689|492.0|508.0|45.3|2975|19.4|2.8
+== exact md5 copies
+82|169|22.0
+== hashbench
+frames=3626 avgJpegKB=22 medianLongEdge=480
+decode ms p50=0.31 p90=0.43 mean=0.33
+hash ms p50=0.166 p90=0.238 mean=0.172
+allpairs videos=3626 pairs=6572125 ms=31 (sink 69028)
+thumb dHash dist<=0: pairs sameMd5=30 differentMd5=9482
+thumb dHash dist<=4: pairs sameMd5=66 differentMd5=38941
+thumb dHash dist<=8: pairs sameMd5=75 differentMd5=68953
+distinct hashes=3235 top bucket sizes=[101, 70, 54, 23, 18] zeroHash=101
+== candidates
+T=0 pairs=184 videos=173 verify8frames_GB=21.2
+T=4 pairs=1892 videos=407 verify8frames_GB=51.0
+T=8 pairs=7607 videos=567 verify8frames_GB=70.1
+sameMd5 pairs with thumbs=84 withinT0=43 T4=68 T8=77
+excluded uniform-hash videos=256 direct8_GB=30.0
+== metadata
+thumbT8 pairs=7607 durMatch=130 durMatch+aspect=126
+durMatch pairs=27666 +aspect=14211 smallerOfPair videos=2295 GB=511.7
+durMatch+aspect with usable thumbs=12900 withinT4=97 withinT8=126
+strong pairs by thumb distance 0..8=[29, 23, 17, 8, 20, 5, 6, 13, 5] within200ms=100 chanceExpected=15.9
+strong verify 8 frames GB=24.6 whole GB=74.0
+strong (dur+aspect+thumbT8) videos=212 smallerOfPair=109 GB=34.3
+tight200ms pairs=5017 +aspect=2499 alsoThumbT8=100 videos=1925 verify8frames_GB=131.5
+aligned ms=33 hits=0
+anyframe8x8 ms=365 hits=0
+== framebench (synthetic local files)
+avc1 1920x1080 file=105.0MB frames=24 ms p50=8.0 p90=10.1 max=11.2
+hvc1 1920x1080 file=53.2MB frames=24 ms p50=6.2 p90=9.1 max=9.7
+hvc1 3840x2160 file=210.7MB frames=24 ms p50=25.5 p90=27.9 max=29.4
