@@ -14,6 +14,7 @@ unmeasured (the benchmark below records it), **[J]** judgement call.
 | vfs-read-chunk-streams | 0 [S] | 0 [S] | 0 | 0 |
 | vfs-read-ahead / buffer-size | 16M / 16M [S] | 16M / 16M [S] | 16M / 8M [U] | 16M / 16M [S] |
 | vfs-read-chunk-size-limit | 64M [S] | 64M | 64M | 64M |
+| dir-cache-time | 24h [J] (poll-interval 1m reports Drive changes) | 24h | 24h | 24h |
 | vfs-cache-max-size / max-age | 10G / 24h [S] | 10G / 24h [J] | 2G / 24h [J] | 20G / 72h [J] |
 | multi-thread-streams | 8 | 8 [U] | 2 [U] | 4 [U] |
 | transfer cap (maxConcurrentDownloads) | 2 | 3 [U] | 1 | 1 |

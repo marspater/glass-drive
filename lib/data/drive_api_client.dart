@@ -63,7 +63,10 @@ class DriveApiClient implements DriveItemProbe {
   final http.Client _client;
   final _rng = math.Random();
 
-  static final _deletable = RegExp(r'^files/[^/]+/permissions/[^/]+$');
+  // Drive ids are [A-Za-z0-9_-]; anything else (`..`, `%2F`) could re-route.
+  static final _deletable = RegExp(
+    r'^files/[A-Za-z0-9_-]+/permissions/[A-Za-z0-9_-]+$',
+  );
 
   /// Throws unless a DELETE of [path] (under `drive/v3/`) is allowed.
   static void checkDelete(String path) {
@@ -139,7 +142,9 @@ class DriveApiClient implements DriveItemProbe {
           e.status < 400 ||
           e.status >= 500 ||
           e.status == 401 ||
-          e.status == 404) {
+          e.status == 404 ||
+          (op.kind == OpKind.trash &&
+              op.after['requireEmptyFolder'] == true)) {
         rethrow;
       }
       DriveItemState? now;
@@ -167,10 +172,42 @@ class DriveApiClient implements DriveItemProbe {
         );
     if (op.kind == OpKind.trash && a['requireEmptyFolder'] == true) {
       return () async {
-        if (!await isFolderEmpty(op.fileId)) {
-          throw DriveWriteError('Folder is no longer empty; cleanup cancelled.', retryable: false);
+        const notEmpty = 'Folder is no longer empty; cleanup cancelled.';
+        final folder = await _send(
+          'GET',
+          'files/${Uri.encodeComponent(op.fileId)}',
+          query: {'fields': 'id,mimeType,trashed'},
+        );
+        if (folder['id'] != op.fileId || folder['mimeType'] != _folderMime) {
+          throw DriveWriteError(notEmpty, retryable: false);
         }
-        await patch({'trashed': true});
+        if (folder['trashed'] == false) {
+          if (await _hasLiveChildren(op.fileId)) {
+            throw DriveWriteError(notEmpty, retryable: false);
+          }
+          await patch({'trashed': true});
+        } else if (folder['trashed'] != true) {
+          throw DriveWriteError(notEmpty, retryable: false);
+        }
+        // A child added between the check and the trash went with it; also
+        // runs on retry/recovery when the folder was trashed on an earlier
+        // attempt whose post-trash check or restore failed.
+        final bool hasTrashedChild;
+        try {
+          hasTrashedChild = await _trashedWithFolder(op.fileId);
+        } catch (_) {
+          // Best-effort compensating restore before propagating the error.
+          // If this also fails, the op stays applied_local and retry/recovery
+          // re-enters here with folder['trashed'] == true.
+          try {
+            await patch({'trashed': false});
+          } catch (_) {}
+          rethrow;
+        }
+        if (hasTrashedChild) {
+          await patch({'trashed': false});
+          throw DriveWriteError(notEmpty, retryable: false);
+        }
       }();
     }
     return switch (op.kind) {
@@ -213,15 +250,23 @@ class DriveApiClient implements DriveItemProbe {
   // ---- sharing ----
 
   Future<List<DrivePermission>> permissions(String fileId) async {
-    final r = await _send(
-      'GET',
-      'files/$fileId/permissions',
-      query: {'fields': 'permissions($_permissionFields)'},
-    );
-    return [
-      for (final p in (r['permissions'] as List? ?? const []))
-        _permission(p as Map<String, dynamic>),
-    ];
+    final out = <DrivePermission>[];
+    String? page;
+    do {
+      final r = await _send(
+        'GET',
+        'files/$fileId/permissions',
+        query: {
+          'fields': 'nextPageToken,permissions($_permissionFields)',
+          'pageToken': ?page,
+        },
+      );
+      for (final p in (r['permissions'] as List? ?? const [])) {
+        out.add(_permission(p as Map<String, dynamic>));
+      }
+      page = r['nextPageToken'] as String?;
+    } while (page != null && page.isNotEmpty);
+    return out;
   }
 
   Future<String?> webViewLink(String fileId) async =>
@@ -255,27 +300,68 @@ class DriveApiClient implements DriveItemProbe {
   /// Verify that a folder has no live children. Fail closed on incomplete
   /// results or API errors; this is called only after cleanup confirmation.
   Future<bool> isFolderEmpty(String folderId) async {
-    final folder = await _send('GET', 'files/${Uri.encodeComponent(folderId)}',
-      query: {'fields': 'id,mimeType,trashed'});
-    if (folder['id'] != folderId || folder['mimeType'] != _folderMime || folder['trashed'] != false) return false;
+    final folder = await _send(
+      'GET',
+      'files/${Uri.encodeComponent(folderId)}',
+      query: {'fields': 'id,mimeType,trashed'},
+    );
+    if (folder['id'] != folderId ||
+        folder['mimeType'] != _folderMime ||
+        folder['trashed'] != false) {
+      return false;
+    }
+    return !await _hasLiveChildren(folderId);
+  }
+
+  /// Whether [folderId] currently has any non-trashed children. Fails closed
+  /// (returns true) on an incomplete listing.
+  Future<bool> _hasLiveChildren(String folderId) async {
+    final escaped = folderId.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+    String? page;
+    do {
+      final result = await _send(
+        'GET',
+        'files',
+        query: {
+          'q': "'$escaped' in parents and trashed = false",
+          'fields': 'nextPageToken,incompleteSearch,files(id)',
+          'pageSize': '1',
+          'spaces': 'drive',
+          'includeItemsFromAllDrives': 'true',
+          'pageToken': ?page,
+        },
+      );
+      if (result['incompleteSearch'] == true ||
+          result['files'] is! List ||
+          (result['files'] as List).isNotEmpty) {
+        return true;
+      }
+      page = result['nextPageToken'] as String?;
+    } while (page != null && page.isNotEmpty);
+    return false;
+  }
+
+  /// Whether [folderId] (just trashed) has a child that is in the trash only
+  /// because of it. Fails closed (true) on an incomplete listing.
+  Future<bool> _trashedWithFolder(String folderId) async {
     final escaped = folderId.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
     String? page;
     do {
       final result = await _send('GET', 'files', query: {
-        'q': "'$escaped' in parents and trashed = false",
-        'fields': 'nextPageToken,incompleteSearch,files(id)',
-        'pageSize': '1',
+        'q': "'$escaped' in parents and trashed = true",
+        'fields': 'nextPageToken,incompleteSearch,files(id,explicitlyTrashed)',
         'spaces': 'drive',
         'includeItemsFromAllDrives': 'true',
         'pageToken': ?page,
       });
-      if (result['incompleteSearch'] == true || result['files'] is! List ||
-          (result['files'] as List).isNotEmpty) {
-        return false;
+      final files = result['files'];
+      if (result['incompleteSearch'] == true || files is! List) return true;
+      if (files.any((f) => f is! Map || f['explicitlyTrashed'] != true)) {
+        return true;
       }
       page = result['nextPageToken'] as String?;
     } while (page != null && page.isNotEmpty);
-    return true;
+    return false;
   }
 
   /// Live identity and revision for an ID-addressed content download.
@@ -412,7 +498,7 @@ class DriveApiClient implements DriveItemProbe {
     try {
       final e = (jsonDecode(r.body) as Map<String, dynamic>)['error'] as Map;
       message = e['message'] as String?;
-      reason = ((e['errors'] as List?)?.firstOrNull as Map?)?['reason'];
+      reason = ((e['errors'] as List?)?.firstOrNull as Map?)?['reason'] as String?;
     } catch (_) {}
     final s = r.statusCode;
     final rateLimited =

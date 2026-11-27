@@ -19,9 +19,10 @@ Database openLibraryDatabase(String dbPath) {
     parent.createSync(recursive: true);
   }
   final db = sqlite3.open(dbPath);
+  // First: switching to WAL needs a lock another connection may briefly hold.
+  db.execute('PRAGMA busy_timeout=5000;');
   db.execute('PRAGMA journal_mode=WAL;');
   db.execute('PRAGMA synchronous=NORMAL;');
-  db.execute('PRAGMA busy_timeout=5000;');
   db.execute('PRAGMA foreign_keys=ON;');
   return db;
 }
@@ -144,12 +145,21 @@ class LibraryDatabase {
   final String thumbsDirPath;
 
   Database? _db;
+  Object? _openError;
 
   Database get _conn {
     final existing = _db;
     if (existing != null) return existing;
+    if (_openError case final e?) throw e;
     final opened = openLibraryDatabase(dbPath);
-    ensureLibrarySchema(opened);
+    try {
+      ensureLibrarySchema(opened);
+    } catch (e) {
+      opened.close();
+      // Busy is transient; any other failure would repeat (and re-backup).
+      if (!isSqliteBusyError(e)) _openError = e;
+      rethrow;
+    }
     _db = opened;
     return opened;
   }

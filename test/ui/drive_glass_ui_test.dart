@@ -400,12 +400,12 @@ void main() {
           findsOneWidget,
         );
 
-        // Reset to Defaults calls resetSettingsToDefaults.
+        // Reset to Defaults loads the defaults into the draft.
         await tester.tap(
           find.byKey(const Key('settings_reset_defaults_button')),
         );
         await tester.pumpAndSettle();
-        expect(env.mount.resetDefaultsCalls, 1);
+        expect(env.mount.resetDefaultsCalls, 0); // F-02: only the draft changes
 
         // Esc closes Settings.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -565,11 +565,16 @@ void main() {
             'My Drive',
           );
 
-          // A click selects only; a double-click opens in the player.
+          // A click selects only; details opens only when manually invoked; a double-click opens in the player.
           final card = find.byKey(const Key('video_card_vid_root_4k'));
           await tester.tap(card);
           await tester.pumpAndSettle();
           expect(env.mount.ensureMountedCalls, 0);
+          expect(find.byKey(const Key('file_details_panel')), findsNothing);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyI);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.pumpAndSettle();
           expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
           await tester.tap(card);
           await tester.pump(const Duration(milliseconds: 50));
@@ -594,7 +599,7 @@ void main() {
           env.host.nextContextMenuResult = null;
 
           // Keyboard ⌃⌘6 -> Shared scope -> Space shows the web-only file in
-          // the docked details panel; Esc clears the selection and hides it.
+          // the docked details panel; Esc clears the selection and empties it.
           await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
           await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
           await tester.sendKeyEvent(LogicalKeyboardKey.digit6);
@@ -608,7 +613,7 @@ void main() {
           expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
           expect(
             tester
-                .widget<Text>(
+                .widget<SelectableText>(
                   find.byKey(const Key('details_value_Sync status')),
                 )
                 .data,
@@ -617,7 +622,9 @@ void main() {
 
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await tester.pumpAndSettle();
-          expect(find.byKey(const Key('file_details_panel')), findsNothing);
+          // 1440 wide: the panel stays docked, so the grid does not reflow.
+          expect(find.byKey(const Key('file_details_empty')), findsOneWidget);
+          expect(find.byKey(const Key('details_value_Sync status')), findsNothing);
 
           // Empty state with Browse My Drive action.
           await tester.enterText(

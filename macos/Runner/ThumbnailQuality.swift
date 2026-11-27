@@ -298,10 +298,10 @@ enum ThumbnailQuality {
       return cappedResult
     }
 
-    // If the file itself is smaller than maxBytes and custom resource loading failed
-    // for a container type AVURLAsset only opens natively, retry directly while still
-    // guaranteeing <= maxBytes total I/O.
-    if let fileSize = fileSizeBytes(at: videoURL), fileSize > 0, fileSize <= byteLimit {
+    // The capped loader serves each request to its end and spends its whole budget
+    // on the start of the file, so it fails for most videos larger than the cap.
+    // Retry directly: AVFoundation reads only the ranges it needs from the file.
+    if let fileSize = fileSizeBytes(at: videoURL), fileSize > 0 {
       let directResult = sampleFramesWithAsset(
         videoURL: videoURL,
         positions: effectivePositions,
@@ -384,7 +384,7 @@ enum ThumbnailQuality {
       return extracted
     }
 
-    if let fileSize = fileSizeBytes(at: videoURL), fileSize > 0, fileSize <= byteLimit,
+    if let fileSize = fileSizeBytes(at: videoURL), fileSize > 0,
        let direct = extractSingleFrame(
          videoURL: videoURL,
          timestampMs: clampedMs,

@@ -204,7 +204,11 @@ class TaskCentre extends ChangeNotifier {
     if (t == null) return;
     final run = _runs[id];
     if (run != null) {
-      if (run.stopAs == null) _stop(t, run, TaskState.paused);
+      if (run.stopAs == null) {
+        _stop(t, run, TaskState.paused);
+      } else if (run.stopAs == TaskState.queued) {
+        run.stopAs = TaskState.paused; // undoes a resume while settling
+      }
       return;
     }
     if (t.state != TaskState.queued && t.state != TaskState.retrying) return;

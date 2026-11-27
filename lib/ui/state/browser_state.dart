@@ -34,8 +34,12 @@ class BrowserState extends ChangeNotifier {
   }) : _query = initialQuery ?? const FileQuery(),
        _queryResult = initialResult,
        stale = initialStale {
-    if (backStack != null) _backStack.addAll(backStack);
-    if (forwardStack != null) _forwardStack.addAll(forwardStack);
+    if (backStack != null) {
+      _backStack.addAll(
+        backStack.skip((backStack.length - maxHistory).clamp(0, backStack.length)),
+      );
+    }
+    if (forwardStack != null) _forwardStack.addAll(forwardStack.take(maxHistory));
     if (scrollOffset.isFinite && scrollOffset > 0) {
       scrollOffsets[viewKeyOf(_query)] = scrollOffset;
     }
@@ -68,6 +72,9 @@ class BrowserState extends ChangeNotifier {
   static const double defaultCardWidth = 240.0;
   static const Duration searchDebounceDuration = Duration(milliseconds: 160);
 
+  /// Back and forward each keep this many steps.
+  static const int maxHistory = 50;
+
   /// Selected folders and files, by id, in display order.
   final FileSelection selection = FileSelection();
 
@@ -95,7 +102,7 @@ class BrowserState extends ChangeNotifier {
   Timer? _searchDebounce;
   bool _searchPopoverOpen = false;
   int _gridCrossAxisCount = 4;
-  bool _detailsOpen = true;
+  bool _detailsOpen = false;
   String? _resultViewKey;
   GalleryViewMode _viewMode = GalleryViewMode.grid;
   HeaderModifiedFilter _modifiedFilter = HeaderModifiedFilter.any;
@@ -189,6 +196,9 @@ class BrowserState extends ChangeNotifier {
   /// user closed it ([closeDetails]); [showDetails] opens it again.
   bool get detailsOpen => _detailsOpen && !selection.isEmpty;
 
+  /// Whether the user keeps the details panel docked, selection or not.
+  bool get detailsPinned => _detailsOpen;
+
   List<DriveFile> get videos => _queryResult?.files ?? const <DriveFile>[];
   List<SubfolderCard> get subfolders =>
       _queryResult?.subfolders ?? const <SubfolderCard>[];
@@ -208,8 +218,50 @@ class BrowserState extends ChangeNotifier {
 
   /// Shim over [selection]'s focus, when it is a file.
   DriveFile? get selectedVideo {
-    final idx = selectedVideoIndex;
-    return idx == null ? null : videos[idx];
+    final focus = selection.focus;
+    if (focus == null) return null;
+    _refreshCache();
+    return _filesById[focus];
+  }
+
+  // Per-result lookups for the grid and menus, so a selection change does
+  // not re-sort or rescan the results; rebuilt when the result or sort changes.
+  FileQueryResult? _cacheResult;
+  VideoSort? _cacheSort;
+  List<DriveFile> _mixedItems = const <DriveFile>[];
+  Map<String, DriveFile> _filesById = const <String, DriveFile>{};
+  bool _anyTags = false;
+
+  void _refreshCache() {
+    final r = _queryResult;
+    if (identical(r, _cacheResult) && _cacheSort == _query.sort) return;
+    _cacheResult = r;
+    _cacheSort = _query.sort;
+    _mixedItems = mixedBrowserFiles(subfolders, videos, _query.sort);
+    _filesById = <String, DriveFile>{for (final f in videos) f.id: f};
+    _anyTags = videos.any((v) => v.tags.isNotEmpty);
+  }
+
+  /// Folders and files in one sorted list (Keep Folders First off).
+  List<DriveFile> get mixedItems {
+    _refreshCache();
+    return _mixedItems;
+  }
+
+  /// Whether any file in the results has a tag (cards then reserve a row).
+  bool get anyFileHasTags {
+    _refreshCache();
+    return _anyTags;
+  }
+
+  /// Selected files (not folders), counted over the selection only.
+  int get selectedFileCount {
+    _refreshCache();
+    var n = 0;
+    for (final id in selection.ids) {
+      if (_filesById.containsKey(id)) n++;
+    }
+    return n;
   }
 
   /// Selected ids in display order (folders first).
@@ -438,6 +490,7 @@ class BrowserState extends ChangeNotifier {
           currentQuery.smartFolderId != smartFolderId;
       if (changedTarget) {
         _backStack.add(currentQuery);
+        if (_backStack.length > maxHistory) _backStack.removeAt(0);
         _forwardStack.clear();
       }
     }
@@ -498,6 +551,7 @@ class BrowserState extends ChangeNotifier {
     if (!canGoBack) return;
     final target = _backStack.removeLast();
     _forwardStack.insert(0, _query);
+    if (_forwardStack.length > maxHistory) _forwardStack.removeLast();
     _applyNavigationTarget(
       target.scope,
       target.folderId,
@@ -512,6 +566,7 @@ class BrowserState extends ChangeNotifier {
     if (!canGoForward) return;
     final target = _forwardStack.removeAt(0);
     _backStack.add(_query);
+    if (_backStack.length > maxHistory) _backStack.removeAt(0);
     _applyNavigationTarget(
       target.scope,
       target.folderId,
@@ -759,7 +814,11 @@ class BrowserState extends ChangeNotifier {
 
   /// The header's Modified chip; [now] is a clock override for tests.
   void setModifiedFilter(HeaderModifiedFilter filter, {DateTime? now}) {
-    if (_modifiedFilter == filter) return;
+    // Any must always clear, even if a date filter came in with the query.
+    if (_modifiedFilter == filter &&
+        (filter != HeaderModifiedFilter.any || _query.modifiedAfter == null)) {
+      return;
+    }
     _modifiedFilter = filter;
     final after = modifiedAfterFor(filter, now ?? DateTime.now());
     _query = after == null

@@ -326,6 +326,7 @@ class DuplicatesView extends StatefulWidget {
     this.onRescan,
     this.onSyncNow,
     this.onVerifyHash,
+    this.onOpenFile,
     this.topInset = GlassToolbar.height + GlassSpace.xl,
   });
 
@@ -338,6 +339,9 @@ class DuplicatesView extends StatefulWidget {
   final VoidCallback? onRescan;
   final VoidCallback? onSyncNow;
   final void Function(DuplicateGroupItem group)? onVerifyHash;
+
+  /// Opens (plays) the file of a double-clicked row.
+  final void Function(String fileId)? onOpenFile;
   final double topInset;
 
   @override
@@ -349,6 +353,8 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   DuplicateTier? _activeFilter;
   final Set<String> _selectedForTrash = <String>{};
   List<TrashConfirmItem>? _pendingConfirmItems;
+  bool _trashing = false;
+  late Set<String> _eligibleIds = _computeEligibleIds();
 
   @override
   void dispose() {
@@ -375,9 +381,24 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     (sum, g) => sum + (g.tier == DuplicateTier.confirmedIdentical && g.files.length > 1 ? g.files.length - 1 : 0),
   );
 
-  Set<String> get _eligibleIds => {
+  /// Same rule as the controller: identical, checksum verified (the shell
+  /// sets [DuplicateGroupItem.canVerifyHash] only while unverified), keeper known.
+  Set<String> _computeEligibleIds() => {
     for (final g in widget.groups)
-      if (g.tier == DuplicateTier.confirmedIdentical && g.files.any((f) => f.isRecommendedKeeper))
+      if (g.tier == DuplicateTier.confirmedIdentical &&
+          !g.canVerifyHash &&
+          g.files.any((f) => f.isRecommendedKeeper))
+        for (final f in g.files)
+          if (!f.isRecommendedKeeper) f.id,
+  };
+
+  /// Non-keeper (grey) files currently visible under [_activeFilter] that are
+  /// eligible for Trash.
+  Set<String> get _visibleEligibleIds => {
+    for (final g in _filteredGroups)
+      if (g.tier == DuplicateTier.confirmedIdentical &&
+          !g.canVerifyHash &&
+          g.files.any((f) => f.isRecommendedKeeper))
         for (final f in g.files)
           if (!f.isRecommendedKeeper) f.id,
   };
@@ -385,6 +406,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   @override
   void didUpdateWidget(covariant DuplicatesView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.groups, widget.groups)) {
+      _eligibleIds = _computeEligibleIds();
+    }
     _selectedForTrash.retainAll(_eligibleIds);
   }
 
@@ -426,7 +450,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
 
   Future<void> _confirmTrash() async {
     final items = _pendingConfirmItems;
-    if (items == null || items.isEmpty) return;
+    if (items == null || items.isEmpty || _trashing) return;
     final ids = <String>[for (final i in items) i.id];
     if (!ids.every(_eligibleIds.contains)) {
       setState(() => _pendingConfirmItems = null);
@@ -435,8 +459,13 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     setState(() {
       _pendingConfirmItems = null;
       _selectedForTrash.removeAll(ids);
+      _trashing = true;
     });
-    await widget.onMoveToTrash(ids);
+    try {
+      await widget.onMoveToTrash(ids);
+    } finally {
+      if (mounted) setState(() => _trashing = false);
+    }
   }
 
   Color _tierColor(DriveGlassPalette palette, DuplicateTier tier) =>
@@ -592,7 +621,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                   icon: Icons.delete_outline_rounded,
                   label: 'Move ${_selectedForTrash.length} to Trash…',
                   tint: palette.statusRed,
-                  onTap: _requestTrashSelected,
+                  onTap: _trashing ? null : _requestTrashSelected,
                 ),
               if (widget.onRescan != null)
                 GlassPill(
@@ -698,9 +727,14 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   }
 
   Widget _buildFilterRow(DriveGlassPalette palette) {
+    final visibleEligible = _visibleEligibleIds;
+    final allSelected =
+        visibleEligible.isNotEmpty &&
+        visibleEligible.every(_selectedForTrash.contains);
     return Wrap(
       spacing: GlassSpace.sm,
       runSpacing: GlassSpace.sm,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
         GlassPill(
           key: const Key('dup_filter_all'),
@@ -718,6 +752,25 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             onTap: () => setState(
               () => _activeFilter = _activeFilter == tier ? null : tier,
             ),
+          ),
+        if (visibleEligible.isNotEmpty)
+          GlassPill(
+            key: const Key('dup_select_all_redundant'),
+            chip: true,
+            active: allSelected,
+            icon: allSelected
+                ? Icons.deselect_rounded
+                : Icons.select_all_rounded,
+            label: allSelected
+                ? 'Deselect All'
+                : 'Select All Redundant (${formatIntWithCommas(visibleEligible.length)})',
+            onTap: () => setState(() {
+              if (allSelected) {
+                _selectedForTrash.removeAll(visibleEligible);
+              } else {
+                _selectedForTrash.addAll(visibleEligible);
+              }
+            }),
           ),
       ],
     );
@@ -814,9 +867,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     key: Key('dup_trash_group_${group.id}'),
                     chip: true,
                     icon: Icons.delete_outline_rounded,
-                    label: 'Move to Trash…',
+                    label: _trashing ? 'Moving to Trash…' : 'Move to Trash…',
                     tint: palette.statusRed,
-                    onTap: nonKeepers.isEmpty
+                    onTap: _trashing || nonKeepers.isEmpty || !nonKeepers.every((f) => _eligibleIds.contains(f.id))
                         ? null
                         : () => _requestTrashConfirmation(nonKeepers),
                   ),
@@ -886,7 +939,14 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             ),
             const SizedBox(width: GlassSpace.smPlus),
             Expanded(
-              child: Column(
+              // Not on the checkbox: a double-tap there would delay its tap.
+              child: GestureDetector(
+                key: Key('dup_open_${file.id}'),
+                behavior: HitTestBehavior.opaque,
+                onDoubleTap: widget.onOpenFile == null
+                    ? null
+                    : () => widget.onOpenFile!(file.id),
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Wrap(
@@ -949,6 +1009,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     ),
                   ),
                 ],
+              ),
               ),
             ),
             if (file.shared)

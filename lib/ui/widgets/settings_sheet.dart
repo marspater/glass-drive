@@ -41,13 +41,15 @@ class SettingsSheet extends StatefulWidget {
   final HostPlatformBridge hostBridge;
 
   @override
-  State<SettingsSheet> createState() => _SettingsSheetState();
+  State<SettingsSheet> createState() => SettingsSheetState();
 }
 
-class _SettingsSheetState extends State<SettingsSheet> {
+/// Public so the host can route Esc and scrim clicks through [requestClose].
+class SettingsSheetState extends State<SettingsSheet> {
   _SettingsTab _activeTab = _SettingsTab.mountAndPaths;
   late RcloneBackendSettings _draft;
   bool _dirty = false;
+  bool _confirmingDiscard = false;
   bool _confirmingClearCache = false;
   bool _commandPreviewExpanded = true;
   bool _advancedExpanded = false;
@@ -60,7 +62,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
   Timer? _clearFeedbackTimer;
   Timer? _applyFeedbackTimer;
 
-  late final TextEditingController _remoteNameCtrl;
   late final TextEditingController _mountHostCtrl;
   late final TextEditingController _mountDirCtrl;
   late final TextEditingController _downloadsDirCtrl;
@@ -86,7 +87,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
   void initState() {
     super.initState();
     _draft = widget.controller.backendSettings;
-    _remoteNameCtrl = TextEditingController(text: _draft.remoteName);
     _mountHostCtrl = TextEditingController(text: _draft.mountHost);
     _mountDirCtrl = TextEditingController(text: _draft.mountDir);
     _downloadsDirCtrl = TextEditingController(text: _draft.downloadsDir);
@@ -131,7 +131,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
 
   void _loadDraftIntoFields(RcloneBackendSettings next) {
     _draft = next;
-    _setText(_remoteNameCtrl, next.remoteName);
     _setText(_mountHostCtrl, next.mountHost);
     _setText(_mountDirCtrl, next.mountDir);
     _setText(_downloadsDirCtrl, next.downloadsDir);
@@ -175,7 +174,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
     _remountFeedbackTimer?.cancel();
     _clearFeedbackTimer?.cancel();
     _applyFeedbackTimer?.cancel();
-    _remoteNameCtrl.dispose();
     _mountHostCtrl.dispose();
     _mountDirCtrl.dispose();
     _downloadsDirCtrl.dispose();
@@ -230,16 +228,33 @@ class _SettingsSheetState extends State<SettingsSheet> {
     });
   }
 
+  /// Whether the draft holds edits that Apply has not saved.
+  bool get hasUnsavedChanges => _dirty;
+
+  /// Closes Settings, or first asks inline when edits would be discarded.
+  void requestClose() {
+    if (_dirty) {
+      setState(() => _confirmingDiscard = true);
+    } else {
+      widget.controller.closeSettings();
+    }
+  }
+
   Future<void> _handleApplyAndRemount() async {
+    final sent = _draft;
     final result = await widget.controller.applyBackendSettingsAndRemount(
-      _draft,
+      sent,
     );
     if (!mounted || result == null) return;
     if (result.success) {
       _applyFeedbackTimer?.cancel();
       setState(() {
-        _dirty = false;
-        _applyCompleted = true;
+        // Drafts are immutable, so identity means nothing was typed since.
+        if (identical(_draft, sent)) {
+          _dirty = false;
+          _confirmingDiscard = false;
+          _applyCompleted = true;
+        }
       });
       _applyFeedbackTimer = Timer(const Duration(milliseconds: 1800), () {
         if (mounted) setState(() => _applyCompleted = false);
@@ -247,14 +262,11 @@ class _SettingsSheetState extends State<SettingsSheet> {
     }
   }
 
-  Future<void> _handleResetDefaults() async {
-    final defaults = await widget.controller.resetBackendSettingsToDefaults();
-    if (!mounted || defaults == null) return;
-    setState(() {
-      _dirty = false;
-      _applyCompleted = false;
-    });
+  /// Loads the defaults into the draft only; Apply persists and remounts.
+  void _handleResetDefaults() {
+    final defaults = RcloneBackendSettings.defaults();
     _loadDraftIntoFields(defaults);
+    _updateDraft(defaults);
   }
 
   @override
@@ -372,7 +384,7 @@ class _SettingsSheetState extends State<SettingsSheet> {
                           message: 'Close (Esc)',
                           child: IconButton(
                             key: const Key('settings_close_button'),
-                            onPressed: controller.closeSettings,
+                            onPressed: requestClose,
                             icon: Icon(
                               Icons.cancel_rounded,
                               size: 19,
@@ -523,29 +535,53 @@ class _SettingsSheetState extends State<SettingsSheet> {
                         ),
                         const SizedBox(height: GlassSpace.smPlus),
                       ],
+                      if (_confirmingDiscard) ...<Widget>[
+                        Row(
+                          key: const Key('settings_discard_bar'),
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                'Discard changes?',
+                                style: TextStyle(
+                                  fontSize: GlassType.callout,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.statusAmber,
+                                ),
+                              ),
+                            ),
+                            GlassPill(
+                              key: const Key('settings_keep_editing_button'),
+                              label: 'Keep Editing',
+                              onTap: () =>
+                                  setState(() => _confirmingDiscard = false),
+                            ),
+                            const SizedBox(width: GlassSpace.sm),
+                            GlassPill(
+                              key: const Key('settings_discard_button'),
+                              prominent: true,
+                              tint: palette.statusRed,
+                              label: 'Discard',
+                              onTap: controller.closeSettings,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: GlassSpace.smPlus),
+                      ],
                       Row(
                         children: <Widget>[
                           _SettingsFocusableControl(
-                            semanticLabel: controller.isResettingSettings
-                                ? 'Resetting settings'
-                                : 'Reset to Defaults',
-                            enabled:
-                                !controller.isResettingSettings &&
-                                !controller.isApplyingSettings,
+                            semanticLabel: 'Reset to Defaults',
+                            enabled: !controller.isApplyingSettings,
                             borderRadius: GlassRadii.pill,
                             palette: palette,
-                            onActivate: () => unawaited(_handleResetDefaults()),
+                            onActivate: _handleResetDefaults,
                             child: GlassPill(
                               key: const Key('settings_reset_defaults_button'),
-                              onTap:
-                                  controller.isResettingSettings ||
-                                      controller.isApplyingSettings
+                              onTap: controller.isApplyingSettings
                                   ? null
-                                  : () => unawaited(_handleResetDefaults()),
+                                  : _handleResetDefaults,
                               icon: Icons.restart_alt_rounded,
-                              label: controller.isResettingSettings
-                                  ? 'Resetting…'
-                                  : 'Reset to Defaults',
+                              label: 'Reset to Defaults',
                             ),
                           ),
                           const Spacer(),
@@ -806,6 +842,45 @@ class _SettingsSheetState extends State<SettingsSheet> {
         ),
         const SizedBox(height: GlassSpace.md),
         _SettingsSectionCard(
+          title: 'Thumbnails',
+          palette: palette,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _SettingsSwitchRow(
+                key: const Key('settings_fix_thumbnails'),
+                title: 'Fix thumbnails',
+                subtitle:
+                    'Check thumbnails in the background and replace black, '
+                    'blurry or blank ones with a better frame from the video',
+                value: controller.fixThumbnails,
+                palette: palette,
+                live: true,
+                onChanged: controller.setFixThumbnails,
+              ),
+              const SizedBox(height: GlassSpace.smPlus),
+              Divider(
+                height: 1,
+                thickness: 0.75,
+                color: palette.hairlineBorder,
+              ),
+              const SizedBox(height: GlassSpace.smPlus),
+              _SettingsSwitchRow(
+                key: const Key('settings_generic_folder_art'),
+                title: 'Generic folder artwork',
+                subtitle:
+                    'Use Liquid Glass prism folder artwork instead of video '
+                    'thumbnail mosaics on folder cards',
+                value: controller.useGenericFolderArt,
+                palette: palette,
+                live: true,
+                onChanged: controller.setUseGenericFolderArt,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: GlassSpace.md),
+        _SettingsSectionCard(
           title: 'Remote, Mount Host & Paths',
           palette: palette,
           child: Column(
@@ -839,7 +914,6 @@ class _SettingsSheetState extends State<SettingsSheet> {
                               .toList(growable: false),
                           onChanged: (value) {
                             if (value == null) return;
-                            _setText(_remoteNameCtrl, value);
                             _updateDraft(_draft.copyWith(remoteName: value));
                           },
                         ),
@@ -2036,6 +2110,7 @@ class _IntSliderRow extends StatelessWidget {
 
 class _SettingsSwitchRow extends StatelessWidget {
   const _SettingsSwitchRow({
+    super.key,
     required this.title,
     required this.subtitle,
     required this.value,
@@ -2531,7 +2606,8 @@ class _SettingsFocusableControlState extends State<_SettingsFocusableControl> {
                 ? Border.all(color: widget.palette.accent, width: 1.5)
                 : null,
           ),
-          child: widget.child,
+          // This wrapper is the tab stop; the pill inside must not be another.
+          child: ExcludeFocus(child: widget.child),
         ),
       ),
     );

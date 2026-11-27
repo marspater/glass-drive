@@ -213,7 +213,7 @@ class GalleryController extends ChangeNotifier {
   bool get isLoadingAnalytics => app.isLoadingAnalytics;
   CleanupReport? get cleanupReport => app.cleanupReport;
   bool get isLoadingCleanup => app.isLoadingCleanup;
-  String? get loadError => app.loadError;
+  String? get loadError => app.initError ?? app.loadError;
   List<GalleryToast> get toasts => app.toasts.value;
 
   FileOperationsService? get fileOps => app.fileOps;
@@ -225,6 +225,11 @@ class GalleryController extends ChangeNotifier {
   /// The docked details panel shows while something is selected, unless the
   /// user closed it ([closeDetails]); [showDetails] opens it again.
   bool get detailsOpen => browser.detailsOpen;
+  bool get detailsPinned => browser.detailsPinned;
+  bool get fixThumbnails => app.fixThumbnails;
+  void setFixThumbnails(bool on) => app.setFixThumbnails(on);
+  bool get useGenericFolderArt => app.useGenericFolderArt;
+  void setUseGenericFolderArt(bool on) => app.setUseGenericFolderArt(on);
 
   bool get canUndo => app.canUndo;
   bool get canRedo => app.canRedo;
@@ -506,8 +511,10 @@ class GalleryController extends ChangeNotifier {
 
   Future<void> quickLookVideo(DriveFile video) => app.quickLookVideo(video);
   Future<void> quickLookSelection() => app.quickLookSelection();
-  Future<List<OpenWithApp>> getOpenWithApps(DriveFile file) =>
-      app.getOpenWithApps(file);
+  Future<List<OpenWithApp>> getOpenWithApps(
+    DriveFile file, {
+    bool wait = true,
+  }) => app.getOpenWithApps(file, wait: wait);
   Future<bool> openWithApp(DriveFile file, String appPath) =>
       app.openWithApp(file, appPath);
   Future<bool> startFileDrag(List<DriveFile> files) => app.startFileDrag(files);

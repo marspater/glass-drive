@@ -23,7 +23,10 @@ BIG_TARGET=52428800 # step 1 caps this copy at 2M/s (~25 s) so it outlasts 10 br
 BW_FLAG=${GATE_BW_FLAG:---bwlimit}
 [[ $BW_FLAG == --bwlimit || $BW_FLAG == --bwlimit-file ]] || { print -u2 "bad GATE_BW_FLAG"; exit 2; }
 
-T=$(cd "$(mktemp -d)" && pwd -P)
+T=$(mktemp -d) || exit 1
+T=$(cd -- "$T" && pwd -P) || exit 1
+# Never fall back to the current directory: rclone.conf is copied into $T.
+[[ $T == /private/var/folders/* ]] || { print -u2 "unexpected temp dir: $T"; exit 1; }
 PIDS=()
 TORN_DOWN=0
 

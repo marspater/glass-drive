@@ -60,6 +60,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
     final stats = controller.stats;
     final mount = controller.mountStatus;
     final rootFolders = tree?.folders ?? const <DriveFolder>[];
+    final expandedFolderIds = controller.expandedFolderIds;
 
     final totalMyDrive = tree?.totalMyDrive ?? stats?.myDriveVideos ?? 0;
     final totalShared = tree?.totalShared ?? stats?.sharedOnlyVideos ?? 0;
@@ -325,6 +326,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                     folder: folder,
                                     depth: 0,
                                     controller: controller,
+                                    expandedIds: expandedFolderIds,
                                     palette: palette,
                                   ),
                             ],
@@ -480,17 +482,21 @@ class _FolderTreeBranch extends StatelessWidget {
     required this.folder,
     required this.depth,
     required this.controller,
+    required this.expandedIds,
     required this.palette,
   });
 
   final DriveFolder folder;
   final int depth;
   final GalleryController controller;
+
+  /// Read once per sidebar build; the getter copies the set on every call.
+  final Set<String> expandedIds;
   final DriveGlassPalette palette;
 
   @override
   Widget build(BuildContext context) {
-    final expanded = controller.expandedFolderIds.contains(folder.id);
+    final expanded = expandedIds.contains(folder.id);
     final selected =
         controller.activeSection == WorkspaceSection.browser &&
         controller.query.scope == LibraryScope.myDrive &&
@@ -526,6 +532,7 @@ class _FolderTreeBranch extends StatelessWidget {
                             folder: child,
                             depth: depth + 1,
                             controller: controller,
+                            expandedIds: expandedIds,
                             palette: palette,
                           ),
                       ],
@@ -879,6 +886,7 @@ class _ScopeTileState extends State<_ScopeTile> {
         },
         onKeyEvent: _handleKeyEvent,
         child: GlassPressable(
+          focusable: false, // the Focus above is the tab stop
           tooltip: '${widget.label} (${widget.shortcutHint})',
           pressScale: 0.98,
           onTap: widget.onTap,
@@ -1371,9 +1379,13 @@ class _SidebarFooter extends StatelessWidget {
                       child: ExcludeSemantics(
                         child: Row(
                           children: <Widget>[
-                            _BreathingStatusDot(
-                              color: dotColor,
-                              pulsing: mounted,
+                            // Pulse only while the state is unknown; a steady
+                            // mount must not schedule a frame every vsync.
+                            RepaintBoundary(
+                              child: _BreathingStatusDot(
+                                color: dotColor,
+                                pulsing: mountStatus == null,
+                              ),
                             ),
                             const SizedBox(width: GlassSpace.xsPlus),
                             Expanded(
@@ -1496,7 +1508,8 @@ class _KeyboardFocusableWrapperState extends State<_KeyboardFocusableWrapper> {
                 ? Border.all(color: widget.palette.accent, width: 1.5)
                 : null,
           ),
-          child: widget.child,
+          // This wrapper is the tab stop; the pill inside must not be another.
+          child: ExcludeFocus(child: widget.child),
         ),
       ),
     );

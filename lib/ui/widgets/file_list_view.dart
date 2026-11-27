@@ -27,15 +27,14 @@ String _modified(String iso) {
   return t == null ? '' : '${_months[t.month - 1]} ${t.day}, ${t.year}';
 }
 
-IconData _iconFor(DriveFile f) => f.isFolder
-    ? Icons.folder_rounded
-    : f.isVideo
-    ? Icons.movie_rounded
-    : f.isImage
-    ? Icons.image_rounded
-    : f.mimeType.startsWith('audio/')
-    ? Icons.audiotrack_rounded
-    : Icons.description_rounded;
+IconData _iconFor(DriveFile f) => switch (f) {
+  DriveFile(isFolder: true) => Icons.folder_rounded,
+  DriveFile(isVideo: true) => Icons.movie_rounded,
+  DriveFile(isImage: true) => Icons.image_rounded,
+  DriveFile(:final mimeType) when mimeType.startsWith('audio/') =>
+    Icons.audiotrack_rounded,
+  _ => Icons.description_rounded,
+};
 
 /// One row per file, fixed [rowHeight]. Takes plain data and callbacks.
 class FileListView extends StatelessWidget {
@@ -199,34 +198,45 @@ class _Header extends StatelessWidget {
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: palette.hairlineBorder)),
       ),
-      child: Row(
-        children: <Widget>[
-          const SizedBox(width: 16 + GlassSpace.lg),
-          _cell(context, 'Name', VideoSort.nameAsc, VideoSort.nameDesc),
-          _cell(
-            context,
-            'Kind',
-            VideoSort.kindAsc,
-            VideoSort.kindDesc,
-            width: _kindWidth,
-          ),
-          _cell(
-            context,
-            'Size',
-            VideoSort.sizeAsc,
-            VideoSort.sizeDesc,
-            width: _sizeWidth,
-            align: TextAlign.end,
-          ),
-          const SizedBox(width: GlassSpace.md),
-          _cell(
-            context,
-            'Modified',
-            VideoSort.modifiedAsc,
-            VideoSort.modifiedDesc,
-            width: _modifiedWidth,
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final showModified = constraints.maxWidth >= 460;
+          final showKind = constraints.maxWidth >= 340;
+          final showSize = constraints.maxWidth >= 240;
+          return Row(
+            children: <Widget>[
+              const SizedBox(width: 16 + GlassSpace.lg),
+              _cell(context, 'Name', VideoSort.nameAsc, VideoSort.nameDesc),
+              if (showKind)
+                _cell(
+                  context,
+                  'Kind',
+                  VideoSort.kindAsc,
+                  VideoSort.kindDesc,
+                  width: _kindWidth,
+                ),
+              if (showSize)
+                _cell(
+                  context,
+                  'Size',
+                  VideoSort.sizeAsc,
+                  VideoSort.sizeDesc,
+                  width: _sizeWidth,
+                  align: TextAlign.end,
+                ),
+              if (showModified) ...<Widget>[
+                const SizedBox(width: GlassSpace.md),
+                _cell(
+                  context,
+                  'Modified',
+                  VideoSort.modifiedAsc,
+                  VideoSort.modifiedDesc,
+                  width: _modifiedWidth,
+                ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -283,39 +293,50 @@ class _RowState extends State<_Row> {
                   : null,
               borderRadius: BorderRadius.circular(GlassRadii.small),
             ),
-            child: Row(
-              children: <Widget>[
-                Icon(_iconFor(f), size: 16, color: palette.textSecondary),
-                const SizedBox(width: GlassSpace.lg),
-                Expanded(
-                  child: Text(
-                    f.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: GlassType.body,
-                      color: palette.textPrimary,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final showModified = constraints.maxWidth >= 460;
+                final showKind = constraints.maxWidth >= 340;
+                final showSize = constraints.maxWidth >= 240;
+                return Row(
+                  children: <Widget>[
+                    Icon(_iconFor(f), size: 16, color: palette.textSecondary),
+                    const SizedBox(width: GlassSpace.lg),
+                    Expanded(
+                      child: Text(
+                        f.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: GlassType.body,
+                          color: palette.textPrimary,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                SizedBox(
-                  width: _kindWidth,
-                  child: Text(fileKindLabel(f), style: secondary),
-                ),
-                SizedBox(
-                  width: _sizeWidth,
-                  child: Text(
-                    f.size > 0 ? f.formattedSize : '—',
-                    textAlign: TextAlign.end,
-                    style: secondary,
-                  ),
-                ),
-                const SizedBox(width: GlassSpace.md),
-                SizedBox(
-                  width: _modifiedWidth,
-                  child: Text(_modified(f.modifiedTime), style: secondary),
-                ),
-              ],
+                    if (showKind)
+                      SizedBox(
+                        width: _kindWidth,
+                        child: Text(fileKindLabel(f), style: secondary),
+                      ),
+                    if (showSize)
+                      SizedBox(
+                        width: _sizeWidth,
+                        child: Text(
+                          f.size > 0 ? f.formattedSize : '—',
+                          textAlign: TextAlign.end,
+                          style: secondary,
+                        ),
+                      ),
+                    if (showModified) ...<Widget>[
+                      const SizedBox(width: GlassSpace.md),
+                      SizedBox(
+                        width: _modifiedWidth,
+                        child: Text(_modified(f.modifiedTime), style: secondary),
+                      ),
+                    ],
+                  ],
+                );
+              },
             ),
           ),
         ),

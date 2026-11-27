@@ -546,10 +546,8 @@ void main() {
 
       // Open Analytics from sidebar quota meter.
       expect(find.textContaining('85.0 GB / 200 GB'), findsOneWidget);
-      final sw = Stopwatch()..start();
       await tester.tap(find.byKey(const Key('sidebar_storage_meter')));
       await tester.pumpAndSettle();
-      sw.stop();
 
       expect(find.byKey(const Key('workspace_analytics_view')), findsOneWidget);
       expect(find.byKey(const Key('analytics_freshness')), findsOneWidget);
@@ -617,7 +615,20 @@ void main() {
       env.library.failCandidateSampling = true;
 
       // Select dup_keep (thumbScore = 0.14 -> Low quality) and open Choose Thumbnail….
+      // The docked details panel narrows the grid, so it sits below the fold.
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('video_card_dup_keep')),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('gallery_scroll_view')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('video_card_dup_keep')));
+      env.controller.showDetails();
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('details_choose_thumbnail')));
       await tester.pumpAndSettle();

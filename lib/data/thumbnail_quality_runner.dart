@@ -219,6 +219,21 @@ class ThumbnailQualityService {
 
   String get _candidatesDir => p.join(thumbsDirPath, '.candidates');
 
+  /// Frames left by sheets that closed or crashed long ago. Age, not a
+  /// once-flag: the app builds a new service for each call.
+  void _pruneStaleCandidates() {
+    final cutoff = DateTime.now().subtract(const Duration(days: 1));
+    try {
+      for (final e in Directory(_candidatesDir).listSync(followLinks: false)) {
+        if (e is File && e.statSync().modified.isBefore(cutoff)) {
+          _deleteIfExists(e);
+        }
+      }
+    } on FileSystemException {
+      // Missing or unreadable folder: nothing to prune.
+    }
+  }
+
   Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) async {
     final row = withSqliteBusyRetry(
       () => db.database.select(
@@ -271,6 +286,7 @@ class ThumbnailQualityService {
     String fileId, {
     List<double> positions = defaultSamplePositions,
   }) async {
+    _pruneStaleCandidates();
     final row = withSqliteBusyRetry(
       () => db.database.select(
         'SELECT rel_path, duration_ms FROM files WHERE id = ?',
@@ -322,6 +338,7 @@ class ThumbnailQualityService {
     String fileId,
     int timestampMs,
   ) async {
+    _pruneStaleCandidates();
     final row = withSqliteBusyRetry(
       () => db.database.select(
         'SELECT rel_path, duration_ms FROM files WHERE id = ?',
@@ -427,7 +444,7 @@ class ThumbnailQualityService {
         thumbScore: scored?.score,
         phash: scored?.phash,
       );
-      _cleanupCandidates(fileId);
+      discardCandidates(fileId);
       onThumbnailUpdated?.call(fileId);
 
       return ThumbnailScoreInfo(
@@ -451,7 +468,8 @@ class ThumbnailQualityService {
     return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
   }
 
-  void _cleanupCandidates(String fileId) {
+  /// Deletes [fileId]'s candidate frames, for a sheet closed without Apply.
+  void discardCandidates(String fileId) {
     final dir = Directory(_candidatesDir);
     if (!dir.existsSync()) return;
     final prefix = '${fileId}_';

@@ -38,16 +38,27 @@ String buildDiagnosticsReport({
 
 const _appLogTailBytes = 256 * 1024;
 
-Future<String> _readAppLogTail() async {
+Future<String> _readAppLogTail() => readLogTail(AppLogger.instance.logFilePath);
+
+/// The last 256 KB of [path] as text; empty when it cannot be read.
+@visibleForTesting
+Future<String> readLogTail(String path) async {
   try {
-    final f = File(AppLogger.instance.logFilePath);
+    final f = File(path);
     final len = await f.length();
     final start = len > _appLogTailBytes ? len - _appLogTailBytes : 0;
-    return await f.openRead(start).transform(utf8.decoder).join();
+    // The tail can start inside a multi-byte character.
+    return await f
+        .openRead(start)
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .join();
   } on Object {
     return '';
   }
 }
+
+/// Stands in when there is no network watch; built once, never in build().
+final Listenable _noWatch = ValueNotifier<int>(0);
 
 String _median(List<int> ms) => '${(ms.toList()..sort())[ms.length ~/ 2]} ms';
 
@@ -81,6 +92,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   Map<String, Object?> _mount = const {'status': 'checking'};
   Map<String, Object?> _config = const {'status': 'checking'};
   var _testing = false;
+  var _refreshing = false;
   var _disposed = false;
 
   GalleryController get _c => widget.controller;
@@ -117,6 +129,16 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
 
   /// Local rc calls and a file stat: no Drive request.
   Future<void> _refreshLocal() async {
+    if (_refreshing) return;
+    _refreshing = true;
+    try {
+      await _refreshLocalOnce();
+    } finally {
+      _refreshing = false;
+    }
+  }
+
+  Future<void> _refreshLocalOnce() async {
     _set(() => _config = _configCheck());
     final rc = _c.diagnostics?.rc;
     final mounted = _c.mountStatus?.mounted;
@@ -282,14 +304,34 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListenableBuilder(
-          listenable: watch ?? ValueNotifier<int>(0),
-          builder: (_, _) => _group('Network', _network()),
+        // The same recessed well as the command preview and the mount log.
+        Container(
+          margin: const EdgeInsets.only(bottom: GlassSpace.sm),
+          padding: const EdgeInsets.fromLTRB(
+            GlassSpace.md,
+            GlassSpace.md,
+            GlassSpace.md,
+            GlassSpace.xs,
+          ),
+          decoration: BoxDecoration(
+            color: widget.palette.wellSurface,
+            borderRadius: BorderRadius.circular(GlassRadii.control),
+            border: Border.all(color: widget.palette.hairlineBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListenableBuilder(
+                listenable: watch ?? _noWatch,
+                builder: (_, _) => _group('Network', _network()),
+              ),
+              _group('Remote', _remote),
+              _group('Auth', _auth),
+              _group('Mount health', _mount),
+              _group('Config', _config),
+            ],
+          ),
         ),
-        _group('Remote', _remote),
-        _group('Auth', _auth),
-        _group('Mount health', _mount),
-        _group('Config', _config),
         Wrap(
           spacing: 8,
           children: [

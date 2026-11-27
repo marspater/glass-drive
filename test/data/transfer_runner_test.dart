@@ -24,7 +24,7 @@ class FakeRc extends RcloneRcClient {
   final timeouts = <String, Duration?>{};
   int bytes = 0;
   Map<String, dynamic> statReply = {'item': null};
-  Map<String, dynamic> listReply = {'list': []};
+  Map<String, dynamic> listReply = {'list': <Object?>[]};
   Object? startError;
 
   void restart() {
@@ -291,6 +291,32 @@ void main() {
         .toList();
     expect(names, ['a (2).mov', 'b.mov', 'b (2).mov']);
     expect(File('${dir.path}/a.mov').readAsStringSync(), 'mine');
+  });
+
+  test(
+    'a Drive name with path parts stays inside the downloads folder',
+    () async {
+      final c = centre();
+      enqueue(c, file('../../Library/LaunchAgents/x.plist'));
+      await waitFor(() => rc.copies == 1);
+      final dst = rc.lastCopy['dstRemote']! as String;
+      expect(dst, isNot(contains('/')));
+      enqueue(c, file('..'));
+      await waitFor(() => rc.copies == 2);
+      expect(rc.lastCopy['dstRemote'], '_');
+    },
+  );
+
+  test('names that differ only by case never share a destination', () async {
+    final c = centre();
+    enqueue(c, file('Clip.mov'));
+    enqueue(c, file('clip.mov').copyWithForTest(id: 'other-clip'));
+    await waitFor(() => rc.copies == 2);
+    final names = rc.calls
+        .where((c) => c.$1 == 'operations/copyfile')
+        .map((c) => (c.$2['dstRemote']! as String).toLowerCase())
+        .toSet();
+    expect(names, hasLength(2));
   });
 
   test('cancel stops our job with job/stop and ends cancelled', () async {
@@ -566,6 +592,41 @@ void main() {
     await waitFor(() => rc.copies == 2);
     rc.finish(2);
     await waitFor(() => live(c, own.id) == null);
+  });
+
+  test('a retried upload whose local source is gone says so', () async {
+    final src = File('${dir.path}/a.mov')
+      ..writeAsBytesSync(List.filled(100, 1));
+    final o = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/a.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+      state: TaskState.paused,
+      attempts: 1,
+      resume: {'jobId': 3, 'executeId': 'old', 'group': 'task/9'},
+      args: uploadArgs(
+        src: src.path,
+        name: 'a.mov',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+        size: 100,
+      ),
+    );
+    o.id = TaskStore(db).insert(o);
+    final c = centre();
+    await c.restore();
+    rc.statReply = {
+      'item': {'Name': 'a.mov', 'Size': 42, 'ModTime': '2020-01-01T00:00:00Z'},
+    };
+    src.deleteSync();
+    c.resume(o.id);
+    await waitFor(() => rc.copies == 1);
+    rc.finish(1);
+    await waitFor(() => live(c, o.id)?.state == TaskState.failed);
+    expect(live(c, o.id)!.error, contains('no longer exists'));
   });
 
   test('an upload job that finished while the app was away is checked the '

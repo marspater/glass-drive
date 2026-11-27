@@ -217,7 +217,7 @@ class _FloatingHudCard extends StatelessWidget {
     final showTasks = rows.isNotEmpty || active.isNotEmpty;
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 384, minWidth: 286),
+      constraints: const BoxConstraints(maxWidth: 384),
       child: GlassSurface(
         key: const Key('floating_hud_surface'),
         hostBridge: hostBridge,
@@ -627,12 +627,29 @@ class _SheenProgressBarState extends State<SheenProgressBar>
   @override
   void initState() {
     super.initState();
-    if (isAmbientMotionEnabled) {
-      _sheenController = AnimationController(
+    _syncSheen();
+  }
+
+  @override
+  void didUpdateWidget(covariant SheenProgressBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncSheen();
+  }
+
+  /// The sheen ticks only while a determinate bar is still filling.
+  void _syncSheen() {
+    final p = widget.progress;
+    final active = isAmbientMotionEnabled && p != null && p < 1;
+    if (active) {
+      _sheenController ??= AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 1450),
       );
-      unawaited(_sheenController!.repeat());
+      if (!_sheenController!.isAnimating) {
+        unawaited(_sheenController!.repeat());
+      }
+    } else {
+      _sheenController?.stop();
     }
   }
 
@@ -645,9 +662,12 @@ class _SheenProgressBarState extends State<SheenProgressBar>
   @override
   Widget build(BuildContext context) {
     final progress = widget.progress;
-    final controller = _sheenController;
+    final controller = (_sheenController?.isAnimating ?? false)
+        ? _sheenController
+        : null;
 
-    return ClipRRect(
+    return RepaintBoundary(
+      child: ClipRRect(
       borderRadius: BorderRadius.circular(GlassRadii.pill),
       child: SizedBox(
         height: widget.height,
@@ -701,6 +721,7 @@ class _SheenProgressBarState extends State<SheenProgressBar>
                   },
                 ),
         ),
+      ),
       ),
     );
   }

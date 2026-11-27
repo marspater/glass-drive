@@ -113,14 +113,22 @@ int upsertMeta(Database db, Map<String, String> values) =>
       for (final e in values.entries) [e.key, e.value],
     ]);
 
-/// Sets thumbnail state per file id; never touches `last_opened`.
+/// Sets thumbnail state per file id; never touches `last_opened`. A new
+/// `thumb_modified` means a new image, so its score and phash are cleared.
 /// Returns rows written.
 int upsertThumbStates(
   Database db,
   Iterable<(String id, String status, String? modified)> rows,
 ) => _runEach(
   db,
-  upsertSql('file_local', 'file_id', ['thumb_status', 'thumb_modified']),
+  'INSERT INTO file_local(file_id, thumb_status, thumb_modified) '
+  'VALUES(?, ?, ?) ON CONFLICT(file_id) DO UPDATE SET '
+  'thumb_status = excluded.thumb_status, '
+  'thumb_modified = excluded.thumb_modified, '
+  'thumb_score = IIF(thumb_modified IS excluded.thumb_modified, thumb_score, NULL), '
+  'phash = IIF(thumb_modified IS excluded.thumb_modified, phash, NULL) '
+  'WHERE (thumb_status, thumb_modified) IS NOT '
+  '(excluded.thumb_status, excluded.thumb_modified)',
   [
     for (final (id, status, modified) in rows) [id, status, modified],
   ],

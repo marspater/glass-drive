@@ -46,5 +46,5 @@ class PowerSource {
   }
 
   static Future<String> _runPmset() async =>
-      (await Process.run('pmset', ['-g', 'batt'])).stdout as String;
+      (await Process.run('/usr/bin/pmset', ['-g', 'batt'])).stdout as String;
 }

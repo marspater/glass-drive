@@ -6,6 +6,8 @@ import 'package:drive_glass/data/index_writer.dart';
 import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/operation_journal.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -323,6 +325,173 @@ void main() {
     });
   });
 
+  test('permissions reads every page', () async {
+    drive.maxPageSize = 2;
+    drive.items['a']!.permissions.addAll([
+      for (var i = 0; i < 5; i++)
+        {'id': 'p$i', 'type': 'user', 'role': 'reader'},
+    ]);
+    expect((await api.permissions('a')).map((p) => p.id), [
+      'p0',
+      'p1',
+      'p2',
+      'p3',
+      'p4',
+    ]);
+    expect(drive.log, hasLength(3));
+  });
+
+  group('empty-folder cleanup', () {
+    test('isFolderEmpty is false when the live child is on page 2', () async {
+      drive.items['old'] = FakeItem(
+        name: 'old',
+        parents: ['p2'],
+        trashed: true,
+      );
+      drive.items['new'] = FakeItem(name: 'new', parents: ['p2']);
+      expect(await api.isFolderEmpty('p2'), isFalse);
+      expect(
+        drive.log.where((r) => r.url.queryParameters['pageToken'] == '1'),
+        hasLength(1),
+      );
+    });
+
+    test('isFolderEmpty fails closed on incompleteSearch', () async {
+      expect(await api.isFolderEmpty('p2'), isTrue);
+      drive.incompleteSearch = true;
+      expect(await api.isFolderEmpty('p2'), isFalse);
+    });
+
+    test('a child added before the trash lands restores the folder', () async {
+      final racing = DriveApiClient(
+        tokens: drive.tokens(tmp),
+        gate: gate,
+        client: MockClient((req) async {
+          if (req.method == 'PATCH' && req.url.path.endsWith('/p2')) {
+            drive.items['late'] = FakeItem(name: 'late.mp4', parents: ['p2']);
+          }
+          final copy = http.Request(req.method, req.url)
+            ..headers.addAll(req.headers)
+            ..bodyBytes = req.bodyBytes;
+          return http.Response.fromStream(await drive.client.send(copy));
+        }),
+      );
+      upsertFolders(db, [
+        {'id': 'p2', 'name': 'P2'},
+      ]);
+      final id = op(
+        OpKind.trash,
+        'p2',
+        {'trashed': 0},
+        {'trashed': 1, 'requireEmptyFolder': true},
+      );
+      expect(await j.execute(id, racing.execute), OpState.reverted);
+      expect(drive.items['p2']!.trashed, isFalse);
+      expect(j.get(id).error, contains('no longer empty'));
+    });
+
+    test('items trashed before do not block the cleanup', () async {
+      drive.items['old'] = FakeItem(
+        name: 'old',
+        parents: ['p2'],
+        trashed: true,
+      );
+      final id = op(
+        OpKind.trash,
+        'p2',
+        {'trashed': 0},
+        {'trashed': 1, 'requireEmptyFolder': true},
+      );
+      expect(await run(id), OpState.done);
+      expect(drive.items['p2']!.trashed, isTrue);
+    });
+
+    test(
+      'network failure during post-trash verification retries and restores non-empty folder',
+      () async {
+        var failTrashedQuery = true;
+        var failFirstRestore = true;
+        final flaky = DriveApiClient(
+          tokens: drive.tokens(tmp),
+          gate: gate,
+          client: MockClient((req) async {
+            if (req.method == 'PATCH' && req.url.path.endsWith('/p2')) {
+              final body = jsonDecode(req.body) as Map<String, dynamic>;
+              if (body['trashed'] == true) {
+                // Race: a child arrives right before the folder is trashed.
+                drive.items['late'] = FakeItem(
+                  name: 'late.mp4',
+                  parents: ['p2'],
+                );
+              } else if (body['trashed'] == false && failFirstRestore) {
+                failFirstRestore = false;
+                return http.Response('{"error":{"message":"down"}}', 503);
+              }
+            }
+            if (req.method == 'GET' &&
+                (req.url.queryParameters['q'] ?? '').contains('trashed = true') &&
+                failTrashedQuery) {
+              failTrashedQuery = false;
+              return http.Response('{"error":{"message":"blip"}}', 503);
+            }
+            final copy = http.Request(req.method, req.url)
+              ..headers.addAll(req.headers)
+              ..bodyBytes = req.bodyBytes;
+            return http.Response.fromStream(await drive.client.send(copy));
+          }),
+        );
+        upsertFolders(db, [
+          {'id': 'p2', 'name': 'P2'},
+        ]);
+        final id = op(
+          OpKind.trash,
+          'p2',
+          {'trashed': 0},
+          {'trashed': 1, 'requireEmptyFolder': true},
+        );
+        // Attempt 1: folder trashed, post-trash check & compensating restore fail -> retryable.
+        expect(await j.execute(id, flaky.execute), OpState.appliedLocal);
+        expect(drive.items['p2']!.trashed, isTrue);
+
+        // Attempt 2: sees folder is already trashed, verifies _trashedWithFolder,
+        // restores p2, and reverts the op.
+        expect(await j.execute(id, flaky.execute), OpState.reverted);
+        expect(drive.items['p2']!.trashed, isFalse);
+      },
+    );
+
+    test(
+      'crash recovery replays trashed requireEmptyFolder op instead of marking done',
+      () async {
+        upsertFolders(db, [
+          {'id': 'p2', 'name': 'P2'},
+        ]);
+        final id = op(
+          OpKind.trash,
+          'p2',
+          {'trashed': 0},
+          {'trashed': 1, 'requireEmptyFolder': true},
+        );
+        j.applyLocal(id);
+        // Simulate crash right after PATCH {trashed: true} with a child implicitly trashed.
+        drive.items['p2']!.trashed = true;
+        drive.items['late'] = FakeItem(
+          name: 'late.mp4',
+          parents: ['p2'],
+        );
+
+        final report = await j.recover(api);
+        expect(report.completed, isEmpty);
+        expect(report.replay, [id]);
+        expect(j.get(id).state, OpState.appliedLocal);
+
+        // Replaying the op restores the non-empty folder and reverts the op.
+        expect(await run(id), OpState.reverted);
+        expect(drive.items['p2']!.trashed, isFalse);
+      },
+    );
+  });
+
   test('the DELETE guard runs before the gate and the network', () async {
     await expectLater(api.removePermission('a', 'p/x'), throwsStateError);
     expect(drive.log, isEmpty);
@@ -336,6 +505,9 @@ void main() {
       'files/a/permissions',
       'files/a/permissions/p/x',
       'files/a/revisions/r',
+      'files/a/permissions/..',
+      'files/../permissions/p',
+      'files/a/permissions/p%2F..',
     ]) {
       expect(() => DriveApiClient.checkDelete(path), throwsStateError);
     }

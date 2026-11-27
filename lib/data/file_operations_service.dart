@@ -35,7 +35,7 @@ class NameConflict {
   final bool existingIsFolder;
   final bool incomingIsFolder;
 
-  /// Items after this one still to place, for an "Apply to all" label.
+  /// Conflicts after this one, for an "Apply to all" label.
   final int remaining;
 }
 
@@ -195,6 +195,10 @@ class FileOperationsService extends ChangeNotifier {
   final _redo = <_Entry>[];
 
   var _seq = 0;
+
+  /// Tail of the chain that runs name checks through the local commit one
+  /// at a time, so two overlapping operations never pick the same name.
+  Future<void> _namesLock = Future<void>.value();
   Future<void>? _recovering;
   var _recovered = false;
   var _recoveryRetries = 0;
@@ -242,7 +246,10 @@ class FileOperationsService extends ChangeNotifier {
 
   /// One batch, so a bulk rename undoes in one step. Throws
   /// [FileOpException] if a name is empty or taken in its folder.
-  Future<OpResult> renameAll(Map<String, String> names) async {
+  Future<OpResult> renameAll(Map<String, String> names) =>
+      _naming(names.keys, () => _renameAll(names));
+
+  Future<OpResult> _renameAll(Map<String, String> names) async {
     final changes = <(_Item, String)>[];
     for (final MapEntry(key: id, value: raw) in names.entries) {
       final name = raw.trim();
@@ -286,7 +293,13 @@ class FileOperationsService extends ChangeNotifier {
     List<String> ids,
     String destFolderId, {
     ConflictResolver? onConflict,
-  }) async {
+  }) => _naming(ids, () => _move(ids, destFolderId, onConflict));
+
+  Future<OpResult> _move(
+    List<String> ids,
+    String destFolderId,
+    ConflictResolver? onConflict,
+  ) async {
     _checkFolder(destFolderId);
     final items = [
       for (final id in {...ids}) _item(id),
@@ -327,15 +340,31 @@ class FileOperationsService extends ChangeNotifier {
     String? destFolderId,
     ConflictResolver? onConflict,
   }) async {
+    final unique = {...fileIds};
+    // Ids first: the names lock is never held through a network call.
+    final newIds = unique.isEmpty
+        ? const <String>[]
+        : await _drive.takeIds(unique.length);
+    return _naming(
+      unique,
+      () => _copy(unique, destFolderId, onConflict, newIds),
+    );
+  }
+
+  Future<OpResult> _copy(
+    Set<String> fileIds,
+    String? destFolderId,
+    ConflictResolver? onConflict,
+    List<String> newIds,
+  ) async {
     final items = [
-      for (final id in {...fileIds}) _item(id),
+      for (final id in fileIds) _item(id),
     ];
     if (items.any((i) => i.isFolder)) {
       throw const FileOpException('Folders can’t be copied.');
     }
     if (destFolderId != null) _checkFolder(destFolderId);
     if (items.isEmpty) return _cancelled(0);
-    final newIds = await _drive.takeIds(items.length);
     final newIdOf = {
       for (var k = 0; k < items.length; k++) items[k].id: newIds[k],
     };
@@ -427,12 +456,17 @@ class FileOperationsService extends ChangeNotifier {
     String name = 'untitled folder',
   }) async {
     _checkFolder(parentId);
+    final [id] = await _drive.takeIds(1); // before the lock, as in copy
+    return _naming(const [], () => _newFolder(parentId, name, id));
+  }
+
+  Future<OpResult> _newFolder(String parentId, String name, String id) async {
+    _checkFolder(parentId);
     final taken = _names(parentId);
     final free = freeName(
       name.trim().isEmpty ? 'untitled folder' : name.trim(),
       (c) => taken.containsKey(c.toLowerCase()),
     );
-    final [id] = await _drive.takeIds(1);
     return _commit(
       'New Folder',
       [
@@ -524,20 +558,39 @@ class FileOperationsService extends ChangeNotifier {
   Future<void> recoverAtLaunch() =>
       _recovering ??= _recover().whenComplete(() => _recovering = null);
 
-  /// Blocks the ids of unfinished ops until recovery settles them.
+  /// Blocks the ids of unfinished ops until recovery settles them, while
+  /// loading complete journal batches (including already-settled ops) so
+  /// Replace rollbacks retain completed trash ops across restarts.
   void _holdUnfinished() {
-    for (final op in _journal.unfinished(upTo: _upTo)) {
-      final id = op.batchId ?? 'op${op.id}';
+    final open = _journal.unfinished(upTo: _upTo);
+    final seenBatches = <String>{};
+    for (final op in open) {
+      final batchId = op.batchId;
+      final id = batchId ?? 'op${op.id}';
       final b = _held.putIfAbsent(id, () => _Batch(id, {}, 'Saving changes'));
       b.ids.addAll(_touched(op.kind, op.fileId, op.newId));
-      b.opIds = [...b.opIds, op.id];
-      _capture(
-        b,
-        op.kind,
-        op.fileId,
-        op.after,
-        oldParent: op.before['parent_id'] as String?,
-      );
+      if (batchId == null) {
+        b.opIds = [...b.opIds, op.id];
+        _capture(
+          b,
+          op.kind,
+          op.fileId,
+          op.after,
+          oldParent: op.before['parent_id'] as String?,
+        );
+      } else if (seenBatches.add(batchId)) {
+        final fullBatch = _journal.batchOps(batchId, upTo: _upTo);
+        b.opIds = [for (final member in fullBatch) member.id];
+        for (final member in fullBatch) {
+          _capture(
+            b,
+            member.kind,
+            member.fileId,
+            member.after,
+            oldParent: member.before['parent_id'] as String?,
+          );
+        }
+      }
     }
     for (final b in _held.values) {
       for (final id in b.ids) {
@@ -571,10 +624,13 @@ class FileOperationsService extends ChangeNotifier {
     for (final b in _held.values) {
       final ids = rerun[b.id];
       if (ids == null) {
-        // Drive already had it: still refresh the mount and the UI.
+        // Drive already had it (or failed/reverted it): settle, run any
+        // Replace rollbacks on the complete batch, and refresh mount/UI.
         unawaited(_finish(b, b.opIds));
       } else {
-        _enqueue(b, ids);
+        // Pass the full batch so _run skips settled ops, propagates any
+        // earlier failures to replaced items, and _finish sees the whole batch.
+        _enqueue(b, b.opIds);
       }
     }
     _held.clear();
@@ -623,7 +679,12 @@ class FileOperationsService extends ChangeNotifier {
                       existingId: existing,
                       existingIsFolder: _find(existing)?.isFolder ?? false,
                       incomingIsFolder: item.isFolder,
-                      remaining: incoming.length - k - 1,
+                      remaining: incoming
+                          .skip(k + 1)
+                          .where(
+                            (e) => names.containsKey(e.item.name.toLowerCase()),
+                          )
+                          .length,
                     ),
                   ));
         if (choice == null) return null;
@@ -635,7 +696,9 @@ class FileOperationsService extends ChangeNotifier {
             intents.add((
               kind: OpKind.trash,
               id: existing,
-              after: {'trashed': 1},
+              // Ties the trash to the item that takes its place: neither
+              // half of a Replace lands without the other.
+              after: {'trashed': 1, 'replacedBy': item.id},
             ));
           case ConflictAction.keepBoth:
             name = freeName(name, (c) => names.containsKey(c.toLowerCase()));
@@ -646,6 +709,24 @@ class FileOperationsService extends ChangeNotifier {
       applied++;
     }
     return (intents: intents, applied: applied);
+  }
+
+  /// Runs [body] after every earlier one has finished, failed or not. Waits
+  /// for [ids]' unsettled batches first, so the lock is not held through them.
+  Future<T> _naming<T>(Iterable<String> ids, Future<T> Function() body) async {
+    final wanted = {...ids};
+    for (var p = _unsettled(wanted); p.isNotEmpty; p = _unsettled(wanted)) {
+      await Future.wait(p);
+    }
+    final prior = _namesLock;
+    final done = Completer<void>();
+    _namesLock = done.future;
+    try {
+      await prior;
+      return await body();
+    } finally {
+      done.complete();
+    }
   }
 
   OpResult _cancelled(int n) =>
@@ -719,19 +800,20 @@ class FileOperationsService extends ChangeNotifier {
   /// Waits until no id of [b] has an unsettled batch, then claims them all.
   /// The claim happens in the same synchronous stretch as the last check.
   Future<void> _claim(_Batch b) async {
-    while (true) {
-      final prior = {
-        for (final id in b.ids)
-          if (_latest[id] case final p? when p != b) p.done.future,
-      };
-      if (prior.isEmpty) break;
-      await Future.wait(prior);
+    for (var p = _unsettled(b.ids, b); p.isNotEmpty; p = _unsettled(b.ids, b)) {
+      await Future.wait(p);
     }
     for (final id in b.ids) {
       _latest[id] = b;
     }
     notifyListeners();
   }
+
+  /// Settlement of the unsettled batches on [ids], other than [self].
+  Set<Future<bool>> _unsettled(Set<String> ids, [_Batch? self]) => {
+    for (final id in ids)
+      if (_latest[id] case final p? when p != self) p.done.future,
+  };
 
   void _settle(_Batch b, bool ok) {
     if (b.done.isCompleted) return;
@@ -819,6 +901,7 @@ class FileOperationsService extends ChangeNotifier {
       if (op.state == OpState.done) continue;
       if (op.state == OpState.failed || op.state == OpState.reverted) {
         failedFiles.add(op.fileId);
+        if (op.after['replacedBy'] case final String by) failedFiles.add(by);
         continue;
       }
       if (failedFiles.contains(op.fileId)) {
@@ -844,6 +927,8 @@ class FileOperationsService extends ChangeNotifier {
       if (s == OpState.done) _flagFolder(op);
       if (s == OpState.reverted) {
         failedFiles.add(op.fileId);
+        // The old item is still there: its replacement must not land.
+        if (op.after['replacedBy'] case final String by) failedFiles.add(by);
         _failed(op, _journal.get(id).error ?? 'refused');
         continue;
       }
@@ -907,6 +992,8 @@ class FileOperationsService extends ChangeNotifier {
 
   /// Ends a batch: settle, refresh the UI and the mount, kick a quiet sync.
   Future<void> _finish(_Batch? b, List<int> opIds) async {
+    final fullOpIds = b != null && b.opIds.isNotEmpty ? b.opIds : opIds;
+    await _putBackReplaced(fullOpIds);
     if (b != null) {
       _queued.remove(b.id);
       var ok = false;
@@ -937,6 +1024,53 @@ class FileOperationsService extends ChangeNotifier {
       }
     }
     unawaited(_kickSync().then((_) {}, onError: (Object _) {}));
+  }
+
+  /// Restores items a Replace moved to Trash whose replacement never landed.
+  Future<void> _putBackReplaced(List<int> opIds) async {
+    final ops = [for (final id in opIds) _journal.get(id)];
+    for (final t in ops) {
+      final by = t.after['replacedBy'];
+      if (t.kind != OpKind.trash || t.state != OpState.done || by is! String) {
+        continue;
+      }
+      // The placement ops only: a later Replace may trash this very item.
+      // Require at least one matching placement op so a missing op never
+      // masquerades as a landed replacement.
+      final placementOps = ops
+          .where((o) => o.fileId == by && o.after['replacedBy'] == null)
+          .toList();
+      final landed =
+          placementOps.isNotEmpty &&
+          placementOps.every((o) => o.state == OpState.done);
+      if (landed) continue;
+      // Idempotency: skip if a restore for this trash op is already active/done.
+      final alreadyRestored = _db.select(
+        "SELECT 1 FROM operations WHERE kind = ? "
+        "AND json_extract(payload, '\$.after.restoreOf') = ? "
+        "AND state NOT IN (?, ?) LIMIT 1",
+        [OpKind.restore.name, t.id, OpState.failed.db, OpState.reverted.db],
+      ).isNotEmpty;
+      if (alreadyRestored) continue;
+      try {
+        final id = _journal.recordBatch(_newBatchId(), [
+          (
+            kind: OpKind.restore,
+            fileId: t.fileId,
+            before: const {'trashed': 1},
+            after: {'trashed': 0, 'restoreOf': t.id},
+          ),
+        ]).single;
+        _journal.applyLocal(id);
+        // Left applied on a blip: launch recovery replays it.
+        await _journal.execute(id, _drive.execute);
+      } catch (_) {
+        _onMessage?.call(
+          'An item moved to Trash for a replace could not be restored. '
+          'Check the Trash.',
+        );
+      }
+    }
   }
 
   void _failed(OpRow op, String reason) {

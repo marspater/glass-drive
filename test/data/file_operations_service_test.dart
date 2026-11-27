@@ -367,6 +367,35 @@ void main() {
       expect(drive.items['a']!.parents, ['p2']);
     });
 
+    test('replace puts the existing item back when the move fails', () async {
+      addFile('x', 'a.mp4', 'p2');
+      drive.items.remove('a');
+      final r = await svc.move(
+        ['a'],
+        'p2',
+        onConflict: answer(ConflictAction.replace),
+      );
+      expect(await r.settled, isFalse);
+      await until(() => drive.items['x']!.trashed == false);
+      expect(file('x')['trashed'], 0);
+    });
+
+    test(
+      'replace does not move when the existing item cannot be trashed',
+      () async {
+        addFile('x', 'a.mp4', 'p2');
+        drive.failNext(403, reason: 'insufficientFilePermissions');
+        final r = await svc.move(
+          ['a'],
+          'p2',
+          onConflict: answer(ConflictAction.replace),
+        );
+        expect(await r.settled, isFalse);
+        expect(drive.items['x']!.trashed, isFalse);
+        expect(drive.items['a']!.parents, isNot(contains('p2')));
+      },
+    );
+
     test('skip, apply to all, and cancel', () async {
       addFile('x', 'a.mp4', 'p2');
       addFile('y', 'b.mp4', 'p2');
@@ -456,6 +485,37 @@ void main() {
         expect(svc.redoLabel, 'New Folder');
       },
     );
+  });
+
+  group('overlapping operations', () {
+    test('two New Folders at once get different names', () async {
+      final a = svc.newFolder('p2');
+      final b = svc.newFolder('p2');
+      final names = {
+        for (final r in [await a, await b]) folder(r.newIds.single)['name'],
+      };
+      expect(names, {'untitled folder', 'untitled folder (2)'});
+    });
+
+    test('two renames to the same free name at once: one is refused', () async {
+      final a = svc.rename('a', 'z.mp4');
+      final b = svc.rename('b', 'Z.MP4');
+      await a;
+      await expectLater(b, throwsA(isA<FileOpException>()));
+      // The lock is released after a refusal.
+      expect(await (await svc.rename('b', 'y.mp4')).settled, isTrue);
+    });
+
+    test('a conflict counts the conflicts left, not the items left', () async {
+      addFile('x', 'a.mp4', 'p2');
+      addFile('c', 'c.mp4', 'sub');
+      await svc.move(
+        ['a', 'b', 'c'],
+        'p2',
+        onConflict: answer(ConflictAction.keepBoth),
+      );
+      expect(asked.single.remaining, 0);
+    });
   });
 
   group('trash and restore', () {
@@ -709,5 +769,66 @@ void main() {
       await svc.recoverAtLaunch(); // already done: no new probe
       expect(drive.log.where((r) => r.method == 'GET'), hasLength(3));
     });
+
+    test(
+      'move replace recovers completed trash op and restores item if placement fails after restart',
+      () async {
+        // Batch where Op 1 (trash existing 'a' replacedBy 'b') finished before
+        // crash, while Op 2 (move 'b' into p2) was still pending.
+        final [trashId, moveId] = j.recordBatch('rep_batch', [
+          (
+            kind: OpKind.trash,
+            fileId: 'a',
+            before: const {'trashed': 0},
+            after: const {'trashed': 1, 'replacedBy': 'b'},
+          ),
+          (
+            kind: OpKind.move,
+            fileId: 'b',
+            before: const {'parent_id': 'p1'},
+            after: const {'parent_id': 'p2'},
+          ),
+        ]);
+        j.complete(trashId);
+        drive.items['a']!.trashed = true;
+        // 'b' disappeared on Drive before restart, so recovery fails Op 2 as gone.
+        drive.items.remove('b');
+        expect(moveId, greaterThan(trashId));
+
+        build();
+        await svc.recoverAtLaunch();
+        await until(() => drive.items['a']!.trashed == false);
+        expect(drive.items['a']!.trashed, isFalse);
+      },
+    );
+
+    test(
+      'replace rollback does not treat missing placement ops as landed',
+      () async {
+        // Op 1 (trash 'a' replacedBy 'nonexistent') is done, Op 2 is an
+        // unrelated pending op in the same batch (no placement op for 'nonexistent').
+        final [trashId, _] = j.recordBatch('orphan_rep', [
+          (
+            kind: OpKind.trash,
+            fileId: 'a',
+            before: const {'trashed': 0},
+            after: const {'trashed': 1, 'replacedBy': 'nonexistent'},
+          ),
+          (
+            kind: OpKind.star,
+            fileId: 'b',
+            before: const {'starred': 0},
+            after: const {'starred': 1},
+          ),
+        ]);
+        j.complete(trashId);
+        drive.items['a']!.trashed = true;
+
+        build();
+        await svc.recoverAtLaunch();
+        await until(() => drive.items['a']!.trashed == false);
+        expect(drive.items['a']!.trashed, isFalse);
+      },
+    );
   });
 }

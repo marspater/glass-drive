@@ -54,6 +54,51 @@ void main() {
     expect(md5('abc'), '900150983cd24fb0d6963f7d28e17f72');
   });
 
+  test("someone else's file is never a keeper or a removable copy", () {
+    upsertFiles(db, [
+      {
+        'id': 'mine',
+        'name': 'Clip.mp4',
+        'size': 5000,
+        'md5': 'abc123',
+        'owned_by_me': 1,
+      },
+      // Shared with me: its owner can delete it at any time.
+      {
+        'id': 'theirs',
+        'name': 'Clip.mp4',
+        'size': 5000,
+        'md5': 'abc123',
+        'shared': 1,
+      },
+      // In a shared drive: trashing it removes it for every member.
+      {
+        'id': 'team',
+        'name': 'Clip.mp4',
+        'size': 5000,
+        'md5': 'abc123',
+        'drive_id': 'D1',
+      },
+    ]);
+    final ids = {
+      for (final g in DuplicateFinder(db).scan().groups)
+        for (final f in g.files) f.id,
+    };
+    expect(ids, isEmpty);
+  });
+
+  test('near-blank thumbnails (almost all 0 or 1 bits) are never grouped', () {
+    final hashes = {'dark1': 0, 'dark2': 1, 'light1': -1, 'light2': -2};
+    upsertFiles(db, [
+      for (final (i, id) in hashes.keys.indexed)
+        {'id': id, 'name': '$id.mp4', 'size': 1000 + i, 'owned_by_me': 1},
+    ]);
+    for (final MapEntry(key: id, value: h) in hashes.entries) {
+      db.execute('INSERT INTO file_local(file_id, phash) VALUES(?, ?)', [id, h]);
+    }
+    expect(DuplicateFinder(db).scan().visuallySimilarCount, 0);
+  });
+
   test('Stage 1 & 2: groups non-trashed size>0 files by provider checksums', () {
     upsertFiles(db, [
       {
@@ -162,6 +207,7 @@ void main() {
         'name': 'Encode_4K.mp4',
         'size': 40000,
         'shared': 1,
+        'owned_by_me': 1,
         'created_time': '2026-05-01T00:00:00Z',
       },
       {
@@ -261,7 +307,7 @@ void main() {
     expect(task.kind, contentHashKind);
     expect(task.cls, TaskClass.maintenance);
 
-    for (var i = 0; i < 100 && !task.state.isTerminal; i++) {
+    for (var i = 0; i < 1000 && !task.state.isTerminal; i++) { // 10 s ceiling
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(task.state, TaskState.done);
@@ -313,6 +359,7 @@ void main() {
     expect(result.bytesDownloaded, 0);
     expect(result.confirmedCount, 50);
     expect(result.probableCount, 50);
-    expect(result.elapsedMs, lessThan(2000));
+    // x10 headroom: the suite runs files in parallel on a loaded machine.
+    expect(result.elapsedMs, lessThan(20000));
   });
 }

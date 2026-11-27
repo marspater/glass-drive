@@ -33,7 +33,10 @@ NFS_OPTS=${E2E_NFS_OPTS:-actimeo=1,nonegnamecache}  # matches production
 STOP_AFTER=${E2E_STOP_AFTER:-}
 [[ -z $STOP_AFTER || $STOP_AFTER == create ]] || { print -u2 "bad E2E_STOP_AFTER"; exit 2; }
 
-T=$(cd "$(mktemp -d)" && pwd -P)
+T=$(mktemp -d) || exit 1
+T=$(cd -- "$T" && pwd -P) || exit 1
+# Never fall back to the current directory: rclone.conf is copied into $T.
+[[ $T == /private/var/folders/* ]] || { print -u2 "unexpected temp dir: $T"; exit 1; }
 SOCK="$T/rc.sock"
 SERVE_PID=
 TORN_DOWN=0

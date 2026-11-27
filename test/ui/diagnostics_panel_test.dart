@@ -18,6 +18,17 @@ import 'package:material_ui/material_ui.dart';
 import 'fakes.dart';
 
 void main() {
+  test('U-13: a log tail that starts mid-character still exports', () async {
+    final dir = Directory.systemTemp.createTempSync('logtail');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final log = File('${dir.path}/app.log')
+      // 2-byte characters plus one ASCII byte: the 256 KB tail starts mid-pair.
+      ..writeAsStringSync('${'é' * (140 * 1024)}a');
+    final tail = await readLogTail(log.path);
+    expect(tail, isNotEmpty);
+    expect(tail, endsWith('éa'));
+  });
+
   test('report redacts tokens and replaces home with ~', () {
     final out = buildDiagnosticsReport(
       summary: {'lastError': 'Authorization: Bearer ya29.abcDEF-123'},
@@ -68,6 +79,8 @@ void main() {
     late NetworkWatch watch;
     late File conf;
     var refreshOk = true;
+
+    setUp(() => refreshOk = true);
 
     Future<void> pump(WidgetTester tester) async {
       tester.view.physicalSize = const Size(1200, 1000);
@@ -144,6 +157,23 @@ void main() {
 
     int aboutCalls() =>
         rc.calls.where((e) => e.$1 == 'operations/about').length;
+
+    testWidgets('U-18: a second Refresh while one runs is ignored', (
+      tester,
+    ) async {
+      await pump(tester);
+      int versionCalls() =>
+          rc.calls.where((e) => e.$1 == 'core/version').length;
+      final before = versionCalls();
+      rc.callGate = Completer<void>();
+      await tester.tap(find.byKey(const Key('diagnostics_refresh')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('diagnostics_refresh')));
+      await tester.pump();
+      rc.callGate!.complete();
+      await tester.pumpAndSettle();
+      expect(versionCalls(), before + 1);
+    });
 
     testWidgets('shows mount health and network; no Drive call on open', (
       tester,

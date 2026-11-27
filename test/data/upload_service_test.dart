@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drive_glass/core/models/drive_models.dart';
@@ -21,6 +22,7 @@ void main() {
   late UploadService svc;
   late RcloneBackendSettings settings;
   late List<String> trashed;
+  late List<String> restored;
   late int kicks;
   var now = DateTime(2026);
 
@@ -47,6 +49,7 @@ void main() {
     settings = RcloneBackendSettings.defaults(homeDir: dir.path)
         .copyWith(downloadsDir: dir.path);
     trashed = [];
+    restored = [];
     kicks = 0;
     now = DateTime(2026);
     svc = UploadService(
@@ -54,6 +57,7 @@ void main() {
       tasks: tasks,
       settings: () => settings,
       trashExisting: (id) async => trashed.add(id),
+      restoreExisting: (ids) async => restored.addAll(ids),
       kickSync: () async {
         kicks++;
         return true;
@@ -166,6 +170,44 @@ void main() {
     },
   );
 
+  test('replace restores the trashed item when the upload fails', () async {
+    final t = (await svc.plan(
+      [local('a.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    )).single;
+    expect(trashed, ['E1']);
+    await waitFor(() => runner.started.contains(t.id));
+    runner.fail(t.id, const TaskError('disk gone'));
+    await waitFor(() => restored.isNotEmpty);
+    expect(restored, ['E1']);
+  });
+
+  test('replace keeps the item trashed when the upload succeeds', () async {
+    final t = (await svc.plan(
+      [local('a.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    )).single;
+    await waitFor(() => runner.started.contains(t.id));
+    runner.complete(t.id);
+    await waitFor(() => kicks == 1);
+    expect(restored, isEmpty);
+  });
+
+  test('replace trashes every existing item of that name', () async {
+    db.execute(
+      "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) "
+      "VALUES ('E9', 'a.MOV', 'F1', 'Work/a.MOV', 1, 0)",
+    );
+    await svc.plan(
+      [local('a.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    );
+    expect(trashed.toSet(), {'E1', 'E9'});
+  });
+
   test('a cancelled resolver queues nothing and trashes nothing', () async {
     final out = await svc.plan(
       [local('x.mov'), local('a.mov')],
@@ -236,5 +278,232 @@ void main() {
     expect(t.args['op'], 'downloadFolder');
     expect(t.args['fileId'], 'E2');
     expect(t.args['dir'], dir.path);
+  });
+
+  test('upload replace persists transaction before trashing and reconciles on crash', () async {
+    svc.dispose();
+    var pendingDuringTrash = false;
+    final crashSvc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async {
+        // Verify the transaction is already persisted in meta before trashing.
+        final row = db.select(
+          "SELECT value FROM meta WHERE key = 'upload_replace_pending'",
+        );
+        pendingDuringTrash =
+            row.isNotEmpty && (row.first['value'] as String).contains(id);
+        trashed.add(id);
+        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+        throw StateError('simulated crash');
+      },
+      restoreExisting: (ids) async => restored.addAll(ids),
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+    );
+    addTearDown(crashSvc.dispose);
+
+    await crashSvc.plan(
+      [local('A.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    );
+    expect(pendingDuringTrash, isTrue);
+
+    // Simulate a hard crash between _trashExisting and _tasks.enqueue:
+    // fresh TaskCentre on restart has no enqueued upload task, while meta holds
+    // the persisted 'trashing' transaction.
+    crashSvc.dispose();
+    restored.clear();
+    db.execute(
+      "INSERT OR REPLACE INTO meta(key, value) VALUES('upload_replace_pending', ?)",
+      [
+        '[{"txId":"tx_crash","destFolderId":"F1","name":"a.mov",'
+            '"taskKey":"upload:F1/a.mov","ids":["E1"],"phase":"trashing"}]',
+      ],
+    );
+
+    final freshTasks = TaskCentre(
+      runners: [FakeRunner(TransferRunner.uploadKind)],
+    );
+    addTearDown(freshTasks.dispose);
+    final recoveredSvc = UploadService(
+      db: db,
+      tasks: freshTasks,
+      settings: () => settings,
+      trashExisting: (id) async => trashed.add(id),
+      restoreExisting: (ids) async => restored.addAll(ids),
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+    );
+    addTearDown(recoveredSvc.dispose);
+
+    await recoveredSvc.reconcilePendingReplacements();
+    expect(restored, ['E1']);
+    expect(recoveredSvc.pendingRestorationIds, isEmpty);
+  });
+
+  test('failed upload restoration notifies user, retains ids, and succeeds on retry', () async {
+    svc.dispose();
+    var shouldFailRestore = true;
+    final messages = <String>[];
+    final localSvc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async {
+        trashed.add(id);
+        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+      },
+      restoreExisting: (ids) async {
+        if (shouldFailRestore) {
+          throw StateError('network down');
+        }
+        restored.addAll(ids);
+      },
+      onMessage: messages.add,
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+    );
+    addTearDown(localSvc.dispose);
+
+    final out = await localSvc.plan(
+      [local('A.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    );
+    expect(trashed, ['E1']);
+    await waitFor(() => runner.started.contains(out.single.id));
+    runner.fail(out.single.id, const TaskError('upload failed'));
+
+    await waitFor(() => messages.isNotEmpty);
+    expect(messages.single, contains('Trash'));
+    expect(localSvc.pendingRestorationIds, ['E1']);
+    expect(restored, isEmpty);
+
+    // Once Drive is reachable again, retrying restores E1 and clears pending state.
+    shouldFailRestore = false;
+    await localSvc.retryPendingRestorations();
+    expect(restored, ['E1']);
+    expect(localSvc.pendingRestorationIds, isEmpty);
+  });
+
+  test('failed upload restoration schedules automatic backoff retry timer', () async {
+    svc.dispose();
+    var shouldFailRestore = true;
+    final scheduled = <({Duration delay, void Function() fire})>[];
+    final localSvc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async {
+        trashed.add(id);
+        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+      },
+      restoreExisting: (ids) async {
+        if (shouldFailRestore) throw StateError('offline');
+        restored.addAll(ids);
+      },
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+      timer: (delay, cb) {
+        scheduled.add((delay: delay, fire: cb));
+        return Timer(const Duration(days: 1), () {})..cancel();
+      },
+    );
+    addTearDown(localSvc.dispose);
+
+    final out = await localSvc.plan(
+      [local('A.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    );
+    await waitFor(() => runner.started.contains(out.single.id));
+    runner.fail(out.single.id, const TaskError('upload failed'));
+    await waitFor(() => scheduled.isNotEmpty);
+
+    expect(scheduled.single.delay, const Duration(seconds: 30));
+    expect(localSvc.pendingRestorationIds, ['E1']);
+
+    shouldFailRestore = false;
+    scheduled.single.fire();
+    await waitFor(() => restored.isNotEmpty);
+    expect(restored, ['E1']);
+    expect(localSvc.pendingRestorationIds, isEmpty);
+  });
+
+  test('new failed upload arriving while timer restoration is in flight is also restored', () async {
+    svc.dispose();
+    db.execute(
+      "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) "
+      "VALUES('E3', 'C.mov', 'F1', 'Work/C.mov', 1, 0)",
+    );
+    var failFirstA = true;
+    final gateA = Completer<void>();
+    var awaitingA = false;
+    final scheduled = <({Duration delay, void Function() fire})>[];
+    final localSvc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async {
+        trashed.add(id);
+        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+      },
+      restoreExisting: (ids) async {
+        if (ids.contains('E1')) {
+          if (failFirstA) {
+            failFirstA = false;
+            throw StateError('offline');
+          }
+          awaitingA = true;
+          await gateA.future;
+        }
+        restored.addAll(ids);
+      },
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+      timer: (delay, cb) {
+        scheduled.add((delay: delay, fire: cb));
+        return Timer(const Duration(days: 1), () {})..cancel();
+      },
+    );
+    addTearDown(localSvc.dispose);
+
+    // 1. Upload A fails and its initial restore fails -> retry timer scheduled.
+    final taskA = (await localSvc.plan(
+      [local('A.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    )).single;
+    await waitFor(() => runner.started.contains(taskA.id));
+    runner.fail(taskA.id, const TaskError('boom A'));
+    await waitFor(() => scheduled.isNotEmpty);
+
+    // 2. Plan upload B while A's retry timer is about to run.
+    final taskB = (await localSvc.plan(
+      [local('C.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    )).single;
+    await waitFor(() => runner.started.contains(taskB.id));
+
+    // 3. Fire A's retry timer; while restore(E1) is awaiting gateA, fail upload B.
+    scheduled.single.fire();
+    await waitFor(() => awaitingA);
+    runner.fail(taskB.id, const TaskError('boom B'));
+    await waitFor(() => localSvc.pendingRestorationIds.contains('E3'));
+
+    // 4. Complete restore(E1); E3 must also be picked up and restored in the same pass.
+    gateA.complete();
+    await waitFor(() => restored.contains('E3'));
+    expect(restored, containsAll(['E1', 'E3']));
+    expect(localSvc.pendingRestorationIds, isEmpty);
   });
 }

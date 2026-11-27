@@ -51,6 +51,7 @@ class VideoGridCard extends StatefulWidget {
     required this.onCopyPath,
     required this.onOpenInDriveWeb,
     required this.onSelect,
+    this.onFocusSelect,
     this.onChooseThumbnail,
     this.density = GlassDensity.comfortable,
   });
@@ -80,6 +81,9 @@ class VideoGridCard extends StatefulWidget {
   final VoidCallback onCopyPath;
   final VoidCallback onOpenInDriveWeb;
   final VoidCallback onSelect;
+
+  /// Selects only this card, ignoring held modifiers; used when focus lands.
+  final VoidCallback? onFocusSelect;
   final VoidCallback? onChooseThumbnail;
 
   @override
@@ -438,7 +442,16 @@ class _VideoGridCardState extends State<VideoGridCard> {
             setState(() => _focused = focused);
           }
           if (focused && !widget.selected) {
-            widget.onSelect();
+            final focusSelect = widget.onFocusSelect;
+            final keys = HardwareKeyboard.instance;
+            if (focusSelect != null) {
+              focusSelect();
+            } else if (!keys.isShiftPressed &&
+                !keys.isMetaPressed &&
+                !keys.isControlPressed) {
+              // onSelect reads live modifiers; Shift-Tab must not range-select.
+              widget.onSelect();
+            }
           }
         },
         onKeyEvent: _handleKeyEvent,
@@ -1126,6 +1139,7 @@ class _CardQuickActionButton extends StatelessWidget {
       button: true,
       label: semanticLabel,
       child: GlassPressable(
+        focusable: false, // inside the card's own tab stop
         tooltip: tooltip,
         onTap: onTap,
         pressScale: 0.9,
@@ -1174,6 +1188,7 @@ class _CardStarButton extends StatelessWidget {
       toggled: starred,
       label: label,
       child: GlassPressable(
+        focusable: false, // inside the card's own tab stop
         tooltip: starred ? 'Remove from Favorites' : 'Add to Favorites',
         onTap: onTap,
         pressScale: 0.88,

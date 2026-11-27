@@ -70,8 +70,9 @@ class DriveWriteClient {
     );
     final payload = jsonEncode(fields);
 
+    var refreshed = false;
     for (var attempt = 0; attempt < 4; attempt++) {
-      final token = await tokenManager.getToken(forceRefresh: attempt == 1);
+      final token = await tokenManager.getToken(forceRefresh: refreshed);
       final resp = await _client
           .patch(
             uri,
@@ -90,14 +91,15 @@ class DriveWriteClient {
         return const <String, dynamic>{};
       }
 
-      if (resp.statusCode == 401 && attempt == 0) {
+      if (resp.statusCode == 401 && !refreshed) {
+        refreshed = true;
         continue;
       }
 
       final isRateOrServer =
           resp.statusCode == 429 ||
           resp.statusCode >= 500 ||
-          (resp.statusCode == 403 && resp.body.contains('rateLimitExceeded'));
+          (resp.statusCode == 403 && _isRateLimitReason(resp.body));
       if (isRateOrServer) {
         if (attempt < 3) {
           await Future<void>.delayed(_retryDelay(attempt));
@@ -112,6 +114,21 @@ class DriveWriteClient {
     }
 
     throw StateError('Unreachable');
+  }
+
+  /// Whether Drive's `error.errors[].reason` names a rate limit.
+  static bool _isRateLimitReason(String body) {
+    try {
+      final errors = ((jsonDecode(body) as Map)['error'] as Map)['errors'];
+      return (errors as List).any(
+        (e) =>
+            e is Map &&
+            (e['reason'] == 'rateLimitExceeded' ||
+                e['reason'] == 'userRateLimitExceeded'),
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Sets or clears the Drive star on [fileId].

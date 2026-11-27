@@ -290,6 +290,38 @@ void main() {
     );
   });
 
+  test('recover prunes terminal ops older than 30 days', () async {
+    int done(String name) {
+      final id = j.record(
+        OpKind.rename,
+        'a',
+        before: {'name': 'a.mp4'},
+        after: {'name': name},
+      );
+      j.complete(id);
+      return id;
+    }
+
+    final old = done('old.mp4');
+    final recent = done('new.mp4');
+    final pending = j.record(
+      OpKind.star,
+      'b',
+      before: {'starred': 0},
+      after: {'starred': 1},
+    );
+    db.execute(
+      'UPDATE operations SET created_at = created_at - ?1, '
+      'finished_at = finished_at - ?1 WHERE id IN (?2, ?3)',
+      [const Duration(days: 40).inSeconds, old, pending],
+    );
+    await j.recover(FakeProbe()..items['b'] = remote(name: 'b.mp4'));
+    expect(
+      db.select('SELECT id FROM operations ORDER BY id').map((r) => r['id']),
+      [recent, pending],
+    );
+  });
+
   group('recover after a crash mid-move', () {
     late int pending, applied;
     final probe = FakeProbe();
@@ -574,6 +606,76 @@ void main() {
       expect(r.requeued, [notMade]);
       expect(j.get(later).state, OpState.pending, reason: 'after upTo');
       expect(folder('n1')['name'], 'New');
+    });
+
+    group('folder trash carries its subtree', () {
+      setUp(() {
+        db.execute("UPDATE files SET trashed = 1 WHERE id = 'b'");
+        upsertFolders(db, [
+          {'id': 'twin', 'name': 'P1', 'rel_path': 'P1', 'in_my_drive': 1},
+        ]);
+        upsertFiles(db, [
+          {'id': 'd', 'name': 'd.mp4', 'parent_id': 'p2'},
+          {'id': 'c', 'name': 'c.mp4', 'parent_id': 'twin'},
+        ]);
+      });
+
+      Map<String, Object?> trashed() => {
+        for (final id in ['a', 'b', 'c', 'd']) id: file(id)['trashed'],
+        'p2': folder('p2')['trashed'],
+        'twin': folder('twin')['trashed'],
+      };
+      const allLive = {'a': 0, 'b': 1, 'c': 0, 'd': 0, 'p2': 0, 'twin': 0};
+
+      test('trash flips the subtree; revert flips back only those', () {
+        final id = j.record(
+          OpKind.trash,
+          'p1',
+          before: {'trashed': 0},
+          after: {'trashed': 1},
+        );
+        j.applyLocal(id);
+        expect(trashed(), {...allLive, 'a': 1, 'd': 1, 'p2': 1});
+        j.revert(id, 'x');
+        expect(trashed(), allLive);
+      });
+
+      test('undo restores the subtree, not items trashed before', () async {
+        final trash = j.recordBatch('T', [
+          (
+            kind: OpKind.trash,
+            fileId: 'p1',
+            before: {'trashed': 0},
+            after: {'trashed': 1},
+          ),
+        ]).single;
+        expect(await j.execute(trash, (_) async {}), OpState.done);
+        expect(trashed(), {...allLive, 'a': 1, 'd': 1, 'p2': 1});
+
+        final undo = j.undoBatch('T').single;
+        j.applyLocal(undo);
+        expect(trashed(), allLive);
+        j.revert(undo, 'x');
+        expect(trashed(), {...allLive, 'a': 1, 'd': 1, 'p2': 1});
+      });
+
+      test('a plain Restore brings back what the trash took', () async {
+        final trash = j.record(
+          OpKind.trash,
+          'p1',
+          before: {'trashed': 0},
+          after: {'trashed': 1},
+        );
+        expect(await j.execute(trash, (_) async {}), OpState.done);
+        final restore = j.record(
+          OpKind.restore,
+          'p1',
+          before: {'trashed': 1},
+          after: {'trashed': 0},
+        );
+        j.applyLocal(restore);
+        expect(trashed(), allLive);
+      });
     });
 
     test('matches: kind field, or existence for new items', () {

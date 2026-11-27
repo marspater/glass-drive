@@ -100,4 +100,38 @@ void main() {
     expect(restored, 1);
     expect(find.byKey(const Key('details_trash')), findsNothing);
   });
+
+  testWidgets('V-10: no size shows a dash; values are selectable', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      data: const FileDetailsData(
+        id: 'd',
+        name: 'Notes',
+        location: 'My Drive',
+        modified: 'Nov 26, 2026',
+        sizeBytes: 0,
+        sync: FileSyncState.webOnly,
+      ),
+    );
+    expect(
+      tester
+          .widget<SelectableText>(find.byKey(const Key('details_value_Size')))
+          .data,
+      '—',
+    );
+    expect(
+      find.byKey(const Key('details_value_Location')),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget(find.byKey(const Key('details_value_Location'))),
+      isA<SelectableText>(),
+    );
+    expect(
+      tester.widget(find.byKey(const Key('details_name'))),
+      isA<SelectableText>(),
+    );
+  });
 }

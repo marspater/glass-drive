@@ -48,11 +48,6 @@ class ThumbnailImage extends StatefulWidget {
   final bool isPortrait;
   final bool compact;
 
-  /// Tracks recent [ResizeImage] providers by video ID so refreshed thumbnails
-  /// emitted by `SyncStatus.updatedThumbVideoIds` can be evicted cleanly.
-  static final Map<String, Set<ImageProvider<Object>>> _activeProviders =
-      <String, Set<ImageProvider<Object>>>{};
-
   /// Landings this session, by video ID: shows a JPEG fetched after the
   /// [hasThumb] snapshot, and keys the [Image] so a replaced JPEG reloads.
   static final Map<String, int> _landed = <String, int>{};
@@ -85,40 +80,16 @@ class ThumbnailImage extends StatefulWidget {
     }
   }
 
-  static void _registerProvider(
-    String videoId,
-    ImageProvider<Object> provider,
-  ) {
-    if (_activeProviders.length > 900 &&
-        !_activeProviders.containsKey(videoId)) {
-      _activeProviders.remove(_activeProviders.keys.first);
-    }
-    final set = _activeProviders.putIfAbsent(
-      videoId,
-      () => <ImageProvider<Object>>{},
-    );
-    if (set.length > 4) {
-      set.remove(set.first);
-    }
-    set.add(provider);
-  }
-
-  /// Evicts both the base [FileImage] and any active [ResizeImage] keys for
-  /// [videoId] from Flutter's [ImageCache].
+  /// Evicts [videoId]'s image at every [decodeBuckets] width, the keys
+  /// `build` loads through, from Flutter's [ImageCache].
   static void evictFromCache({
     required String thumbsDirPath,
     required String videoId,
   }) {
-    final cache = PaintingBinding.instance.imageCache;
-    if (thumbsDirPath.isNotEmpty) {
-      final file = File(p.join(thumbsDirPath, '$videoId.jpg'));
-      cache.evict(FileImage(file));
-    }
-    final providers = _activeProviders.remove(videoId);
-    if (providers != null) {
-      for (final provider in providers) {
-        cache.evict(provider);
-      }
+    if (thumbsDirPath.isEmpty) return;
+    final file = FileImage(File(p.join(thumbsDirPath, '$videoId.jpg')));
+    for (final width in decodeBuckets) {
+      unawaited(ResizeImage(file, width: width).evict());
     }
   }
 
@@ -180,7 +151,6 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
     final cacheWidth = ThumbnailImage.decodeWidthFor(targetLogicalWidth, dpr);
     final file = File(p.join(thumbsDirPath, '$videoId.jpg'));
     final provider = ResizeImage(FileImage(file), width: cacheWidth);
-    ThumbnailImage._registerProvider(videoId, provider);
 
     final image = Image(
       key: ValueKey<int>(landed ?? 0),

@@ -293,7 +293,13 @@ void main() {
           videos: videos,
           folders: const <DriveFolder>[],
         );
-        await pumpGlassDrive(tester, library: library);
+        // Wide enough that all four cards share one row beside the docked
+        // details panel, so their x order shows the sort order.
+        await pumpGlassDrive(
+          tester,
+          library: library,
+          viewport: const Size(1800, 900),
+        );
 
         // Select Name A–Z from Sort menu.
         await tester.tap(find.byKey(const Key('toolbar_sort_button')));
@@ -384,6 +390,13 @@ void main() {
 
         // Remove the nested group and extra rule, set rule value to "Alpine", save.
         await tester.tap(find.byKey(const Key('smart_folder_group_remove_0')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('smart_folder_rule_1')),
+            matching: find.byIcon(Icons.remove_circle_outline_rounded),
+          ),
+        );
         await tester.pumpAndSettle();
 
         final ruleTextFields = find.descendant(
@@ -613,6 +626,8 @@ void main() {
           find.byKey(const Key('bulk_rename_prefix_field')),
           'bad/',
         );
+        // The preview is debounced while typing.
+        await tester.pump(const Duration(milliseconds: 200));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('bulk_rename_error_badge')), findsOneWidget);
         final disabledExec = tester.widget<GlassPill>(
@@ -625,6 +640,8 @@ void main() {
           find.byKey(const Key('bulk_rename_prefix_field')),
           '2026_',
         );
+        // The preview is debounced while typing.
+        await tester.pump(const Duration(milliseconds: 200));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('bulk_rename_error_badge')), findsNothing);
         expect(find.text('2026_Alpine Sunrise 4K.mov'), findsOneWidget);
@@ -761,6 +778,7 @@ void main() {
             .getSize(find.byKey(const Key('preview_panel_container')))
             .width;
         expect(widenedPreviewWidth, greaterThan(initialPreviewWidth + 30));
+        await tester.pump(const Duration(milliseconds: 500)); // save debounce
         expect(
           env.library.savedUiPreferencesCalls.last.previewPanelWidth,
           closeTo(widenedPreviewWidth, 1.0),

@@ -38,7 +38,9 @@ record() {
 
 # 1. Synthetic acceptance run (applies its own idle gate; spread gate is exit 1).
 spread_rc=0
-tool/perf/run_benchmark.sh 3 2>&1 | tee "$tmp/synthetic.log" || spread_rc=$?
+# TARGET set here: an exported one would run (and label) another benchmark.
+TARGET=integration_test/scroll_benchmark_test.dart tool/perf/run_benchmark.sh 3 2>&1 |
+  tee "$tmp/synthetic.log" || spread_rc=$?
 [[ -s "$tmp/synthetic.log" ]] && record synthetic "$tmp/synthetic.log"
 
 # flutter drive pass with extra dart-defines.

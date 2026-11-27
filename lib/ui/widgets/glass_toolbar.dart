@@ -28,6 +28,7 @@ class GlassToolbar extends StatelessWidget {
     required this.onClearSearch,
     required this.onSubmitSearch,
     this.onOpenCommandPalette,
+    this.searchBarLink,
   });
 
   final GalleryController controller;
@@ -37,6 +38,7 @@ class GlassToolbar extends StatelessWidget {
   final VoidCallback onClearSearch;
   final ValueChanged<String> onSubmitSearch;
   final VoidCallback? onOpenCommandPalette;
+  final LayerLink? searchBarLink;
 
   static const double height = 56.0;
 
@@ -78,12 +80,16 @@ class GlassToolbar extends StatelessWidget {
                         ? GlassSpace.xs
                         : (tightDesktop ? GlassSpace.xsPlus : GlassSpace.sm);
                     final searchBaseWidth = narrow
-                        ? (maxWidth < 420 ? 72.0 : 86.0)
+                        ? (maxWidth < 280
+                              ? 52.0
+                              : (maxWidth < 420 ? 72.0 : 86.0))
                         : (ultraCompact
                               ? 112.0
                               : (tightDesktop ? 140.0 : 172.0));
                     final searchFocusedWidth = narrow
-                        ? (maxWidth < 420 ? 84.0 : 98.0)
+                        ? (maxWidth < 280
+                              ? 60.0
+                              : (maxWidth < 420 ? 84.0 : 98.0))
                         : (ultraCompact
                               ? 128.0
                               : (tightDesktop ? 158.0 : 200.0));
@@ -132,21 +138,41 @@ class GlassToolbar extends StatelessWidget {
                         // The breadcrumb lives in the main pane header; this
                         // space stays a window drag region.
                         const Spacer(),
-                        _SearchPill(
-                          controller: searchController,
-                          focusNode: searchFocusNode,
-                          palette: palette,
-                          baseWidth: searchBaseWidth,
-                          focusedWidth: searchFocusedWidth,
-                          onFocusOpen: controller.openSearchPopover,
-                          onChanged: controller.setSearchQueryDebounced,
-                          onSubmitted: onSubmitSearch,
-                          onClear: onClearSearch,
-                          onOpenCommandPalette: onOpenCommandPalette,
-                          hint: isVideoScope(controller.query.scope)
-                              ? 'Search videos, 4k, >10m…'
-                              : 'Search files',
-                        ),
+                        if (searchBarLink != null)
+                          CompositedTransformTarget(
+                            link: searchBarLink!,
+                            child: _SearchPill(
+                              controller: searchController,
+                              focusNode: searchFocusNode,
+                              palette: palette,
+                              baseWidth: searchBaseWidth,
+                              focusedWidth: searchFocusedWidth,
+                              onFocusOpen: controller.openSearchPopover,
+                              onChanged: controller.setSearchQueryDebounced,
+                              onSubmitted: onSubmitSearch,
+                              onClear: onClearSearch,
+                              onOpenCommandPalette: onOpenCommandPalette,
+                              hint: isVideoScope(controller.query.scope)
+                                  ? 'Search videos, 4k, >10m…'
+                                  : 'Search files',
+                            ),
+                          )
+                        else
+                          _SearchPill(
+                            controller: searchController,
+                            focusNode: searchFocusNode,
+                            palette: palette,
+                            baseWidth: searchBaseWidth,
+                            focusedWidth: searchFocusedWidth,
+                            onFocusOpen: controller.openSearchPopover,
+                            onChanged: controller.setSearchQueryDebounced,
+                            onSubmitted: onSubmitSearch,
+                            onClear: onClearSearch,
+                            onOpenCommandPalette: onOpenCommandPalette,
+                            hint: isVideoScope(controller.query.scope)
+                                ? 'Search videos, 4k, >10m…'
+                                : 'Search files',
+                          ),
                         if (controller.query.scope == LibraryScope.myDrive &&
                             maxWidth >= 540) ...<Widget>[
                           SizedBox(width: gap),
@@ -202,7 +228,7 @@ class GlassToolbar extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (maxWidth >= 300) ...<Widget>[
+                        if (maxWidth >= 380) ...<Widget>[
                           SizedBox(width: gap),
                           _SortDropdownButton(
                             currentSort: controller.query.sort,
@@ -228,20 +254,22 @@ class GlassToolbar extends StatelessWidget {
                                 ),
                           ),
                         ],
-                        SizedBox(width: gap),
-                        _ToolbarIconToggleButton(
-                          buttonKey: const Key('toolbar_preview_toggle'),
-                          icon: controller.previewPanelOpen
-                              ? Icons.vertical_split_rounded
-                              : Icons.vertical_split_outlined,
-                          label: controller.previewPanelOpen
-                              ? 'Hide Preview Panel'
-                              : 'Show Preview Panel',
-                          tooltip: 'Toggle Preview Panel (⌥⌘I)',
-                          active: controller.previewPanelOpen,
-                          palette: palette,
-                          onTap: controller.togglePreviewPanel,
-                        ),
+                        if (maxWidth >= 260) ...<Widget>[
+                          SizedBox(width: gap),
+                          _ToolbarIconToggleButton(
+                            buttonKey: const Key('toolbar_preview_toggle'),
+                            icon: controller.previewPanelOpen
+                                ? Icons.vertical_split_rounded
+                                : Icons.vertical_split_outlined,
+                            label: controller.previewPanelOpen
+                                ? 'Hide Preview Panel'
+                                : 'Show Preview Panel',
+                            tooltip: 'Toggle Preview Panel (⌥⌘I)',
+                            active: controller.previewPanelOpen,
+                            palette: palette,
+                            onTap: controller.togglePreviewPanel,
+                          ),
+                        ],
                         SizedBox(width: gap),
                         _FocusableToolbarControl(
                           semanticLabel: listMode
@@ -280,7 +308,7 @@ class GlassToolbar extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (maxWidth >= 250) ...<Widget>[
+                        if (maxWidth >= 320) ...<Widget>[
                           SizedBox(width: gap),
                           _SyncButton(
                             status: controller.syncStatus,
@@ -378,6 +406,7 @@ class _HistoryNavButtonState extends State<_HistoryNavButton> {
         },
         onKeyEvent: _handleKeyEvent,
         child: GlassPressable(
+          focusable: false, // the Focus above is the tab stop
           key: widget.buttonKey,
           tooltip: widget.tooltip,
           onTap: widget.onTap,
@@ -389,8 +418,11 @@ class _HistoryNavButtonState extends State<_HistoryNavButton> {
             decoration: BoxDecoration(
               color: (widget.enabled && hovered)
                   ? palette.controlHoverSurface
+                  // Scale the token's own alpha: setting it makes solid white.
                   : palette.controlSurface.withValues(
-                      alpha: widget.enabled ? 1.0 : 0.45,
+                      alpha:
+                          palette.controlSurface.a *
+                          (widget.enabled ? 1.0 : 0.45),
                     ),
               borderRadius: BorderRadius.circular(GlassRadii.small),
               border: Border.all(
@@ -483,7 +515,8 @@ class _FocusableToolbarControlState extends State<_FocusableToolbarControl> {
                 ? Border.all(color: widget.palette.accent, width: 1.5)
                 : null,
           ),
-          child: widget.child,
+          // This wrapper is the tab stop; the pill inside must not be another.
+          child: ExcludeFocus(child: widget.child),
         ),
       ),
     );
@@ -757,6 +790,7 @@ class _ToolbarIconToggleButtonState extends State<_ToolbarIconToggleButton> {
         },
         onKeyEvent: _handleKeyEvent,
         child: GlassPressable(
+          focusable: false, // the Focus above is the tab stop
           key: widget.buttonKey,
           tooltip: widget.tooltip,
           onTap: widget.onTap,

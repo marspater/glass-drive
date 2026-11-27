@@ -116,9 +116,14 @@ void main() {
     tester,
   ) async {
     await pumpShell(tester);
-    expect(find.byKey(const Key('file_details_panel')), findsNothing);
+    c.showDetails();
+    await tester.pumpAndSettle();
+    // Wide window: once opened manually, the panel is docked, empty until a pick.
+    expect(find.byKey(const Key('file_details_empty')), findsOneWidget);
+    expect(find.byKey(const Key('details_rename')), findsNothing);
     await select(tester, 'vid_root_4k');
     expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
+    expect(find.byKey(const Key('file_details_empty')), findsNothing);
 
     // Rename in place: Return commits inside the field.
     await tester.tap(find.byKey(const Key('details_rename')));
@@ -161,6 +166,7 @@ void main() {
 
   testWidgets('share sheet lists people and adds one', (tester) async {
     await pumpShell(tester);
+    c.showDetails();
     await select(tester, 'vid_root_4k');
     await tester.tap(find.byKey(const Key('details_share')));
     await tester.pumpAndSettle();
@@ -204,6 +210,7 @@ void main() {
         ),
       ],
     );
+    c.showDetails();
     await select(tester, 'folder_trips');
     expect(find.byKey(const Key('details_copy')), findsOneWidget);
     expect(
@@ -248,6 +255,8 @@ void main() {
     tester,
   ) async {
     await pumpShell(tester);
+    c.showDetails();
+    await tester.pumpAndSettle();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
     await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));
     await tester.tap(find.byKey(const Key('subfolder_card_folder_trips')));
@@ -297,6 +306,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.selectedIds, <String>['vid_root_4k']);
       expect(host.openedInPlayerCalls, isEmpty);
+      expect(find.byKey(const Key('file_details_panel')), findsNothing);
+      c.showDetails();
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
 
       // Empty space below the header title clears.
@@ -400,6 +412,7 @@ void main() {
 
   testWidgets('docked panel fits the minimum window', (tester) async {
     await pumpShell(tester, size: const Size(960, 640));
+    c.showDetails();
     await select(tester, 'vid_root_4k');
     expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
     expect(find.byKey(const Key('toolbar_upload_button')), findsOneWidget);

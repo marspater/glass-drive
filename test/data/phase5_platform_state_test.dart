@@ -194,6 +194,8 @@ void main() {
 
       await controller.setThemeMode(ThemeMode.light);
       controller.setSidebarWidth(340.0);
+      controller.app.flushViewPrefs(); // resizes are saved on a debounce
+      await Future<void>.delayed(Duration.zero);
       expect(controller.themeMode, ThemeMode.light);
       expect(controller.sidebarWidth, 340.0);
 

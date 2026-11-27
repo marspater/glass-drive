@@ -197,6 +197,25 @@ void main() {
     );
   });
 
+  test('legacy JSON migrates once; a chosen 4G cache or 1M chunk then '
+      'survives reloads', () async {
+    final file = File(ctl.settingsFilePath)..createSync(recursive: true);
+    final chosen = base.copyWith(vfsCacheMaxSize: '4G', vfsReadChunkSize: '1M');
+    file.writeAsStringSync(
+      jsonEncode(chosen.toJson()..remove('settingsVersion')),
+    );
+    final migrated = await ctl.loadSettings();
+    expect((migrated.vfsCacheMaxSize, migrated.vfsReadChunkSize), ('10G', '128M'));
+    expect(
+      (jsonDecode(file.readAsStringSync()) as Map)['vfsCacheMaxSize'],
+      '10G',
+    );
+
+    file.writeAsStringSync(jsonEncode(chosen.toJson()));
+    final kept = await ctl.loadSettings();
+    expect((kept.vfsCacheMaxSize, kept.vfsReadChunkSize), ('4G', '1M'));
+  });
+
   test('only bwlimit or log level changes skip the remount', () {
     final a = ctl.renderMountScript(base);
     String r(RcloneBackendSettings s) => ctl.renderMountScript(s);
@@ -232,6 +251,139 @@ void main() {
     // A pre-Phase-8 script (no new flags) needs a remount to pick them up.
     final old = a.replaceAll(RegExp(r'^  --tpslimit.*\n', multiLine: true), '');
     expect(MacosMountController.requiresRemount(old, a), isTrue);
+  });
+
+  test('a version 1 file moves the old 15m listing cache to 24h, once; '
+      'a chosen value stays', () async {
+    final f = File(ctl.settingsFilePath)..createSync(recursive: true);
+    Future<String> loadWith(String dirCache, {int version = 1}) async {
+      f.writeAsStringSync(
+        jsonEncode({
+          ...base.copyWith(dirCacheTime: dirCache).toJson(),
+          'settingsVersion': version,
+        }),
+      );
+      return (await ctl.loadSettings()).dirCacheTime;
+    }
+
+    expect(await loadWith('15m'), '24h');
+    final saved = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+    expect((saved['settingsVersion'], saved['dirCacheTime']), (2, '24h'));
+    expect(await loadWith('30m'), '30m');
+    // Chosen again after the move: it is the user's own value now.
+    expect(await loadWith('15m', version: 2), '15m');
+    expect(RcloneBackendSettings.defaults(homeDir: home.path).dirCacheTime, '24h');
+  });
+
+  test('rclone is not started at reduced priority', () async {
+    final script = ctl.renderMountScript(base);
+    expect(script, contains('setopt NO_BG_NICE'));
+    expect(
+      script.indexOf('setopt NO_BG_NICE'),
+      lessThan(script.indexOf('serve nfs')),
+    );
+    await expectZshParses(script);
+  });
+
+  group('clearVfsStreamingCache', () {
+    late File fakeMount;
+    late Directory vfs;
+    late File sentinel;
+
+    setUp(() async {
+      fakeMount = File('${home.path}/fake-mount')
+        ..writeAsStringSync('#!/bin/sh\necho "x on ${base.mountDir} (nfs)"\n');
+      await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+      vfs = Directory('${home.path}/Library/Caches/rclone/vfs')
+        ..createSync(recursive: true);
+      File('${vfs.path}/gdrive/pending.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('only copy');
+      final outside = Directory('${home.path}/outside')..createSync();
+      sentinel = File('${outside.path}/keep.txt')..writeAsStringSync('keep');
+      Link('${vfs.path}/link').createSync(outside.path);
+    });
+
+    test('refuses while rclone still has uploads in its cache', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        pendingVfsUploads: () async => 1,
+      );
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
+
+    test('refuses when the pending count cannot be read', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        pendingVfsUploads: () async => throw const SocketException('down'),
+      );
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
+
+    test('refuses with the mount down while an upload is still cached', () async {
+      File('${home.path}/Library/Caches/rclone/vfsMeta/gdrive/pending.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"Size":9,"Dirty":true}');
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: '/usr/bin/true',
+      );
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
+
+    test('clears only inside the cache and never follows links', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        pendingVfsUploads: () async => 0,
+      );
+      expect(await c.clearVfsStreamingCache(), greaterThan(0));
+      expect(vfs.listSync(), isEmpty);
+      expect(sentinel.readAsStringSync(), 'keep');
+    });
+
+    test('refuses when readOnly is true if vfsMeta still has dirty items', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: '/usr/bin/true',
+      );
+      await File(c.settingsFilePath).create(recursive: true);
+      await File(c.settingsFilePath).writeAsString(
+        jsonEncode(base.copyWith(readOnly: true).toJson()),
+      );
+      File('${home.path}/Library/Caches/rclone/vfsMeta/gdrive/pending.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"Size":9,"Dirty":true}');
+
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
+
+    test('refuses when an inactive remote has dirty items while another is mounted', () async {
+      File('${home.path}/Library/Caches/rclone/vfsMeta/other_remote/unsynced.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"Size":9,"Dirty":true}');
+      File('${vfs.path}/other_remote/unsynced.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('unsynced');
+
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        pendingVfsUploads: () async => 0,
+      );
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(
+        File('${vfs.path}/other_remote/unsynced.mov').existsSync(),
+        isTrue,
+      );
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
   });
 
   test(
@@ -296,11 +448,35 @@ void main() {
 
     // The drive dropped after any earlier check: apply restarts, and says so.
     fakeMount.writeAsStringSync('#!/bin/sh\n');
+    final scriptBefore = File(c.mountScriptPath).readAsStringSync();
+    final jsonBefore = File(c.settingsFilePath).readAsStringSync();
     final restart = await c.applySettingsAndRemount(
       s.copyWith(bwLimit: '6M'),
       beforeRemount: () => calls++,
     );
     expect((restart.rolledBack, calls), (true, 1));
+    expect(File(c.mountScriptPath).readAsStringSync(), scriptBefore);
+    expect(File(c.settingsFilePath).readAsStringSync(), jsonBefore);
+  });
+
+  test('a failed first apply leaves no script or settings behind', () async {
+    final fakeMount = File('${home.path}/fake-mount')
+      ..writeAsStringSync('#!/bin/sh\n'); // unmounted: apply restarts
+    final fakeRclone = File('${home.path}/rclone')..writeAsStringSync('');
+    await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+    // No plist under the temp home, so the restart fails and rolls back.
+    final c = MacosMountController(
+      homeDir: home.path,
+      mountBinary: fakeMount.path,
+      launchctlBinary: '/usr/bin/false',
+    );
+    final r = await c.applySettingsAndRemount(
+      base.copyWith(rcloneBinaryPath: fakeRclone.path),
+    );
+    expect(r.success, isFalse);
+    expect(r.rolledBack, isTrue);
+    expect(File(c.mountScriptPath).existsSync(), isFalse);
+    expect(File(c.settingsFilePath).existsSync(), isFalse);
   });
 
   test(
@@ -355,6 +531,80 @@ void main() {
     expect(identical(ra, rb), isFalse);
     expect((ra.success, rb.success), (true, true));
     expect((await c.loadSettings()).bwLimit, '7M');
+  });
+
+  test('apply refuses to mount over the home folder', () async {
+    final fakeRclone = File('${home.path}/rclone')..writeAsStringSync('');
+    final c = MacosMountController(
+      homeDir: home.path,
+      mountBinary: '/usr/bin/true',
+      launchctlBinary: '/usr/bin/false',
+    );
+    for (final dir in [home.path, '${home.path}/Library/x', 'Drive']) {
+      final r = await c.applySettingsAndRemount(
+        base.copyWith(rcloneBinaryPath: fakeRclone.path, mountDir: dir),
+      );
+      expect((r.success, r.rolledBack), (false, false), reason: dir);
+      expect(File(c.mountScriptPath).existsSync(), isFalse, reason: dir);
+    }
+  });
+
+  test('ensureMounted waits for an apply in flight instead of restarting '
+      'the mount it waits for', () async {
+    final log = File('${home.path}/launchctl.log');
+    final marker = File('${home.path}/mounted');
+    final fakeLaunchctl = File('${home.path}/fake-launchctl')
+      ..writeAsStringSync(
+        '#!/bin/sh\necho "\$1" >> "${log.path}"\n'
+        'if [ "\$1" = kickstart ]; then sleep 0.3; touch "${marker.path}"; fi\n'
+        'exit 0\n',
+      );
+    final fakeMount = File('${home.path}/fake-mount')
+      ..writeAsStringSync(
+        '#!/bin/sh\n[ -f "${marker.path}" ] && '
+        'echo "x on ${base.mountDir} (nfs)"\nexit 0\n',
+      );
+    final fakeRclone = File('${home.path}/rclone')..writeAsStringSync('');
+    await Process.run('/bin/chmod', ['0755', fakeMount.path, fakeLaunchctl.path]);
+    final c = MacosMountController(
+      homeDir: home.path,
+      mountBinary: fakeMount.path,
+      launchctlBinary: fakeLaunchctl.path,
+    );
+    File(c.launchAgentPlistPath)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('<plist/>');
+    final apply = c.applySettingsAndRemount(
+      base.copyWith(rcloneBinaryPath: fakeRclone.path),
+    );
+    final ensured = c.ensureMounted();
+    expect((await apply).success, isTrue);
+    expect(await ensured, isTrue);
+    expect(
+      log.readAsLinesSync().where((l) => l == 'kickstart'),
+      hasLength(1),
+    );
+  });
+
+  test('ensureMounted sees a mount made through a symlinked folder', () async {
+    final real = Directory('${home.path}/real')..createSync();
+    final link = Link('${home.path}/link')..createSync(real.path);
+    final fakeMount = File('${home.path}/fake-mount')
+      ..writeAsStringSync(
+        '#!/bin/sh\necho "x on ${real.resolveSymbolicLinksSync()} (nfs)"\n',
+      );
+    await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+    final c = MacosMountController(
+      homeDir: home.path,
+      mountBinary: fakeMount.path,
+      launchctlBinary: '/usr/bin/false',
+    );
+    File(c.settingsFilePath)
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode(base.copyWith(mountDir: link.path).toJson()),
+      );
+    expect(await c.ensureMounted(), isTrue);
   });
 
   test('real home socket path is within 103 bytes', () {

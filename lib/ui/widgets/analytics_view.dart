@@ -1019,14 +1019,19 @@ class _MonthlyBarChartPainter extends CustomPainter {
         final dx = (left + barWidth / 2 - tp.width / 2)
             .clamp(0.0, math.max(0.0, size.width - tp.width))
             .toDouble();
-        tp.paint(canvas, Offset(dx, topPad + chartHeight + 5));
+        tp
+          ..paint(canvas, Offset(dx, topPad + chartHeight + 5))
+          ..dispose();
       }
     }
   }
 
   @override
   bool shouldRepaint(covariant _MonthlyBarChartPainter old) =>
-      old.points != points || old.barColor != barColor;
+      old.points != points ||
+      old.barColor != barColor ||
+      old.gridColor != gridColor ||
+      old.labelColor != labelColor;
 }
 
 class _SnapshotTrendPainter extends CustomPainter {
@@ -1126,7 +1131,9 @@ class _SnapshotTrendPainter extends CustomPainter {
       final dx = (xAlign - tp.width / 2)
           .clamp(0.0, math.max(0.0, size.width - tp.width))
           .toDouble();
-      tp.paint(canvas, Offset(dx, topPad + chartHeight + 5));
+      tp
+        ..paint(canvas, Offset(dx, topPad + chartHeight + 5))
+        ..dispose();
     }
 
     paintLabel(points.first.date, offsets.first.dx);
@@ -1137,5 +1144,8 @@ class _SnapshotTrendPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _SnapshotTrendPainter old) =>
-      old.points != points || old.lineColor != lineColor;
+      old.points != points ||
+      old.lineColor != lineColor ||
+      old.gridColor != gridColor ||
+      old.labelColor != labelColor;
 }

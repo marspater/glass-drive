@@ -85,12 +85,21 @@ class AppCommand {
 class CommandMenuState {
   const CommandMenuState({
     required this.selectedVideoId,
-    required this.selectedCount,
+    required this.hasSelection,
+    required this.hasFileSelected,
+    required this.singleFolderSelected,
     required this.selectedInMyDrive,
+    required this.selectedVideoInMyDrive,
     required this.selectedIsVideo,
     required this.selectedStarred,
-    required this.hasVideos,
+    required this.hasItems,
     required this.allSelected,
+    required this.canUndo,
+    required this.canRedo,
+    required this.undoLabel,
+    required this.redoLabel,
+    required this.canTrash,
+    required this.canNewFolder,
     required this.scope,
     required this.recursive,
     required this.foldersFirst,
@@ -114,24 +123,38 @@ class CommandMenuState {
 
   factory CommandMenuState.fromController(GalleryController controller) {
     final selected = controller.selectedVideo;
-    final videos = controller.videos;
-    final selectedCount = controller.selectedIds.length;
+    final selection = controller.selection;
+    final order = selection.order;
+    final files = controller.selectedFiles;
+    final hasSelection = selected != null || !selection.isEmpty;
     final allSelected =
-        videos.isNotEmpty && controller.selectedFiles.length >= videos.length;
+        order.isNotEmpty && selection.length >= order.length;
     final selectedInMyDrive =
-        controller.selectedFiles.any((f) => f.inMyDrive) ||
-        (selected?.inMyDrive ?? false);
+        files.any((f) => f.inMyDrive) || (selected?.inMyDrive ?? false);
     final sfSig = controller.smartFolders
         .map((sf) => '${sf.id}:${sf.name}')
         .join('|');
     return CommandMenuState(
       selectedVideoId: selected?.id,
-      selectedCount: selectedCount,
+      hasSelection: hasSelection,
+      hasFileSelected: files.isNotEmpty,
+      singleFolderSelected:
+          selection.length == 1 && controller.selectedFolders.length == 1,
       selectedInMyDrive: selectedInMyDrive,
+      selectedVideoInMyDrive: selected?.inMyDrive ?? false,
       selectedIsVideo: selected?.isVideo ?? false,
       selectedStarred: selected?.starred ?? false,
-      hasVideos: videos.isNotEmpty,
+      hasItems: order.isNotEmpty,
       allSelected: allSelected,
+      canUndo: controller.canUndo,
+      canRedo: controller.canRedo,
+      undoLabel: controller.undoLabel,
+      redoLabel: controller.redoLabel,
+      canTrash:
+          hasSelection &&
+          controller.fileOps != null &&
+          controller.query.scope != LibraryScope.trash,
+      canNewFolder: controller.newFolderRefusal == null,
       scope: controller.query.scope,
       recursive: controller.query.recursive,
       foldersFirst: controller.foldersFirst,
@@ -155,12 +178,25 @@ class CommandMenuState {
   }
 
   final String? selectedVideoId;
-  final int selectedCount;
+  final bool hasSelection;
+  final bool hasFileSelected;
+  final bool singleFolderSelected;
+
+  /// Any selected file is in My Drive (Copy File).
   final bool selectedInMyDrive;
+
+  /// The focused file is in My Drive (Download, Reveal).
+  final bool selectedVideoInMyDrive;
   final bool selectedIsVideo;
   final bool selectedStarred;
-  final bool hasVideos;
+  final bool hasItems;
   final bool allSelected;
+  final bool canUndo;
+  final bool canRedo;
+  final String? undoLabel;
+  final String? redoLabel;
+  final bool canTrash;
+  final bool canNewFolder;
   final LibraryScope scope;
   final bool recursive;
   final bool foldersFirst;
@@ -181,19 +217,26 @@ class CommandMenuState {
   final int? selectedSmartFolderId;
   final String smartFolderSignature;
 
-  bool get hasSelection => selectedVideoId != null || selectedCount > 0;
-
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     return other is CommandMenuState &&
         other.selectedVideoId == selectedVideoId &&
-        other.selectedCount == selectedCount &&
+        other.hasSelection == hasSelection &&
+        other.hasFileSelected == hasFileSelected &&
+        other.singleFolderSelected == singleFolderSelected &&
         other.selectedInMyDrive == selectedInMyDrive &&
+        other.selectedVideoInMyDrive == selectedVideoInMyDrive &&
         other.selectedIsVideo == selectedIsVideo &&
         other.selectedStarred == selectedStarred &&
-        other.hasVideos == hasVideos &&
+        other.hasItems == hasItems &&
         other.allSelected == allSelected &&
+        other.canUndo == canUndo &&
+        other.canRedo == canRedo &&
+        other.undoLabel == undoLabel &&
+        other.redoLabel == redoLabel &&
+        other.canTrash == canTrash &&
+        other.canNewFolder == canNewFolder &&
         other.scope == scope &&
         other.recursive == recursive &&
         other.foldersFirst == foldersFirst &&
@@ -218,12 +261,21 @@ class CommandMenuState {
   @override
   int get hashCode => Object.hashAll(<Object?>[
     selectedVideoId,
-    selectedCount,
+    hasSelection,
+    hasFileSelected,
+    singleFolderSelected,
     selectedInMyDrive,
+    selectedVideoInMyDrive,
     selectedIsVideo,
     selectedStarred,
-    hasVideos,
+    hasItems,
     allSelected,
+    canUndo,
+    canRedo,
+    undoLabel,
+    redoLabel,
+    canTrash,
+    canNewFolder,
     scope,
     recursive,
     foldersFirst,
@@ -278,11 +330,21 @@ class CommandRegistry {
     this.onOpenCommandPalette,
     this.onOpenBulkRename,
     this.onOpenNewSmartFolder,
+    this.isShortcutBlocked,
+    this.isModalOpen,
   });
 
   final GalleryController controller;
   final VoidCallback onFocusSearch;
   final bool Function() isEditingText;
+
+  /// Whether the shortcut of the command with this id must fall through
+  /// (a text field or modal has the keyboard); checked per key event.
+  final bool Function(String id)? isShortcutBlocked;
+
+  /// Whether a modal is open; menu items other than the palette and
+  /// Settings do nothing then.
+  final bool Function()? isModalOpen;
   final VoidCallback? onToggleTasks;
   final VoidCallback? onOpenCommandPalette;
   final VoidCallback? onOpenBulkRename;
@@ -291,8 +353,7 @@ class CommandRegistry {
   CommandMenuState? _cachedState;
   List<AppCommand> _cachedCommands = const <AppCommand>[];
   List<PlatformMenu> _cachedMenus = const <PlatformMenu>[];
-  Map<ShortcutActivator, VoidCallback> _cachedShortcuts =
-      const <ShortcutActivator, VoidCallback>{};
+  List<AppCommand> _cachedShortcuts = const <AppCommand>[];
   int _menuBuildCount = 0;
 
   /// Number of times the menu tree has been rebuilt due to [CommandMenuState]
@@ -319,10 +380,20 @@ class CommandRegistry {
     return _cachedMenus;
   }
 
-  /// Returns cached keyboard shortcut bindings for [CallbackShortcuts].
-  Map<ShortcutActivator, VoidCallback> getShortcutBindings() {
+  /// Runs the enabled command whose shortcut matches [event]. Returns
+  /// ignored, so the key reaches text fields and the native menu, when none
+  /// matches or [isShortcutBlocked] says so.
+  KeyEventResult handleShortcut(KeyEvent event) {
     _ensureFresh();
-    return _cachedShortcuts;
+    for (final cmd in _cachedShortcuts) {
+      if (!cmd.shortcut!.accepts(event, HardwareKeyboard.instance)) continue;
+      if (isShortcutBlocked?.call(cmd.id) ?? false) {
+        return KeyEventResult.ignored;
+      }
+      cmd.execute!();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _ensureFresh() {
@@ -334,13 +405,27 @@ class CommandRegistry {
     _menuBuildCount++;
     _cachedCommands = _buildCommands(nextState);
     _cachedMenus = _buildPlatformMenus(nextState);
-    _cachedShortcuts = _buildShortcutBindings(_cachedCommands);
+    _cachedShortcuts = <AppCommand>[
+      for (final cmd in _cachedCommands)
+        if (cmd.registerInShortcuts &&
+            cmd.shortcut != null &&
+            cmd.enabled &&
+            cmd.execute != null)
+          cmd,
+    ];
   }
 
   void _openSelected() {
     final selected = controller.selectedVideo;
     if (selected != null) {
       unawaited(controller.openFile(selected));
+      return;
+    }
+    final folders = controller.selectedFolders;
+    if (folders.length == 1 &&
+        controller.selection.length == 1 &&
+        controller.query.scope != LibraryScope.trash) {
+      controller.navigateToFolder(folders.single.id);
     }
   }
 
@@ -403,14 +488,53 @@ class CommandRegistry {
 
   void _toggleSelectAll() {
     if (isEditingText()) return;
-    final videos = controller.videos;
-    if (videos.isEmpty) return;
-    if (controller.selectedIndices.length >= videos.length) {
+    final selection = controller.selection;
+    if (selection.order.isEmpty) return;
+    if (selection.length >= selection.order.length) {
       controller.clearSelection();
     } else {
       controller.selectAll();
     }
   }
+
+  // Like Copy and Paste: a ⌘Z or ⌘⌫ a text field let through reaches the
+  // native menu, which must not then act on files.
+  void _undo() {
+    if (!isEditingText()) unawaited(controller.undo());
+  }
+
+  void _redo() {
+    if (!isEditingText()) unawaited(controller.redo());
+  }
+
+  void _trashSelected() {
+    final ids = controller.selectedIds;
+    if (ids.isNotEmpty && !isEditingText()) {
+      unawaited(controller.trashItems(ids));
+    }
+  }
+
+  void _newFolder() {
+    if (!isEditingText()) unawaited(controller.newFolder());
+  }
+
+  /// Menu items for the palette, Settings and Tasks follow the same rule as
+  /// their shortcuts.
+  VoidCallback? _gate(String id, VoidCallback? cb) => cb == null
+      ? null
+      : () {
+          if (isShortcutBlocked?.call(id) ?? false) return;
+          cb();
+        };
+
+  /// Menu items do nothing while a modal is open: a key equivalent the
+  /// shortcut layer let through must not act behind it.
+  VoidCallback? _m(VoidCallback? cb) => cb == null
+      ? null
+      : () {
+          if (isModalOpen?.call() ?? false) return;
+          cb();
+        };
 
   void _triggerSync() {
     unawaited(controller.triggerSync());
@@ -441,9 +565,13 @@ class CommandRegistry {
 
   List<AppCommand> _buildCommands(CommandMenuState state) {
     final hasSel = state.hasSelection;
-    final canDownloadOrReveal = hasSel && state.selectedInMyDrive;
+    final hasFile = state.selectedVideoId != null;
+    final canOpen = hasFile ||
+        (state.singleFolderSelected && state.scope != LibraryScope.trash);
+    final canDownloadOrReveal = hasFile && state.selectedVideoInMyDrive;
+    final canCopyFiles = state.hasFileSelected && state.selectedInMyDrive;
     final canCloseTab = state.tabCount > 1;
-    final canBulkRename = hasSel && onOpenBulkRename != null;
+    final canBulkRename = state.hasFileSelected && onOpenBulkRename != null;
 
     return <AppCommand>[
       // Glass Drive
@@ -477,8 +605,8 @@ class CommandRegistry {
         keywords: const <String>['play', 'iina', 'launch'],
         shortcut: const SingleActivator(LogicalKeyboardKey.keyO, meta: true),
         shortcutLabel: '⌘O',
-        enabled: hasSel,
-        execute: hasSel ? _openSelected : null,
+        enabled: canOpen,
+        execute: canOpen ? _openSelected : null,
       ),
       AppCommand(
         id: 'file.quickLook',
@@ -512,9 +640,9 @@ class CommandRegistry {
         category: CommandCategory.file,
         subtitle: 'Toggle Google Drive star on selected file',
         keywords: const <String>['star', 'favorite', 'heart', 'like'],
-        enabled: hasSel,
+        enabled: hasFile,
         checked: state.selectedStarred,
-        execute: hasSel ? _toggleStarSelected : null,
+        execute: hasFile ? _toggleStarSelected : null,
       ),
       AppCommand(
         id: 'file.download',
@@ -539,11 +667,64 @@ class CommandRegistry {
         label: 'Open in Google Drive Web',
         category: CommandCategory.file,
         keywords: const <String>['browser', 'web', 'link'],
-        enabled: hasSel,
-        execute: hasSel ? _openSelectedInDriveWeb : null,
+        enabled: hasFile,
+        execute: hasFile ? _openSelectedInDriveWeb : null,
+      ),
+      AppCommand(
+        id: 'file.newFolder',
+        label: 'New Folder',
+        category: CommandCategory.file,
+        keywords: const <String>['create', 'folder', 'directory'],
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.keyN,
+          meta: true,
+          shift: true,
+          includeRepeats: false,
+        ),
+        shortcutLabel: '⇧⌘N',
+        enabled: state.canNewFolder,
+        execute: state.canNewFolder ? _newFolder : null,
+      ),
+      AppCommand(
+        id: 'file.moveToTrash',
+        label: 'Move to Trash',
+        category: CommandCategory.file,
+        keywords: const <String>['delete', 'remove', 'trash'],
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.backspace,
+          meta: true,
+          includeRepeats: false,
+        ),
+        shortcutLabel: '⌘⌫',
+        enabled: state.canTrash,
+        execute: state.canTrash ? _trashSelected : null,
       ),
 
       // Edit
+      AppCommand(
+        id: 'edit.undo',
+        label: state.undoLabel == null ? 'Undo' : 'Undo ${state.undoLabel}',
+        category: CommandCategory.edit,
+        keywords: const <String>['undo', 'revert'],
+        shortcut: const SingleActivator(LogicalKeyboardKey.keyZ, meta: true),
+        shortcutLabel: '⌘Z',
+        enabled: state.canUndo,
+        execute: state.canUndo ? _undo : null,
+      ),
+      AppCommand(
+        id: 'edit.redo',
+        label: state.redoLabel == null ? 'Redo' : 'Redo ${state.redoLabel}',
+        category: CommandCategory.edit,
+        keywords: const <String>['redo'],
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.keyZ,
+          meta: true,
+          shift: true,
+        ),
+        shortcutLabel: '⇧⌘Z',
+        enabled: state.canRedo,
+        execute: state.canRedo ? _redo : null,
+      ),
       AppCommand(
         id: 'edit.copyFiles',
         label: 'Copy File',
@@ -552,8 +733,8 @@ class CommandRegistry {
         keywords: const <String>['clipboard', 'finder', 'pasteboard'],
         shortcut: const SingleActivator(LogicalKeyboardKey.keyC, meta: true),
         shortcutLabel: '⌘C',
-        enabled: canDownloadOrReveal,
-        execute: canDownloadOrReveal ? _copySelectedFiles : null,
+        enabled: canCopyFiles,
+        execute: canCopyFiles ? _copySelectedFiles : null,
       ),
       AppCommand(
         id: 'edit.copyPath',
@@ -566,8 +747,8 @@ class CommandRegistry {
           alt: true,
         ),
         shortcutLabel: '⌥⌘C',
-        enabled: hasSel,
-        execute: hasSel ? _copySelectedPath : null,
+        enabled: hasFile,
+        execute: hasFile ? _copySelectedPath : null,
       ),
       AppCommand(
         id: 'edit.pasteFiles',
@@ -604,8 +785,8 @@ class CommandRegistry {
         keywords: const <String>['selection', 'clear'],
         shortcut: const SingleActivator(LogicalKeyboardKey.keyA, meta: true),
         shortcutLabel: '⌘A',
-        enabled: state.hasVideos,
-        execute: state.hasVideos ? _toggleSelectAll : null,
+        enabled: state.hasItems,
+        execute: state.hasItems ? _toggleSelectAll : null,
       ),
       AppCommand(
         id: 'edit.find',
@@ -916,19 +1097,6 @@ class CommandRegistry {
     ];
   }
 
-  Map<ShortcutActivator, VoidCallback> _buildShortcutBindings(
-    List<AppCommand> commands,
-  ) {
-    final map = <ShortcutActivator, VoidCallback>{};
-    for (final cmd in commands) {
-      if (!cmd.registerInShortcuts || cmd.shortcut == null) continue;
-      map[cmd.shortcut!] = () {
-        cmd.execute?.call();
-      };
-    }
-    return Map<ShortcutActivator, VoidCallback>.unmodifiable(map);
-  }
-
   List<PlatformMenuItem> _providedItems(
     List<PlatformProvidedMenuItemType> types,
   ) {
@@ -944,9 +1112,13 @@ class CommandRegistry {
 
   List<PlatformMenu> _buildPlatformMenus(CommandMenuState state) {
     final hasSel = state.hasSelection;
-    final canDownloadOrReveal = hasSel && state.selectedInMyDrive;
+    final hasFile = state.selectedVideoId != null;
+    final canOpen = hasFile ||
+        (state.singleFolderSelected && state.scope != LibraryScope.trash);
+    final canDownloadOrReveal = hasFile && state.selectedVideoInMyDrive;
+    final canCopyFiles = state.hasFileSelected && state.selectedInMyDrive;
     final canCloseTab = state.tabCount > 1;
-    final canBulkRename = hasSel && onOpenBulkRename != null;
+    final canBulkRename = state.hasFileSelected && onOpenBulkRename != null;
 
     final aboutItems = _providedItems(const <PlatformProvidedMenuItemType>[
       PlatformProvidedMenuItemType.about,
@@ -979,7 +1151,10 @@ class CommandRegistry {
                     LogicalKeyboardKey.keyK,
                     meta: true,
                   ),
-                  onSelected: onOpenCommandPalette,
+                  onSelected: _gate(
+                    'app.commandPalette',
+                    onOpenCommandPalette,
+                  ),
                 ),
               PlatformMenuItem(
                 label: 'Settings…',
@@ -987,7 +1162,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.comma,
                   meta: true,
                 ),
-                onSelected: controller.toggleSettings,
+                onSelected: _gate('app.settings', controller.toggleSettings),
               ),
             ],
           ),
@@ -1006,11 +1181,11 @@ class CommandRegistry {
                   LogicalKeyboardKey.keyT,
                   meta: true,
                 ),
-                onSelected: controller.newTab,
+                onSelected: _m(controller.newTab),
               ),
               PlatformMenuItem(
                 label: 'Duplicate Tab',
-                onSelected: _duplicateActiveTab,
+                onSelected: _m(_duplicateActiveTab),
               ),
               PlatformMenuItem(
                 label: 'Close Tab',
@@ -1018,7 +1193,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.keyW,
                   meta: true,
                 ),
-                onSelected: canCloseTab ? _closeActiveTab : null,
+                onSelected: _m(canCloseTab ? _closeActiveTab : null),
               ),
               PlatformMenuItem(
                 label: 'Reopen Closed Tab',
@@ -1027,9 +1202,9 @@ class CommandRegistry {
                   meta: true,
                   shift: true,
                 ),
-                onSelected: state.canReopenClosedTab
+                onSelected: _m(state.canReopenClosedTab
                     ? controller.reopenClosedTab
-                    : null,
+                    : null),
               ),
             ],
           ),
@@ -1041,11 +1216,11 @@ class CommandRegistry {
                   LogicalKeyboardKey.keyO,
                   meta: true,
                 ),
-                onSelected: hasSel ? _openSelected : null,
+                onSelected: _m(canOpen ? _openSelected : null),
               ),
               PlatformMenuItem(
                 label: 'Quick Look',
-                onSelected: hasSel ? _quickLookSelected : null,
+                onSelected: _m(hasSel ? _quickLookSelected : null),
               ),
               PlatformMenuItem(
                 label: 'Get Info',
@@ -1053,13 +1228,13 @@ class CommandRegistry {
                   LogicalKeyboardKey.keyI,
                   meta: true,
                 ),
-                onSelected: hasSel ? _getInfoSelected : null,
+                onSelected: _m(hasSel ? _getInfoSelected : null),
               ),
               PlatformMenuItem(
                 label: state.selectedStarred
                     ? 'Remove from Favorites'
                     : 'Add to Favorites',
-                onSelected: hasSel ? _toggleStarSelected : null,
+                onSelected: _m(hasFile ? _toggleStarSelected : null),
               ),
             ],
           ),
@@ -1071,17 +1246,38 @@ class CommandRegistry {
                   LogicalKeyboardKey.keyD,
                   meta: true,
                 ),
-                onSelected: canDownloadOrReveal ? _downloadSelected : null,
+                onSelected: _m(canDownloadOrReveal ? _downloadSelected : null),
               ),
               PlatformMenuItem(
                 label: 'Reveal in Finder',
-                onSelected: canDownloadOrReveal
+                onSelected: _m(canDownloadOrReveal
                     ? _revealSelectedInFinder
-                    : null,
+                    : null),
               ),
               PlatformMenuItem(
                 label: 'Open in Google Drive Web',
-                onSelected: hasSel ? _openSelectedInDriveWeb : null,
+                onSelected: _m(hasFile ? _openSelectedInDriveWeb : null),
+              ),
+            ],
+          ),
+          PlatformMenuItemGroup(
+            members: <PlatformMenuItem>[
+              PlatformMenuItem(
+                label: 'New Folder',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.keyN,
+                  meta: true,
+                  shift: true,
+                ),
+                onSelected: _m(state.canNewFolder ? _newFolder : null),
+              ),
+              PlatformMenuItem(
+                label: 'Move to Trash',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.backspace,
+                  meta: true,
+                ),
+                onSelected: _m(state.canTrash ? _trashSelected : null),
               ),
             ],
           ),
@@ -1093,12 +1289,37 @@ class CommandRegistry {
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(
+                label: state.undoLabel == null
+                    ? 'Undo'
+                    : 'Undo ${state.undoLabel}',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.keyZ,
+                  meta: true,
+                ),
+                onSelected: _m(state.canUndo ? _undo : null),
+              ),
+              PlatformMenuItem(
+                label: state.redoLabel == null
+                    ? 'Redo'
+                    : 'Redo ${state.redoLabel}',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.keyZ,
+                  meta: true,
+                  shift: true,
+                ),
+                onSelected: _m(state.canRedo ? _redo : null),
+              ),
+            ],
+          ),
+          PlatformMenuItemGroup(
+            members: <PlatformMenuItem>[
+              PlatformMenuItem(
                 label: 'Copy File',
                 shortcut: const SingleActivator(
                   LogicalKeyboardKey.keyC,
                   meta: true,
                 ),
-                onSelected: canDownloadOrReveal ? _copySelectedFiles : null,
+                onSelected: _m(canCopyFiles ? _copySelectedFiles : null),
               ),
               PlatformMenuItem(
                 label: 'Copy Path',
@@ -1107,7 +1328,7 @@ class CommandRegistry {
                   meta: true,
                   alt: true,
                 ),
-                onSelected: hasSel ? _copySelectedPath : null,
+                onSelected: _m(hasFile ? _copySelectedPath : null),
               ),
               PlatformMenuItem(
                 label: 'Paste Files',
@@ -1115,7 +1336,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.keyV,
                   meta: true,
                 ),
-                onSelected: _pasteFiles,
+                onSelected: _m(_pasteFiles),
               ),
             ],
           ),
@@ -1123,11 +1344,11 @@ class CommandRegistry {
             members: <PlatformMenuItem>[
               PlatformMenuItem(
                 label: 'Bulk Rename…',
-                onSelected: canBulkRename ? onOpenBulkRename : null,
+                onSelected: _m(canBulkRename ? onOpenBulkRename : null),
               ),
               PlatformMenuItem(
                 label: 'Undo Last Bulk Rename',
-                onSelected: state.canUndoBulkRename ? _undoBulkRename : null,
+                onSelected: _m(state.canUndoBulkRename ? _undoBulkRename : null),
               ),
             ],
           ),
@@ -1139,7 +1360,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.keyA,
                   meta: true,
                 ),
-                onSelected: state.hasVideos ? _toggleSelectAll : null,
+                onSelected: _m(state.hasItems ? _toggleSelectAll : null),
               ),
             ],
           ),
@@ -1151,7 +1372,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.keyF,
                   meta: true,
                 ),
-                onSelected: onFocusSearch,
+                onSelected: _m(onFocusSearch),
               ),
             ],
           ),
@@ -1169,7 +1390,7 @@ class CommandRegistry {
                   meta: true,
                   alt: true,
                 ),
-                onSelected: controller.toggleSidebarCollapsed,
+                onSelected: _m(controller.toggleSidebarCollapsed),
               ),
               PlatformMenuItem(
                 label: state.previewPanelOpen
@@ -1180,7 +1401,7 @@ class CommandRegistry {
                   meta: true,
                   alt: true,
                 ),
-                onSelected: controller.togglePreviewPanel,
+                onSelected: _m(controller.togglePreviewPanel),
               ),
             ],
           ),
@@ -1190,13 +1411,13 @@ class CommandRegistry {
                 label: state.recursive
                     ? 'Hide Nested Subfolders'
                     : 'Include Subfolders',
-                onSelected: state.scope == LibraryScope.myDrive
+                onSelected: _m(state.scope == LibraryScope.myDrive
                     ? controller.toggleRecursive
-                    : null,
+                    : null),
               ),
               PlatformMenuItem(
                 label: _checkedLabel('Keep Folders First', state.foldersFirst),
-                onSelected: controller.toggleFoldersFirst,
+                onSelected: _m(controller.toggleFoldersFirst),
               ),
             ],
           ),
@@ -1208,7 +1429,7 @@ class CommandRegistry {
                 meta: true,
                 alt: true,
               ),
-              onSelected: onToggleTasks,
+              onSelected: _gate('view.tasks', onToggleTasks),
             ),
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
@@ -1218,7 +1439,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.equal,
                   meta: true,
                 ),
-                onSelected: () => controller.adjustCardMinWidth(24),
+                onSelected: _m(() => controller.adjustCardMinWidth(24)),
               ),
               PlatformMenuItem(
                 label: 'Smaller Thumbnails',
@@ -1226,7 +1447,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.minus,
                   meta: true,
                 ),
-                onSelected: () => controller.adjustCardMinWidth(-24),
+                onSelected: _m(() => controller.adjustCardMinWidth(-24)),
               ),
               PlatformMenuItem(
                 label: 'Default Thumbnail Size',
@@ -1234,9 +1455,9 @@ class CommandRegistry {
                   LogicalKeyboardKey.digit0,
                   meta: true,
                 ),
-                onSelected: () => controller.setCardMinWidth(
+                onSelected: _m(() => controller.setCardMinWidth(
                   GalleryController.defaultCardWidth,
-                ),
+                )),
               ),
             ],
           ),
@@ -1246,7 +1467,7 @@ class CommandRegistry {
                 .map(
                   (sort) => PlatformMenuItem(
                     label: _checkedLabel(sort.label, state.sort == sort),
-                    onSelected: () => controller.setSort(sort),
+                    onSelected: _m(() => controller.setSort(sort)),
                   ),
                 )
                 .toList(growable: false),
@@ -1259,21 +1480,21 @@ class CommandRegistry {
                   'System',
                   state.themeMode == ThemeMode.system,
                 ),
-                onSelected: () =>
-                    unawaited(controller.setThemeMode(ThemeMode.system)),
+                onSelected: _m(() =>
+                    unawaited(controller.setThemeMode(ThemeMode.system))),
               ),
               PlatformMenuItem(
                 label: _checkedLabel(
                   'Light',
                   state.themeMode == ThemeMode.light,
                 ),
-                onSelected: () =>
-                    unawaited(controller.setThemeMode(ThemeMode.light)),
+                onSelected: _m(() =>
+                    unawaited(controller.setThemeMode(ThemeMode.light))),
               ),
               PlatformMenuItem(
                 label: _checkedLabel('Dark', state.themeMode == ThemeMode.dark),
-                onSelected: () =>
-                    unawaited(controller.setThemeMode(ThemeMode.dark)),
+                onSelected: _m(() =>
+                    unawaited(controller.setThemeMode(ThemeMode.dark))),
               ),
             ],
           ),
@@ -1290,7 +1511,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.bracketLeft,
                   meta: true,
                 ),
-                onSelected: state.canGoBack ? controller.goBack : null,
+                onSelected: _m(state.canGoBack ? controller.goBack : null),
               ),
               PlatformMenuItem(
                 label: 'Forward',
@@ -1298,7 +1519,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.bracketRight,
                   meta: true,
                 ),
-                onSelected: state.canGoForward ? controller.goForward : null,
+                onSelected: _m(state.canGoForward ? controller.goForward : null),
               ),
               PlatformMenuItem(
                 label: 'Enclosing Folder',
@@ -1306,9 +1527,9 @@ class CommandRegistry {
                   LogicalKeyboardKey.arrowUp,
                   meta: true,
                 ),
-                onSelected: state.canGoToEnclosingFolder
+                onSelected: _m(state.canGoToEnclosingFolder
                     ? controller.goToEnclosingFolder
-                    : null,
+                    : null),
               ),
             ],
           ),
@@ -1316,7 +1537,7 @@ class CommandRegistry {
             members: <PlatformMenuItem>[
               PlatformMenuItem(
                 label: 'Home',
-                onSelected: () => controller.selectScope(LibraryScope.myDrive),
+                onSelected: _m(() => controller.selectScope(LibraryScope.myDrive)),
               ),
             ],
           ),
@@ -1336,7 +1557,7 @@ class CommandRegistry {
                 meta: true,
                 control: true,
               ),
-              onSelected: () => controller.selectScope(scope),
+              onSelected: _m(() => controller.selectScope(scope)),
             ),
           PlatformMenu(
             label: 'Smart Folders',
@@ -1344,7 +1565,7 @@ class CommandRegistry {
               if (onOpenNewSmartFolder != null)
                 PlatformMenuItem(
                   label: 'New Smart Folder…',
-                  onSelected: onOpenNewSmartFolder,
+                  onSelected: _m(onOpenNewSmartFolder),
                 ),
               for (final SmartFolder sf in controller.smartFolders)
                 PlatformMenuItem(
@@ -1352,7 +1573,7 @@ class CommandRegistry {
                     sf.name,
                     state.selectedSmartFolderId == sf.id,
                   ),
-                  onSelected: () => controller.selectSmartFolder(sf),
+                  onSelected: _m(() => controller.selectSmartFolder(sf)),
                 ),
             ],
           ),
@@ -1360,21 +1581,21 @@ class CommandRegistry {
             members: <PlatformMenuItem>[
               PlatformMenuItem(
                 label: 'Duplicates',
-                onSelected: () => controller.selectWorkspaceSection(
+                onSelected: _m(() => controller.selectWorkspaceSection(
                   WorkspaceSection.duplicates,
-                ),
+                )),
               ),
               PlatformMenuItem(
                 label: 'Storage Analytics',
-                onSelected: () => controller.selectWorkspaceSection(
+                onSelected: _m(() => controller.selectWorkspaceSection(
                   WorkspaceSection.analytics,
-                ),
+                )),
               ),
               PlatformMenuItem(
                 label: 'Smart Cleanup',
-                onSelected: () => controller.selectWorkspaceSection(
+                onSelected: _m(() => controller.selectWorkspaceSection(
                   WorkspaceSection.cleanup,
-                ),
+                )),
               ),
             ],
           ),
@@ -1382,7 +1603,7 @@ class CommandRegistry {
             members: <PlatformMenuItem>[
               PlatformMenuItem(
                 label: 'Search Library…',
-                onSelected: onFocusSearch,
+                onSelected: _m(onFocusSearch),
               ),
               PlatformMenuItem(
                 label: 'Incremental Sync Now',
@@ -1390,7 +1611,7 @@ class CommandRegistry {
                   LogicalKeyboardKey.keyR,
                   meta: true,
                 ),
-                onSelected: _triggerSync,
+                onSelected: _m(_triggerSync),
               ),
             ],
           ),
@@ -1404,9 +1625,9 @@ class CommandRegistry {
             members: <PlatformMenuItem>[
               PlatformMenuItem(
                 label: 'Switch to Last Tab',
-                onSelected: state.tabCount > 0
+                onSelected: _m(state.tabCount > 0
                     ? controller.selectLastTab
-                    : null,
+                    : null),
               ),
               if (windowItems.isEmpty)
                 PlatformMenuItem(

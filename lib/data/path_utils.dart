@@ -7,6 +7,13 @@ import 'package:path/path.dart' as p;
 /// rclone replaces forward slashes `/` with fullwidth solidus `\uFF0F`.
 String rcloneSanitizeName(String name) => name.replaceAll('/', '\uFF0F');
 
+/// A Drive name as one local path segment: no separators, never `.` or `..`.
+/// Drive allows `/` and all-dot names; joined raw they leave the target folder.
+String localSafeName(String name) {
+  final safe = rcloneSanitizeName(name).replaceAll('\x00', '');
+  return RegExp(r'^\.*$').hasMatch(safe) ? '_' : safe;
+}
+
 /// Escapes SQL LIKE wildcards (`\`, `%`, `_`) for use with `ESCAPE '\'`.
 String escapeSqlLike(String value) {
   return value

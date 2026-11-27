@@ -63,13 +63,13 @@ void main() {
           200,
         );
       }
-      if (req.url.host == 'lh3.example.com') {
+      if (req.url.host == 'lh3.googleusercontent.com') {
         return thumbAnswer?.call(req) ?? http.Response.bytes(_jpeg, 200);
       }
       if (req.url.path.startsWith('/drive/v3/files/')) {
         final id = req.url.pathSegments.last;
         return http.Response(
-          jsonEncode({'thumbnailLink': 'https://lh3.example.com/$id=s220'}),
+          jsonEncode({'thumbnailLink': 'https://lh3.googleusercontent.com/$id=s220'}),
           200,
         );
       }
@@ -104,7 +104,7 @@ void main() {
           persistent: false,
           args: {
             'fileId': id,
-            if (link) 'link': 'https://lh3.example.com/$id=s220',
+            if (link) 'link': 'https://lh3.googleusercontent.com/$id=s220',
             'modTime': 'm-$id',
           },
         )
@@ -121,7 +121,7 @@ void main() {
   }
 
   Iterable<http.BaseRequest> thumbGets() =>
-      requests.where((r) => r.url.host == 'lh3.example.com');
+      requests.where((r) => r.url.host == 'lh3.googleusercontent.com');
   Iterable<http.BaseRequest> fileGets() =>
       requests.where((r) => r.url.path.startsWith('/drive/v3/files/'));
 
@@ -137,6 +137,39 @@ void main() {
     expect(landed, ['v1']);
     expect(thumbGets().single.url.path, '/v1=s480');
     expect(fileGets(), isEmpty);
+  });
+
+  test('the Drive token goes only to Google hosts over https', () async {
+    final seen = <Uri>[];
+    final client = MockClient((req) async {
+      seen.add(req.url);
+      expect(req.headers['Authorization'], 'Bearer tok');
+      return http.Response.bytes(_jpeg, 200);
+    });
+    Future<int> get(String url) => fetchThumbnailOnce(
+      client: client,
+      token: 'tok',
+      url: url,
+      thumbsDirPath: thumbs,
+      fileId: 'v1',
+    );
+    for (final bad in [
+      'https://evil.example.com/x',
+      'https://googleusercontent.com.evil.io/x',
+      'https://notgoogle.com/x',
+      'http://lh3.googleusercontent.com/x',
+    ]) {
+      expect(await get(bad), isNot(200), reason: bad);
+    }
+    expect(seen, isEmpty);
+    for (final ok in [
+      'https://lh3.googleusercontent.com/x',
+      'https://drive.google.com/x',
+      'https://www.googleapis.com/x',
+    ]) {
+      expect(await get(ok), 200, reason: ok);
+    }
+    expect(seen, hasLength(3));
   });
 
   test('a task without a link asks files.get once, then fetches', () async {
@@ -162,7 +195,7 @@ void main() {
       centre,
       'v1',
       TaskClass.maintenance,
-      link: 'https://lh3.example.com/v1=s220',
+      link: 'https://lh3.googleusercontent.com/v1=s220',
       modTime: 'm-v1',
     );
     await pumpEventQueue();
@@ -215,7 +248,7 @@ void main() {
           centre,
           'b$i',
           TaskClass.maintenance,
-          link: 'https://lh3.example.com/b$i=s220',
+          link: 'https://lh3.googleusercontent.com/b$i=s220',
           modTime: 'm',
         );
       }

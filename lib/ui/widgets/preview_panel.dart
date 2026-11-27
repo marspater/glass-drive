@@ -42,10 +42,15 @@ class _PreviewPanelState extends State<PreviewPanel> {
   String? _loadedOpenWithFileId;
   List<OpenWithApp> _openWithApps = const <OpenWithApp>[];
   bool _loadingOpenWith = false;
+  late String _tagDraftSelection;
+
+  String _selectionKey() =>
+      widget.controller.selectedFiles.map((f) => f.id).join('\n');
 
   @override
   void initState() {
     super.initState();
+    _tagDraftSelection = _selectionKey();
     _syncOpenWithApps();
   }
 
@@ -53,6 +58,12 @@ class _PreviewPanelState extends State<PreviewPanel> {
   void didUpdateWidget(covariant PreviewPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     _syncOpenWithApps();
+    // A half-typed tag belongs to the files it was typed for.
+    final selection = _selectionKey();
+    if (selection != _tagDraftSelection) {
+      _tagDraftSelection = selection;
+      _tagInputController.clear();
+    }
   }
 
   @override
@@ -932,12 +943,16 @@ class _RemovableTagChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Text(
-            count != null ? '$tag ($count/$total)' : tag,
-            style: TextStyle(
+          Flexible(
+            child: Text(
+              count != null ? '$tag ($count/$total)' : tag,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
               fontSize: GlassType.caption,
               fontWeight: FontWeight.w500,
               color: palette.textPrimary,
+              ),
             ),
           ),
           const SizedBox(width: GlassSpace.xs),

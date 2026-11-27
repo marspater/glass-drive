@@ -175,7 +175,9 @@ class BulkRenameEngine {
       );
       var stem = stem0;
       if (pattern != null) {
-        stem = stem.replaceAll(pattern, rule.replace);
+        stem = rule.useRegex
+            ? stem.replaceAllMapped(pattern, (m) => _expand(m, rule.replace))
+            : stem.replaceAll(pattern, rule.replace);
       }
       stem = _applyCaseTransform(stem, rule.caseTransform);
       stem = '${rule.prefix}$stem${rule.suffix}';
@@ -295,18 +297,31 @@ class BulkRenameEngine {
     };
   }
 
+  static final RegExp _groupRef = RegExp(r'\$(?:\$|(\d+)|\{(\d+)\})');
+
+  /// [template] with `$1` / `${1}` replaced by [m]'s groups and `$$` by `$`.
+  static String _expand(Match m, String template) =>
+      template.replaceAllMapped(_groupRef, (r) {
+        if (r[0] == r'$$') return r'$';
+        final n = int.tryParse(r[1] ?? r[2]!); // null: too long to be a group
+        return n != null && n <= m.groupCount ? (m[n] ?? '') : r[0]!;
+      });
+
+  static final RegExp _letterOrDigit = RegExp(r'[\p{L}\p{N}]', unicode: true);
+  static final RegExp _wordBreak = RegExp(r'[\s_.\-]', unicode: true);
+
   static String _toTitleCase(String input) {
-    if (input.isEmpty) return input;
     final buf = StringBuffer();
     var capNext = true;
-    for (var i = 0; i < input.length; i++) {
-      final ch = input[i];
-      if (RegExp(r'[A-Za-z0-9]').hasMatch(ch)) {
+    for (final rune in input.runes) {
+      final ch = String.fromCharCode(rune);
+      if (_letterOrDigit.hasMatch(ch)) {
         buf.write(capNext ? ch.toUpperCase() : ch.toLowerCase());
         capNext = false;
       } else {
         buf.write(ch);
-        capNext = true;
+        // Other punctuation (an apostrophe, a bracket) keeps the word going.
+        if (_wordBreak.hasMatch(ch)) capNext = true;
       }
     }
     return buf.toString();

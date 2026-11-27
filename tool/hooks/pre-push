@@ -1,6 +1,6 @@
 #!/bin/sh
 # Local pre-push gate: flutter analyze, then flutter test. Bypass only with `git push --no-verify`.
-# Enable per clone: git config core.hooksPath tool/hooks
+# Enable per clone (keeps any other hooks): ln -s ../../tool/hooks/pre-push .git/hooks/pre-push
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -11,7 +11,8 @@ if ! flutter analyze; then
 fi
 
 echo "pre-push: flutter test"
-if ! flutter test; then
+# The e2e file runs only its offline guard self-check without GLASS_DRIVE_E2E.
+if ! env -u GLASS_DRIVE_E2E -u E2E_MODE flutter test test tool/drive_e2e/drive_e2e_test.dart tool/perf/frame_stats_test.dart; then
   echo "pre-push: flutter test failed, push aborted. Fix the tests, or bypass with: git push --no-verify" >&2
   exit 1
 fi

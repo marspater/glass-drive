@@ -1,6 +1,16 @@
 import 'dart:convert' show jsonEncode, utf8;
-import 'dart:io' show Platform;
+import 'dart:io'
+    show
+        Directory,
+        File,
+        FileSystemEntity,
+        FileSystemEntityType,
+        FileSystemException,
+        Link,
+        Platform;
 import 'dart:math' as math;
+
+import 'package:path/path.dart' as p;
 
 /// POSIX single-quote [value] so a shell reads it as one literal word.
 String shellQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
@@ -145,6 +155,8 @@ class UiPreferences {
     this.previewPanelOpen = false,
     this.previewPanelWidth = defaultPreviewPanelWidth,
     this.foldersFirst = true,
+    this.fixThumbnails = false,
+    this.useGenericFolderArt = false,
   });
 
   factory UiPreferences.fromJson(Map<String, dynamic> json) {
@@ -168,6 +180,8 @@ class UiPreferences {
                   : defaultPreviewPanelWidth)
               .clamp(minPreviewPanelWidth, maxPreviewPanelWidth),
       foldersFirst: (json['foldersFirst'] as bool?) ?? true,
+      fixThumbnails: (json['fixThumbnails'] as bool?) ?? false,
+      useGenericFolderArt: (json['useGenericFolderArt'] as bool?) ?? false,
     );
   }
 
@@ -191,6 +205,13 @@ class UiPreferences {
   final double previewPanelWidth;
   final bool foldersFirst;
 
+  /// Score cached thumbnails in the background and replace poor ones.
+  final bool fixThumbnails;
+
+  /// Render on-theme Liquid Glass artwork on folder cards instead of video
+  /// thumbnail mosaics.
+  final bool useGenericFolderArt;
+
   UiPreferences copyWith({
     AppThemeMode? themeMode,
     double? sidebarWidth,
@@ -201,6 +222,8 @@ class UiPreferences {
     bool? previewPanelOpen,
     double? previewPanelWidth,
     bool? foldersFirst,
+    bool? fixThumbnails,
+    bool? useGenericFolderArt,
   }) {
     return UiPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -221,6 +244,8 @@ class UiPreferences {
         maxPreviewPanelWidth,
       ),
       foldersFirst: foldersFirst ?? this.foldersFirst,
+      fixThumbnails: fixThumbnails ?? this.fixThumbnails,
+      useGenericFolderArt: useGenericFolderArt ?? this.useGenericFolderArt,
     );
   }
 
@@ -234,6 +259,8 @@ class UiPreferences {
     'previewPanelOpen': previewPanelOpen,
     'previewPanelWidth': previewPanelWidth,
     'foldersFirst': foldersFirst,
+    'fixThumbnails': fixThumbnails,
+    'useGenericFolderArt': useGenericFolderArt,
   };
 
   @override
@@ -241,27 +268,34 @@ class UiPreferences {
     return identical(this, other) ||
         (other is UiPreferences &&
             other.themeMode == themeMode &&
-            (other.sidebarWidth - sidebarWidth).abs() < 0.01 &&
-            (other.cardMinWidth - cardMinWidth).abs() < 0.01 &&
+            _q(other.sidebarWidth) == _q(sidebarWidth) &&
+            _q(other.cardMinWidth) == _q(cardMinWidth) &&
             other.defaultSort == defaultSort &&
             other.recursiveDefault == recursiveDefault &&
             other.sidebarCollapsed == sidebarCollapsed &&
             other.previewPanelOpen == previewPanelOpen &&
-            (other.previewPanelWidth - previewPanelWidth).abs() < 0.01 &&
-            other.foldersFirst == foldersFirst);
+            _q(other.previewPanelWidth) == _q(previewPanelWidth) &&
+            other.foldersFirst == foldersFirst &&
+            other.fixThumbnails == fixThumbnails &&
+            other.useGenericFolderArt == useGenericFolderArt);
   }
+
+  /// Widths compare in hundredths of a point, the same in == and hashCode.
+  static int _q(double width) => (width * 100).round();
 
   @override
   int get hashCode => Object.hash(
     themeMode,
-    sidebarWidth.round(),
-    cardMinWidth.round(),
+    _q(sidebarWidth),
+    _q(cardMinWidth),
     defaultSort,
     recursiveDefault,
     sidebarCollapsed,
     previewPanelOpen,
-    previewPanelWidth.round(),
+    _q(previewPanelWidth),
     foldersFirst,
+    fixThumbnails,
+    useGenericFolderArt,
   );
 }
 
@@ -1046,7 +1080,9 @@ class RcloneBackendSettings {
       vfsReadChunkSizeLimit: '64M',
       vfsReadAhead: '16M',
       bufferSize: '16M',
-      dirCacheTime: '15m',
+      // rclone hears of Drive changes through --poll-interval, so listings
+      // can stay cached far longer than the old 15m.
+      dirCacheTime: '24h',
       pollInterval: '1m',
       readOnly: false,
       bwLimit: '',
@@ -1244,7 +1280,11 @@ class RcloneBackendSettings {
     );
   }
 
+  /// Written with every save; JSON without it predates [RcloneProfile.upgradeLegacy].
+  static const int settingsVersion = 2;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
+    'settingsVersion': settingsVersion,
     'remoteName': remoteName,
     'rcloneBinaryPath': rcloneBinaryPath,
     'rcloneConfigPath': rcloneConfigPath,
@@ -1313,10 +1353,126 @@ class RcloneBackendSettings {
     r'^[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,63}$',
   );
 
+  /// [path] trimmed and normalised, with a leading `~/` expanded to [homeDir].
+  static String expandHome(String path, String homeDir) {
+    final t = path.trim();
+    if (t == '~') return p.normalize(homeDir);
+    return p.normalize(t.startsWith('~/') ? p.join(homeDir, t.substring(2)) : t);
+  }
+
+  static const _systemRoots = <String>[
+    '/Applications',
+    '/Library',
+    '/usr',
+    '/bin',
+    '/private',
+    '/Volumes',
+    '/System',
+  ];
+
+  /// Resolves symlinks on [path] and its existing ancestors, including dangling
+  /// symlinks whose targets do not yet exist.
+  static String _resolveSymlinksBestEffort(String path, {int depth = 0}) {
+    if (depth > 16) return p.normalize(path);
+    var current = p.normalize(path);
+    final tail = <String>[];
+    while (true) {
+      final type = FileSystemEntity.typeSync(current, followLinks: false);
+      if (type == FileSystemEntityType.notFound) {
+        final parent = p.dirname(current);
+        if (parent == current) break;
+        tail.add(p.basename(current));
+        current = parent;
+        continue;
+      }
+      if (type == FileSystemEntityType.link) {
+        try {
+          final target = Link(current).targetSync();
+          final next = p.isAbsolute(target)
+              ? target
+              : p.join(p.dirname(current), target);
+          final resolvedTarget = _resolveSymlinksBestEffort(
+            next,
+            depth: depth + 1,
+          );
+          return p.normalize(
+            p.joinAll(<String>[resolvedTarget, ...tail.reversed]),
+          );
+        } on FileSystemException {
+          break;
+        }
+      }
+      try {
+        final resolved = Directory(current).resolveSymbolicLinksSync();
+        return p.normalize(p.joinAll(<String>[resolved, ...tail.reversed]));
+      } on FileSystemException {
+        try {
+          final resolved = File(current).resolveSymbolicLinksSync();
+          return p.normalize(p.joinAll(<String>[resolved, ...tail.reversed]));
+        } on FileSystemException {
+          break;
+        }
+      }
+    }
+    return p.normalize(path);
+  }
+
+  /// Why [mountDir] must not be mounted over, or null when it is safe.
+  static String? mountDirError(String mountDir, String homeDir) {
+    final expandedMount = expandHome(mountDir, homeDir);
+    if (!p.isAbsolute(expandedMount)) {
+      return 'Mount folder must be an absolute path (or start with ~/).';
+    }
+    final normHome = p.normalize(homeDir);
+    final resolvedMount = _resolveSymlinksBestEffort(expandedMount);
+    final resolvedHome = _resolveSymlinksBestEffort(normHome);
+
+    String? checkPair(String rawMount, String rawHome, {required bool resolved}) {
+      // Lowercased: the Mac volume is case-insensitive.
+      final m = rawMount.toLowerCase();
+      final home = rawHome.toLowerCase();
+      bool atOrUnder(String root) =>
+          m == root.toLowerCase() || p.isWithin(root.toLowerCase(), m);
+
+      if (m == home || p.isWithin(m, home)) {
+        return 'Mount folder cannot be your home folder or a folder that contains it.';
+      }
+      if (atOrUnder(p.join(home, 'Library'))) {
+        return 'Mount folder cannot be inside ~/Library or a system folder.';
+      }
+      for (final root in _systemRoots) {
+        final r = root.toLowerCase();
+        if (m == r || p.isWithin(r, m)) {
+          // Allow macOS per-user temp directories (/var/folders/... which
+          // resolve to /private/var/folders/...) when homeDir is inside them
+          // or when the input path itself was already under /var/folders/.
+          if (resolved &&
+              (p.isWithin('/private/var/folders', m) &&
+                      expandedMount.toLowerCase().startsWith('/var/folders/') ||
+                  (p.isWithin(home, m) && p.isWithin(r, home)))) {
+            continue;
+          }
+          return 'Mount folder cannot be inside ~/Library or a system folder.';
+        }
+      }
+      return null;
+    }
+
+    return checkPair(expandedMount, normHome, resolved: false) ??
+        checkPair(resolvedMount, resolvedHome, resolved: true);
+  }
+
   /// [rcSocketPath] is checked only when [enableRc] is set and it is given.
-  String? validate({String? rcSocketPath}) {
+  /// [homeDir] defaults to `$HOME`.
+  String? validate({String? rcSocketPath, String? homeDir}) {
     if (!remoteNameRegex.hasMatch(remoteName.trim())) {
       return 'Remote name must be 1-64 letters, digits, or _ . + @ - (no colon or spaces).';
+    }
+    final home = homeDir ?? requireHomeDir();
+    final mountErr = mountDirError(mountDir, home);
+    if (mountErr != null) return mountErr;
+    if (!p.isAbsolute(expandHome(downloadsDir, home))) {
+      return 'Downloads folder must be an absolute path (or start with ~/).';
     }
     final host = mountHost.trim();
     if (host.isEmpty ||
@@ -1517,6 +1673,11 @@ enum RcloneProfile {
   /// The pre-Phase-2 defaults become the measured ones, each on its own and
   /// whatever else was tweaked: 1M read chunks -> 128M, 4G cache -> 10G
   /// (docs/phase2/streaming.md).
+  /// Version 2 raised the folder listing cache from 15m to 24h. Only the old
+  /// default moves; any other saved value is the user's own.
+  static RcloneBackendSettings upgradeTo2(RcloneBackendSettings s) =>
+      s.dirCacheTime.trim() == '15m' ? s.copyWith(dirCacheTime: '24h') : s;
+
   static RcloneBackendSettings upgradeLegacy(RcloneBackendSettings s) {
     final d = RcloneBackendSettings.defaults(homeDir: '/');
     return s.copyWith(
@@ -1883,11 +2044,14 @@ class StorageAnalyticsReport {
     required this.resolutionTiers,
     required this.topFolders,
     required this.monthlyGrowth,
+    this.totalFolders = 0,
     this.quota,
     this.lastSync,
     this.elapsedMs = 0,
   });
 
+  /// Live (untrashed) folders in the index.
+  final int totalFolders;
   final int totalBytes;
   final int totalFiles;
   final int myDriveBytes;

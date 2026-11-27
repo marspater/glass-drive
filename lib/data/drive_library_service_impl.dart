@@ -68,6 +68,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   String _rcloneConfPath;
   String _remoteName = 'gdrive';
   int _thumbSyncConcurrency = 16;
+  bool _settingsApplied = false;
 
   late final LibraryDatabase _db;
   final RcloneDownloader _downloader;
@@ -193,7 +194,17 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     if (nextConf != _rcloneConfPath || nextRemote != _remoteName) {
       _ownedWriteClient?.close();
       _ownedWriteClient = null;
+      // The first apply is launch-time settings, not a switch.
+      if (_settingsApplied) {
+        driveApiClient = null;
+        withSqliteBusyRetry(
+          () => _db.database.execute('DELETE FROM meta WHERE key = ?', [
+            driveQuotaMetaKey,
+          ]),
+        );
+      }
     }
+    _settingsApplied = true;
     _rcloneConfPath = nextConf;
     _remoteName = nextRemote;
     _thumbSyncConcurrency = settings.thumbSyncConcurrency.clamp(4, 24);
@@ -500,13 +511,24 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   Future<StorageAnalyticsReport> getStorageAnalytics({
     int topFoldersLimit = 10,
-  }) async => StorageAnalyticsService(
-    _db.database,
-  ).loadReport(topFoldersLimit: topFoldersLimit);
+  }) => _withAnalytics((a) => a.loadReport(topFoldersLimit: topFoldersLimit));
 
   @override
-  Future<List<StorageSnapshot>> getStorageSnapshots({int limit = 90}) async =>
-      StorageAnalyticsService(_db.database).getSnapshots(limit: limit);
+  Future<List<StorageSnapshot>> getStorageSnapshots({int limit = 90}) =>
+      _withAnalytics((a) => a.getSnapshots(limit: limit));
+
+  /// Runs [read] in an isolate on its own connection, off the UI isolate.
+  Future<T> _withAnalytics<T>(T Function(StorageAnalyticsService) read) {
+    final path = _dbPath;
+    return Isolate.run(() {
+      final db = openLibraryDatabase(path);
+      try {
+        return read(StorageAnalyticsService(db));
+      } finally {
+        db.close();
+      }
+    });
+  }
 
   @override
   Future<DriveStorageQuota?> getDriveQuota({bool forceRefresh = false}) async {

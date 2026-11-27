@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -21,6 +22,7 @@ import '../../data/rclone_rc_client.dart' show RcException, RcloneRcClient;
 import '../../data/smart_folder_rules.dart';
 import '../../data/task_centre.dart';
 import '../../data/thumbnail_fetcher.dart';
+import '../../data/thumbnail_quality_runner.dart' show thumbQualityKind;
 import '../../data/transfer_runner.dart';
 import '../../data/upload_service.dart';
 import '../theme/drive_glass_theme.dart';
@@ -103,7 +105,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
          initialThemeMode ?? ThemeMode.system,
        ),
        _syncStatus = libraryService.currentSyncStatus,
-       _chooseUploadItems = chooseUploadItems ?? open_panel.chooseUploadItems {
+       _chooseUploadItems = chooseUploadItems ?? open_panel.chooseUploadItems,
+       // An injected picker (tests) also answers the image picker.
+       _chooseImage = chooseUploadItems == null
+           ? open_panel.chooseImage
+           : (() async => (await chooseUploadItems()).firstOrNull) {
     _browsers.add(BrowserState(this));
     activeBrowser = ValueNotifier<BrowserState>(_browsers.first);
   }
@@ -128,6 +134,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final FileServices? Function()? createFileServices;
 
   final Future<List<String>> Function() _chooseUploadItems;
+  final Future<String?> Function() _chooseImage;
   final Future<String?> Function()? chooseCustomThumbnailImage;
 
   /// The shell fills this with its conflict dialog.
@@ -282,7 +289,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final ValueNotifier<GlassDensity> density = ValueNotifier<GlassDensity>(
     GlassDensity.comfortable,
   );
+  /// One debounce for view prefs and UI preferences (panel widths, card
+  /// size); [flushViewPrefs] writes whatever is pending.
   Timer? _viewPrefsTimer;
+  bool _viewPrefsDirty = false;
+  bool _uiPrefsDirty = false;
   AppLifecycleListener? _lifecycle;
 
   final List<BrowserState> _browsers = <BrowserState>[];
@@ -295,8 +306,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   BrowserState get browser => activeBrowser.value;
 
-  /// The last load error (initialization, folder tree or query).
+  /// The last folder tree or query error; the next query clears it.
   String? loadError;
+
+  /// Why startup failed; stays until relaunch, unlike [loadError].
+  String? initError;
 
   Color get accentColor => accentColorNotifier.value;
   ThemeMode get themeMode => themeModeNotifier.value;
@@ -568,7 +582,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final created = BrowserState(
       this,
       id: restored.id,
-      initialQuery: restored.query,
+      // The Modified chip is not restored, so neither is its date filter.
+      initialQuery: restored.query.copyWith(clearModifiedAfter: true),
       backStack: restored.backStack,
       forwardStack: restored.forwardStack,
       scrollOffset: restored.scrollOffset,
@@ -598,7 +613,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           BrowserState(
             this,
             id: tab.id,
-            initialQuery: tab.query,
+            initialQuery: tab.query.copyWith(clearModifiedAfter: true),
             backStack: tab.backStack,
             forwardStack: tab.forwardStack,
             scrollOffset: tab.scrollOffset,
@@ -677,7 +692,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     taskCentre.addListener(_onTasksChanged);
     _droppedFilesSub = hostBridge.droppedFilesStream.listen((paths) {
       if (_disposed) return;
-      unawaited(handleDroppedFiles(paths));
+      unawaited(
+        handleDroppedFiles(paths).catchError((Object e) {
+          if (!_disposed) {
+            showToast('Could not add the dropped files: $e', isError: true);
+          }
+        }),
+      );
     });
 
     try {
@@ -703,11 +724,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     try {
-      await loadBackendSettings();
-      await libraryService.initialize();
-      await _loadTabsSession();
-      await _loadUiPreferences();
-      await loadViewPrefs();
+      try {
+        await loadBackendSettings();
+        await libraryService.initialize();
+        await _loadTabsSession();
+        await _loadUiPreferences();
+        await loadViewPrefs();
+      } catch (e, st) {
+        AppLogger.instance.error(
+          'GalleryController',
+          'Initialization error',
+          e,
+          st,
+        );
+        initError = e.toString();
+      }
+      // File ops and task restore do not depend on the steps above.
       _attachFileServices();
       await Future.wait<void>(<Future<void>>[
         refreshFolderTree(),
@@ -726,7 +758,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _notify();
       await _recoverOps();
 
-      if (!_disposed && _backendSettings.autoSyncOnLaunch) {
+      if (!_disposed && initError == null && _backendSettings.autoSyncOnLaunch) {
         unawaited(triggerSync());
       }
     } catch (e, st) {
@@ -736,7 +768,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         e,
         st,
       );
-      loadError = e.toString();
+      initError ??= e.toString();
     } finally {
       _isInitializing = false;
       _notify();
@@ -765,6 +797,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } catch (e) {
       AppLogger.instance.warn('GalleryController', 'Op recovery failed', e);
     }
+    try {
+      await _files?.uploads?.reconcilePendingReplacements();
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Upload replacement reconciliation failed',
+        e,
+      );
+    }
   }
 
   @override
@@ -792,6 +833,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final prefs = await libraryService.getUiPreferences();
       if (_disposed) return;
       _uiPreferences = prefs;
+      genericFolderArt.value = prefs.useGenericFolderArt;
       _sidebarWidth = prefs.sidebarWidth.clamp(minSidebarWidth, maxSidebarWidth);
       _sidebarCollapsed = prefs.sidebarCollapsed;
       _previewPanelOpen = prefs.previewPanelOpen;
@@ -838,8 +880,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     bool? previewPanelOpen,
     double? previewPanelWidth,
     bool? foldersFirst,
+    bool? fixThumbnails,
+    bool? useGenericFolderArt,
   }) {
     _uiPreferences = _uiPreferences.copyWith(
+      fixThumbnails: fixThumbnails,
+      useGenericFolderArt: useGenericFolderArt,
       defaultSort: defaultSort,
       recursiveDefault: recursiveDefault,
       cardMinWidth: cardMinWidth,
@@ -848,7 +894,78 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       previewPanelWidth: previewPanelWidth,
       foldersFirst: foldersFirst,
     );
-    unawaited(_persistUiPreferences());
+    if (genericFolderArt.value != _uiPreferences.useGenericFolderArt) {
+      genericFolderArt.value = _uiPreferences.useGenericFolderArt;
+    }
+    // The card slider moves continuously; the rest are single clicks.
+    if (cardMinWidth != null) {
+      _persistUiPreferencesSoon();
+    } else {
+      unawaited(_persistUiPreferences());
+    }
+  }
+
+  /// Live notifier so folder cards update immediately when toggled in Settings.
+  final ValueNotifier<bool> genericFolderArt = ValueNotifier<bool>(false);
+
+  bool get useGenericFolderArt => _uiPreferences.useGenericFolderArt;
+
+  void setUseGenericFolderArt(bool on) {
+    if (on == useGenericFolderArt) return;
+    updateUiPreferences(useGenericFolderArt: on);
+    _notify();
+  }
+
+  /// Retries any retained upload-replace restorations (e.g. on network reconnect).
+  Future<void> retryPendingUploadRestorations() async {
+    try {
+      await _files?.uploads?.retryPendingRestorations();
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Pending upload restoration retry failed',
+        e,
+      );
+    }
+  }
+
+  bool get fixThumbnails => _uiPreferences.fixThumbnails;
+
+  /// Settings > Fix thumbnails. On: score cached thumbnails in the background
+  /// (a local check; only a poor one samples frames from its video) and keep
+  /// doing so as new ones arrive. Off: drop what is still queued.
+  void setFixThumbnails(bool on) {
+    if (on == fixThumbnails) return;
+    updateUiPreferences(fixThumbnails: on);
+    _notify();
+    if (on) {
+      _queueThumbnailFix();
+    } else {
+      for (final t in taskCentre.live.toList()) {
+        if (t.kind == thumbQualityKind) taskCentre.cancel(t.id);
+      }
+    }
+  }
+
+  /// The next batch of unscored thumbnails, when the setting is on.
+  void _queueThumbnailFix() {
+    if (!fixThumbnails || _disposed) return;
+    unawaited(
+      libraryService.queueThumbnailQualityScan().then(
+        (_) {},
+        onError: (Object e, StackTrace st) => AppLogger.instance.error(
+          'GalleryController',
+          'Thumbnail fix scan could not be queued',
+          e,
+          st,
+        ),
+      ),
+    );
+  }
+
+  void _persistUiPreferencesSoon() {
+    _uiPrefsDirty = true;
+    _restartPrefsTimer();
   }
 
   void setSidebarCollapsed(bool collapsed) {
@@ -877,7 +994,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _previewPanelWidth = clamped;
     _uiPreferences = _uiPreferences.copyWith(previewPanelWidth: clamped);
     _notify();
-    unawaited(_persistUiPreferences());
+    _persistUiPreferencesSoon();
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -897,7 +1014,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _sidebarWidth = clamped;
     _uiPreferences = _uiPreferences.copyWith(sidebarWidth: clamped);
     _notify();
-    unawaited(_persistUiPreferences());
+    _persistUiPreferencesSoon();
   }
 
   void _notifyDownloadIfBackground(TaskRecord t) {
@@ -911,20 +1028,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (isAppInBackground) {
       final fileId = t.args['fileId'] as String? ?? '${t.id}';
       final name = t.args['name'] as String? ?? fileId;
+      final up = t.kind == TransferRunner.uploadKind;
+      final noun = up ? 'Upload' : 'Download';
+      final verb = up ? 'upload' : 'download';
       if (transitionedToDone) {
         unawaited(
           hostBridge.sendTaskNotification(
-            title: 'Download Complete',
-            body: '$name finished downloading.',
-            identifier: 'download_$fileId',
+            title: '$noun Complete',
+            body: '$name finished ${verb}ing.',
+            identifier: '${verb}_$fileId',
           ),
         );
       } else if (transitionedToError) {
         unawaited(
           hostBridge.sendTaskNotification(
-            title: 'Download Failed',
-            body: t.error ?? 'Failed to download $name.',
-            identifier: 'download_err_$fileId',
+            title: '$noun Failed',
+            body: t.error ?? 'Failed to $verb $name.',
+            identifier: '${verb}_err_$fileId',
           ),
         );
       }
@@ -1021,13 +1141,42 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Refreshes the tree and stats and requeries the active browser; the
   /// others requery when they are next activated.
-  Future<void> refreshAllAfterSync() async {
+  Future<void> refreshAllAfterSync({bool forceQuota = true}) async {
+    _refreshAgainForceQuota |= forceQuota;
+    if (_refreshingAll) {
+      _refreshAgain = true;
+      return _refreshAllDone?.future;
+    }
+    _refreshingAll = true;
+    final done = _refreshAllDone = Completer<void>();
+    try {
+      do {
+        _refreshAgain = false;
+        final force = _refreshAgainForceQuota;
+        _refreshAgainForceQuota = false;
+        await _refreshAllOnce(forceQuota: force);
+      } while (_refreshAgain && !_disposed);
+    } finally {
+      _refreshingAll = false;
+      done.complete();
+    }
+    // shortcut: a thumbnail that cannot be scored stays unscored and is
+    // queued again on each refresh; give it a "failed" mark if that shows up.
+    _queueThumbnailFix();
+  }
+
+  bool _refreshingAll = false;
+  bool _refreshAgain = false;
+  bool _refreshAgainForceQuota = false;
+  Completer<void>? _refreshAllDone;
+
+  Future<void> _refreshAllOnce({required bool forceQuota}) async {
     final active = browser;
     _markOtherTabsStale();
     await Future.wait<void>(<Future<void>>[
       refreshFolderTree(),
       refreshStats(),
-      refreshDriveQuota(forceRefresh: true),
+      refreshDriveQuota(forceRefresh: forceQuota),
       refreshTags(),
       refreshSmartFolders(),
       active.requery(),
@@ -1097,9 +1246,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> deleteSmartFolder(int id) async {
+    final deleted = _smartFolders.where((sf) => sf.id == id).firstOrNull;
     try {
       await libraryService.deleteSmartFolder(id);
       if (_disposed) return;
+      if (deleted != null) {
+        showToast(
+          'Deleted “${deleted.name}”',
+          actionLabel: 'Undo',
+          onAction: () =>
+              unawaited(saveSmartFolder(deleted.copyWith(clearId: true))),
+        );
+      }
       _smartFolders = List<SmartFolder>.unmodifiable(
         _smartFolders.where((sf) => sf.id != id),
       );
@@ -1594,7 +1752,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed) return;
       density.value =
           GlassDensity.values.asNameMap()[prefs['density']] ?? density.value;
-      browser.applyViewPrefs(prefs);
+      for (final b in _browsers) {
+        b.applyViewPrefs(prefs);
+      }
     } catch (e) {
       AppLogger.instance.warn('GalleryController', 'View prefs failed', e);
     }
@@ -1609,19 +1769,35 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Saves the view options shortly after the last change: the card-width
   /// slider changes on every tick and the write is synchronous.
   void saveViewPrefsSoon() {
+    _viewPrefsDirty = true;
+    _restartPrefsTimer();
+  }
+
+  void _restartPrefsTimer() {
     _viewPrefsTimer?.cancel();
     _viewPrefsTimer = Timer(
       const Duration(milliseconds: 400),
-      () => unawaited(_saveViewPrefs()),
+      _writePendingPrefs,
     );
   }
 
-  /// Writes a pending debounced view-prefs save now.
+  void _writePendingPrefs() {
+    if (_viewPrefsDirty) {
+      _viewPrefsDirty = false;
+      unawaited(_saveViewPrefs());
+    }
+    if (_uiPrefsDirty) {
+      _uiPrefsDirty = false;
+      unawaited(_persistUiPreferences());
+    }
+  }
+
+  /// Writes a pending debounced view-prefs or UI-preferences save now.
   void flushViewPrefs() {
     final timer = _viewPrefsTimer;
     if (timer == null || !timer.isActive) return;
     timer.cancel();
-    unawaited(_saveViewPrefs());
+    _writePendingPrefs();
   }
 
   Future<void> _saveViewPrefs() async {
@@ -1757,7 +1933,26 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> playVideo(DriveFile video) async {
+  /// A user-started action whose caller does not await it: a failure becomes
+  /// a toast, not only a log line.
+  Future<T> _userAction<T>(
+    String failure,
+    T fallback,
+    Future<T> Function() body,
+  ) async {
+    try {
+      return await body();
+    } catch (e, st) {
+      AppLogger.instance.error('GalleryController', failure, e, st);
+      if (!_disposed) showToast('$failure: $e', isError: true);
+      return fallback;
+    }
+  }
+
+  Future<void> playVideo(DriveFile video) =>
+      _userAction('Could not play “${video.name}”', null, () => _playVideo(video));
+
+  Future<void> _playVideo(DriveFile video) async {
     final b = browser;
     if (!video.inMyDrive) {
       final opened = await hostBridge.openUrl(video.driveWebUrl);
@@ -1835,7 +2030,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Opens any file: videos play, local files Quick Look, the rest go to Drive web.
-  Future<void> openFile(DriveFile file) async {
+  Future<void> openFile(DriveFile file) =>
+      _userAction('Could not open “${file.name}”', null, () => _openFile(file));
+
+  Future<void> _openFile(DriveFile file) async {
     if (file.isVideo) return playVideo(file);
     final native = file.mimeType.startsWith('application/vnd.google-apps');
     if (!native && file.inMyDrive && await mountController.ensureMounted()) {
@@ -1849,7 +2047,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await openInDriveWeb(file);
   }
 
-  Future<void> quickLookVideo(DriveFile video) async {
+  Future<void> quickLookVideo(DriveFile video) =>
+      _userAction('Quick Look failed', null, () => _quickLookVideo(video));
+
+  Future<void> _quickLookVideo(DriveFile video) async {
     if (!video.inMyDrive) {
       openInspector(video);
       return;
@@ -1873,11 +2074,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await hostBridge.showQuickLookFiles(<String>[localPath]);
   }
 
-  Future<void> quickLookSelection() async {
+  Future<void> quickLookSelection() =>
+      _userAction('Quick Look failed', null, _quickLookSelection);
+
+  Future<void> _quickLookSelection() async {
     final files = browser.selectedFiles;
     if (files.isEmpty) return;
     if (files.length == 1) {
-      await quickLookVideo(files.first);
+      await _quickLookVideo(files.first);
       return;
     }
 
@@ -1914,19 +2118,40 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await hostBridge.showQuickLookFiles(paths, initialIndex: initialIndex);
   }
 
-  Future<List<OpenWithApp>> getOpenWithApps(DriveFile file) async {
+  // Apps depend on the file type, not the file: one lookup per extension.
+  final _openWithByExt = <String, List<OpenWithApp>>{};
+
+  /// The apps that can open [file]. With [wait] false (a context menu, which
+  /// must appear at once) a type not seen yet answers empty and is looked up
+  /// in the background for the next time.
+  Future<List<OpenWithApp>> getOpenWithApps(
+    DriveFile file, {
+    bool wait = true,
+  }) async {
     if (file.isGoogleWorkspaceFile ||
         !file.inMyDrive ||
         file.relPath.isEmpty) {
       return const <OpenWithApp>[];
     }
-    final mounted = await mountController.ensureMounted();
-    if (_disposed || !mounted) return const <OpenWithApp>[];
-    final localPath = await libraryService.resolveLocalFilePath(file.relPath);
-    if (_disposed || localPath == null || localPath.isEmpty) {
-      return const <OpenWithApp>[];
+    final ext = p.extension(file.name).toLowerCase();
+    final cached = _openWithByExt[ext];
+    if (cached != null) return cached;
+    Future<List<OpenWithApp>> lookUp() async {
+      // No ensureMounted: a right-click must never restart the mount.
+      final localPath = await libraryService.resolveLocalFilePath(
+        file.relPath,
+      );
+      if (_disposed || localPath == null || localPath.isEmpty) {
+        return const <OpenWithApp>[];
+      }
+      final apps = await hostBridge.getOpenWithApps(localPath);
+      if (apps.isNotEmpty) _openWithByExt[ext] = apps;
+      return apps;
     }
-    return hostBridge.getOpenWithApps(localPath);
+
+    if (wait) return lookUp();
+    unawaited(lookUp().then((_) {}, onError: (Object _) {}));
+    return const <OpenWithApp>[];
   }
 
   Future<bool> openWithApp(DriveFile file, String appPath) async {
@@ -2009,7 +2234,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return hostBridge.startFileDrag(paths);
   }
 
-  Future<bool> copySelectedFilesToPasteboard() async {
+  Future<bool> copySelectedFilesToPasteboard() =>
+      _userAction('Could not copy the files', false, _copySelectedFilesToPasteboard);
+
+  Future<bool> _copySelectedFilesToPasteboard() async {
     final files = browser.selectedFiles;
     if (files.isEmpty) return false;
 
@@ -2051,7 +2279,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  Future<bool> pasteFilesFromPasteboard() async {
+  Future<bool> pasteFilesFromPasteboard() =>
+      _userAction('Could not paste the files', false, _pasteFilesFromPasteboard);
+
+  Future<bool> _pasteFilesFromPasteboard() async {
     final paths = await hostBridge.readFilesFromPasteboard();
     if (_disposed) return false;
     if (paths.isEmpty) {
@@ -2096,6 +2327,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     if (externalPaths.isEmpty) return;
+    // Same path as the toolbar Upload: refusal, conflicts, task progress.
+    if (uploads != null) return uploadItems(paths: externalPaths);
 
     final mounted = await mountController.ensureMounted();
     await refreshMountStatus();
@@ -2188,7 +2421,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return matched;
   }
 
-  Future<void> checkPendingExternalEdits() async {
+  Future<void> checkPendingExternalEdits() => _userAction(
+    'Could not check for external edits',
+    null,
+    _checkPendingExternalEdits,
+  );
+
+  Future<void> _checkPendingExternalEdits() async {
     if (_disposed || _openedExternalFiles.isEmpty) return;
     final tracked = List<DriveFile>.of(_openedExternalFiles.values);
     var anyModified = false;
@@ -2208,7 +2447,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> revealVideoInFinder(DriveFile video) async {
+  Future<void> revealVideoInFinder(DriveFile video) => _userAction(
+    'Could not reveal “${video.name}”',
+    null,
+    () => _revealVideoInFinder(video),
+  );
+
+  Future<void> _revealVideoInFinder(DriveFile video) async {
     if (!video.inMyDrive) {
       showToast(
         'Shared web-only videos are not mounted locally.',
@@ -2386,7 +2631,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _thumbsSettledTimer?.cancel();
     } else if (_thumbsBusy) {
       _thumbsSettledTimer = Timer(const Duration(seconds: 3), () {
-        if (!_disposed) unawaited(refreshAllAfterSync());
+        if (!_disposed) unawaited(refreshAllAfterSync(forceQuota: false));
       });
     }
     _thumbsBusy = thumbsBusy;
@@ -2660,6 +2905,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _mountStatus = result.status;
       if (result.success) {
         final previous = _backendSettings;
+        _settingsToken++; // a slower load started earlier must not win
         _backendSettings = settings;
         libraryService.updateBackendSettings(settings);
         taskCentre.setTransferCap(settings.maxConcurrentDownloads);
@@ -2709,6 +2955,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final defaults = await mountController.resetSettingsToDefaults();
       if (_disposed) return null;
+      _settingsToken++;
       _backendSettings = defaults;
       libraryService.updateBackendSettings(defaults);
       taskCentre.setTransferCap(defaults.maxConcurrentDownloads);
@@ -2850,7 +3097,32 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         await loadDuplicates();
         return;
       }
-      await trashItems(ids);
+      // The index can be stale: never trash copies whose keeper is gone.
+      var toTrash = ids;
+      final drive = _files?.drive;
+      if (drive != null) {
+        final picked = ids.toSet();
+        toTrash = <String>[];
+        var skipped = 0;
+        for (final g in scan.groups) {
+          final mine = [for (final f in g.removableFiles) if (picked.contains(f.id)) f.id];
+          if (mine.isEmpty) continue;
+          final keeper = await drive.get(g.recommendedKeeperId);
+          if (_disposed) return;
+          if (keeper == null || keeper.trashed) {
+            skipped++;
+          } else {
+            toTrash.addAll(mine);
+          }
+        }
+        if (skipped > 0) {
+          showToast(
+            'Kept $skipped duplicate ${skipped == 1 ? 'group' : 'groups'}: the original is no longer on Drive. Sync and review again.',
+            isError: true,
+          );
+        }
+      }
+      if (toTrash.isNotEmpty) await trashItems(toTrash);
     } catch (e) {
       if (!_disposed) showToast('Could not verify duplicate selection: $e', isError: true);
     }
@@ -3276,9 +3548,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<String?> pickCustomThumbnailImage() async {
     final override = chooseCustomThumbnailImage;
     if (override != null) return override();
-    final chosen = await _chooseUploadItems();
-    if (chosen.isEmpty) return null;
-    return chosen.first;
+    final path = await _chooseImage();
+    if (path == null || _disposed) return null;
+    final stat = File(path).statSync();
+    const types = <String>{'.jpg', '.jpeg', '.png'};
+    if (stat.type != FileSystemEntityType.file ||
+        !types.contains(p.extension(path).toLowerCase()) ||
+        stat.size > 20 * 1024 * 1024) {
+      showToast('Choose a JPEG or PNG image under 20 MB', isError: true);
+      return null;
+    }
+    return path;
   }
 
   Future<bool> setCustomThumbnail(
@@ -3487,6 +3767,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     phase7DataVersion.dispose();
     toasts.dispose();
     hudVisible.dispose();
+    genericFolderArt.dispose();
     transferTicks.dispose();
     density.dispose();
     accentColorNotifier.dispose();

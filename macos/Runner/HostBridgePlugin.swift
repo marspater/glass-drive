@@ -1,6 +1,7 @@
 import AppKit
 import FlutterMacOS
 import Quartz
+import UniformTypeIdentifiers
 import UserNotifications
 
 final class QuickLookPreviewController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
@@ -355,25 +356,12 @@ final class HostBridgePlugin: NSObject {
         return
       }
       let identifier = args["identifier"] as? String
-      let force = (args["force"] as? Bool) ?? false
       deliverUserNotification(
         title: title,
         body: body,
         identifier: identifier,
-        force: force,
         result: result
       )
-
-    case "openInIina":
-      guard
-        let args = call.arguments as? [String: Any],
-        let filePath = args["filePath"] as? String,
-        !filePath.isEmpty
-      else {
-        result(false)
-        return
-      }
-      openInPlayer(filePath: filePath, playerAppPath: "/Applications/IINA.app", result: result)
 
     case "openInPlayer":
       guard
@@ -402,14 +390,21 @@ final class HostBridgePlugin: NSObject {
       guard
         let args = call.arguments as? [String: Any],
         let filePath = args["filePath"] as? String,
-        !filePath.isEmpty,
-        FileManager.default.fileExists(atPath: filePath)
+        !filePath.isEmpty
       else {
         result(false)
         return
       }
-      NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: filePath)])
-      result(true)
+      // Stat off main: a stalled mount must not hang the window.
+      DispatchQueue.global(qos: .userInitiated).async {
+        let exists = FileManager.default.fileExists(atPath: filePath)
+        DispatchQueue.main.async {
+          if exists {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: filePath)])
+          }
+          result(exists)
+        }
+      }
 
     case "openUrl":
       guard
@@ -426,17 +421,37 @@ final class HostBridgePlugin: NSObject {
 
     case "chooseUploadItems":
       DispatchQueue.main.async { [weak self] in
-        guard let window = NSApp.keyWindow ?? self?.window else {
-          result([String]())
-          return
-        }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.prompt = "Upload"
-        panel.beginSheetModal(for: window) { response in
+        let done: (NSApplication.ModalResponse) -> Void = { response in
           result(response == .OK ? panel.urls.map { $0.path } : [String]())
+        }
+        // The main window, not keyWindow: the key window can be the Quick Look panel.
+        if let window = self?.window {
+          panel.beginSheetModal(for: window, completionHandler: done)
+        } else {
+          panel.begin(completionHandler: done)
+        }
+      }
+
+    case "chooseImage":
+      DispatchQueue.main.async { [weak self] in
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.jpeg, .png, .heic]
+        panel.prompt = "Choose"
+        let done: (NSApplication.ModalResponse) -> Void = { response in
+          result(response == .OK ? panel.url?.path : nil)
+        }
+        if let window = self?.window {
+          panel.beginSheetModal(for: window, completionHandler: done)
+        } else {
+          panel.begin(completionHandler: done)
         }
       }
 
@@ -466,6 +481,7 @@ final class HostBridgePlugin: NSObject {
         }
         if let event = dragEvent {
           window.performDrag(with: event)
+          (window as? MainFlutterWindow)?.resyncFlutterMouseButtons()
         }
         result(nil)
       }
@@ -558,11 +574,7 @@ final class HostBridgePlugin: NSObject {
     initialIndex: Int,
     result: @escaping FlutterResult
   ) {
-    DispatchQueue.main.async { [weak self] in
-      guard let self = self else {
-        result(nil)
-        return
-      }
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let fm = FileManager.default
       var existingURLs: [URL] = []
       var resolvedInitialIndex = 0
@@ -574,39 +586,40 @@ final class HostBridgePlugin: NSObject {
         }
         existingURLs.append(URL(fileURLWithPath: path))
       }
-
-      guard !existingURLs.isEmpty else {
-        result(nil)
-        return
-      }
-      if targetPath == nil {
+      if targetPath == nil, !existingURLs.isEmpty {
         resolvedInitialIndex = min(max(0, initialIndex), existingURLs.count - 1)
       }
+      DispatchQueue.main.async {
+        guard let self = self, !existingURLs.isEmpty else {
+          result(nil)
+          return
+        }
 
-      self.quickLookController.updatePreviewURLs(
-        existingURLs,
-        initialIndex: resolvedInitialIndex
-      )
+        self.quickLookController.updatePreviewURLs(
+          existingURLs,
+          initialIndex: resolvedInitialIndex
+        )
 
-      if let window = self.window, !window.isKeyWindow {
-        window.makeKeyAndOrderFront(nil)
-      }
+        if let window = self.window, !window.isKeyWindow {
+          window.makeKeyAndOrderFront(nil)
+        }
 
-      guard let panel = QLPreviewPanel.shared() else {
+        guard let panel = QLPreviewPanel.shared() else {
+          result(nil)
+          return
+        }
+        panel.updateController()
+        panel.dataSource = self.quickLookController
+        panel.delegate = self.quickLookController
+        panel.reloadData()
+        panel.currentPreviewItemIndex = self.quickLookController.currentPreviewItemIndex
+        if !panel.isVisible {
+          panel.makeKeyAndOrderFront(nil)
+        } else {
+          panel.orderFront(nil)
+        }
         result(nil)
-        return
       }
-      panel.updateController()
-      panel.dataSource = self.quickLookController
-      panel.delegate = self.quickLookController
-      panel.reloadData()
-      panel.currentPreviewItemIndex = self.quickLookController.currentPreviewItemIndex
-      if !panel.isVisible {
-        panel.makeKeyAndOrderFront(nil)
-      } else {
-        panel.orderFront(nil)
-      }
-      result(nil)
     }
   }
 
@@ -691,17 +704,23 @@ final class HostBridgePlugin: NSObject {
     withAppAtPath appPath: String,
     result: @escaping FlutterResult
   ) {
-    guard FileManager.default.fileExists(atPath: filePath),
-          let appURL = Self.resolveExistingApplicationURL(atPath: appPath) else {
-      result(false)
-      return
-    }
-    let fileURL = URL(fileURLWithPath: filePath)
-    let config = NSWorkspace.OpenConfiguration()
-    config.activates = true
-    NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { app, error in
+    DispatchQueue.global(qos: .userInitiated).async {
+      let appURL = FileManager.default.fileExists(atPath: filePath)
+        ? Self.resolveExistingApplicationURL(atPath: appPath)
+        : nil
       DispatchQueue.main.async {
-        result(error == nil && app != nil)
+        guard let appURL = appURL else {
+          result(false)
+          return
+        }
+        let fileURL = URL(fileURLWithPath: filePath)
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { app, error in
+          DispatchQueue.main.async {
+            result(error == nil && app != nil)
+          }
+        }
       }
     }
   }
@@ -733,6 +752,7 @@ final class HostBridgePlugin: NSObject {
       let didSelect = withExtendedLifetime(target) {
         menu.popUp(positioning: nil, at: location, in: contentView)
       }
+      (self.window as? MainFlutterWindow)?.resyncFlutterMouseButtons()
       result(didSelect ? target.selectedValue : nil)
     }
   }
@@ -960,7 +980,9 @@ final class HostBridgePlugin: NSObject {
       let draggingItems: [NSDraggingItem] = existingPaths.enumerated().map { index, path in
         let fileURL = URL(fileURLWithPath: path) as NSURL
         let item = NSDraggingItem(pasteboardWriter: fileURL)
-        let icon = NSWorkspace.shared.icon(forFile: path)
+        // Type icon from the extension: icon(forFile:) stats the mount on main.
+        let fileType = UTType(filenameExtension: (path as NSString).pathExtension) ?? .data
+        let icon = NSWorkspace.shared.icon(for: fileType)
         let iconSize = NSSize(width: 48, height: 48)
         icon.size = iconSize
         let offset = CGFloat(min(index, 4)) * 6.0
@@ -1056,7 +1078,6 @@ final class HostBridgePlugin: NSObject {
     title: String,
     body: String,
     identifier: String?,
-    force: Bool,
     result: @escaping FlutterResult
   ) {
     DispatchQueue.main.async { [weak self] in
@@ -1064,7 +1085,7 @@ final class HostBridgePlugin: NSObject {
         result(nil)
         return
       }
-      guard force || self.window?.isKeyWindow != true else {
+      guard self.window?.isKeyWindow != true else {
         result(nil)
         return
       }
@@ -1085,9 +1106,9 @@ final class HostBridgePlugin: NSObject {
           content: content,
           trigger: nil
         )
-        center.add(request) { _ in
+        center.add(request) { error in
           DispatchQueue.main.async {
-            result(nil)
+            result(error.map(Self.notificationError))
           }
         }
       }
@@ -1097,8 +1118,12 @@ final class HostBridgePlugin: NSObject {
         case .authorized, .provisional:
           sendContent()
         case .notDetermined:
-          center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            if granted {
+          center.requestAuthorization(options: [.alert, .sound]) { granted, error in
+            if let error = error {
+              DispatchQueue.main.async {
+                result(Self.notificationError(error))
+              }
+            } else if granted {
               sendContent()
             } else {
               DispatchQueue.main.async {
@@ -1117,6 +1142,10 @@ final class HostBridgePlugin: NSObject {
         }
       }
     }
+  }
+
+  private static func notificationError(_ error: Error) -> FlutterError {
+    FlutterError(code: "NOTIFICATION_FAILED", message: error.localizedDescription, details: nil)
   }
 
   private func resolvePlayerAppURL(_ playerAppPath: String?) -> URL? {
@@ -1165,10 +1194,23 @@ final class HostBridgePlugin: NSObject {
     playerAppPath: String?,
     result: @escaping FlutterResult
   ) {
-    guard FileManager.default.fileExists(atPath: filePath) else {
-      result(false)
-      return
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let exists = FileManager.default.fileExists(atPath: filePath)
+      DispatchQueue.main.async {
+        guard exists, let self = self else {
+          result(false)
+          return
+        }
+        self.openExistingFile(filePath, inPlayer: playerAppPath, result: result)
+      }
     }
+  }
+
+  private func openExistingFile(
+    _ filePath: String,
+    inPlayer playerAppPath: String?,
+    result: @escaping FlutterResult
+  ) {
     let fileURL = URL(fileURLWithPath: filePath)
     let config = NSWorkspace.OpenConfiguration()
     config.activates = true
@@ -1188,9 +1230,7 @@ final class HostBridgePlugin: NSObject {
     }
 
     // Preferred player missing or unspecified -> graceful fallback to system default handler.
-    DispatchQueue.main.async {
-      result(NSWorkspace.shared.open(fileURL))
-    }
+    result(NSWorkspace.shared.open(fileURL))
   }
 
   private func openTerminalWithCommand(
@@ -1198,8 +1238,6 @@ final class HostBridgePlugin: NSObject {
     result: @escaping FlutterResult
   ) {
     let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(trimmed, forType: .string)
 
     let fm = FileManager.default
     let terminalCandidates = [
@@ -1264,5 +1302,13 @@ extension HostBridgePlugin: NSDraggingSource {
     @unknown default:
       return .copy
     }
+  }
+
+  func draggingSession(
+    _ session: NSDraggingSession,
+    endedAt screenPoint: NSPoint,
+    operation: NSDragOperation
+  ) {
+    (window as? MainFlutterWindow)?.resyncFlutterMouseButtons()
   }
 }

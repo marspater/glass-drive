@@ -117,6 +117,10 @@ class DuplicateFinder {
         FROM files f
         LEFT JOIN file_local l ON l.file_id = f.id
         WHERE f.trashed = 0 AND (f.size > 0 OR l.phash IS NOT NULL)
+          -- Only the user's own files: a copy someone shared, or one in a
+          -- shared drive, is neither safe to keep nor theirs to trash.
+          AND NOT (f.owned_by_me = 0
+                   AND (f.shared = 1 OR COALESCE(f.drive_id, '') != ''))
       ''');
 
       final candidates = <_Candidate>[];
@@ -251,9 +255,19 @@ class DuplicateFinder {
 
       // Stage 4b: Visually similar (Hamming distance <= maxHammingDistance on phash).
       if (includeVisuallySimilar) {
+        // A near-uniform frame (dark, white) hashes to almost all 0 or 1 bits
+        // and would chain unrelated videos together.
+        bool informative(int h) {
+          final ones = hammingDistance(h, 0);
+          return ones > 2 && ones < 62;
+        }
+
         final visualPool = <_Candidate>[
           for (final c in candidates)
-            if (!assignedIds.contains(c.file.id) && c.file.phash != null) c,
+            if (!assignedIds.contains(c.file.id) &&
+                c.file.phash != null &&
+                informative(c.file.phash!))
+              c,
         ];
         if (visualPool.length >= 2) {
           final n = visualPool.length;
