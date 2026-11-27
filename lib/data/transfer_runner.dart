@@ -27,6 +27,7 @@ Map<String, Object?> downloadArgs(DriveFile f, RcloneBackendSettings s) => {
   'fileId': f.id,
   'name': f.name,
   'relPath': f.relPath,
+  'trashed': f.trashed,
   'size': f.size,
   'dir': s.downloadsDir,
   'remote': _remoteOf(s),
@@ -248,7 +249,10 @@ class TransferRunner implements TaskRunner {
             ctx,
             'operations/copyfile',
             {
-              'srcFs': '${a['remote']}:',
+              // rclone lists a trashed file only with trashed_only set.
+              'srcFs': a['trashed'] == true
+                  ? '${a['remote']},trashed_only=true:'
+                  : '${a['remote']}:',
               'srcRemote': a['relPath'],
               'dstFs': dir,
               'dstRemote': dst,

@@ -212,6 +212,22 @@ void main() {
   TaskRecord? live(TaskCentre c, int id) =>
       c.live.where((t) => t.id == id).firstOrNull;
 
+  test('a trashed file downloads from the trash view of the remote', () async {
+    final c = centre();
+    c.enqueue(
+      TransferRunner.kindName,
+      key: 'download:id-t.mov',
+      cls: TaskClass.transfer,
+      args: {...downloadArgs(file('t.mov'), settings()), 'trashed': true},
+    );
+    await waitFor(() => rc.copies == 1);
+    expect(rc.lastCopy['srcFs'], 'gdrive,trashed_only=true:');
+    expect(
+      downloadArgs(file('t.mov').copyWith(trashed: true), settings())['trashed'],
+      isTrue,
+    );
+  });
+
   test('copyfile on the rc channel, progress from core/stats, done', () async {
     final c = centre();
     final t = enqueue(c, file('a.mov'));
