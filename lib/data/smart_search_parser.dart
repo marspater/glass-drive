@@ -138,43 +138,29 @@ class SmartSearchParser {
         continue;
       }
 
-      // Resolution keywords
-      if (lower == '4k' ||
-          lower == '1080p' ||
-          lower == '720p' ||
-          lower == 'hd') {
-        resolutions.add(lower);
-        continue;
-      }
-
-      // Orientation keywords
-      if (lower == 'vertical' || lower == 'portrait') {
-        orientations.add('portrait');
-        continue;
-      }
-      if (lower == 'landscape') {
-        orientations.add('landscape');
-        continue;
-      }
-
-      // Watched status
-      if (lower == 'watched') {
-        watchedFilter = true;
-        continue;
-      }
-      if (lower == 'unwatched') {
-        watchedFilter = false;
-        continue;
-      }
-
-      // Duration keywords & operators
-      if (lower == 'short') {
-        maxDurationMs = _minNullable(maxDurationMs, 5 * 60 * 1000);
-        continue;
-      }
-      if (lower == 'long') {
-        minDurationMs = _maxNullable(minDurationMs, 20 * 60 * 1000);
-        continue;
+      // Resolution, orientation, watched, and duration keywords
+      switch (lower) {
+        case '4k' || '1080p' || '720p' || 'hd':
+          resolutions.add(lower);
+          continue;
+        case 'vertical' || 'portrait':
+          orientations.add('portrait');
+          continue;
+        case 'landscape':
+          orientations.add('landscape');
+          continue;
+        case 'watched':
+          watchedFilter = true;
+          continue;
+        case 'unwatched':
+          watchedFilter = false;
+          continue;
+        case 'short':
+          maxDurationMs = _minNullable(maxDurationMs, 5 * 60 * 1000);
+          continue;
+        case 'long':
+          minDurationMs = _maxNullable(minDurationMs, 20 * 60 * 1000);
+          continue;
       }
       final durMatch = _durOpRegex.firstMatch(lower);
       if (durMatch != null) {

@@ -558,20 +558,39 @@ class FileOperationsService extends ChangeNotifier {
   Future<void> recoverAtLaunch() =>
       _recovering ??= _recover().whenComplete(() => _recovering = null);
 
-  /// Blocks the ids of unfinished ops until recovery settles them.
+  /// Blocks the ids of unfinished ops until recovery settles them, while
+  /// loading complete journal batches (including already-settled ops) so
+  /// Replace rollbacks retain completed trash ops across restarts.
   void _holdUnfinished() {
-    for (final op in _journal.unfinished(upTo: _upTo)) {
-      final id = op.batchId ?? 'op${op.id}';
+    final open = _journal.unfinished(upTo: _upTo);
+    final seenBatches = <String>{};
+    for (final op in open) {
+      final batchId = op.batchId;
+      final id = batchId ?? 'op${op.id}';
       final b = _held.putIfAbsent(id, () => _Batch(id, {}, 'Saving changes'));
       b.ids.addAll(_touched(op.kind, op.fileId, op.newId));
-      b.opIds = [...b.opIds, op.id];
-      _capture(
-        b,
-        op.kind,
-        op.fileId,
-        op.after,
-        oldParent: op.before['parent_id'] as String?,
-      );
+      if (batchId == null) {
+        b.opIds = [...b.opIds, op.id];
+        _capture(
+          b,
+          op.kind,
+          op.fileId,
+          op.after,
+          oldParent: op.before['parent_id'] as String?,
+        );
+      } else if (seenBatches.add(batchId)) {
+        final fullBatch = _journal.batchOps(batchId, upTo: _upTo);
+        b.opIds = [for (final member in fullBatch) member.id];
+        for (final member in fullBatch) {
+          _capture(
+            b,
+            member.kind,
+            member.fileId,
+            member.after,
+            oldParent: member.before['parent_id'] as String?,
+          );
+        }
+      }
     }
     for (final b in _held.values) {
       for (final id in b.ids) {
@@ -605,10 +624,13 @@ class FileOperationsService extends ChangeNotifier {
     for (final b in _held.values) {
       final ids = rerun[b.id];
       if (ids == null) {
-        // Drive already had it: still refresh the mount and the UI.
+        // Drive already had it (or failed/reverted it): settle, run any
+        // Replace rollbacks on the complete batch, and refresh mount/UI.
         unawaited(_finish(b, b.opIds));
       } else {
-        _enqueue(b, ids);
+        // Pass the full batch so _run skips settled ops, propagates any
+        // earlier failures to replaced items, and _finish sees the whole batch.
+        _enqueue(b, b.opIds);
       }
     }
     _held.clear();
@@ -970,7 +992,8 @@ class FileOperationsService extends ChangeNotifier {
 
   /// Ends a batch: settle, refresh the UI and the mount, kick a quiet sync.
   Future<void> _finish(_Batch? b, List<int> opIds) async {
-    await _putBackReplaced(opIds);
+    final fullOpIds = b != null && b.opIds.isNotEmpty ? b.opIds : opIds;
+    await _putBackReplaced(fullOpIds);
     if (b != null) {
       _queued.remove(b.id);
       var ok = false;
@@ -1012,17 +1035,30 @@ class FileOperationsService extends ChangeNotifier {
         continue;
       }
       // The placement ops only: a later Replace may trash this very item.
-      final landed = ops
+      // Require at least one matching placement op so a missing op never
+      // masquerades as a landed replacement.
+      final placementOps = ops
           .where((o) => o.fileId == by && o.after['replacedBy'] == null)
-          .every((o) => o.state == OpState.done);
+          .toList();
+      final landed =
+          placementOps.isNotEmpty &&
+          placementOps.every((o) => o.state == OpState.done);
       if (landed) continue;
+      // Idempotency: skip if a restore for this trash op is already active/done.
+      final alreadyRestored = _db.select(
+        "SELECT 1 FROM operations WHERE kind = ? "
+        "AND json_extract(payload, '\$.after.restoreOf') = ? "
+        "AND state NOT IN (?, ?) LIMIT 1",
+        [OpKind.restore.name, t.id, OpState.failed.db, OpState.reverted.db],
+      ).isNotEmpty;
+      if (alreadyRestored) continue;
       try {
         final id = _journal.recordBatch(_newBatchId(), [
           (
             kind: OpKind.restore,
             fileId: t.fileId,
             before: const {'trashed': 1},
-            after: const {'trashed': 0},
+            after: {'trashed': 0, 'restoreOf': t.id},
           ),
         ]).single;
         _journal.applyLocal(id);

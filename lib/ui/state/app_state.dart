@@ -797,6 +797,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } catch (e) {
       AppLogger.instance.warn('GalleryController', 'Op recovery failed', e);
     }
+    try {
+      await _files?.uploads?.reconcilePendingReplacements();
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Upload replacement reconciliation failed',
+        e,
+      );
+    }
   }
 
   @override

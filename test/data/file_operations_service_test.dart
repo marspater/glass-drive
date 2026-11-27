@@ -769,5 +769,66 @@ void main() {
       await svc.recoverAtLaunch(); // already done: no new probe
       expect(drive.log.where((r) => r.method == 'GET'), hasLength(3));
     });
+
+    test(
+      'move replace recovers completed trash op and restores item if placement fails after restart',
+      () async {
+        // Batch where Op 1 (trash existing 'a' replacedBy 'b') finished before
+        // crash, while Op 2 (move 'b' into p2) was still pending.
+        final [trashId, moveId] = j.recordBatch('rep_batch', [
+          (
+            kind: OpKind.trash,
+            fileId: 'a',
+            before: const {'trashed': 0},
+            after: const {'trashed': 1, 'replacedBy': 'b'},
+          ),
+          (
+            kind: OpKind.move,
+            fileId: 'b',
+            before: const {'parent_id': 'p1'},
+            after: const {'parent_id': 'p2'},
+          ),
+        ]);
+        j.complete(trashId);
+        drive.items['a']!.trashed = true;
+        // 'b' disappeared on Drive before restart, so recovery fails Op 2 as gone.
+        drive.items.remove('b');
+        expect(moveId, greaterThan(trashId));
+
+        build();
+        await svc.recoverAtLaunch();
+        await until(() => drive.items['a']!.trashed == false);
+        expect(drive.items['a']!.trashed, isFalse);
+      },
+    );
+
+    test(
+      'replace rollback does not treat missing placement ops as landed',
+      () async {
+        // Op 1 (trash 'a' replacedBy 'nonexistent') is done, Op 2 is an
+        // unrelated pending op in the same batch (no placement op for 'nonexistent').
+        final [trashId, _] = j.recordBatch('orphan_rep', [
+          (
+            kind: OpKind.trash,
+            fileId: 'a',
+            before: const {'trashed': 0},
+            after: const {'trashed': 1, 'replacedBy': 'nonexistent'},
+          ),
+          (
+            kind: OpKind.star,
+            fileId: 'b',
+            before: const {'starred': 0},
+            after: const {'starred': 1},
+          ),
+        ]);
+        j.complete(trashId);
+        drive.items['a']!.trashed = true;
+
+        build();
+        await svc.recoverAtLaunch();
+        await until(() => drive.items['a']!.trashed == false);
+        expect(drive.items['a']!.trashed, isFalse);
+      },
+    );
   });
 }

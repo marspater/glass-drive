@@ -278,4 +278,116 @@ void main() {
     expect(t.args['fileId'], 'E2');
     expect(t.args['dir'], dir.path);
   });
+
+  test('upload replace persists transaction before trashing and reconciles on crash', () async {
+    svc.dispose();
+    var pendingDuringTrash = false;
+    final crashSvc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async {
+        // Verify the transaction is already persisted in meta before trashing.
+        final row = db.select(
+          "SELECT value FROM meta WHERE key = 'upload_replace_pending'",
+        );
+        pendingDuringTrash =
+            row.isNotEmpty && (row.first['value'] as String).contains(id);
+        trashed.add(id);
+        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+        throw StateError('simulated crash');
+      },
+      restoreExisting: (ids) async => restored.addAll(ids),
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+    );
+    addTearDown(crashSvc.dispose);
+
+    await crashSvc.plan(
+      [local('A.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    );
+    expect(pendingDuringTrash, isTrue);
+
+    // Simulate a hard crash between _trashExisting and _tasks.enqueue:
+    // fresh TaskCentre on restart has no enqueued upload task, while meta holds
+    // the persisted 'trashing' transaction.
+    crashSvc.dispose();
+    restored.clear();
+    db.execute(
+      "INSERT OR REPLACE INTO meta(key, value) VALUES('upload_replace_pending', ?)",
+      [
+        '[{"txId":"tx_crash","destFolderId":"F1","name":"a.mov",'
+            '"taskKey":"upload:F1/a.mov","ids":["E1"],"phase":"trashing"}]',
+      ],
+    );
+
+    final freshTasks = TaskCentre(
+      runners: [FakeRunner(TransferRunner.uploadKind)],
+    );
+    addTearDown(freshTasks.dispose);
+    final recoveredSvc = UploadService(
+      db: db,
+      tasks: freshTasks,
+      settings: () => settings,
+      trashExisting: (id) async => trashed.add(id),
+      restoreExisting: (ids) async => restored.addAll(ids),
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+    );
+    addTearDown(recoveredSvc.dispose);
+
+    await recoveredSvc.reconcilePendingReplacements();
+    expect(restored, ['E1']);
+    expect(recoveredSvc.pendingRestorationIds, isEmpty);
+  });
+
+  test('failed upload restoration notifies user, retains ids, and succeeds on retry', () async {
+    svc.dispose();
+    var shouldFailRestore = true;
+    final messages = <String>[];
+    final localSvc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async {
+        trashed.add(id);
+        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+      },
+      restoreExisting: (ids) async {
+        if (shouldFailRestore) {
+          throw StateError('network down');
+        }
+        restored.addAll(ids);
+      },
+      onMessage: messages.add,
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+    );
+    addTearDown(localSvc.dispose);
+
+    final out = await localSvc.plan(
+      [local('A.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    );
+    expect(trashed, ['E1']);
+    await waitFor(() => runner.started.contains(out.single.id));
+    runner.fail(out.single.id, const TaskError('upload failed'));
+
+    await waitFor(() => messages.isNotEmpty);
+    expect(messages.single, contains('Trash'));
+    expect(localSvc.pendingRestorationIds, ['E1']);
+    expect(restored, isEmpty);
+
+    // Once Drive is reachable again, retrying restores E1 and clears pending state.
+    shouldFailRestore = false;
+    await localSvc.retryPendingRestorations();
+    expect(restored, ['E1']);
+    expect(localSvc.pendingRestorationIds, isEmpty);
+  });
 }

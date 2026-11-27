@@ -27,15 +27,14 @@ String _modified(String iso) {
   return t == null ? '' : '${_months[t.month - 1]} ${t.day}, ${t.year}';
 }
 
-IconData _iconFor(DriveFile f) => f.isFolder
-    ? Icons.folder_rounded
-    : f.isVideo
-    ? Icons.movie_rounded
-    : f.isImage
-    ? Icons.image_rounded
-    : f.mimeType.startsWith('audio/')
-    ? Icons.audiotrack_rounded
-    : Icons.description_rounded;
+IconData _iconFor(DriveFile f) => switch (f) {
+  DriveFile(isFolder: true) => Icons.folder_rounded,
+  DriveFile(isVideo: true) => Icons.movie_rounded,
+  DriveFile(isImage: true) => Icons.image_rounded,
+  DriveFile(:final mimeType) when mimeType.startsWith('audio/') =>
+    Icons.audiotrack_rounded,
+  _ => Icons.description_rounded,
+};
 
 /// One row per file, fixed [rowHeight]. Takes plain data and callbacks.
 class FileListView extends StatelessWidget {

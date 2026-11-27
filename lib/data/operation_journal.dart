@@ -248,6 +248,16 @@ class OperationJournal {
       OpRow._(r),
   ];
 
+  /// Every op belonging to [batchId], settled or not, oldest first.
+  List<OpRow> batchOps(String batchId, {int? upTo}) => [
+    for (final r in db.select(
+      "SELECT * FROM operations WHERE json_extract(payload, '\$.batchId') = ? "
+      'AND id <= COALESCE(?, id) ORDER BY id',
+      [batchId, upTo],
+    ))
+      OpRow._(r),
+  ];
+
   /// The newest op id, or 0 when there is none.
   int maxId() =>
       db
@@ -543,8 +553,21 @@ class OperationJournal {
         fail(op.id, 'gone');
         report.gone.add(op.id);
       } else if (matches(op, remote)) {
-        complete(op.id);
-        report.completed.add(op.id);
+        // An empty-folder cleanup left unfinished while trashed on Drive may
+        // have crashed before post-trash verification or compensating restore:
+        // replay it through DriveApiClient instead of completing blindly.
+        if (op.kind == OpKind.trash &&
+            op.after['requireEmptyFolder'] == true &&
+            remote.trashed) {
+          if (op.state == OpState.pending) {
+            report.requeued.add(op.id);
+          } else {
+            report.replay.add(op.id);
+          }
+        } else {
+          complete(op.id);
+          report.completed.add(op.id);
+        }
       } else if (_matches(op, remote, op.before, op.after)) {
         beforeCase();
       } else {
@@ -571,7 +594,13 @@ class OperationJournal {
         // An unfinished undo still reads its original's cascade.
         "AND id NOT IN (SELECT json_extract(u.payload, '\$.undoOf') "
         'FROM operations u WHERE u.state NOT IN (?1, ?2, ?3) '
-        "AND json_extract(u.payload, '\$.undoOf') IS NOT NULL)",
+        "AND json_extract(u.payload, '\$.undoOf') IS NOT NULL) "
+        // Keep settled ops that share a batch with an unfinished op (e.g. Replace rollback).
+        "AND (json_extract(payload, '\$.batchId') IS NULL "
+        "OR json_extract(payload, '\$.batchId') NOT IN ("
+        "SELECT json_extract(u.payload, '\$.batchId') FROM operations u "
+        'WHERE u.state NOT IN (?1, ?2, ?3) '
+        "AND json_extract(u.payload, '\$.batchId') IS NOT NULL))",
         [
           OpState.done.db,
           OpState.failed.db,

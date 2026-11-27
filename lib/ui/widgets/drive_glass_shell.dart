@@ -1220,16 +1220,20 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                             if (controller.searchPopoverOpen)
                               Positioned(
                                 top: topChromeHeight + GlassSpace.lgPlus,
+                                left: GlassSpace.lgPlus,
                                 right: GlassSpace.lgPlus,
-                                child: SearchPopover(
-                                  controller: controller,
-                                  hostBridge: widget.hostBridge,
-                                  searchController: _searchController,
-                                  onApplyQuery: (q) => _applySearchQuery(
-                                    q,
-                                    saveHistory: q.isNotEmpty,
+                                child: Align(
+                                  alignment: Alignment.topRight,
+                                  child: SearchPopover(
+                                    controller: controller,
+                                    hostBridge: widget.hostBridge,
+                                    searchController: _searchController,
+                                    onApplyQuery: (q) => _applySearchQuery(
+                                      q,
+                                      saveHistory: q.isNotEmpty,
+                                    ),
+                                    onClose: _closeSearchPopover,
                                   ),
-                                  onClose: _closeSearchPopover,
                                 ),
                               ),
                             Positioned(

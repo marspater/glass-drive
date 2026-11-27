@@ -77,8 +77,11 @@ FileServices buildFileServices({
       }
     },
     restoreExisting: (ids) async {
-      await (await ops.restore(ids)).settled;
+      if (!await (await ops.restore(ids)).settled) {
+        throw StateError('Could not restore replaced items from Trash');
+      }
     },
+    onMessage: (m) => c.showToast(m, isError: true),
     kickSync: kickSync,
     rc: rc,
   );
