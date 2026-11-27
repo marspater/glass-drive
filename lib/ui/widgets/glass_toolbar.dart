@@ -724,8 +724,8 @@ class _ThumbnailSizeSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
+      container: true,
       label: 'Thumbnail size',
-      value: '${value.round()} pixels',
       child: Tooltip(
         message: 'Thumbnail size (${value.round()}px)',
         child: Container(

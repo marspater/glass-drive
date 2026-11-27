@@ -266,10 +266,25 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
   @override
   Widget build(BuildContext context) {
     final active = _hovered || _dragging || _focused;
+    final currentPx = widget.currentWidth.round();
+    final increasedPx = (widget.currentWidth + 16)
+        .clamp(
+          GalleryController.minSidebarWidth,
+          GalleryController.maxSidebarWidth,
+        )
+        .round();
+    final decreasedPx = (widget.currentWidth - 16)
+        .clamp(
+          GalleryController.minSidebarWidth,
+          GalleryController.maxSidebarWidth,
+        )
+        .round();
     return Semantics(
       slider: true,
       label: 'Resize sidebar width',
-      value: '${widget.currentWidth.round()} pixels',
+      value: '$currentPx pixels',
+      increasedValue: '$increasedPx pixels',
+      decreasedValue: '$decreasedPx pixels',
       hint: 'Drag horizontally or press Left and Right Arrow keys to resize',
       onIncrease: () => widget.onResizeDelta(16),
       onDecrease: () => widget.onResizeDelta(-16),
