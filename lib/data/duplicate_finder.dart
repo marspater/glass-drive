@@ -12,7 +12,7 @@ import 'drive_api_client.dart';
 import 'task_centre.dart';
 
 const String contentHashKind = 'content_hash';
-const String localHashMetaPrefix = 'verified_id_hash:';
+const String localHashMetaPrefix = 'verified_revision_hash:';
 
 String contentHashKey(List<String> fileIds) {
   final sorted = <String>[...fileIds]..sort();
@@ -110,7 +110,7 @@ class DuplicateFinder {
         SELECT f.id, f.name, f.parent_id, f.rel_path, f.in_my_drive,
                f.mime_type, f.size, f.created_time, f.modified_time,
                f.duration_ms, f.width, f.height, f.starred, f.trashed,
-               f.md5, f.sha1, f.sha256, f.owner_email, f.shared, f.drive_id,
+               f.md5, f.sha1, f.sha256, f.owner_email, f.shared, f.drive_id, f.version,
                COALESCE(l.thumb_status, 'pending') AS thumb_status,
                COALESCE(l.last_opened, 0) AS last_opened,
                l.thumb_score, l.phash
@@ -153,7 +153,8 @@ class DuplicateFinder {
         );
         final lh = localHashes[id];
         final validLocal =
-            lh != null && lh.size == size && lh.modifiedTime == modTime
+            lh != null && lh.size == size && lh.modifiedTime == modTime &&
+              (r['version'] == null || lh.version == r['version'].toString())
             ? lh
             : null;
         final c = _Candidate(
@@ -546,6 +547,7 @@ class _LocalHashRecord {
     required this.modifiedTime,
     required this.sha256,
     required this.md5,
+    required this.version,
   });
 
   static _LocalHashRecord? tryParse(String? raw) {
@@ -563,6 +565,7 @@ class _LocalHashRecord {
         modifiedTime: modTime,
         sha256: sha256,
         md5: md5 ?? '',
+        version: decoded['version'] as String?,
       );
     } catch (_) {
       return null;
@@ -573,6 +576,7 @@ class _LocalHashRecord {
   final String modifiedTime;
   final String sha256;
   final String md5;
+  final String? version;
 }
 
 class _UnionFind {
@@ -648,15 +652,16 @@ class ContentHashRunner implements TaskRunner {
       final fileId = fileIds[i];
       final row = withSqliteBusyRetry(
         () => db.select(
-          'SELECT rel_path, size, modified_time FROM files WHERE id = ?',
+          'SELECT rel_path, size, modified_time, version FROM files WHERE id = ? AND trashed = 0',
           [fileId],
         ),
       ).firstOrNull;
-      if (row == null) continue;
+      if (row == null) throw const TaskError('File no longer indexed');
 
       final relPath = (row['rel_path'] as String?) ?? '';
       final size = (row['size'] as int?) ?? 0;
       final modTime = (row['modified_time'] as String?) ?? '';
+      final indexedVersion = row['version']?.toString();
       final api = driveClient?.call();
       final resolver = resolveLocalPath;
       late final Stream<List<int>> content;
@@ -670,6 +675,7 @@ class ContentHashRunner implements TaskRunner {
         if (api == null) throw const TaskError('Drive content verification unavailable', retryable: true);
         before = await api.contentRevision(fileId);
         if (before == null || before.size != size ||
+            (indexedVersion != null && before.version != indexedVersion) ||
             DateTime.tryParse(before.modifiedTime) != DateTime.tryParse(modTime) ||
             DateTime.tryParse(modTime) == null) {
           throw const TaskError('File changed; sync before verifying', retryable: true);
@@ -680,14 +686,15 @@ class ContentHashRunner implements TaskRunner {
       if (before != null && await api!.contentRevision(fileId) != before) {
         throw const TaskError('File changed during verification', retryable: true);
       }
-      final current = db.select('SELECT size, modified_time FROM files WHERE id = ? AND trashed = 0', [fileId]).firstOrNull;
-      if (current == null || current['size'] != size || current['modified_time'] != modTime) {
+      final current = db.select('SELECT size, modified_time, version FROM files WHERE id = ? AND trashed = 0', [fileId]).firstOrNull;
+      if (current == null || current['size'] != size || current['modified_time'] != modTime || current['version']?.toString() != indexedVersion) {
         throw const TaskError('Indexed file changed during verification', retryable: true);
       }
 
       final payload = jsonEncode(<String, Object?>{
         'size': size,
         'modifiedTime': modTime,
+        'version': before?.version ?? indexedVersion,
         'sha256': hashes.sha256,
         'md5': hashes.md5,
       });

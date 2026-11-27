@@ -1476,6 +1476,8 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
   Future<OpResult> trash(List<String> ids) =>
       _result('trash ${ids.join(',')}', ids.length);
   @override
+  Future<OpResult> trashEmptyFolders(List<String> ids) => trash(ids);
+  @override
   Future<OpResult> restore(List<String> ids) =>
       _result('restore ${ids.join(',')}', ids.length);
   @override
@@ -1568,6 +1570,8 @@ class FakeUploads implements UploadService {
 
 /// Sharing calls of [DriveApiClient], in memory.
 class FakeShareDrive implements DriveApiClient {
+  @override
+  Future<bool> isFolderEmpty(String folderId) async => true;
   final Map<String, List<DrivePermission>> people =
       <String, List<DrivePermission>>{};
   final List<String> calls = <String>[];

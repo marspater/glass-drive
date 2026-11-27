@@ -293,6 +293,16 @@ void main() {
     }
   }
 
+  test('empty-folder trash refuses a child added since the index was built', () async {
+    upsertFolders(db, [{'id': 'stale_empty', 'name': 'Stale', 'parent_id': 'root', 'in_my_drive': 1}]);
+    fakeDrive.items['stale_empty'] = FakeItem(name: 'Stale', mimeType: 'application/vnd.google-apps.folder');
+    fakeDrive.items['remote_child'] = FakeItem(name: 'New file', parents: ['stale_empty']);
+    final result = await fileOps.trashEmptyFolders(['stale_empty']);
+    expect(await result.settled, isFalse);
+    expect(fakeDrive.items['stale_empty']!.trashed, isFalse);
+    expect(db.select("SELECT trashed FROM folders WHERE id = 'stale_empty'").single['trashed'], 0);
+  });
+
   test(
     '5,000-file duplicate scan runs < 2s with 0 bytes downloaded and labels confirmed/probable/visually similar',
     () async {

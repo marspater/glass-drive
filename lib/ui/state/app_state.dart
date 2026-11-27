@@ -1658,7 +1658,12 @@ class AppState extends ChangeNotifier {
         }
         if (_disposed) return;
       }
-      if (!_disposed && ids.isNotEmpty) await trashItems(ids);
+      if (!_disposed && ids.isNotEmpty) {
+        final result = await _op((ops) => ops.trashEmptyFolders(ids),
+          (r) => 'Moved ${r.applied} empty folder(s) to Trash');
+        if (result != null) await result.settled;
+        if (!_disposed && activeSection == WorkspaceSection.cleanup) await loadCleanupAssistant();
+      }
     } catch (e) {
       if (!_disposed) showToast('Could not verify folders: $e', isError: true);
     }

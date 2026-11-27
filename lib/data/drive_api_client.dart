@@ -165,6 +165,14 @@ class DriveApiClient implements DriveItemProbe {
           body: body,
           write: true,
         );
+    if (op.kind == OpKind.trash && a['requireEmptyFolder'] == true) {
+      return () async {
+        if (!await isFolderEmpty(op.fileId)) {
+          throw DriveWriteError('Folder is no longer empty; cleanup cancelled.', retryable: false);
+        }
+        await patch({'trashed': true});
+      }();
+    }
     return switch (op.kind) {
       OpKind.rename => patch({'name': a['name']}),
       OpKind.move => patch({}, {
@@ -249,7 +257,7 @@ class DriveApiClient implements DriveItemProbe {
   Future<bool> isFolderEmpty(String folderId) async {
     final folder = await _send('GET', 'files/${Uri.encodeComponent(folderId)}',
       query: {'fields': 'id,mimeType,trashed'});
-    if (folder['mimeType'] != _folderMime || folder['trashed'] != false) return false;
+    if (folder['id'] != folderId || folder['mimeType'] != _folderMime || folder['trashed'] != false) return false;
     final escaped = folderId.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
     String? page;
     do {

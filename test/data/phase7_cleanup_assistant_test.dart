@@ -41,6 +41,19 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
+  test('probable duplicate candidates are not actionable cleanup targets', () async {
+    upsertFiles(db, [
+      {'id': 'a', 'name': 'Clip.mp4', 'size': 100, 'mime_type': 'video/mp4'},
+      {'id': 'b', 'name': 'Clip (1).mp4', 'size': 100, 'mime_type': 'video/mp4'},
+    ]);
+    final report = await svc.getCleanupReport();
+    expect(report.duplicates.probableCount, 1);
+    final suggestion = report.suggestions.firstWhere((s) => s.category == CleanupCategory.duplicates);
+    expect(suggestion.canMoveToTrash, isFalse);
+    expect(suggestion.targetFileIds, isEmpty);
+    expect(suggestion.reclaimableBytes, 0);
+  });
+
   test('combines duplicates, empty folders, caches, trash, and informational-only largest/oldest', () async {
     upsertFolders(db, [
       {
