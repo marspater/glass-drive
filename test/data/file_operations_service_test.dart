@@ -367,6 +367,35 @@ void main() {
       expect(drive.items['a']!.parents, ['p2']);
     });
 
+    test('replace puts the existing item back when the move fails', () async {
+      addFile('x', 'a.mp4', 'p2');
+      drive.items.remove('a');
+      final r = await svc.move(
+        ['a'],
+        'p2',
+        onConflict: answer(ConflictAction.replace),
+      );
+      expect(await r.settled, isFalse);
+      await until(() => drive.items['x']!.trashed == false);
+      expect(file('x')['trashed'], 0);
+    });
+
+    test(
+      'replace does not move when the existing item cannot be trashed',
+      () async {
+        addFile('x', 'a.mp4', 'p2');
+        drive.failNext(403, reason: 'insufficientFilePermissions');
+        final r = await svc.move(
+          ['a'],
+          'p2',
+          onConflict: answer(ConflictAction.replace),
+        );
+        expect(await r.settled, isFalse);
+        expect(drive.items['x']!.trashed, isFalse);
+        expect(drive.items['a']!.parents, isNot(contains('p2')));
+      },
+    );
+
     test('skip, apply to all, and cancel', () async {
       addFile('x', 'a.mp4', 'p2');
       addFile('y', 'b.mp4', 'p2');

@@ -117,6 +117,10 @@ class DuplicateFinder {
         FROM files f
         LEFT JOIN file_local l ON l.file_id = f.id
         WHERE f.trashed = 0 AND (f.size > 0 OR l.phash IS NOT NULL)
+          -- Only the user's own files: a copy someone shared, or one in a
+          -- shared drive, is neither safe to keep nor theirs to trash.
+          AND NOT (f.owned_by_me = 0
+                   AND (f.shared = 1 OR COALESCE(f.drive_id, '') != ''))
       ''');
 
       final candidates = <_Candidate>[];

@@ -21,6 +21,7 @@ void main() {
   late UploadService svc;
   late RcloneBackendSettings settings;
   late List<String> trashed;
+  late List<String> restored;
   late int kicks;
   var now = DateTime(2026);
 
@@ -47,6 +48,7 @@ void main() {
     settings = RcloneBackendSettings.defaults(homeDir: dir.path)
         .copyWith(downloadsDir: dir.path);
     trashed = [];
+    restored = [];
     kicks = 0;
     now = DateTime(2026);
     svc = UploadService(
@@ -54,6 +56,7 @@ void main() {
       tasks: tasks,
       settings: () => settings,
       trashExisting: (id) async => trashed.add(id),
+      restoreExisting: (ids) async => restored.addAll(ids),
       kickSync: () async {
         kicks++;
         return true;
@@ -165,6 +168,44 @@ void main() {
       expect(out.single.args['name'], 'a.mov');
     },
   );
+
+  test('replace restores the trashed item when the upload fails', () async {
+    final t = (await svc.plan(
+      [local('a.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    )).single;
+    expect(trashed, ['E1']);
+    await waitFor(() => runner.started.contains(t.id));
+    runner.fail(t.id, const TaskError('disk gone'));
+    await waitFor(() => restored.isNotEmpty);
+    expect(restored, ['E1']);
+  });
+
+  test('replace keeps the item trashed when the upload succeeds', () async {
+    final t = (await svc.plan(
+      [local('a.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    )).single;
+    await waitFor(() => runner.started.contains(t.id));
+    runner.complete(t.id);
+    await waitFor(() => kicks == 1);
+    expect(restored, isEmpty);
+  });
+
+  test('replace trashes every existing item of that name', () async {
+    db.execute(
+      "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) "
+      "VALUES ('E9', 'a.MOV', 'F1', 'Work/a.MOV', 1, 0)",
+    );
+    await svc.plan(
+      [local('a.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    );
+    expect(trashed.toSet(), {'E1', 'E9'});
+  });
 
   test('a cancelled resolver queues nothing and trashes nothing', () async {
     final out = await svc.plan(

@@ -293,6 +293,32 @@ void main() {
     expect(File('${dir.path}/a.mov').readAsStringSync(), 'mine');
   });
 
+  test(
+    'a Drive name with path parts stays inside the downloads folder',
+    () async {
+      final c = centre();
+      enqueue(c, file('../../Library/LaunchAgents/x.plist'));
+      await waitFor(() => rc.copies == 1);
+      final dst = rc.lastCopy['dstRemote']! as String;
+      expect(dst, isNot(contains('/')));
+      enqueue(c, file('..'));
+      await waitFor(() => rc.copies == 2);
+      expect(rc.lastCopy['dstRemote'], '_');
+    },
+  );
+
+  test('names that differ only by case never share a destination', () async {
+    final c = centre();
+    enqueue(c, file('Clip.mov'));
+    enqueue(c, file('clip.mov').copyWithForTest(id: 'other-clip'));
+    await waitFor(() => rc.copies == 2);
+    final names = rc.calls
+        .where((c) => c.$1 == 'operations/copyfile')
+        .map((c) => (c.$2['dstRemote']! as String).toLowerCase())
+        .toSet();
+    expect(names, hasLength(2));
+  });
+
   test('cancel stops our job with job/stop and ends cancelled', () async {
     final c = centre();
     final t = enqueue(c, file('a.mov'));

@@ -75,6 +75,9 @@ FileServices buildFileServices({
         throw StateError('Could not move the existing item to Trash');
       }
     },
+    restoreExisting: (ids) async {
+      await (await ops.restore(ids)).settled;
+    },
     kickSync: kickSync,
     rc: rc,
   );

@@ -70,6 +70,7 @@ class UploadService {
     required this._settings,
     required this._trashExisting,
     required this._kickSync,
+    this._restoreExisting,
     this._rc,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now {
@@ -81,6 +82,7 @@ class UploadService {
   final TaskCentre _tasks;
   final RcloneBackendSettings Function() _settings;
   final Future<void> Function(String existingId) _trashExisting;
+  final Future<void> Function(List<String> ids)? _restoreExisting;
   final Future<bool> Function() _kickSync;
   final RcloneRcClient? _rc;
   final DateTime Function() _now;
@@ -139,6 +141,18 @@ class UploadService {
       ))
         (r['name'] as String).toLowerCase(): (r['id'] as String, r['d'] == 1),
     };
+    // Drive allows several items of one name: Replace must clear them all.
+    final idsByName = <String, List<String>>{};
+    for (final r in _db.select(
+      'SELECT id, name FROM files WHERE parent_id = ? AND trashed = 0 '
+      'UNION ALL '
+      'SELECT id, name FROM folders WHERE parent_id = ? AND trashed = 0',
+      [destFolderId, destFolderId],
+    )) {
+      (idsByName[(r['name'] as String).toLowerCase()] ??= []).add(
+        r['id'] as String,
+      );
+    }
     final claimed = {
       for (final u in placeholders(destFolderId)) u.name.toLowerCase(),
     };
@@ -147,7 +161,8 @@ class UploadService {
         claimed.contains(c.toLowerCase());
 
     final planned = <(String src, String name, FileStat st)>[];
-    final toTrash = <String>[];
+    // Upload name (lowercased) -> ids Replace moves to Trash for it.
+    final toTrash = <String, List<String>>{};
     UploadConflictChoice? forAll;
     for (var i = 0; i < localPaths.length; i++) {
       final src = localPaths[i];
@@ -173,7 +188,8 @@ class UploadService {
           case UploadConflictAction.skip:
             continue;
           case UploadConflictAction.replace:
-            toTrash.add(hit.$1);
+            toTrash[name.toLowerCase()] =
+                idsByName[name.toLowerCase()] ?? [hit.$1];
             existing.remove(name.toLowerCase());
           case UploadConflictAction.keepBoth:
             name = freeName(name, taken);
@@ -186,12 +202,16 @@ class UploadService {
       planned.add((src, name, st));
     }
 
-    for (final id in toTrash) {
-      try {
-        await _trashExisting(id);
-      } catch (_) {
-        // The upload's stat check then fails it with "already exists", so a
-        // failed trash never leaves two items of one name.
+    final replaced = <String, List<String>>{};
+    for (final e in toTrash.entries) {
+      for (final id in e.value) {
+        try {
+          await _trashExisting(id);
+          (replaced[e.key] ??= []).add(id);
+        } catch (_) {
+          // The upload's stat check then fails it with "already exists", so
+          // a failed trash never leaves two items of one name.
+        }
       }
     }
 
@@ -205,15 +225,19 @@ class UploadService {
             TransferRunner.uploadKind,
             key: 'upload:$destFolderId/${name.toLowerCase()}',
             cls: TaskClass.transfer,
-            args: uploadArgs(
-              src: src,
-              name: name,
-              isFolder: isFolder,
-              destFolderId: destFolderId,
-              destRelPath: destRel,
-              settings: s,
-              size: isFolder || st.size < 0 ? 0 : st.size,
-            ),
+            args: {
+              ...uploadArgs(
+                src: src,
+                name: name,
+                isFolder: isFolder,
+                destFolderId: destFolderId,
+                destRelPath: destRel,
+                settings: s,
+                size: isFolder || st.size < 0 ? 0 : st.size,
+              ),
+              // In the args so a restart still knows what to put back.
+              'replaced': ?replaced[name.toLowerCase()],
+            },
           ),
         );
       }
@@ -268,7 +292,15 @@ class UploadService {
     if (ended.isEmpty) return;
     for (final t in ended) {
       _watched.remove(t.id);
-      if (t.state == TaskState.done) _landing[t.id] = (t, _now());
+      if (t.state == TaskState.done) {
+        _landing[t.id] = (t, _now());
+      } else if (t.args['replaced'] case final List<Object?> ids
+          when ids.isNotEmpty) {
+        // The replacement never arrived: put the replaced items back.
+        unawaited(
+          _restoreExisting?.call(ids.cast<String>()).catchError((Object _) {}),
+        );
+      }
     }
     // A failed or stopped folder upload may still have landed some files.
     unawaited(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -7,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../core/models/drive_models.dart';
 import '../core/services/drive_library_service.dart';
 import '../core/tasks/task_models.dart';
+import 'path_utils.dart';
 import 'rclone_rc_client.dart';
 
 /// Latest byte counts of a running transfer, kept in memory only.
@@ -117,7 +119,12 @@ class TransferRunner implements TaskRunner {
   final _progress = <int, TransferProgress>{};
   final _jobs = <int, RcJob>{};
   final _reattached = <int>{};
-  final _claimed = <String>{}; // dst paths of runs in flight
+  // dst paths of runs in flight. Case-insensitive like the default APFS
+  // volume, so `Clip.mp4` and `clip.mp4` never share one file.
+  final _claimed = HashSet<String>(
+    equals: (a, b) => a.toLowerCase() == b.toLowerCase(),
+    hashCode: (s) => s.toLowerCase().hashCode,
+  );
 
   @override
   final String kind;
@@ -437,13 +444,16 @@ class TransferRunner implements TaskRunner {
         reusePrevious && prev is String && !_claimed.contains(p.join(dir, prev))
         ? prev
         : freeName(
-            t.args['name']! as String,
+            localSafeName(t.args['name']! as String),
             (c) =>
                 _claimed.contains(p.join(dir, c)) ||
                 FileSystemEntity.typeSync(p.join(dir, c)) !=
                     FileSystemEntityType.notFound,
           );
     final path = p.join(dir, dst);
+    if (!p.isWithin(dir, p.normalize(path))) {
+      throw TaskError('"$dst" is not a valid name for a download');
+    }
     _claimed.add(path);
     var ok = false;
     try {

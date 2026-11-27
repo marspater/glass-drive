@@ -635,7 +635,9 @@ class FileOperationsService extends ChangeNotifier {
             intents.add((
               kind: OpKind.trash,
               id: existing,
-              after: {'trashed': 1},
+              // Ties the trash to the item that takes its place: neither
+              // half of a Replace lands without the other.
+              after: {'trashed': 1, 'replacedBy': item.id},
             ));
           case ConflictAction.keepBoth:
             name = freeName(name, (c) => names.containsKey(c.toLowerCase()));
@@ -819,6 +821,7 @@ class FileOperationsService extends ChangeNotifier {
       if (op.state == OpState.done) continue;
       if (op.state == OpState.failed || op.state == OpState.reverted) {
         failedFiles.add(op.fileId);
+        if (op.after['replacedBy'] case final String by) failedFiles.add(by);
         continue;
       }
       if (failedFiles.contains(op.fileId)) {
@@ -844,6 +847,8 @@ class FileOperationsService extends ChangeNotifier {
       if (s == OpState.done) _flagFolder(op);
       if (s == OpState.reverted) {
         failedFiles.add(op.fileId);
+        // The old item is still there: its replacement must not land.
+        if (op.after['replacedBy'] case final String by) failedFiles.add(by);
         _failed(op, _journal.get(id).error ?? 'refused');
         continue;
       }
@@ -907,6 +912,7 @@ class FileOperationsService extends ChangeNotifier {
 
   /// Ends a batch: settle, refresh the UI and the mount, kick a quiet sync.
   Future<void> _finish(_Batch? b, List<int> opIds) async {
+    await _putBackReplaced(opIds);
     if (b != null) {
       _queued.remove(b.id);
       var ok = false;
@@ -937,6 +943,40 @@ class FileOperationsService extends ChangeNotifier {
       }
     }
     unawaited(_kickSync().then((_) {}, onError: (Object _) {}));
+  }
+
+  /// Restores items a Replace moved to Trash whose replacement never landed.
+  Future<void> _putBackReplaced(List<int> opIds) async {
+    final ops = [for (final id in opIds) _journal.get(id)];
+    for (final t in ops) {
+      final by = t.after['replacedBy'];
+      if (t.kind != OpKind.trash || t.state != OpState.done || by is! String) {
+        continue;
+      }
+      // The placement ops only: a later Replace may trash this very item.
+      final landed = ops
+          .where((o) => o.fileId == by && o.after['replacedBy'] == null)
+          .every((o) => o.state == OpState.done);
+      if (landed) continue;
+      try {
+        final id = _journal.recordBatch(_newBatchId(), [
+          (
+            kind: OpKind.restore,
+            fileId: t.fileId,
+            before: const {'trashed': 1},
+            after: const {'trashed': 0},
+          ),
+        ]).single;
+        _journal.applyLocal(id);
+        // Left applied on a blip: launch recovery replays it.
+        await _journal.execute(id, _drive.execute);
+      } catch (_) {
+        _onMessage?.call(
+          'An item moved to Trash for a replace could not be restored. '
+          'Check the Trash.',
+        );
+      }
+    }
   }
 
   void _failed(OpRow op, String reason) {

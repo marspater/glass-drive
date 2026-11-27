@@ -167,6 +167,7 @@ void main() {
         'height': 2160,
         'sha256': 'deadbeef00112233445566778899aabbccddeeff00112233445566778899aabb',
         'shared': 1,
+        'owned_by_me': 1,
       },
       {
         'id': 'conf_dup',

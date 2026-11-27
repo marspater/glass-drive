@@ -17,7 +17,12 @@ class MacosMountController implements MountController {
     this.launchctlBinary = '/bin/launchctl',
     this.idBinary = '/usr/bin/id',
     this.dfBinary = '/bin/df',
-  }) : _homeDir = homeDir ?? requireHomeDir();
+    Future<int> Function()? pendingVfsUploads,
+  }) : _homeDir = homeDir ?? requireHomeDir(),
+       _pendingVfsUploadsOverride = pendingVfsUploads;
+
+  /// Test seam for [_pendingVfsUploads].
+  final Future<int> Function()? _pendingVfsUploadsOverride;
 
   static const String launchAgentLabel = 'com.marspater.rclone-gdrive';
 
@@ -232,14 +237,41 @@ class MacosMountController implements MountController {
     }
     final future = _performClearVfsStreamingCache();
     _clearCacheInFlight = future;
-    unawaited(
-      future.whenComplete(() {
-        if (identical(_clearCacheInFlight, future)) {
-          _clearCacheInFlight = null;
-        }
-      }),
-    );
+    void done([Object? _]) {
+      if (identical(_clearCacheInFlight, future)) _clearCacheInFlight = null;
+    }
+
+    // The caller gets the error from [future]; this branch must not rethrow.
+    unawaited(future.then(done, onError: done));
     return future;
+  }
+
+  /// Uploads rclone still holds in its cache (in progress or queued).
+  Future<int> _pendingVfsUploads() async {
+    final override = _pendingVfsUploadsOverride;
+    if (override != null) return override();
+    final d = (await RcloneRcClient(rcSocketPath).vfsStats())['diskCache'];
+    if (d is! Map) throw StateError('no disk cache stats');
+    return ((d['uploadsInProgress'] as num?) ?? 0).toInt() +
+        ((d['uploadsQueued'] as num?) ?? 0).toInt();
+  }
+
+  /// Cache items rclone marked as not yet uploaded (`"Dirty": true` in the
+  /// `vfsMeta` tree beside the cache), read while rclone is not running.
+  Future<int> _dirtyVfsCacheItems() async {
+    final meta = Directory(p.join(p.dirname(vfsCacheDirPath), 'vfsMeta'));
+    if (!await meta.exists()) return 0;
+    var dirty = 0;
+    await for (final e in meta.list(recursive: true, followLinks: false)) {
+      if (e is! File) continue;
+      try {
+        final j = jsonDecode(await e.readAsString());
+        if (j is Map && j['Dirty'] == true) dirty++;
+      } on FormatException {
+        // Not an item record.
+      }
+    }
+    return dirty;
   }
 
   Future<int> _performClearVfsStreamingCache() async {
@@ -255,6 +287,32 @@ class MacosMountController implements MountController {
     final dir = Directory(targetPath);
     if (!await dir.exists()) {
       return 0;
+    }
+
+    // A file written through the mount exists only in this cache until
+    // rclone has uploaded it: clearing then would delete the only copy.
+    final settings = await loadSettings();
+    final mounted = await _isMounted(mountDir: settings.mountDir);
+    if (!settings.readOnly) {
+      final int pending;
+      try {
+        // rclone resumes unfinished uploads on its next start, so a stopped
+        // mount is checked too, from the cache's own metadata.
+        pending = mounted
+            ? await _pendingVfsUploads()
+            : await _dirtyVfsCacheItems();
+      } catch (_) {
+        throw StateError(
+          'Cannot confirm that no uploads are pending. Try again once the '
+          'mount responds.',
+        );
+      }
+      if (pending > 0) {
+        throw StateError(
+          '$pending file${pending == 1 ? ' is' : 's are'} still uploading '
+          'to Google Drive. Clear the cache once that has finished.',
+        );
+      }
     }
 
     final int bytesBefore = await _computeDirectoryBytes(dir);

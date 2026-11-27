@@ -297,6 +297,60 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         expect(retried.state, DownloadState.downloading);
       },
     );
+
+    test(
+      'never targets an existing local file or a path outside the folder',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('dg_dl_');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+        final args = File(p.join(tmp.path, 'args.txt'));
+        final fakeRclone = File(p.join(tmp.path, 'fake_rclone.sh'))
+          ..writeAsStringSync(
+            '#!/bin/sh\necho "\$@" >> "${args.path}"\nexit 0\n',
+          );
+        Process.runSync('chmod', ['+x', fakeRclone.path]);
+        final dl = Directory(p.join(tmp.path, 'dl'))..createSync();
+        File(p.join(dl.path, 'clip.mp4')).writeAsStringSync('mine');
+
+        final downloader = RcloneDownloader(
+          downloadsDir: dl.path,
+          rcloneBin: fakeRclone.path,
+        );
+        addTearDown(downloader.dispose);
+        DriveFile vid(String id, String name) => DriveFile(
+          id: id,
+          name: name,
+          parentId: 'root',
+          relPath: name,
+          inMyDrive: true,
+          mimeType: 'video/mp4',
+          size: 1000,
+          modifiedTime: '2026-11-01T00:00:00Z',
+          durationMs: 1000,
+          width: 1920,
+          height: 1080,
+          thumbStatus: 'ok',
+          lastOpened: 0,
+        );
+
+        final taken = await downloader.startDownload(vid('a', 'clip.mp4'));
+        expect(taken.destPath, p.join(dl.path, 'clip (2).mp4'));
+        final escape = await downloader.startDownload(
+          vid('b', '../../evil.mp4'),
+        );
+        expect(p.isWithin(dl.path, p.normalize(escape.destPath)), isTrue);
+
+        for (var i = 0;
+          i < 500 && !(args.existsSync() && args.lengthSync() > 0);
+          i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        final line = args.readAsLinesSync().first;
+        expect(line, contains('copyto'));
+        expect(line, contains('--ignore-existing'));
+        expect(File(p.join(dl.path, 'clip.mp4')).readAsStringSync(), 'mine');
+      },
+    );
   });
 
   group('LibraryDatabase FTS5, Smart Search, Ranking & Recent Searches', () {

@@ -234,6 +234,69 @@ void main() {
     expect(MacosMountController.requiresRemount(old, a), isTrue);
   });
 
+  group('clearVfsStreamingCache', () {
+    late File fakeMount;
+    late Directory vfs;
+    late File sentinel;
+
+    setUp(() async {
+      fakeMount = File('${home.path}/fake-mount')
+        ..writeAsStringSync('#!/bin/sh\necho "x on ${base.mountDir} (nfs)"\n');
+      await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+      vfs = Directory('${home.path}/Library/Caches/rclone/vfs')
+        ..createSync(recursive: true);
+      File('${vfs.path}/gdrive/pending.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('only copy');
+      final outside = Directory('${home.path}/outside')..createSync();
+      sentinel = File('${outside.path}/keep.txt')..writeAsStringSync('keep');
+      Link('${vfs.path}/link').createSync(outside.path);
+    });
+
+    test('refuses while rclone still has uploads in its cache', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        pendingVfsUploads: () async => 1,
+      );
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
+
+    test('refuses when the pending count cannot be read', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        pendingVfsUploads: () async => throw const SocketException('down'),
+      );
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
+
+    test('refuses with the mount down while an upload is still cached', () async {
+      File('${home.path}/Library/Caches/rclone/vfsMeta/gdrive/pending.mov')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"Size":9,"Dirty":true}');
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: '/usr/bin/true',
+      );
+      await expectLater(c.clearVfsStreamingCache(), throwsStateError);
+      expect(File('${vfs.path}/gdrive/pending.mov').existsSync(), isTrue);
+    });
+
+    test('clears only inside the cache and never follows links', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        pendingVfsUploads: () async => 0,
+      );
+      expect(await c.clearVfsStreamingCache(), greaterThan(0));
+      expect(vfs.listSync(), isEmpty);
+      expect(sentinel.readAsStringSync(), 'keep');
+    });
+  });
+
   test(
     'needsRemount decides from the deployed script, as apply does',
     () async {

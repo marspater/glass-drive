@@ -54,6 +54,39 @@ void main() {
     expect(md5('abc'), '900150983cd24fb0d6963f7d28e17f72');
   });
 
+  test("someone else's file is never a keeper or a removable copy", () {
+    upsertFiles(db, [
+      {
+        'id': 'mine',
+        'name': 'Clip.mp4',
+        'size': 5000,
+        'md5': 'abc123',
+        'owned_by_me': 1,
+      },
+      // Shared with me: its owner can delete it at any time.
+      {
+        'id': 'theirs',
+        'name': 'Clip.mp4',
+        'size': 5000,
+        'md5': 'abc123',
+        'shared': 1,
+      },
+      // In a shared drive: trashing it removes it for every member.
+      {
+        'id': 'team',
+        'name': 'Clip.mp4',
+        'size': 5000,
+        'md5': 'abc123',
+        'drive_id': 'D1',
+      },
+    ]);
+    final ids = {
+      for (final g in DuplicateFinder(db).scan().groups)
+        for (final f in g.files) f.id,
+    };
+    expect(ids, isEmpty);
+  });
+
   test('Stage 1 & 2: groups non-trashed size>0 files by provider checksums', () {
     upsertFiles(db, [
       {
@@ -162,6 +195,7 @@ void main() {
         'name': 'Encode_4K.mp4',
         'size': 40000,
         'shared': 1,
+        'owned_by_me': 1,
         'created_time': '2026-05-01T00:00:00Z',
       },
       {

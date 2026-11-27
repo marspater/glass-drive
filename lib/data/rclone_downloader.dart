@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
+import 'path_utils.dart';
+import 'transfer_runner.dart' show freeName;
 
 /// Parsed progress snapshot from a single rclone `--use-json-log` line.
 class RcloneStatsUpdate {
@@ -118,7 +120,23 @@ class RcloneDownloader {
     }
 
     _cancelledIds.remove(video.id);
-    final destPath = p.join(_downloadsDir, video.name);
+    // A free, single-segment name: never overwrite what is in the folder,
+    // and never leave it (Drive names may hold `/` or be `..`).
+    final destPath = p.join(
+      _downloadsDir,
+      freeName(
+        localSafeName(video.name),
+        (c) =>
+            _jobs.values.any(
+              (j) =>
+                  j.state == DownloadState.downloading &&
+                  j.destPath.toLowerCase() ==
+                      p.join(_downloadsDir, c).toLowerCase(),
+            ) ||
+            FileSystemEntity.typeSync(p.join(_downloadsDir, c)) !=
+                FileSystemEntityType.notFound,
+      ),
+    );
     final initialJob = DownloadJob(
       id: video.id,
       name: video.name,
@@ -184,9 +202,10 @@ class RcloneDownloader {
           '--config',
           _rcloneConfigPath,
         ],
-        'copy',
+        'copyto',
         '$_remoteName:${video.relPath}',
-        _downloadsDir,
+        initialJob.destPath,
+        '--ignore-existing',
         '--multi-thread-streams',
         '$_multiThreadStreams',
         '--stats',
