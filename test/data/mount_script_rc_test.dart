@@ -253,6 +253,16 @@ void main() {
     expect(MacosMountController.requiresRemount(old, a), isTrue);
   });
 
+  test('rclone is not started at reduced priority', () async {
+    final script = ctl.renderMountScript(base);
+    expect(script, contains('setopt NO_BG_NICE'));
+    expect(
+      script.indexOf('setopt NO_BG_NICE'),
+      lessThan(script.indexOf('serve nfs')),
+    );
+    await expectZshParses(script);
+  });
+
   group('clearVfsStreamingCache', () {
     late File fakeMount;
     late Directory vfs;

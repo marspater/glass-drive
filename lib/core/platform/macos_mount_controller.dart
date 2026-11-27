@@ -978,6 +978,9 @@ class MacosMountController implements MountController {
 
     return '''#!/bin/zsh
 set -euo pipefail
+# zsh starts background jobs at nice 5: rclone would lose the CPU to any
+# busy foreground work and the NFS mount would stall.
+setopt NO_BG_NICE
 
 MOUNT_DIR=$escapedMountDir
 MOUNT_HOST=$escapedHost
