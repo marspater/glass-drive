@@ -384,8 +384,8 @@ class MacosHostBridge implements HostPlatformBridge {
       );
     } on MissingPluginException {
       return;
-    } on PlatformException {
-      return;
+    } on PlatformException catch (e) {
+      debugPrint('sendUserNotification failed: ${e.code} ${e.message}');
     }
   }
 

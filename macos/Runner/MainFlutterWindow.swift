@@ -33,7 +33,12 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     self.isMovableByWindowBackground = false
     self.appearance = nil
     self.title = "Glass Drive"
-    self.minSize = NSSize(width: 960, height: 640)
+    // Never larger than the screen, or the window cannot fit on a small display.
+    let visible = (self.screen ?? NSScreen.main)?.visibleFrame.size
+    self.minSize = NSSize(
+      width: min(960, visible?.width ?? 960),
+      height: min(640, visible?.height ?? 640)
+    )
 
     let toolbar = NSToolbar(identifier: "GlassDriveMainToolbar")
     self.toolbar = toolbar
@@ -95,15 +100,15 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
       return NSRect(
         x: current.origin.x,
         y: current.origin.y,
-        width: max(targetWidth, 960),
-        height: max(targetHeight, 640)
+        width: max(targetWidth, minSize.width),
+        height: max(targetHeight, minSize.height)
       )
     }
-    let width = min(targetWidth, visible.width - 40)
-    let height = min(targetHeight, visible.height - 40)
+    let width = min(max(min(targetWidth, visible.width - 40), minSize.width), visible.width)
+    let height = min(max(min(targetHeight, visible.height - 40), minSize.height), visible.height)
     let originX = visible.midX - width / 2.0
     let originY = visible.midY - height / 2.0
-    return NSRect(x: originX, y: originY, width: max(width, 960), height: max(height, 640))
+    return NSRect(x: originX, y: originY, width: width, height: height)
   }
 
   private func installTitlebarFrameObserver() {
