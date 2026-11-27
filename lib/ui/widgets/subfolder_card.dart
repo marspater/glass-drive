@@ -286,9 +286,9 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                           ),
                           Expanded(
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(
+                              padding: EdgeInsets.symmetric(
                                 horizontal: GlassSpace.md,
-                                vertical: GlassSpace.sm,
+                                vertical: widget.density.metaInset,
                               ),
                               child: Row(
                                 children: <Widget>[
