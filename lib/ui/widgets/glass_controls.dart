@@ -29,12 +29,14 @@ class GlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
     final borderRadius = BorderRadius.circular(radiusFor(variant));
     return hostBridge.buildGlassSurface(
       variant: variant,
       borderRadius: borderRadius,
+      brightness: palette.brightness,
       child: SpecularGlassFrame(
-        palette: DriveGlassPalette.of(context),
+        palette: palette,
         borderRadius: borderRadius,
         elevated: elevated,
         child: child,

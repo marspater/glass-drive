@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drive_glass/core/models/drive_models.dart';
@@ -388,6 +389,121 @@ void main() {
     shouldFailRestore = false;
     await localSvc.retryPendingRestorations();
     expect(restored, ['E1']);
+    expect(localSvc.pendingRestorationIds, isEmpty);
+  });
+
+  test('failed upload restoration schedules automatic backoff retry timer', () async {
+    svc.dispose();
+    var shouldFailRestore = true;
+    final scheduled = <({Duration delay, void Function() fire})>[];
+    final localSvc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async {
+        trashed.add(id);
+        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+      },
+      restoreExisting: (ids) async {
+        if (shouldFailRestore) throw StateError('offline');
+        restored.addAll(ids);
+      },
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+      timer: (delay, cb) {
+        scheduled.add((delay: delay, fire: cb));
+        return Timer(const Duration(days: 1), () {})..cancel();
+      },
+    );
+    addTearDown(localSvc.dispose);
+
+    final out = await localSvc.plan(
+      [local('A.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    );
+    await waitFor(() => runner.started.contains(out.single.id));
+    runner.fail(out.single.id, const TaskError('upload failed'));
+    await waitFor(() => scheduled.isNotEmpty);
+
+    expect(scheduled.single.delay, const Duration(seconds: 30));
+    expect(localSvc.pendingRestorationIds, ['E1']);
+
+    shouldFailRestore = false;
+    scheduled.single.fire();
+    await waitFor(() => restored.isNotEmpty);
+    expect(restored, ['E1']);
+    expect(localSvc.pendingRestorationIds, isEmpty);
+  });
+
+  test('new failed upload arriving while timer restoration is in flight is also restored', () async {
+    svc.dispose();
+    db.execute(
+      "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) "
+      "VALUES('E3', 'C.mov', 'F1', 'Work/C.mov', 1, 0)",
+    );
+    var failFirstA = true;
+    final gateA = Completer<void>();
+    var awaitingA = false;
+    final scheduled = <({Duration delay, void Function() fire})>[];
+    final localSvc = UploadService(
+      db: db,
+      tasks: tasks,
+      settings: () => settings,
+      trashExisting: (id) async {
+        trashed.add(id);
+        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+      },
+      restoreExisting: (ids) async {
+        if (ids.contains('E1')) {
+          if (failFirstA) {
+            failFirstA = false;
+            throw StateError('offline');
+          }
+          awaitingA = true;
+          await gateA.future;
+        }
+        restored.addAll(ids);
+      },
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+      timer: (delay, cb) {
+        scheduled.add((delay: delay, fire: cb));
+        return Timer(const Duration(days: 1), () {})..cancel();
+      },
+    );
+    addTearDown(localSvc.dispose);
+
+    // 1. Upload A fails and its initial restore fails -> retry timer scheduled.
+    final taskA = (await localSvc.plan(
+      [local('A.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    )).single;
+    await waitFor(() => runner.started.contains(taskA.id));
+    runner.fail(taskA.id, const TaskError('boom A'));
+    await waitFor(() => scheduled.isNotEmpty);
+
+    // 2. Plan upload B while A's retry timer is about to run.
+    final taskB = (await localSvc.plan(
+      [local('C.mov')],
+      'F1',
+      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+    )).single;
+    await waitFor(() => runner.started.contains(taskB.id));
+
+    // 3. Fire A's retry timer; while restore(E1) is awaiting gateA, fail upload B.
+    scheduled.single.fire();
+    await waitFor(() => awaitingA);
+    runner.fail(taskB.id, const TaskError('boom B'));
+    await waitFor(() => localSvc.pendingRestorationIds.contains('E3'));
+
+    // 4. Complete restore(E1); E3 must also be picked up and restored in the same pass.
+    gateA.complete();
+    await waitFor(() => restored.contains('E3'));
+    expect(restored, containsAll(['E1', 'E3']));
     expect(localSvc.pendingRestorationIds, isEmpty);
   });
 }

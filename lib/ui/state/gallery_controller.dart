@@ -228,6 +228,8 @@ class GalleryController extends ChangeNotifier {
   bool get detailsPinned => browser.detailsPinned;
   bool get fixThumbnails => app.fixThumbnails;
   void setFixThumbnails(bool on) => app.setFixThumbnails(on);
+  bool get useGenericFolderArt => app.useGenericFolderArt;
+  void setUseGenericFolderArt(bool on) => app.setUseGenericFolderArt(on);
 
   bool get canUndo => app.canUndo;
   bool get canRedo => app.canRedo;

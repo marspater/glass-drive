@@ -393,77 +393,92 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                     ],
                   ),
                   const SizedBox(height: GlassSpace.md),
-                  // Numbering row.
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        flex: 2,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              'Numbering',
-                              style: TextStyle(
-                                fontSize: GlassType.caption,
-                                fontWeight: FontWeight.w500,
-                                color: palette.textSecondary,
-                              ),
+                  // Numbering row (stacks inputs below dropdown on narrow widths).
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final numberingField = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Numbering',
+                            style: TextStyle(
+                              fontSize: GlassType.caption,
+                              fontWeight: FontWeight.w500,
+                              color: palette.textSecondary,
                             ),
-                            const SizedBox(height: GlassSpace.xs),
-                            _DropdownBox<BulkRenameNumberPlacement>(
-                              dropdownKey: const Key(
-                                'bulk_rename_numbering_dropdown',
-                              ),
-                              value: _numberPlacement,
-                              values: BulkRenameNumberPlacement.values,
-                              labelOf: (v) => v.label,
-                              palette: palette,
-                              onChanged: (v) {
-                                if (v != null) {
-                                  _setRule(() => _numberPlacement = v);
-                                }
-                              },
+                          ),
+                          const SizedBox(height: GlassSpace.xs),
+                          _DropdownBox<BulkRenameNumberPlacement>(
+                            dropdownKey: const Key(
+                              'bulk_rename_numbering_dropdown',
+                            ),
+                            value: _numberPlacement,
+                            values: BulkRenameNumberPlacement.values,
+                            labelOf: (v) => v.label,
+                            palette: palette,
+                            onChanged: (v) {
+                              if (v != null) {
+                                _setRule(() => _numberPlacement = v);
+                              }
+                            },
+                          ),
+                        ],
+                      );
+                      final hasNumbering =
+                          _numberPlacement != BulkRenameNumberPlacement.none;
+                      final startInput = _LabeledInput(
+                        label: 'Start At',
+                        fieldKey: const Key('bulk_rename_start_field'),
+                        controller: _startCtrl,
+                        hint: '1',
+                        palette: palette,
+                      );
+                      final paddingInput = _LabeledInput(
+                        label: 'Digits',
+                        fieldKey: const Key('bulk_rename_padding_field'),
+                        controller: _paddingCtrl,
+                        hint: '2',
+                        palette: palette,
+                      );
+                      final sepInput = _LabeledInput(
+                        label: 'Separator',
+                        fieldKey: const Key('bulk_rename_separator_field'),
+                        controller: _separatorCtrl,
+                        hint: '_',
+                        palette: palette,
+                      );
+                      if (constraints.maxWidth < 460 && hasNumbering) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            numberingField,
+                            const SizedBox(height: GlassSpace.sm),
+                            Row(
+                              children: <Widget>[
+                                Expanded(child: startInput),
+                                const SizedBox(width: GlassSpace.sm),
+                                Expanded(child: paddingInput),
+                                const SizedBox(width: GlassSpace.sm),
+                                Expanded(child: sepInput),
+                              ],
                             ),
                           ],
-                        ),
-                      ),
-                      if (_numberPlacement !=
-                          BulkRenameNumberPlacement.none) ...<Widget>[
-                        const SizedBox(width: GlassSpace.sm),
-                        SizedBox(
-                          width: 82,
-                          child: _LabeledInput(
-                            label: 'Start At',
-                            fieldKey: const Key('bulk_rename_start_field'),
-                            controller: _startCtrl,
-                            hint: '1',
-                            palette: palette,
-                          ),
-                        ),
-                        const SizedBox(width: GlassSpace.sm),
-                        SizedBox(
-                          width: 82,
-                          child: _LabeledInput(
-                            label: 'Digits',
-                            fieldKey: const Key('bulk_rename_padding_field'),
-                            controller: _paddingCtrl,
-                            hint: '2',
-                            palette: palette,
-                          ),
-                        ),
-                        const SizedBox(width: GlassSpace.sm),
-                        SizedBox(
-                          width: 82,
-                          child: _LabeledInput(
-                            label: 'Separator',
-                            fieldKey: const Key('bulk_rename_separator_field'),
-                            controller: _separatorCtrl,
-                            hint: '_',
-                            palette: palette,
-                          ),
-                        ),
-                      ],
-                    ],
+                        );
+                      }
+                      return Row(
+                        children: <Widget>[
+                          Expanded(flex: 2, child: numberingField),
+                          if (hasNumbering) ...<Widget>[
+                            const SizedBox(width: GlassSpace.sm),
+                            SizedBox(width: 82, child: startInput),
+                            const SizedBox(width: GlassSpace.sm),
+                            SizedBox(width: 82, child: paddingInput),
+                            const SizedBox(width: GlassSpace.sm),
+                            SizedBox(width: 82, child: sepInput),
+                          ],
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: GlassSpace.md),
                   // Preview table header + summary pill.
@@ -632,25 +647,24 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                     ),
                   ],
                   const SizedBox(height: GlassSpace.lg),
-                  Row(
-                    children: <Widget>[
-                      if (showUndo)
-                        GlassPill(
-                          key: const Key('bulk_rename_undo_button'),
-                          icon: Icons.undo_rounded,
-                          label: _undoing ? 'Undoing…' : 'Undo Last Rename',
-                          onTap: (_executing || _undoing)
-                              ? null
-                              : () => unawaited(_handleUndo()),
-                        ),
-                      const Spacer(),
-                      GlassPill(
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final undoButton = showUndo
+                          ? GlassPill(
+                              key: const Key('bulk_rename_undo_button'),
+                              icon: Icons.undo_rounded,
+                              label: _undoing ? 'Undoing…' : 'Undo Last Rename',
+                              onTap: (_executing || _undoing)
+                                  ? null
+                                  : () => unawaited(_handleUndo()),
+                            )
+                          : null;
+                      final closeButton = GlassPill(
                         key: const Key('bulk_rename_cancel_button'),
                         label: 'Close',
                         onTap: (_executing || _undoing) ? null : widget.onClose,
-                      ),
-                      const SizedBox(width: GlassSpace.sm),
-                      GlassPill(
+                      );
+                      final renameButton = GlassPill(
                         key: const Key('bulk_rename_execute_button'),
                         prominent: true,
                         icon: Icons.check_rounded,
@@ -660,8 +674,29 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         onTap: canExecute
                             ? () => unawaited(_handleExecute())
                             : null,
-                      ),
-                    ],
+                      );
+                      if (constraints.maxWidth < 420 && undoButton != null) {
+                        return Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: GlassSpace.sm,
+                          runSpacing: GlassSpace.sm,
+                          children: <Widget>[
+                            undoButton,
+                            closeButton,
+                            renameButton,
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: <Widget>[
+                          ?undoButton,
+                          const Spacer(),
+                          closeButton,
+                          const SizedBox(width: GlassSpace.sm),
+                          renameButton,
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),

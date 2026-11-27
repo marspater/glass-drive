@@ -102,7 +102,7 @@ class BrowserState extends ChangeNotifier {
   Timer? _searchDebounce;
   bool _searchPopoverOpen = false;
   int _gridCrossAxisCount = 4;
-  bool _detailsOpen = true;
+  bool _detailsOpen = false;
   String? _resultViewKey;
   GalleryViewMode _viewMode = GalleryViewMode.grid;
   HeaderModifiedFilter _modifiedFilter = HeaderModifiedFilter.any;

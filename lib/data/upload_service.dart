@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -77,7 +78,9 @@ class UploadService {
     this._onMessage,
     this._rc,
     DateTime Function()? now,
-  }) : _now = now ?? DateTime.now {
+    TimerFactory? timer,
+  }) : _now = now ?? DateTime.now,
+       _timer = timer ?? Timer.new {
     _tasks.addListener(_onTasks);
     _onTasks();
   }
@@ -93,12 +96,15 @@ class UploadService {
   final Future<bool> Function() _kickSync;
   final RcloneRcClient? _rc;
   final DateTime Function() _now;
+  final TimerFactory _timer;
 
   // done and cancelled tasks leave `live` at once: hold the records.
   final _watched = <int, TaskRecord>{};
   // Finished uploads whose synced row has not landed yet.
   final _landing = <int, (TaskRecord, DateTime)>{};
   Future<void>? _restoring;
+  Timer? _restoreRetryTimer;
+  var _restoreRetryStep = 0;
   var _txSeq = 0;
   var _disposed = false;
 
@@ -428,37 +434,59 @@ class UploadService {
   Future<void> _runPendingRestorations() async {
     final restore = _restoreExisting;
     if (_disposed || restore == null) return;
+    _restoreRetryTimer?.cancel();
+    _restoreRetryTimer = null;
 
-    final entries = [
-      for (final e in _loadPending())
-        if (e['phase'] == 'restore_needed') e,
-    ];
-    if (entries.isEmpty) return;
-
+    final attempted = <Object?>{};
     var anyFailed = false;
-    for (final entry in entries) {
-      if (_disposed) return;
-      final txId = entry['txId'];
-      final ids = [
-        for (final id in (entry['ids'] as List<Object?>? ?? const []))
-          if (id is String) id,
+    while (!_disposed) {
+      final entries = [
+        for (final e in _loadPending())
+          if (e['phase'] == 'restore_needed' && !attempted.contains(e['txId']))
+            e,
       ];
-      if (ids.isEmpty) {
-        _removePendingTx(txId);
-        continue;
-      }
-      try {
-        await restore(ids);
-        if (!_disposed) _removePendingTx(txId);
-      } catch (_) {
-        anyFailed = true;
+      if (entries.isEmpty) break;
+      for (final entry in entries) {
+        if (_disposed) return;
+        final txId = entry['txId'];
+        attempted.add(txId);
+        final ids = [
+          for (final id in (entry['ids'] as List<Object?>? ?? const []))
+            if (id is String) id,
+        ];
+        if (ids.isEmpty) {
+          _removePendingTx(txId);
+          continue;
+        }
+        try {
+          await restore(ids);
+          if (!_disposed) _removePendingTx(txId);
+        } catch (_) {
+          anyFailed = true;
+        }
       }
     }
-    if (anyFailed && !_disposed) {
-      _onMessage?.call(
-        'Could not restore replaced items from Trash. Glass Drive will retry '
-        'automatically, or you can check the Trash.',
+
+    if (_disposed) return;
+    final remaining = _loadPending()
+        .where((e) => e['phase'] == 'restore_needed')
+        .isNotEmpty;
+    if (anyFailed || remaining) {
+      final delay = Duration(
+        seconds: math.min(900, 30 * (1 << math.min(_restoreRetryStep++, 5))),
       );
+      _restoreRetryTimer = _timer(delay, () {
+        _restoreRetryTimer = null;
+        unawaited(retryPendingRestorations());
+      });
+      if (anyFailed) {
+        _onMessage?.call(
+          'Could not restore replaced items from Trash. Glass Drive will retry '
+          'automatically, or you can check the Trash.',
+        );
+      }
+    } else {
+      _restoreRetryStep = 0;
     }
   }
 
@@ -522,6 +550,8 @@ class UploadService {
 
   void dispose() {
     _disposed = true;
+    _restoreRetryTimer?.cancel();
+    _restoreRetryTimer = null;
     _tasks.removeListener(_onTasks);
   }
 }

@@ -833,6 +833,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final prefs = await libraryService.getUiPreferences();
       if (_disposed) return;
       _uiPreferences = prefs;
+      genericFolderArt.value = prefs.useGenericFolderArt;
       _sidebarWidth = prefs.sidebarWidth.clamp(minSidebarWidth, maxSidebarWidth);
       _sidebarCollapsed = prefs.sidebarCollapsed;
       _previewPanelOpen = prefs.previewPanelOpen;
@@ -880,9 +881,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     double? previewPanelWidth,
     bool? foldersFirst,
     bool? fixThumbnails,
+    bool? useGenericFolderArt,
   }) {
     _uiPreferences = _uiPreferences.copyWith(
       fixThumbnails: fixThumbnails,
+      useGenericFolderArt: useGenericFolderArt,
       defaultSort: defaultSort,
       recursiveDefault: recursiveDefault,
       cardMinWidth: cardMinWidth,
@@ -891,11 +894,38 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       previewPanelWidth: previewPanelWidth,
       foldersFirst: foldersFirst,
     );
+    if (genericFolderArt.value != _uiPreferences.useGenericFolderArt) {
+      genericFolderArt.value = _uiPreferences.useGenericFolderArt;
+    }
     // The card slider moves continuously; the rest are single clicks.
     if (cardMinWidth != null) {
       _persistUiPreferencesSoon();
     } else {
       unawaited(_persistUiPreferences());
+    }
+  }
+
+  /// Live notifier so folder cards update immediately when toggled in Settings.
+  final ValueNotifier<bool> genericFolderArt = ValueNotifier<bool>(false);
+
+  bool get useGenericFolderArt => _uiPreferences.useGenericFolderArt;
+
+  void setUseGenericFolderArt(bool on) {
+    if (on == useGenericFolderArt) return;
+    updateUiPreferences(useGenericFolderArt: on);
+    _notify();
+  }
+
+  /// Retries any retained upload-replace restorations (e.g. on network reconnect).
+  Future<void> retryPendingUploadRestorations() async {
+    try {
+      await _files?.uploads?.retryPendingRestorations();
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Pending upload restoration retry failed',
+        e,
+      );
     }
   }
 
@@ -3737,6 +3767,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     phase7DataVersion.dispose();
     toasts.dispose();
     hudVisible.dispose();
+    genericFolderArt.dispose();
     transferTicks.dispose();
     density.dispose();
     accentColorNotifier.dispose();

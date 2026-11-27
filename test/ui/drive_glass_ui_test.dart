@@ -565,11 +565,16 @@ void main() {
             'My Drive',
           );
 
-          // A click selects only; a double-click opens in the player.
+          // A click selects only; details opens only when manually invoked; a double-click opens in the player.
           final card = find.byKey(const Key('video_card_vid_root_4k'));
           await tester.tap(card);
           await tester.pumpAndSettle();
           expect(env.mount.ensureMountedCalls, 0);
+          expect(find.byKey(const Key('file_details_panel')), findsNothing);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyI);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.pumpAndSettle();
           expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
           await tester.tap(card);
           await tester.pump(const Duration(milliseconds: 50));

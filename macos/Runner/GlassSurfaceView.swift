@@ -33,6 +33,9 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
     let root = PassthroughGlassContainerView(frame: .zero)
     root.wantsLayer = true
     root.autoresizesSubviews = true
+    if let brightness = params?["brightness"] as? String {
+      root.appearance = NSAppearance(named: brightness == "light" ? .aqua : .darkAqua)
+    }
 
     if #available(macOS 26.0, *) {
       configureLiquidGlass(in: root, variant: variant, cornerRadius: CGFloat(cornerRadius))

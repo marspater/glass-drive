@@ -259,6 +259,7 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
             transfers.progressOf(id) ?? uploadRunner?.progressOf(id),
         refreshToken: () async => _tokens?.getToken(),
         pollPath: source.pollNow,
+        onOnline: () => unawaited(_controller.app.retryPendingUploadRestorations()),
       );
       source.start();
     }

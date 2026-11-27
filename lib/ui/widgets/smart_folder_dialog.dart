@@ -657,61 +657,76 @@ class _NestedGroupCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
+          Wrap(
+            spacing: GlassSpace.sm,
+            runSpacing: GlassSpace.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
             children: <Widget>[
-              Text(
-                'Nested Group',
-                style: TextStyle(
-                  fontSize: GlassType.caption,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.4,
-                  color: palette.textTertiary,
-                ),
-              ),
-              const SizedBox(width: GlassSpace.sm),
-              _CombinatorSegmented(
-                key: Key('smart_folder_group_combinator_$groupIndex'),
-                value: group.combinator,
-                palette: palette,
-                onChanged: (c) => onChanged(group.copyWith(combinator: c)),
-              ),
-              const Spacer(),
-              GlassPill(
-                key: Key('smart_folder_group_add_rule_$groupIndex'),
-                chip: true,
-                icon: Icons.add_rounded,
-                label: 'Rule',
-                onTap: () {
-                  onChanged(
-                    group.copyWith(
-                      rules: <SmartFolderRule>[
-                        ...group.rules,
-                        const SmartFolderRule(
-                          field: SmartRuleField.name,
-                          operator: SmartRuleOperator.contains,
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(width: GlassSpace.xsPlus),
-              Semantics(
-                button: true,
-                label: 'Remove nested group',
-                child: GlassPressable(
-                  key: Key('smart_folder_group_remove_$groupIndex'),
-                  tooltip: 'Remove nested group',
-                  onTap: onRemoveGroup,
-                  builder: (context, hovered, _) => Padding(
-                    padding: const EdgeInsets.all(GlassSpace.xs),
-                    child: Icon(
-                      Icons.close_rounded,
-                      size: 15,
-                      color: hovered ? palette.statusRed : palette.textTertiary,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    'Nested Group',
+                    style: TextStyle(
+                      fontSize: GlassType.caption,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.4,
+                      color: palette.textTertiary,
                     ),
                   ),
-                ),
+                  const SizedBox(width: GlassSpace.sm),
+                  _CombinatorSegmented(
+                    key: Key('smart_folder_group_combinator_$groupIndex'),
+                    value: group.combinator,
+                    palette: palette,
+                    onChanged: (c) => onChanged(group.copyWith(combinator: c)),
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  GlassPill(
+                    key: Key('smart_folder_group_add_rule_$groupIndex'),
+                    chip: true,
+                    icon: Icons.add_rounded,
+                    label: 'Rule',
+                    onTap: () {
+                      onChanged(
+                        group.copyWith(
+                          rules: <SmartFolderRule>[
+                            ...group.rules,
+                            const SmartFolderRule(
+                              field: SmartRuleField.name,
+                              operator: SmartRuleOperator.contains,
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: GlassSpace.xsPlus),
+                  Semantics(
+                    button: true,
+                    label: 'Remove nested group',
+                    child: GlassPressable(
+                      key: Key('smart_folder_group_remove_$groupIndex'),
+                      tooltip: 'Remove nested group',
+                      onTap: onRemoveGroup,
+                      builder: (context, hovered, _) => Padding(
+                        padding: const EdgeInsets.all(GlassSpace.xs),
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 15,
+                          color: hovered
+                              ? palette.statusRed
+                              : palette.textTertiary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -800,55 +815,42 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
         : operators.first;
     final needsValue = _SmartFolderDialogState.operatorNeedsValue(activeOp);
 
-    return Row(
-      children: <Widget>[
-        SizedBox(
-          width: 142,
-          child: _CompactDropdown<SmartRuleField>(
-            value: rule.field,
-            palette: palette,
-            values: SmartRuleField.values,
-            labelOf: (f) => f.label,
-            onChanged: (nextField) {
-              if (nextField == null) return;
-              widget.onChanged(
-                _SmartFolderDialogState._normalizeRuleForField(rule, nextField),
-              );
-            },
+    final fieldDropdown = _CompactDropdown<SmartRuleField>(
+      value: rule.field,
+      palette: palette,
+      values: SmartRuleField.values,
+      labelOf: (f) => f.label,
+      onChanged: (nextField) {
+        if (nextField == null) return;
+        widget.onChanged(
+          _SmartFolderDialogState._normalizeRuleForField(rule, nextField),
+        );
+      },
+    );
+    final operatorDropdown = _CompactDropdown<SmartRuleOperator>(
+      value: activeOp,
+      palette: palette,
+      values: operators,
+      labelOf: (o) => o.label,
+      onChanged: (nextOp) {
+        if (nextOp == null) return;
+        widget.onChanged(
+          rule.copyWith(
+            operator: nextOp,
+            value: !_SmartFolderDialogState.operatorNeedsValue(nextOp)
+                ? ''
+                : rule.value.isEmpty
+                ? _SmartFolderDialogState.defaultValueForField(rule.field)
+                : rule.value,
           ),
-        ),
-        const SizedBox(width: GlassSpace.xsPlus),
-        SizedBox(
-          width: 152,
-          child: _CompactDropdown<SmartRuleOperator>(
-            value: activeOp,
-            palette: palette,
-            values: operators,
-            labelOf: (o) => o.label,
-            onChanged: (nextOp) {
-              if (nextOp == null) return;
-              widget.onChanged(
-                rule.copyWith(
-                  operator: nextOp,
-                  value: !_SmartFolderDialogState.operatorNeedsValue(nextOp)
-                      ? ''
-                      : rule.value.isEmpty
-                      ? _SmartFolderDialogState.defaultValueForField(rule.field)
-                      : rule.value,
-                ),
-              );
-            },
-          ),
-        ),
-        const SizedBox(width: GlassSpace.xsPlus),
-        Expanded(
-          child: needsValue
-              ? _buildValueEditor(rule, activeOp, palette)
-              : const SizedBox.shrink(),
-        ),
-        if (widget.canRemove) ...<Widget>[
-          const SizedBox(width: GlassSpace.xs),
-          Semantics(
+        );
+      },
+    );
+    final valueEditor = needsValue
+        ? _buildValueEditor(rule, activeOp, palette)
+        : const SizedBox.shrink();
+    final removeButton = widget.canRemove
+        ? Semantics(
             button: true,
             label: 'Remove rule',
             child: GlassPressable(
@@ -863,9 +865,47 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
                 ),
               ),
             ),
-          ),
-        ],
-      ],
+          )
+        : null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 440) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(child: fieldDropdown),
+                  const SizedBox(width: GlassSpace.xsPlus),
+                  Expanded(child: operatorDropdown),
+                  if (removeButton != null) ...<Widget>[
+                    const SizedBox(width: GlassSpace.xs),
+                    removeButton,
+                  ],
+                ],
+              ),
+              if (needsValue) ...<Widget>[
+                const SizedBox(height: GlassSpace.xs),
+                valueEditor,
+              ],
+            ],
+          );
+        }
+        return Row(
+          children: <Widget>[
+            SizedBox(width: 142, child: fieldDropdown),
+            const SizedBox(width: GlassSpace.xsPlus),
+            SizedBox(width: 152, child: operatorDropdown),
+            const SizedBox(width: GlassSpace.xsPlus),
+            Expanded(child: valueEditor),
+            if (removeButton != null) ...<Widget>[
+              const SizedBox(width: GlassSpace.xs),
+              removeButton,
+            ],
+          ],
+        );
+      },
     );
   }
 

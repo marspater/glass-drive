@@ -81,6 +81,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'search');
   final FocusNode _workspaceFocusNode = FocusNode(debugLabel: 'workspace');
+  final LayerLink _searchBarLink = LayerLink();
   bool _tasksOpen = false;
 
   /// The item the share sheet is open for.
@@ -1213,17 +1214,21 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                   onClearSearch: _clearSearch,
                                   onSubmitSearch: _submitSearch,
                                   onOpenCommandPalette: _toggleCommandPalette,
+                                  searchBarLink: _searchBarLink,
                                 ),
                               ),
                             ),
-                            // Floating Liquid Glass smart search popover.
+                            // Floating Liquid Glass smart search popover anchored
+                            // directly beneath the search bar.
                             if (controller.searchPopoverOpen)
                               Positioned(
-                                top: topChromeHeight + GlassSpace.lgPlus,
-                                left: GlassSpace.lgPlus,
-                                right: GlassSpace.lgPlus,
-                                child: Align(
-                                  alignment: Alignment.topRight,
+                                top: 0,
+                                left: 0,
+                                child: CompositedTransformFollower(
+                                  link: _searchBarLink,
+                                  showWhenUnlinked: false,
+                                  targetAnchor: Alignment.bottomLeft,
+                                  offset: const Offset(0, GlassSpace.sm),
                                   child: SearchPopover(
                                     controller: controller,
                                     hostBridge: widget.hostBridge,
@@ -1797,41 +1802,50 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               final folderPath = _mountedFolderPath(folder);
                               return RubberBandItem(
                                 id: folder.id,
-                                child: SubfolderMosaicCard(
-                                  key: Key('subfolder_card_${folder.id}'),
-                                  folder: folder,
-                                  density: density,
-                                  thumbsDirPath:
-                                      controller.libraryService.thumbsDirPath,
-                                  targetCardWidth: actualFolderCardWidth,
-                                  hostBridge: hostBridge,
-                                  selected: selection.contains(folder.id),
-                                  onSelect: () => _clickWithModifiers(
-                                    controller,
-                                    folder.id,
-                                  ),
-                                  // A trashed folder is selected, never opened.
-                                  onTap: inTrash
-                                      ? () {}
-                                      : () => controller.navigateToFolder(
+                                child: ValueListenableBuilder<bool>(
+                                  valueListenable:
+                                      controller.app.genericFolderArt,
+                                  builder: (context, genericArt, _) =>
+                                      SubfolderMosaicCard(
+                                        key: Key('subfolder_card_${folder.id}'),
+                                        folder: folder,
+                                        density: density,
+                                        useGenericArt: genericArt,
+                                        thumbsDirPath: controller
+                                            .libraryService
+                                            .thumbsDirPath,
+                                        targetCardWidth: actualFolderCardWidth,
+                                        hostBridge: hostBridge,
+                                        selected: selection.contains(folder.id),
+                                        onSelect: () => _clickWithModifiers(
+                                          controller,
                                           folder.id,
                                         ),
-                                  onRevealInFinder: () => unawaited(
-                                    hostBridge.revealInFinder(folderPath),
-                                  ),
-                                  onCopyPath: () {
-                                    unawaited(
-                                      hostBridge.copyToClipboard(folderPath),
-                                    );
-                                    controller.showToast(
-                                      'Copied folder path to clipboard',
-                                    );
-                                  },
-                                  onOpenInDriveWeb: () => unawaited(
-                                    hostBridge.openUrl(
-                                      'https://drive.google.com/drive/folders/${folder.id}',
-                                    ),
-                                  ),
+                                        // A trashed folder is selected, never opened.
+                                        onTap: inTrash
+                                            ? () {}
+                                            : () => controller.navigateToFolder(
+                                                folder.id,
+                                              ),
+                                        onRevealInFinder: () => unawaited(
+                                          hostBridge.revealInFinder(folderPath),
+                                        ),
+                                        onCopyPath: () {
+                                          unawaited(
+                                            hostBridge.copyToClipboard(
+                                              folderPath,
+                                            ),
+                                          );
+                                          controller.showToast(
+                                            'Copied folder path to clipboard',
+                                          );
+                                        },
+                                        onOpenInDriveWeb: () => unawaited(
+                                          hostBridge.openUrl(
+                                            'https://drive.google.com/drive/folders/${folder.id}',
+                                          ),
+                                        ),
+                                      ),
                                 ),
                               );
                             }, childCount: subfolders.length),
@@ -1965,41 +1979,50 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               final folderPath = _mountedFolderPath(folder);
                               return RubberBandItem(
                                 id: folder.id,
-                                child: SubfolderMosaicCard(
-                                  key: Key('subfolder_card_${folder.id}'),
-                                  folder: folder,
-                                  density: density,
-                                  thumbsDirPath:
-                                      controller.libraryService.thumbsDirPath,
-                                  targetCardWidth: actualVideoCardWidth,
-                                  hostBridge: hostBridge,
-                                  selected: selection.contains(folder.id),
-                                  onSelect: () => _clickWithModifiers(
-                                    controller,
-                                    folder.id,
-                                  ),
-                                  // A trashed folder is selected, never opened.
-                                  onTap: inTrash
-                                      ? () {}
-                                      : () => controller.navigateToFolder(
+                                child: ValueListenableBuilder<bool>(
+                                  valueListenable:
+                                      controller.app.genericFolderArt,
+                                  builder: (context, genericArt, _) =>
+                                      SubfolderMosaicCard(
+                                        key: Key('subfolder_card_${folder.id}'),
+                                        folder: folder,
+                                        density: density,
+                                        useGenericArt: genericArt,
+                                        thumbsDirPath: controller
+                                            .libraryService
+                                            .thumbsDirPath,
+                                        targetCardWidth: actualVideoCardWidth,
+                                        hostBridge: hostBridge,
+                                        selected: selection.contains(folder.id),
+                                        onSelect: () => _clickWithModifiers(
+                                          controller,
                                           folder.id,
                                         ),
-                                  onRevealInFinder: () => unawaited(
-                                    hostBridge.revealInFinder(folderPath),
-                                  ),
-                                  onCopyPath: () {
-                                    unawaited(
-                                      hostBridge.copyToClipboard(folderPath),
-                                    );
-                                    controller.showToast(
-                                      'Copied folder path to clipboard',
-                                    );
-                                  },
-                                  onOpenInDriveWeb: () => unawaited(
-                                    hostBridge.openUrl(
-                                      'https://drive.google.com/drive/folders/${folder.id}',
-                                    ),
-                                  ),
+                                        // A trashed folder is selected, never opened.
+                                        onTap: inTrash
+                                            ? () {}
+                                            : () => controller.navigateToFolder(
+                                                folder.id,
+                                              ),
+                                        onRevealInFinder: () => unawaited(
+                                          hostBridge.revealInFinder(folderPath),
+                                        ),
+                                        onCopyPath: () {
+                                          unawaited(
+                                            hostBridge.copyToClipboard(
+                                              folderPath,
+                                            ),
+                                          );
+                                          controller.showToast(
+                                            'Copied folder path to clipboard',
+                                          );
+                                        },
+                                        onOpenInDriveWeb: () => unawaited(
+                                          hostBridge.openUrl(
+                                            'https://drive.google.com/drive/folders/${folder.id}',
+                                          ),
+                                        ),
+                                      ),
                                 ),
                               );
                               }

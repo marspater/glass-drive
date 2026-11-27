@@ -156,6 +156,7 @@ class UiPreferences {
     this.previewPanelWidth = defaultPreviewPanelWidth,
     this.foldersFirst = true,
     this.fixThumbnails = false,
+    this.useGenericFolderArt = false,
   });
 
   factory UiPreferences.fromJson(Map<String, dynamic> json) {
@@ -180,6 +181,7 @@ class UiPreferences {
               .clamp(minPreviewPanelWidth, maxPreviewPanelWidth),
       foldersFirst: (json['foldersFirst'] as bool?) ?? true,
       fixThumbnails: (json['fixThumbnails'] as bool?) ?? false,
+      useGenericFolderArt: (json['useGenericFolderArt'] as bool?) ?? false,
     );
   }
 
@@ -206,6 +208,10 @@ class UiPreferences {
   /// Score cached thumbnails in the background and replace poor ones.
   final bool fixThumbnails;
 
+  /// Render on-theme Liquid Glass artwork on folder cards instead of video
+  /// thumbnail mosaics.
+  final bool useGenericFolderArt;
+
   UiPreferences copyWith({
     AppThemeMode? themeMode,
     double? sidebarWidth,
@@ -217,6 +223,7 @@ class UiPreferences {
     double? previewPanelWidth,
     bool? foldersFirst,
     bool? fixThumbnails,
+    bool? useGenericFolderArt,
   }) {
     return UiPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -238,6 +245,7 @@ class UiPreferences {
       ),
       foldersFirst: foldersFirst ?? this.foldersFirst,
       fixThumbnails: fixThumbnails ?? this.fixThumbnails,
+      useGenericFolderArt: useGenericFolderArt ?? this.useGenericFolderArt,
     );
   }
 
@@ -252,6 +260,7 @@ class UiPreferences {
     'previewPanelWidth': previewPanelWidth,
     'foldersFirst': foldersFirst,
     'fixThumbnails': fixThumbnails,
+    'useGenericFolderArt': useGenericFolderArt,
   };
 
   @override
@@ -267,7 +276,8 @@ class UiPreferences {
             other.previewPanelOpen == previewPanelOpen &&
             _q(other.previewPanelWidth) == _q(previewPanelWidth) &&
             other.foldersFirst == foldersFirst &&
-            other.fixThumbnails == fixThumbnails);
+            other.fixThumbnails == fixThumbnails &&
+            other.useGenericFolderArt == useGenericFolderArt);
   }
 
   /// Widths compare in hundredths of a point, the same in == and hashCode.
@@ -285,6 +295,7 @@ class UiPreferences {
     _q(previewPanelWidth),
     foldersFirst,
     fixThumbnails,
+    useGenericFolderArt,
   );
 }
 

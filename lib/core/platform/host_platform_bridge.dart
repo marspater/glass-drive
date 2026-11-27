@@ -65,6 +65,7 @@ abstract class HostPlatformBridge {
   Widget buildGlassSurface({
     required GlassVariant variant,
     required BorderRadius borderRadius,
+    Brightness? brightness,
     Widget? child,
   });
 }

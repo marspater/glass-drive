@@ -587,12 +587,17 @@ class MacosHostBridge implements HostPlatformBridge {
   Widget buildGlassSurface({
     required GlassVariant variant,
     required BorderRadius borderRadius,
+    Brightness? brightness,
     Widget? child,
   }) {
+    final isDark =
+        (brightness ?? PlatformDispatcher.instance.platformBrightness) ==
+        Brightness.dark;
     if (!_useNativePlatformViews) {
       return _buildFallbackGlassSurface(
         variant: variant,
         borderRadius: borderRadius,
+        isDark: isDark,
         child: child,
       );
     }
@@ -605,37 +610,36 @@ class MacosHostBridge implements HostPlatformBridge {
 
     final Widget nativeGlass = AppKitView(
       key: ValueKey<String>(
-        'glass_${variant.name}_${cornerRadius.toStringAsFixed(1)}',
+        'glass_${variant.name}_${isDark ? 'dark' : 'light'}_${cornerRadius.toStringAsFixed(1)}',
       ),
       viewType: _glassViewType,
       hitTestBehavior: PlatformViewHitTestBehavior.transparent,
       creationParams: <String, dynamic>{
         'variant': variant.name,
         'cornerRadius': cornerRadius,
+        'brightness': isDark ? 'dark' : 'light',
       },
       creationParamsCodec: const StandardMessageCodec(),
     );
 
     // Sidebar sits over the desktop backdrop where AppKit's NSGlassEffectView
-    // refracts behind-window content directly. In-window floating chrome
-    // (toolbar, HUD, popover) sits above Flutter's Impeller canvas, so layer an
-    // Impeller BackdropFilter frost underneath the content while preserving the
-    // native Liquid Glass platform view.
+    // refracts behind-window content directly (in Light mode, add a clean
+    // frosted white wash so dark text remains crisp over dark wallpapers).
+    // In-window floating chrome (toolbar, HUD, popover) sits above Flutter's
+    // Impeller canvas, so layer an Impeller BackdropFilter frost underneath.
     Widget? foreground = child;
-    if (variant != GlassVariant.sidebar && child != null) {
-      final isDark =
-          PlatformDispatcher.instance.platformBrightness == Brightness.dark;
+    if (child != null && (variant != GlassVariant.sidebar || !isDark)) {
       final Color tintColor = switch (variant) {
         GlassVariant.toolbar =>
-          (isDark ? const Color(0xFF17191F) : const Color(0xFFF7F8FA))
-              .withValues(alpha: isDark ? 0.58 : 0.68),
+          (isDark ? const Color(0xFF17191F) : const Color(0xFFFFFFFF))
+              .withValues(alpha: isDark ? 0.58 : 0.80),
         GlassVariant.hud =>
-          (isDark ? const Color(0xFF15171D) : const Color(0xFFF7F8FA))
-              .withValues(alpha: isDark ? 0.66 : 0.72),
+          (isDark ? const Color(0xFF15171D) : const Color(0xFFFFFFFF))
+              .withValues(alpha: isDark ? 0.66 : 0.86),
         GlassVariant.popover =>
-          (isDark ? const Color(0xFF181A20) : const Color(0xFFF8F9FB))
-              .withValues(alpha: isDark ? 0.72 : 0.78),
-        GlassVariant.sidebar => const Color(0x00000000),
+          (isDark ? const Color(0xFF181A20) : const Color(0xFFFFFFFF))
+              .withValues(alpha: isDark ? 0.72 : 0.92),
+        GlassVariant.sidebar => const Color(0xFFF6F7FB).withValues(alpha: 0.72),
       };
       foreground = ClipRRect(
         borderRadius: borderRadius,
@@ -670,10 +674,9 @@ class MacosHostBridge implements HostPlatformBridge {
   Widget _buildFallbackGlassSurface({
     required GlassVariant variant,
     required BorderRadius borderRadius,
+    required bool isDark,
     Widget? child,
   }) {
-    final isDark =
-        PlatformDispatcher.instance.platformBrightness == Brightness.dark;
     final double sigma = switch (variant) {
       GlassVariant.sidebar => 26,
       GlassVariant.toolbar => 24,
@@ -681,14 +684,14 @@ class MacosHostBridge implements HostPlatformBridge {
       GlassVariant.popover => 28,
     };
     final double opacity = switch (variant) {
-      GlassVariant.sidebar => isDark ? 0.68 : 0.72,
-      GlassVariant.toolbar => isDark ? 0.72 : 0.78,
-      GlassVariant.hud => isDark ? 0.76 : 0.80,
-      GlassVariant.popover => isDark ? 0.84 : 0.88,
+      GlassVariant.sidebar => isDark ? 0.68 : 0.82,
+      GlassVariant.toolbar => isDark ? 0.72 : 0.86,
+      GlassVariant.hud => isDark ? 0.76 : 0.88,
+      GlassVariant.popover => isDark ? 0.84 : 0.94,
     };
     final baseColor = isDark
         ? const Color(0xFF1C1C1E)
-        : const Color(0xFFF5F5F7);
+        : const Color(0xFFFFFFFF);
     final borderColor =
         (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF000000)).withValues(
           alpha: isDark ? 0.12 : 0.08,

@@ -46,6 +46,7 @@ class NetworkWatch extends ChangeNotifier {
     required this._progressOf,
     this._refreshToken,
     this._pollPath,
+    this._onOnline,
     TimerFactory? timer,
     math.Random? random,
     DateTime Function()? now,
@@ -68,6 +69,7 @@ class NetworkWatch extends ChangeNotifier {
   final TransferProgress? Function(int taskId) _progressOf;
   final Future<void> Function()? _refreshToken;
   final void Function()? _pollPath;
+  final VoidCallback? _onOnline;
   final TimerFactory _timer;
   final math.Random _random;
   final DateTime Function() _now;
@@ -158,6 +160,9 @@ class NetworkWatch extends ChangeNotifier {
         final next = await _tokenState();
         if (_disposed) return;
         _set(next);
+        if (next == NetworkState.online && before != NetworkState.online) {
+          _onOnline?.call();
+        }
     }
     _probing = false;
     // A task failure during the probe must not cut short an armed backoff.

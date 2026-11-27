@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
@@ -27,6 +28,7 @@ class SubfolderMosaicCard extends StatefulWidget {
     this.selected = false,
     this.onSelect,
     this.density = GlassDensity.comfortable,
+    this.useGenericArt = false,
     this.hostBridge,
     this.onRevealInFinder,
     this.onCopyPath,
@@ -42,6 +44,10 @@ class SubfolderMosaicCard extends StatefulWidget {
   final bool selected;
   final VoidCallback? onSelect;
   final GlassDensity density;
+
+  /// When true, renders on-theme Liquid Glass folder artwork instead of the
+  /// video thumbnail mosaic.
+  final bool useGenericArt;
 
   /// Height below the 16:9 thumbnail: label row plus the density's inset.
   static double metaHeightFor(GlassDensity d) => 22 + 2 * d.metaInset;
@@ -220,14 +226,23 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                   scale: _hovered ? 1.04 : 1.0,
                                   duration: GlassMotion.slow,
                                   curve: GlassMotion.standard,
-                                  child: _FolderMosaicGrid(
-                                    previews: previews,
-                                    thumbsDirPath: widget.thumbsDirPath,
-                                    tileWidth: previews.length <= 1
-                                        ? widget.targetCardWidth
-                                        : widget.targetCardWidth / 2,
-                                    palette: palette,
-                                  ),
+                                  child: widget.useGenericArt
+                                      ? _LiquidGlassFolderArt(
+                                          key: Key(
+                                            'folder_generic_art_${widget.folder.id}',
+                                          ),
+                                          seed: widget.folder.name.hashCode ^
+                                              widget.folder.id.hashCode,
+                                          palette: palette,
+                                        )
+                                      : _FolderMosaicGrid(
+                                          previews: previews,
+                                          thumbsDirPath: widget.thumbsDirPath,
+                                          tileWidth: previews.length <= 1
+                                              ? widget.targetCardWidth
+                                              : widget.targetCardWidth / 2,
+                                          palette: palette,
+                                        ),
                                 ),
                                 // Frosted video count pill overlaid bottom-right.
                                 Positioned(
@@ -446,4 +461,240 @@ class _FolderMosaicGrid extends StatelessWidget {
       ),
     );
   }
+}
+
+/// On-theme Display P3 Liquid Glass folder artwork used when generic folder
+/// artwork is enabled in Settings. Mirrors [DrivePrismEmblem]'s layered glass
+/// facets and specular rims with subtle deterministic accent tinting.
+class _LiquidGlassFolderArt extends StatelessWidget {
+  const _LiquidGlassFolderArt({
+    super.key,
+    required this.seed,
+    required this.palette,
+  });
+
+  final int seed;
+  final DriveGlassPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _LiquidGlassFolderPainter(
+        isDark: palette.isDark,
+        accent: palette.accent,
+        variantIndex: seed.abs() % 5,
+      ),
+    );
+  }
+}
+
+class _LiquidGlassFolderPainter extends CustomPainter {
+  const _LiquidGlassFolderPainter({
+    required this.isDark,
+    required this.accent,
+    required this.variantIndex,
+  });
+
+  final bool isDark;
+  final Color accent;
+  final int variantIndex;
+
+  (Color primary, Color secondary, Color glow) _tones() => switch (variantIndex) {
+    0 => (
+      p3Color(0.22, 0.56, 1.0),
+      p3Color(0.12, 0.78, 0.62),
+      p3Color(0.32, 0.72, 1.0),
+    ),
+    1 => (
+      p3Color(0.16, 0.78, 0.56),
+      p3Color(0.24, 0.60, 1.0),
+      p3Color(0.26, 0.88, 0.66),
+    ),
+    2 => (
+      p3Color(0.56, 0.42, 0.98),
+      p3Color(0.24, 0.62, 1.0),
+      p3Color(0.68, 0.54, 1.0),
+    ),
+    3 => (
+      p3Color(0.96, 0.68, 0.18),
+      p3Color(0.96, 0.38, 0.32),
+      p3Color(1.0, 0.78, 0.32),
+    ),
+    _ => (
+      p3Color(0.20, 0.66, 0.94),
+      p3Color(0.46, 0.48, 0.96),
+      p3Color(0.38, 0.76, 1.0),
+    ),
+  };
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final (primary, secondary, glow) = _tones();
+
+    // 1. Deep Display P3 Liquid Glass backdrop.
+    final bgColors = isDark
+        ? <Color>[
+            Color.lerp(p3Color(0.06, 0.09, 0.17), primary, 0.16)!,
+            Color.lerp(p3Color(0.03, 0.045, 0.095), secondary, 0.10)!,
+          ]
+        : <Color>[
+            Color.lerp(p3Color(0.92, 0.95, 0.99), primary, 0.14)!,
+            Color.lerp(p3Color(0.86, 0.90, 0.97), secondary, 0.12)!,
+          ];
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: bgColors,
+        ).createShader(rect),
+    );
+
+    // 2. Soft prism radial halo behind the folder.
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(0, -0.05),
+          radius: 0.78,
+          colors: <Color>[
+            glow.withValues(alpha: isDark ? 0.28 : 0.24),
+            Colors.transparent,
+          ],
+        ).createShader(rect),
+    );
+
+    // 3. Subtle diagonal refractive glass sheen across the canvas.
+    final sheenPath = Path()
+      ..moveTo(size.width * 0.12, 0)
+      ..lineTo(size.width * 0.56, 0)
+      ..lineTo(size.width * 0.28, size.height)
+      ..lineTo(-size.width * 0.08, size.height)
+      ..close();
+    canvas.drawPath(
+      sheenPath,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[
+            Colors.white.withValues(alpha: isDark ? 0.06 : 0.26),
+            Colors.white.withValues(alpha: 0.0),
+          ],
+        ).createShader(rect),
+    );
+
+    // 4. Layered frosted Liquid Glass folder silhouette.
+    final fw = math.min(size.width * 0.44, size.height * 0.74);
+    final fh = fw * 0.76;
+    final left = (size.width - fw) / 2;
+    final top = (size.height - fh) / 2 + size.height * 0.02;
+    final r = fw * 0.11;
+
+    // Back folder plate with tab.
+    final tabW = fw * 0.40;
+    final tabH = fh * 0.17;
+    final backPath = Path()
+      ..moveTo(left + r, top)
+      ..lineTo(left + tabW - r * 0.6, top)
+      ..quadraticBezierTo(left + tabW, top, left + tabW + r * 0.45, top + tabH * 0.55)
+      ..quadraticBezierTo(left + tabW + r * 0.85, top + tabH, left + tabW + r * 1.4, top + tabH)
+      ..lineTo(left + fw - r, top + tabH)
+      ..quadraticBezierTo(left + fw, top + tabH, left + fw, top + tabH + r)
+      ..lineTo(left + fw, top + fh - r)
+      ..quadraticBezierTo(left + fw, top + fh, left + fw - r, top + fh)
+      ..lineTo(left + r, top + fh)
+      ..quadraticBezierTo(left, top + fh, left, top + fh - r)
+      ..lineTo(left, top + r)
+      ..quadraticBezierTo(left, top, left + r, top)
+      ..close();
+
+    // Soft drop shadow under folder.
+    canvas.drawPath(
+      backPath.shift(Offset(0, fh * 0.08)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: isDark ? 0.34 : 0.14)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, fw * 0.10),
+    );
+
+    final backRect = Rect.fromLTWH(left, top, fw, fh);
+    canvas.drawPath(
+      backPath,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            primary.withValues(alpha: isDark ? 0.78 : 0.85),
+            secondary.withValues(alpha: isDark ? 0.66 : 0.75),
+          ],
+        ).createShader(backRect),
+    );
+
+    // Front frosted glass flap.
+    final flapTop = top + tabH + fh * 0.08;
+    final flapRect = Rect.fromLTWH(left, flapTop, fw, fh - (flapTop - top));
+    final flapRRect = RRect.fromRectAndRadius(flapRect, Radius.circular(r));
+    canvas.drawRRect(
+      flapRRect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDark
+              ? <Color>[
+                  Colors.white.withValues(alpha: 0.24),
+                  primary.withValues(alpha: 0.34),
+                  secondary.withValues(alpha: 0.24),
+                ]
+              : <Color>[
+                  Colors.white.withValues(alpha: 0.62),
+                  primary.withValues(alpha: 0.26),
+                  secondary.withValues(alpha: 0.22),
+                ],
+        ).createShader(flapRect),
+    );
+
+    // Specular rim around front glass flap.
+    canvas.drawRRect(
+      flapRRect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[
+            Colors.white.withValues(alpha: isDark ? 0.48 : 0.78),
+            Colors.white.withValues(alpha: isDark ? 0.10 : 0.24),
+          ],
+        ).createShader(flapRect),
+    );
+
+    // Subtle crystalline prism triangle emblem centered on the front flap.
+    final cx = flapRect.center.dx;
+    final cy = flapRect.center.dy + flapRect.height * 0.04;
+    final pr = math.min(flapRect.width, flapRect.height) * 0.26;
+    final tri = Path()
+      ..moveTo(cx, cy - pr)
+      ..lineTo(cx + pr * 0.88, cy + pr * 0.64)
+      ..lineTo(cx - pr * 0.88, cy + pr * 0.64)
+      ..close();
+    canvas.drawPath(
+      tri,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.2, pr * 0.16)
+        ..strokeJoin = StrokeJoin.round
+        ..color = Colors.white.withValues(alpha: isDark ? 0.56 : 0.72),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LiquidGlassFolderPainter old) =>
+      old.isDark != isDark ||
+      old.accent != accent ||
+      old.variantIndex != variantIndex;
 }

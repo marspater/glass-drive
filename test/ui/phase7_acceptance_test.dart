@@ -628,6 +628,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('video_card_dup_keep')));
+      env.controller.showDetails();
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('details_choose_thumbnail')));
       await tester.pumpAndSettle();

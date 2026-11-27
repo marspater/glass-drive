@@ -844,16 +844,39 @@ class SettingsSheetState extends State<SettingsSheet> {
         _SettingsSectionCard(
           title: 'Thumbnails',
           palette: palette,
-          child: _SettingsSwitchRow(
-            key: const Key('settings_fix_thumbnails'),
-            title: 'Fix thumbnails',
-            subtitle:
-                'Check thumbnails in the background and replace black, '
-                'blurry or blank ones with a better frame from the video',
-            value: controller.fixThumbnails,
-            palette: palette,
-            live: true,
-            onChanged: controller.setFixThumbnails,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _SettingsSwitchRow(
+                key: const Key('settings_fix_thumbnails'),
+                title: 'Fix thumbnails',
+                subtitle:
+                    'Check thumbnails in the background and replace black, '
+                    'blurry or blank ones with a better frame from the video',
+                value: controller.fixThumbnails,
+                palette: palette,
+                live: true,
+                onChanged: controller.setFixThumbnails,
+              ),
+              const SizedBox(height: GlassSpace.smPlus),
+              Divider(
+                height: 1,
+                thickness: 0.75,
+                color: palette.hairlineBorder,
+              ),
+              const SizedBox(height: GlassSpace.smPlus),
+              _SettingsSwitchRow(
+                key: const Key('settings_generic_folder_art'),
+                title: 'Generic folder artwork',
+                subtitle:
+                    'Use Liquid Glass prism folder artwork instead of video '
+                    'thumbnail mosaics on folder cards',
+                value: controller.useGenericFolderArt,
+                palette: palette,
+                live: true,
+                onChanged: controller.setUseGenericFolderArt,
+              ),
+            ],
           ),
         ),
         const SizedBox(height: GlassSpace.md),

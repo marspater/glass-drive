@@ -417,27 +417,42 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            // Preview + quality summary row
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                SizedBox(
-                                  width: 216,
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(
-                                      GlassRadii.menu,
-                                    ),
-                                    child: AspectRatio(
-                                      aspectRatio: 16 / 9,
-                                      child: _buildPreviewImage(palette),
-                                    ),
+                            // Preview + quality summary (stacks vertically on narrow widths)
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final preview = ClipRRect(
+                                  borderRadius: BorderRadius.circular(
+                                    GlassRadii.menu,
                                   ),
-                                ),
-                                const SizedBox(width: GlassSpace.mdPlus),
-                                Expanded(
-                                  child: _buildQualityCard(palette, score),
-                                ),
-                              ],
+                                  child: AspectRatio(
+                                    aspectRatio: 16 / 9,
+                                    child: _buildPreviewImage(palette),
+                                  ),
+                                );
+                                final qualityCard = _buildQualityCard(
+                                  palette,
+                                  score,
+                                );
+                                if (constraints.maxWidth < 440) {
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: <Widget>[
+                                      preview,
+                                      const SizedBox(height: GlassSpace.md),
+                                      qualityCard,
+                                    ],
+                                  );
+                                }
+                                return Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    SizedBox(width: 216, child: preview),
+                                    const SizedBox(width: GlassSpace.mdPlus),
+                                    Expanded(child: qualityCard),
+                                  ],
+                                );
+                              },
                             ),
                             const SizedBox(height: GlassSpace.lg),
                             // 5-frame candidate strip
@@ -499,42 +514,49 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                 ),
                               ),
                               const SizedBox(height: GlassSpace.xs),
-                              Row(
-                                children: <Widget>[
-                                  Text(
-                                    _formatMs(clampedScrub.round()),
-                                    key: const Key('thumb_scrub_time'),
-                                    style: DriveGlassTheme.tabularStyle.copyWith(
-                                      fontSize: GlassType.callout,
-                                      fontWeight: FontWeight.w600,
-                                      color: palette.textPrimary,
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Semantics(
-                                      label: 'Video timestamp scrubber',
-                                      value: _formatMs(clampedScrub.round()),
-                                      child: Slider(
-                                        key: const Key(
-                                          'thumb_timestamp_slider',
-                                        ),
-                                        min: 0,
-                                        max: maxDuration,
-                                        value: clampedScrub,
-                                        onChanged: (v) =>
-                                            setState(() => _scrubMs = v),
+                              LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final sliderRow = Row(
+                                    children: <Widget>[
+                                      Text(
+                                        _formatMs(clampedScrub.round()),
+                                        key: const Key('thumb_scrub_time'),
+                                        style: DriveGlassTheme.tabularStyle
+                                            .copyWith(
+                                              fontSize: GlassType.callout,
+                                              fontWeight: FontWeight.w600,
+                                              color: palette.textPrimary,
+                                            ),
                                       ),
-                                    ),
-                                  ),
-                                  Text(
-                                    _formatMs(file.durationMs),
-                                    style: DriveGlassTheme.tabularStyle.copyWith(
-                                      fontSize: GlassType.caption,
-                                      color: palette.textTertiary,
-                                    ),
-                                  ),
-                                  const SizedBox(width: GlassSpace.sm),
-                                  GlassPill(
+                                      Expanded(
+                                        child: Semantics(
+                                          label: 'Video timestamp scrubber',
+                                          value: _formatMs(
+                                            clampedScrub.round(),
+                                          ),
+                                          child: Slider(
+                                            key: const Key(
+                                              'thumb_timestamp_slider',
+                                            ),
+                                            min: 0,
+                                            max: maxDuration,
+                                            value: clampedScrub,
+                                            onChanged: (v) =>
+                                                setState(() => _scrubMs = v),
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        _formatMs(file.durationMs),
+                                        style: DriveGlassTheme.tabularStyle
+                                            .copyWith(
+                                              fontSize: GlassType.caption,
+                                              color: palette.textTertiary,
+                                            ),
+                                      ),
+                                    ],
+                                  );
+                                  final extractButton = GlassPill(
                                     key: const Key('thumb_extract_frame'),
                                     chip: true,
                                     icon: Icons.camera_alt_outlined,
@@ -546,8 +568,29 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                             widget.onExtractFrameAt == null
                                         ? null
                                         : _extractAtScrub,
-                                  ),
-                                ],
+                                  );
+                                  if (constraints.maxWidth < 360) {
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: <Widget>[
+                                        sliderRow,
+                                        const SizedBox(height: GlassSpace.xs),
+                                        Align(
+                                          alignment: Alignment.centerRight,
+                                          child: extractButton,
+                                        ),
+                                      ],
+                                    );
+                                  }
+                                  return Row(
+                                    children: <Widget>[
+                                      Expanded(child: sliderRow),
+                                      const SizedBox(width: GlassSpace.sm),
+                                      extractButton,
+                                    ],
+                                  );
+                                },
                               ),
                             ],
                             const SizedBox(height: GlassSpace.md),

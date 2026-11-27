@@ -79,10 +79,29 @@ void main() {
   double gridWidth(WidgetTester tester) => tester.getSize(grid).width;
 
   group('details panel never reflows the grid on selection', () {
+    testWidgets('details panel stays closed on startup and new tabs until invoked', (
+      tester,
+    ) async {
+      await pumpShell(tester);
+      expect(panel, findsNothing);
+      expect(empty, findsNothing);
+
+      c.newTab();
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(empty, findsNothing);
+
+      c.showDetails();
+      await tester.pumpAndSettle();
+      expect(empty, findsOneWidget);
+    });
+
     testWidgets('wide window docks the panel, empty with no selection', (
       tester,
     ) async {
       await pumpShell(tester);
+      c.showDetails();
+      await tester.pumpAndSettle();
       expect(empty, findsOneWidget);
       final before = gridWidth(tester);
       final cardWidth = tester.getSize(card).width;
@@ -106,6 +125,8 @@ void main() {
       tester,
     ) async {
       await pumpShell(tester, size: const Size(1100, 800));
+      c.showDetails();
+      await tester.pumpAndSettle();
       expect(panel, findsNothing);
       final before = gridWidth(tester);
 
@@ -125,6 +146,8 @@ void main() {
       tester,
     ) async {
       await pumpShell(tester);
+      c.showDetails();
+      await tester.pumpAndSettle();
       await tester.tap(card);
       await tester.pumpAndSettle();
       expect(panel, findsOneWidget);
@@ -288,5 +311,50 @@ void main() {
     c.togglePreviewPanel();
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('generic folder artwork toggle renders on-theme folder art live', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    final folders = c.subfolders;
+    expect(folders, isNotEmpty);
+    final firstId = folders.first.id;
+    expect(find.byKey(Key('folder_generic_art_$firstId')), findsNothing);
+
+    c.setUseGenericFolderArt(true);
+    await tester.pumpAndSettle();
+    expect(find.byKey(Key('folder_generic_art_$firstId')), findsOneWidget);
+
+    c.setUseGenericFolderArt(false);
+    await tester.pumpAndSettle();
+    expect(find.byKey(Key('folder_generic_art_$firstId')), findsNothing);
+  });
+
+  testWidgets('FileListView adapts columns on narrow widths without overflow', (
+    tester,
+  ) async {
+    await pumpShell(tester, size: const Size(520, 600));
+    c.toggleViewMode();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('SearchPopover appears directly underneath the search bar', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    final searchField = find.byKey(const Key('toolbar_search_field'));
+    await tester.tap(searchField);
+    await tester.pumpAndSettle();
+
+    final popover = find.byKey(const Key('search_popover_surface'));
+    expect(popover, findsOneWidget);
+
+    final searchRect = tester.getRect(searchField);
+    final popoverRect = tester.getRect(popover);
+    // Popover left edge aligns near the search bar's left edge (not pinned to far right corner).
+    expect((popoverRect.left - searchRect.left).abs(), lessThan(48));
+    expect(popoverRect.top, greaterThanOrEqualTo(searchRect.bottom - 2));
   });
 }

@@ -28,6 +28,7 @@ class GlassToolbar extends StatelessWidget {
     required this.onClearSearch,
     required this.onSubmitSearch,
     this.onOpenCommandPalette,
+    this.searchBarLink,
   });
 
   final GalleryController controller;
@@ -37,6 +38,7 @@ class GlassToolbar extends StatelessWidget {
   final VoidCallback onClearSearch;
   final ValueChanged<String> onSubmitSearch;
   final VoidCallback? onOpenCommandPalette;
+  final LayerLink? searchBarLink;
 
   static const double height = 56.0;
 
@@ -136,21 +138,41 @@ class GlassToolbar extends StatelessWidget {
                         // The breadcrumb lives in the main pane header; this
                         // space stays a window drag region.
                         const Spacer(),
-                        _SearchPill(
-                          controller: searchController,
-                          focusNode: searchFocusNode,
-                          palette: palette,
-                          baseWidth: searchBaseWidth,
-                          focusedWidth: searchFocusedWidth,
-                          onFocusOpen: controller.openSearchPopover,
-                          onChanged: controller.setSearchQueryDebounced,
-                          onSubmitted: onSubmitSearch,
-                          onClear: onClearSearch,
-                          onOpenCommandPalette: onOpenCommandPalette,
-                          hint: isVideoScope(controller.query.scope)
-                              ? 'Search videos, 4k, >10m…'
-                              : 'Search files',
-                        ),
+                        if (searchBarLink != null)
+                          CompositedTransformTarget(
+                            link: searchBarLink!,
+                            child: _SearchPill(
+                              controller: searchController,
+                              focusNode: searchFocusNode,
+                              palette: palette,
+                              baseWidth: searchBaseWidth,
+                              focusedWidth: searchFocusedWidth,
+                              onFocusOpen: controller.openSearchPopover,
+                              onChanged: controller.setSearchQueryDebounced,
+                              onSubmitted: onSubmitSearch,
+                              onClear: onClearSearch,
+                              onOpenCommandPalette: onOpenCommandPalette,
+                              hint: isVideoScope(controller.query.scope)
+                                  ? 'Search videos, 4k, >10m…'
+                                  : 'Search files',
+                            ),
+                          )
+                        else
+                          _SearchPill(
+                            controller: searchController,
+                            focusNode: searchFocusNode,
+                            palette: palette,
+                            baseWidth: searchBaseWidth,
+                            focusedWidth: searchFocusedWidth,
+                            onFocusOpen: controller.openSearchPopover,
+                            onChanged: controller.setSearchQueryDebounced,
+                            onSubmitted: onSubmitSearch,
+                            onClear: onClearSearch,
+                            onOpenCommandPalette: onOpenCommandPalette,
+                            hint: isVideoScope(controller.query.scope)
+                                ? 'Search videos, 4k, >10m…'
+                                : 'Search files',
+                          ),
                         if (controller.query.scope == LibraryScope.myDrive &&
                             maxWidth >= 540) ...<Widget>[
                           SizedBox(width: gap),

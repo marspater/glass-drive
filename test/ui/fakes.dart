@@ -385,15 +385,18 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   Widget buildGlassSurface({
     required GlassVariant variant,
     required BorderRadius borderRadius,
+    Brightness? brightness,
     Widget? child,
   }) {
     builtGlassVariants.add(variant);
+    final isDark = (brightness ?? Brightness.dark) == Brightness.dark;
     return ClipRRect(
       key: Key('glass_surface_${variant.name}'),
       borderRadius: borderRadius,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: const Color(0xFF1A1D24).withValues(alpha: 0.78),
+          color: (isDark ? const Color(0xFF1A1D24) : const Color(0xFFFFFFFF))
+              .withValues(alpha: isDark ? 0.78 : 0.88),
           borderRadius: borderRadius,
         ),
         child: child,

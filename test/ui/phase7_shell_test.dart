@@ -294,12 +294,14 @@ void main() {
         containsAll(<String>['prob_a', 'prob_b']),
       );
 
-      // Switch to Confirmed Identical group and trash non-keeper after explicit confirmation.
+      // Switch to Confirmed Identical group and test Select All Redundant + Trash confirmation.
       await tester.tap(find.byKey(const Key('dup_filter_confirmedIdentical')));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('dup_trash_group_fake_dup_dup_keep')),
-      );
+      expect(find.byKey(const Key('dup_select_all_redundant')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('dup_select_all_redundant')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('duplicates_trash_selected')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('duplicates_trash_selected')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('trash_confirm_dialog')), findsOneWidget);
       expect(find.text('Demo_Reel_copy.mp4'), findsWidgets);
@@ -346,8 +348,9 @@ void main() {
     (tester) async {
       final env = await pumpPhase7Shell(tester);
 
-      // Select a video to show FileDetailsPanel, then tap Choose Thumbnail….
+      // Select a video and invoke FileDetailsPanel, then tap Choose Thumbnail….
       await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));
+      env.controller.showDetails();
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('details_choose_thumbnail')), findsOneWidget);
 

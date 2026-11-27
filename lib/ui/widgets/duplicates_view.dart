@@ -385,7 +385,20 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   /// sets [DuplicateGroupItem.canVerifyHash] only while unverified), keeper known.
   Set<String> _computeEligibleIds() => {
     for (final g in widget.groups)
-      if (g.tier == DuplicateTier.confirmedIdentical && !g.canVerifyHash && g.files.any((f) => f.isRecommendedKeeper))
+      if (g.tier == DuplicateTier.confirmedIdentical &&
+          !g.canVerifyHash &&
+          g.files.any((f) => f.isRecommendedKeeper))
+        for (final f in g.files)
+          if (!f.isRecommendedKeeper) f.id,
+  };
+
+  /// Non-keeper (grey) files currently visible under [_activeFilter] that are
+  /// eligible for Trash.
+  Set<String> get _visibleEligibleIds => {
+    for (final g in _filteredGroups)
+      if (g.tier == DuplicateTier.confirmedIdentical &&
+          !g.canVerifyHash &&
+          g.files.any((f) => f.isRecommendedKeeper))
         for (final f in g.files)
           if (!f.isRecommendedKeeper) f.id,
   };
@@ -714,9 +727,14 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   }
 
   Widget _buildFilterRow(DriveGlassPalette palette) {
+    final visibleEligible = _visibleEligibleIds;
+    final allSelected =
+        visibleEligible.isNotEmpty &&
+        visibleEligible.every(_selectedForTrash.contains);
     return Wrap(
       spacing: GlassSpace.sm,
       runSpacing: GlassSpace.sm,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
         GlassPill(
           key: const Key('dup_filter_all'),
@@ -734,6 +752,25 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             onTap: () => setState(
               () => _activeFilter = _activeFilter == tier ? null : tier,
             ),
+          ),
+        if (visibleEligible.isNotEmpty)
+          GlassPill(
+            key: const Key('dup_select_all_redundant'),
+            chip: true,
+            active: allSelected,
+            icon: allSelected
+                ? Icons.deselect_rounded
+                : Icons.select_all_rounded,
+            label: allSelected
+                ? 'Deselect All'
+                : 'Select All Redundant (${formatIntWithCommas(visibleEligible.length)})',
+            onTap: () => setState(() {
+              if (allSelected) {
+                _selectedForTrash.removeAll(visibleEligible);
+              } else {
+                _selectedForTrash.addAll(visibleEligible);
+              }
+            }),
           ),
       ],
     );
