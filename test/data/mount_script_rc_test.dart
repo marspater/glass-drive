@@ -106,6 +106,19 @@ void main() {
     expect(base.validate(rcSocketPath: long), isNull);
   });
 
+  test('mount_nfs locks locally so Finder xattr writes work (-8058)', () {
+    final line = ctl
+        .renderMountScript(base)
+        .split('\n')
+        .singleWhere((l) => l.startsWith('/sbin/mount_nfs '));
+    final opts = RegExp(r'-o "([^"]+)"').firstMatch(line)!.group(1)!.split(',');
+    expect(
+      opts,
+      containsAll(['tcp', 'actimeo=1', 'nonegnamecache', 'locallocks']),
+    );
+    expect(opts, isNot(contains('nolocks')));
+  });
+
   test('real home socket path is within 103 bytes', () {
     final real = MacosMountController(homeDir: requireHomeDir());
     expect(
