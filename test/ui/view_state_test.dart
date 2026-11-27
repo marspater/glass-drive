@@ -6,6 +6,7 @@ import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/glass_tokens.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/main_pane_header.dart';
+import 'package:drive_glass/ui/widgets/subfolder_card.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -185,6 +186,44 @@ void main() {
     controller.setDensity(GlassDensity.comfortable);
     await tester.pumpAndSettle();
     expect(tester.getSize(row).height, GlassDensity.comfortable.listRowHeight);
+  });
+
+  testWidgets('density sizes folder cards and the folder grid gap', (
+    tester,
+  ) async {
+    final lib = FakeDriveLibraryService();
+    final controller = await pumpApp(tester, lib);
+    final cards = find.byKey(const Key('subfolder_card_folder_trips'));
+    expect(cards, findsOneWidget);
+    final others = find.byWidgetPredicate(
+      (w) =>
+          w is SubfolderMosaicCard &&
+          w.key != const Key('subfolder_card_folder_trips'),
+    );
+
+    double meta() {
+      final size = tester.getSize(cards);
+      return size.height - size.width * 9 / 16;
+    }
+
+    double gap() {
+      final first = tester.getRect(cards);
+      final next = tester.getRect(others.first);
+      return next.left - first.right;
+    }
+
+    for (final d in GlassDensity.values.reversed) {
+      controller.setDensity(d);
+      await tester.pumpAndSettle();
+      expect(meta(), closeTo(SubfolderMosaicCard.metaHeightFor(d), 0.01));
+      if (others.evaluate().isNotEmpty) {
+        expect(gap(), closeTo(d.gridSpacing, 0.5));
+      }
+    }
+    expect(
+      SubfolderMosaicCard.metaHeightFor(GlassDensity.compact),
+      lessThan(SubfolderMosaicCard.metaHeightFor(GlassDensity.comfortable)),
+    );
   });
 
   testWidgets('view options are restored at launch and saved on change', (

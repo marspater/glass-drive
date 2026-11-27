@@ -489,7 +489,7 @@ class LibraryDatabase {
               BreadcrumbItem(id: '', name: 'All Videos'),
             ];
           case LibraryScope.myDrive:
-            browse('My Drive', _liveVideo);
+            browse('Home', _liveVideo);
         }
       }
 

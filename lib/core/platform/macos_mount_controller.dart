@@ -45,6 +45,10 @@ class MacosMountController implements MountController {
   String? _cachedUid;
   Future<MountStatus>? _restartInFlight;
   Future<MountApplyResult>? _applyInFlight;
+  String? _applyInFlightJson;
+  // Every caller's beforeRemount for the apply in flight, joiners included.
+  final List<void Function()> _beforeRemount = <void Function()>[];
+  bool _remountStarted = false;
   Future<int>? _clearCacheInFlight;
 
   String get defaultMountDir => p.join(_homeDir, 'RcloneDrive');
@@ -339,11 +343,33 @@ class MacosMountController implements MountController {
     void Function()? beforeRemount,
   }) {
     final existing = _applyInFlight;
+    final json = jsonEncode(settings.toJson());
+    if (existing != null && json != _applyInFlightJson) {
+      // Other settings: run after the apply in flight instead of taking its
+      // result, which would report them applied when they were not.
+      return () async {
+        try {
+          await existing;
+        } on Object {
+          // That apply's caller handles its failure.
+        }
+        return applySettingsAndRemount(settings, beforeRemount: beforeRemount);
+      }();
+    }
+    if (existing == null) {
+      _beforeRemount.clear();
+      _remountStarted = false;
+    }
+    if (beforeRemount != null) {
+      // A joiner that arrives mid-restart still pauses its transfers at once.
+      _remountStarted ? beforeRemount() : _beforeRemount.add(beforeRemount);
+    }
     if (existing != null) {
       return existing;
     }
-    final future = _performApplySettingsAndRemount(settings, beforeRemount);
+    final future = _performApplySettingsAndRemount(settings);
     _applyInFlight = future;
+    _applyInFlightJson = json;
     unawaited(
       future.whenComplete(() {
         if (identical(_applyInFlight, future)) {
@@ -356,7 +382,6 @@ class MacosMountController implements MountController {
 
   Future<MountApplyResult> _performApplySettingsAndRemount(
     RcloneBackendSettings settings,
-    void Function()? beforeRemount,
   ) async {
     final validationError = settings.validate(rcSocketPath: rcSocketPath);
     if (validationError != null) {
@@ -431,7 +456,11 @@ class MacosMountController implements MountController {
         );
       }
 
-      beforeRemount?.call();
+      _remountStarted = true;
+      for (final callback in List.of(_beforeRemount)) {
+        callback();
+      }
+      _beforeRemount.clear();
       var mountErr = await _restartLaunchAgentAndWait(
         mountDir: normalizedSettings.mountDir,
       );

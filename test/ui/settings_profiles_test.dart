@@ -194,6 +194,67 @@ void main() {
     tasks.dispose();
   });
 
+  test('a host change pauses running transfers before the restart and '
+      'resumes them after', () async {
+    final runner = FakeRunner(TransferRunner.kindName);
+    final tasks = TaskCentre(runners: [runner]);
+    final m = FakeMountController(); // restarts on apply
+    final c = GalleryController(
+      libraryService: FakeDriveLibraryService(),
+      hostBridge: FakeHostPlatformBridge(),
+      mountController: m,
+      taskCentre: tasks,
+    );
+    await c.app.loadBackendSettings();
+    final t = tasks.enqueue(
+      TransferRunner.kindName,
+      key: 'a',
+      cls: TaskClass.transfer,
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(await c.updateMountHost('nas.local'), isTrue);
+    expect(m.appliedSettings.single.mountHost, 'nas.local');
+    expect(runner.cancelled, [t.id]);
+    expect(t.state, isNot(TaskState.paused));
+    c.dispose();
+    tasks.dispose();
+  });
+
+  test(
+    'dispose writes a view-prefs change still inside the debounce',
+    () async {
+      final lib = FakeDriveLibraryService();
+      final c = GalleryController(
+        libraryService: lib,
+        hostBridge: FakeHostPlatformBridge(),
+        mountController: FakeMountController(),
+        taskCentre: TaskCentre(runners: const []),
+      );
+      c.app.setDensity(GlassDensity.compact);
+      c.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(lib.viewPrefs['density'], GlassDensity.compact.name);
+    },
+  );
+
+  testWidgets('the app going inactive writes a pending view-prefs change', (
+    tester,
+  ) async {
+    final lib = FakeDriveLibraryService();
+    final c = GalleryController(
+      libraryService: lib,
+      hostBridge: FakeHostPlatformBridge(),
+      mountController: FakeMountController(),
+      taskCentre: TaskCentre(runners: const []),
+    );
+    await tester.runAsync(c.initialize);
+    c.app.setDensity(GlassDensity.compact);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(lib.viewPrefs['density'], GlassDensity.compact.name);
+    c.dispose();
+  });
+
   testWidgets('an unmounted drive always says Apply & Remount', (tester) async {
     await pumpSheet(tester);
     mount.status = const MountStatus(

@@ -479,6 +479,15 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         db.close();
       }
 
+      test('root breadcrumb says Home for Home and All Files for All files', () async {
+        final home = await service.queryFiles(const FileQuery());
+        expect(home.breadcrumbs.single.name, 'Home');
+        final all = await service.queryFiles(
+          const FileQuery(scope: LibraryScope.allFiles),
+        );
+        expect(all.breadcrumbs.single.name, 'All Files');
+      });
+
       test(
         'Home excludes images and trash; All files is every live My Drive type',
         () async {

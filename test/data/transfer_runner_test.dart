@@ -21,8 +21,10 @@ class FakeRc extends RcloneRcClient {
   var _nextId = 1;
   final jobs = <int, Map<String, Object?>>{};
   final calls = <(String, Map<String, Object?>)>[];
+  final timeouts = <String, Duration?>{};
   int bytes = 0;
   Map<String, dynamic> statReply = {'item': null};
+  Map<String, dynamic> listReply = {'list': []};
   Object? startError;
 
   void restart() {
@@ -88,8 +90,17 @@ class FakeRc extends RcloneRcClient {
     Map<String, Object?> params = const {},
     Duration? timeout,
   ]) async {
+    // The real allowlist: a method missing from it throws before any request.
+    if (!RcloneRcClient.allowed.contains(method)) {
+      throw ArgumentError.value(method, 'method', 'rc method not allowed');
+    }
     calls.add((method, params));
-    return method == 'operations/stat' ? statReply : {};
+    timeouts[method] = timeout;
+    return switch (method) {
+      'operations/stat' => statReply,
+      'operations/list' => listReply,
+      _ => {},
+    };
   }
 }
 
@@ -589,6 +600,105 @@ void main() {
     expect(live(c, o.id)!.state, TaskState.failed);
     expect(live(c, o.id)!.error, contains('already exists'));
   });
+
+  test('a retried folder upload fails when skipped files differ, never '
+      'overwriting; all present counts as done', () async {
+    final src = Directory('${dir.path}/Pics')..createSync();
+    File('${src.path}/a.txt').writeAsStringSync('abc');
+    File('${src.path}/sub/b.txt')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('hello');
+    TaskRecord retried(String key) {
+      final o = TaskRecord(
+        kind: TransferRunner.uploadKind,
+        key: key,
+        cls: TaskClass.transfer,
+        createdAt: DateTime(2026),
+        state: TaskState.paused,
+        attempts: 1,
+        resume: {'jobId': 3, 'executeId': 'old', 'group': 'task/9'},
+        args: uploadArgs(
+          src: src.path,
+          name: 'Pics',
+          isFolder: true,
+          destFolderId: 'F1',
+          destRelPath: 'Work',
+          settings: settings(),
+        ),
+      );
+      o.id = TaskStore(db).insert(o);
+      return o;
+    }
+
+    final bad = retried('upload:F1/Pics');
+    final c = centre();
+    await c.restore();
+    rc.listReply = {
+      'list': [
+        {'Path': 'a.txt', 'Size': 3},
+        {'Path': 'sub/b.txt', 'Size': 99}, // someone else's file was kept
+      ],
+    };
+    c.resume(bad.id);
+    await waitFor(() => rc.of('sync/copy').length == 1);
+    rc.finish(1);
+    await waitFor(() => live(c, bad.id)?.state == TaskState.failed);
+    expect(live(c, bad.id)!.error, contains('1 of 2 files'));
+    expect(rc.of('operations/list').single, {
+      'fs': 'gdrive,root_folder_id=F1:Pics',
+      'remote': '',
+      'opt': {'recurse': true, 'filesOnly': true},
+    });
+    expect(rc.of('sync/copy').single['_config'], {'IgnoreExisting': true});
+    // A recursive Drive listing can outlast the 5 s default.
+    expect(rc.timeouts['operations/list'], const Duration(minutes: 5));
+
+    final good = retried('upload:F1/Pics2');
+    await c.restore();
+    rc.listReply = {
+      'list': [
+        {'Path': 'a.txt', 'Size': 3},
+        {'Path': 'sub/b.txt', 'Size': 5},
+      ],
+    };
+    c.resume(good.id);
+    await waitFor(() => rc.of('sync/copy').length == 2);
+    rc.finish(2);
+    await waitFor(() => live(c, good.id) == null);
+  });
+
+  test(
+    'a finished folder upload whose source is gone reattaches as done',
+    () async {
+      rc.jobs[1] = {'executeId': 'exec-1', 'finished': true, 'success': true};
+      final o = TaskRecord(
+        kind: TransferRunner.uploadKind,
+        key: 'upload:F1/Gone',
+        cls: TaskClass.transfer,
+        createdAt: DateTime(2026),
+        state: TaskState.running,
+        attempts: 1,
+        resume: {'jobId': 1, 'executeId': 'exec-1', 'group': 'task/9'},
+        args: uploadArgs(
+          src: '${dir.path}/Gone',
+          name: 'Gone',
+          isFolder: true,
+          destFolderId: 'F1',
+          destRelPath: 'Work',
+          settings: settings(),
+        ),
+      );
+      o.id = TaskStore(db).insert(o);
+      final c = centre();
+      await c.restore();
+      expect(live(c, o.id), isNull); // done, not paused as interrupted
+      expect(
+        TaskStore(db).history().singleWhere((t) => t.id == o.id).state,
+        TaskState.done,
+      );
+      expect(rc.of('operations/list'), isEmpty);
+    },
+  );
 
   test(
     'downloadFolder: sync/copy from the folder id into a free local name',

@@ -59,5 +59,58 @@ Balanced. Limited bandwidth is expected to be slower by design (bwlimit).
 
 ## Results
 
-Not run yet. Fill in from the idle run: per profile, raw first-byte and seek
-p50/p90, seq MB/s, dl MB/s, Drive bytes used, and the safety record line.
+Run on 27 Nov 2026, VPN on, idle Mac: raw V1,V4 x3 (n = 6 per profile),
+seq V4 x3 for 10 s (n = 3). Times are ms unless stated, p50 over videos x reps.
+Drive traffic metered by rclone `core/stats` was 10.4 GB, inside the 15 GB
+budget; the safety record passed (budget not aborted, production mount,
+LaunchAgent PID, live config mode and default route all unchanged, temp dir
+removed).
+
+**dl results are missing.** All twelve `dl` cells failed with `prof: parameter
+not set`: in `run_dl`, `local ... all=(${(z)$(profile_flags $prof)})` expanded
+`$prof` in the same statement that assigns it, which zsh `set -u` rejects. The
+assignment is now a separate statement in `tool/stream_bench/run_bench.sh`
+(checked with `zsh -n` and by reading the code path; the benchmark was not
+re-run). Transfer-only settings (multi-thread-streams, transfer cap,
+drive-chunk-size) are therefore still unmeasured [U]; re-run the `dl` cells to
+fill them.
+
+### Raw (mount via NFS)
+
+| profile | 1 MB cold | 8 MB cold | 2 MB seek cold p50 | 2 MB seek cold p90 | 8 MB warm | 2 MB seek warm p50 | Drive MB/cell |
+|---|---|---|---|---|---|---|---|
+| balanced | 536 | 652 | 652 | 1232 | 34.0 | 9.05 | 103 |
+| performance | 542 | 682 | 644 | 974 | 31.7 | 8.25 | 102 |
+| low_resource | 520 | 648 | 655 | 839 | 39.2 | 8.50 | 100 |
+| limited_bandwidth | 527 | 1066 | 3335 | 4349 | 31.6 | 7.60 | 98 |
+
+### Sequential read (cold, V4, 10 s)
+
+| profile | MB/s cold p50 | MB/s cold min | headroom cold | max gap ms cold | MB/s warm p50 | Drive MB/cell |
+|---|---|---|---|---|---|---|
+| balanced | 60.7 | 39.2 | 16.0 | 540 | 150 | 570 |
+| performance | 65.2 | 63.6 | 17.2 | 536 | 258 | 668 |
+| low_resource | 48.7 | 45.8 | 12.8 | 511 | 194 | 501 |
+| limited_bandwidth | 8.30 | 8.30 | 2.18 | 510 | 257 | 92 |
+
+### Interpretation
+
+- **Performance vs Balanced.** Raw is within noise: 1 MB cold 542 vs 536, 8 MB
+  cold 682 vs 652, 2 MB seek cold p50 644 vs 652, and the cold p90 is lower
+  (974 vs 1232). Sequential cold is 65 vs 61 MB/s, with a higher minimum
+  (63.6 vs 39.2, so Balanced had one slow rep). With n = 3 the 4 MB/s gap is
+  not a real win either way. This is expected: the read-side flags are
+  identical, so Performance can only differ on transfers (not measured yet).
+- **Low resource.** Raw is unchanged (first byte 520, seek p50 655, p90 839).
+  Sequential cold drops to 49 MB/s (about 20% below Balanced) with less
+  headroom (12.8 vs 16.0), the cost of the 8M buffer and 2 vs 8 streams. Still
+  well above the library's p99 bitrate of 8 MB/s.
+- **Limited bandwidth.** Slower by design: 8.3 MB/s sequential, matching the
+  `2M:8M` limit, using 92 MB per cell instead of about 570. 1 MB cold is
+  unchanged (527) but the 8 MB read takes 1066 ms and a seek takes 3.3 s p50 /
+  4.3 s p90, so seeking on the mount is visibly slower. Sequential headroom
+  over V4's bitrate (30.4 Mbit/s) is 2.2x versus 16x on Balanced.
+- **Pass gate.** Holds: Performance is within session noise of Balanced on raw
+  (all cold cells within about 5%, p90 better) and on seq (65 vs 61 MB/s,
+  cold min better). Caveat: only V1/V4 raw and V4 seq were run, and `dl` is
+  outstanding.

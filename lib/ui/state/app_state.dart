@@ -215,6 +215,7 @@ class AppState extends ChangeNotifier {
     GlassDensity.comfortable,
   );
   Timer? _viewPrefsTimer;
+  AppLifecycleListener? _lifecycle;
 
   final List<BrowserState> _browsers = <BrowserState>[];
 
@@ -374,6 +375,15 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
+    try {
+      // Quitting inside the save debounce would drop the last view change.
+      _lifecycle = AppLifecycleListener(
+        onInactive: flushViewPrefs,
+        onDetach: flushViewPrefs,
+      );
+    } on FlutterError {
+      // Plain unit tests run without a widgets binding.
+    }
     _accentP3Sub = hostBridge.accentColorP3Changes.listen((p3) {
       _applyAccentColor(colorFromP3Data(p3));
     });
@@ -692,13 +702,19 @@ class AppState extends ChangeNotifier {
   /// Saves the view options shortly after the last change: the card-width
   /// slider changes on every tick and the write is synchronous.
   void saveViewPrefsSoon() {
-    // shortcut: a change in the last 400 ms before quit is not flushed; flush
-    // in dispose if users notice lost view settings.
     _viewPrefsTimer?.cancel();
     _viewPrefsTimer = Timer(
       const Duration(milliseconds: 400),
       () => unawaited(_saveViewPrefs()),
     );
+  }
+
+  /// Writes a pending debounced view-prefs save now.
+  void flushViewPrefs() {
+    final timer = _viewPrefsTimer;
+    if (timer == null || !timer.isActive) return;
+    timer.cancel();
+    unawaited(_saveViewPrefs());
   }
 
   Future<void> _saveViewPrefs() async {
@@ -1466,8 +1482,15 @@ class AppState extends ChangeNotifier {
     if (_isUpdatingHost) return false;
     _isUpdatingHost = true;
     _notify();
+    final paused = <int>[];
     try {
-      final ok = await mountController.updateMountHost(trimmed);
+      // Same path as Apply: pause running transfers if rclone restarts.
+      final current = await mountController.loadSettings();
+      final result = await mountController.applySettingsAndRemount(
+        current.copyWith(mountHost: trimmed),
+        beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
+      );
+      final ok = result.success && result.status.mountHost == trimmed;
       if (_disposed) return false;
       if (ok) {
         _backendSettings = _backendSettings.copyWith(mountHost: trimmed);
@@ -1483,6 +1506,7 @@ class AppState extends ChangeNotifier {
       showToast('Error updating MOUNT_HOST: $e', isError: true);
       return false;
     } finally {
+      paused.forEach(taskCentre.resume);
       if (!_disposed) {
         _isUpdatingHost = false;
         _notify();
@@ -1848,6 +1872,8 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    flushViewPrefs();
+    _lifecycle?.dispose();
     _disposed = true;
     _syncAutoDismissTimer?.cancel();
     _thumbsSettledTimer?.cancel();

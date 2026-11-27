@@ -84,6 +84,7 @@ class RcloneRcClient {
     'job/stopgroup',
     'operations/about',
     'operations/copyfile',
+    'operations/list',
     'operations/stat',
     'options/set',
     'sync/copy',

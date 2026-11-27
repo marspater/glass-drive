@@ -80,6 +80,7 @@ class NetworkWatch extends ChangeNotifier {
   Timer? _stallTimer;
   var _probing = false;
   var _again = false;
+  var _taskAgain = false;
   var _step = 0;
   var _disposed = false;
 
@@ -99,7 +100,11 @@ class NetworkWatch extends ChangeNotifier {
 
   void _onTaskNetworkError() {
     _pollPath?.call();
-    if (_probeTimer != null || _probing) return;
+    if (_probing) {
+      _taskAgain = true; // it may have failed after the probe's request
+      return;
+    }
+    if (_probeTimer != null) return;
     final last = _lastProbe;
     var wait = failureDelay;
     if (last != null) {
@@ -155,10 +160,10 @@ class NetworkWatch extends ChangeNotifier {
         _set(next);
     }
     _probing = false;
-    if (_again && !_disposed) {
-      _again = false;
-      _probeIn(Duration.zero);
-    }
+    // A task failure during the probe must not cut short an armed backoff.
+    final again = _again || (_taskAgain && _probeTimer == null);
+    _again = _taskAgain = false;
+    if (again && !_disposed) _probeIn(Duration.zero);
   }
 
   void _probeAfterBackoff() {
@@ -192,17 +197,27 @@ class NetworkWatch extends ChangeNotifier {
   void _scheduleStallCheck() {
     final before = {
       for (final t in _tasks.live)
-        if (t.state == TaskState.running) t.id: _progressOf(t.id)?.bytes,
+        if (t.state == TaskState.running) _runOf(t): _progressOf(t.id)?.bytes,
     }..removeWhere((_, b) => b == null || b == 0);
     _stallTimer?.cancel();
     _stallTimer = _timer(stallCheck, () {
       _stallTimer = null;
-      for (final MapEntry(key: id, value: bytes) in before.entries) {
-        final now = _progressOf(id)?.bytes;
-        if (now != null && now == bytes) _tasks.restartRunning(id);
+      final runs = {
+        for (final t in _tasks.live)
+          if (t.state == TaskState.running) _runOf(t),
+      };
+      for (final MapEntry(key: run, value: bytes) in before.entries) {
+        // A retry of the same task started over: not the run that stalled.
+        if (!runs.contains(run)) continue;
+        final now = _progressOf(run.$1)?.bytes;
+        if (now != null && now == bytes) _tasks.restartRunning(run.$1);
       }
     });
   }
+
+  /// One run of a task: a retry bumps attempts, and an rc run gets a new job.
+  static (int, int, Object?, Object?) _runOf(TaskRecord t) =>
+      (t.id, t.attempts, t.resume['executeId'], t.resume['jobId']);
 
   void _set(NetworkState s) {
     if (_state == s) return;

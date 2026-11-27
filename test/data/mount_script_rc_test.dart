@@ -303,6 +303,60 @@ void main() {
     expect((restart.rolledBack, calls), (true, 1));
   });
 
+  test(
+    'an apply that joins one in flight still gets its beforeRemount',
+    () async {
+      final fakeMount = File('${home.path}/fake-mount')
+        ..writeAsStringSync('#!/bin/sh\n'); // unmounted: apply restarts
+      final fakeRclone = File('${home.path}/rclone')..writeAsStringSync('');
+      await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        launchctlBinary: '/usr/bin/false',
+      );
+      final s = base.copyWith(rcloneBinaryPath: fakeRclone.path);
+      File(c.mountScriptPath)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(c.renderMountScript(s));
+      var first = 0, joiner = 0;
+      final a = c.applySettingsAndRemount(
+        s.copyWith(bwLimit: '5M'),
+        beforeRemount: () => first++,
+      );
+      final b = c.applySettingsAndRemount(
+        s.copyWith(bwLimit: '5M'),
+        beforeRemount: () => joiner++,
+      );
+      expect(identical(await a, await b), isTrue);
+      expect((first, joiner), (1, 1));
+    },
+  );
+
+  test('an apply with other settings runs after the one in flight instead of '
+      'taking its result', () async {
+    final fakeMount = File('${home.path}/fake-mount')
+      ..writeAsStringSync('#!/bin/sh\necho "x on ${base.mountDir} (nfs)"\n');
+    final fakeRclone = File('${home.path}/rclone')..writeAsStringSync('');
+    await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+    final c = MacosMountController(
+      homeDir: home.path,
+      mountBinary: fakeMount.path,
+      launchctlBinary: '/usr/bin/false',
+    );
+    final s = base.copyWith(rcloneBinaryPath: fakeRclone.path);
+    File(c.mountScriptPath)
+      ..createSync(recursive: true)
+      ..writeAsStringSync(c.renderMountScript(s));
+    // Live-only changes: both applies succeed without a restart.
+    final a = c.applySettingsAndRemount(s.copyWith(bwLimit: '5M'));
+    final b = c.applySettingsAndRemount(s.copyWith(bwLimit: '7M'));
+    final (ra, rb) = (await a, await b);
+    expect(identical(ra, rb), isFalse);
+    expect((ra.success, rb.success), (true, true));
+    expect((await c.loadSettings()).bwLimit, '7M');
+  });
+
   test('real home socket path is within 103 bytes', () {
     final real = MacosMountController(homeDir: requireHomeDir());
     expect(

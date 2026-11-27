@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 
@@ -300,15 +301,17 @@ class TransferRunner implements TaskRunner {
             },
       config: {'IgnoreExisting': true},
     );
-    if (retry && !folder) await _checkUploaded(client, t);
+    if (retry) await _checkUploaded(client, t);
   }
 
   /// IgnoreExisting skips a taken name without an error, so a retry (which
   /// skipped the stat) is done only when the file there is this one by
-  /// rclone's own test: same size and modification time. A no-op for other
+  /// rclone's own test: same size and modification time. A folder is done
+  /// only when every source file is there with its size. A no-op for other
   /// ops, so reattached jobs can call it too.
   Future<void> _checkUploaded(RcloneRcClient client, TaskRecord t) async {
     final a = t.args;
+    if (a['op'] == 'uploadFolder') return _checkFolderUploaded(client, t);
     if (a['op'] != 'uploadFile') return;
     final name = a['name']! as String, src = a['src']! as String;
     final dstFs = driveFolderFs(
@@ -333,6 +336,58 @@ class TransferRunner implements TaskRunner {
       return;
     }
     throw TaskError('"$name" already exists in the destination folder');
+  }
+
+  Future<void> _checkFolderUploaded(RcloneRcClient client, TaskRecord t) async {
+    final a = t.args;
+    final name = a['name']! as String, src = a['src']! as String;
+    final dstFs = driveFolderFs(
+      a['remote']! as String,
+      a['destFolderId']! as String,
+    );
+    final Map<String, int> local;
+    try {
+      // Off the UI isolate: a large folder takes seconds to stat.
+      local = await Isolate.run(
+        () => {
+          // Links are skipped, as rclone skips them without --links.
+          for (final e in Directory(
+            src,
+          ).listSync(recursive: true, followLinks: false))
+            if (e is File) p.relative(e.path, from: src): e.lengthSync(),
+        },
+      );
+    } on FileSystemException {
+      // The source moved or went away after rclone reported success: nothing
+      // left to compare against, and a re-run could only fail.
+      return;
+    }
+    if (local.isEmpty) return;
+    final Map<String, dynamic> res;
+    try {
+      res = await client.call(
+        'operations/list',
+        {
+          'fs': '$dstFs$name',
+          'remote': '',
+          'opt': {'recurse': true, 'filesOnly': true},
+        },
+        // A recursive Drive listing of a big folder outlasts the 5 s default.
+        const Duration(minutes: 5),
+      );
+    } on RcException catch (e) {
+      throw _rcError(e);
+    }
+    final remote = {
+      for (final i in (res['list'] as List?) ?? const [])
+        if (i is Map) '${i['Path']}': i['Size'],
+    };
+    final differ = local.entries.where((e) => remote[e.key] != e.value).length;
+    if (differ == 0) return;
+    throw TaskError(
+      '$differ of ${local.length} files in "$name" are missing or differ in '
+      'the destination folder (existing files were kept)',
+    );
   }
 
   Future<void> _start(
