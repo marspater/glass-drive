@@ -252,6 +252,11 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
+    if (HardwareKeyboard.instance.isMetaPressed ||
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
     if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
       widget.onResizeDelta(12);
       return KeyEventResult.handled;
@@ -658,6 +663,11 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (HardwareKeyboard.instance.isMetaPressed ||
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
     final key = event.logicalKey;
     final hasChildren = widget.folder.children.isNotEmpty;
     if (key == LogicalKeyboardKey.enter ||

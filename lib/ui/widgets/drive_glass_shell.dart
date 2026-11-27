@@ -305,6 +305,12 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       return KeyEventResult.ignored;
     }
 
+    if (HardwareKeyboard.instance.isMetaPressed ||
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+
     final controller = widget.controller;
     final keys = HardwareKeyboard.instance;
     if (key == LogicalKeyboardKey.keyA && keys.isMetaPressed) {
