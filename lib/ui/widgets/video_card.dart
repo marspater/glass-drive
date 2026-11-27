@@ -25,6 +25,9 @@ enum _VideoContextAction {
 /// pill, bottom contrast vignette, Display P3 tiered resolution badges, subtle
 /// watched indicator dot, highlighted search match spans, concentric macOS
 /// accent focus ring, and full macOS right-click context menu.
+/// Perf-session variant (`--dart-define=GD_PERF_NO_SHADOW=1`): no card shadows.
+const bool _perfNoShadow = bool.fromEnvironment('GD_PERF_NO_SHADOW');
+
 class VideoGridCard extends StatefulWidget {
   const VideoGridCard({
     super.key,
@@ -335,23 +338,28 @@ class _VideoGridCardState extends State<VideoGridCard> {
                             : palette.hairlineBorder),
                   width: widget.selected ? 2.0 : (_hovered ? 1.05 : 0.8),
                 ),
-                boxShadow: <BoxShadow>[
-                  if (widget.selected)
-                    BoxShadow(
-                      color: palette.accent.withValues(alpha: 0.34),
-                      blurRadius: 16,
-                      spreadRadius: 1.0,
-                    ),
-                  ...GlassElevation.card(palette.cardShadow, lifted: _hovered),
-                  if (_hovered)
-                    BoxShadow(
-                      color: GlassMedia.scrimStrong.withValues(
-                        alpha: palette.isDark ? 0.30 : 0.06,
-                      ),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                ],
+                boxShadow: _perfNoShadow
+                    ? const <BoxShadow>[]
+                    : <BoxShadow>[
+                        if (widget.selected)
+                          BoxShadow(
+                            color: palette.accent.withValues(alpha: 0.34),
+                            blurRadius: 16,
+                            spreadRadius: 1.0,
+                          ),
+                        ...GlassElevation.card(
+                          palette.cardShadow,
+                          lifted: _hovered,
+                        ),
+                        if (_hovered)
+                          BoxShadow(
+                            color: GlassMedia.scrimStrong.withValues(
+                              alpha: palette.isDark ? 0.30 : 0.06,
+                            ),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
+                          ),
+                      ],
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(GlassRadii.card - 1.0),
