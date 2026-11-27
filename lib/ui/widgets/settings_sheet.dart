@@ -584,6 +584,21 @@ class _SettingsSheetState extends State<SettingsSheet> {
                         ? _BusyLabel(palette: palette, label: 'Working…')
                         : null,
                   ),
+                  if (controller.rcRemountNeeded) ...<Widget>[
+                    const SizedBox(width: GlassSpace.smPlus),
+                    Expanded(
+                      child: Text(
+                        'Faster transfers need a remount: use Apply & Remount',
+                        key: const Key('settings_rc_remount_notice'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: GlassType.caption,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],

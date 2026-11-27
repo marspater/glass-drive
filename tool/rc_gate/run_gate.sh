@@ -95,7 +95,7 @@ start_serve() {
   "$RCLONE" serve nfs gdrive: --read-only --addr "127.0.0.1:$PORT" \
     --config "$T/rclone.conf" --cache-dir "$T/cache" \
     --vfs-cache-mode full --vfs-cache-max-size 1G $BW_FLAG 4M \
-    --rc --rc-addr "unix://$SOCK" --rc-no-auth --rc-job-expire-duration 24h \
+    --rc --rc-addr "unix://$SOCK" --rc-no-auth --rc-job-expire-duration 2h \
     --log-level DEBUG --log-file "$T/rclone.log" &
   SERVE_PID=$!
   PIDS+=($SERVE_PID)

@@ -714,7 +714,9 @@ class MacosMountController implements MountController {
           : null,
       pollInterval: (pollFlag != null && pollFlag.isNotEmpty) ? pollFlag : null,
       readOnly: hasReadOnly,
-      enableRc: hasRc,
+      enableRc: hasRc
+          ? true
+          : null, // no --rc in an old script: keep the default
       bwLimit: bwLimitFlag ?? '',
     );
   }
@@ -757,7 +759,7 @@ class MacosMountController implements MountController {
         '--rc',
         '--rc-addr "unix://\${RC_SOCK}"',
         '--rc-no-auth',
-        '--rc-job-expire-duration 24h',
+        '--rc-job-expire-duration 2h',
       ],
       '--log-level NOTICE',
     ];

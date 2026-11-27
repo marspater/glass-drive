@@ -13,7 +13,8 @@ void main() {
   setUp(() {
     home = Directory.systemTemp.createTempSync('rc_script');
     ctl = MacosMountController(homeDir: home.path);
-    base = RcloneBackendSettings.defaults(homeDir: home.path);
+    base = RcloneBackendSettings.defaults(homeDir: home.path)
+        .copyWith(enableRc: false);
   });
   tearDown(() => home.deleteSync(recursive: true));
 
@@ -23,8 +24,8 @@ void main() {
     expect(r.exitCode, 0, reason: '${r.stderr}');
   }
 
-  test('enableRc defaults to false and round-trips through JSON', () {
-    expect(base.enableRc, isFalse);
+  test('enableRc defaults to true and round-trips through JSON', () {
+    expect(RcloneBackendSettings.defaults(homeDir: home.path).enableRc, isTrue);
     final on = base.copyWith(enableRc: true);
     final back = RcloneBackendSettings.fromJson(
       jsonDecode(jsonEncode(on.toJson())) as Map<String, dynamic>,
@@ -33,7 +34,7 @@ void main() {
     expect(back.enableRc, isTrue);
     expect(
       RcloneBackendSettings.fromJson(const {}, homeDir: home.path).enableRc,
-      isFalse,
+      isTrue,
     );
   });
 
@@ -50,7 +51,7 @@ void main() {
       '  --rc \\',
       '--rc-addr "unix://\${RC_SOCK}"',
       '--rc-no-auth',
-      '--rc-job-expire-duration 24h',
+      '--rc-job-expire-duration 2h',
     ]) {
       expect(script, contains(flag));
     }
@@ -91,7 +92,8 @@ void main() {
           .renderMountScript(base)
           .replaceFirst('--log-level', '--rc-addr "unix:///x" --log-level'),
     );
-    expect((await ctl.loadSettings()).enableRc, isFalse);
+    // --rc-addr alone is not --rc; a script without --rc keeps the default.
+    expect((await ctl.loadSettings()).enableRc, isTrue);
   });
 
   test('socket path over 103 bytes is refused only when rc is on', () {

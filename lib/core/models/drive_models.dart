@@ -450,7 +450,7 @@ class RcloneBackendSettings {
     required this.maxConcurrentDownloads,
     required this.thumbSyncConcurrency,
     required this.autoSyncOnLaunch,
-    this.enableRc = false,
+    this.enableRc = true,
   });
 
   factory RcloneBackendSettings.defaults({String? homeDir}) {

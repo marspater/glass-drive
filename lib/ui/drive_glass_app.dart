@@ -1,11 +1,23 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
 
+import '../core/models/drive_models.dart';
 import '../core/platform/host_platform_bridge.dart';
+import '../core/platform/macos_mount_controller.dart';
 import '../core/platform/platform_factory.dart';
+import '../core/platform/power_source.dart';
 import '../core/services/drive_library_service.dart';
 import '../data/drive_library_service_impl.dart';
+import '../data/drive_rate_gate.dart';
+import '../data/library_database.dart';
+import '../data/rclone_rc_client.dart';
+import '../data/task_centre.dart';
+import '../data/task_store.dart';
+import '../data/transfer_runner.dart';
 import 'state/gallery_controller.dart';
 import 'theme/drive_glass_theme.dart';
 import 'widgets/drive_glass_shell.dart';
@@ -53,6 +65,10 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
   late final MountController _mountController;
   late final bool _ownsLibraryService;
   late final GalleryController _controller;
+  late final TaskCentre _taskCentre;
+  Database? _taskDb;
+  RcloneRcClient? _rc;
+  PowerSource? _power;
 
   @override
   void initState() {
@@ -62,17 +78,70 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
     _libraryService = widget.libraryService ?? createDriveLibraryService();
     _hostBridge = widget.hostBridge ?? createHostPlatformBridge();
     _mountController = widget.mountController ?? createMountController();
+    final mount = _mountController;
+    // Real DB, rc socket and pmset only for the real app; injected services
+    // (tests) get an in-memory centre on the legacy downloader path.
+    if (_ownsLibraryService) {
+      if (mount is MacosMountController) {
+        _rc = RcloneRcClient(mount.rcSocketPath);
+      }
+      _taskDb = openLibraryDatabase(
+        p.join(
+          requireHomeDir(),
+          'Library',
+          'Application Support',
+          'DriveGallery',
+          'library.db',
+        ),
+      );
+    }
+    final transfers = TransferRunner(rc: _rc, legacy: _libraryService);
+    final db = _taskDb;
+    _taskCentre = TaskCentre(
+      runners: [transfers],
+      store: db == null ? null : TaskStore(db),
+      rateGate: DriveRateGate(),
+    );
+    if (_ownsLibraryService) {
+      _power = PowerSource()..start(_taskCentre.setOnBattery);
+    }
+    final rc = _rc;
     _controller = GalleryController(
       libraryService: _libraryService,
       hostBridge: _hostBridge,
       mountController: _mountController,
+      taskCentre: _taskCentre,
+      transfers: transfers,
+      rcRemountCheck: rc != null && mount is MacosMountController
+          ? () => _rcNeedsRemount(rc, mount.mountScriptPath)
+          : null,
     );
     unawaited(_controller.initialize());
+  }
+
+  static Future<bool> _rcNeedsRemount(
+    RcloneRcClient rc,
+    String scriptPath,
+  ) async {
+    if (await rc.isAvailable()) return false;
+    try {
+      final script = await File(scriptPath).readAsString();
+      return !RegExp(
+        r'(?:^|\s)--rc(?:\s|\\|$)',
+        multiLine: true,
+      ).hasMatch(script);
+    } on FileSystemException {
+      return false; // no script yet: the first Apply writes one with rc
+    }
   }
 
   @override
   void dispose() {
     _controller.dispose();
+    _power?.dispose();
+    _taskCentre.dispose();
+    _rc?.close();
+    _taskDb?.close();
     if (_ownsLibraryService) {
       unawaited(_libraryService.dispose());
     }

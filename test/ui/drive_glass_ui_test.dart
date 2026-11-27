@@ -446,7 +446,30 @@ void main() {
           'rclone config reconnect gdrive:',
         ]);
 
-        // Emit a failed download job -> Retry button triggers retryDownload().
+        // Download runs as a task-centre transfer (legacy path on the fake
+        // service): start -> progress -> cancel -> retry -> fail -> retry.
+        const cardKey = Key('video_card_vid_root_4k');
+        const cancelKey = Key('hud_cancel_download_vid_root_4k');
+        const retryKey = Key('hud_retry_download_vid_root_4k');
+        await tester.tap(find.byKey(cardKey), buttons: kSecondaryMouseButton);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Fast Download to ~/Downloads'));
+        await tester.pumpAndSettle();
+        expect(env.library.startedDownloadVideoIds, <String>['vid_root_4k']);
+        expect(find.byKey(const Key('floating_hud_surface')), findsOneWidget);
+        expect(find.text('50%'), findsOneWidget);
+
+        await tester.tap(find.byKey(cancelKey));
+        await tester.pumpAndSettle();
+        expect(env.library.cancelledDownloadIds, <String>['vid_root_4k']);
+        expect(find.text('Cancelled'), findsOneWidget);
+        expect(find.byKey(cancelKey), findsNothing);
+
+        await tester.tap(find.byKey(retryKey));
+        await tester.pumpAndSettle();
+        expect(env.library.startedDownloadVideoIds, hasLength(2));
+        expect(find.byKey(cancelKey), findsOneWidget);
+
         env.library.emitDownloads(<DownloadJob>[
           DownloadJob(
             id: 'vid_root_4k',
@@ -459,16 +482,11 @@ void main() {
           ),
         ]);
         await tester.pumpAndSettle();
-
-        expect(
-          find.byKey(const Key('hud_retry_download_vid_root_4k')),
-          findsOneWidget,
-        );
-        await tester.tap(
-          find.byKey(const Key('hud_retry_download_vid_root_4k')),
-        );
+        expect(find.text('Connection reset'), findsOneWidget);
+        await tester.tap(find.byKey(retryKey));
         await tester.pumpAndSettle();
-        expect(env.library.retriedDownloadVideoIds, <String>['vid_root_4k']);
+        expect(env.library.startedDownloadVideoIds, hasLength(3));
+        expect(find.byKey(cancelKey), findsOneWidget);
 
         // Missing preferred player triggers fallback to system default + toast.
         env.host.failPreferredPlayer = true;
