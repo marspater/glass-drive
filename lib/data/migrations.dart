@@ -18,7 +18,15 @@ final List<Migration> libraryMigrations = [
 
 int get latestLibrarySchemaVersion => libraryMigrations.last.toVersion;
 
+bool _hasTable(Database db, String name) => db.select(
+  "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+  [name],
+).isNotEmpty;
+
 void _v1(Database db) {
+  // A database already reshaped by v2+ must never get the legacy videos DDL:
+  // CREATE INDEX on the videos view fails ("views may not be indexed").
+  if (_hasTable(db, 'files')) return;
   db.execute('''
     CREATE TABLE IF NOT EXISTS meta (
       key TEXT PRIMARY KEY,
@@ -209,6 +217,20 @@ void _v2(Database db) {
   ''');
 }
 
+/// An unversioned database that already has the v2+ shape (written by a
+/// newer build, version lost) is treated as v2 or v3 instead of v0.
+int _inferVersion(Database db, int recorded) {
+  if (recorded != 0 || !_hasTable(db, 'files')) return recorded;
+  final hasView = db
+      .select(
+        "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'videos'",
+      )
+      .isNotEmpty;
+  final inferred = hasView ? 2 : 3;
+  db.execute('PRAGMA user_version = $inferred;');
+  return inferred;
+}
+
 int _userVersion(Database db) =>
     db.select('PRAGMA user_version').first.values.first as int;
 
@@ -217,7 +239,7 @@ int _userVersion(Database db) =>
 /// Throws [StateError] if the DB was written by a newer app.
 void runLibraryMigrations(Database db) {
   final latest = latestLibrarySchemaVersion;
-  var current = _userVersion(db);
+  var current = _inferVersion(db, _userVersion(db));
   if (current > latest) {
     throw StateError(
       'Library database is schema version $current but this app only knows '
