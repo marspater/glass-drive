@@ -6,8 +6,10 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../../core/services/drive_library_service.dart';
 import '../../core/tasks/task_models.dart';
+import '../../data/bulk_rename_engine.dart';
 import '../../data/drive_api_client.dart' show DrivePermission;
 import '../../data/file_operations_service.dart';
+import '../../data/smart_folder_rules.dart';
 import '../../data/task_centre.dart';
 import '../../data/transfer_runner.dart';
 import '../../data/upload_service.dart';
@@ -16,9 +18,11 @@ import '../widgets/main_pane_header.dart' show HeaderModifiedFilter;
 import 'app_state.dart';
 import 'browser_state.dart';
 import 'file_selection.dart';
+import 'tab_state.dart';
 
 export 'app_state.dart';
 export 'browser_state.dart';
+export 'tab_state.dart';
 
 /// Central controller for Glass Drive: a stable facade over [app] (one
 /// [AppState]) and [browser] (the active [BrowserState], i.e. the active tab).
@@ -123,6 +127,11 @@ class GalleryController extends ChangeNotifier {
   static const double minSidebarWidth = AppState.minSidebarWidth;
   static const double maxSidebarWidth = AppState.maxSidebarWidth;
   static const double defaultSidebarWidth = AppState.defaultSidebarWidth;
+  static const double minPreviewPanelWidth = AppState.minPreviewPanelWidth;
+  static const double maxPreviewPanelWidth = AppState.maxPreviewPanelWidth;
+  static const double defaultPreviewPanelWidth =
+      AppState.defaultPreviewPanelWidth;
+  static const int maxClosedTabsHistory = AppState.maxClosedTabsHistory;
   static const Duration searchDebounceDuration =
       BrowserState.searchDebounceDuration;
   static const Duration syncAutoDismissDuration =
@@ -138,10 +147,17 @@ class GalleryController extends ChangeNotifier {
   Color get accentColor => app.accentColor;
   ThemeMode get themeMode => app.themeMode;
   double get sidebarWidth => app.sidebarWidth;
+  bool get sidebarCollapsed => app.sidebarCollapsed;
+  bool get previewPanelOpen => app.previewPanelOpen;
+  double get previewPanelWidth => app.previewPanelWidth;
   UiPreferences get uiPreferences => app.uiPreferences;
   bool get isAppInBackground => app.isAppInBackground;
   FolderTreeResult? get folderTree => app.folderTree;
   Set<String> get expandedFolderIds => app.expandedFolderIds;
+  List<BrowserTabState> get tabs => app.tabs;
+  int get activeTabIndex => app.activeTabIndex;
+  BrowserTabState get activeTab => app.activeTab;
+  bool get canReopenClosedTab => app.canReopenClosedTab;
   FileQuery get query => browser.query;
   FileQueryResult? get queryResult => browser.queryResult;
   LibraryStats? get stats => app.stats;
@@ -154,6 +170,11 @@ class GalleryController extends ChangeNotifier {
   String get recentMountLogs => app.recentMountLogs;
   MountApplyResult? get lastApplyResult => app.lastApplyResult;
   List<String> get recentSearches => app.recentSearches;
+  List<TagItem> get allTags => app.allTags;
+  List<SmartFolder> get smartFolders => app.smartFolders;
+  int? get selectedSmartFolderId => browser.query.smartFolderId;
+  bool get foldersFirst => browser.query.foldersFirst;
+  bool get canUndoBulkRename => app.canUndoBulkRename;
   bool get searchPopoverOpen => browser.searchPopoverOpen;
   double get cardMinWidth => browser.cardMinWidth.value;
 
@@ -280,6 +301,52 @@ class GalleryController extends ChangeNotifier {
 
   Future<void> setThemeMode(ThemeMode mode) => app.setThemeMode(mode);
   void setSidebarWidth(double width) => app.setSidebarWidth(width);
+  void setSidebarCollapsed(bool collapsed) =>
+      app.setSidebarCollapsed(collapsed);
+  void toggleSidebarCollapsed() => app.toggleSidebarCollapsed();
+  void setPreviewPanelOpen(bool open) => app.setPreviewPanelOpen(open);
+  void togglePreviewPanel() => app.togglePreviewPanel();
+  void setPreviewPanelWidth(double width) => app.setPreviewPanelWidth(width);
+
+  void newTab({FileQuery? initialQuery}) =>
+      app.newTab(initialQuery: initialQuery);
+  void closeTab(int index) => app.closeTab(index);
+  void duplicateTab(int index) => app.duplicateTab(index);
+  void selectTab(int index) => app.selectTab(index);
+  void selectLastTab() => app.selectLastTab();
+  void reorderTab(int oldIndex, int newIndex) =>
+      app.reorderTab(oldIndex, newIndex);
+  void reopenClosedTab() => app.reopenClosedTab();
+  void saveActiveScrollOffset(double offset) =>
+      browser.saveActiveScrollOffset(offset);
+
+  void selectSmartFolder(SmartFolder folder) =>
+      browser.selectSmartFolder(folder);
+  Future<void> refreshTags() => app.refreshTags();
+  Future<void> refreshSmartFolders() => app.refreshSmartFolders();
+  Future<SmartFolder?> saveSmartFolder(SmartFolder folder) =>
+      app.saveSmartFolder(folder);
+  Future<void> deleteSmartFolder(int id) => app.deleteSmartFolder(id);
+  Future<void> toggleStar(DriveFile file) => app.toggleStar(file);
+  Future<void> setRating(List<DriveFile> files, int rating) =>
+      app.setRating(files, rating);
+  Future<void> setColorLabel(List<DriveFile> files, String? colorLabel) =>
+      app.setColorLabel(files, colorLabel);
+  Future<void> addTagToFiles(List<DriveFile> files, String tagName) =>
+      app.addTagToFiles(files, tagName);
+  Future<void> removeTagFromFiles(List<DriveFile> files, String tagName) =>
+      app.removeTagFromFiles(files, tagName);
+  List<BulkRenamePreviewItem> previewBulkRename(
+    List<DriveFile> files,
+    BulkRenameRule rule,
+  ) => app.previewBulkRename(files, rule);
+  Future<bool> executeBulkRename(
+    List<({String fileId, String newName})> renames,
+  ) => app.executeBulkRename(renames);
+  Future<bool> undoLastBulkRename() => app.undoLastBulkRename();
+
+  void setFoldersFirst(bool value) => browser.setFoldersFirst(value);
+  void toggleFoldersFirst() => browser.toggleFoldersFirst();
   void didChangeAppLifecycleState(AppLifecycleState state) =>
       app.didChangeAppLifecycleState(state);
 

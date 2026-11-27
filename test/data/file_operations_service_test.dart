@@ -271,6 +271,27 @@ void main() {
       },
     );
 
+    test('bulk undo refuses to unwind a newer unrelated batch', () async {
+      final rename = await svc.renameAll({'a': 'x.mp4', 'b': 'y.mp4'});
+      expect(await rename.settled, isTrue);
+      final trash = await svc.trash(['a']);
+      expect(await trash.settled, isTrue);
+      expect(await svc.undoBatchIfLatest(rename.batchId!), isFalse);
+      expect(drive.items['a']!.trashed, isTrue);
+      expect(drive.items['a']!.name, 'x.mp4');
+      expect(await svc.undoBatchIfLatest(trash.batchId!), isTrue);
+      expect(drive.items['a']!.trashed, isFalse);
+      expect(await svc.undoBatchIfLatest(rename.batchId!), isTrue);
+      expect(drive.items['a']!.name, 'a.mp4');
+      expect(drive.items['b']!.name, 'b.mp4');
+    });
+
+    test('sibling preview includes hidden files and folders by ID', () {
+      expect(svc.siblingNamesExcluding({'a'})['p1'], containsAll(['b.mp4', 'Sub']));
+      expect(svc.siblingNamesExcluding({'a'})['p1'], isNot(contains('a.mp4')));
+      expect(svc.siblingNamesExcluding({'a', 'b'})['p1'], contains('Sub'));
+    });
+
     test('renaming a folder forgets its old mount path', () async {
       expect(await (await svc.rename('p1', 'Q1')).settled, isTrue);
       await pumpEventQueue();

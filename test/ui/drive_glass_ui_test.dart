@@ -490,7 +490,12 @@ void main() {
 
         // Missing preferred player triggers fallback to system default + toast.
         env.host.failPreferredPlayer = true;
-        // The card's lower half sits under the toast stack here.
+        // Scroll the card clear of the floating HUD/toast stack (taller chrome with TabStrip).
+        await tester.drag(
+          find.byKey(const Key('gallery_scroll_view')),
+          const Offset(0, -100),
+        );
+        await tester.pumpAndSettle();
         final top =
             tester.getTopLeft(find.byKey(cardKey)) + const Offset(40, 40);
         await tester.tapAt(top);

@@ -6,9 +6,12 @@ import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/host_platform_bridge.dart';
 import 'package:drive_glass/core/services/drive_library_service.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
+import 'package:drive_glass/data/bulk_rename_engine.dart';
 import 'package:drive_glass/data/drive_api_client.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
+import 'package:drive_glass/data/path_utils.dart';
 import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/data/smart_folder_rules.dart';
 import 'package:drive_glass/data/upload_service.dart';
 
 /// Lightweight fake [HostPlatformBridge] recording every platform call, Display
@@ -498,25 +501,51 @@ class FakeDriveLibraryService implements DriveLibraryService {
     List<DriveFolder>? folders,
     List<String>? initialRecentSearches,
     UiPreferences initialUiPreferences = const UiPreferences(),
+    List<TagItem>? initialTags,
+    List<SmartFolder>? initialSmartFolders,
+    String? initialTabsSessionJson,
     Map<String, ExternalEditStatus>? externalEditResults,
     this.thumbsDirPath = '',
     this.mountDirPath = '/Users/marspater/RcloneDrive',
     this.resolvePaths = true,
+    this.failSetFileStarred = false,
+    this.failBulkRename = false,
   }) : _videos = List<DriveFile>.of(videos ?? sampleVideos),
        _folders = List<DriveFolder>.of(folders ?? sampleFolders),
        _recentSearches = List<String>.of(
          initialRecentSearches ?? <String>['Kyoto', '4k'],
        ),
        _uiPreferences = initialUiPreferences,
+       _tags = List<TagItem>.of(initialTags ?? const <TagItem>[]),
+       _smartFolders = List<SmartFolder>.of(
+         initialSmartFolders ?? const <SmartFolder>[],
+       ),
+       _tabsSessionJson = initialTabsSessionJson,
        _externalEditResults =
-           externalEditResults ?? <String, ExternalEditStatus>{};
+           externalEditResults ?? <String, ExternalEditStatus>{} {
+    for (final t in _tags) {
+      if (t.id >= _nextTagId) _nextTagId = t.id + 1;
+    }
+    for (final sf in _smartFolders) {
+      if ((sf.id ?? 0) >= _nextSmartFolderId) {
+        _nextSmartFolderId = (sf.id ?? 0) + 1;
+      }
+    }
+  }
 
   final List<DriveFile> _videos;
   final List<DriveFolder> _folders;
   final List<String> _recentSearches;
+  final List<TagItem> _tags;
+  final List<SmartFolder> _smartFolders;
   final Map<String, ExternalEditStatus> _externalEditResults;
   final bool resolvePaths;
+  bool failSetFileStarred;
+  bool failBulkRename;
   UiPreferences _uiPreferences;
+  String? _tabsSessionJson;
+  int _nextTagId = 1;
+  int _nextSmartFolderId = 1;
 
   final StreamController<SyncStatus> _syncController =
       StreamController<SyncStatus>.broadcast();
@@ -533,6 +562,17 @@ class FakeDriveLibraryService implements DriveLibraryService {
   final List<String> retriedDownloadVideoIds = <String>[];
   final List<String> cancelledDownloadIds = <String>[];
   final List<UiPreferences> savedUiPreferencesCalls = <UiPreferences>[];
+  final List<({String fileId, bool starred})> setFileStarredCalls =
+      <({String fileId, bool starred})>[];
+  final List<({List<String> fileIds, List<String> addTags, List<String> removeTags})>
+  setFilesTagsCalls =
+      <({List<String> fileIds, List<String> addTags, List<String> removeTags})>[];
+  final List<({List<String> fileIds, int rating})> setFilesRatingCalls =
+      <({List<String> fileIds, int rating})>[];
+  final List<({List<String> fileIds, String? colorLabel})>
+  setFilesColorLabelCalls =
+      <({List<String> fileIds, String? colorLabel})>[];
+  final List<String> savedTabsSessionCalls = <String>[];
   final List<String> checkedExternalEditIds = <String>[];
   final List<String> relinkedLocalPaths = <String>[];
   final List<({List<String> localPaths, String targetFolderRelPath})>
@@ -601,6 +641,41 @@ class FakeDriveLibraryService implements DriveLibraryService {
   Future<FileQueryResult> queryFiles(FileQuery query) async {
     recordedQueries.add(query);
     await queryGate?.future;
+
+    if (query.smartFolderId != null) {
+      SmartFolder? sf;
+      for (final item in _smartFolders) {
+        if (item.id == query.smartFolderId) {
+          sf = item;
+          break;
+        }
+      }
+      if (sf == null) {
+        return FileQueryResult(
+          breadcrumbs: const <BreadcrumbItem>[],
+          subfolders: const <SubfolderCard>[],
+          files: const <DriveFile>[],
+          total: 0,
+          limit: query.limit,
+          offset: query.offset,
+        );
+      }
+      final list = _videos
+          .where((v) => !v.trashed && matchesSmartFolderGroup(v, sf!.rules))
+          .toList();
+      _sortVideos(list, query.sort, foldersFirst: query.foldersFirst);
+      return FileQueryResult(
+        breadcrumbs: <BreadcrumbItem>[
+          BreadcrumbItem(id: 'smart:${sf.id}', name: sf.name),
+        ],
+        subfolders: const <SubfolderCard>[],
+        files: list,
+        total: list.length,
+        limit: query.limit,
+        offset: query.offset,
+        queryElapsedMs: 2,
+      );
+    }
 
     final breadcrumbs = _buildBreadcrumbs(query);
     final subfolders = _buildSubfolders(query);
@@ -691,24 +766,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
     }
 
     final list = filtered.toList();
-    list.sort(
-      (a, b) => switch (query.sort) {
-        VideoSort.modifiedDesc => b.modifiedTime.compareTo(a.modifiedTime),
-        VideoSort.modifiedAsc => a.modifiedTime.compareTo(b.modifiedTime),
-        VideoSort.nameAsc => a.name.compareTo(b.name),
-        VideoSort.nameDesc => b.name.compareTo(a.name),
-        VideoSort.durationDesc => b.durationMs.compareTo(a.durationMs),
-        VideoSort.durationAsc => a.durationMs.compareTo(b.durationMs),
-        VideoSort.sizeDesc => b.size.compareTo(a.size),
-        VideoSort.sizeAsc => a.size.compareTo(b.size),
-        VideoSort.resolutionDesc => (b.width * b.height).compareTo(
-          a.width * a.height,
-        ),
-        VideoSort.openedDesc => b.lastOpened.compareTo(a.lastOpened),
-        VideoSort.kindAsc => a.mimeType.compareTo(b.mimeType),
-        VideoSort.kindDesc => b.mimeType.compareTo(a.mimeType),
-      },
-    );
+    _sortVideos(list, query.sort, foldersFirst: query.foldersFirst);
 
     return FileQueryResult(
       breadcrumbs: breadcrumbs,
@@ -741,6 +799,44 @@ class FakeDriveLibraryService implements DriveLibraryService {
   bool _browses(FileQuery query) =>
       query.scope == LibraryScope.myDrive ||
       (query.scope == LibraryScope.allFiles && query.searchQuery.isEmpty);
+
+  static void _sortVideos(
+    List<DriveFile> list,
+    VideoSort sort, {
+    required bool foldersFirst,
+  }) {
+    list.sort((a, b) {
+      if (foldersFirst) {
+        final af = a.isFolder ? 0 : 1;
+        final bf = b.isFolder ? 0 : 1;
+        if (af != bf) return af.compareTo(bf);
+      }
+      return switch (sort) {
+        VideoSort.modifiedDesc => b.modifiedTime.compareTo(a.modifiedTime),
+        VideoSort.modifiedAsc => a.modifiedTime.compareTo(b.modifiedTime),
+        VideoSort.nameAsc => compareNatural(a.name, b.name),
+        VideoSort.nameDesc => compareNatural(b.name, a.name),
+        VideoSort.durationDesc => b.durationMs.compareTo(a.durationMs),
+        VideoSort.durationAsc => a.durationMs.compareTo(b.durationMs),
+        VideoSort.sizeDesc => b.size.compareTo(a.size),
+        VideoSort.sizeAsc => a.size.compareTo(b.size),
+        VideoSort.resolutionDesc => (b.width * b.height).compareTo(
+          a.width * a.height,
+        ),
+        VideoSort.openedDesc => b.lastOpened.compareTo(a.lastOpened),
+        VideoSort.ratingDesc => b.rating.compareTo(a.rating),
+        VideoSort.createdDesc => (b.createdTime ?? b.modifiedTime).compareTo(
+          a.createdTime ?? a.modifiedTime,
+        ),
+        VideoSort.kindAsc => a.mimeType.toLowerCase().compareTo(
+          b.mimeType.toLowerCase(),
+        ),
+        VideoSort.kindDesc => b.mimeType.toLowerCase().compareTo(
+          a.mimeType.toLowerCase(),
+        ),
+      };
+    });
+  }
 
   List<BreadcrumbItem> _buildBreadcrumbs(FileQuery query) {
     if (!_browses(query)) {
@@ -849,20 +945,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
     markedOpenedIds.add(videoId);
     final idx = _videos.indexWhere((v) => v.id == videoId);
     if (idx != -1) {
-      final v = _videos[idx];
-      _videos[idx] = DriveFile(
-        id: v.id,
-        name: v.name,
-        parentId: v.parentId,
-        relPath: v.relPath,
-        inMyDrive: v.inMyDrive,
-        mimeType: v.mimeType,
-        size: v.size,
-        modifiedTime: v.modifiedTime,
-        durationMs: v.durationMs,
-        width: v.width,
-        height: v.height,
-        thumbStatus: v.thumbStatus,
+      _videos[idx] = _videos[idx].copyWith(
         lastOpened: DateTime.now().millisecondsSinceEpoch ~/ 1000,
       );
     }
@@ -998,6 +1081,254 @@ class FakeDriveLibraryService implements DriveLibraryService {
   Future<void> saveUiPreferences(UiPreferences prefs) async {
     _uiPreferences = prefs;
     savedUiPreferencesCalls.add(prefs);
+  }
+
+  @override
+  Future<void> setFileStarred(String fileId, bool starred) async {
+    setFileStarredCalls.add((fileId: fileId, starred: starred));
+    final idx = _videos.indexWhere((v) => v.id == fileId);
+    final prev = idx != -1 ? _videos[idx].starred : null;
+    if (idx != -1) {
+      _videos[idx] = _videos[idx].copyWith(starred: starred);
+    }
+    if (failSetFileStarred) {
+      if (idx != -1 && prev != null) {
+        _videos[idx] = _videos[idx].copyWith(starred: prev);
+      }
+      throw Exception('Simulated Drive star update failure');
+    }
+  }
+
+  @override
+  Future<List<TagItem>> getAllTags() async {
+    final copy = List<TagItem>.of(_tags)
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return List<TagItem>.unmodifiable(copy);
+  }
+
+  @override
+  Future<TagItem> createTag(String name, {String? color}) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(name, 'name', 'Tag name must not be empty.');
+    }
+    final normalizedColor =
+        color != null && color.trim().isNotEmpty ? color.trim() : null;
+    final idx = _tags.indexWhere(
+      (t) => t.name.toLowerCase() == trimmed.toLowerCase(),
+    );
+    if (idx != -1) {
+      final updated = _tags[idx].copyWith(
+        color: normalizedColor ?? _tags[idx].color,
+      );
+      _tags[idx] = updated;
+      return updated;
+    }
+    final created = TagItem(
+      id: _nextTagId++,
+      name: trimmed,
+      color: normalizedColor,
+    );
+    _tags.add(created);
+    return created;
+  }
+
+  @override
+  Future<void> deleteTag(int id) async {
+    final idx = _tags.indexWhere((t) => t.id == id);
+    if (idx == -1) return;
+    final tagName = _tags.removeAt(idx).name.toLowerCase();
+    for (var i = 0; i < _videos.length; i++) {
+      final v = _videos[i];
+      if (v.tags.any((t) => t.toLowerCase() == tagName)) {
+        _videos[i] = v.copyWith(
+          tags: v.tags.where((t) => t.toLowerCase() != tagName).toList(),
+        );
+      }
+    }
+  }
+
+  @override
+  Future<void> setFilesTags(
+    List<String> fileIds, {
+    List<String> addTags = const <String>[],
+    List<String> removeTags = const <String>[],
+  }) async {
+    setFilesTagsCalls.add((
+      fileIds: List<String>.of(fileIds),
+      addTags: List<String>.of(addTags),
+      removeTags: List<String>.of(removeTags),
+    ));
+    final toAdd = <String>[];
+    for (final raw in addTags) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) continue;
+      final tag = await createTag(trimmed);
+      toAdd.add(tag.name);
+    }
+    final toRemoveLower = {
+      for (final raw in removeTags)
+        if (raw.trim().isNotEmpty) raw.trim().toLowerCase(),
+    };
+    final targetIds = fileIds.toSet();
+    for (var i = 0; i < _videos.length; i++) {
+      final v = _videos[i];
+      if (!targetIds.contains(v.id)) continue;
+      final next = <String>[
+        for (final existing in v.tags)
+          if (!toRemoveLower.contains(existing.toLowerCase())) existing,
+      ];
+      for (final added in toAdd) {
+        if (!next.any((e) => e.toLowerCase() == added.toLowerCase())) {
+          next.add(added);
+        }
+      }
+      next.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      _videos[i] = v.copyWith(tags: next);
+    }
+  }
+
+  @override
+  Future<void> setFilesRating(List<String> fileIds, int rating) async {
+    setFilesRatingCalls.add((
+      fileIds: List<String>.of(fileIds),
+      rating: rating,
+    ));
+    final clamped = rating.clamp(0, 5);
+    final targetIds = fileIds.toSet();
+    for (var i = 0; i < _videos.length; i++) {
+      if (targetIds.contains(_videos[i].id)) {
+        _videos[i] = _videos[i].copyWith(rating: clamped);
+      }
+    }
+  }
+
+  @override
+  Future<void> setFilesColorLabel(
+    List<String> fileIds,
+    String? colorLabel,
+  ) async {
+    setFilesColorLabelCalls.add((
+      fileIds: List<String>.of(fileIds),
+      colorLabel: colorLabel,
+    ));
+    final normalized =
+        colorLabel != null && colorLabel.trim().isNotEmpty
+            ? colorLabel.trim()
+            : null;
+    final targetIds = fileIds.toSet();
+    for (var i = 0; i < _videos.length; i++) {
+      if (targetIds.contains(_videos[i].id)) {
+        _videos[i] = normalized == null
+            ? _videos[i].copyWith(clearColorLabel: true)
+            : _videos[i].copyWith(colorLabel: normalized);
+      }
+    }
+  }
+
+  @override
+  Future<List<SmartFolder>> getSmartFolders() async {
+    final copy = List<SmartFolder>.of(_smartFolders)
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return List<SmartFolder>.unmodifiable(copy);
+  }
+
+  @override
+  Future<SmartFolder> saveSmartFolder(SmartFolder folder) async {
+    final trimmed = folder.name.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(
+        folder.name,
+        'name',
+        'Smart folder name must not be empty.',
+      );
+    }
+    if (!folder.rules.isValidDepth) {
+      throw ArgumentError('SmartFolderGroup supports at most 1 nesting level.');
+    }
+    if (folder.id == null) {
+      final saved = folder.copyWith(
+        id: _nextSmartFolderId++,
+        name: trimmed,
+        createdAt: folder.createdAt > 0
+            ? folder.createdAt
+            : DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      );
+      _smartFolders.add(saved);
+      return saved;
+    }
+    final idx = _smartFolders.indexWhere((sf) => sf.id == folder.id);
+    final saved = folder.copyWith(name: trimmed);
+    if (idx != -1) {
+      _smartFolders[idx] = saved;
+    } else {
+      _smartFolders.add(saved);
+    }
+    return saved;
+  }
+
+  @override
+  Future<void> deleteSmartFolder(int id) async {
+    _smartFolders.removeWhere((sf) => sf.id == id);
+  }
+
+  @override
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) {
+    final parents = {for (final f in _videos) if (ids.contains(f.id)) f.parentId};
+    return {for (final parent in parents) parent ?? '': {
+      for (final f in _videos) if (f.parentId == parent && !f.trashed && !ids.contains(f.id)) f.name,
+      for (final f in _folders) if (f.parentId == parent && !ids.contains(f.id)) f.name,
+    }};
+  }
+
+  @override
+  Future<List<({String fileId, String newName})>> executeBulkRename(
+    List<({String fileId, String newName})> renames,
+  ) async {
+    if (renames.isEmpty) {
+      return const <({String fileId, String newName})>[];
+    }
+    if (failBulkRename) {
+      throw const BulkRenameException('Simulated Drive bulk rename failure');
+    }
+    final filesById = <String, DriveFile>{
+      for (final v in _videos) v.id: v,
+    };
+    final err = BulkRenameEngine.validateBatchRenames(renames, filesById);
+    if (err != null) {
+      throw BulkRenameException(err);
+    }
+    final inverse = <({String fileId, String newName})>[];
+    for (final entry in renames) {
+      final idx = _videos.indexWhere((v) => v.id == entry.fileId);
+      if (idx == -1) {
+        throw BulkRenameException('File not found: ${entry.fileId}');
+      }
+      final current = _videos[idx];
+      if (current.name == entry.newName) continue;
+      final sanitized = rcloneSanitizeName(entry.newName);
+      final slash = current.relPath.lastIndexOf('/');
+      final nextRel = !current.inMyDrive && current.relPath.isEmpty
+          ? ''
+          : (slash >= 0
+                ? '${current.relPath.substring(0, slash)}/$sanitized'
+                : sanitized);
+      _videos[idx] = current.copyWith(
+        name: entry.newName,
+        relPath: nextRel,
+      );
+      inverse.add((fileId: entry.fileId, newName: current.name));
+    }
+    return inverse.reversed.toList();
+  }
+
+  @override
+  Future<String?> getTabsSessionJson() async => _tabsSessionJson;
+
+  @override
+  Future<void> saveTabsSessionJson(String json) async {
+    _tabsSessionJson = json;
+    savedTabsSessionCalls.add(json);
   }
 
   @override
@@ -1167,6 +1498,17 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
   FileOpException? failNext;
   bool _canUndo = false;
   bool _canRedo = false;
+  String? _latestBatch;
+  @override
+  String? get latestUndoBatchId => _canUndo ? _latestBatch : null;
+  @override
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) => {};
+  @override
+  Future<bool> undoBatchIfLatest(String batchId) async {
+    if (latestUndoBatchId != batchId) return false;
+    await undo();
+    return true;
+  }
   Set<String> pending = <String>{};
   int recoverCalls = 0;
 
@@ -1204,6 +1546,7 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
     }
     _canUndo = true;
     _canRedo = false;
+    _latestBatch = 'b${calls.length}';
     notifyListeners();
     return OpResult(
       batchId: 'b${calls.length}',

@@ -1,3 +1,4 @@
+import '../../data/smart_folder_rules.dart';
 import '../models/drive_models.dart';
 
 abstract class DriveLibraryService {
@@ -35,6 +36,33 @@ abstract class DriveLibraryService {
 
   Future<UiPreferences> getUiPreferences();
   Future<void> saveUiPreferences(UiPreferences prefs);
+
+  Future<void> setFileStarred(String fileId, bool starred);
+
+  Future<List<TagItem>> getAllTags();
+  Future<TagItem> createTag(String name, {String? color});
+  Future<void> deleteTag(int id);
+  Future<void> setFilesTags(
+    List<String> fileIds, {
+    List<String> addTags = const <String>[],
+    List<String> removeTags = const <String>[],
+  });
+  Future<void> setFilesRating(List<String> fileIds, int rating);
+  Future<void> setFilesColorLabel(List<String> fileIds, String? colorLabel);
+
+  Future<List<SmartFolder>> getSmartFolders();
+  Future<SmartFolder> saveSmartFolder(SmartFolder folder);
+  Future<void> deleteSmartFolder(int id);
+
+  /// Local index lookup for a complete rename preview, independent of filters.
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids);
+
+  Future<List<({String fileId, String newName})>> executeBulkRename(
+    List<({String fileId, String newName})> renames,
+  );
+
+  Future<String?> getTabsSessionJson();
+  Future<void> saveTabsSessionJson(String json);
 
   Future<ExternalEditStatus?> checkExternalEdit(DriveFile file);
   Future<DriveFile?> relinkLocalFile(String localPath);

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
+import '../../data/smart_folder_rules.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
@@ -25,10 +26,14 @@ class GlassSidebar extends StatefulWidget {
     super.key,
     required this.controller,
     required this.hostBridge,
+    this.onCreateSmartFolder,
+    this.onEditSmartFolder,
   });
 
   final GalleryController controller;
   final HostPlatformBridge hostBridge;
+  final VoidCallback? onCreateSmartFolder;
+  final ValueChanged<SmartFolder>? onEditSmartFolder;
 
   static const double width = 264.0;
   static const double trafficLightTopClearance = 52.0;
@@ -61,6 +66,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
     final totalAll = stats?.totalVideos ?? (totalMyDrive + totalShared);
     final totalRecent = tree?.totalRecent ?? 0;
     final sidebarWidth = controller.sidebarWidth;
+    final smartFolders = controller.smartFolders;
 
     return Semantics(
       container: true,
@@ -102,6 +108,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
                               palette: palette,
                               totalVideos: totalAll,
                               isSyncing: controller.syncStatus.running,
+                              onCollapse: controller.toggleSidebarCollapsed,
                             ),
                           ],
                         ),
@@ -130,6 +137,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                 },
                                 shortcutHint: '⌃⌘${i + 1}',
                                 selected:
+                                    controller.selectedSmartFolderId == null &&
                                     controller.query.scope == scope &&
                                     (scope != LibraryScope.myDrive ||
                                         controller.query.folderId.isEmpty),
@@ -139,59 +147,138 @@ class _GlassSidebarState extends State<GlassSidebar> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: GlassSpace.md),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: GlassSpace.smPlus,
-                        ),
-                        child: _SectionLabel(label: 'FOLDERS', palette: palette),
-                      ),
-                      const SizedBox(height: GlassSpace.xs),
+                      const SizedBox(height: GlassSpace.smPlus),
                       Expanded(
-                        child: rootFolders.isEmpty
-                            ? Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: GlassSpace.lgPlus,
-                                  vertical: GlassSpace.md,
-                                ),
-                                child: Text(
-                                  controller.isInitializing
-                                      ? 'Loading folders…'
-                                      : 'No folders indexed',
-                                  style: TextStyle(
-                                    fontSize: GlassType.callout,
-                                    color: palette.textTertiary,
-                                  ),
-                                ),
-                              )
-                            : GlassOverlayScrollbar(
-                                key: const Key('sidebar_overlay_scrollbar'),
-                                controller: _folderScrollController,
-                                padding: const EdgeInsets.only(
-                                  top: GlassSpace.xs,
-                                  bottom: GlassSpace.sm,
-                                  right: GlassSpace.xs,
-                                ),
-                                child: ListView.builder(
-                                  key: const Key('sidebar_folder_tree'),
-                                  controller: _folderScrollController,
-                                  padding: const EdgeInsets.fromLTRB(
-                                    GlassSpace.smPlus,
-                                    0,
-                                    GlassSpace.md,
-                                    GlassSpace.md,
-                                  ),
-                                  itemCount: rootFolders.length,
-                                  itemBuilder: (context, index) {
-                                    return _FolderTreeBranch(
-                                      folder: rootFolders[index],
-                                      depth: 0,
-                                      controller: controller,
+                        child: GlassOverlayScrollbar(
+                          key: const Key('sidebar_overlay_scrollbar'),
+                          controller: _folderScrollController,
+                          padding: const EdgeInsets.only(
+                            top: GlassSpace.xs,
+                            bottom: GlassSpace.sm,
+                            right: GlassSpace.xs,
+                          ),
+                          child: ListView(
+                            key: const Key('sidebar_folder_tree'),
+                            controller: _folderScrollController,
+                            padding: const EdgeInsets.fromLTRB(
+                              GlassSpace.smPlus,
+                              0,
+                              GlassSpace.md,
+                              GlassSpace.md,
+                            ),
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: _SectionLabel(
+                                      label: 'SMART FOLDERS',
                                       palette: palette,
-                                    );
-                                  },
-                                ),
+                                    ),
+                                  ),
+                                  Semantics(
+                                    button: true,
+                                    label: 'New Smart Folder',
+                                    child: GlassPressable(
+                                      key: const Key(
+                                        'sidebar_add_smart_folder_button',
+                                      ),
+                                      tooltip: 'New Smart Folder',
+                                      pressScale: 0.9,
+                                      onTap: widget.onCreateSmartFolder,
+                                      builder: (context, hovered, _) =>
+                                          AnimatedContainer(
+                                            duration: GlassMotion.fast,
+                                            width: 22,
+                                            height: 22,
+                                            decoration: BoxDecoration(
+                                              color: hovered
+                                                  ? palette.controlHoverSurface
+                                                  : Colors.transparent,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    GlassRadii.badge,
+                                                  ),
+                                            ),
+                                            child: Icon(
+                                              Icons.add_rounded,
+                                              size: 14,
+                                              color: hovered
+                                                  ? palette.accent
+                                                  : palette.textTertiary,
+                                            ),
+                                          ),
+                                    ),
+                                  ),
+                                ],
                               ),
+                              const SizedBox(height: GlassSpace.xs),
+                              if (smartFolders.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    GlassSpace.sm,
+                                    GlassSpace.xxs,
+                                    GlassSpace.sm,
+                                    GlassSpace.sm,
+                                  ),
+                                  child: Text(
+                                    'No smart folders yet',
+                                    style: TextStyle(
+                                      fontSize: GlassType.caption,
+                                      color: palette.textTertiary,
+                                    ),
+                                  ),
+                                )
+                              else
+                                for (final sf in smartFolders)
+                                  _SmartFolderTile(
+                                    key: Key('smart_folder_tile_${sf.id}'),
+                                    folder: sf,
+                                    selected:
+                                        controller.selectedSmartFolderId ==
+                                        sf.id,
+                                    palette: palette,
+                                    hostBridge: hostBridge,
+                                    onTap: () =>
+                                        controller.selectSmartFolder(sf),
+                                    onEdit: widget.onEditSmartFolder != null
+                                        ? () => widget.onEditSmartFolder!(sf)
+                                        : null,
+                                    onDelete: sf.id != null
+                                        ? () => unawaited(
+                                            controller.deleteSmartFolder(sf.id!),
+                                          )
+                                        : null,
+                                  ),
+                              const SizedBox(height: GlassSpace.md),
+                              _SectionLabel(label: 'FOLDERS', palette: palette),
+                              const SizedBox(height: GlassSpace.xs),
+                              if (rootFolders.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: GlassSpace.sm,
+                                    vertical: GlassSpace.sm,
+                                  ),
+                                  child: Text(
+                                    controller.isInitializing
+                                        ? 'Loading folders…'
+                                        : 'No folders indexed',
+                                    style: TextStyle(
+                                      fontSize: GlassType.callout,
+                                      color: palette.textTertiary,
+                                    ),
+                                  ),
+                                )
+                              else
+                                for (final folder in rootFolders)
+                                  _FolderTreeBranch(
+                                    folder: folder,
+                                    depth: 0,
+                                    controller: controller,
+                                    palette: palette,
+                                  ),
+                            ],
+                          ),
+                        ),
                       ),
                       _SidebarFooter(
                         palette: palette,
@@ -400,11 +487,13 @@ class _BrandHeader extends StatelessWidget {
     required this.palette,
     required this.totalVideos,
     required this.isSyncing,
+    required this.onCollapse,
   });
 
   final DriveGlassPalette palette;
   final int totalVideos;
   final bool isSyncing;
+  final VoidCallback onCollapse;
 
   @override
   Widget build(BuildContext context) {
@@ -416,7 +505,7 @@ class _BrandHeader extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(
           GlassSpace.mdPlus,
           0,
-          GlassSpace.mdPlus,
+          GlassSpace.smPlus,
           GlassSpace.xsPlus,
         ),
         child: Row(
@@ -451,7 +540,197 @@ class _BrandHeader extends StatelessWidget {
                 ],
               ),
             ),
+            Semantics(
+              button: true,
+              label: 'Hide Sidebar',
+              hint: 'Shortcut Option Command S',
+              child: GlassPressable(
+                key: const Key('sidebar_collapse_button'),
+                tooltip: 'Hide Sidebar (⌥⌘S)',
+                pressScale: 0.92,
+                onTap: onCollapse,
+                builder: (context, hovered, _) => AnimatedContainer(
+                  duration: GlassMotion.fast,
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: hovered
+                        ? palette.controlHoverSurface
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(GlassRadii.small),
+                  ),
+                  child: Icon(
+                    Icons.keyboard_double_arrow_left_rounded,
+                    size: 16,
+                    color: hovered ? palette.textPrimary : palette.textTertiary,
+                  ),
+                ),
+              ),
+            ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SmartFolderTile extends StatefulWidget {
+  const _SmartFolderTile({
+    super.key,
+    required this.folder,
+    required this.selected,
+    required this.palette,
+    required this.hostBridge,
+    required this.onTap,
+    this.onEdit,
+    this.onDelete,
+  });
+
+  final SmartFolder folder;
+  final bool selected;
+  final DriveGlassPalette palette;
+  final HostPlatformBridge hostBridge;
+  final VoidCallback onTap;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+
+  @override
+  State<_SmartFolderTile> createState() => _SmartFolderTileState();
+}
+
+class _SmartFolderTileState extends State<_SmartFolderTile> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  Future<void> _showContextMenu(Offset position) async {
+    final items = <NativeMenuEntry>[
+      if (widget.onEdit != null)
+        const NativeMenuEntry(id: 'edit', title: 'Edit Smart Folder…'),
+      if (widget.onDelete != null)
+        const NativeMenuEntry(id: 'delete', title: 'Delete Smart Folder'),
+    ];
+    if (items.isEmpty) return;
+    final action = await widget.hostBridge.showNativeContextMenu(
+      position: position,
+      items: items,
+    );
+    if (action == 'edit') {
+      widget.onEdit?.call();
+    } else if (action == 'delete') {
+      widget.onDelete?.call();
+    }
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (HardwareKeyboard.instance.isMetaPressed ||
+        HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+        event.logicalKey == LogicalKeyboardKey.space) {
+      widget.onTap();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final selected = widget.selected;
+    final bgColor = selected
+        ? palette.accentSoft
+        : (_hovered ? palette.controlSurface : Colors.transparent);
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      focused: _focused,
+      label: 'Smart Folder ${widget.folder.name}',
+      onTap: widget.onTap,
+      child: Focus(
+        onFocusChange: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+        },
+        onKeyEvent: _handleKeyEvent,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            onSecondaryTapDown: (d) =>
+                unawaited(_showContextMenu(d.globalPosition)),
+            child: AnimatedContainer(
+              duration: GlassMotion.fast,
+              curve: GlassMotion.standard,
+              height: 30,
+              margin: const EdgeInsets.symmetric(vertical: 1),
+              padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
+              decoration: BoxDecoration(
+                color: bgColor,
+                borderRadius: BorderRadius.circular(GlassRadii.small),
+                border: Border.all(
+                  color: _focused
+                      ? palette.accent
+                      : (selected
+                            ? palette.accentBorder.withValues(alpha: 0.45)
+                            : Colors.transparent),
+                  width: _focused ? 1.4 : 0.7,
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  ExcludeSemantics(
+                    child: Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 14,
+                      color: selected ? palette.accent : palette.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: GlassSpace.sm),
+                  Expanded(
+                    child: ExcludeSemantics(
+                      child: Text(
+                        widget.folder.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: GlassType.body,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: palette.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.onEdit != null && (_hovered || selected))
+                    Semantics(
+                      button: true,
+                      label: 'Edit ${widget.folder.name}',
+                      child: GestureDetector(
+                        key: Key('smart_folder_edit_${widget.folder.id}'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onEdit,
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(
+                            Icons.edit_outlined,
+                            size: 13,
+                            color: palette.textTertiary,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
