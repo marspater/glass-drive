@@ -71,15 +71,22 @@ class GlassToolbar extends StatelessWidget {
                     final compact = maxWidth < 960;
                     final ultraCompact = maxWidth < 740;
                     final narrow = maxWidth < 540;
-                    final showRecursiveLabel = maxWidth >= 1220;
-                    final showFoldersFirstLabel = maxWidth >= 1260;
-                    final gap = ultraCompact ? GlassSpace.xs : GlassSpace.sm;
+                    final tightDesktop = maxWidth < 1140;
+                    final showRecursiveLabel = maxWidth >= 1240;
+                    final showFoldersFirstLabel = maxWidth >= 1280;
+                    final gap = ultraCompact
+                        ? GlassSpace.xs
+                        : (tightDesktop ? GlassSpace.xsPlus : GlassSpace.sm);
                     final searchBaseWidth = narrow
-                        ? (maxWidth < 300 ? 72.0 : 86.0)
-                        : (ultraCompact ? 112.0 : (compact ? 142.0 : 172.0));
+                        ? (maxWidth < 420 ? 72.0 : 86.0)
+                        : (ultraCompact
+                              ? 112.0
+                              : (tightDesktop ? 140.0 : 172.0));
                     final searchFocusedWidth = narrow
-                        ? (maxWidth < 300 ? 80.0 : 98.0)
-                        : (ultraCompact ? 128.0 : (compact ? 158.0 : 200.0));
+                        ? (maxWidth < 420 ? 84.0 : 98.0)
+                        : (ultraCompact
+                              ? 128.0
+                              : (tightDesktop ? 158.0 : 200.0));
                     return Row(
                       children: <Widget>[
                         _ToolbarIconToggleButton(
@@ -216,7 +223,7 @@ class GlassToolbar extends StatelessWidget {
                                   palette: palette,
                                   width: ultraCompact
                                       ? 42
-                                      : (compact ? 56 : 72),
+                                      : (tightDesktop ? 52 : 72),
                                   onChanged: controller.setCardMinWidth,
                                 ),
                           ),

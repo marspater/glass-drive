@@ -141,8 +141,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('preview_panel_container')), findsOneWidget);
 
-        // Select first card via keyboard arrow so we don't launch player.
-        await sendShortcut(tester, LogicalKeyboardKey.arrowRight);
+        // Click first video card to select it under Phase 4 Finder selection.
+        await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('preview_panel_file_name')), findsOneWidget);
 
         // Rate 4 stars, pick red color label, and add tag "Hero".

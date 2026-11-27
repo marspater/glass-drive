@@ -15,7 +15,6 @@ import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/smart_folder_rules.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
-import 'package:drive_glass/ui/state/tab_state.dart';
 
 import '../ui/fakes.dart';
 
@@ -904,5 +903,50 @@ void main() {
       }
       expect(await controller.undoLastBulkRename(), isFalse);
     });
+
+    test(
+      'routes toggleStar and executeBulkRename through FileOperationsService when available',
+      () async {
+        final library = FakeDriveLibraryService();
+        final host = FakeHostPlatformBridge();
+        final mount = FakeMountController();
+        final taskCentre = TaskCentre(runners: const []);
+        final ops = FakeFileOps();
+        final controller = GalleryController(
+          libraryService: library,
+          hostBridge: host,
+          mountController: mount,
+          taskCentre: taskCentre,
+          createFileServices: () => (ops: ops, uploads: null, drive: null),
+        );
+        addTearDown(() async {
+          controller.dispose();
+          taskCentre.dispose();
+          await library.dispose();
+          await host.dispose();
+        });
+
+        await controller.initialize();
+        final target = controller.videos.firstWhere((v) => v.id == 'vid_root_4k');
+        await controller.toggleStar(target);
+        expect(ops.calls, contains('star vid_root_4k true'));
+        expect(library.setFileStarredCalls, isEmpty);
+
+        final ok = await controller.executeBulkRename(<({String fileId, String newName})>[
+          (fileId: 'vid_root_4k', newName: 'Renamed 4K.mov'),
+          (fileId: 'vid_root_portrait', newName: 'Renamed Portrait.mp4'),
+        ]);
+        expect(ok, isTrue);
+        expect(
+          ops.calls,
+          contains(
+            'renameAll {vid_root_4k: Renamed 4K.mov, vid_root_portrait: Renamed Portrait.mp4}',
+          ),
+        );
+        expect(controller.canUndoBulkRename, isTrue);
+        expect(await controller.undoLastBulkRename(), isTrue);
+        expect(ops.calls.last, 'undo');
+      },
+    );
   });
 }

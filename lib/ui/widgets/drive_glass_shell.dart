@@ -471,12 +471,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   }
 
   bool _showsDetails(GalleryController c) =>
+      !c.previewPanelOpen &&
       c.detailsOpen &&
       (c.selectedFolders.isNotEmpty || c.selectedFiles.isNotEmpty);
 
   /// The docked File details panel for the selection, or null.
   Widget? _detailsPanel(GalleryController c, DriveGlassPalette palette) {
-    if (!c.detailsOpen) return null;
+    if (c.previewPanelOpen || !c.detailsOpen) return null;
     final folders = c.selectedFolders;
     final files = c.selectedFiles;
     final count = folders.length + files.length;
