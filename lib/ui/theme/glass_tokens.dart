@@ -48,14 +48,20 @@ abstract final class GlassType {
 /// Interaction motion. Ambient loops (shimmer, breathing, spin) keep their own
 /// periods next to the animation they drive.
 abstract final class GlassMotion {
+  /// True when the system asks for reduced motion; set by `MotionScope`.
+  static bool reduced = false;
+
   /// Hover and press feedback.
-  static const Duration fast = Duration(milliseconds: 120);
+  static Duration get fast =>
+      reduced ? Duration.zero : const Duration(milliseconds: 120);
 
   /// Selection and state changes.
-  static const Duration base = Duration(milliseconds: 180);
+  static Duration get base =>
+      reduced ? Duration.zero : const Duration(milliseconds: 180);
 
   /// Surfaces entering or leaving.
-  static const Duration slow = Duration(milliseconds: 240);
+  static Duration get slow =>
+      reduced ? Duration.zero : const Duration(milliseconds: 240);
 
   static const Curve standard = Curves.easeOutCubic;
   static const Curve spring = Curves.easeOutBack;
@@ -118,4 +124,43 @@ abstract final class GlassMedia {
 
   /// Specular highlight on media.
   static const Color highlight = Color(0x3DFFFFFF); // 24%
+}
+
+/// Display density: grid card meta height, grid gaps and list rows.
+enum GlassDensity {
+  comfortable(
+    metaHeight: 76,
+    metaHeightWithPath: 92,
+    metaInset: GlassSpace.smPlus,
+    titleLines: 2,
+    gridSpacing: GlassSpace.mdPlus,
+    listRowHeight: 36,
+  ),
+  compact(
+    metaHeight: 56,
+    metaHeightWithPath: 72,
+    metaInset: GlassSpace.sm,
+    titleLines: 1,
+    gridSpacing: GlassSpace.sm,
+    listRowHeight: 28,
+  );
+
+  const GlassDensity({
+    required this.metaHeight,
+    required this.metaHeightWithPath,
+    required this.metaInset,
+    required this.titleLines,
+    required this.gridSpacing,
+    required this.listRowHeight,
+  });
+
+  /// Card height below the thumbnail, without and with the folder path line.
+  final double metaHeight;
+  final double metaHeightWithPath;
+
+  /// Vertical padding inside the card's meta area.
+  final double metaInset;
+  final int titleLines;
+  final double gridSpacing;
+  final double listRowHeight;
 }

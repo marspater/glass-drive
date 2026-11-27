@@ -388,9 +388,25 @@ class FakeDriveLibraryService implements DriveLibraryService {
     );
   }
 
+  /// While set and not completed, queries wait on it (to hold results back).
+  Completer<void>? queryGate;
+
+  /// The saved view options (`view_prefs`).
+  Map<String, Object?> viewPrefs = <String, Object?>{};
+
+  @override
+  Future<Map<String, Object?>> getViewPrefs() async =>
+      Map<String, Object?>.of(viewPrefs);
+
+  @override
+  Future<void> saveViewPrefs(Map<String, Object?> prefs) async {
+    viewPrefs = Map<String, Object?>.of(prefs);
+  }
+
   @override
   Future<FileQueryResult> queryFiles(FileQuery query) async {
     recordedQueries.add(query);
+    await queryGate?.future;
 
     final breadcrumbs = _buildBreadcrumbs(query);
     final subfolders = _buildSubfolders(query);
@@ -710,6 +726,25 @@ class FakeDriveLibraryService implements DriveLibraryService {
     _downloads.add(job);
     _downloadsController.add(List<DownloadJob>.of(_downloads));
     return job;
+  }
+
+  /// One byte-progress tick for the running download [id].
+  void emitDownloadProgress(String id, int bytes) {
+    final i = _downloads.indexWhere((d) => d.id == id);
+    final j = _downloads[i];
+    _downloads[i] = DownloadJob(
+      id: j.id,
+      name: j.name,
+      relPath: j.relPath,
+      destPath: j.destPath,
+      state: j.state,
+      startedAt: j.startedAt,
+      bytesTransferred: bytes,
+      totalBytes: j.totalBytes,
+      speedBytesPerSec: j.speedBytesPerSec,
+      etaSeconds: j.etaSeconds,
+    );
+    _downloadsController.add(List<DownloadJob>.of(_downloads));
   }
 
   @override

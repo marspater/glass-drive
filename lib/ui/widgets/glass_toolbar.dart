@@ -102,11 +102,14 @@ class GlassToolbar extends StatelessWidget {
                     ),
                     if (constraints.maxWidth >= 540) ...<Widget>[
                       const SizedBox(width: GlassSpace.sm),
-                      _ThumbnailSizeSlider(
-                        value: controller.cardMinWidth,
-                        palette: palette,
-                        width: compact ? 64 : 84,
-                        onChanged: controller.setCardMinWidth,
+                      ValueListenableBuilder<double>(
+                        valueListenable: controller.browser.cardMinWidth,
+                        builder: (context, width, _) => _ThumbnailSizeSlider(
+                          value: width,
+                          palette: palette,
+                          width: compact ? 64 : 84,
+                          onChanged: controller.setCardMinWidth,
+                        ),
                       ),
                     ],
                     const SizedBox(width: GlassSpace.sm),

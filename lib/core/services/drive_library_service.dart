@@ -28,5 +28,10 @@ abstract class DriveLibraryService {
   Future<void> saveRecentSearch(String query);
   Future<void> clearRecentSearches();
 
+  /// View options (density, card width, view mode) as a JSON object; empty
+  /// when none were saved.
+  Future<Map<String, Object?>> getViewPrefs();
+  Future<void> saveViewPrefs(Map<String, Object?> prefs);
+
   Future<void> dispose();
 }

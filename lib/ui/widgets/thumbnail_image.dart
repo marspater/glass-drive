@@ -27,8 +27,9 @@ class ThumbnailRequests extends InheritedWidget {
 /// Memory-bounded, portrait-aware video thumbnail renderer with smooth 180ms
 /// fade-in over a subtle animated shimmer placeholder.
 ///
-/// Always uses [ResizeImage] over [FileImage] sized to `targetLogicalWidth * dpr`
-/// so Impeller can scroll 3,700+ thumbnails at 120Hz within the 180 MiB cache budget.
+/// Always uses [ResizeImage] over [FileImage] at a [decodeBuckets] width
+/// covering `targetLogicalWidth * dpr`, so Impeller can scroll 3,700+
+/// thumbnails at 120Hz within the 180 MiB cache budget.
 class ThumbnailImage extends StatefulWidget {
   const ThumbnailImage({
     super.key,
@@ -57,6 +58,16 @@ class ThumbnailImage extends StatefulWidget {
   static final Map<String, int> _landed = <String, int>{};
   static final Map<String, Set<VoidCallback>> _landedListeners =
       <String, Set<VoidCallback>>{};
+
+  /// Decode widths: few sizes share cache entries, and 480 is the source
+  /// JPEG width, so decoding larger is wasted.
+  static const List<int> decodeBuckets = <int>[160, 240, 360, 480];
+
+  /// The smallest bucket covering [logicalWidth] at [dpr] (480 at most).
+  static int decodeWidthFor(double logicalWidth, double dpr) {
+    final px = logicalWidth * dpr;
+    return decodeBuckets.firstWhere((b) => b >= px, orElse: () => 480);
+  }
 
   /// Whether [videoId]'s JPEG was fetched since launch.
   static bool hasLanded(String videoId) => _landed.containsKey(videoId);
@@ -166,7 +177,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
     }
 
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cacheWidth = (targetLogicalWidth * dpr).round().clamp(140, 960);
+    final cacheWidth = ThumbnailImage.decodeWidthFor(targetLogicalWidth, dpr);
     final file = File(p.join(thumbsDirPath, '$videoId.jpg'));
     final provider = ResizeImage(FileImage(file), width: cacheWidth);
     ThumbnailImage._registerProvider(videoId, provider);

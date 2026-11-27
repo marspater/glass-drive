@@ -43,6 +43,9 @@ double _r(double v) => (v * 100).roundToDouble() / 100;
 ///
 /// `frame` is max(build, raster) per frame: the thread that set the pace.
 /// `over_budget_pct` counts frames whose build OR raster exceeded 16.7 ms.
+/// `frame_sum` is build + raster per frame (the acceptance metric), and
+/// `under_budget_sum_pct` the share of frames whose sum fits 16.7 ms (0 when
+/// there are no frames, so a gate cannot pass on an empty run).
 Map<String, Object> summarizeFrames(
   List<double> buildMs,
   List<double> rasterMs,
@@ -53,11 +56,17 @@ Map<String, Object> summarizeFrames(
       buildMs[i] > rasterMs[i] ? buildMs[i] : rasterMs[i],
   ];
   final over = frame.where((f) => f > kFrameBudgetMs).length;
+  final sum = <double>[
+    for (var i = 0; i < buildMs.length; i++) buildMs[i] + rasterMs[i],
+  ];
+  final underSum = sum.where((f) => f <= kFrameBudgetMs).length;
   return <String, Object>{
     'frames': frame.length,
     'build': _dist(buildMs),
     'raster': _dist(rasterMs),
     'frame': _dist(frame),
     'over_budget_pct': frame.isEmpty ? 0.0 : _r(over / frame.length * 100),
+    'frame_sum': _dist(sum),
+    'under_budget_sum_pct': sum.isEmpty ? 0.0 : _r(underSum / sum.length * 100),
   };
 }
