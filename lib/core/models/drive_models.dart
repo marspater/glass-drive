@@ -37,6 +37,228 @@ enum VideoSort {
   const VideoSort(this.apiKey, this.label);
   final String apiKey;
   final String label;
+
+  static VideoSort fromApiKey(String? key) {
+    for (final value in VideoSort.values) {
+      if (value.apiKey == key) return value;
+    }
+    return VideoSort.modifiedDesc;
+  }
+}
+
+enum AppThemeMode {
+  system('system', 'System'),
+  light('light', 'Light'),
+  dark('dark', 'Dark');
+
+  const AppThemeMode(this.apiKey, this.label);
+  final String apiKey;
+  final String label;
+
+  static AppThemeMode fromApiKey(String? key) {
+    for (final value in AppThemeMode.values) {
+      if (value.apiKey == key) return value;
+    }
+    return AppThemeMode.system;
+  }
+}
+
+/// Persisted UI layout and view preferences stored in SQLite `meta`.
+class UiPreferences {
+  const UiPreferences({
+    this.themeMode = AppThemeMode.system,
+    this.sidebarWidth = defaultSidebarWidth,
+    this.cardMinWidth = defaultCardMinWidth,
+    this.defaultSort = VideoSort.modifiedDesc,
+    this.recursiveDefault = false,
+  });
+
+  factory UiPreferences.fromJson(Map<String, dynamic> json) {
+    final rawSidebar = json['sidebarWidth'];
+    final rawCard = json['cardMinWidth'];
+    return UiPreferences(
+      themeMode: AppThemeMode.fromApiKey(json['themeMode'] as String?),
+      sidebarWidth: (rawSidebar is num ? rawSidebar.toDouble() : defaultSidebarWidth)
+          .clamp(minSidebarWidth, maxSidebarWidth),
+      cardMinWidth: (rawCard is num ? rawCard.toDouble() : defaultCardMinWidth)
+          .clamp(minCardWidth, maxCardWidth),
+      defaultSort: VideoSort.fromApiKey(json['defaultSort'] as String?),
+      recursiveDefault: (json['recursiveDefault'] as bool?) ?? false,
+    );
+  }
+
+  static const double defaultSidebarWidth = 264.0;
+  static const double minSidebarWidth = 200.0;
+  static const double maxSidebarWidth = 420.0;
+  static const double defaultCardMinWidth = 240.0;
+  static const double minCardWidth = 160.0;
+  static const double maxCardWidth = 360.0;
+
+  final AppThemeMode themeMode;
+  final double sidebarWidth;
+  final double cardMinWidth;
+  final VideoSort defaultSort;
+  final bool recursiveDefault;
+
+  UiPreferences copyWith({
+    AppThemeMode? themeMode,
+    double? sidebarWidth,
+    double? cardMinWidth,
+    VideoSort? defaultSort,
+    bool? recursiveDefault,
+  }) {
+    return UiPreferences(
+      themeMode: themeMode ?? this.themeMode,
+      sidebarWidth: (sidebarWidth ?? this.sidebarWidth).clamp(
+        minSidebarWidth,
+        maxSidebarWidth,
+      ),
+      cardMinWidth: (cardMinWidth ?? this.cardMinWidth).clamp(
+        minCardWidth,
+        maxCardWidth,
+      ),
+      defaultSort: defaultSort ?? this.defaultSort,
+      recursiveDefault: recursiveDefault ?? this.recursiveDefault,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'themeMode': themeMode.apiKey,
+    'sidebarWidth': sidebarWidth,
+    'cardMinWidth': cardMinWidth,
+    'defaultSort': defaultSort.apiKey,
+    'recursiveDefault': recursiveDefault,
+  };
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other is UiPreferences &&
+            other.themeMode == themeMode &&
+            (other.sidebarWidth - sidebarWidth).abs() < 0.01 &&
+            (other.cardMinWidth - cardMinWidth).abs() < 0.01 &&
+            other.defaultSort == defaultSort &&
+            other.recursiveDefault == recursiveDefault);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    themeMode,
+    sidebarWidth.round(),
+    cardMinWidth.round(),
+    defaultSort,
+    recursiveDefault,
+  );
+}
+
+/// Installed macOS application capable of opening a file via LaunchServices.
+class OpenWithApp {
+  const OpenWithApp({
+    required this.name,
+    required this.path,
+    this.bundleId = '',
+    this.isDefault = false,
+  });
+
+  factory OpenWithApp.fromMap(Map<Object?, Object?> raw) {
+    return OpenWithApp(
+      name: (raw['name'] as String?) ?? '',
+      path: (raw['path'] as String?) ?? '',
+      bundleId: (raw['bundleId'] as String?) ?? '',
+      isDefault: (raw['isDefault'] as bool?) ?? false,
+    );
+  }
+
+  final String name;
+  final String path;
+  final String bundleId;
+  final bool isDefault;
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+    'name': name,
+    'path': path,
+    'bundleId': bundleId,
+    'isDefault': isDefault,
+  };
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other is OpenWithApp &&
+            other.name == name &&
+            other.path == path &&
+            other.bundleId == bundleId &&
+            other.isDefault == isDefault);
+  }
+
+  @override
+  int get hashCode => Object.hash(name, path, bundleId, isDefault);
+}
+
+/// Entry descriptor for presenting a native AppKit `NSMenu` context menu.
+class NativeMenuEntry {
+  const NativeMenuEntry({
+    this.id = '',
+    this.title = '',
+    this.enabled = true,
+    this.isSeparator = false,
+    this.shortcut,
+  });
+
+  const NativeMenuEntry.separator({this.id = ''})
+    : title = '',
+      enabled = false,
+      isSeparator = true,
+      shortcut = null;
+
+  final String id;
+  final String title;
+  final bool enabled;
+  final bool isSeparator;
+  final String? shortcut;
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+    'id': id,
+    'title': title,
+    'enabled': enabled,
+    'isSeparator': isSeparator,
+    if (shortcut != null) 'shortcut': shortcut,
+  };
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other is NativeMenuEntry &&
+            other.id == id &&
+            other.title == title &&
+            other.enabled == enabled &&
+            other.isSeparator == isSeparator &&
+            other.shortcut == shortcut);
+  }
+
+  @override
+  int get hashCode => Object.hash(id, title, enabled, isSeparator, shortcut);
+}
+
+/// Result of checking a mounted file for external edits or re-linking.
+class ExternalEditStatus {
+  const ExternalEditStatus({
+    required this.fileId,
+    required this.localPath,
+    required this.modifiedExternally,
+    this.localSize,
+    this.localModifiedTime,
+    this.localMd5,
+    this.relinked = false,
+  });
+
+  final String fileId;
+  final String localPath;
+  final bool modifiedExternally;
+  final int? localSize;
+  final String? localModifiedTime;
+  final String? localMd5;
+  final bool relinked;
 }
 
 /// The "Type" filter chip: which kinds of file a query returns.
@@ -177,6 +399,8 @@ class DriveFile {
 
   bool get isVideo => mimeType.startsWith('video/');
   bool get isImage => mimeType.startsWith('image/');
+  bool get isGoogleWorkspaceFile =>
+      mimeType.startsWith('application/vnd.google-apps.');
   bool get isPortrait => height > width && width > 0;
   bool get hasThumb => thumbStatus == 'ok';
 

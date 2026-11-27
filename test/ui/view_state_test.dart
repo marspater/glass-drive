@@ -216,6 +216,19 @@ void main() {
       controller.setDensity(d);
       await tester.pumpAndSettle();
       expect(meta(), closeTo(SubfolderMosaicCard.metaHeightFor(d), 0.01));
+      // The name row's own padding follows the density too, so the label
+      // fits the height the grid reserves for it.
+      final rowPad = tester
+          .widgetList<Padding>(
+            find.ancestor(
+              of: find.byIcon(Icons.folder_rounded).first,
+              matching: find.byType(Padding),
+            ),
+          )
+          .map((w) => w.padding)
+          .whereType<EdgeInsets>()
+          .firstWhere((e) => e.left == GlassSpace.md);
+      expect(rowPad.vertical / 2, d.metaInset);
       if (others.evaluate().isNotEmpty) {
         expect(gap(), closeTo(d.gridSpacing, 0.5));
       }

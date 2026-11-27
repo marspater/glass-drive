@@ -927,6 +927,143 @@ class LibraryDatabase {
     });
   }
 
+  UiPreferences getUiPreferences() {
+    return withSqliteBusyRetry(() {
+      final rows = _conn.select(
+        "SELECT value FROM meta WHERE key = 'ui_preferences'",
+      );
+      if (rows.isEmpty) return const UiPreferences();
+      final raw = rows.first['value'] as String?;
+      if (raw == null || raw.isEmpty) return const UiPreferences();
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          return UiPreferences.fromJson(decoded);
+        }
+      } catch (_) {
+        // Ignore malformed JSON and fall back to defaults.
+      }
+      return const UiPreferences();
+    });
+  }
+
+  void saveUiPreferences(UiPreferences prefs) {
+    withSqliteBusyRetry(() {
+      _conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES('ui_preferences', ?)",
+        [jsonEncode(prefs.toJson())],
+      );
+    });
+  }
+
+  DriveFile? findFileByRelPath(String relPath) {
+    if (relPath.isEmpty) return null;
+    return withSqliteBusyRetry(() {
+      final exact = _conn.select(
+        'SELECT $_fileCols FROM $_fileFrom '
+        'WHERE f.rel_path = ? AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
+        [relPath],
+      );
+      if (exact.isNotEmpty) return _videoFromRow(exact.first);
+      final nocase = _conn.select(
+        'SELECT $_fileCols FROM $_fileFrom '
+        'WHERE f.rel_path = ? COLLATE NOCASE AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
+        [relPath],
+      );
+      return nocase.isNotEmpty ? _videoFromRow(nocase.first) : null;
+    });
+  }
+
+  DriveFile? findFileByMd5(String md5) {
+    if (md5.isEmpty) return null;
+    return withSqliteBusyRetry(() {
+      final rows = _conn.select(
+        'SELECT $_fileCols FROM $_fileFrom '
+        'WHERE f.md5 = ? COLLATE NOCASE AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
+        [md5],
+      );
+      return rows.isNotEmpty ? _videoFromRow(rows.first) : null;
+    });
+  }
+
+  DriveFile? findFileByNameAndSizeOrModTime(
+    String name, {
+    int? size,
+    String? modifiedTime,
+  }) {
+    if (name.isEmpty) return null;
+    return withSqliteBusyRetry(() {
+      if (modifiedTime != null && modifiedTime.isNotEmpty) {
+        final byMod = _conn.select(
+          'SELECT $_fileCols FROM $_fileFrom '
+          'WHERE f.name = ? COLLATE NOCASE AND f.modified_time = ? '
+          'AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
+          [name, modifiedTime],
+        );
+        if (byMod.isNotEmpty) return _videoFromRow(byMod.first);
+      }
+      if (size != null && size > 0) {
+        final bySize = _conn.select(
+          'SELECT $_fileCols FROM $_fileFrom '
+          'WHERE f.name = ? COLLATE NOCASE AND f.size = ? '
+          'AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
+          [name, size],
+        );
+        if (bySize.isNotEmpty) return _videoFromRow(bySize.first);
+      }
+      return null;
+    });
+  }
+
+  DriveFile? findFileById(String fileId) {
+    if (fileId.isEmpty) return null;
+    return withSqliteBusyRetry(() {
+      final rows = _conn.select(
+        'SELECT $_fileCols FROM $_fileFrom WHERE f.id = ? LIMIT 1',
+        [fileId],
+      );
+      return rows.isNotEmpty ? _videoFromRow(rows.first) : null;
+    });
+  }
+
+  void updateFileExternalMetadata({
+    required String fileId,
+    String? relPath,
+    int? size,
+    String? modifiedTime,
+    String? md5,
+  }) {
+    if (fileId.isEmpty) return;
+    withSqliteBusyRetry(() {
+      final sets = <String>[];
+      final args = <Object?>[];
+      if (relPath != null && relPath.isNotEmpty) {
+        sets.add('rel_path = ?');
+        args.add(relPath);
+        sets.add('name = ?');
+        args.add(p.basename(relPath));
+      }
+      if (size != null) {
+        sets.add('size = ?');
+        args.add(size);
+      }
+      if (modifiedTime != null && modifiedTime.isNotEmpty) {
+        sets.add('modified_time = ?');
+        args.add(modifiedTime);
+      }
+      if (md5 != null && md5.isNotEmpty) {
+        sets.add('md5 = ?');
+        args.add(md5);
+      }
+      if (sets.isEmpty) return;
+      args.add(fileId);
+      _conn.execute(
+        'UPDATE files SET ${sets.join(', ')} WHERE id = ?',
+        args,
+      );
+    });
+  }
+
   void close() {
     _db?.close();
     _db = null;

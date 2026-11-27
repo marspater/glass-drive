@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
@@ -310,6 +311,188 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   Future<void> saveViewPrefs(Map<String, Object?> prefs) async {
     _db.saveViewPrefs(prefs);
+  }
+
+  @override
+  Future<UiPreferences> getUiPreferences() async {
+    return _db.getUiPreferences();
+  }
+
+  @override
+  Future<void> saveUiPreferences(UiPreferences prefs) async {
+    _db.saveUiPreferences(prefs);
+  }
+
+  @override
+  Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) async {
+    if (!file.inMyDrive || file.relPath.isEmpty) return null;
+    final localPath = await resolveLocalFilePath(file.relPath);
+    if (localPath == null || localPath.isEmpty) return null;
+
+    final snap = await Isolate.run(() => _probeLocalFile(localPath, computeMd5: file.md5 != null && file.md5!.isNotEmpty));
+    if (snap == null) return null;
+
+    final indexedTime = DateTime.tryParse(file.modifiedTime)?.toUtc();
+    final localTime = snap.modifiedUtc;
+    final timeChanged =
+        indexedTime == null ||
+        localTime.difference(indexedTime).inSeconds.abs() > 2;
+    final sizeChanged = snap.size != file.size;
+    final md5Changed =
+        snap.md5 != null &&
+        file.md5 != null &&
+        file.md5!.isNotEmpty &&
+        snap.md5!.toLowerCase() != file.md5!.toLowerCase();
+
+    final modifiedExternally = sizeChanged || timeChanged || md5Changed;
+    if (modifiedExternally) {
+      _db.updateFileExternalMetadata(
+        fileId: file.id,
+        size: snap.size,
+        modifiedTime: snap.modifiedUtc.toIso8601String(),
+        md5: snap.md5,
+      );
+    }
+
+    return ExternalEditStatus(
+      fileId: file.id,
+      localPath: localPath,
+      modifiedExternally: modifiedExternally,
+      localSize: snap.size,
+      localModifiedTime: snap.modifiedUtc.toIso8601String(),
+      localMd5: snap.md5,
+      relinked: modifiedExternally,
+    );
+  }
+
+  @override
+  Future<DriveFile?> relinkLocalFile(String localPath) async {
+    if (localPath.isEmpty) return null;
+    final mountAbs = p.normalize(p.absolute(_mountDirPath));
+    final targetAbs = p.normalize(p.absolute(localPath));
+
+    String? relPathInMount;
+    if (p.isWithin(mountAbs, targetAbs)) {
+      relPathInMount = p.relative(targetAbs, from: mountAbs).replaceAll('\\', '/');
+      final byPath = _db.findFileByRelPath(relPathInMount);
+      if (byPath != null) {
+        final snap = await Isolate.run(() => _probeLocalFile(targetAbs, computeMd5: false));
+        if (snap != null) {
+          final indexedTime = DateTime.tryParse(byPath.modifiedTime)?.toUtc();
+          final timeDiff =
+              indexedTime == null ||
+              snap.modifiedUtc.difference(indexedTime).inSeconds.abs() > 2;
+          if (snap.size != byPath.size || timeDiff) {
+            _db.updateFileExternalMetadata(
+              fileId: byPath.id,
+              size: snap.size,
+              modifiedTime: snap.modifiedUtc.toIso8601String(),
+            );
+            return _db.findFileById(byPath.id) ?? byPath;
+          }
+        }
+        return byPath;
+      }
+    }
+
+    final snap = await Isolate.run(() => _probeLocalFile(targetAbs, computeMd5: true));
+    if (snap == null) return null;
+
+    DriveFile? match;
+    if (snap.md5 != null && snap.md5!.isNotEmpty) {
+      match = _db.findFileByMd5(snap.md5!);
+    }
+    match ??= _db.findFileByNameAndSizeOrModTime(
+      p.basename(targetAbs),
+      size: snap.size,
+      modifiedTime: snap.modifiedUtc.toIso8601String(),
+    );
+    if (match == null) return null;
+
+    _db.updateFileExternalMetadata(
+      fileId: match.id,
+      relPath: relPathInMount,
+      size: snap.size,
+      modifiedTime: snap.modifiedUtc.toIso8601String(),
+      md5: snap.md5,
+    );
+    return _db.findFileById(match.id) ?? match;
+  }
+
+  @override
+  Future<int> uploadLocalFiles(
+    List<String> localPaths, {
+    String targetFolderRelPath = '',
+  }) async {
+    if (localPaths.isEmpty) return 0;
+    final mountAbs = p.normalize(p.absolute(_mountDirPath));
+    return Isolate.run(() {
+      final mountDir = Directory(mountAbs);
+      if (!mountDir.existsSync()) return 0;
+
+      final destDirPath = targetFolderRelPath.trim().isEmpty
+          ? mountAbs
+          : p.normalize(p.join(mountAbs, targetFolderRelPath.trim()));
+      if (destDirPath != mountAbs && !p.isWithin(mountAbs, destDirPath)) {
+        return 0;
+      }
+      final destDir = Directory(destDirPath);
+      if (!destDir.existsSync()) {
+        destDir.createSync(recursive: true);
+      }
+
+      var copied = 0;
+      for (final rawPath in localPaths) {
+        if (rawPath.isEmpty) continue;
+        final srcFile = File(rawPath);
+        if (!srcFile.existsSync()) continue;
+        final destFile = _uniqueDestinationFile(destDirPath, p.basename(rawPath));
+        try {
+          srcFile.copySync(destFile.path);
+          copied++;
+        } on FileSystemException {
+          // Skip files that fail to copy.
+        }
+      }
+      return copied;
+    });
+  }
+
+  static File _uniqueDestinationFile(String dirPath, String fileName) {
+    var candidate = File(p.join(dirPath, fileName));
+    if (!candidate.existsSync()) return candidate;
+    final stem = p.basenameWithoutExtension(fileName);
+    final ext = p.extension(fileName);
+    for (var i = 1; i < 1000; i++) {
+      candidate = File(p.join(dirPath, '$stem ($i)$ext'));
+      if (!candidate.existsSync()) return candidate;
+    }
+    return candidate;
+  }
+
+  static ({int size, DateTime modifiedUtc, String? md5})? _probeLocalFile(
+    String path, {
+    required bool computeMd5,
+  }) {
+    try {
+      final file = File(path);
+      if (!file.existsSync()) return null;
+      final stat = file.statSync();
+      String? md5;
+      if (computeMd5 && stat.size <= 256 * 1024 * 1024) {
+        final md5Bin = File('/sbin/md5');
+        if (md5Bin.existsSync()) {
+          final res = Process.runSync('/sbin/md5', <String>['-q', path]);
+          if (res.exitCode == 0) {
+            final out = (res.stdout as String).trim();
+            if (out.isNotEmpty) md5 = out;
+          }
+        }
+      }
+      return (size: stat.size, modifiedUtc: stat.modified.toUtc(), md5: md5);
+    } on FileSystemException {
+      return null;
+    }
   }
 
   @override

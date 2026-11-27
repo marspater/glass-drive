@@ -18,6 +18,12 @@ Widget _frost(ImageFilter filter, Widget child) =>
     _perfNoFrost ? child : BackdropFilter(filter: filter, child: child);
 
 class MacosHostBridge implements HostPlatformBridge {
+  MacosHostBridge() {
+    if (_useNativePlatformViews) {
+      _methodChannel.setMethodCallHandler(_handleMethodCall);
+    }
+  }
+
   static const MethodChannel _methodChannel = MethodChannel(
     'drive_glass/host_bridge',
   );
@@ -29,8 +35,33 @@ class MacosHostBridge implements HostPlatformBridge {
   );
   static const String _glassViewType = 'drive_glass/glass_surface';
 
+  final StreamController<List<String>> _droppedFilesController =
+      StreamController<List<String>>.broadcast();
   Stream<int>? _accentColorStream;
   Stream<P3ColorData>? _accentColorP3Stream;
+
+  Future<dynamic> _handleMethodCall(MethodCall call) async {
+    if (call.method == 'onFilesDropped') {
+      final raw = call.arguments;
+      List<Object?>? items;
+      if (raw is List) {
+        items = raw;
+      } else if (raw is Map && raw['filePaths'] is List) {
+        items = raw['filePaths'] as List<Object?>;
+      }
+      if (items != null) {
+        final paths = items
+            .whereType<String>()
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList(growable: false);
+        if (paths.isNotEmpty && !_droppedFilesController.isClosed) {
+          _droppedFilesController.add(paths);
+        }
+      }
+    }
+    return null;
+  }
 
   bool get _isFlutterTest =>
       Platform.environment.containsKey('FLUTTER_TEST') ||
@@ -144,6 +175,216 @@ class MacosHostBridge implements HostPlatformBridge {
         <String, dynamic>{'filePath': filePath},
       );
     } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  @override
+  Future<void> showQuickLookFiles(
+    List<String> filePaths, {
+    int initialIndex = 0,
+  }) async {
+    final clean = filePaths.where((p) => p.isNotEmpty).toList(growable: false);
+    if (!_useNativePlatformViews || clean.isEmpty) return;
+    final safeIndex = initialIndex.clamp(0, clean.length - 1);
+    try {
+      await _methodChannel.invokeMethod<void>(
+        'showQuickLook',
+        <String, dynamic>{'filePaths': clean, 'initialIndex': safeIndex},
+      );
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  @override
+  Future<List<OpenWithApp>> getOpenWithApps(String filePath) async {
+    if (!_useNativePlatformViews || filePath.isEmpty) {
+      return const <OpenWithApp>[];
+    }
+    try {
+      final raw = await _methodChannel.invokeMethod<List<Object?>>(
+        'getOpenWithApps',
+        <String, dynamic>{'filePath': filePath},
+      );
+      if (raw == null) return const <OpenWithApp>[];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(OpenWithApp.fromMap)
+          .where((app) => app.path.isNotEmpty)
+          .toList(growable: false);
+    } on MissingPluginException {
+      return const <OpenWithApp>[];
+    } on PlatformException {
+      return const <OpenWithApp>[];
+    }
+  }
+
+  @override
+  Future<bool> openWithApp(String filePath, String appPath) async {
+    if (!_useNativePlatformViews || filePath.isEmpty || appPath.isEmpty) {
+      return false;
+    }
+    try {
+      final opened = await _methodChannel.invokeMethod<bool>(
+        'openWithApp',
+        <String, dynamic>{'filePath': filePath, 'appPath': appPath},
+      );
+      return opened ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<String?> showNativeContextMenu({
+    required Offset position,
+    required List<NativeMenuEntry> items,
+    List<OpenWithApp> openWithApps = const <OpenWithApp>[],
+  }) async {
+    if (!_useNativePlatformViews) return null;
+    try {
+      return await _methodChannel.invokeMethod<String>(
+        'showContextMenu',
+        <String, dynamic>{
+          'x': position.dx,
+          'y': position.dy,
+          'items': items.map((e) => e.toMap()).toList(growable: false),
+          'openWithApps': openWithApps
+              .map((a) => a.toMap())
+              .toList(growable: false),
+        },
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> startFileDrag(List<String> filePaths) async {
+    final clean = filePaths.where((p) => p.isNotEmpty).toList(growable: false);
+    if (!_useNativePlatformViews || clean.isEmpty) return false;
+    try {
+      final started = await _methodChannel.invokeMethod<bool>(
+        'startFileDrag',
+        <String, dynamic>{'filePaths': clean},
+      );
+      return started ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Stream<List<String>> get droppedFilesStream => _droppedFilesController.stream;
+
+  @override
+  Future<bool> copyFilesToPasteboard(List<String> filePaths) async {
+    final clean = filePaths.where((p) => p.isNotEmpty).toList(growable: false);
+    if (!_useNativePlatformViews || clean.isEmpty) return false;
+    try {
+      final copied = await _methodChannel.invokeMethod<bool>(
+        'copyFilesToPasteboard',
+        <String, dynamic>{'filePaths': clean},
+      );
+      return copied ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<List<String>> readFilesFromPasteboard() async {
+    if (!_useNativePlatformViews) return const <String>[];
+    try {
+      final raw = await _methodChannel.invokeMethod<List<Object?>>(
+        'readFilesFromPasteboard',
+      );
+      if (raw == null) return const <String>[];
+      return raw
+          .whereType<String>()
+          .where((p) => p.isNotEmpty)
+          .toList(growable: false);
+    } on MissingPluginException {
+      return const <String>[];
+    } on PlatformException {
+      return const <String>[];
+    }
+  }
+
+  @override
+  Future<List<String>> pickFilesForUpload({
+    bool allowDirectories = false,
+    bool allowMultiple = true,
+  }) async {
+    if (!_useNativePlatformViews) return const <String>[];
+    try {
+      final raw = await _methodChannel.invokeMethod<List<Object?>>(
+        'pickFilesForUpload',
+        <String, dynamic>{
+          'allowDirectories': allowDirectories,
+          'allowMultiple': allowMultiple,
+        },
+      );
+      if (raw == null) return const <String>[];
+      return raw
+          .whereType<String>()
+          .where((p) => p.isNotEmpty)
+          .toList(growable: false);
+    } on MissingPluginException {
+      return const <String>[];
+    } on PlatformException {
+      return const <String>[];
+    }
+  }
+
+  @override
+  Future<String?> pickDownloadDirectory() async {
+    if (!_useNativePlatformViews) return null;
+    try {
+      final picked = await _methodChannel.invokeMethod<String>(
+        'pickDownloadDirectory',
+      );
+      if (picked == null || picked.isEmpty) return null;
+      return picked;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> sendTaskNotification({
+    required String title,
+    required String body,
+    String? identifier,
+  }) async {
+    if (!_useNativePlatformViews || title.trim().isEmpty) return;
+    try {
+      await _methodChannel.invokeMethod<void>(
+        'sendUserNotification',
+        <String, dynamic>{
+          'title': title,
+          'body': body,
+          'identifier': ?identifier,
+        },
+      );
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
       return;
     }
   }

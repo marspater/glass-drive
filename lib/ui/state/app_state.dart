@@ -78,7 +78,7 @@ typedef ConflictPrompt = Future<ConflictPromptAnswer?> Function(
 /// settings, banners). Narrower signals: [toasts], [hudVisible],
 /// [transferTicks] (every transfer change, byte progress included) and
 /// [activeBrowser].
-class AppState extends ChangeNotifier {
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
   AppState({
     required this.libraryService,
     required this.hostBridge,
@@ -90,11 +90,18 @@ class AppState extends ChangeNotifier {
     this.remountCheck,
     this.createFileServices,
     Future<List<String>> Function()? chooseUploadItems,
-  }) : _syncStatus = libraryService.currentSyncStatus,
+    ThemeMode? initialThemeMode,
+  }) : _initialThemeMode = initialThemeMode,
+       themeModeNotifier = ValueNotifier<ThemeMode>(
+         initialThemeMode ?? ThemeMode.system,
+       ),
+       _syncStatus = libraryService.currentSyncStatus,
        _chooseUploadItems = chooseUploadItems ?? open_panel.chooseUploadItems {
     _browsers.add(BrowserState(this));
     activeBrowser = ValueNotifier<BrowserState>(_browsers.first);
   }
+
+  final ThemeMode? _initialThemeMode;
 
   final DriveLibraryService libraryService;
   final HostPlatformBridge hostBridge;
@@ -134,6 +141,9 @@ class AppState extends ChangeNotifier {
   DiagnosticsSource? diagnostics;
 
   static const Duration syncAutoDismissDuration = Duration(seconds: 4);
+  static const double minSidebarWidth = UiPreferences.minSidebarWidth;
+  static const double maxSidebarWidth = UiPreferences.maxSidebarWidth;
+  static const double defaultSidebarWidth = UiPreferences.defaultSidebarWidth;
 
   /// Dedicated Display P3 accent notifier — consumed ONLY at the `MaterialApp`
   /// root so selection, search, scroll, or sync updates never rebuild themes.
@@ -141,9 +151,13 @@ class AppState extends ChangeNotifier {
     DriveGlassPalette.defaultAccentP3,
   );
 
+  /// Dedicated appearance mode notifier consumed at the `MaterialApp` root.
+  final ValueNotifier<ThemeMode> themeModeNotifier;
+
   StreamSubscription<P3ColorData>? _accentP3Sub;
   StreamSubscription<int>? _accentArgbSub;
   StreamSubscription<SyncStatus>? _syncSub;
+  StreamSubscription<List<String>>? _droppedFilesSub;
 
   Timer? _syncAutoDismissTimer;
   final Map<int, Timer> _toastTimers = <int, Timer>{};
@@ -167,6 +181,8 @@ class AppState extends ChangeNotifier {
 
   bool _disposed = false;
   bool _wasSyncRunning = false;
+  bool _observerRegistered = false;
+  AppLifecycleState _appLifecycleState = AppLifecycleState.resumed;
 
   FolderTreeResult? _folderTree;
   final Set<String> _expandedFolderIds = <String>{};
@@ -176,12 +192,16 @@ class AppState extends ChangeNotifier {
 
   /// Live download tasks plus cancelled ones, in first-seen order.
   final Map<int, TaskRecord> _transfers = <int, TaskRecord>{};
+  final Map<int, TaskState> _previousTransferStates = <int, TaskState>{};
   int _transfersSig = 0;
   int _transfersShape = 0;
   bool _thumbsBusy = false;
   Timer? _thumbsSettledTimer;
   bool _rcRemountNeeded = false;
+  final Map<String, DriveFile> _openedExternalFiles = <String, DriveFile>{};
   RcloneBackendSettings _backendSettings = RcloneBackendSettings.defaults();
+  UiPreferences _uiPreferences = const UiPreferences();
+  double _sidebarWidth = defaultSidebarWidth;
   List<String> _availableRemotes = const <String>['gdrive'];
   String _recentMountLogs = '';
   MountApplyResult? _lastApplyResult;
@@ -231,6 +251,14 @@ class AppState extends ChangeNotifier {
   String? loadError;
 
   Color get accentColor => accentColorNotifier.value;
+  ThemeMode get themeMode => themeModeNotifier.value;
+  double get sidebarWidth => _sidebarWidth;
+  UiPreferences get uiPreferences => _uiPreferences;
+  bool get isAppInBackground =>
+      _appLifecycleState == AppLifecycleState.inactive ||
+      _appLifecycleState == AppLifecycleState.hidden ||
+      _appLifecycleState == AppLifecycleState.paused ||
+      _appLifecycleState == AppLifecycleState.detached;
   FolderTreeResult? get folderTree => _folderTree;
   Set<String> get expandedFolderIds =>
       Set<String>.unmodifiable(_expandedFolderIds);
@@ -381,8 +409,14 @@ class AppState extends ChangeNotifier {
         onInactive: flushViewPrefs,
         onDetach: flushViewPrefs,
       );
+      WidgetsBinding.instance.addObserver(this);
+      _observerRegistered = true;
+      _appLifecycleState =
+          WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     } on FlutterError {
       // Plain unit tests run without a widgets binding.
+    } catch (_) {
+      // Safe fallback when invoked without a WidgetsBinding in pure unit tests.
     }
     _accentP3Sub = hostBridge.accentColorP3Changes.listen((p3) {
       _applyAccentColor(colorFromP3Data(p3));
@@ -395,6 +429,10 @@ class AppState extends ChangeNotifier {
 
     _syncSub = libraryService.syncStatusStream.listen(_handleSyncStatus);
     taskCentre.addListener(_onTasksChanged);
+    _droppedFilesSub = hostBridge.droppedFilesStream.listen((paths) {
+      if (_disposed) return;
+      unawaited(handleDroppedFiles(paths));
+    });
 
     try {
       final p3 = await hostBridge.getAccentColorP3();
@@ -421,6 +459,7 @@ class AppState extends ChangeNotifier {
     try {
       await loadBackendSettings();
       await libraryService.initialize();
+      await _loadUiPreferences();
       await loadViewPrefs();
       _attachFileServices();
       await Future.wait<void>(<Future<void>>[
@@ -475,6 +514,130 @@ class AppState extends ChangeNotifier {
       await fileOps?.recoverAtLaunch();
     } catch (e) {
       AppLogger.instance.warn('GalleryController', 'Op recovery failed', e);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appLifecycleState = state;
+    if (state == AppLifecycleState.resumed && _openedExternalFiles.isNotEmpty) {
+      unawaited(checkPendingExternalEdits());
+    }
+  }
+
+  static ThemeMode _themeModeFromAppTheme(AppThemeMode mode) => switch (mode) {
+    AppThemeMode.system => ThemeMode.system,
+    AppThemeMode.light => ThemeMode.light,
+    AppThemeMode.dark => ThemeMode.dark,
+  };
+
+  static AppThemeMode _appThemeFromThemeMode(ThemeMode mode) => switch (mode) {
+    ThemeMode.system => AppThemeMode.system,
+    ThemeMode.light => AppThemeMode.light,
+    ThemeMode.dark => AppThemeMode.dark,
+  };
+
+  Future<void> _loadUiPreferences() async {
+    try {
+      final prefs = await libraryService.getUiPreferences();
+      if (_disposed) return;
+      _uiPreferences = prefs;
+      _sidebarWidth = prefs.sidebarWidth.clamp(minSidebarWidth, maxSidebarWidth);
+      browser.applyUiPreferences(prefs);
+      if (_initialThemeMode == null) {
+        final loadedTheme = _themeModeFromAppTheme(prefs.themeMode);
+        if (themeModeNotifier.value != loadedTheme) {
+          themeModeNotifier.value = loadedTheme;
+        }
+      }
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Load UI preferences failed',
+        e,
+      );
+    }
+  }
+
+  Future<void> _persistUiPreferences() async {
+    if (_disposed) return;
+    try {
+      await libraryService.saveUiPreferences(_uiPreferences);
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Save UI preferences failed',
+        e,
+      );
+    }
+  }
+
+  void updateUiPreferences({
+    VideoSort? defaultSort,
+    bool? recursiveDefault,
+    double? cardMinWidth,
+  }) {
+    _uiPreferences = _uiPreferences.copyWith(
+      defaultSort: defaultSort,
+      recursiveDefault: recursiveDefault,
+      cardMinWidth: cardMinWidth,
+    );
+    unawaited(_persistUiPreferences());
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    final appMode = _appThemeFromThemeMode(mode);
+    final changed =
+        themeModeNotifier.value != mode || _uiPreferences.themeMode != appMode;
+    if (!changed) return;
+    themeModeNotifier.value = mode;
+    _uiPreferences = _uiPreferences.copyWith(themeMode: appMode);
+    _notify();
+    await _persistUiPreferences();
+  }
+
+  void setSidebarWidth(double width) {
+    final clamped = width.clamp(minSidebarWidth, maxSidebarWidth);
+    if ((clamped - _sidebarWidth).abs() < 0.5) return;
+    _sidebarWidth = clamped;
+    _uiPreferences = _uiPreferences.copyWith(sidebarWidth: clamped);
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
+
+  void _notifyDownloadIfBackground(TaskRecord t) {
+    final prev = _previousTransferStates[t.id];
+    final transitionedToDone =
+        t.state == TaskState.done &&
+        (prev == null || prev == TaskState.running || prev == TaskState.queued);
+    final transitionedToError =
+        t.state == TaskState.failed &&
+        (prev == null || prev == TaskState.running || prev == TaskState.queued);
+    if (isAppInBackground) {
+      final fileId = t.args['fileId'] as String? ?? '${t.id}';
+      final name = t.args['name'] as String? ?? fileId;
+      if (transitionedToDone) {
+        unawaited(
+          hostBridge.sendTaskNotification(
+            title: 'Download Complete',
+            body: '$name finished downloading.',
+            identifier: 'download_$fileId',
+          ),
+        );
+      } else if (transitionedToError) {
+        unawaited(
+          hostBridge.sendTaskNotification(
+            title: 'Download Failed',
+            body: t.error ?? 'Failed to download $name.',
+            identifier: 'download_err_$fileId',
+          ),
+        );
+      }
+    }
+    if (t.state.isTerminal) {
+      _previousTransferStates.remove(t.id);
+    } else {
+      _previousTransferStates[t.id] = t.state;
     }
   }
 
@@ -535,6 +698,29 @@ class AppState extends ChangeNotifier {
         status.updatedThumbVideoIds.isEmpty;
     if (finishedNow && !nothingChanged) {
       unawaited(refreshAllAfterSync());
+    }
+    if (finishedNow && isAppInBackground) {
+      if (status.phase == SyncPhase.done && !nothingChanged) {
+        unawaited(
+          hostBridge.sendTaskNotification(
+            title: 'Glass Drive Sync Complete',
+            body: status.message.isNotEmpty
+                ? status.message
+                : 'Library sync finished.',
+            identifier: 'sync_done',
+          ),
+        );
+      } else if (status.phase == SyncPhase.error) {
+        unawaited(
+          hostBridge.sendTaskNotification(
+            title: 'Glass Drive Sync Failed',
+            body:
+                status.error ??
+                'Check your connection or Google Drive sign-in.',
+            identifier: 'sync_error',
+          ),
+        );
+      }
     }
   }
 
@@ -784,6 +970,15 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  DriveFolder? findFolderNode(List<DriveFolder> nodes, String targetId) {
+    for (final node in nodes) {
+      if (node.id == targetId) return node;
+      final hit = findFolderNode(node.children, targetId);
+      if (hit != null) return hit;
+    }
+    return null;
+  }
+
   Future<void> triggerSync({bool retryFailed = false}) async {
     if (_isSyncTriggerBusy || _syncStatus.running) return;
     _isSyncTriggerBusy = true;
@@ -954,7 +1149,342 @@ class AppState extends ChangeNotifier {
       return;
     }
 
-    await hostBridge.showQuickLook(localPath);
+    await hostBridge.showQuickLookFiles(<String>[localPath]);
+  }
+
+  Future<void> quickLookSelection() async {
+    final files = browser.selectedFiles;
+    if (files.isEmpty) return;
+    if (files.length == 1) {
+      await quickLookVideo(files.first);
+      return;
+    }
+
+    final mounted = await mountController.ensureMounted();
+    await refreshMountStatus();
+    if (_disposed) return;
+    if (!mounted) {
+      showToast(
+        'RcloneDrive is offline. Open Settings (⌘,) to start the mount.',
+        isError: true,
+      );
+      return;
+    }
+
+    final paths = <String>[];
+    final primaryId = browser.selectedVideo?.id;
+    var initialIndex = 0;
+    for (final file in files) {
+      if (!file.inMyDrive || file.relPath.isEmpty) continue;
+      final localPath = await libraryService.resolveLocalFilePath(file.relPath);
+      if (_disposed) return;
+      if (localPath != null && localPath.isNotEmpty) {
+        if (file.id == primaryId) {
+          initialIndex = paths.length;
+        }
+        paths.add(localPath);
+      }
+    }
+
+    if (paths.isEmpty) {
+      openInspector(files.first);
+      return;
+    }
+    await hostBridge.showQuickLookFiles(paths, initialIndex: initialIndex);
+  }
+
+  Future<List<OpenWithApp>> getOpenWithApps(DriveFile file) async {
+    if (file.isGoogleWorkspaceFile ||
+        !file.inMyDrive ||
+        file.relPath.isEmpty) {
+      return const <OpenWithApp>[];
+    }
+    final mounted = await mountController.ensureMounted();
+    if (_disposed || !mounted) return const <OpenWithApp>[];
+    final localPath = await libraryService.resolveLocalFilePath(file.relPath);
+    if (_disposed || localPath == null || localPath.isEmpty) {
+      return const <OpenWithApp>[];
+    }
+    return hostBridge.getOpenWithApps(localPath);
+  }
+
+  Future<bool> openWithApp(DriveFile file, String appPath) async {
+    final b = browser;
+    if (file.isGoogleWorkspaceFile || !file.inMyDrive) {
+      final opened = await hostBridge.openUrl(file.driveWebUrl);
+      if (_disposed) return false;
+      if (opened) {
+        showToast('Opened in Google Drive Web: ${file.name}');
+      } else {
+        showToast(
+          'Unable to open Google Drive Web for ${file.name}',
+          isError: true,
+        );
+      }
+      return opened;
+    }
+
+    final mounted = await mountController.ensureMounted();
+    await refreshMountStatus();
+    if (_disposed) return false;
+    if (!mounted) {
+      showToast(
+        'RcloneDrive is offline. Open Settings (⌘,) to start the mount.',
+        isError: true,
+      );
+      return false;
+    }
+
+    final localPath = await libraryService.resolveLocalFilePath(file.relPath);
+    if (_disposed) return false;
+    if (localPath == null || localPath.isEmpty) {
+      showToast(
+        'File not found on RcloneDrive: ${file.relPath}',
+        isError: true,
+      );
+      return false;
+    }
+
+    final appName = appPath.split('/').last.replaceAll('.app', '');
+    final opened = await hostBridge.openWithApp(localPath, appPath);
+    if (_disposed) return false;
+    if (!opened) {
+      showToast(
+        '${appName.isEmpty ? 'App' : appName} not found or could not open "${file.name}".',
+        isError: true,
+      );
+      return false;
+    }
+
+    _openedExternalFiles[file.id] = file;
+    await libraryService.markFileOpened(file.id);
+    if (_disposed) return true;
+    showToast('Opened "${file.name}" with ${appName.isEmpty ? 'app' : appName}');
+
+    await refreshFolderTree();
+    if (_disposed) return true;
+    if (b.query.scope == LibraryScope.recentlyWatched ||
+        b.query.sort == VideoSort.openedDesc) {
+      await b.requery();
+    }
+    return true;
+  }
+
+  Future<bool> startFileDrag(List<DriveFile> files) async {
+    if (files.isEmpty) return false;
+    final mounted = await mountController.ensureMounted();
+    if (_disposed || !mounted) return false;
+
+    final paths = <String>[];
+    for (final file in files) {
+      if (!file.inMyDrive || file.relPath.isEmpty) continue;
+      final localPath = await libraryService.resolveLocalFilePath(file.relPath);
+      if (_disposed) return false;
+      if (localPath != null && localPath.isNotEmpty) {
+        paths.add(localPath);
+      }
+    }
+    if (paths.isEmpty) return false;
+    return hostBridge.startFileDrag(paths);
+  }
+
+  Future<bool> copySelectedFilesToPasteboard() async {
+    final files = browser.selectedFiles;
+    if (files.isEmpty) return false;
+
+    final localPaths = <String>[];
+    if (await mountController.ensureMounted()) {
+      for (final file in files) {
+        if (!file.inMyDrive || file.relPath.isEmpty) continue;
+        final resolved = await libraryService.resolveLocalFilePath(file.relPath);
+        if (_disposed) return false;
+        if (resolved != null && resolved.isNotEmpty) {
+          localPaths.add(resolved);
+        }
+      }
+    }
+
+    if (localPaths.isNotEmpty) {
+      final ok = await hostBridge.copyFilesToPasteboard(localPaths);
+      if (_disposed) return ok;
+      if (ok) {
+        showToast(
+          localPaths.length == 1
+              ? 'Copied "${files.first.name}" to clipboard'
+              : 'Copied ${localPaths.length} files to clipboard',
+        );
+      } else {
+        showToast('Could not copy files to clipboard', isError: true);
+      }
+      return ok;
+    }
+
+    final urls = files.map((f) => f.driveWebUrl).join('\n');
+    await hostBridge.copyToClipboard(urls);
+    if (_disposed) return true;
+    showToast(
+      files.length == 1
+          ? 'Copied link for "${files.first.name}"'
+          : 'Copied ${files.length} Drive links to clipboard',
+    );
+    return true;
+  }
+
+  Future<bool> pasteFilesFromPasteboard() async {
+    final paths = await hostBridge.readFilesFromPasteboard();
+    if (_disposed) return false;
+    if (paths.isEmpty) {
+      showToast('No files on clipboard to paste');
+      return false;
+    }
+    await handleDroppedFiles(paths);
+    return true;
+  }
+
+  Future<void> handleDroppedFiles(List<String> paths) async {
+    final clean = paths
+        .map((path) => path.trim())
+        .where((path) => path.isNotEmpty)
+        .toList(growable: false);
+    if (clean.isEmpty) return;
+
+    final mountAbs = p.normalize(p.absolute(libraryService.mountDirPath));
+    final internalPaths = <String>[];
+    final externalPaths = <String>[];
+    for (final rawPath in clean) {
+      final absPath = p.normalize(p.absolute(rawPath));
+      if (p.isWithin(mountAbs, absPath)) {
+        internalPaths.add(absPath);
+      } else {
+        externalPaths.add(absPath);
+      }
+    }
+
+    var relinkedCount = 0;
+    for (final internal in internalPaths) {
+      final relinked = await relinkLocalFile(internal);
+      if (_disposed) return;
+      if (relinked != null) relinkedCount++;
+    }
+    if (relinkedCount > 0) {
+      showToast(
+        relinkedCount == 1
+            ? 'Re-linked 1 local file'
+            : 'Re-linked $relinkedCount local files',
+      );
+    }
+
+    if (externalPaths.isEmpty) return;
+
+    final mounted = await mountController.ensureMounted();
+    await refreshMountStatus();
+    if (_disposed) return;
+    if (!mounted) {
+      showToast(
+        'RcloneDrive is offline. Connect mount in Settings to upload files.',
+        isError: true,
+      );
+      return;
+    }
+
+    final targetFolderRelPath = _currentFolderRelPath();
+    final uploaded = await libraryService.uploadLocalFiles(
+      externalPaths,
+      targetFolderRelPath: targetFolderRelPath,
+    );
+    if (_disposed) return;
+
+    if (uploaded > 0) {
+      final destLabel = targetFolderRelPath.isEmpty
+          ? 'My Drive'
+          : targetFolderRelPath.split('/').last;
+      showToast(
+        uploaded == 1
+            ? 'Added 1 file to $destLabel'
+            : 'Added $uploaded files to $destLabel',
+      );
+      unawaited(triggerSync());
+    } else {
+      showToast(
+        'No dropped files could be copied to RcloneDrive',
+        isError: true,
+      );
+    }
+  }
+
+  String _currentFolderRelPath() {
+    final q = browser.query;
+    if ((q.scope != LibraryScope.myDrive && q.scope != LibraryScope.allFiles) ||
+        q.folderId.isEmpty) {
+      return '';
+    }
+    final node = _folderTree != null
+        ? findFolderNode(_folderTree!.folders, q.folderId)
+        : null;
+    return node?.relPath ?? '';
+  }
+
+  Future<void> pickAndUploadFiles({bool allowDirectories = false}) async {
+    final picked = await hostBridge.pickFilesForUpload(
+      allowDirectories: allowDirectories,
+    );
+    if (_disposed || picked.isEmpty) return;
+    await handleDroppedFiles(picked);
+  }
+
+  Future<String?> pickDownloadDirectory() async {
+    final picked = await hostBridge.pickDownloadDirectory();
+    if (_disposed || picked == null || picked.isEmpty) return null;
+    final nextSettings = _backendSettings.copyWith(downloadsDir: picked);
+    _backendSettings = nextSettings;
+    libraryService.updateBackendSettings(nextSettings);
+    _notify();
+    showToast('Downloads folder set to $picked');
+    return picked;
+  }
+
+  Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) async {
+    final status = await libraryService.checkExternalEdit(file);
+    if (_disposed || status == null) return status;
+    if (status.modifiedExternally) {
+      showToast('Updated "${file.name}" after external edit');
+      await Future.wait<void>(<Future<void>>[
+        refreshStats(),
+        browser.requery(),
+      ]);
+    }
+    return status;
+  }
+
+  Future<DriveFile?> relinkLocalFile(String localPath) async {
+    final matched = await libraryService.relinkLocalFile(localPath);
+    if (_disposed || matched == null) return matched;
+    await Future.wait<void>(<Future<void>>[
+      refreshFolderTree(),
+      refreshStats(),
+      browser.requery(),
+    ]);
+    return matched;
+  }
+
+  Future<void> checkPendingExternalEdits() async {
+    if (_disposed || _openedExternalFiles.isEmpty) return;
+    final tracked = List<DriveFile>.of(_openedExternalFiles.values);
+    var anyModified = false;
+    for (final file in tracked) {
+      final status = await libraryService.checkExternalEdit(file);
+      if (_disposed) return;
+      if (status != null && status.modifiedExternally) {
+        anyModified = true;
+        showToast('Updated "${file.name}" after external edit');
+      }
+    }
+    if (anyModified) {
+      await Future.wait<void>(<Future<void>>[
+        refreshStats(),
+        browser.requery(),
+      ]);
+    }
   }
 
   Future<void> revealVideoInFinder(DriveFile video) async {
@@ -1139,6 +1669,14 @@ class AppState extends ChangeNotifier {
       });
     }
     _thumbsBusy = thumbsBusy;
+    for (final t in _transfers.values) {
+      _notifyDownloadIfBackground(t);
+    }
+    for (final t in live.values) {
+      if (!_transfers.containsKey(t.id)) {
+        _notifyDownloadIfBackground(t);
+      }
+    }
     // Done rows leave at once; cancelled ones stay (until the same file runs
     // again) so the HUD can offer them under Clear.
     _transfers.removeWhere(
@@ -1875,6 +2413,14 @@ class AppState extends ChangeNotifier {
     flushViewPrefs();
     _lifecycle?.dispose();
     _disposed = true;
+    if (_observerRegistered) {
+      try {
+        WidgetsBinding.instance.removeObserver(this);
+      } catch (_) {
+        // Ignore if binding is unavailable.
+      }
+      _observerRegistered = false;
+    }
     _syncAutoDismissTimer?.cancel();
     _thumbsSettledTimer?.cancel();
     _viewPrefsTimer?.cancel();
@@ -1885,6 +2431,7 @@ class AppState extends ChangeNotifier {
     unawaited(_accentP3Sub?.cancel());
     unawaited(_accentArgbSub?.cancel());
     unawaited(_syncSub?.cancel());
+    unawaited(_droppedFilesSub?.cancel());
     taskCentre.removeListener(_onTasksChanged);
     conflictPrompt = null;
     final files = _files;
@@ -1903,6 +2450,7 @@ class AppState extends ChangeNotifier {
     transferTicks.dispose();
     density.dispose();
     accentColorNotifier.dispose();
+    themeModeNotifier.dispose();
     super.dispose();
   }
 }

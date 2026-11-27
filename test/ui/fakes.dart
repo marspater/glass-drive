@@ -20,24 +20,100 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     P3ColorData? initialAccentP3,
     this.liquidGlassSupported = true,
     this.failPreferredPlayer = false,
+    this.failOpenWithApp = false,
+    this.startFileDragResult = true,
+    this.copyFilesToPasteboardResult = true,
+    List<OpenWithApp>? defaultOpenWithApps,
+    Map<String, List<OpenWithApp>>? openWithAppsByPath,
+    List<String>? initialPasteboardFiles,
+    List<String>? initialUploadPickerFiles,
+    this.pickedDownloadDirectory,
+    this.nextContextMenuResult,
+    this.onShowContextMenu,
   }) : initialAccentP3 =
            initialAccentP3 ??
-           P3ColorData.fromArgb(initialAccentArgb, isDisplayP3: true);
+           P3ColorData.fromArgb(initialAccentArgb, isDisplayP3: true),
+       defaultOpenWithApps =
+           defaultOpenWithApps ??
+           const <OpenWithApp>[
+             OpenWithApp(
+               name: 'IINA',
+               path: '/Applications/IINA.app',
+               bundleId: 'com.colliderli.iina',
+               isDefault: true,
+             ),
+             OpenWithApp(
+               name: 'QuickTime Player',
+               path: '/System/Applications/QuickTime Player.app',
+               bundleId: 'com.apple.QuickTimePlayerX',
+             ),
+           ],
+       openWithAppsByPath =
+           openWithAppsByPath ?? <String, List<OpenWithApp>>{},
+       pasteboardFiles = List<String>.of(
+         initialPasteboardFiles ?? const <String>[],
+       ),
+       uploadPickerFiles = List<String>.of(
+         initialUploadPickerFiles ?? const <String>[],
+       );
 
   final int initialAccentArgb;
   final P3ColorData initialAccentP3;
   final bool liquidGlassSupported;
   bool failPreferredPlayer;
+  bool failOpenWithApp;
+  bool startFileDragResult;
+  bool copyFilesToPasteboardResult;
+  List<OpenWithApp> defaultOpenWithApps;
+  final Map<String, List<OpenWithApp>> openWithAppsByPath;
+  List<String> pasteboardFiles;
+  List<String> uploadPickerFiles;
+  String? pickedDownloadDirectory;
+  String? nextContextMenuResult;
+  String? Function(
+    Offset position,
+    List<NativeMenuEntry> items,
+    List<OpenWithApp> openWithApps,
+  )?
+  onShowContextMenu;
 
   final StreamController<int> accentController =
       StreamController<int>.broadcast();
   final StreamController<P3ColorData> accentP3Controller =
       StreamController<P3ColorData>.broadcast();
+  final StreamController<List<String>> droppedFilesController =
+      StreamController<List<String>>.broadcast();
 
   final List<String> quickLookPaths = <String>[];
+  final List<({List<String> filePaths, int initialIndex})> quickLookFilesCalls =
+      <({List<String> filePaths, int initialIndex})>[];
   final List<String> openedInIinaPaths = <String>[];
   final List<(String filePath, String? playerAppPath)> openedInPlayerCalls =
       <(String, String?)>[];
+  final List<({String filePath, String appPath})> openWithAppCalls =
+      <({String filePath, String appPath})>[];
+  final List<
+    ({
+      Offset position,
+      List<NativeMenuEntry> items,
+      List<OpenWithApp> openWithApps,
+    })
+  >
+  contextMenuCalls =
+      <
+        ({
+          Offset position,
+          List<NativeMenuEntry> items,
+          List<OpenWithApp> openWithApps,
+        })
+      >[];
+  final List<List<String>> fileDragCalls = <List<String>>[];
+  final List<List<String>> copiedPasteboardFiles = <List<String>>[];
+  final List<({bool allowDirectories, bool allowMultiple})> uploadPickerCalls =
+      <({bool allowDirectories, bool allowMultiple})>[];
+  int pickDownloadDirectoryCalls = 0;
+  final List<({String title, String body, String? identifier})>
+  sentNotifications = <({String title, String body, String? identifier})>[];
   final List<String> revealedPaths = <String>[];
   final List<String> openedUrls = <String>[];
   final List<String> openedTerminalCommands = <String>[];
@@ -52,6 +128,10 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
 
   void emitAccentColorP3(P3ColorData p3) {
     accentP3Controller.add(p3);
+  }
+
+  void emitDroppedFiles(List<String> paths) {
+    droppedFilesController.add(paths);
   }
 
   void clearRecordedGlassBuilds() {
@@ -76,6 +156,19 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   @override
   Future<void> showQuickLook(String filePath) async {
     quickLookPaths.add(filePath);
+    quickLookFilesCalls.add((filePaths: <String>[filePath], initialIndex: 0));
+  }
+
+  @override
+  Future<void> showQuickLookFiles(
+    List<String> filePaths, {
+    int initialIndex = 0,
+  }) async {
+    quickLookPaths.addAll(filePaths);
+    quickLookFilesCalls.add((
+      filePaths: List<String>.of(filePaths),
+      initialIndex: initialIndex,
+    ));
   }
 
   @override
@@ -96,6 +189,83 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
       openedInIinaPaths.add(filePath);
     }
     return true;
+  }
+
+  @override
+  Future<List<OpenWithApp>> getOpenWithApps(String filePath) async {
+    return openWithAppsByPath[filePath] ?? defaultOpenWithApps;
+  }
+
+  @override
+  Future<bool> openWithApp(String filePath, String appPath) async {
+    openWithAppCalls.add((filePath: filePath, appPath: appPath));
+    if (failOpenWithApp) return false;
+    return true;
+  }
+
+  @override
+  Future<String?> showNativeContextMenu({
+    required Offset position,
+    required List<NativeMenuEntry> items,
+    List<OpenWithApp> openWithApps = const <OpenWithApp>[],
+  }) async {
+    contextMenuCalls.add((
+      position: position,
+      items: List<NativeMenuEntry>.of(items),
+      openWithApps: List<OpenWithApp>.of(openWithApps),
+    ));
+    if (onShowContextMenu != null) {
+      return onShowContextMenu!(position, items, openWithApps);
+    }
+    return nextContextMenuResult;
+  }
+
+  @override
+  Future<bool> startFileDrag(List<String> filePaths) async {
+    fileDragCalls.add(List<String>.of(filePaths));
+    return startFileDragResult;
+  }
+
+  @override
+  Stream<List<String>> get droppedFilesStream => droppedFilesController.stream;
+
+  @override
+  Future<bool> copyFilesToPasteboard(List<String> filePaths) async {
+    copiedPasteboardFiles.add(List<String>.of(filePaths));
+    pasteboardFiles = List<String>.of(filePaths);
+    return copyFilesToPasteboardResult;
+  }
+
+  @override
+  Future<List<String>> readFilesFromPasteboard() async {
+    return List<String>.of(pasteboardFiles);
+  }
+
+  @override
+  Future<List<String>> pickFilesForUpload({
+    bool allowDirectories = false,
+    bool allowMultiple = true,
+  }) async {
+    uploadPickerCalls.add((
+      allowDirectories: allowDirectories,
+      allowMultiple: allowMultiple,
+    ));
+    return List<String>.of(uploadPickerFiles);
+  }
+
+  @override
+  Future<String?> pickDownloadDirectory() async {
+    pickDownloadDirectoryCalls++;
+    return pickedDownloadDirectory;
+  }
+
+  @override
+  Future<void> sendTaskNotification({
+    required String title,
+    required String body,
+    String? identifier,
+  }) async {
+    sentNotifications.add((title: title, body: body, identifier: identifier));
   }
 
   @override
@@ -154,6 +324,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   Future<void> dispose() async {
     await accentController.close();
     await accentP3Controller.close();
+    await droppedFilesController.close();
   }
 }
 
@@ -326,6 +497,8 @@ class FakeDriveLibraryService implements DriveLibraryService {
     List<DriveFile>? videos,
     List<DriveFolder>? folders,
     List<String>? initialRecentSearches,
+    UiPreferences initialUiPreferences = const UiPreferences(),
+    Map<String, ExternalEditStatus>? externalEditResults,
     this.thumbsDirPath = '',
     this.mountDirPath = '/Users/marspater/RcloneDrive',
     this.resolvePaths = true,
@@ -333,12 +506,17 @@ class FakeDriveLibraryService implements DriveLibraryService {
        _folders = List<DriveFolder>.of(folders ?? sampleFolders),
        _recentSearches = List<String>.of(
          initialRecentSearches ?? <String>['Kyoto', '4k'],
-       );
+       ),
+       _uiPreferences = initialUiPreferences,
+       _externalEditResults =
+           externalEditResults ?? <String, ExternalEditStatus>{};
 
   final List<DriveFile> _videos;
   final List<DriveFolder> _folders;
   final List<String> _recentSearches;
+  final Map<String, ExternalEditStatus> _externalEditResults;
   final bool resolvePaths;
+  UiPreferences _uiPreferences;
 
   final StreamController<SyncStatus> _syncController =
       StreamController<SyncStatus>.broadcast();
@@ -354,6 +532,12 @@ class FakeDriveLibraryService implements DriveLibraryService {
   final List<String> startedDownloadVideoIds = <String>[];
   final List<String> retriedDownloadVideoIds = <String>[];
   final List<String> cancelledDownloadIds = <String>[];
+  final List<UiPreferences> savedUiPreferencesCalls = <UiPreferences>[];
+  final List<String> checkedExternalEditIds = <String>[];
+  final List<String> relinkedLocalPaths = <String>[];
+  final List<({List<String> localPaths, String targetFolderRelPath})>
+  uploadedFileBatches =
+      <({List<String> localPaths, String targetFolderRelPath})>[];
   int startSyncCalls = 0;
   int clearFinishedDownloadsCalls = 0;
 
@@ -805,6 +989,46 @@ class FakeDriveLibraryService implements DriveLibraryService {
   @override
   Future<void> clearRecentSearches() async {
     _recentSearches.clear();
+  }
+
+  @override
+  Future<UiPreferences> getUiPreferences() async => _uiPreferences;
+
+  @override
+  Future<void> saveUiPreferences(UiPreferences prefs) async {
+    _uiPreferences = prefs;
+    savedUiPreferencesCalls.add(prefs);
+  }
+
+  @override
+  Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) async {
+    checkedExternalEditIds.add(file.id);
+    return _externalEditResults[file.id];
+  }
+
+  @override
+  Future<DriveFile?> relinkLocalFile(String localPath) async {
+    relinkedLocalPaths.add(localPath);
+    final prefix = mountDirPath.endsWith('/') ? mountDirPath : '$mountDirPath/';
+    if (localPath.startsWith(prefix)) {
+      final rel = localPath.substring(prefix.length);
+      for (final v in _videos) {
+        if (v.relPath == rel) return v;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<int> uploadLocalFiles(
+    List<String> localPaths, {
+    String targetFolderRelPath = '',
+  }) async {
+    uploadedFileBatches.add((
+      localPaths: List<String>.of(localPaths),
+      targetFolderRelPath: targetFolderRelPath,
+    ));
+    return localPaths.length;
   }
 
   @override

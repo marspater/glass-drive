@@ -110,14 +110,14 @@ class DriveGlassApp extends StatefulWidget {
     this.libraryService,
     this.hostBridge,
     this.mountController,
-    this.themeMode = ThemeMode.system,
+    this.themeMode,
     this.onMaterialAppBuild,
   });
 
   final DriveLibraryService? libraryService;
   final HostPlatformBridge? hostBridge;
   final MountController? mountController;
-  final ThemeMode themeMode;
+  final ThemeMode? themeMode;
 
   /// Optional test hook invoked whenever [MaterialApp] itself rebuilds.
   final VoidCallback? onMaterialAppBuild;
@@ -216,6 +216,7 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
           db != null && opRunner != null && lib is DriveLibraryServiceImpl
           ? () => _fileServices(db, gate, opRunner, lib)
           : null,
+      initialThemeMode: widget.themeMode,
     );
     if (_ownsLibraryService && rc != null) {
       final source = _netPath = NetworkPathSource();
@@ -298,6 +299,14 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
   }
 
   @override
+  void didUpdateWidget(covariant DriveGlassApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.themeMode != oldWidget.themeMode && widget.themeMode != null) {
+      _controller.themeModeNotifier.value = widget.themeMode!;
+    }
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     _power?.dispose();
@@ -321,22 +330,28 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
     final app = ValueListenableBuilder<Color>(
       valueListenable: _controller.accentColorNotifier,
       builder: (context, accent, shell) {
-        widget.onMaterialAppBuild?.call();
-        return MaterialApp(
-          title: 'Glass Drive',
-          debugShowCheckedModeBanner: false,
-          scrollBehavior: const GlassDriveScrollBehavior(),
-          themeMode: widget.themeMode,
-          theme: DriveGlassTheme.build(
-            brightness: Brightness.light,
-            accentColor: accent,
-          ),
-          darkTheme: DriveGlassTheme.build(
-            brightness: Brightness.dark,
-            accentColor: accent,
-          ),
-          builder: (context, child) => MotionScope(child: child!),
-          home: shell,
+        return ValueListenableBuilder<ThemeMode>(
+          valueListenable: _controller.themeModeNotifier,
+          builder: (context, themeMode, innerShell) {
+            widget.onMaterialAppBuild?.call();
+            return MaterialApp(
+              title: 'Glass Drive',
+              debugShowCheckedModeBanner: false,
+              scrollBehavior: const GlassDriveScrollBehavior(),
+              themeMode: themeMode,
+              theme: DriveGlassTheme.build(
+                brightness: Brightness.light,
+                accentColor: accent,
+              ),
+              darkTheme: DriveGlassTheme.build(
+                brightness: Brightness.dark,
+                accentColor: accent,
+              ),
+              builder: (context, child) => MotionScope(child: child!),
+              home: innerShell,
+            );
+          },
+          child: shell,
         );
       },
       // The shell listens to narrow notifiers itself and builds once here.
