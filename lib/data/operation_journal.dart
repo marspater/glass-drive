@@ -4,10 +4,24 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'index_writer.dart';
 import 'library_database.dart';
+import 'path_utils.dart';
 
 /// User actions the journal records. There is no delete: Trash and Restore
 /// are the only removal paths, by design.
-enum OpKind { rename, move, trash, restore, star, copy }
+enum OpKind {
+  rename,
+  move,
+  trash,
+  restore,
+  star,
+  copy,
+
+  /// `fileId` is the parent folder; after is `{newId, name}`.
+  createFolder;
+
+  /// Kinds that make a new item under a pre-generated `newId`.
+  bool get makesItem => this == copy || this == createFolder;
+}
 
 enum OpState {
   pending('pending'),
@@ -26,7 +40,9 @@ enum OpState {
 
 /// One op to record. `before`/`after` hold `files` columns for the kind:
 /// rename `{name}`, move `{parent_id}`, trash/restore `{trashed}`,
-/// star `{starred}`, copy after `{newId, name?, parent_id?}` (before unused).
+/// star `{starred}`, copy after `{newId, name?, parent_id?}`, createFolder
+/// after `{newId, name}` with `fileId` the parent (before unused for both).
+/// Rename, move and trash also update a `folders` row with that id.
 typedef OpSpec = ({
   OpKind kind,
   String fileId,
@@ -59,7 +75,8 @@ class OpRow {
   String? get batchId => _payload['batchId'] as String?;
   int? get undoOf => _payload['undoOf'] as int?;
 
-  /// The id the copy will get on Drive (pre-generated, so replay is idempotent).
+  /// The id the copy or new folder gets on Drive (pre-generated, so replay is
+  /// idempotent).
   String? get newId => after['newId'] as String?;
 }
 
@@ -164,9 +181,12 @@ class OperationJournal {
 
   int _insert(OpSpec o, String? batchId, int? undoOf) {
     final field = _fieldOf[o.kind];
-    if (o.kind == OpKind.copy) {
+    if (o.kind.makesItem) {
       if (o.after['newId'] is! String) {
-        throw ArgumentError('copy needs after.newId');
+        throw ArgumentError('${o.kind.name} needs after.newId');
+      }
+      if (o.kind == OpKind.createFolder && o.after['name'] is! String) {
+        throw ArgumentError('createFolder needs after.name');
       }
     } else if (!o.before.containsKey(field) || !o.after.containsKey(field)) {
       throw ArgumentError('${o.kind.name} needs before/after.$field');
@@ -192,7 +212,7 @@ class OperationJournal {
   }
 
   static Map<String, Object?> _inverse(OpSpec o) => switch (o.kind) {
-    OpKind.copy => {
+    OpKind.copy || OpKind.createFolder => {
       'kind': OpKind.trash.name,
       'fileId': o.after['newId'],
       'before': {'trashed': 0},
@@ -215,14 +235,22 @@ class OperationJournal {
   OpRow get(int id) =>
       OpRow._(db.select('SELECT * FROM operations WHERE id = ?', [id]).single);
 
-  /// Pending and applied ops, oldest first.
-  List<OpRow> unfinished() => [
+  /// Pending and applied ops, oldest first; only ids up to [upTo] if given.
+  List<OpRow> unfinished({int? upTo}) => [
     for (final r in db.select(
-      'SELECT * FROM operations WHERE state IN (?, ?) ORDER BY id',
-      [OpState.pending.db, OpState.appliedLocal.db],
+      'SELECT * FROM operations WHERE state IN (?, ?) AND id <= COALESCE(?, id) ORDER BY id',
+      [OpState.pending.db, OpState.appliedLocal.db, upTo],
     ))
       OpRow._(r),
   ];
+
+  /// The newest op id, or 0 when there is none.
+  int maxId() =>
+      db
+              .select('SELECT COALESCE(MAX(id), 0) FROM operations')
+              .single
+              .columnAt(0)
+          as int;
 
   /// Moves [id] from one of [from] to [to] and runs [local] in the same
   /// transaction. Throws [StateError] on an illegal transition.
@@ -260,7 +288,8 @@ class OperationJournal {
     local: _applyAfter,
   );
 
-  /// Restores `before` locally (for copy, drops the local copy row).
+  /// Restores `before` locally (for copy or createFolder, drops the new row
+  /// from the index only, never from Drive).
   void revert(int id, String err) => _transition(
     id,
     {OpState.pending, OpState.appliedLocal},
@@ -269,6 +298,8 @@ class OperationJournal {
     local: (op) {
       if (op.kind == OpKind.copy) {
         db.execute('DELETE FROM files WHERE id = ?', [op.newId]);
+      } else if (op.kind == OpKind.createFolder) {
+        db.execute('DELETE FROM folders WHERE id = ?', [op.newId]);
       } else {
         _setColumns(op.fileId, op.before);
       }
@@ -284,6 +315,7 @@ class OperationJournal {
   );
 
   void _applyAfter(OpRow op) {
+    if (op.kind == OpKind.createFolder) return _insertFolder(op);
     if (op.kind != OpKind.copy) {
       _setColumns(op.fileId, op.after);
       return;
@@ -303,20 +335,61 @@ class OperationJournal {
     );
   }
 
+  /// Adds the new folder under its parent, placed the way sync places it.
+  /// OR IGNORE: [complete] re-applies, and sync may have written it already.
+  void _insertFolder(OpRow op) {
+    final name = op.after['name'] as String;
+    final parent = db.select(
+      'SELECT rel_path, in_my_drive FROM folders WHERE id = ?',
+      [op.fileId],
+    );
+    final (inMd, parentPath) = parent.isNotEmpty
+        ? (
+            parent.single['in_my_drive'] as int,
+            (parent.single['rel_path'] as String?) ?? '',
+          )
+        : db.select("SELECT 1 FROM meta WHERE key = 'root_id' AND value = ?", [
+            op.fileId,
+          ]).isNotEmpty
+        ? (1, '') // the root is never a folders row
+        : (0, '');
+    final seg = rcloneSanitizeName(name);
+    final relPath = inMd == 0
+        ? ''
+        : parentPath.isEmpty
+        ? seg
+        : '$parentPath/$seg';
+    db.execute(
+      'INSERT OR IGNORE INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) '
+      'VALUES (?, ?, ?, ?, ?, 0)',
+      [op.newId, name, op.fileId, relPath, inMd],
+    );
+  }
+
   static Object? _sql(Object? v) => v is bool ? (v ? 1 : 0) : v;
 
   static const _writable = {'name', 'parent_id', 'trashed', 'starred'};
 
+  /// `folders` has no `starred`.
+  static const _folderWritable = {'name', 'parent_id', 'trashed'};
+
+  /// Writes [values] to the `files` or `folders` row with [fileId]; Drive ids
+  /// are unique across both, so at most one row changes.
   void _setColumns(String fileId, Map<String, Object?> values) {
-    final cols = [
-      for (final k in values.keys)
-        if (_writable.contains(k)) k,
-    ];
-    if (cols.isEmpty) return;
-    db.execute(
-      'UPDATE files SET ${cols.map((c) => '$c = ?').join(', ')} WHERE id = ?',
-      [for (final c in cols) _sql(values[c]), fileId],
-    );
+    for (final (table, writable) in [
+      ('files', _writable),
+      ('folders', _folderWritable),
+    ]) {
+      final cols = [
+        for (final k in values.keys)
+          if (writable.contains(k)) k,
+      ];
+      if (cols.isEmpty) continue;
+      db.execute(
+        'UPDATE $table SET ${cols.map((c) => '$c = ?').join(', ')} WHERE id = ?',
+        [for (final c in cols) _sql(values[c]), fileId],
+      );
+    }
   }
 
   /// Records the inverses of [batchId]'s applied or done ops, newest first,
@@ -369,13 +442,15 @@ class OperationJournal {
 
   /// Reconciles unfinished ops with Drive after a launch or crash. Compares
   /// only the kind's field. Does not call Drive's write side: ids in
-  /// `requeued` and `replay` are for the caller to run again.
+  /// `requeued` and `replay` are for the caller to run again. [upTo] (taken
+  /// from [maxId] at startup) leaves ops recorded since then alone.
   Future<RecoveryReport> recover(
     DriveItemProbe probe, {
+    int? upTo,
     Duration replayWindow = const Duration(hours: 24),
   }) async {
     final report = RecoveryReport();
-    for (final op in unfinished()) {
+    for (final op in unfinished(upTo: upTo)) {
       void beforeCase() {
         if (op.state == OpState.pending) {
           report.requeued.add(op.id);
@@ -387,7 +462,7 @@ class OperationJournal {
         }
       }
 
-      if (op.kind == OpKind.copy) {
+      if (op.kind.makesItem) {
         if (await probe.get(op.newId!) != null) {
           complete(op.id);
           report.completed.add(op.id);
@@ -395,7 +470,7 @@ class OperationJournal {
           fail(op.id, 'gone');
           report.gone.add(op.id);
         } else {
-          beforeCase(); // copy not made yet: replay with the same newId
+          beforeCase(); // not made yet: replay with the same newId
         }
         continue;
       }
@@ -404,7 +479,7 @@ class OperationJournal {
       if (remote == null) {
         fail(op.id, 'gone');
         report.gone.add(op.id);
-      } else if (_matches(op, remote, op.after, op.before)) {
+      } else if (matches(op, remote)) {
         complete(op.id);
         report.completed.add(op.id);
       } else if (_matches(op, remote, op.before, op.after)) {
@@ -427,6 +502,12 @@ class OperationJournal {
     }
     return report;
   }
+
+  /// Whether Drive already shows [op]'s `after`. [state] is the probe of the
+  /// op's target: `newId` for copy and createFolder (any state matches, it
+  /// exists), `fileId` otherwise.
+  static bool matches(OpRow op, DriveItemState state) =>
+      op.kind.makesItem || _matches(op, state, op.after, op.before);
 
   /// Whether [remote] shows [want] (and, for move, not [other]'s parent).
   static bool _matches(

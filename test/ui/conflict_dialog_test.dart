@@ -1,0 +1,56 @@
+import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
+import 'package:drive_glass/ui/widgets/conflict_dialog.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'fakes.dart';
+
+void main() {
+  Future<List<(ConflictDialogAction, bool)>> pump(
+    WidgetTester tester, {
+    int remaining = 2,
+  }) async {
+    final out = <(ConflictDialogAction, bool)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF007AFF),
+        ),
+        home: Scaffold(
+          body: ConflictDialog(
+            hostBridge: FakeHostPlatformBridge(),
+            name: 'a.txt',
+            remaining: remaining,
+            onChoose: (a, all) => out.add((a, all)),
+            onCancel: () {},
+          ),
+        ),
+      ),
+    );
+    return out;
+  }
+
+  testWidgets('describes Replace as Trash and reports apply-to-all', (
+    tester,
+  ) async {
+    final out = await pump(tester);
+    expect(
+      find.textContaining('moves the existing item to Trash'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('conflict_apply_all')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('conflict_replace')));
+    expect(out, <(ConflictDialogAction, bool)>[
+      (ConflictDialogAction.replace, true),
+    ]);
+  });
+
+  testWidgets('no apply-to-all when nothing remains', (tester) async {
+    final out = await pump(tester, remaining: 0);
+    expect(find.byKey(const Key('conflict_apply_all')), findsNothing);
+    await tester.tap(find.byKey(const Key('conflict_skip')));
+    expect(out.single, (ConflictDialogAction.skip, false));
+  });
+}

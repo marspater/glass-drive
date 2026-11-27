@@ -1,0 +1,296 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/platform/host_platform_bridge.dart';
+import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
+
+enum ShareRole {
+  viewer('Viewer'),
+  commenter('Commenter'),
+  editor('Editor');
+
+  const ShareRole(this.label);
+  final String label;
+}
+
+class SharePerson {
+  const SharePerson({
+    required this.id,
+    required this.name,
+    this.email,
+    this.role = ShareRole.viewer,
+    this.isOwner = false,
+  });
+
+  final String id;
+  final String name;
+  final String? email;
+  final ShareRole role;
+  final bool isOwner;
+}
+
+/// People with access, Copy link, and add-a-person. The owner has no remove
+/// control. Nothing here deletes files.
+class ShareSheet extends StatefulWidget {
+  const ShareSheet({
+    super.key,
+    required this.hostBridge,
+    required this.itemName,
+    required this.people,
+    required this.onAddPerson,
+    required this.onRemove,
+    required this.onClose,
+    this.linkUrl,
+    this.onCopyLink,
+    this.busy = false,
+  });
+
+  final HostPlatformBridge hostBridge;
+  final String itemName;
+  final List<SharePerson> people;
+  final String? linkUrl;
+  final VoidCallback? onCopyLink;
+  final bool busy;
+  final void Function(String email, ShareRole role, bool notify) onAddPerson;
+  final ValueChanged<String> onRemove;
+  final VoidCallback onClose;
+
+  @override
+  State<ShareSheet> createState() => _ShareSheetState();
+}
+
+class _ShareSheetState extends State<ShareSheet> {
+  final TextEditingController _email = TextEditingController();
+  ShareRole _role = ShareRole.viewer;
+  bool _notify = true;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    super.dispose();
+  }
+
+  bool get _valid {
+    final v = _email.text.trim();
+    return v.contains('@') && !v.startsWith('@') && !v.endsWith('@');
+  }
+
+  void _add() {
+    if (!_valid || widget.busy) return;
+    widget.onAddPerson(_email.text.trim(), _role, _notify);
+    setState(_email.clear);
+  }
+
+  Widget _rolePicker(Key key, ShareRole value, ValueChanged<ShareRole> pick) =>
+      PopupMenuButton<ShareRole>(
+        key: key,
+        tooltip: 'Role',
+        onSelected: pick,
+        itemBuilder: (_) => <PopupMenuEntry<ShareRole>>[
+          for (final r in ShareRole.values)
+            PopupMenuItem<ShareRole>(value: r, child: Text(r.label)),
+        ],
+        child: GlassPill(
+          chip: true,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(value.label),
+              const Icon(Icons.arrow_drop_down_rounded),
+            ],
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    TextStyle small(Color c) =>
+        TextStyle(fontSize: GlassType.callout, color: c);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
+      child: GlassSurface(
+        key: const Key('share_sheet'),
+        hostBridge: widget.hostBridge,
+        variant: GlassVariant.popover,
+        elevated: true,
+        child: Padding(
+          padding: const EdgeInsets.all(GlassSpace.lgPlus),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      'Share "${widget.itemName}"',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: DriveGlassTheme.displayFont,
+                        fontSize: GlassType.title,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ),
+                  GlassPill(
+                    key: const Key('share_copy_link'),
+                    icon: Icons.link_rounded,
+                    label: 'Copy link',
+                    onTap: widget.linkUrl == null ? null : widget.onCopyLink,
+                  ),
+                ],
+              ),
+              const SizedBox(height: GlassSpace.md),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: <Widget>[
+                      for (final p in widget.people)
+                        Padding(
+                          key: Key('share_person_${p.id}'),
+                          padding: const EdgeInsets.symmetric(
+                            vertical: GlassSpace.xs,
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.account_circle_rounded,
+                                size: 28,
+                                color: palette.textTertiary,
+                              ),
+                              const SizedBox(width: GlassSpace.smPlus),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      p.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: small(palette.textPrimary),
+                                    ),
+                                    if (p.email != null)
+                                      Text(
+                                        p.email!,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: small(palette.textTertiary),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (p.isOwner)
+                                Text(
+                                  'Owner',
+                                  style: small(palette.textSecondary),
+                                )
+                              else ...<Widget>[
+                                Text(
+                                  p.role.label,
+                                  style: small(palette.textSecondary),
+                                ),
+                                GlassPressable(
+                                  key: Key('share_remove_${p.id}'),
+                                  tooltip: 'Remove access',
+                                  onTap: () => widget.onRemove(p.id),
+                                  builder: (_, _, _) => Padding(
+                                    padding: const EdgeInsets.only(
+                                      left: GlassSpace.sm,
+                                    ),
+                                    child: Icon(
+                                      Icons.remove_circle_outline_rounded,
+                                      size: 18,
+                                      color: palette.textTertiary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                height: GlassControl.hairline,
+                margin: const EdgeInsets.symmetric(vertical: GlassSpace.md),
+                color: palette.hairlineBorder,
+              ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      key: const Key('share_email_field'),
+                      controller: _email,
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (_) => _add(),
+                      cursorColor: palette.accent,
+                      style: small(palette.textPrimary),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: 'Add people by email',
+                        hintStyle: small(palette.textTertiary),
+                        border: InputBorder.none,
+                      ),
+                    ),
+                  ),
+                  _rolePicker(
+                    const Key('share_role_picker'),
+                    _role,
+                    (r) => setState(() => _role = r),
+                  ),
+                ],
+              ),
+              const SizedBox(height: GlassSpace.sm),
+              Row(
+                children: <Widget>[
+                  GlassPressable(
+                    key: const Key('share_notify'),
+                    onTap: () => setState(() => _notify = !_notify),
+                    builder: (_, _, _) => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(
+                          _notify
+                              ? Icons.check_box_rounded
+                              : Icons.check_box_outline_blank_rounded,
+                          size: 18,
+                          color: _notify
+                              ? palette.accent
+                              : palette.textTertiary,
+                        ),
+                        const SizedBox(width: GlassSpace.sm),
+                        Text(
+                          'Notify people',
+                          style: small(palette.textPrimary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  GlassPill(
+                    key: const Key('share_done'),
+                    label: 'Done',
+                    borderless: true,
+                    onTap: widget.onClose,
+                  ),
+                  const SizedBox(width: GlassSpace.sm),
+                  GlassPill(
+                    key: const Key('share_add'),
+                    label: 'Add',
+                    prominent: true,
+                    onTap: _valid && !widget.busy ? _add : null,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -69,6 +69,8 @@ class RcloneRcClient {
   final HttpClient _http;
 
   /// Nothing that deletes, purges, moves, or reads config is reachable.
+  /// `sync/copy` only adds files; `sync/sync`, `sync/move`, `sync/bisync` and
+  /// every delete, purge, rmdir and cleanup stay out.
   static const Set<String> allowed = <String>{
     'rc/noop',
     'core/stats',
@@ -79,6 +81,7 @@ class RcloneRcClient {
     'job/stopgroup',
     'operations/copyfile',
     'operations/stat',
+    'sync/copy',
     'vfs/forget',
     'vfs/refresh',
   };

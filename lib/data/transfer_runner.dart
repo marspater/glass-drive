@@ -16,6 +16,9 @@ typedef TransferProgress = ({
   int? etaSeconds,
 });
 
+String _remoteOf(RcloneBackendSettings s) =>
+    s.remoteName.trim().isEmpty ? 'gdrive' : s.remoteName.trim();
+
 /// Task args for a download of [f] into [s]'s downloads folder.
 Map<String, Object?> downloadArgs(DriveFile f, RcloneBackendSettings s) => {
   'fileId': f.id,
@@ -23,9 +26,61 @@ Map<String, Object?> downloadArgs(DriveFile f, RcloneBackendSettings s) => {
   'relPath': f.relPath,
   'size': f.size,
   'dir': s.downloadsDir,
-  'remote': s.remoteName.trim().isEmpty ? 'gdrive' : s.remoteName.trim(),
+  'remote': _remoteOf(s),
   'streams': s.multiThreadStreams.clamp(1, 16),
 };
+
+/// Task args for a download of a whole Drive folder into [s]'s downloads
+/// folder. `fileId` is the folder id (task views key downloads by it).
+Map<String, Object?> downloadFolderArgs(
+  SubfolderCard f,
+  RcloneBackendSettings s,
+) => {
+  'op': 'downloadFolder',
+  'fileId': f.id,
+  'name': f.name,
+  'relPath': f.relPath,
+  'size': 0,
+  'dir': s.downloadsDir,
+  'remote': _remoteOf(s),
+  'streams': s.multiThreadStreams.clamp(1, 16),
+};
+
+/// Task args for an upload of the local file or folder [src] into the Drive
+/// folder [destFolderId], named [name]. No `dir` key: nothing local is
+/// written, so the local-destination helpers never see an upload.
+Map<String, Object?> uploadArgs({
+  required String src,
+  required String name,
+  required bool isFolder,
+  required String destFolderId,
+  required String destRelPath,
+  required RcloneBackendSettings settings,
+  int size = 0,
+}) => {
+  'op': isFolder ? 'uploadFolder' : 'uploadFile',
+  'src': src,
+  'name': name,
+  'destFolderId': destFolderId,
+  'destRelPath': destRelPath,
+  'remote': _remoteOf(settings),
+  'size': size,
+};
+
+final _driveId = RegExp(r'^[A-Za-z0-9_-]+$');
+
+/// `<remote>,root_folder_id=<id>:` addresses a Drive folder by id, so a stale
+/// `rel_path` can never misroute a transfer (docs/phase4/spikes.md).
+String driveFolderFs(String remote, String folderId) {
+  // A stray `,` or `:` would change backend options or the path.
+  if (!_driveId.hasMatch(folderId)) {
+    throw ArgumentError.value(folderId, 'folderId', 'not a Drive id');
+  }
+  if (remote.isEmpty || remote.contains(RegExp('[,:]'))) {
+    throw ArgumentError.value(remote, 'remote', 'bad remote name');
+  }
+  return '$remote,root_folder_id=$folderId:';
+}
 
 /// `name (2).ext`, `name (3).ext`, ... for the first name not taken.
 String freeName(String name, bool Function(String candidate) taken) {
@@ -38,16 +93,21 @@ String freeName(String name, bool Function(String candidate) taken) {
   }
 }
 
-/// Runs `download` tasks: `operations/copyfile` on the mount's rc channel
-/// when it answers, else the per-process [DriveLibraryService] downloader.
+/// Runs transfer tasks on the mount's rc channel. The job comes from
+/// `args['op']`: none (a file download, with the per-process
+/// [DriveLibraryService] downloader as fallback), `downloadFolder`,
+/// `uploadFile` or `uploadFolder`. One instance runs [kindName] tasks and a
+/// second one [uploadKind] tasks.
 class TransferRunner implements TaskRunner {
   TransferRunner({
     this.rc,
     this.legacy,
+    this.kind = kindName,
     this.pollInterval = const Duration(milliseconds: 500),
   });
 
   static const kindName = 'download';
+  static const uploadKind = 'upload';
 
   final RcloneRcClient? rc;
   final DriveLibraryService? legacy;
@@ -59,7 +119,7 @@ class TransferRunner implements TaskRunner {
   final _claimed = <String>{}; // dst paths of runs in flight
 
   @override
-  String get kind => kindName;
+  final String kind;
 
   TransferProgress? progressOf(int taskId) => _progress[taskId];
 
@@ -84,7 +144,7 @@ class TransferRunner implements TaskRunner {
         return await _runRc(client, t, ctx);
       }
       final lib = legacy;
-      if (lib == null) {
+      if (lib == null || t.args['op'] != null) {
         throw const TaskError('rclone control channel is not available');
       }
       await _runLegacy(lib, t, ctx);
@@ -132,36 +192,136 @@ class TransferRunner implements TaskRunner {
 
   Future<void> _runRc(RcloneRcClient client, TaskRecord t, TaskContext ctx) {
     final a = t.args;
-    final dir = a['dir']! as String;
-    return _withFreshDst(t, dir, (dst) async {
-      final RcJob job;
-      try {
-        job = await client.startJob(
-          'operations/copyfile',
-          {
-            'srcFs': '${a['remote']}:',
-            'srcRemote': a['relPath'],
-            'dstFs': dir,
-            'dstRemote': dst,
-          },
-          group: 'task/${t.id}',
-          config: {'MultiThreadStreams': a['streams']},
+    switch (a['op']) {
+      case 'uploadFile' || 'uploadFolder':
+        return _runUpload(client, t, ctx);
+      case 'downloadFolder':
+        final dir = a['dir']! as String;
+        return _withFreshDst(
+          t,
+          dir,
+          (dst) => _start(
+            client,
+            t,
+            ctx,
+            'sync/copy',
+            {
+              'srcFs': driveFolderFs(
+                a['remote']! as String,
+                a['fileId']! as String,
+              ),
+              'dstFs': p.join(dir, dst),
+              'createEmptySrcDirs': true,
+            },
+            config: {'MultiThreadStreams': a['streams']},
+            dst: dst,
+          ),
+          // A retry fills the same folder; sync/copy skips what is there.
+          reusePrevious: true,
         );
+      default:
+        final dir = a['dir']! as String;
+        return _withFreshDst(
+          t,
+          dir,
+          (dst) => _start(
+            client,
+            t,
+            ctx,
+            'operations/copyfile',
+            {
+              'srcFs': '${a['remote']}:',
+              'srcRemote': a['relPath'],
+              'dstFs': dir,
+              'dstRemote': dst,
+            },
+            config: {'MultiThreadStreams': a['streams']},
+            dst: dst,
+          ),
+        );
+    }
+  }
+
+  /// Uploads never overwrite: `IgnoreExisting` keeps whatever is at the
+  /// destination, and the first attempt fails at once when the name is taken
+  /// so the user can choose again.
+  Future<void> _runUpload(
+    RcloneRcClient client,
+    TaskRecord t,
+    TaskContext ctx,
+  ) async {
+    final a = t.args;
+    final name = a['name']! as String, src = a['src']! as String;
+    final dstFs = driveFolderFs(
+      a['remote']! as String,
+      a['destFolderId']! as String,
+    );
+    await _stopStale(t);
+    // A later attempt would find its own earlier upload; IgnoreExisting
+    // already keeps that from being overwritten.
+    if (t.resume['jobId'] == null) {
+      final Map<String, dynamic> st;
+      try {
+        st = await client.call('operations/stat', {
+          'fs': dstFs,
+          'remote': name,
+        });
       } on RcException catch (e) {
         throw TaskError(e.message, retryable: true);
       }
-      ctx.saveResume({
-        'jobId': job.id,
-        'executeId': job.executeId,
-        'group': 'task/${t.id}',
-        'dst': dst,
-      });
-      if (ctx.isCancelled) {
-        await _stop(job);
-        throw const TaskError('Stopped');
+      if (st['item'] != null) {
+        throw TaskError('"$name" already exists in the destination folder');
       }
-      await _poll(client, t, ctx);
+    }
+    final folder = a['op'] == 'uploadFolder';
+    await _start(
+      client,
+      t,
+      ctx,
+      folder ? 'sync/copy' : 'operations/copyfile',
+      folder
+          ? {'srcFs': src, 'dstFs': '$dstFs$name', 'createEmptySrcDirs': true}
+          : {
+              'srcFs': p.dirname(src),
+              'srcRemote': p.basename(src),
+              'dstFs': dstFs,
+              'dstRemote': name,
+            },
+      config: {'IgnoreExisting': true},
+    );
+  }
+
+  Future<void> _start(
+    RcloneRcClient client,
+    TaskRecord t,
+    TaskContext ctx,
+    String method,
+    Map<String, Object?> params, {
+    required Map<String, Object?> config,
+    String? dst,
+  }) async {
+    final RcJob job;
+    try {
+      job = await client.startJob(
+        method,
+        params,
+        group: 'task/${t.id}',
+        config: config,
+      );
+    } on RcException catch (e) {
+      throw TaskError(e.message, retryable: true);
+    }
+    ctx.saveResume({
+      'jobId': job.id,
+      'executeId': job.executeId,
+      'group': 'task/${t.id}',
+      'dst': ?dst,
     });
+    if (ctx.isCancelled) {
+      await _stop(job);
+      throw const TaskError('Stopped');
+    }
+    await _poll(client, t, ctx);
   }
 
   /// Picks a non-colliding name and holds it until [body] settles; clears
@@ -169,16 +329,21 @@ class TransferRunner implements TaskRunner {
   Future<void> _withFreshDst(
     TaskRecord t,
     String dir,
-    Future<void> Function(String dst) body,
-  ) async {
+    Future<void> Function(String dst) body, {
+    bool reusePrevious = false,
+  }) async {
     await _stopStale(t);
-    final dst = freeName(
-      t.args['name']! as String,
-      (c) =>
-          _claimed.contains(p.join(dir, c)) ||
-          FileSystemEntity.typeSync(p.join(dir, c)) !=
-              FileSystemEntityType.notFound,
-    );
+    final prev = t.resume['dst'];
+    final dst =
+        reusePrevious && prev is String && !_claimed.contains(p.join(dir, prev))
+        ? prev
+        : freeName(
+            t.args['name']! as String,
+            (c) =>
+                _claimed.contains(p.join(dir, c)) ||
+                FileSystemEntity.typeSync(p.join(dir, c)) !=
+                    FileSystemEntityType.notFound,
+          );
     final path = p.join(dir, dst);
     _claimed.add(path);
     var ok = false;

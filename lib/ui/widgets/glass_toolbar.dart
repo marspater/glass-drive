@@ -12,10 +12,11 @@ import '../utils/formatters.dart';
 /// Floating Liquid Glass top toolbar (`GlassVariant.toolbar`).
 ///
 /// Aligned on the same top margin (`10pt`) as [GlassSidebar] for unified window
-/// header rhythm. Supports native window dragging on empty space, breadcrumbs,
-/// smart search capsule opening [SearchPopover] on focus (`⌘F`), Include
-/// Subfolders toggle, all 10 [VideoSort] options, smooth thumbnail size slider,
-/// and tactile Sync button (`⌘R`).
+/// header rhythm. Supports native window dragging on empty space, the smart
+/// search capsule opening [SearchPopover] on focus (`⌘F`), Include Subfolders
+/// toggle, [VideoSort] options, thumbnail size slider, grid/list toggle, New
+/// Folder, Sync (`⌘R`) and the primary Upload button (disabled with the
+/// reason as its tooltip where uploads are refused).
 class GlassToolbar extends StatelessWidget {
   const GlassToolbar({
     super.key,
@@ -39,14 +40,9 @@ class GlassToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final crumbs = controller.breadcrumbs.isNotEmpty
-        ? controller.breadcrumbs
-        : <BreadcrumbItem>[
-            BreadcrumbItem(
-              id: '',
-              name: scopeDisplayName(controller.query.scope),
-            ),
-          ];
+    final uploadRefusal = controller.uploadRefusal;
+    final folderRefusal = controller.newFolderRefusal;
+    final listMode = controller.viewMode == GalleryViewMode.list;
 
     return GlassSurface(
       hostBridge: hostBridge,
@@ -62,17 +58,13 @@ class GlassToolbar extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final compact = constraints.maxWidth < 860;
+                // Upload, New Folder and the view toggle need room: labels go first.
+                final compact = constraints.maxWidth < 1100;
                 return Row(
                   children: <Widget>[
-                    Expanded(
-                      child: _BreadcrumbBar(
-                        crumbs: crumbs,
-                        palette: palette,
-                        onSelectCrumb: controller.navigateToFolder,
-                      ),
-                    ),
-                    const SizedBox(width: GlassSpace.smPlus),
+                    // The breadcrumb lives in the main pane header; this
+                    // space stays a window drag region.
+                    const Spacer(),
                     _SearchPill(
                       controller: searchController,
                       focusNode: searchFocusNode,
@@ -118,11 +110,40 @@ class GlassToolbar extends StatelessWidget {
                       ),
                     ],
                     const SizedBox(width: GlassSpace.sm),
+                    GlassPill(
+                      key: const Key('toolbar_view_toggle'),
+                      tooltip: listMode ? 'Show as icons' : 'Show as list',
+                      icon: listMode
+                          ? Icons.grid_view_rounded
+                          : Icons.view_list_rounded,
+                      onTap: controller.toggleViewMode,
+                    ),
+                    const SizedBox(width: GlassSpace.sm),
+                    GlassPill(
+                      key: const Key('toolbar_new_folder'),
+                      tooltip: folderRefusal ?? 'New Folder',
+                      icon: Icons.create_new_folder_rounded,
+                      onTap: folderRefusal == null
+                          ? () => unawaited(controller.newFolder())
+                          : null,
+                    ),
+                    const SizedBox(width: GlassSpace.sm),
                     _SyncButton(
                       status: controller.syncStatus,
                       compact: compact,
                       palette: palette,
                       onPressed: () => unawaited(controller.triggerSync()),
+                    ),
+                    const SizedBox(width: GlassSpace.sm),
+                    GlassPill(
+                      key: const Key('toolbar_upload_button'),
+                      prominent: true,
+                      tooltip: uploadRefusal ?? 'Upload files or folders',
+                      icon: Icons.upload_rounded,
+                      label: compact ? null : 'Upload',
+                      onTap: uploadRefusal == null
+                          ? () => unawaited(controller.uploadItems())
+                          : null,
                     ),
                   ],
                 );
@@ -131,101 +152,6 @@ class GlassToolbar extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _BreadcrumbBar extends StatelessWidget {
-  const _BreadcrumbBar({
-    required this.crumbs,
-    required this.palette,
-    required this.onSelectCrumb,
-  });
-
-  final List<BreadcrumbItem> crumbs;
-  final DriveGlassPalette palette;
-  final ValueChanged<String> onSelectCrumb;
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        key: const Key('toolbar_breadcrumbs'),
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          for (var i = 0; i < crumbs.length; i++) ...<Widget>[
-            if (i > 0)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: GlassSpace.xxs),
-                child: Icon(
-                  Icons.chevron_right_rounded,
-                  size: 14,
-                  color: palette.textTertiary,
-                ),
-              ),
-            _BreadcrumbChip(
-              crumb: crumbs[i],
-              isCurrent: i == crumbs.length - 1,
-              palette: palette,
-              onTap: i < crumbs.length - 1
-                  ? () => onSelectCrumb(crumbs[i].id)
-                  : null,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _BreadcrumbChip extends StatelessWidget {
-  const _BreadcrumbChip({
-    required this.crumb,
-    required this.isCurrent,
-    required this.palette,
-    required this.onTap,
-  });
-
-  final BreadcrumbItem crumb;
-  final bool isCurrent;
-  final DriveGlassPalette palette;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GlassPressable(
-      onTap: onTap,
-      builder: (context, hovered, _) {
-        final lit = !isCurrent && hovered;
-        return AnimatedContainer(
-          duration: GlassMotion.fast,
-          padding: const EdgeInsets.symmetric(
-            horizontal: GlassSpace.sm,
-            vertical: GlassSpace.xs,
-          ),
-          decoration: BoxDecoration(
-            color: lit ? palette.controlHoverSurface : Colors.transparent,
-            borderRadius: BorderRadius.circular(GlassRadii.pill),
-            border: Border.all(
-              color: lit ? palette.hairlineBorder : Colors.transparent,
-              width: GlassControl.hairline,
-            ),
-          ),
-          child: Text(
-            crumb.name,
-            style: TextStyle(
-              fontFamily: DriveGlassTheme.displayFont,
-              fontSize: GlassType.body,
-              fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w500,
-              letterSpacing: -0.2,
-              color: (isCurrent || hovered)
-                  ? palette.textPrimary
-                  : palette.textSecondary,
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -647,7 +573,6 @@ class _SyncButtonState extends State<_SyncButton>
                 : 'Syncing Google Drive…')
           : 'Incremental Sync (⌘R)',
       cursor: running ? SystemMouseCursors.progress : null,
-      prominent: !running,
       active: running,
       onTap: running ? null : widget.onPressed,
       child: Row(

@@ -490,7 +490,12 @@ void main() {
 
         // Missing preferred player triggers fallback to system default + toast.
         env.host.failPreferredPlayer = true;
-        await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));
+        // The card's lower half sits under the toast stack here.
+        final top =
+            tester.getTopLeft(find.byKey(cardKey)) + const Offset(40, 40);
+        await tester.tapAt(top);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.tapAt(top);
         await tester.pumpAndSettle();
         expect(env.host.openedInPlayerCalls, hasLength(2));
         expect(env.host.openedInPlayerCalls.first.$2, '/Applications/IINA.app');
@@ -500,97 +505,126 @@ void main() {
     );
   });
 
-  group('Navigation, Playback, Context Menu, Keyboard & Polish Regressions', () {
-    testWidgets(
-      'navigates folders & breadcrumbs, plays videos, opens context menu, supports keyboard ergonomics, window drag, and empty states',
-      (tester) async {
-        final env = await pumpGlassDrive(tester);
+  group(
+    'Navigation, Playback, Context Menu, Keyboard & Polish Regressions',
+    () {
+      testWidgets(
+        'navigates folders & breadcrumbs, plays videos, opens context menu, supports keyboard ergonomics, window drag, and empty states',
+        (tester) async {
+          final env = await pumpGlassDrive(tester);
 
-        // Watched dot & frosted subfolder video count pills.
-        expect(
-          find.byKey(const Key('video_watched_dot_vid_root_4k')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('video_watched_dot_vid_root_portrait')),
-          findsNothing,
-        );
-        expect(find.text('2 videos'), findsOneWidget);
+          // Watched dot & frosted subfolder video count pills.
+          expect(
+            find.byKey(const Key('video_watched_dot_vid_root_4k')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('video_watched_dot_vid_root_portrait')),
+            findsNothing,
+          );
+          expect(find.text('2 videos'), findsOneWidget);
 
-        // Window dragging from sidebar header & toolbar.
-        await tester.drag(
-          find.byKey(const Key('sidebar_drag_region')),
-          const Offset(24, 8),
-        );
-        await tester.drag(
-          find.byKey(const Key('toolbar_drag_region')),
-          const Offset(24, 6),
-        );
-        await tester.pump();
-        expect(env.host.windowDragCalls, greaterThanOrEqualTo(2));
+          // Window dragging from sidebar header & toolbar.
+          await tester.drag(
+            find.byKey(const Key('sidebar_drag_region')),
+            const Offset(24, 8),
+          );
+          await tester.drag(
+            find.byKey(const Key('toolbar_drag_region')),
+            const Offset(24, 6),
+          );
+          await tester.pump();
+          expect(env.host.windowDragCalls, greaterThanOrEqualTo(2));
 
-        // Expand folder tree and navigate via sidebar + breadcrumbs.
-        await tester.tap(find.byKey(const Key('folder_expand_folder_trips')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('folder_row_folder_kyoto')));
-        await tester.pumpAndSettle();
-        expect(find.text('Arashiyama Bamboo Grove.mov'), findsOneWidget);
-        expect(env.host.windowTitles.last, 'Glass Drive — Kyoto 2026');
+          // Expand folder tree and navigate via sidebar + breadcrumbs.
+          await tester.tap(find.byKey(const Key('folder_expand_folder_trips')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('folder_row_folder_kyoto')));
+          await tester.pumpAndSettle();
+          expect(find.text('Arashiyama Bamboo Grove.mov'), findsOneWidget);
+          expect(env.host.windowTitles.last, 'Glass Drive — Kyoto 2026');
 
-        // Return to My Drive root via breadcrumb.
-        final breadcrumbs = find.byKey(const Key('toolbar_breadcrumbs'));
-        await tester.tap(
-          find.descendant(of: breadcrumbs, matching: find.text('My Drive')),
-        );
-        await tester.pumpAndSettle();
+          // Return to My Drive root via the main pane breadcrumb.
+          expect(
+            tester.widget<Text>(find.byKey(const Key('header_title'))).data,
+            'Kyoto 2026',
+          );
+          await tester.tap(find.byKey(const Key('breadcrumb_0')));
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<Text>(find.byKey(const Key('header_title'))).data,
+            'My Drive',
+          );
 
-        // Click video -> opens in player & marks opened.
-        await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));
-        await tester.pumpAndSettle();
-        expect(env.mount.ensureMountedCalls, 1);
-        expect(env.library.markedOpenedIds, <String>['vid_root_4k']);
+          // A click selects only; a double-click opens in the player.
+          final card = find.byKey(const Key('video_card_vid_root_4k'));
+          await tester.tap(card);
+          await tester.pumpAndSettle();
+          expect(env.mount.ensureMountedCalls, 0);
+          expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
+          await tester.tap(card);
+          await tester.pump(const Duration(milliseconds: 50));
+          await tester.tap(card);
+          await tester.pumpAndSettle();
+          expect(env.mount.ensureMountedCalls, 1);
+          expect(env.library.markedOpenedIds, <String>['vid_root_4k']);
 
-        // Right-click context menu -> Copy Path & Reveal in Finder.
-        final cardFinder = find.byKey(const Key('video_card_vid_root_4k'));
-        await tester.tap(cardFinder, buttons: kSecondaryMouseButton);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Reveal in Finder'));
-        await tester.pumpAndSettle();
-        expect(env.host.revealedPaths, <String>[
-          '/Users/marspater/RcloneDrive/Alpine Sunrise 4K.mov',
-        ]);
+          // Right-click context menu -> Copy Path & Reveal in Finder.
+          final cardFinder = find.byKey(const Key('video_card_vid_root_4k'));
+          await tester.tap(cardFinder, buttons: kSecondaryMouseButton);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Reveal in Finder'));
+          await tester.pumpAndSettle();
+          expect(env.host.revealedPaths, <String>[
+            '/Users/marspater/RcloneDrive/Alpine Sunrise 4K.mov',
+          ]);
 
-        // Keyboard ⌃⌘6 -> Shared scope -> Space opens fallback Video Inspector.
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.digit6);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        await tester.pumpAndSettle();
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-        await tester.pumpAndSettle();
-        await tester.sendKeyEvent(LogicalKeyboardKey.space);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('video_inspector_sheet')), findsOneWidget);
+          // Keyboard ⌃⌘6 -> Shared scope -> Space shows the web-only file in
+          // the docked details panel; Esc clears the selection and hides it.
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.digit6);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('file_details_panel')), findsOneWidget);
+          expect(
+            tester
+                .widget<Text>(
+                  find.byKey(const Key('details_value_Sync status')),
+                )
+                .data,
+            'Web only',
+          );
 
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('video_inspector_sheet')), findsNothing);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('file_details_panel')), findsNothing);
 
-        // Empty state with Browse My Drive action.
-        await tester.enterText(
-          find.byKey(const Key('toolbar_search_field')),
-          'no-such-clip',
-        );
-        await tester.testTextInput.receiveAction(TextInputAction.done);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('empty_gallery_state')), findsOneWidget);
-        await tester.tap(find.byKey(const Key('empty_browse_mydrive_button')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('video_card_vid_root_4k')), findsOneWidget);
-      },
-    );
-  });
+          // Empty state with Browse My Drive action.
+          await tester.enterText(
+            find.byKey(const Key('toolbar_search_field')),
+            'no-such-clip',
+          );
+          await tester.testTextInput.receiveAction(TextInputAction.done);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('empty_gallery_state')), findsOneWidget);
+          await tester.tap(
+            find.byKey(const Key('empty_browse_mydrive_button')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('video_card_vid_root_4k')),
+            findsOneWidget,
+          );
+        },
+      );
+    },
+  );
 
   group('Library scopes, non-video cards and quiet sync', () {
     DriveFile file(String id, String name, String mime, {int dur = 0}) =>

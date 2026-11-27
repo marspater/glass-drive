@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
@@ -16,12 +17,18 @@ class SubfolderMosaicCard extends StatefulWidget {
     required this.thumbsDirPath,
     required this.targetCardWidth,
     required this.onTap,
+    this.selected = false,
+    this.onSelect,
   });
 
   final SubfolderCard folder;
   final String thumbsDirPath;
   final double targetCardWidth;
+
+  /// Double-click: opens the folder. A click goes to [onSelect].
   final VoidCallback onTap;
+  final bool selected;
+  final VoidCallback? onSelect;
 
   @override
   State<SubfolderMosaicCard> createState() => _SubfolderMosaicCardState();
@@ -45,158 +52,169 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
         _hovered = false;
         _pressed = false;
       }),
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: AnimatedScale(
-          scale: scale,
-          duration: GlassMotion.base,
-          curve: GlassMotion.standard,
-          child: AnimatedContainer(
+      // Finder-style: a click selects at once (modifiers read on the press),
+      // a double-click opens.
+      child: Listener(
+        onPointerDown: (e) {
+          if (e.buttons == kPrimaryButton) widget.onSelect?.call();
+        },
+        child: GestureDetector(
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onDoubleTap: widget.onTap,
+          child: AnimatedScale(
+            scale: scale,
             duration: GlassMotion.base,
             curve: GlassMotion.standard,
-            transform: Matrix4.translationValues(0, liftY, 0),
-            decoration: BoxDecoration(
-              color: _hovered ? palette.cardHoverSurface : palette.cardSurface,
-              borderRadius: BorderRadius.circular(GlassRadii.card),
-              border: Border.all(
+            child: AnimatedContainer(
+              duration: GlassMotion.base,
+              curve: GlassMotion.standard,
+              transform: Matrix4.translationValues(0, liftY, 0),
+              decoration: BoxDecoration(
                 color: _hovered
-                    ? (palette.isDark
-                          ? palette.specularEdge
-                          : palette.accentBorder)
-                    : palette.hairlineBorder,
-                width: _hovered ? 1.05 : 0.8,
+                    ? palette.cardHoverSurface
+                    : palette.cardSurface,
+                borderRadius: BorderRadius.circular(GlassRadii.card),
+                border: Border.all(
+                  color: widget.selected
+                      ? palette.accent
+                      : (_hovered
+                            ? (palette.isDark
+                                  ? palette.specularEdge
+                                  : palette.accentBorder)
+                            : palette.hairlineBorder),
+                  width: widget.selected ? 2.0 : (_hovered ? 1.05 : 0.8),
+                ),
+                boxShadow: GlassElevation.card(
+                  palette.cardShadow,
+                  lifted: _hovered,
+                ),
               ),
-              boxShadow: GlassElevation.card(
-                palette.cardShadow,
-                lifted: _hovered,
-              ),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(GlassRadii.card - 0.8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        AnimatedScale(
-                          scale: _hovered ? 1.04 : 1.0,
-                          duration: GlassMotion.slow,
-                          curve: GlassMotion.standard,
-                          child: _FolderMosaicGrid(
-                            previews: previews,
-                            thumbsDirPath: widget.thumbsDirPath,
-                            tileWidth: previews.length <= 1
-                                ? widget.targetCardWidth
-                                : widget.targetCardWidth / 2,
-                            palette: palette,
-                          ),
-                        ),
-                        // Frosted video count pill overlaid bottom-right.
-                        Positioned(
-                          right: GlassSpace.sm,
-                          bottom: GlassSpace.sm,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: GlassSpace.sm,
-                              vertical: GlassSpace.xxs,
-                            ),
-                            decoration: BoxDecoration(
-                              color: GlassMedia.scrimStrong,
-                              borderRadius: BorderRadius.circular(
-                                GlassRadii.pill,
-                              ),
-                              border: Border.all(
-                                color: GlassMedia.highlight,
-                                width: 0.65,
-                              ),
-                            ),
-                            child: Text(
-                              '${formatIntWithCommas(widget.folder.videoCount)} ${widget.folder.videoCount == 1 ? 'video' : 'videos'}',
-                              style: DriveGlassTheme.tabularStyle.copyWith(
-                                fontSize: GlassType.micro,
-                                fontWeight: FontWeight.w600,
-                                color: GlassMedia.onMedia,
-                              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(GlassRadii.card - 0.8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          AnimatedScale(
+                            scale: _hovered ? 1.04 : 1.0,
+                            duration: GlassMotion.slow,
+                            curve: GlassMotion.standard,
+                            child: _FolderMosaicGrid(
+                              previews: previews,
+                              thumbsDirPath: widget.thumbsDirPath,
+                              tileWidth: previews.length <= 1
+                                  ? widget.targetCardWidth
+                                  : widget.targetCardWidth / 2,
+                              palette: palette,
                             ),
                           ),
-                        ),
-                        if (_hovered)
-                          IgnorePointer(
-                            child: Align(
-                              alignment: Alignment.topCenter,
-                              child: Container(
-                                height: 1,
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: <Color>[
-                                      GlassMedia.onMedia.withValues(
-                                        alpha: 0.04,
-                                      ),
-                                      GlassMedia.highlight,
-                                      GlassMedia.onMedia.withValues(
-                                        alpha: 0.04,
-                                      ),
-                                    ],
+                          // Frosted video count pill overlaid bottom-right.
+                          Positioned(
+                            right: GlassSpace.sm,
+                            bottom: GlassSpace.sm,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: GlassSpace.sm,
+                                vertical: GlassSpace.xxs,
+                              ),
+                              decoration: BoxDecoration(
+                                color: GlassMedia.scrimStrong,
+                                borderRadius: BorderRadius.circular(
+                                  GlassRadii.pill,
+                                ),
+                                border: Border.all(
+                                  color: GlassMedia.highlight,
+                                  width: 0.65,
+                                ),
+                              ),
+                              child: Text(
+                                '${formatIntWithCommas(widget.folder.videoCount)} ${widget.folder.videoCount == 1 ? 'video' : 'videos'}',
+                                style: DriveGlassTheme.tabularStyle.copyWith(
+                                  fontSize: GlassType.micro,
+                                  fontWeight: FontWeight.w600,
+                                  color: GlassMedia.onMedia,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (_hovered)
+                            IgnorePointer(
+                              child: Align(
+                                alignment: Alignment.topCenter,
+                                child: Container(
+                                  height: 1,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: <Color>[
+                                        GlassMedia.onMedia.withValues(
+                                          alpha: 0.04,
+                                        ),
+                                        GlassMedia.highlight,
+                                        GlassMedia.onMedia.withValues(
+                                          alpha: 0.04,
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: GlassSpace.md,
-                        vertical: GlassSpace.sm,
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Icon(
-                            Icons.folder_rounded,
-                            size: 15,
-                            color: _hovered
-                                ? palette.accent
-                                : palette.textSecondary,
-                          ),
-                          const SizedBox(width: GlassSpace.sm),
-                          Expanded(
-                            child: Tooltip(
-                              message: widget.folder.name,
-                              waitDuration: const Duration(milliseconds: 600),
-                              child: Text(
-                                widget.folder.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: GlassType.body,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: -0.1,
-                                  color: palette.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: GlassSpace.xs),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 15,
-                            color: _hovered
-                                ? palette.accent
-                                : palette.textTertiary,
-                          ),
                         ],
                       ),
                     ),
-                  ),
-                ],
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: GlassSpace.md,
+                          vertical: GlassSpace.sm,
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              Icons.folder_rounded,
+                              size: 15,
+                              color: _hovered
+                                  ? palette.accent
+                                  : palette.textSecondary,
+                            ),
+                            const SizedBox(width: GlassSpace.sm),
+                            Expanded(
+                              child: Tooltip(
+                                message: widget.folder.name,
+                                waitDuration: const Duration(milliseconds: 600),
+                                child: Text(
+                                  widget.folder.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: GlassType.body,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: -0.1,
+                                    color: palette.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: GlassSpace.xs),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 15,
+                              color: _hovered
+                                  ? palette.accent
+                                  : palette.textTertiary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

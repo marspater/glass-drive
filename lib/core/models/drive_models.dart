@@ -30,12 +30,17 @@ enum VideoSort {
   sizeDesc('size_desc', 'Largest'),
   sizeAsc('size_asc', 'Smallest'),
   resolutionDesc('res_desc', 'Highest Res'),
-  openedDesc('opened_desc', 'Recently Watched');
+  openedDesc('opened_desc', 'Recently Watched'),
+  kindAsc('kind_asc', 'Kind A–Z'),
+  kindDesc('kind_desc', 'Kind Z–A');
 
   const VideoSort(this.apiKey, this.label);
   final String apiKey;
   final String label;
 }
+
+/// The "Type" filter chip: which kinds of file a query returns.
+enum FileKindFilter { all, videos, images, audio, documents, pdfs }
 
 enum SyncPhase { idle, listing, downloading, done, error }
 
@@ -219,6 +224,8 @@ class FileQuery {
     this.sort = VideoSort.modifiedDesc,
     this.limit = 5000,
     this.offset = 0,
+    this.kind = FileKindFilter.all,
+    this.modifiedAfter,
   });
 
   final LibraryScope scope;
@@ -229,6 +236,10 @@ class FileQuery {
   final VideoSort sort;
   final int limit;
   final int offset;
+  final FileKindFilter kind;
+
+  /// Only files modified at or after this instant.
+  final DateTime? modifiedAfter;
 
   FileQuery copyWith({
     LibraryScope? scope,
@@ -239,6 +250,9 @@ class FileQuery {
     VideoSort? sort,
     int? limit,
     int? offset,
+    FileKindFilter? kind,
+    DateTime? modifiedAfter,
+    bool clearModifiedAfter = false,
   }) {
     return FileQuery(
       scope: scope ?? this.scope,
@@ -249,6 +263,10 @@ class FileQuery {
       sort: sort ?? this.sort,
       limit: limit ?? this.limit,
       offset: offset ?? this.offset,
+      kind: kind ?? this.kind,
+      modifiedAfter: clearModifiedAfter
+          ? null
+          : (modifiedAfter ?? this.modifiedAfter),
     );
   }
 }

@@ -1,0 +1,68 @@
+import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
+import 'package:drive_glass/ui/widgets/main_pane_header.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  final now = DateTime(2026, 11, 27, 12);
+
+  Widget app(MainPaneHeader h) => MaterialApp(
+    theme: DriveGlassTheme.build(
+      brightness: Brightness.dark,
+      accentColor: const Color(0xFF007AFF),
+    ),
+    home: Scaffold(body: h),
+  );
+
+  MainPaneHeader header({
+    HeaderSyncStatus status = HeaderSyncStatus.synced,
+    int pending = 0,
+    int count = 12,
+    VoidCallback? onRoot,
+    ValueChanged<HeaderModifiedFilter>? onModified,
+  }) => MainPaneHeader(
+    breadcrumb: <BreadcrumbSegment>[
+      BreadcrumbSegment('My Drive', onTap: onRoot),
+      const BreadcrumbSegment('Films'),
+    ],
+    title: 'Films',
+    itemCount: count,
+    status: status,
+    lastSynced: now.subtract(const Duration(seconds: 10)),
+    pendingChanges: pending,
+    now: now,
+    onTypeChanged: (_) {},
+    onModifiedChanged: onModified ?? (_) {},
+  );
+
+  String line(WidgetTester t) =>
+      t.widget<Text>(find.byKey(const Key('header_status'))).data!;
+
+  testWidgets('status line variants', (tester) async {
+    await tester.pumpWidget(app(header()));
+    expect(line(tester), '12 items · Synced just now');
+    await tester.pumpWidget(
+      app(header(status: HeaderSyncStatus.syncing, pending: 1, count: 1)),
+    );
+    expect(line(tester), '1 item · Syncing… · 1 change pending');
+    await tester.pumpWidget(
+      app(header(status: HeaderSyncStatus.offline, pending: 3)),
+    );
+    expect(line(tester), '12 items · Offline · 3 changes pending');
+  });
+
+  testWidgets('breadcrumb tap and Modified menu', (tester) async {
+    var root = 0;
+    final picked = <HeaderModifiedFilter>[];
+    await tester.pumpWidget(
+      app(header(onRoot: () => root++, onModified: picked.add)),
+    );
+    await tester.tap(find.byKey(const Key('breadcrumb_0')));
+    expect(root, 1);
+    await tester.tap(find.byKey(const Key('chip_modified')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('7 days'));
+    await tester.pumpAndSettle();
+    expect(picked, <HeaderModifiedFilter>[HeaderModifiedFilter.last7]);
+  });
+}

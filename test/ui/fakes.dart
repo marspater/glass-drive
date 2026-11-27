@@ -5,6 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/host_platform_bridge.dart';
 import 'package:drive_glass/core/services/drive_library_service.dart';
+import 'package:drive_glass/core/tasks/task_models.dart';
+import 'package:drive_glass/data/drive_api_client.dart';
+import 'package:drive_glass/data/file_operations_service.dart';
+import 'package:drive_glass/data/upload_service.dart';
 
 /// Lightweight fake [HostPlatformBridge] recording every platform call, Display
 /// P3 accent update, player launch, Terminal recovery command, and mounted
@@ -423,6 +427,11 @@ class FakeDriveLibraryService implements DriveLibraryService {
           filtered = filtered.where((v) => !v.inMyDrive);
         case LibraryScope.allFiles:
           filtered = filtered.where((v) => v.inMyDrive);
+          // Folder browsing over every type, like the real index.
+          if (query.searchQuery.isEmpty) {
+            final parent = query.folderId.isEmpty ? 'root' : query.folderId;
+            filtered = filtered.where((v) => v.parentId == parent);
+          }
         case LibraryScope.favorites:
           filtered = filtered.where((v) => v.starred);
         case LibraryScope.trash:
@@ -430,6 +439,14 @@ class FakeDriveLibraryService implements DriveLibraryService {
       }
       filtered = filtered.where(
         (v) => v.trashed == (query.scope == LibraryScope.trash),
+      );
+    }
+
+    filtered = filtered.where((v) => _kindMatches(query.kind, v.mimeType));
+    final after = query.modifiedAfter;
+    if (after != null) {
+      filtered = filtered.where(
+        (v) => !(DateTime.tryParse(v.modifiedTime)?.isBefore(after) ?? true),
       );
     }
 
@@ -478,6 +495,8 @@ class FakeDriveLibraryService implements DriveLibraryService {
           a.width * a.height,
         ),
         VideoSort.openedDesc => b.lastOpened.compareTo(a.lastOpened),
+        VideoSort.kindAsc => a.mimeType.compareTo(b.mimeType),
+        VideoSort.kindDesc => b.mimeType.compareTo(a.mimeType),
       },
     );
 
@@ -493,8 +512,28 @@ class FakeDriveLibraryService implements DriveLibraryService {
     );
   }
 
+  static bool _kindMatches(FileKindFilter kind, String m) => switch (kind) {
+    FileKindFilter.all => true,
+    FileKindFilter.videos => m.startsWith('video/'),
+    FileKindFilter.images => m.startsWith('image/'),
+    FileKindFilter.audio => m.startsWith('audio/'),
+    FileKindFilter.pdfs => m == 'application/pdf',
+    FileKindFilter.documents =>
+      m.startsWith('text/') ||
+          m.startsWith('application/vnd.google-apps.') &&
+              m != 'application/vnd.google-apps.folder' ||
+          m.contains('officedocument') ||
+          m.contains('opendocument') ||
+          m == 'application/msword' ||
+          m == 'application/rtf',
+  };
+
+  bool _browses(FileQuery query) =>
+      query.scope == LibraryScope.myDrive ||
+      (query.scope == LibraryScope.allFiles && query.searchQuery.isEmpty);
+
   List<BreadcrumbItem> _buildBreadcrumbs(FileQuery query) {
-    if (query.scope != LibraryScope.myDrive) {
+    if (!_browses(query)) {
       return <BreadcrumbItem>[
         BreadcrumbItem(
           id: '',
@@ -511,7 +550,10 @@ class FakeDriveLibraryService implements DriveLibraryService {
       ];
     }
     final crumbs = <BreadcrumbItem>[
-      const BreadcrumbItem(id: '', name: 'My Drive'),
+      BreadcrumbItem(
+        id: 'root',
+        name: query.scope == LibraryScope.allFiles ? 'All Files' : 'My Drive',
+      ),
     ];
     if (query.folderId.isEmpty) return crumbs;
     final path = _findFolderPath(_folders, query.folderId);
@@ -522,7 +564,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
   }
 
   List<SubfolderCard> _buildSubfolders(FileQuery query) {
-    if (query.scope != LibraryScope.myDrive || query.searchQuery.isNotEmpty) {
+    if (!_browses(query) || query.searchQuery.isNotEmpty) {
       return const <SubfolderCard>[];
     }
     final List<DriveFolder> targetChildren;
@@ -847,4 +889,214 @@ class FakeDriveLibraryService implements DriveLibraryService {
       lastOpened: 0,
     ),
   ];
+}
+
+/// In-memory [FileOperationsService]: records each call as one line and
+/// answers with a settled [OpResult]. Never touches a database or Drive.
+class FakeFileOps extends ChangeNotifier implements FileOperationsService {
+  final List<String> calls = <String>[];
+  FileOpException? failNext;
+  bool _canUndo = false;
+  bool _canRedo = false;
+  Set<String> pending = <String>{};
+  int recoverCalls = 0;
+
+  @override
+  bool get canUndo => _canUndo;
+  set canUndo(bool v) {
+    _canUndo = v;
+    notifyListeners();
+  }
+
+  @override
+  bool get canRedo => _canRedo;
+  set canRedo(bool v) {
+    _canRedo = v;
+    notifyListeners();
+  }
+
+  @override
+  String? get undoLabel => _canUndo ? 'Rename' : null;
+  @override
+  String? get redoLabel => _canRedo ? 'Rename' : null;
+  @override
+  Set<String> get pendingIds => pending;
+
+  Future<OpResult> _result(
+    String call,
+    int n, {
+    List<String> newIds = const [],
+  }) async {
+    calls.add(call);
+    final fail = failNext;
+    if (fail != null) {
+      failNext = null;
+      throw fail;
+    }
+    _canUndo = true;
+    _canRedo = false;
+    notifyListeners();
+    return OpResult(
+      batchId: 'b${calls.length}',
+      applied: n,
+      newIds: newIds,
+      settled: Future<bool>.value(true),
+    );
+  }
+
+  @override
+  Future<OpResult> rename(String id, String name) =>
+      _result('rename $id $name', 1);
+  @override
+  Future<OpResult> renameAll(Map<String, String> names) =>
+      _result('renameAll $names', names.length);
+  @override
+  Future<OpResult> move(
+    List<String> ids,
+    String destFolderId, {
+    ConflictResolver? onConflict,
+  }) => _result('move ${ids.join(',')} $destFolderId', ids.length);
+  @override
+  Future<OpResult> copy(
+    List<String> fileIds, {
+    String? destFolderId,
+    ConflictResolver? onConflict,
+  }) => _result('copy ${fileIds.join(',')} $destFolderId', fileIds.length);
+  @override
+  Future<OpResult> trash(List<String> ids) =>
+      _result('trash ${ids.join(',')}', ids.length);
+  @override
+  Future<OpResult> restore(List<String> ids) =>
+      _result('restore ${ids.join(',')}', ids.length);
+  @override
+  Future<OpResult> star(List<String> ids, bool starred) =>
+      _result('star ${ids.join(',')} $starred', ids.length);
+  @override
+  Future<OpResult> newFolder(
+    String parentId, {
+    String name = 'untitled folder',
+  }) => _result('newFolder $parentId', 1, newIds: <String>['new_folder']);
+
+  @override
+  Future<void> undo() async {
+    calls.add('undo');
+    _canUndo = false;
+    _canRedo = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> redo() async {
+    calls.add('redo');
+    _canRedo = false;
+    _canUndo = true;
+    notifyListeners();
+  }
+
+  /// When set, recovery waits for it (an offline probe).
+  Completer<void>? recoverGate;
+
+  @override
+  Future<void> recoverAtLaunch() async {
+    recoverCalls++;
+    await recoverGate?.future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// [UploadService] that records plans; [refusalText] answers [refusal].
+class FakeUploads implements UploadService {
+  String? refusalText;
+  final List<(List<String>, String)> plans = <(List<String>, String)>[];
+  final List<String> folderDownloads = <String>[];
+  List<UploadPlaceholder> placeholderList = const <UploadPlaceholder>[];
+
+  @override
+  String? refusal(String destFolderId) => refusalText;
+
+  @override
+  Future<List<TaskRecord>> plan(
+    List<String> localPaths,
+    String destFolderId,
+    UploadConflictResolver resolver,
+  ) async {
+    plans.add((localPaths, destFolderId));
+    return <TaskRecord>[
+      for (final path in localPaths)
+        TaskRecord(
+          kind: 'upload',
+          key: 'upload:$destFolderId/$path',
+          cls: TaskClass.transfer,
+          createdAt: DateTime(2026),
+          args: <String, Object?>{'name': path.split('/').last},
+        ),
+    ];
+  }
+
+  @override
+  TaskRecord downloadFolder(SubfolderCard folder) {
+    folderDownloads.add(folder.id);
+    return TaskRecord(
+      kind: 'download',
+      key: 'download:${folder.id}',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+    );
+  }
+
+  @override
+  List<UploadPlaceholder> placeholders(String destFolderId) => placeholderList;
+
+  @override
+  void dispose() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Sharing calls of [DriveApiClient], in memory.
+class FakeShareDrive implements DriveApiClient {
+  final Map<String, List<DrivePermission>> people =
+      <String, List<DrivePermission>>{};
+  final List<String> calls = <String>[];
+
+  @override
+  Future<List<DrivePermission>> permissions(String fileId) async =>
+      List<DrivePermission>.of(people[fileId] ?? const <DrivePermission>[]);
+
+  @override
+  Future<String?> webViewLink(String fileId) async =>
+      'https://drive.google.com/file/d/$fileId/view';
+
+  @override
+  Future<DrivePermission> addPermission(
+    String fileId, {
+    required String emailAddress,
+    required String role,
+    bool notify = true,
+  }) async {
+    calls.add('add $fileId $emailAddress $role $notify');
+    final p = (
+      id: 'p${calls.length}',
+      type: 'user',
+      role: role,
+      emailAddress: emailAddress,
+      displayName: null,
+      domain: null,
+      deleted: false,
+    );
+    people.putIfAbsent(fileId, () => <DrivePermission>[]).add(p);
+    return p;
+  }
+
+  @override
+  Future<void> removePermission(String fileId, String permissionId) async {
+    calls.add('remove $fileId $permissionId');
+    people[fileId]?.removeWhere((p) => p.id == permissionId);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

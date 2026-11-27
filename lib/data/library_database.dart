@@ -78,6 +78,23 @@ const _fileCols =
 // Videos that are not in the trash: what Home, Videos and Recent count.
 const _liveVideo = "f.mime_type LIKE 'video/%' AND f.trashed = 0";
 
+// Every file that is not in the trash: what All files counts.
+const _liveFile = 'f.trashed = 0';
+
+/// SQL for the Type chip; null for [FileKindFilter.all].
+String? _kindSql(FileKindFilter kind) => switch (kind) {
+  FileKindFilter.all => null,
+  FileKindFilter.videos => "f.mime_type LIKE 'video/%'",
+  FileKindFilter.images => "f.mime_type LIKE 'image/%'",
+  FileKindFilter.audio => "f.mime_type LIKE 'audio/%'",
+  FileKindFilter.pdfs => "f.mime_type = 'application/pdf'",
+  FileKindFilter.documents =>
+    "(f.mime_type LIKE 'text/%' OR f.mime_type LIKE 'application/vnd.google-apps.%' "
+        "OR f.mime_type LIKE 'application/vnd.openxmlformats-officedocument.%' "
+        "OR f.mime_type LIKE 'application/vnd.oasis.opendocument.%' "
+        "OR f.mime_type IN ('application/msword', 'application/rtf', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint'))",
+};
+
 bool _hasFuzzyTerms(ParsedSmartSearch parsed) =>
     parsed.freeTerms.any((t) => t.length >= 3);
 
@@ -302,6 +319,102 @@ class LibraryDatabase {
         LibraryScope.sharedWebOnly => 'f.trashed = 0',
       });
 
+      // Folder browsing over the My Drive tree; [live] decides which files count.
+      void browse(String rootName, String live) {
+        where.add('f.in_my_drive = 1');
+        final targetFolder = query.folderId.trim().isEmpty
+            ? rootId
+            : query.folderId.trim();
+        var folderRelPath = '';
+
+        if (targetFolder == rootId) {
+          breadcrumbs = <BreadcrumbItem>[
+            BreadcrumbItem(id: rootId, name: rootName),
+          ];
+        } else {
+          final fRows = db.select(
+            'SELECT id, name, parent_id, rel_path FROM folders WHERE id = ?',
+            [targetFolder],
+          );
+          final fRow = fRows.isNotEmpty ? fRows.first : null;
+          folderRelPath = (fRow?['rel_path'] as String?) ?? '';
+
+          final chain = <BreadcrumbItem>[];
+          var cur = fRow;
+          final seen = <String>{};
+          while (cur != null) {
+            final cid = cur['id'] as String;
+            if (!seen.add(cid)) break;
+            chain.add(BreadcrumbItem(id: cid, name: cur['name'] as String));
+            final pid = cur['parent_id'] as String?;
+            if (pid == null || pid.isEmpty || pid == rootId) break;
+            final nextRows = db.select(
+              'SELECT id, name, parent_id, rel_path FROM folders WHERE id = ?',
+              [pid],
+            );
+            cur = nextRows.isNotEmpty ? nextRows.first : null;
+          }
+          breadcrumbs = <BreadcrumbItem>[
+            BreadcrumbItem(id: rootId, name: rootName),
+            ...chain.reversed,
+          ];
+        }
+
+        if (query.recursive &&
+            targetFolder != rootId &&
+            folderRelPath.isNotEmpty) {
+          where.add("f.rel_path LIKE ? ESCAPE '\\'");
+          args.add('${escapeSqlLike(folderRelPath)}/%');
+        } else if (query.recursive && targetFolder == rootId) {
+          // All My Drive videos already filtered by f.in_my_drive = 1.
+        } else {
+          where.add('f.parent_id = ?');
+          args.add(targetFolder);
+        }
+
+        if (!isSearching && !query.recursive) {
+          final subRows = db.select(
+            'SELECT id, name, rel_path FROM folders '
+            'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 ORDER BY name COLLATE NOCASE',
+            [targetFolder],
+          );
+          for (final sf in subRows) {
+            final sfId = sf['id'] as String;
+            final sfName = sf['name'] as String;
+            final prefix = (sf['rel_path'] as String?) ?? '';
+            final likePrefix = '${escapeSqlLike(prefix)}/%';
+
+            final cntRow = db.select(
+              'SELECT COUNT(*) AS c FROM files f '
+              "WHERE f.in_my_drive = 1 AND $live AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\'))",
+              [sfId, likePrefix],
+            ).first;
+            final cnt = (cntRow['c'] as int?) ?? 0;
+
+            {
+              final previewRows = db.select(
+                'SELECT f.id FROM $_fileFrom '
+                "WHERE f.in_my_drive = 1 AND $live AND $_thumbStatus = 'ok' "
+                "AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')) "
+                'ORDER BY f.modified_time DESC LIMIT 4',
+                [sfId, likePrefix],
+              );
+              subfolders.add(
+                SubfolderCard(
+                  id: sfId,
+                  name: sfName,
+                  relPath: prefix,
+                  videoCount: cnt,
+                  previewVideoIds: <String>[
+                    for (final r in previewRows) r['id'] as String,
+                  ],
+                ),
+              );
+            }
+          }
+        }
+      }
+
       // Scope & folder filtering
       if (isSearching && query.searchAllDrive) {
         if (query.scope == LibraryScope.sharedWebOnly) {
@@ -322,9 +435,13 @@ class LibraryDatabase {
               BreadcrumbItem(id: '', name: 'Shared with me (Web Only)'),
             ];
           case LibraryScope.allFiles:
-            breadcrumbs = const <BreadcrumbItem>[
-              BreadcrumbItem(id: '', name: 'All Files'),
-            ];
+            if (isSearching) {
+              breadcrumbs = const <BreadcrumbItem>[
+                BreadcrumbItem(id: '', name: 'All Files'),
+              ];
+            } else {
+              browse('All Files', _liveFile);
+            }
           case LibraryScope.favorites:
             breadcrumbs = const <BreadcrumbItem>[
               BreadcrumbItem(id: '', name: 'Favorites'),
@@ -333,6 +450,33 @@ class LibraryDatabase {
             breadcrumbs = const <BreadcrumbItem>[
               BreadcrumbItem(id: '', name: 'Trash'),
             ];
+            if (!isSearching) {
+              // Only the folder that was trashed, not the folders inside it.
+              for (final sf in db.select(
+                'SELECT id, name, rel_path FROM folders WHERE trashed = 1 '
+                'AND (parent_id IS NULL OR parent_id NOT IN '
+                '(SELECT id FROM folders WHERE trashed = 1)) '
+                'ORDER BY name COLLATE NOCASE',
+              )) {
+                final prefix = (sf['rel_path'] as String?) ?? '';
+                final cnt =
+                    (db.select(
+                          'SELECT COUNT(*) AS c FROM files f '
+                          "WHERE f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')",
+                          [sf['id'], '${escapeSqlLike(prefix)}/%'],
+                        ).first['c']
+                        as int?) ??
+                    0;
+                subfolders.add(
+                  SubfolderCard(
+                    id: sf['id'] as String,
+                    name: sf['name'] as String,
+                    relPath: prefix,
+                    videoCount: cnt,
+                  ),
+                );
+              }
+            }
           case LibraryScope.recentlyWatched:
             where.add('$_lastOpened > 0');
             breadcrumbs = const <BreadcrumbItem>[
@@ -345,99 +489,19 @@ class LibraryDatabase {
               BreadcrumbItem(id: '', name: 'All Videos'),
             ];
           case LibraryScope.myDrive:
-            where.add('f.in_my_drive = 1');
-            final targetFolder = query.folderId.trim().isEmpty
-                ? rootId
-                : query.folderId.trim();
-            var folderRelPath = '';
-
-            if (targetFolder == rootId) {
-              breadcrumbs = <BreadcrumbItem>[
-                BreadcrumbItem(id: rootId, name: 'My Drive'),
-              ];
-            } else {
-              final fRows = db.select(
-                'SELECT id, name, parent_id, rel_path FROM folders WHERE id = ?',
-                [targetFolder],
-              );
-              final fRow = fRows.isNotEmpty ? fRows.first : null;
-              folderRelPath = (fRow?['rel_path'] as String?) ?? '';
-
-              final chain = <BreadcrumbItem>[];
-              var cur = fRow;
-              final seen = <String>{};
-              while (cur != null) {
-                final cid = cur['id'] as String;
-                if (!seen.add(cid)) break;
-                chain.add(BreadcrumbItem(id: cid, name: cur['name'] as String));
-                final pid = cur['parent_id'] as String?;
-                if (pid == null || pid.isEmpty || pid == rootId) break;
-                final nextRows = db.select(
-                  'SELECT id, name, parent_id, rel_path FROM folders WHERE id = ?',
-                  [pid],
-                );
-                cur = nextRows.isNotEmpty ? nextRows.first : null;
-              }
-              breadcrumbs = <BreadcrumbItem>[
-                BreadcrumbItem(id: rootId, name: 'My Drive'),
-                ...chain.reversed,
-              ];
-            }
-
-            if (query.recursive &&
-                targetFolder != rootId &&
-                folderRelPath.isNotEmpty) {
-              where.add("f.rel_path LIKE ? ESCAPE '\\'");
-              args.add('${escapeSqlLike(folderRelPath)}/%');
-            } else if (query.recursive && targetFolder == rootId) {
-              // All My Drive videos already filtered by f.in_my_drive = 1.
-            } else {
-              where.add('f.parent_id = ?');
-              args.add(targetFolder);
-            }
-
-            if (!isSearching && !query.recursive) {
-              final subRows = db.select(
-                'SELECT id, name, rel_path FROM folders '
-                'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 ORDER BY name COLLATE NOCASE',
-                [targetFolder],
-              );
-              for (final sf in subRows) {
-                final sfId = sf['id'] as String;
-                final sfName = sf['name'] as String;
-                final prefix = (sf['rel_path'] as String?) ?? '';
-                final likePrefix = '${escapeSqlLike(prefix)}/%';
-
-                final cntRow = db.select(
-                  'SELECT COUNT(*) AS c FROM files f '
-                  "WHERE f.in_my_drive = 1 AND $_liveVideo AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\'))",
-                  [sfId, likePrefix],
-                ).first;
-                final cnt = (cntRow['c'] as int?) ?? 0;
-
-                {
-                  final previewRows = db.select(
-                    'SELECT f.id FROM $_fileFrom '
-                    "WHERE f.in_my_drive = 1 AND $_liveVideo AND $_thumbStatus = 'ok' "
-                    "AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')) "
-                    'ORDER BY f.modified_time DESC LIMIT 4',
-                    [sfId, likePrefix],
-                  );
-                  subfolders.add(
-                    SubfolderCard(
-                      id: sfId,
-                      name: sfName,
-                      relPath: prefix,
-                      videoCount: cnt,
-                      previewVideoIds: <String>[
-                        for (final r in previewRows) r['id'] as String,
-                      ],
-                    ),
-                  );
-                }
-              }
-            }
+            browse('My Drive', _liveVideo);
         }
+      }
+
+      final kindSql = _kindSql(query.kind);
+      if (kindSql != null) where.add(kindSql);
+      final after = query.modifiedAfter;
+      if (after != null) {
+        where.add('f.modified_time >= ?');
+        // Drive stores whole seconds ("...T10:00:00Z").
+        args.add(
+          after.toUtc().toIso8601String().replaceFirst(RegExp(r'\.\d+'), ''),
+        );
       }
 
       // Structured smart search filters
@@ -864,6 +928,10 @@ class LibraryDatabase {
         return '(f.width * f.height) DESC, f.duration_ms DESC';
       case VideoSort.openedDesc:
         return '$_lastOpened DESC, f.modified_time DESC';
+      case VideoSort.kindAsc:
+        return 'f.mime_type COLLATE NOCASE ASC, f.name COLLATE NOCASE ASC';
+      case VideoSort.kindDesc:
+        return 'f.mime_type COLLATE NOCASE DESC, f.name COLLATE NOCASE ASC';
     }
   }
 }

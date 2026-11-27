@@ -270,6 +270,22 @@ final class HostBridgePlugin: NSObject {
       }
       result(NSWorkspace.shared.open(url))
 
+    case "chooseUploadItems":
+      DispatchQueue.main.async { [weak self] in
+        guard let window = NSApp.keyWindow ?? self?.window else {
+          result([String]())
+          return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Upload"
+        panel.beginSheetModal(for: window) { response in
+          result(response == .OK ? panel.urls.map { $0.path } : [String]())
+        }
+      }
+
     case "setWindowTitle":
       let args = call.arguments as? [String: Any]
       let title = args?["title"] as? String ?? "Glass Drive"

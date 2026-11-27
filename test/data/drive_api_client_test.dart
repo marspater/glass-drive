@@ -1,0 +1,344 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drive_glass/data/drive_api_client.dart';
+import 'package:drive_glass/data/index_writer.dart';
+import 'package:drive_glass/data/library_database.dart';
+import 'package:drive_glass/data/operation_journal.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+import 'fake_drive.dart';
+
+void main() {
+  late Directory tmp;
+  late FakeDrive drive;
+  late SpyGate gate;
+  late DriveApiClient api;
+  late Database db;
+  late OperationJournal j;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('dg_drive_api_');
+    drive = FakeDrive()
+      ..items['a'] = FakeItem(name: 'a.mp4', parents: ['p1'])
+      ..items['p1'] = FakeItem(
+        name: 'P1',
+        mimeType: 'application/vnd.google-apps.folder',
+      )
+      ..items['p2'] = FakeItem(
+        name: 'P2',
+        mimeType: 'application/vnd.google-apps.folder',
+      );
+    gate = SpyGate();
+    api = DriveApiClient(
+      tokens: drive.tokens(tmp),
+      gate: gate,
+      client: drive.client,
+    );
+    db = openLibraryDatabase(p.join(tmp.path, 'library.db'));
+    ensureLibrarySchema(db);
+    upsertFiles(db, [
+      {'id': 'a', 'name': 'a.mp4', 'parent_id': 'p1', 'mime_type': 'video/mp4'},
+    ]);
+    j = OperationJournal(db);
+  });
+  tearDown(() {
+    db.close();
+    tmp.deleteSync(recursive: true);
+  });
+
+  int op(
+    OpKind kind,
+    String id,
+    Map<String, Object?> b,
+    Map<String, Object?> a,
+  ) => j.record(kind, id, before: b, after: a);
+
+  Future<OpState> run(int id) => j.execute(id, api.execute);
+
+  TypeMatcher<DriveWriteError> writeError({
+    required int status,
+    required bool retryable,
+  }) => isA<DriveWriteError>()
+      .having((e) => e.status, 'status', status)
+      .having((e) => e.retryable, 'retryable', retryable);
+
+  test('every op kind lands on Drive through the journal', () async {
+    final [newId, copyId] = await api.takeIds(2);
+    final ids = [
+      op(OpKind.rename, 'a', {'name': 'a.mp4'}, {'name': 'b.mp4'}),
+      op(OpKind.move, 'a', {'parent_id': 'p1'}, {'parent_id': 'p2'}),
+      op(OpKind.star, 'a', {'starred': 0}, {'starred': 1}),
+      op(OpKind.copy, 'a', {}, {'newId': copyId, 'name': 'c.mp4'}),
+      op(OpKind.createFolder, 'p2', {}, {'newId': newId, 'name': 'New'}),
+      op(OpKind.trash, 'a', {'trashed': false}, {'trashed': true}),
+    ];
+    for (final id in ids) {
+      expect(await run(id), OpState.done);
+    }
+    final a = drive.items['a']!;
+    expect(
+      [a.name, a.parents, a.starred, a.trashed],
+      [
+        'b.mp4',
+        ['p2'],
+        true,
+        true,
+      ],
+    );
+    expect(drive.items[copyId]!.name, 'c.mp4');
+    expect(drive.items[newId]!.mimeType, 'application/vnd.google-apps.folder');
+    expect(drive.items[newId]!.parents, ['p2']);
+
+    final move = drive.log.firstWhere((r) => r.url.query.contains('add'));
+    expect(move.url.queryParameters, {
+      'supportsAllDrives': 'true',
+      'fields': 'id',
+      'addParents': 'p2',
+      'removeParents': 'p1',
+    });
+    expect(jsonDecode(drive.log.last.body), {
+      'trashed': true,
+    }, reason: 'stored 0/1 and bools are sent as JSON bools');
+    // generateIds is a read; every op is one gated write.
+    expect(gate.writes, [false, ...List.filled(6, true)]);
+  });
+
+  test('takeIds keeps a pool and never hands out an id twice', () async {
+    final got = await Future.wait([api.takeIds(60), api.takeIds(60)]);
+    final all = [...got[0], ...got[1]];
+    expect(all.toSet(), hasLength(120));
+    expect(
+      drive.log.where((r) => r.url.path.endsWith('generateIds')),
+      hasLength(2),
+    );
+    expect(drive.log.first.url.queryParameters, {
+      'count': '100',
+      'space': 'drive',
+      'type': 'files',
+      'fields': 'ids',
+    });
+  });
+
+  group('401', () {
+    test('a write retries once after a forced refresh', () async {
+      await api.get('a'); // first token
+      drive.tokenRefreshes++; // the server rotates: our token is now stale
+      final id = op(OpKind.rename, 'a', {'name': 'a.mp4'}, {'name': 'r.mp4'});
+      expect(await run(id), OpState.done);
+      expect(drive.items['a']!.name, 'r.mp4');
+      expect(drive.tokenRefreshes, 3, reason: 'initial, rotation, forced');
+      expect(gate.writes, [false, true, true], reason: 'gate on each attempt');
+    });
+
+    test('a second 401 is not retried and asks to reconnect', () async {
+      drive.failNext(401, times: 2);
+      final id = op(OpKind.star, 'a', {'starred': 0}, {'starred': 1});
+      await expectLater(
+        api.execute(j.get(id)),
+        throwsA(
+          writeError(
+            status: 401,
+            retryable: false,
+          ).having((e) => e.message, 'message', 'Reconnect Google Drive'),
+        ),
+      );
+      expect(drive.log, hasLength(2));
+      expect(drive.tokenRefreshes, 2);
+    });
+
+    test('an expired refresh token asks to reconnect', () async {
+      drive.grantRevoked = true;
+      await expectLater(
+        api.get('a'),
+        throwsA(writeError(status: 401, retryable: false)),
+      );
+    });
+  });
+
+  group('error mapping', () {
+    Future<DriveWriteError> errorFor(int status, [String? reason]) async {
+      drive.failNext(status, reason: reason);
+      final id = op(OpKind.trash, 'a', {'trashed': 0}, {'trashed': 1});
+      try {
+        await api.execute(j.get(id));
+      } on DriveWriteError catch (e) {
+        return e;
+      }
+      fail('no error');
+    }
+
+    test('retryable: 5xx, 429, rate-limit 403, socket error', () async {
+      for (final (status, reason, rate) in [
+        (503, null, false),
+        (429, null, true),
+        (403, 'rateLimitExceeded', true),
+        (403, 'userRateLimitExceeded', true),
+        (0, null, false),
+      ]) {
+        final e = await errorFor(status, reason);
+        expect([e.retryable, e.rateLimited], [true, rate], reason: '$status');
+      }
+      expect(
+        drive.log,
+        hasLength(5),
+        reason: 'writes never retry on their own',
+      );
+      expect(drive.items['a']!.trashed, isFalse);
+    });
+
+    test('not retryable: 404 gone, 403 forbidden, 400', () async {
+      final gone = await errorFor(404, 'notFound');
+      expect([gone.retryable, gone.message], [false, 'gone']);
+      final forbidden = await errorFor(403, 'insufficientFilePermissions');
+      expect(
+        [forbidden.retryable, forbidden.reason, forbidden.message],
+        [false, 'insufficientFilePermissions', 'fake 403'],
+      );
+      expect((await errorFor(400, 'badRequest')).retryable, isFalse);
+      expect(
+        (await errorFor(403, 'storageQuotaExceeded')).rateLimited,
+        isFalse,
+      );
+    });
+
+    test('journal: retryable stays applied, non-retryable reverts', () async {
+      drive.failNext(503);
+      final id = op(OpKind.rename, 'a', {'name': 'a.mp4'}, {'name': 'x.mp4'});
+      expect(await run(id), OpState.appliedLocal);
+      drive.failNext(403, reason: 'insufficientFilePermissions');
+      expect(await run(id), OpState.reverted);
+      expect(j.get(id).error, 'fake 403');
+      expect(
+        db.select("SELECT name FROM files WHERE id = 'a'").single['name'],
+        'a.mp4',
+      );
+    });
+  });
+
+  group('idempotent replay', () {
+    test('409 on a copy whose newId exists is success', () async {
+      final [newId] = await api.takeIds(1);
+      final id = op(OpKind.copy, 'a', {}, {'newId': newId});
+      expect(await run(id), OpState.done);
+      // Replay after a crash: Drive already has newId and answers 409.
+      final again = op(OpKind.copy, 'a', {}, {'newId': newId});
+      expect(await run(again), OpState.done);
+      expect(drive.items.keys.where((k) => k == newId), hasLength(1));
+    });
+
+    test('409 on a new folder whose newId exists is success', () async {
+      drive.items['f'] = FakeItem(name: 'F');
+      final id = op(OpKind.createFolder, 'p1', {}, {'newId': 'f', 'name': 'F'});
+      expect(await run(id), OpState.done);
+    });
+
+    test('another 4xx when Drive already shows after is success', () async {
+      drive.items['a']!.parents = ['p2']; // the first attempt landed
+      drive.failNext(400, reason: 'badRequest');
+      final id = op(OpKind.move, 'a', {'parent_id': 'p1'}, {'parent_id': 'p2'});
+      expect(await run(id), OpState.done);
+      expect(drive.log.last.method, 'GET', reason: 'probed after the 400');
+    });
+
+    test('a 4xx when Drive does not show after still fails', () async {
+      drive.failNext(400, reason: 'badRequest');
+      final id = op(OpKind.move, 'a', {'parent_id': 'p1'}, {'parent_id': 'p2'});
+      expect(await run(id), OpState.reverted);
+    });
+
+    test('a network blip while probing after a 409 stays applied', () async {
+      drive.items['c'] = FakeItem(name: 'a.mp4'); // the copy landed
+      drive.failNext(409, reason: 'duplicate');
+      drive.failNext(0, times: 2); // both probe attempts fail
+      final id = op(OpKind.copy, 'a', {}, {'newId': 'c'});
+      expect(await run(id), OpState.appliedLocal);
+      expect(await run(id), OpState.done);
+    });
+
+    test('copying a folder is refused by Drive and reverted', () async {
+      final id = op(OpKind.copy, 'p1', {}, {'newId': 'p1c'});
+      expect(await run(id), OpState.reverted);
+      expect(drive.items.containsKey('p1c'), isFalse);
+    });
+  });
+
+  group('probe', () {
+    test('returns state, null on 404', () async {
+      drive.items['a']!.starred = true;
+      final s = (await api.get('a'))!;
+      expect(
+        [s.name, s.parents, s.trashed, s.starred],
+        [
+          'a.mp4',
+          ['p1'],
+          false,
+          true,
+        ],
+      );
+      expect(await api.get('missing'), isNull);
+      expect(gate.writes, [false, false]);
+    });
+
+    test('a read gets 2 attempts on a retryable error', () async {
+      drive.failNext(503, times: 2);
+      await expectLater(
+        api.get('a'),
+        throwsA(writeError(status: 503, retryable: true)),
+      );
+      expect(drive.log, hasLength(2));
+      expect((await api.get('a'))!.name, 'a.mp4');
+    });
+
+    test('recover uses the client as its probe', () async {
+      final id = op(OpKind.rename, 'a', {'name': 'a.mp4'}, {'name': 'z.mp4'});
+      j.applyLocal(id);
+      drive.items['a']!.name = 'z.mp4';
+      expect((await j.recover(api)).completed, [id]);
+    });
+  });
+
+  group('sharing', () {
+    test('list, add with notify flag, link, remove', () async {
+      expect(await api.permissions('a'), isEmpty);
+      final added = await api.addPermission(
+        'a',
+        emailAddress: 'x@example.com',
+        role: 'reader',
+        notify: false,
+      );
+      expect([added.role, added.emailAddress], ['reader', 'x@example.com']);
+      expect(drive.notified, [false]);
+      expect((await api.permissions('a')).map((p) => p.id), [added.id]);
+      expect(await api.webViewLink('a'), contains('/a/view'));
+      await api.removePermission('a', added.id);
+      expect(await api.permissions('a'), isEmpty);
+      expect(gate.writes, [false, true, false, false, true, false]);
+      expect(
+        drive.log.where((r) => r.method == 'DELETE').single.url.path,
+        '/drive/v3/files/a/permissions/${added.id}',
+      );
+    });
+  });
+
+  test('the DELETE guard runs before the gate and the network', () async {
+    await expectLater(api.removePermission('a', 'p/x'), throwsStateError);
+    expect(drive.log, isEmpty);
+    expect(gate.writes, isEmpty);
+  });
+
+  test('no DELETE except a permission ever leaves the client', () {
+    for (final path in [
+      'files/a',
+      'files/trash',
+      'files/a/permissions',
+      'files/a/permissions/p/x',
+      'files/a/revisions/r',
+    ]) {
+      expect(() => DriveApiClient.checkDelete(path), throwsStateError);
+    }
+    DriveApiClient.checkDelete('files/a/permissions/p');
+  });
+}

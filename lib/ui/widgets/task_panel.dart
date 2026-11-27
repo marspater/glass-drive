@@ -337,7 +337,7 @@ class _TaskPanelState extends State<TaskPanel> {
   }
 
   Widget _taskRow(TaskRecord t, DriveGlassPalette palette) {
-    final pr = widget.controller.transfers?.progressOf(t.id);
+    final pr = widget.controller.progressOf(t);
     final isRunning = t.state == TaskState.running;
     final isPaused = t.state == TaskState.paused;
     final attention = _needsAttention(t);
@@ -364,9 +364,11 @@ class _TaskPanelState extends State<TaskPanel> {
       key: Key('task_row_${t.id}'),
       title: _titleOf(t),
       subtitle: subtitle,
-      icon: t.kind == TransferRunner.kindName
-          ? Icons.download_rounded
-          : Icons.sync_rounded,
+      icon: switch (t.kind) {
+        TransferRunner.kindName => Icons.download_rounded,
+        TransferRunner.uploadKind => Icons.upload_rounded,
+        _ => Icons.sync_rounded,
+      },
       iconColor: attention ? palette.statusRed : null,
       palette: palette,
       progress: isRunning ? (fraction ?? 0) : null,

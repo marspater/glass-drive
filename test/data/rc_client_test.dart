@@ -75,10 +75,20 @@ void main() {
       'config/dump',
       'core/command',
       'sync/sync',
+      'sync/move',
+      'sync/bisync',
+      'operations/rmdir',
+      'operations/rmdirs',
+      'operations/cleanup',
     ]) {
       expect(() => client.call(m), throwsArgumentError, reason: m);
     }
     expect(calls, isEmpty);
+  });
+
+  test('sync/copy is allowed and reaches the socket', () async {
+    await client.call('sync/copy', {'srcFs': '/a', 'dstFs': 'gdrive:b'});
+    expect(calls.single.$1, 'sync/copy');
   });
 
   test('isAvailable and noop round-trip', () async {
