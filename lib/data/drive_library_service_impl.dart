@@ -406,6 +406,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<void> deleteSmartFolder(int id) async => _db.deleteSmartFolder(id);
 
   @override
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) => _db.siblingNamesExcluding(ids);
+
+  @override
   Future<List<({String fileId, String newName})>> executeBulkRename(
     List<({String fileId, String newName})> renames,
   ) async {

@@ -1213,7 +1213,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         final videoMetaHeight =
             (showFolderPath ? density.metaHeightWithPath : density.metaHeight) +
             (hasAnyTags ? 22.0 : 0.0);
-        final videoCardExtent = videoThumbHeight + videoMetaHeight;
+        final videoCardExtent = videoThumbHeight + (mixed && subfolders.isNotEmpty
+            ? math.max(videoMetaHeight, SubfolderMosaicCard.metaHeightFor(density))
+            : videoMetaHeight);
 
         final folderCrossAxisCount = math.max(
           1,

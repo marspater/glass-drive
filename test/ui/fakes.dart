@@ -1273,6 +1273,15 @@ class FakeDriveLibraryService implements DriveLibraryService {
   }
 
   @override
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) {
+    final parents = {for (final f in _videos) if (ids.contains(f.id)) f.parentId};
+    return {for (final parent in parents) parent ?? '': {
+      for (final f in _videos) if (f.parentId == parent && !f.trashed && !ids.contains(f.id)) f.name,
+      for (final f in _folders) if (f.parentId == parent && !ids.contains(f.id)) f.name,
+    }};
+  }
+
+  @override
   Future<List<({String fileId, String newName})>> executeBulkRename(
     List<({String fileId, String newName})> renames,
   ) async {

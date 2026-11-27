@@ -408,7 +408,7 @@ class LibraryDatabase {
 
           if (!isSearching && !query.recursive) {
             final subRows = db.select(
-              'SELECT id, name, rel_path FROM folders '
+              'SELECT id, name, rel_path, modified_time FROM folders '
               'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 ORDER BY name COLLATE NOCASE',
               [targetFolder],
             );
@@ -439,6 +439,7 @@ class LibraryDatabase {
                     name: sfName,
                     relPath: prefix,
                     videoCount: cnt,
+                    modifiedTime: (sf['modified_time'] as String?) ?? '',
                     previewVideoIds: <String>[
                       for (final r in previewRows) r['id'] as String,
                     ],
@@ -492,7 +493,7 @@ class LibraryDatabase {
               if (!isSearching) {
                 // Only the folder that was trashed, not the folders inside it.
                 for (final sf in db.select(
-                  'SELECT id, name, rel_path FROM folders WHERE trashed = 1 '
+                  'SELECT id, name, rel_path, modified_time FROM folders WHERE trashed = 1 '
                   'AND (parent_id IS NULL OR parent_id NOT IN '
                   '(SELECT id FROM folders WHERE trashed = 1)) '
                   'ORDER BY name COLLATE NOCASE',
@@ -512,6 +513,7 @@ class LibraryDatabase {
                       name: sf['name'] as String,
                       relPath: prefix,
                       videoCount: cnt,
+                      modifiedTime: (sf['modified_time'] as String?) ?? '',
                     ),
                   );
                 }
@@ -909,6 +911,23 @@ class LibraryDatabase {
     final base = _videoFromRow(row);
     final hydrated = _attachTags(db, <DriveFile>[base]);
     return hydrated.first;
+  }
+
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) {
+    return withSqliteBusyRetry(() {
+      final db = _conn;
+      final parents = <String?>{};
+      for (final id in ids) {
+        final row = db.select('SELECT parent_id FROM files WHERE id = ?', [id]).firstOrNull;
+        if (row != null) parents.add(row['parent_id'] as String?);
+      }
+      return {for (final parent in parents) parent ?? '': {
+        for (final row in db.select(
+          'SELECT id, name FROM files WHERE parent_id IS ?1 AND trashed = 0 '
+          'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0', [parent]))
+          if (!ids.contains(row['id'])) row['name'] as String,
+      }};
+    });
   }
 
   static int _compareNaturalFiles(

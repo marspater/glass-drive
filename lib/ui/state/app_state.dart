@@ -1292,23 +1292,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     List<DriveFile> files,
     BulkRenameRule rule,
   ) {
-    final ops = fileOps;
-    if (ops != null) {
-      return BulkRenameEngine.preview(files, rule,
-        existingNamesByParent: ops.siblingNamesExcluding({for (final f in files) f.id}),
-        existingNamesExcludeBatch: true,
-      );
-    }
-    final existingNamesByParent = <String, Set<String>>{};
-    for (final file in browser.videos) {
-      existingNamesByParent
-          .putIfAbsent(file.parentId ?? '', () => <String>{})
-          .add(file.name);
-    }
     return BulkRenameEngine.preview(
-      files,
-      rule,
-      existingNamesByParent: existingNamesByParent,
+      files, rule,
+      existingNamesByParent: libraryService.siblingNamesExcluding({for (final f in files) f.id}),
+      existingNamesExcludeBatch: true,
     );
   }
 
