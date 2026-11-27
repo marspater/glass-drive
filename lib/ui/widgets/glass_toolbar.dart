@@ -68,7 +68,7 @@ class GlassToolbar extends StatelessWidget {
                     final compact = constraints.maxWidth < 1100;
                     return Row(
                       children: <Widget>[
-                        if (constraints.maxWidth >= 480) ...<Widget>[
+                        if (constraints.maxWidth >= 600) ...<Widget>[
                           _HistoryNavButton(
                             buttonKey: const Key('toolbar_back_button'),
                             icon: Icons.chevron_left_rounded,
@@ -101,8 +101,8 @@ class GlassToolbar extends StatelessWidget {
                           controller: searchController,
                           focusNode: searchFocusNode,
                           palette: palette,
-                          baseWidth: compact ? 155 : 210,
-                          focusedWidth: compact ? 176 : 244,
+                          baseWidth: compact ? 145 : 172,
+                          focusedWidth: compact ? 166 : 200,
                           onFocusOpen: controller.openSearchPopover,
                           onChanged: controller.setSearchQueryDebounced,
                           onSubmitted: onSubmitSearch,
@@ -149,7 +149,7 @@ class GlassToolbar extends StatelessWidget {
                                 _ThumbnailSizeSlider(
                                   value: width,
                                   palette: palette,
-                                  width: compact ? 64 : 84,
+                                  width: compact ? 58 : 72,
                                   onChanged: controller.setCardMinWidth,
                                 ),
                           ),

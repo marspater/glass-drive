@@ -85,6 +85,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
   bool _focused = false;
   Offset? _pointerDownPosition;
   bool _dragTriggered = false;
+  bool _selectedOnPointerDown = false;
 
   @override
   void initState() {
@@ -211,7 +212,15 @@ class _VideoGridCardState extends State<VideoGridCard> {
     if ((event.buttons & kPrimaryButton) != 0) {
       _pointerDownPosition = event.position;
       _dragTriggered = false;
-      widget.onSelect();
+      final keys = HardwareKeyboard.instance;
+      final hasModifier =
+          keys.isShiftPressed || keys.isMetaPressed || keys.isControlPressed;
+      if (!widget.selected || hasModifier) {
+        _selectedOnPointerDown = true;
+        widget.onSelect();
+      } else {
+        _selectedOnPointerDown = false;
+      }
     }
   }
 
@@ -412,6 +421,11 @@ class _VideoGridCardState extends State<VideoGridCard> {
               onTapDown: (_) => setState(() => _pressed = true),
               onTapUp: (_) => setState(() => _pressed = false),
               onTapCancel: () => setState(() => _pressed = false),
+              onTap: () {
+                if (!_dragTriggered && !_selectedOnPointerDown) {
+                  widget.onSelect();
+                }
+              },
               onDoubleTap: () {
                 if (!_dragTriggered) widget.onPlay();
               },
