@@ -1,0 +1,20 @@
+# Phase 9 proposals, ranked
+
+Ranked by value for this library against measured cost. Only revision-cleanup is a skip; the rest are build-later with gates.
+
+| # | Item | Recommendation | Measured cost | Value | Doc |
+|---|------|----------------|---------------|-------|-----|
+| 1 | Perceptual similarity | Build later, as a filtered near-copy tier in the Phase 7 duplicates view | Hashing 0.22-0.40 ms per thumbnail, 1.4 s for all 3,858, all-pairs compare 4 ms, 31 KB; about 150-200 lines, 1 day; about 900 thumbnail fetches still needed | Low to moderate: 133 unverified video pairs after two filters, 0 image pairs; md5 duplicates (123 groups) are the bigger win | [perceptual-similarity.md](perceptual-similarity.md) |
+| 2 | In-app player | Build later, after a 1-day spike | Spike 1 day (platform-view input, stall handling, codec sample); then M, 4-6 days (estimated); AVKit adds 0 MB | Not measured; 99.7% of videos are in containers AVFoundation opens; gain is gallery next/previous and resume, not speed | [in-app-player.md](in-app-player.md) |
+| 3 | Split view | Build later, on top of Phase 6 tabs | About 300-450 lines, 2-3 days; two-pane requery 11.8-24.4 ms (fix: build the unfocused pane one frame later) | Moderate: drag moves between folders and tidying next to Phase 7; Move to sheet covers the main use | [split-view.md](split-view.md) |
+| 4 | Drive full-text search | Build later, decided by a 10-query live spike (owner consent) | About 270 lines, 1.5 days; one Drive call per Enter; latency unmeasured | Unknown until the spike: only 97 doc-like files (2%) are indexed per docs, images only if OCR reaches fullText; name search likely covers most | [drive-fulltext.md](drive-fulltext.md) |
+| 5 | Folder merge | Build later | About 1 day, no schema change; median merge 15 Drive writes (about 8 s), largest 2,307 (about 19 min) | Low: 1 same-name folder pair in 64; multi-select Move plus Trash gets the same result; adds single-entry Undo and safe recursive merge | [folder-merge.md](folder-merge.md) |
+| 6 | On-device Vision labels | Build later | About 700 lines, 4-5 days (helper process needed: 2 of 13 launches hung, cancel() did not end it); warm full pass about 90 s; 156-167 MB peak | Scene labels for about 2,040 thumbnails (52% of video frames, 74% of image thumbs); image text 10 of 211; precision unmeasured | [on-device-labels.md](on-device-labels.md) |
+| 7 | Natural-language queries | Build later, after kind:, date-range, duration tokens and a capture-date field | About 2 days (0.5 day to extend the grammar first); 17.5 us per query warm, SQL about 1 ms | Moderate: held-out accuracy 3/10; main added value is dates, which this index cannot answer | [nl-queries.md](nl-queries.md) |
+| 8 | Embeddings | Build later, gated on 90% image thumbnails and 100 labelled pairs | About 390 lines, 3 days; backfill 25-78 s, 15 MB, query 2.2-8.5 ms | Unproven: adds 2 real image pairs beyond md5 plus dHash; ranking aid, not a duplicate decider | [embeddings.md](embeddings.md) |
+| 9 | Video fingerprints | Build later, after a 30-video pilot with kill criteria | Pilot 1 day, then 3-4 days; Drive cost modelled only: 24.6 GB to 356 GB of reads, 0.6-10.9 h | At most 34.3 GB (about 3%) of likely re-encodes, about 16 of 126 pairs expected by chance; recall unknown | [video-fingerprints.md](video-fingerprints.md) |
+| 10 | Revision cleanup | Skip | Report-only about 250 lines, 1-1.5 days, 4,835 reads (about 40 min) | Effectively none: about 2.5 MB of 1.1 TB, and the only useful action is a permanent delete | [revision-cleanup.md](revision-cleanup.md) |
+
+## Recommended order
+
+Start with the two cheapest items that unblock others: the in-app player spike (1 day) and perceptual similarity once Antigravity's Phase 7 duplicates view exists, since hashing costs almost nothing and reuses its UI. Then split view after Phase 6 tabs lands, and run the Drive full-text spike only with the owner's consent, as its value is unknown. The remaining items (labels, natural-language queries, embeddings, video fingerprints, folder merge) wait on their stated gates, and revision-cleanup is skipped.
