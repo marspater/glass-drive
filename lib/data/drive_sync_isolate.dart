@@ -203,6 +203,13 @@ SyncStatus _statusFromMap(Map<String, dynamic> m) => SyncStatus(
 
 const _folderMime = 'application/vnd.google-apps.folder';
 
+/// macOS metadata side files (AppleDouble `._name`, `.DS_Store`) that Finder
+/// writes through the mount. They are not library items.
+bool _isMacSidecar(Map<String, dynamic> f) {
+  final name = f['name'] as String? ?? '';
+  return name.startsWith('._') || name == '.DS_Store';
+}
+
 /// Indexed Drive fields, shared by files.list and changes.list.
 const _fileFields =
     'id,name,mimeType,parents,driveId,size,createdTime,modifiedTime,'
@@ -518,7 +525,7 @@ class _Sync {
     for (final f in await _listAllDriveItems(api, tokenMgr, _fileFields)) {
       if (f['mimeType'] == _folderMime) {
         folders[f['id'] as String] = _folderRow(f);
-      } else {
+      } else if (!_isMacSidecar(f)) {
         files.add(f);
       }
     }
@@ -591,7 +598,7 @@ class _Sync {
         removed.add(id);
         foldersChanged |= folders.remove(id) != null;
       } else if (f['mimeType'] != _folderMime) {
-        files.add(f);
+        if (!_isMacSidecar(f)) files.add(f);
       } else {
         final row = _folderRow(f);
         // shortcut: trashing or restoring a folder may send no changes for
