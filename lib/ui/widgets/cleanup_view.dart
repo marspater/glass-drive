@@ -1,0 +1,913 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/models/drive_models.dart' show formatBytes;
+import '../../core/platform/host_platform_bridge.dart';
+import '../theme/drive_glass_theme.dart';
+import '../utils/formatters.dart';
+import 'duplicates_view.dart'
+    show TrashConfirmItem, TrashConfirmationDialog;
+import 'glass_controls.dart';
+import 'glass_overlay_scrollbar.dart';
+import 'glass_toolbar.dart';
+
+/// One empty folder eligible to be moved to Trash.
+class EmptyFolderEntry {
+  const EmptyFolderEntry({
+    required this.id,
+    required this.name,
+    required this.relPath,
+  });
+
+  final String id;
+  final String name;
+  final String relPath;
+}
+
+/// Informational-only file row (Largest / Oldest — never recommended for deletion).
+class CleanupInfoFileEntry {
+  const CleanupInfoFileEntry({
+    required this.id,
+    required this.name,
+    required this.relPath,
+    required this.sizeBytes,
+    this.modifiedTime = '',
+    this.isInformationalOnly = true,
+  });
+
+  final String id;
+  final String name;
+  final String relPath;
+  final int sizeBytes;
+  final String modifiedTime;
+  final bool isInformationalOnly;
+}
+
+/// Complete view-model rendered by [CleanupView] straight from the local index.
+class CleanupAssistantData {
+  const CleanupAssistantData({
+    required this.duplicateGroupCount,
+    required this.duplicateRedundantCount,
+    required this.duplicateReclaimableBytes,
+    required this.emptyFolders,
+    required this.vfsCacheBytes,
+    required this.thumbCacheBytes,
+    required this.driveTrashBytes,
+    this.driveTrashCount = 0,
+    this.vfsCachePolicy = '',
+    this.thumbFileCount = 0,
+    this.largestFiles = const <CleanupInfoFileEntry>[],
+    this.oldestFiles = const <CleanupInfoFileEntry>[],
+    this.lastSynced,
+  });
+
+  final int duplicateGroupCount;
+  final int duplicateRedundantCount;
+  final int duplicateReclaimableBytes;
+  final List<EmptyFolderEntry> emptyFolders;
+  final int vfsCacheBytes;
+  final String vfsCachePolicy;
+  final int thumbCacheBytes;
+  final int thumbFileCount;
+  final int driveTrashBytes;
+  final int driveTrashCount;
+  final List<CleanupInfoFileEntry> largestFiles;
+  final List<CleanupInfoFileEntry> oldestFiles;
+  final String? lastSynced;
+
+  int get totalActionableBytes =>
+      duplicateReclaimableBytes + vfsCacheBytes + thumbCacheBytes;
+}
+
+/// Phase 7 Smart Cleanup Assistant view.
+///
+/// Shows actionable cleanup cards (duplicates, empty folders, local caches,
+/// Drive trash info) with clear reasons and byte savings, plus strictly
+/// informational-only Largest & Oldest sections (never recommended for
+/// deletion). Every Drive removal goes strictly through Trash after explicit
+/// confirmation naming every item.
+class CleanupView extends StatefulWidget {
+  const CleanupView({
+    super.key,
+    required this.hostBridge,
+    required this.data,
+    required this.onMoveToTrash,
+    this.isLoading = false,
+    this.isClearingVfs = false,
+    this.isClearingThumbs = false,
+    this.onReviewDuplicates,
+    this.onClearVfsCache,
+    this.onClearThumbnailCache,
+    this.onOpenDriveTrash,
+    this.onViewTrashScope,
+    this.onSyncNow,
+    this.onRefresh,
+    this.onInspectFile,
+    this.topInset = GlassToolbar.height + GlassSpace.xl,
+  });
+
+  final HostPlatformBridge hostBridge;
+  final CleanupAssistantData? data;
+  final Future<void> Function(List<String> ids) onMoveToTrash;
+  final bool isLoading;
+  final bool isClearingVfs;
+  final bool isClearingThumbs;
+  final VoidCallback? onReviewDuplicates;
+  final VoidCallback? onClearVfsCache;
+  final VoidCallback? onClearThumbnailCache;
+  final VoidCallback? onOpenDriveTrash;
+  final VoidCallback? onViewTrashScope;
+  final VoidCallback? onSyncNow;
+  final VoidCallback? onRefresh;
+  final ValueChanged<String>? onInspectFile;
+  final double topInset;
+
+  @override
+  State<CleanupView> createState() => _CleanupViewState();
+}
+
+class _CleanupViewState extends State<CleanupView> {
+  final ScrollController _scrollController = ScrollController();
+  List<TrashConfirmItem>? _pendingConfirmItems;
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _confirmTrashFolders(List<EmptyFolderEntry> folders) {
+    if (folders.isEmpty) return;
+    setState(() {
+      _pendingConfirmItems = <TrashConfirmItem>[
+        for (final f in folders)
+          TrashConfirmItem(
+            id: f.id,
+            name: f.name,
+            path: f.relPath,
+            isFolder: true,
+          ),
+      ];
+    });
+  }
+
+  Future<void> _executeConfirmTrash() async {
+    final items = _pendingConfirmItems;
+    if (items == null || items.isEmpty) return;
+    final ids = <String>[for (final i in items) i.id];
+    setState(() => _pendingConfirmItems = null);
+    await widget.onMoveToTrash(ids);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    final data = widget.data;
+    final pending = _pendingConfirmItems;
+
+    return Stack(
+      children: <Widget>[
+        GlassOverlayScrollbar(
+          controller: _scrollController,
+          padding: EdgeInsets.only(
+            top: widget.topInset,
+            bottom: GlassSpace.lg,
+            right: GlassSpace.xs,
+          ),
+          child: CustomScrollView(
+            key: const Key('cleanup_scroll_view'),
+            controller: _scrollController,
+            slivers: <Widget>[
+              SliverToBoxAdapter(child: SizedBox(height: widget.topInset)),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  GlassSpace.lgPlus,
+                  0,
+                  GlassSpace.lgPlus,
+                  GlassSpace.xxl * 2,
+                ),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      _buildHeader(palette, data),
+                      const SizedBox(height: GlassSpace.lg),
+                      if (widget.isLoading && data == null)
+                        const Padding(
+                          padding: EdgeInsets.all(GlassSpace.xxl),
+                          child: Center(
+                            child: CircularProgressIndicator(
+                              key: Key('cleanup_loading'),
+                            ),
+                          ),
+                        )
+                      else if (data == null)
+                        Padding(
+                          padding: const EdgeInsets.all(GlassSpace.xxl),
+                          child: Center(
+                            child: Text(
+                              'No cleanup suggestions loaded yet.',
+                              style: TextStyle(
+                                fontSize: GlassType.body,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                          ),
+                        )
+                      else ...<Widget>[
+                        _buildSectionLabel(palette, 'RECOMMENDED CLEANUP'),
+                        const SizedBox(height: GlassSpace.sm),
+                        _buildDuplicatesCard(palette, data),
+                        const SizedBox(height: GlassSpace.md),
+                        _buildEmptyFoldersCard(palette, data),
+                        const SizedBox(height: GlassSpace.md),
+                        _buildLocalCachesCard(palette, data),
+                        const SizedBox(height: GlassSpace.md),
+                        _buildDriveTrashCard(palette, data),
+                        const SizedBox(height: GlassSpace.xl),
+                        _buildSectionLabel(
+                          palette,
+                          'INFORMATIONAL ONLY — NOT RECOMMENDED FOR DELETION',
+                        ),
+                        const SizedBox(height: GlassSpace.xs),
+                        Text(
+                          'Largest and oldest files are shown for visibility only and are never recommended for removal.',
+                          key: const Key('cleanup_info_disclaimer'),
+                          style: TextStyle(
+                            fontSize: GlassType.caption,
+                            color: palette.textTertiary,
+                          ),
+                        ),
+                        const SizedBox(height: GlassSpace.md),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final wide = constraints.maxWidth >= 620;
+                            final largest = _buildInfoFilesCard(
+                              key: const Key('cleanup_largest_card'),
+                              palette: palette,
+                              title: 'Largest Files',
+                              emptyText: 'No indexed files yet.',
+                              files: data.largestFiles,
+                            );
+                            final oldest = _buildInfoFilesCard(
+                              key: const Key('cleanup_oldest_card'),
+                              palette: palette,
+                              title: 'Oldest Files',
+                              emptyText: 'No indexed files yet.',
+                              files: data.oldestFiles,
+                            );
+                            if (wide) {
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Expanded(child: largest),
+                                  const SizedBox(width: GlassSpace.md),
+                                  Expanded(child: oldest),
+                                ],
+                              );
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                largest,
+                                const SizedBox(height: GlassSpace.md),
+                                oldest,
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (pending != null)
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _pendingConfirmItems = null),
+              child: ColoredBox(
+                color: GlassMedia.scrimSoft,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(GlassSpace.xl),
+                    child: GestureDetector(
+                      onTap: () {},
+                      child: TrashConfirmationDialog(
+                        hostBridge: widget.hostBridge,
+                        title: 'Move Empty Folders to Trash?',
+                        items: pending,
+                        onCancel: () =>
+                            setState(() => _pendingConfirmItems = null),
+                        onConfirm: () => unawaited(_executeConfirmTrash()),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildHeader(DriveGlassPalette palette, CleanupAssistantData? data) {
+    final lastSynced = data?.lastSynced;
+    final freshness = lastSynced != null && lastSynced.isNotEmpty
+        ? 'Last synced ${formatIsoDateTime(lastSynced)}'
+        : 'Read from local index';
+    return Semantics(
+      header: true,
+      child: Wrap(
+        spacing: GlassSpace.md,
+        runSpacing: GlassSpace.sm,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                'Smart Cleanup',
+                key: const Key('cleanup_title'),
+                style: TextStyle(
+                  fontFamily: DriveGlassTheme.displayFont,
+                  fontSize: GlassType.display,
+                  fontWeight: FontWeight.w700,
+                  color: palette.textPrimary,
+                ),
+              ),
+              const SizedBox(height: GlassSpace.xxs),
+              Text(
+                freshness,
+                key: const Key('cleanup_freshness'),
+                style: TextStyle(
+                  fontSize: GlassType.callout,
+                  color: palette.textTertiary,
+                ),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: GlassSpace.sm,
+            runSpacing: GlassSpace.xs,
+            children: <Widget>[
+              if (widget.onRefresh != null)
+                GlassPill(
+                  key: const Key('cleanup_refresh'),
+                  icon: Icons.refresh_rounded,
+                  label: 'Refresh',
+                  onTap: widget.onRefresh,
+                ),
+              if (widget.onSyncNow != null)
+                GlassPill(
+                  key: const Key('cleanup_sync_now'),
+                  icon: Icons.sync_rounded,
+                  label: 'Sync Now',
+                  onTap: widget.onSyncNow,
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionLabel(DriveGlassPalette palette, String text) {
+    return Text(
+      text,
+      style: TextStyle(
+        fontSize: GlassType.caption,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.7,
+        color: palette.textTertiary,
+      ),
+    );
+  }
+
+  Widget _buildDuplicatesCard(
+    DriveGlassPalette palette,
+    CleanupAssistantData data,
+  ) {
+    final hasDups = data.duplicateGroupCount > 0;
+    return _SuggestionCard(
+      key: const Key('cleanup_duplicates_card'),
+      palette: palette,
+      icon: Icons.copy_all_rounded,
+      accentColor: palette.accent,
+      title: 'Duplicate Files',
+      savingsLabel: formatBytes(data.duplicateReclaimableBytes),
+      reason: hasDups
+          ? 'Found ${formatIntWithCommas(data.duplicateGroupCount)} duplicate '
+                '${data.duplicateGroupCount == 1 ? 'group' : 'groups'} '
+                '(${formatIntWithCommas(data.duplicateRedundantCount)} redundant '
+                '${data.duplicateRedundantCount == 1 ? 'copy' : 'copies'}) '
+                'using indexed checksums and metadata with zero downloads.'
+          : 'No duplicate files detected in your local index.',
+      actions: <Widget>[
+        if (hasDups && widget.onReviewDuplicates != null)
+          GlassPill(
+            key: const Key('cleanup_review_duplicates'),
+            prominent: true,
+            icon: Icons.manage_search_rounded,
+            label: 'Review Duplicates',
+            onTap: widget.onReviewDuplicates,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildEmptyFoldersCard(
+    DriveGlassPalette palette,
+    CleanupAssistantData data,
+  ) {
+    final folders = data.emptyFolders;
+    return _SuggestionCard(
+      key: const Key('cleanup_empty_folders_card'),
+      palette: palette,
+      icon: Icons.folder_off_outlined,
+      accentColor: palette.statusAmber,
+      title: 'Empty Folders (${formatIntWithCommas(folders.length)})',
+      savingsLabel: '0 B',
+      reason: folders.isEmpty
+          ? 'All indexed folders contain at least one file or subfolder.'
+          : 'These folders contain no files or nested folders. Moving them to Trash keeps your Drive tree tidy and is undoable.',
+      body: folders.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (final f in folders.take(5))
+                  Padding(
+                    padding: const EdgeInsets.only(top: GlassSpace.xs),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.folder_outlined,
+                          size: 14,
+                          color: palette.textTertiary,
+                        ),
+                        const SizedBox(width: GlassSpace.xsPlus),
+                        Expanded(
+                          child: Text(
+                            f.relPath.isNotEmpty ? f.relPath : f.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: GlassType.caption,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (folders.length > 5)
+                  Padding(
+                    padding: const EdgeInsets.only(top: GlassSpace.xs),
+                    child: Text(
+                      '+ ${folders.length - 5} more empty folders',
+                      style: TextStyle(
+                        fontSize: GlassType.caption,
+                        color: palette.textTertiary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+      actions: <Widget>[
+        if (folders.isNotEmpty)
+          GlassPill(
+            key: const Key('cleanup_trash_empty_folders'),
+            icon: Icons.delete_outline_rounded,
+            label: 'Move to Trash…',
+            tint: palette.statusRed,
+            onTap: () => _confirmTrashFolders(folders),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildLocalCachesCard(
+    DriveGlassPalette palette,
+    CleanupAssistantData data,
+  ) {
+    final totalLocal = data.vfsCacheBytes + data.thumbCacheBytes;
+    return _SuggestionCard(
+      key: const Key('cleanup_local_caches_card'),
+      palette: palette,
+      icon: Icons.cleaning_services_rounded,
+      accentColor: palette.statusGreen,
+      title: 'Local Disk Caches',
+      savingsLabel: formatBytes(totalLocal),
+      reason:
+          'Local caches speed up playback and browsing on this Mac and never affect your Google Drive files.',
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _CacheSubRow(
+            palette: palette,
+            label: 'rclone VFS Streaming Cache',
+            detail: data.vfsCachePolicy.isNotEmpty
+                ? 'Policy: ${data.vfsCachePolicy}'
+                : 'Temporary read-ahead cache rebuilt automatically on play',
+            bytes: data.vfsCacheBytes,
+          ),
+          const SizedBox(height: GlassSpace.sm),
+          _CacheSubRow(
+            palette: palette,
+            label: 'Thumbnail Cache',
+            detail:
+                '${formatIntWithCommas(data.thumbFileCount)} cached previews stored locally',
+            bytes: data.thumbCacheBytes,
+          ),
+        ],
+      ),
+      actions: <Widget>[
+        if (widget.onClearVfsCache != null)
+          GlassPill(
+            key: const Key('cleanup_clear_vfs_cache'),
+            icon: Icons.delete_sweep_rounded,
+            label: widget.isClearingVfs
+                ? 'Clearing VFS Cache…'
+                : 'Clear VFS Cache (${formatBytes(data.vfsCacheBytes)})',
+            onTap: widget.isClearingVfs || data.vfsCacheBytes <= 0
+                ? null
+                : widget.onClearVfsCache,
+          ),
+        if (widget.onClearThumbnailCache != null)
+          GlassPill(
+            key: const Key('cleanup_clear_thumb_cache'),
+            icon: Icons.photo_library_outlined,
+            label: widget.isClearingThumbs
+                ? 'Clearing Thumbnails…'
+                : 'Clear Thumbnails (${formatBytes(data.thumbCacheBytes)})',
+            onTap: widget.isClearingThumbs || data.thumbCacheBytes <= 0
+                ? null
+                : widget.onClearThumbnailCache,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDriveTrashCard(
+    DriveGlassPalette palette,
+    CleanupAssistantData data,
+  ) {
+    return _SuggestionCard(
+      key: const Key('cleanup_drive_trash_card'),
+      palette: palette,
+      icon: Icons.delete_outline_rounded,
+      accentColor: palette.textSecondary,
+      title: 'Google Drive Trash',
+      savingsLabel: formatBytes(data.driveTrashBytes),
+      reason:
+          'Items in Google Drive Trash still count toward your Drive storage quota until emptied in Google Drive Web. Glass Drive never permanently deletes files.',
+      actions: <Widget>[
+        if (widget.onViewTrashScope != null)
+          GlassPill(
+            key: const Key('cleanup_view_trash'),
+            icon: Icons.restore_from_trash_rounded,
+            label: 'View Trash',
+            onTap: widget.onViewTrashScope,
+          ),
+        if (widget.onOpenDriveTrash != null)
+          GlassPill(
+            key: const Key('cleanup_open_drive_trash_web'),
+            icon: Icons.open_in_new_rounded,
+            label: 'Open in Drive Web',
+            onTap: widget.onOpenDriveTrash,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildInfoFilesCard({
+    required Key key,
+    required DriveGlassPalette palette,
+    required String title,
+    required String emptyText,
+    required List<CleanupInfoFileEntry> files,
+  }) {
+    return Semantics(
+      label: '$title, informational only, not recommended for deletion',
+      child: Container(
+        key: key,
+        padding: const EdgeInsets.all(GlassSpace.lg),
+        decoration: BoxDecoration(
+          color: palette.cardSurface,
+          borderRadius: BorderRadius.circular(GlassRadii.card),
+          border: Border.all(
+            color: palette.hairlineBorder,
+            width: GlassControl.hairline,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontFamily: DriveGlassTheme.displayFont,
+                      fontSize: GlassType.title,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GlassSpace.xsPlus,
+                    vertical: GlassSpace.xxs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: palette.controlSurface,
+                    borderRadius: BorderRadius.circular(GlassRadii.pill),
+                  ),
+                  child: Text(
+                    'Info only',
+                    style: TextStyle(
+                      fontSize: GlassType.micro,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textTertiary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: GlassSpace.smPlus),
+            if (files.isEmpty)
+              Text(
+                emptyText,
+                style: TextStyle(
+                  fontSize: GlassType.callout,
+                  color: palette.textTertiary,
+                ),
+              )
+            else
+              for (final (i, f) in files.indexed) ...<Widget>[
+                if (i > 0)
+                  Divider(height: GlassSpace.md, color: palette.hairlineBorder),
+                GlassPressable(
+                  onTap: widget.onInspectFile == null
+                      ? null
+                      : () => widget.onInspectFile!(f.id),
+                  builder: (_, hovered, _) => Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: GlassSpace.xs,
+                      vertical: GlassSpace.xxs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: hovered
+                          ? palette.controlSurface
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(GlassRadii.small),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                f.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: GlassType.callout,
+                                  fontWeight: FontWeight.w500,
+                                  color: palette.textPrimary,
+                                ),
+                              ),
+                              if (f.relPath.isNotEmpty ||
+                                  f.modifiedTime.isNotEmpty)
+                                Text(
+                                  <String>[
+                                    if (f.relPath.isNotEmpty)
+                                      parentFolderLabel(f.relPath),
+                                    if (f.modifiedTime.isNotEmpty)
+                                      formatIsoDate(f.modifiedTime),
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: GlassType.micro,
+                                    color: palette.textTertiary,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: GlassSpace.sm),
+                        Text(
+                          formatBytes(f.sizeBytes),
+                          style: DriveGlassTheme.tabularStyle.copyWith(
+                            fontSize: GlassType.callout,
+                            fontWeight: FontWeight.w600,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SuggestionCard extends StatelessWidget {
+  const _SuggestionCard({
+    super.key,
+    required this.palette,
+    required this.icon,
+    required this.accentColor,
+    required this.title,
+    required this.savingsLabel,
+    required this.reason,
+    this.body,
+    this.actions = const <Widget>[],
+  });
+
+  final DriveGlassPalette palette;
+  final IconData icon;
+  final Color accentColor;
+  final String title;
+  final String savingsLabel;
+  final String reason;
+  final Widget? body;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(GlassSpace.lg),
+      decoration: BoxDecoration(
+        color: palette.cardSurface,
+        borderRadius: BorderRadius.circular(GlassRadii.card),
+        border: Border.all(
+          color: palette.hairlineBorder,
+          width: GlassControl.hairline,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(GlassRadii.control),
+                ),
+                child: Icon(icon, size: 18, color: accentColor),
+              ),
+              const SizedBox(width: GlassSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: TextStyle(
+                              fontFamily: DriveGlassTheme.displayFont,
+                              fontSize: GlassType.title,
+                              fontWeight: FontWeight.w600,
+                              color: palette.textPrimary,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: GlassSpace.sm,
+                            vertical: GlassSpace.xxs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.controlSurface,
+                            borderRadius: BorderRadius.circular(
+                              GlassRadii.pill,
+                            ),
+                          ),
+                          child: Text(
+                            savingsLabel,
+                            style: DriveGlassTheme.tabularStyle.copyWith(
+                              fontSize: GlassType.callout,
+                              fontWeight: FontWeight.w600,
+                              color: palette.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: GlassSpace.xs),
+                    Text(
+                      reason,
+                      style: TextStyle(
+                        fontSize: GlassType.callout,
+                        height: 1.4,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (body != null) ...<Widget>[
+            const SizedBox(height: GlassSpace.md),
+            body!,
+          ],
+          if (actions.isNotEmpty) ...<Widget>[
+            const SizedBox(height: GlassSpace.md),
+            Wrap(
+              spacing: GlassSpace.sm,
+              runSpacing: GlassSpace.sm,
+              children: actions,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CacheSubRow extends StatelessWidget {
+  const _CacheSubRow({
+    required this.palette,
+    required this.label,
+    required this.detail,
+    required this.bytes,
+  });
+
+  final DriveGlassPalette palette;
+  final String label;
+  final String detail;
+  final int bytes;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.md,
+        vertical: GlassSpace.sm,
+      ),
+      decoration: BoxDecoration(
+        color: palette.controlSurface,
+        borderRadius: BorderRadius.circular(GlassRadii.control),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: GlassType.callout,
+                    fontWeight: FontWeight.w500,
+                    color: palette.textPrimary,
+                  ),
+                ),
+                Text(
+                  detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: GlassType.micro,
+                    color: palette.textTertiary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: GlassSpace.sm),
+          Text(
+            formatBytes(bytes),
+            style: DriveGlassTheme.tabularStyle.copyWith(
+              fontSize: GlassType.callout,
+              fontWeight: FontWeight.w600,
+              color: palette.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

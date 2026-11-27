@@ -12,7 +12,11 @@ import '../../data/file_operations_service.dart' show NameConflict;
 import '../../data/upload_service.dart' show UploadPlaceholder;
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
+import 'analytics_view.dart';
+import 'cleanup_view.dart';
 import 'conflict_dialog.dart';
+import 'custom_thumbnail_sheet.dart';
+import 'duplicates_view.dart';
 import 'file_details_panel.dart';
 import 'file_list_view.dart';
 import 'glass_controls.dart';
@@ -85,6 +89,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   /// The items the Move to sheet is open for.
   List<String>? _moveIds;
 
+  /// The file the custom thumbnail picker sheet is open for.
+  DriveFile? _customThumbFile;
+
   ({NameConflict conflict, Completer<ConflictPromptAnswer?> answer})? _conflict;
 
   /// The platform menus and the inputs they were built from: rebuilding them
@@ -100,6 +107,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       _tasksOpen ||
       _shareId != null ||
       _moveIds != null ||
+      _customThumbFile != null ||
       widget.controller.settingsOpen;
 
   @override
@@ -163,8 +171,19 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     setState(() {
       _shareId = null;
       _moveIds = null;
+      _customThumbFile = null;
     });
     _workspaceFocusNode.requestFocus();
+  }
+
+  void _openCustomThumbnail(DriveFile file) {
+    widget.controller.closeSettings();
+    setState(() {
+      _shareId = null;
+      _moveIds = null;
+      _tasksOpen = false;
+      _customThumbFile = file;
+    });
   }
 
   void _focusSearch() {
@@ -230,7 +249,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       _workspaceFocusNode.requestFocus();
       return;
     }
-    if (_shareId != null || _moveIds != null) {
+    if (_shareId != null || _moveIds != null || _customThumbFile != null) {
       _closeSheets();
       return;
     }
@@ -487,6 +506,28 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(
+                label: 'Duplicates',
+                onSelected: () => controller.selectWorkspaceSection(
+                  WorkspaceSection.duplicates,
+                ),
+              ),
+              PlatformMenuItem(
+                label: 'Storage Analytics',
+                onSelected: () => controller.selectWorkspaceSection(
+                  WorkspaceSection.analytics,
+                ),
+              ),
+              PlatformMenuItem(
+                label: 'Smart Cleanup',
+                onSelected: () => controller.selectWorkspaceSection(
+                  WorkspaceSection.cleanup,
+                ),
+              ),
+            ],
+          ),
+          PlatformMenuItemGroup(
+            members: <PlatformMenuItem>[
+              PlatformMenuItem(
                 label: 'Search Library…',
                 shortcut: const SingleActivator(
                   LogicalKeyboardKey.keyF,
@@ -539,12 +580,15 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   }
 
   bool _showsDetails(GalleryController c) =>
+      c.activeSection == WorkspaceSection.browser &&
       c.detailsOpen &&
       (c.selectedFolders.isNotEmpty || c.selectedFiles.isNotEmpty);
 
   /// The docked File details panel for the selection, or null.
   Widget? _detailsPanel(GalleryController c, DriveGlassPalette palette) {
-    if (!c.detailsOpen) return null;
+    if (c.activeSection != WorkspaceSection.browser || !c.detailsOpen) {
+      return null;
+    }
     final folders = c.selectedFolders;
     final files = c.selectedFiles;
     final count = folders.length + files.length;
@@ -570,6 +614,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
             modified: formatIsoDateTime(file.modifiedTime),
             sizeBytes: file.size,
             sync: sync(file.id, webOnly: !file.inMyDrive),
+            thumbnailScore: file.thumbScore,
           )
         : folder != null
         ? FileDetailsData(
@@ -627,6 +672,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onRestore: c.fileOps == null
           ? null
           : () => unawaited(c.restoreItems(ids)),
+      onChooseThumbnail:
+          file != null && !inTrash && (file.isVideo || file.isImage)
+          ? () => _openCustomThumbnail(file)
+          : null,
       onClose: c.closeDetails,
     );
   }
@@ -647,6 +696,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
               browser,
               browser.cardMinWidth,
               controller.app.density,
+              controller.app.activeSectionNotifier,
+              controller.app.phase7DataVersion,
             ]),
             builder: (context, _) => _buildGridLayer(controller),
           ),
@@ -657,6 +708,16 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   }
 
   Widget _buildGridLayer(GalleryController controller) {
+    final section = controller.activeSection;
+    if (section == WorkspaceSection.duplicates) {
+      return _buildDuplicatesLayer(controller);
+    }
+    if (section == WorkspaceSection.analytics) {
+      return _buildAnalyticsLayer(controller);
+    }
+    if (section == WorkspaceSection.cleanup) {
+      return _buildCleanupLayer(controller);
+    }
     final viewKey = controller.browser.viewKey;
     // Cross-fade view transitions across scope/folder switches.
     return Padding(
@@ -672,8 +733,208 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           viewKey: viewKey,
           controller: controller,
           onClearSearch: _clearSearch,
+          onChooseThumbnail: _openCustomThumbnail,
         ),
       ),
+    );
+  }
+
+  Widget _buildDuplicatesLayer(GalleryController controller) {
+    final scan = controller.duplicateScan;
+    final queued = controller.hashCheckQueuedGroupIds;
+    final groupMap = <String, DuplicateGroup>{
+      for (final g in scan?.groups ?? const <DuplicateGroup>[]) g.id: g,
+    };
+    final groups = <DuplicateGroupItem>[
+      for (final g in scan?.groups ?? const <DuplicateGroup>[])
+        DuplicateGroupItem(
+          id: g.id,
+          tier: switch (g.confidence) {
+            DuplicateConfidence.confirmedIdentical =>
+              DuplicateTier.confirmedIdentical,
+            DuplicateConfidence.probable => DuplicateTier.probable,
+            DuplicateConfidence.visuallySimilar =>
+              DuplicateTier.visuallySimilar,
+          },
+          reclaimableBytes: g.reclaimableBytes,
+          keeperReason: g.keeperReason,
+          canVerifyHash: !g.checksumVerified,
+          hashVerificationQueued: queued.contains(g.id),
+          files: <DuplicateFileItem>[
+            for (final f in g.files)
+              DuplicateFileItem(
+                id: f.id,
+                name: f.name,
+                relPath: f.relPath,
+                sizeBytes: f.size,
+                modifiedTime: f.modifiedTime,
+                isRecommendedKeeper: f.id == g.recommendedKeeperId,
+                keeperReason:
+                    f.id == g.recommendedKeeperId ? g.keeperReason : null,
+                shared: f.shared,
+                starred: f.starred,
+                resolutionLabel: f.isVideo ? f.resolutionLabel : '',
+              ),
+          ],
+        ),
+    ];
+    return DuplicatesView(
+      key: const Key('workspace_duplicates_view'),
+      hostBridge: widget.hostBridge,
+      groups: groups,
+      isLoading: controller.isLoadingDuplicates && scan == null,
+      lastSynced: scan?.lastSync ?? controller.stats?.lastSync,
+      scanElapsedMs: scan?.elapsedMs,
+      onRescan: () => unawaited(controller.loadDuplicates()),
+      onSyncNow: () => unawaited(controller.triggerSync()),
+      onVerifyHash: (item) {
+        final raw = groupMap[item.id];
+        if (raw != null) unawaited(controller.queueDuplicateHashCheck(raw));
+      },
+      onMoveToTrash: (ids) async {
+        await controller.trashItems(ids);
+      },
+    );
+  }
+
+  Widget _buildAnalyticsLayer(GalleryController controller) {
+    final report = controller.storageAnalytics;
+    final snaps = controller.storageSnapshots;
+    final quota = report?.quota ?? controller.driveQuota;
+    final data = report == null
+        ? null
+        : StorageAnalyticsData(
+            totalIndexedBytes: report.totalBytes,
+            totalFiles: report.totalFiles,
+            totalFolders: report.topFolders.length,
+            lastSynced: report.lastSync ?? controller.stats?.lastSync,
+            loadElapsedMs: report.elapsedMs,
+            quota: quota == null
+                ? null
+                : StorageQuotaInfo(
+                    usedBytes: quota.usageBytes,
+                    limitBytes: quota.limitBytes ?? 0,
+                    driveBytes: quota.usageInDriveBytes,
+                    trashBytes: quota.usageInDriveTrashBytes,
+                    fetchedAt: quota.fetchedAt.toIso8601String(),
+                  ),
+            categories: <StorageCategorySlice>[
+              for (final c in report.categories)
+                StorageCategorySlice(
+                  name: c.label,
+                  bytes: c.totalBytes,
+                  fileCount: c.fileCount,
+                ),
+            ],
+            resolutionTiers: <ResolutionTierSlice>[
+              for (final r in report.resolutionTiers)
+                ResolutionTierSlice(
+                  label: r.tier,
+                  bytes: r.totalBytes,
+                  fileCount: r.fileCount,
+                ),
+            ],
+            topFolders: <TopFolderSlice>[
+              for (final f in report.topFolders)
+                TopFolderSlice(
+                  folderId: f.folderId,
+                  name: f.name,
+                  relPath: f.relPath,
+                  bytes: f.totalBytes,
+                  fileCount: f.totalFiles,
+                ),
+            ],
+            monthlyGrowth: <AnalyticsMonthlyPoint>[
+              for (final m in report.monthlyGrowth)
+                AnalyticsMonthlyPoint(
+                  month: m.month,
+                  bytes: m.addedBytes,
+                  fileCount: m.fileCount,
+                ),
+            ],
+            dailySnapshots: <DailySnapshotPoint>[
+              for (final s in snaps)
+                DailySnapshotPoint(
+                  date: s.label.isNotEmpty
+                      ? s.label
+                      : s.createdAt.toIso8601String().substring(0, 10),
+                  totalBytes: s.totalBytes,
+                  fileCount: s.totalFiles,
+                ),
+            ],
+          );
+    return AnalyticsView(
+      key: const Key('workspace_analytics_view'),
+      data: data,
+      isLoading: controller.isLoadingAnalytics && data == null,
+      onSyncNow: () => unawaited(controller.triggerSync()),
+      onRefresh: () => unawaited(controller.loadStorageAnalytics()),
+      onOpenFolder: controller.navigateToFolder,
+    );
+  }
+
+  Widget _buildCleanupLayer(GalleryController controller) {
+    final report = controller.cleanupReport;
+    final data = report == null
+        ? null
+        : CleanupAssistantData(
+            duplicateGroupCount: report.duplicates.groups.length,
+            duplicateRedundantCount: report.duplicates.groups.fold<int>(
+              0,
+              (s, g) => s + g.removableFiles.length,
+            ),
+            duplicateReclaimableBytes: report.duplicates.totalReclaimableBytes,
+            emptyFolders: <EmptyFolderEntry>[
+              for (final f in report.emptyFolders)
+                EmptyFolderEntry(id: f.id, name: f.name, relPath: f.relPath),
+            ],
+            vfsCacheBytes: report.vfsCacheBytes,
+            vfsCachePolicy: controller.mountStatus?.vfsCachePolicy ?? '',
+            thumbCacheBytes: report.thumbnailCacheBytes,
+            thumbFileCount: report.thumbnailCacheFiles,
+            driveTrashBytes: report.driveTrashBytes,
+            driveTrashCount: report.driveTrashCount,
+            lastSynced: report.lastSync ?? controller.stats?.lastSync,
+            largestFiles: <CleanupInfoFileEntry>[
+              for (final f in report.largestFiles)
+                CleanupInfoFileEntry(
+                  id: f.id,
+                  name: f.name,
+                  relPath: f.relPath,
+                  sizeBytes: f.size,
+                  modifiedTime: f.modifiedTime,
+                ),
+            ],
+            oldestFiles: <CleanupInfoFileEntry>[
+              for (final f in report.oldestFiles)
+                CleanupInfoFileEntry(
+                  id: f.id,
+                  name: f.name,
+                  relPath: f.relPath,
+                  sizeBytes: f.size,
+                  modifiedTime: f.modifiedTime,
+                ),
+            ],
+          );
+    return CleanupView(
+      key: const Key('workspace_cleanup_view'),
+      hostBridge: widget.hostBridge,
+      data: data,
+      isLoading: controller.isLoadingCleanup && data == null,
+      isClearingVfs: controller.isClearingCache,
+      isClearingThumbs: controller.isClearingThumbCache,
+      onReviewDuplicates: () =>
+          controller.selectWorkspaceSection(WorkspaceSection.duplicates),
+      onClearVfsCache: () => unawaited(controller.clearVfsStreamingCache()),
+      onClearThumbnailCache: () => unawaited(controller.clearThumbnailCache()),
+      onViewTrashScope: () => controller.selectScope(LibraryScope.trash),
+      onOpenDriveTrash: () =>
+          unawaited(widget.hostBridge.openUrl('https://drive.google.com/drive/trash')),
+      onSyncNow: () => unawaited(controller.triggerSync()),
+      onRefresh: () => unawaited(controller.loadCleanupAssistant()),
+      onMoveToTrash: (ids) async {
+        await controller.trashItems(ids);
+      },
     );
   }
 
@@ -714,6 +975,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     final conflict = _conflict?.conflict;
     final shareId = _shareId;
     final moveIds = _moveIds;
+    final customThumbFile = _customThumbFile;
     if (conflict != null) {
       modalKey = 'conflict_${conflict.name}';
       modalDismiss = () => _answerConflict(null);
@@ -758,6 +1020,15 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           unawaited(controller.moveItems(moveIds, dest));
         },
         onCancel: _closeSheets,
+      );
+    } else if (customThumbFile != null) {
+      modalKey = 'custom_thumb_${customThumbFile.id}';
+      modalDismiss = _closeSheets;
+      activeModal = _CustomThumbnailSheetHost(
+        controller: controller,
+        hostBridge: widget.hostBridge,
+        file: customThumbFile,
+        onClose: _closeSheets,
       );
     } else if (_tasksOpen) {
       modalKey = 'tasks';
@@ -941,12 +1212,14 @@ class _GalleryContentGrid extends StatefulWidget {
     required this.viewKey,
     required this.controller,
     required this.onClearSearch,
+    required this.onChooseThumbnail,
   });
 
   /// `scope:folderId` this grid shows; keys its saved scroll offset.
   final String viewKey;
   final GalleryController controller;
   final VoidCallback onClearSearch;
+  final ValueChanged<DriveFile> onChooseThumbnail;
 
   @override
   State<_GalleryContentGrid> createState() => _GalleryContentGridState();
@@ -1400,6 +1673,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                   onOpenInDriveWeb: () => unawaited(
                                     controller.openInDriveWeb(video),
                                   ),
+                                  onChooseThumbnail:
+                                      (video.isVideo || video.isImage)
+                                      ? () => widget.onChooseThumbnail(video)
+                                      : null,
                                 ),
                               );
                             }, childCount: videos.length),
@@ -1548,6 +1825,93 @@ class _UploadPlaceholderRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Loads current thumbnail score and wires [CustomThumbnailSheet] to
+/// [GalleryController].
+class _CustomThumbnailSheetHost extends StatefulWidget {
+  const _CustomThumbnailSheetHost({
+    required this.controller,
+    required this.hostBridge,
+    required this.file,
+    required this.onClose,
+  });
+
+  final GalleryController controller;
+  final HostPlatformBridge hostBridge;
+  final DriveFile file;
+  final VoidCallback onClose;
+
+  @override
+  State<_CustomThumbnailSheetHost> createState() =>
+      _CustomThumbnailSheetHostState();
+}
+
+class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
+  ThumbnailScoreInfo? _scoreInfo;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadScore());
+  }
+
+  Future<void> _loadScore() async {
+    final info = await widget.controller.getThumbnailScore(widget.file.id);
+    if (!mounted || info == null) return;
+    setState(() => _scoreInfo = info);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final file = widget.file;
+    final info = _scoreInfo;
+    return CustomThumbnailSheet(
+      hostBridge: widget.hostBridge,
+      file: file,
+      thumbsDirPath: c.libraryService.thumbsDirPath,
+      currentScore: info?.score ?? file.thumbScore,
+      currentReason: info?.reason,
+      isBadQuality: info?.isBad ?? ((file.thumbScore ?? 1.0) < 0.35),
+      onSampleCandidates: () async {
+        final raw = await c.extractThumbnailCandidates(file.id);
+        if (raw.isEmpty) return const <ThumbnailCandidateFrame>[];
+        double bestScore = -1.0;
+        var bestIdx = 0;
+        for (var i = 0; i < raw.length; i++) {
+          final s = raw[i].score ?? 0.0;
+          if (s > bestScore) {
+            bestScore = s;
+            bestIdx = i;
+          }
+        }
+        return <ThumbnailCandidateFrame>[
+          for (var i = 0; i < raw.length; i++)
+            ThumbnailCandidateFrame(
+              position: raw[i].position,
+              timestampMs: raw[i].timestampMs,
+              imagePath: raw[i].filePath,
+              score: raw[i].score,
+              isBest: i == bestIdx,
+            ),
+        ];
+      },
+      onExtractFrameAt: (ms) async {
+        final candidate = await c.extractThumbnailAt(file.id, ms);
+        return candidate?.filePath;
+      },
+      onPickCustomImage: c.pickCustomThumbnailImage,
+      onScoreCurrent: () async {
+        final res = await c.getThumbnailScore(file.id);
+        if (res == null || res.score == null) return null;
+        return (score: res.score!, isBad: res.isBad, reason: res.reason);
+      },
+      onApplyThumbnail: (path) =>
+          c.setCustomThumbnail(file.id, sourceImagePath: path),
+      onClose: widget.onClose,
     );
   }
 }

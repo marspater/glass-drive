@@ -14,6 +14,7 @@ enum _VideoContextAction {
   play,
   download,
   quickLook,
+  chooseThumbnail,
   revealInFinder,
   copyPath,
   openInDriveWeb,
@@ -44,6 +45,7 @@ class VideoGridCard extends StatefulWidget {
     required this.onCopyPath,
     required this.onOpenInDriveWeb,
     required this.onSelect,
+    this.onChooseThumbnail,
     this.density = GlassDensity.comfortable,
   });
 
@@ -61,6 +63,7 @@ class VideoGridCard extends StatefulWidget {
   final VoidCallback onCopyPath;
   final VoidCallback onOpenInDriveWeb;
   final VoidCallback onSelect;
+  final VoidCallback? onChooseThumbnail;
 
   @override
   State<VideoGridCard> createState() => _VideoGridCardState();
@@ -136,6 +139,13 @@ class _VideoGridCardState extends State<VideoGridCard> {
         trailing: 'Space',
         palette: palette,
       ),
+      if (widget.onChooseThumbnail != null && (video.isVideo || video.isImage))
+        _menuItem(
+          value: _VideoContextAction.chooseThumbnail,
+          icon: Icons.photo_camera_back_rounded,
+          label: 'Choose Thumbnail…',
+          palette: palette,
+        ),
       const PopupMenuDivider(height: 8),
       if (video.inMyDrive)
         _menuItem(
@@ -172,6 +182,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
         widget.onDownload();
       case _VideoContextAction.quickLook:
         widget.onQuickLook();
+      case _VideoContextAction.chooseThumbnail:
+        widget.onChooseThumbnail?.call();
       case _VideoContextAction.revealInFinder:
         widget.onRevealInFinder();
       case _VideoContextAction.copyPath:

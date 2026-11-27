@@ -19,6 +19,8 @@ class FileDetailsData {
     this.sync = FileSyncState.synced,
     this.uploadPercent,
     this.isFolder = false,
+    this.thumbnailScore,
+    this.thumbnailScoreReason,
   });
 
   final String id;
@@ -29,6 +31,8 @@ class FileDetailsData {
   final FileSyncState sync;
   final int? uploadPercent;
   final bool isFolder;
+  final double? thumbnailScore;
+  final String? thumbnailScoreReason;
 }
 
 /// Docked right panel. One item shows its details; [count] > 1 shows
@@ -49,6 +53,7 @@ class FileDetailsPanel extends StatefulWidget {
     this.onCopy,
     this.onTrash,
     this.onRestore,
+    this.onChooseThumbnail,
     this.onClose,
   });
 
@@ -69,6 +74,7 @@ class FileDetailsPanel extends StatefulWidget {
   final VoidCallback? onCopy;
   final VoidCallback? onTrash;
   final VoidCallback? onRestore;
+  final VoidCallback? onChooseThumbnail;
   final VoidCallback? onClose;
 
   @override
@@ -169,6 +175,12 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                 _row(palette, 'Location', item.location),
                 _row(palette, 'Modified', item.modified),
                 _row(palette, 'Sync status', _syncLabel(item)),
+                if (!item.isFolder && item.thumbnailScore != null)
+                  _row(
+                    palette,
+                    'Thumbnail',
+                    '${(item.thumbnailScore!.clamp(0.0, 1.0) * 100).round()}%${item.thumbnailScoreReason != null && item.thumbnailScoreReason!.isNotEmpty ? ' · ${item.thumbnailScoreReason}' : ''}',
+                  ),
               ] else
                 Text(
                   '${widget.count} items · ${formatBytes(widget.totalBytes)}',
@@ -206,6 +218,13 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                           ? null
                           : _startRename,
                     ),
+                    if (widget.onChooseThumbnail != null)
+                      GlassPill(
+                        key: const Key('details_choose_thumbnail'),
+                        icon: Icons.photo_camera_back_rounded,
+                        label: 'Choose Thumbnail…',
+                        onTap: widget.onChooseThumbnail,
+                      ),
                   ],
                   GlassPill(
                     key: const Key('details_move'),

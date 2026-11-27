@@ -42,6 +42,7 @@ class GalleryController extends ChangeNotifier {
     Future<bool> Function(RcloneBackendSettings)? remountCheck,
     FileServices? Function()? createFileServices,
     Future<List<String>> Function()? chooseUploadItems,
+    Future<String?> Function()? chooseCustomThumbnailImage,
   }) : app = AppState(
          libraryService: libraryService,
          hostBridge: hostBridge,
@@ -53,6 +54,7 @@ class GalleryController extends ChangeNotifier {
          remountCheck: remountCheck,
          createFileServices: createFileServices,
          chooseUploadItems: chooseUploadItems,
+         chooseCustomThumbnailImage: chooseCustomThumbnailImage,
        ) {
     app.addListener(_notify);
     app.toasts.addListener(_notify);
@@ -157,10 +159,22 @@ class GalleryController extends ChangeNotifier {
   bool get isLoadingLogs => app.isLoadingLogs;
   bool get isMountBusy => app.isMountBusy;
   bool get isClearingCache => app.isClearingCache;
+  bool get isClearingThumbCache => app.isClearingThumbCache;
   bool get isUpdatingHost => app.isUpdatingHost;
   bool get isApplyingSettings => app.isApplyingSettings;
   bool get isResettingSettings => app.isResettingSettings;
   bool get settingsOpen => app.settingsOpen;
+
+  WorkspaceSection get activeSection => app.activeSection;
+  DriveStorageQuota? get driveQuota => app.driveQuota;
+  DuplicateScanResult? get duplicateScan => app.duplicateScan;
+  bool get isLoadingDuplicates => app.isLoadingDuplicates;
+  Set<String> get hashCheckQueuedGroupIds => app.hashCheckQueuedGroupIds;
+  StorageAnalyticsReport? get storageAnalytics => app.storageAnalytics;
+  List<StorageSnapshot> get storageSnapshots => app.storageSnapshots;
+  bool get isLoadingAnalytics => app.isLoadingAnalytics;
+  CleanupReport? get cleanupReport => app.cleanupReport;
+  bool get isLoadingCleanup => app.isLoadingCleanup;
   String? get loadError => app.loadError;
   List<GalleryToast> get toasts => app.toasts.value;
 
@@ -249,11 +263,48 @@ class GalleryController extends ChangeNotifier {
       app.commitSearchToHistory(raw);
   Future<void> clearRecentSearches() => app.clearRecentSearches();
 
-  void selectScope(LibraryScope scope) => browser.selectScope(scope);
+  void selectScope(LibraryScope scope) {
+    app.selectWorkspaceSection(WorkspaceSection.browser);
+    browser.selectScope(scope);
+  }
 
   /// Opens [folderId]; All files keeps browsing every type, anything else
   /// browses Home.
-  void navigateToFolder(String folderId) => browser.navigateToFolder(folderId);
+  void navigateToFolder(String folderId) {
+    app.selectWorkspaceSection(WorkspaceSection.browser);
+    browser.navigateToFolder(folderId);
+  }
+
+  void selectWorkspaceSection(WorkspaceSection section) =>
+      app.selectWorkspaceSection(section);
+
+  Future<void> refreshDriveQuota({bool forceRefresh = false}) =>
+      app.refreshDriveQuota(forceRefresh: forceRefresh);
+  Future<void> loadDuplicates() => app.loadDuplicates();
+  Future<void> queueDuplicateHashCheck(DuplicateGroup group) =>
+      app.queueDuplicateHashCheck(group);
+  Future<void> loadStorageAnalytics() => app.loadStorageAnalytics();
+  Future<void> loadCleanupAssistant() => app.loadCleanupAssistant();
+  Future<void> clearThumbnailCache({bool orphanedOnly = false}) =>
+      app.clearThumbnailCache(orphanedOnly: orphanedOnly);
+  Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) =>
+      app.getThumbnailScore(fileId);
+  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(String fileId) =>
+      app.extractThumbnailCandidates(fileId);
+  Future<ThumbnailCandidate?> extractThumbnailAt(
+    String fileId,
+    int timestampMs,
+  ) => app.extractThumbnailAt(fileId, timestampMs);
+  Future<String?> pickCustomThumbnailImage() => app.pickCustomThumbnailImage();
+  Future<bool> setCustomThumbnail(
+    String fileId, {
+    String? sourceImagePath,
+    int? timestampMs,
+  }) => app.setCustomThumbnail(
+    fileId,
+    sourceImagePath: sourceImagePath,
+    timestampMs: timestampMs,
+  );
 
   void toggleFolderExpanded(String folderId) =>
       app.toggleFolderExpanded(folderId);
