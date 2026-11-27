@@ -157,12 +157,22 @@ class UiPreferences {
     this.foldersFirst = true,
     this.fixThumbnails = false,
     this.useGenericFolderArt = false,
+    this.genericArtFolderIds = const <String>{},
   });
 
   factory UiPreferences.fromJson(Map<String, dynamic> json) {
     final rawSidebar = json['sidebarWidth'];
     final rawCard = json['cardMinWidth'];
     final rawPreview = json['previewPanelWidth'];
+    final rawFolderIds = json['genericArtFolderIds'];
+    final genericIds = rawFolderIds is List
+        ? Set<String>.unmodifiable(
+            rawFolderIds
+                .whereType<String>()
+                .map((s) => s.trim())
+                .where((s) => s.isNotEmpty),
+          )
+        : const <String>{};
     return UiPreferences(
       themeMode: AppThemeMode.fromApiKey(json['themeMode'] as String?),
       sidebarWidth:
@@ -182,6 +192,7 @@ class UiPreferences {
       foldersFirst: (json['foldersFirst'] as bool?) ?? true,
       fixThumbnails: (json['fixThumbnails'] as bool?) ?? false,
       useGenericFolderArt: (json['useGenericFolderArt'] as bool?) ?? false,
+      genericArtFolderIds: genericIds,
     );
   }
 
@@ -208,9 +219,12 @@ class UiPreferences {
   /// Score cached thumbnails in the background and replace poor ones.
   final bool fixThumbnails;
 
-  /// Render on-theme Liquid Glass artwork on folder cards instead of video
-  /// thumbnail mosaics.
+  /// Render on-theme Liquid Glass artwork on all folder cards by default.
   final bool useGenericFolderArt;
+
+  /// Folder ids explicitly chosen to render generic Liquid Glass artwork
+  /// instead of a video thumbnail mosaic.
+  final Set<String> genericArtFolderIds;
 
   UiPreferences copyWith({
     AppThemeMode? themeMode,
@@ -224,6 +238,7 @@ class UiPreferences {
     bool? foldersFirst,
     bool? fixThumbnails,
     bool? useGenericFolderArt,
+    Set<String>? genericArtFolderIds,
   }) {
     return UiPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -246,6 +261,9 @@ class UiPreferences {
       foldersFirst: foldersFirst ?? this.foldersFirst,
       fixThumbnails: fixThumbnails ?? this.fixThumbnails,
       useGenericFolderArt: useGenericFolderArt ?? this.useGenericFolderArt,
+      genericArtFolderIds: genericArtFolderIds != null
+          ? Set<String>.unmodifiable(genericArtFolderIds)
+          : this.genericArtFolderIds,
     );
   }
 
@@ -261,6 +279,7 @@ class UiPreferences {
     'foldersFirst': foldersFirst,
     'fixThumbnails': fixThumbnails,
     'useGenericFolderArt': useGenericFolderArt,
+    'genericArtFolderIds': (genericArtFolderIds.toList()..sort()),
   };
 
   @override
@@ -277,8 +296,12 @@ class UiPreferences {
             _q(other.previewPanelWidth) == _q(previewPanelWidth) &&
             other.foldersFirst == foldersFirst &&
             other.fixThumbnails == fixThumbnails &&
-            other.useGenericFolderArt == useGenericFolderArt);
+            other.useGenericFolderArt == useGenericFolderArt &&
+            _setEquals(other.genericArtFolderIds, genericArtFolderIds));
   }
+
+  static bool _setEquals(Set<String> a, Set<String> b) =>
+      a.length == b.length && a.containsAll(b);
 
   /// Widths compare in hundredths of a point, the same in == and hashCode.
   static int _q(double width) => (width * 100).round();
@@ -296,6 +319,7 @@ class UiPreferences {
     foldersFirst,
     fixThumbnails,
     useGenericFolderArt,
+    Object.hashAllUnordered(genericArtFolderIds),
   );
 }
 

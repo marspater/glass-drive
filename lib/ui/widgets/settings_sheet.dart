@@ -869,8 +869,8 @@ class SettingsSheetState extends State<SettingsSheet> {
                 key: const Key('settings_generic_folder_art'),
                 title: 'Generic folder artwork',
                 subtitle:
-                    'Use Liquid Glass prism folder artwork instead of video '
-                    'thumbnail mosaics on folder cards',
+                    'Use Liquid Glass prism artwork on all folders by default. '
+                    'You can also choose per folder via right-click or File Details',
                 value: controller.useGenericFolderArt,
                 palette: palette,
                 live: true,

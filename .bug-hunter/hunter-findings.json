@@ -1,0 +1,123 @@
+[
+  {
+    "bugId": "BUG-1",
+    "severity": "Medium",
+    "category": "logic",
+    "file": "lib/ui/widgets/drive_glass_shell.dart",
+    "lines": "1145-1178",
+    "claim": "Details panel no longer fills its column: AnimatedSwitcher default layout is a loose centred Stack, so the panel shrinks to content height and sits mid-column.",
+    "evidence": "Positioned(top,right,bottom) > AnimatedSwitcher > FileDetailsPanel; panel root is SizedBox(width:300) > GlassSurface > SingleChildScrollView with no height source. Probe .bug-hunter/details_height_probe_test.dart: old slot rect 100..880 (780 px), new slot 421..559 (138 px). Production path agrees: MacosHostBridge builds Stack(fit: passthrough) with the AppKitView in Positioned.fill, so the surface takes its size from the content.",
+    "runtimeTrigger": "Pin the details panel with nothing or one short item selected.",
+    "crossReferences": [
+      "lib/ui/widgets/file_details_panel.dart:131-137",
+      "lib/core/platform/macos_host_bridge.dart:654-660"
+    ],
+    "confidenceScore": 95,
+    "confidenceLabel": "high"
+  },
+  {
+    "bugId": "BUG-2",
+    "severity": "Low",
+    "category": "logic",
+    "file": "lib/ui/state/app_state.dart",
+    "lines": "946-977",
+    "claim": "With global generic art on, toggling one folder to mosaic turns the global setting off, flipping every other folder not in the per-folder set; the toast names one folder.",
+    "evidence": "toggleFolderGenericArt: if useGenericFolderArt, updateUiPreferences(useGenericFolderArt:false, ...). Code comment says this is intended.",
+    "runtimeTrigger": "Enable global generic art, then toggle one folder from its card or details panel.",
+    "crossReferences": [
+      "lib/ui/widgets/drive_glass_shell.dart:658-661"
+    ],
+    "confidenceScore": 90,
+    "confidenceLabel": "high"
+  },
+  {
+    "bugId": "BUG-3",
+    "severity": "Low",
+    "category": "api-contract",
+    "file": "lib/core/platform/macos_host_bridge.dart",
+    "lines": "606-667",
+    "claim": "hasUniformCorners early return removed: every native AppKitView glass surface is now wrapped in a Flutter ClipPath.",
+    "evidence": "Diff removes \"if (hasUniformCorners) return layered;\" and returns ClipPath(ShapeBorderClipper(squircle)) unconditionally.",
+    "runtimeTrigger": "Any glass surface on macOS.",
+    "crossReferences": [
+      "macos/Runner/GlassSurfaceView.swift:36-43"
+    ],
+    "confidenceScore": 60,
+    "confidenceLabel": "medium"
+  },
+  {
+    "bugId": "BUG-4",
+    "severity": "Low",
+    "category": "api-contract",
+    "file": "lib/core/platform/macos_host_bridge.dart",
+    "lines": "606-608",
+    "claim": "Flutter ContinuousRectangleBorder(r) and CALayer cornerCurve .continuous with the same r are different curves, so the native glass, Flutter tint and clip may not line up.",
+    "evidence": "Dart uses ContinuousRectangleBorder(borderRadius); Swift sets layer.cornerRadius = r with cornerCurve = .continuous. Installed Flutter 3.50.1 ships RoundedSuperellipseBorder (painting/rounded_rectangle_border.dart:240) and ClipRSuperellipse (widgets/basic.dart:1139).",
+    "runtimeTrigger": "Any glass surface with a visible corner on macOS.",
+    "crossReferences": [
+      "macos/Runner/GlassSurfaceView.swift:36-43"
+    ],
+    "confidenceScore": 65,
+    "confidenceLabel": "medium"
+  },
+  {
+    "bugId": "BUG-5",
+    "severity": "Low",
+    "category": "logic",
+    "file": "lib/ui/widgets/video_card.dart",
+    "lines": "531-538",
+    "claim": "ClipRRect replaced by ClipPath on the video card and the folder card, losing the rounded-rect fast path in a scrolling grid.",
+    "evidence": "Diff hunks: video_card.dart @@ -529 +531 and subfolder_card.dart @@ -215 +238 each swap ClipRRect for ClipPath.",
+    "runtimeTrigger": "Scrolling a large gallery.",
+    "crossReferences": [
+      "lib/ui/widgets/subfolder_card.dart:238-245"
+    ],
+    "confidenceScore": 50,
+    "confidenceLabel": "medium"
+  },
+  {
+    "bugId": "BUG-6",
+    "severity": "Low",
+    "category": "api-contract",
+    "file": "macos/Runner/GlassSurfaceView.swift",
+    "lines": "36-81",
+    "claim": "Sets cornerRadius/masksToBounds on the layers of NSGlassEffectContainerView and NSGlassEffectView, which AppKit owns; may clip the glass rim or shadow.",
+    "evidence": "Diff adds wantsLayer + layer.cornerRadius + masksToBounds + cornerCurve on root, container and glassView.",
+    "runtimeTrigger": "Any Liquid Glass surface on macOS 26+.",
+    "crossReferences": [
+      "lib/core/platform/macos_host_bridge.dart:610"
+    ],
+    "confidenceScore": 50,
+    "confidenceLabel": "medium"
+  },
+  {
+    "bugId": "BUG-7",
+    "severity": "Low",
+    "category": "edge-case",
+    "file": "lib/ui/widgets/drive_glass_shell.dart",
+    "lines": "1149-1177",
+    "claim": "Outgoing details panel and search popover stay hit-testable while fading out (about 160 ms) with their old callbacks.",
+    "evidence": "transitionBuilder is FadeTransition > SlideTransition/ScaleTransition only; no IgnorePointer on the outgoing child. The outgoing FileDetailsPanel keeps its closures, e.g. onTrash: () => c.trashItems(ids) at drive_glass_shell.dart:650, bound to the ids selected at close time.",
+    "runtimeTrigger": "Close the panel, then click where Move to Trash was within the reverse duration.",
+    "crossReferences": [
+      "lib/ui/widgets/file_details_panel.dart:40-60"
+    ],
+    "confidenceScore": 70,
+    "confidenceLabel": "medium"
+  },
+  {
+    "bugId": "BUG-8",
+    "severity": "Low",
+    "category": "error-handling",
+    "file": "lib/ui/state/app_state.dart",
+    "lines": "3216-3251",
+    "claim": "Duplicate-trash progress could stick after a failed check.",
+    "evidence": "Future.wait at 3226 sits inside try; finally at 3249 clears duplicateTrashProgress. eagerError defaults to false.",
+    "runtimeTrigger": "A drive.get failure during duplicate checks.",
+    "crossReferences": [
+      "lib/ui/widgets/drive_glass_shell.dart:783-785"
+    ],
+    "confidenceScore": 20,
+    "confidenceLabel": "low"
+  }
+]

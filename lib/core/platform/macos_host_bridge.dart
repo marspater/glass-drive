@@ -603,10 +603,9 @@ class MacosHostBridge implements HostPlatformBridge {
     }
 
     final double cornerRadius = borderRadius.topLeft.x;
-    final bool hasUniformCorners =
-        borderRadius.topLeft == borderRadius.topRight &&
-        borderRadius.topLeft == borderRadius.bottomLeft &&
-        borderRadius.topLeft == borderRadius.bottomRight;
+    final ShapeBorder squircle = ContinuousRectangleBorder(
+      borderRadius: borderRadius,
+    );
 
     final Widget nativeGlass = AppKitView(
       key: ValueKey<String>(
@@ -641,15 +640,12 @@ class MacosHostBridge implements HostPlatformBridge {
               .withValues(alpha: isDark ? 0.72 : 0.92),
         GlassVariant.sidebar => const Color(0xFFF6F7FB).withValues(alpha: 0.72),
       };
-      foreground = ClipRRect(
-        borderRadius: borderRadius,
+      foreground = ClipPath(
+        clipper: ShapeBorderClipper(shape: squircle),
         child: _frost(
           ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           DecoratedBox(
-            decoration: BoxDecoration(
-              color: tintColor,
-              borderRadius: borderRadius,
-            ),
+            decoration: ShapeDecoration(color: tintColor, shape: squircle),
             child: child,
           ),
         ),
@@ -664,11 +660,10 @@ class MacosHostBridge implements HostPlatformBridge {
       ],
     );
 
-    if (hasUniformCorners) {
-      return layered;
-    }
-
-    return ClipRRect(borderRadius: borderRadius, child: layered);
+    return ClipPath(
+      clipper: ShapeBorderClipper(shape: squircle),
+      child: layered,
+    );
   }
 
   Widget _buildFallbackGlassSurface({
@@ -696,16 +691,19 @@ class MacosHostBridge implements HostPlatformBridge {
         (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF000000)).withValues(
           alpha: isDark ? 0.12 : 0.08,
         );
+    final squircle = ContinuousRectangleBorder(borderRadius: borderRadius);
 
-    return ClipRRect(
-      borderRadius: borderRadius,
+    return ClipPath(
+      clipper: ShapeBorderClipper(shape: squircle),
       child: _frost(
         ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
         DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: ShapeDecoration(
             color: baseColor.withValues(alpha: opacity),
-            borderRadius: borderRadius,
-            border: Border.all(color: borderColor, width: 0.75),
+            shape: ContinuousRectangleBorder(
+              borderRadius: borderRadius,
+              side: BorderSide(color: borderColor, width: 0.75),
+            ),
           ),
           child: child,
         ),

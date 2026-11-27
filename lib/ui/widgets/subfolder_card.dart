@@ -29,6 +29,7 @@ class SubfolderMosaicCard extends StatefulWidget {
     this.onSelect,
     this.density = GlassDensity.comfortable,
     this.useGenericArt = false,
+    this.onToggleGenericArt,
     this.hostBridge,
     this.onRevealInFinder,
     this.onCopyPath,
@@ -48,6 +49,9 @@ class SubfolderMosaicCard extends StatefulWidget {
   /// When true, renders on-theme Liquid Glass folder artwork instead of the
   /// video thumbnail mosaic.
   final bool useGenericArt;
+
+  /// Toggles generic Liquid Glass folder artwork for this individual folder.
+  final VoidCallback? onToggleGenericArt;
 
   /// Height below the 16:9 thumbnail: label row plus the density's inset.
   static double metaHeightFor(GlassDensity d) => 22 + 2 * d.metaInset;
@@ -72,6 +76,15 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
     final folder = widget.folder;
     final items = <NativeMenuEntry>[
       const NativeMenuEntry(id: 'open_folder', title: 'Open Folder'),
+      if (widget.onToggleGenericArt != null) ...<NativeMenuEntry>[
+        const NativeMenuEntry.separator(),
+        NativeMenuEntry(
+          id: 'toggle_generic_art',
+          title: widget.useGenericArt
+              ? 'Use Thumbnail Mosaic'
+              : 'Use Generic Artwork',
+        ),
+      ],
       const NativeMenuEntry.separator(),
       NativeMenuEntry(
         id: 'reveal_in_finder',
@@ -99,6 +112,8 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
     switch (actionId) {
       case 'open_folder':
         widget.onTap();
+      case 'toggle_generic_art':
+        widget.onToggleGenericArt?.call();
       case 'reveal_in_finder':
         widget.onRevealInFinder?.call();
       case 'copy_path':
@@ -131,6 +146,12 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
 
     final isHighlighted = widget.selected || _focused;
     final customActions = <CustomSemanticsAction, VoidCallback>{
+      if (widget.onToggleGenericArt != null)
+        CustomSemanticsAction(
+          label: widget.useGenericArt
+              ? 'Use Thumbnail Mosaic'
+              : 'Use Generic Artwork',
+        ): widget.onToggleGenericArt!,
       if (widget.onRevealInFinder != null)
         const CustomSemanticsAction(label: 'Reveal in Finder'):
             widget.onRevealInFinder!,
@@ -178,27 +199,29 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
               child: AnimatedScale(
                 scale: scale,
                 duration: GlassMotion.base,
-                curve: GlassMotion.standard,
+                curve: _pressed ? GlassMotion.standard : GlassMotion.spring,
                 child: AnimatedContainer(
                   duration: GlassMotion.base,
                   curve: GlassMotion.standard,
                   transform: Matrix4.translationValues(0, liftY, 0),
-                  decoration: BoxDecoration(
+                  decoration: ShapeDecoration(
                     color: _hovered
                         ? palette.cardHoverSurface
                         : palette.cardSurface,
-                    borderRadius: BorderRadius.circular(GlassRadii.card),
-                    border: Border.all(
-                      color: isHighlighted
-                          ? palette.accent
-                          : (_hovered
-                                ? (palette.isDark
-                                      ? palette.specularEdge
-                                      : palette.accentBorder)
-                                : palette.hairlineBorder),
-                      width: isHighlighted ? 2.0 : (_hovered ? 1.05 : 0.8),
+                    shape: ContinuousRectangleBorder(
+                      borderRadius: BorderRadius.circular(GlassRadii.card),
+                      side: BorderSide(
+                        color: isHighlighted
+                            ? palette.accent
+                            : (_hovered
+                                  ? (palette.isDark
+                                        ? palette.specularEdge
+                                        : palette.accentBorder)
+                                  : palette.hairlineBorder),
+                        width: isHighlighted ? 2.0 : (_hovered ? 1.05 : 0.8),
+                      ),
                     ),
-                    boxShadow: <BoxShadow>[
+                    shadows: <BoxShadow>[
                       if (isHighlighted)
                         BoxShadow(
                           color: palette.accent.withValues(alpha: 0.30),
@@ -212,8 +235,14 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                     ],
                   ),
                   child: ExcludeSemantics(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(GlassRadii.card - 0.8),
+                    child: ClipPath(
+                      clipper: ShapeBorderClipper(
+                        shape: ContinuousRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            GlassRadii.card - 0.8,
+                          ),
+                        ),
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
@@ -225,9 +254,9 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                 AnimatedScale(
                                   scale: _hovered ? 1.04 : 1.0,
                                   duration: GlassMotion.slow,
-                                  curve: GlassMotion.standard,
+                                  curve: GlassMotion.spring,
                                   child: widget.useGenericArt
-                                      ? _LiquidGlassFolderArt(
+                                      ? LiquidGlassFolderArt(
                                           key: Key(
                                             'folder_generic_art_${widget.folder.id}',
                                           ),
@@ -466,8 +495,8 @@ class _FolderMosaicGrid extends StatelessWidget {
 /// On-theme Display P3 Liquid Glass folder artwork used when generic folder
 /// artwork is enabled in Settings. Mirrors [DrivePrismEmblem]'s layered glass
 /// facets and specular rims with subtle deterministic accent tinting.
-class _LiquidGlassFolderArt extends StatelessWidget {
-  const _LiquidGlassFolderArt({
+class LiquidGlassFolderArt extends StatelessWidget {
+  const LiquidGlassFolderArt({
     super.key,
     required this.seed,
     required this.palette,

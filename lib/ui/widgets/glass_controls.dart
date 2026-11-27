@@ -96,7 +96,7 @@ class _GlassPressableState extends State<GlassPressable> {
     Widget child = AnimatedScale(
       scale: _pressed ? widget.pressScale : 1.0,
       duration: GlassMotion.fast,
-      curve: GlassMotion.standard,
+      curve: _pressed ? GlassMotion.standard : GlassMotion.spring,
       child: widget.builder(context, _hovered, _pressed),
     );
     if (enabled) {
@@ -256,16 +256,23 @@ class GlassPill extends StatelessWidget {
               tint?.withValues(alpha: hovered ? 0.6 : 0.4) ??
               (hovered ? palette.strongHairline : palette.hairlineBorder);
         }
+        final ShapeBorder shape = radius >= GlassRadii.pill
+            ? StadiumBorder(
+                side: BorderSide(color: border, width: GlassControl.hairline),
+              )
+            : ContinuousRectangleBorder(
+                borderRadius: BorderRadius.circular(radius),
+                side: BorderSide(color: border, width: GlassControl.hairline),
+              );
         return AnimatedContainer(
           duration: GlassMotion.fast,
           curve: GlassMotion.standard,
           height: chip ? GlassControl.chipHeight : GlassControl.height,
           padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
-          decoration: BoxDecoration(
+          decoration: ShapeDecoration(
             color: fill,
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(color: border, width: GlassControl.hairline),
-            boxShadow: (prominent && hovered)
+            shape: shape,
+            shadows: (prominent && hovered)
                 ? GlassElevation.glow(fillColor)
                 : null,
           ),

@@ -498,6 +498,7 @@ class SpecularGlassFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final shape = ContinuousRectangleBorder(borderRadius: borderRadius);
     return CustomPaint(
       foregroundPainter: _SpecularRimPainter(
         isDark: palette.isDark,
@@ -505,8 +506,8 @@ class SpecularGlassFrame extends StatelessWidget {
         elevated: elevated,
       ),
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: borderRadius,
+        decoration: ShapeDecoration(
+          shape: shape,
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
@@ -545,7 +546,9 @@ class _SpecularRimPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final rRect = borderRadius.toRRect(rect).deflate(0.5);
+    final path = ContinuousRectangleBorder(
+      borderRadius: borderRadius,
+    ).getOuterPath(rect.deflate(0.5));
 
     final strokePaint = Paint()
       ..style = PaintingStyle.stroke
@@ -567,7 +570,7 @@ class _SpecularRimPainter extends CustomPainter {
         stops: const <double>[0.0, 0.45, 1.0],
       ).createShader(rect);
 
-    canvas.drawRRect(rRect, strokePaint);
+    canvas.drawPath(path, strokePaint);
   }
 
   @override

@@ -1,0 +1,43 @@
+[
+  {
+    "bugId": "BUG-1",
+    "response": "ACCEPT",
+    "analysisSummary": "Headless widget probe reproduces it: 138 px centred vs 780 px before the change."
+  },
+  {
+    "bugId": "BUG-2",
+    "response": "MANUAL_REVIEW",
+    "analysisSummary": "Behaviour confirmed from code and is documented as intended; whether it is acceptable is a product decision."
+  },
+  {
+    "bugId": "BUG-3",
+    "response": "MANUAL_REVIEW",
+    "analysisSummary": "Diff fact confirmed. Cost and visual effect of path-clipping a platform view cannot be settled headlessly."
+  },
+  {
+    "bugId": "BUG-4",
+    "response": "MANUAL_REVIEW",
+    "analysisSummary": "Both shape choices and the SDK alternatives confirmed in source. The visible mismatch needs a rendered comparison."
+  },
+  {
+    "bugId": "BUG-5",
+    "response": "MANUAL_REVIEW",
+    "analysisSummary": "Swap confirmed. Whether it costs frames needs a scroll benchmark, not run here."
+  },
+  {
+    "bugId": "BUG-6",
+    "response": "MANUAL_REVIEW",
+    "analysisSummary": "Diff fact confirmed. Effect on the rim is visual only."
+  },
+  {
+    "bugId": "BUG-7",
+    "response": "MANUAL_REVIEW",
+    "analysisSummary": "Mechanism confirmed in code; not reproduced with a test. Needs a sub-200 ms second click."
+  },
+  {
+    "bugId": "BUG-8",
+    "response": "DISPROVE",
+    "analysisSummary": "finally always clears the progress value after every check has settled.",
+    "counterEvidence": "app_state.dart:3226 Future.wait is inside try; finally at 3249-3250 clears duplicateTrashProgress; eagerError defaults to false."
+  }
+]

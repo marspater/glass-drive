@@ -64,10 +64,12 @@ abstract final class GlassMotion {
       reduced ? Duration.zero : const Duration(milliseconds: 240);
 
   static const Curve standard = Curves.easeOutCubic;
-  static const Curve spring = Curves.easeOutBack;
+
+  /// Fluid Apple-style spring overshoot for scale and slide transforms.
+  static const Curve spring = Cubic(0.22, 1.16, 0.36, 1.0);
   static const Curve exit = Curves.easeInCubic;
 
-  static const double pressScale = 0.96;
+  static const double pressScale = 0.955;
 }
 
 /// Control metrics shared by toolbar pills, chips and icon buttons.

@@ -46,12 +46,16 @@ class DiagnosticsSource {
   final Future<void> Function()? refreshToken;
 }
 
+/// Visual severity for a [GalleryToast] notification.
+enum ToastSeverity { success, info, warning, error }
+
 /// Transient user notification toast, optionally with one action (Undo).
 class GalleryToast {
   const GalleryToast({
     required this.id,
     required this.message,
     this.isError = false,
+    this.severity,
     this.actionLabel,
     this.onAction,
   });
@@ -59,8 +63,12 @@ class GalleryToast {
   final int id;
   final String message;
   final bool isError;
+  final ToastSeverity? severity;
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  ToastSeverity get resolvedSeverity =>
+      severity ?? (isError ? ToastSeverity.error : ToastSeverity.success);
 }
 
 /// The file-operation services, built once the library's migrations ran.
@@ -834,6 +842,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed) return;
       _uiPreferences = prefs;
       genericFolderArt.value = prefs.useGenericFolderArt;
+      genericArtFolderIds.value = prefs.genericArtFolderIds;
       _sidebarWidth = prefs.sidebarWidth.clamp(minSidebarWidth, maxSidebarWidth);
       _sidebarCollapsed = prefs.sidebarCollapsed;
       _previewPanelOpen = prefs.previewPanelOpen;
@@ -882,10 +891,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     bool? foldersFirst,
     bool? fixThumbnails,
     bool? useGenericFolderArt,
+    Set<String>? genericArtFolderIds,
   }) {
     _uiPreferences = _uiPreferences.copyWith(
       fixThumbnails: fixThumbnails,
       useGenericFolderArt: useGenericFolderArt,
+      genericArtFolderIds: genericArtFolderIds,
       defaultSort: defaultSort,
       recursiveDefault: recursiveDefault,
       cardMinWidth: cardMinWidth,
@@ -896,6 +907,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     );
     if (genericFolderArt.value != _uiPreferences.useGenericFolderArt) {
       genericFolderArt.value = _uiPreferences.useGenericFolderArt;
+    }
+    if (genericArtFolderIds != null) {
+      this.genericArtFolderIds.value = _uiPreferences.genericArtFolderIds;
     }
     // The card slider moves continuously; the rest are single clicks.
     if (cardMinWidth != null) {
@@ -908,12 +922,58 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Live notifier so folder cards update immediately when toggled in Settings.
   final ValueNotifier<bool> genericFolderArt = ValueNotifier<bool>(false);
 
+  /// Live notifier for individual folders configured to use generic artwork.
+  final ValueNotifier<Set<String>> genericArtFolderIds =
+      ValueNotifier<Set<String>>(const <String>{});
+
+  /// Live progress while verifying keepers & queueing duplicate files for Trash.
+  final ValueNotifier<({int done, int total, String label})?>
+  duplicateTrashProgress =
+      ValueNotifier<({int done, int total, String label})?>(null);
+
   bool get useGenericFolderArt => _uiPreferences.useGenericFolderArt;
+
+  bool folderUsesGenericArt(String folderId) =>
+      _uiPreferences.useGenericFolderArt ||
+      _uiPreferences.genericArtFolderIds.contains(folderId);
 
   void setUseGenericFolderArt(bool on) {
     if (on == useGenericFolderArt) return;
     updateUiPreferences(useGenericFolderArt: on);
     _notify();
+  }
+
+  void toggleFolderGenericArt(String folderId, {String? folderName}) {
+    final next = Set<String>.from(_uiPreferences.genericArtFolderIds);
+    final bool enabled;
+    if (_uiPreferences.useGenericFolderArt) {
+      // Switching one folder back to mosaic disables the global override so
+      // per-folder selection takes effect immediately.
+      next.remove(folderId);
+      updateUiPreferences(
+        useGenericFolderArt: false,
+        genericArtFolderIds: next,
+      );
+      enabled = false;
+    } else if (next.contains(folderId)) {
+      next.remove(folderId);
+      updateUiPreferences(genericArtFolderIds: next);
+      enabled = false;
+    } else {
+      next.add(folderId);
+      updateUiPreferences(genericArtFolderIds: next);
+      enabled = true;
+    }
+    _notify();
+    final label = (folderName != null && folderName.isNotEmpty)
+        ? '"$folderName"'
+        : 'folder';
+    showToast(
+      enabled
+          ? 'Using generic artwork for $label'
+          : 'Using thumbnail mosaic for $label',
+      severity: ToastSeverity.info,
+    );
   }
 
   /// Retries any retained upload-replace restorations (e.g. on network reconnect).
@@ -3086,14 +3146,28 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> trashConfirmedDuplicates(List<String> ids) async {
+    duplicateTrashProgress.value = (
+      done: 0,
+      total: ids.length,
+      label: 'Checking duplicate selection…',
+    );
     try {
-      final scan = await libraryService.scanDuplicates(includeVisuallySimilar: false);
+      final scan = await libraryService.scanDuplicates(
+        includeVisuallySimilar: false,
+      );
       if (_disposed) return;
-      final eligible = {for (final g in scan.groups)
-        if (g.confidence == DuplicateConfidence.confirmedIdentical && g.checksumVerified && g.files.any((f) => f.id == g.recommendedKeeperId))
-          for (final f in g.removableFiles) f.id};
+      final eligible = {
+        for (final g in scan.groups)
+          if (g.confidence == DuplicateConfidence.confirmedIdentical &&
+              g.checksumVerified &&
+              g.files.any((f) => f.id == g.recommendedKeeperId))
+            for (final f in g.removableFiles) f.id,
+      };
       if (ids.isEmpty || !ids.every(eligible.contains)) {
-        showToast('Duplicate selection changed; review the new scan.', isError: true);
+        showToast(
+          'Duplicate selection changed; review the new scan.',
+          isError: true,
+        );
         await loadDuplicates();
         return;
       }
@@ -3102,29 +3176,78 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final drive = _files?.drive;
       if (drive != null) {
         final picked = ids.toSet();
-        toTrash = <String>[];
+        final groupsToCheck = <(DuplicateGroup group, List<String> mine)>[
+          for (final g in scan.groups)
+            if (g.removableFiles.any((f) => picked.contains(f.id)))
+              (
+                g,
+                [
+                  for (final f in g.removableFiles)
+                    if (picked.contains(f.id)) f.id,
+                ],
+              ),
+        ];
+        final totalGroups = groupsToCheck.length;
+        var checked = 0;
         var skipped = 0;
-        for (final g in scan.groups) {
-          final mine = [for (final f in g.removableFiles) if (picked.contains(f.id)) f.id];
-          if (mine.isEmpty) continue;
-          final keeper = await drive.get(g.recommendedKeeperId);
-          if (_disposed) return;
-          if (keeper == null || keeper.trashed) {
-            skipped++;
-          } else {
-            toTrash.addAll(mine);
+        toTrash = <String>[];
+        duplicateTrashProgress.value = (
+          done: 0,
+          total: totalGroups,
+          label: 'Verifying originals (0 / $totalGroups)…',
+        );
+
+        // Verify keepers with bounded concurrency (DriveRateGate throttles API).
+        const concurrency = 6;
+        var nextIndex = 0;
+        Future<void> worker() async {
+          while (!_disposed) {
+            final idx = nextIndex++;
+            if (idx >= groupsToCheck.length) return;
+            final (g, mine) = groupsToCheck[idx];
+            final keeper = await drive.get(g.recommendedKeeperId);
+            if (_disposed) return;
+            if (keeper == null || keeper.trashed) {
+              skipped++;
+            } else {
+              toTrash.addAll(mine);
+            }
+            checked++;
+            duplicateTrashProgress.value = (
+              done: checked,
+              total: totalGroups,
+              label: 'Verifying originals ($checked / $totalGroups)…',
+            );
           }
         }
+
+        final workerCount =
+            concurrency < totalGroups ? concurrency : totalGroups;
+        await Future.wait<void>([
+          for (var i = 0; i < workerCount; i++) worker(),
+        ]);
+        if (_disposed) return;
         if (skipped > 0) {
           showToast(
             'Kept $skipped duplicate ${skipped == 1 ? 'group' : 'groups'}: the original is no longer on Drive. Sync and review again.',
-            isError: true,
+            severity: ToastSeverity.warning,
           );
         }
       }
-      if (toTrash.isNotEmpty) await trashItems(toTrash);
+      if (toTrash.isNotEmpty) {
+        duplicateTrashProgress.value = (
+          done: 1,
+          total: 1,
+          label: 'Moving ${toTrash.length} files to Trash…',
+        );
+        await trashItems(toTrash);
+      }
     } catch (e) {
-      if (!_disposed) showToast('Could not verify duplicate selection: $e', isError: true);
+      if (!_disposed) {
+        showToast('Could not verify duplicate selection: $e', isError: true);
+      }
+    } finally {
+      if (!_disposed) duplicateTrashProgress.value = null;
     }
   }
 
@@ -3381,7 +3504,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> loadDuplicates() async {
+  Future<void> loadDuplicates({bool notifyOnComplete = false}) async {
     final token = ++_duplicatesToken;
     _isLoadingDuplicates = true;
     _bumpPhase7();
@@ -3391,6 +3514,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _duplicateScan = result;
       final groupIds = <String>{for (final g in result.groups) g.id};
       _hashCheckQueuedGroupIds.retainAll(groupIds);
+      if (notifyOnComplete) {
+        final count = result.groups.length;
+        showToast(
+          count == 0
+              ? 'Scan complete · No duplicates found'
+              : 'Scan complete · $count duplicate ${count == 1 ? 'group' : 'groups'} (${formatBytes(result.totalReclaimableBytes)})',
+          severity: ToastSeverity.success,
+        );
+      }
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Duplicate scan failed', e, st);
       if (!_disposed) showToast('Could not scan duplicates: $e', isError: true);
@@ -3420,7 +3552,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> loadStorageAnalytics() async {
+  Future<void> loadStorageAnalytics({bool notifyOnComplete = false}) async {
     final token = ++_analyticsToken;
     _isLoadingAnalytics = true;
     _bumpPhase7();
@@ -3437,6 +3569,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (report.quota != null) {
         _driveQuota = report.quota;
       }
+      if (notifyOnComplete) {
+        showToast(
+          'Storage analytics refreshed (${formatBytes(report.totalBytes)} indexed)',
+          severity: ToastSeverity.success,
+        );
+      }
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Analytics load failed', e, st);
       if (!_disposed) {
@@ -3451,7 +3589,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> loadCleanupAssistant() async {
+  Future<void> loadCleanupAssistant({bool notifyOnComplete = false}) async {
     final token = ++_cleanupToken;
     _isLoadingCleanup = true;
     _bumpPhase7();
@@ -3461,6 +3599,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       );
       if (_disposed || token != _cleanupToken) return;
       _cleanupReport = report;
+      if (notifyOnComplete) {
+        showToast(
+          'Cleanup suggestions refreshed',
+          severity: ToastSeverity.success,
+        );
+      }
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Cleanup load failed', e, st);
       if (!_disposed) {
@@ -3669,16 +3813,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   int showToast(
     String message, {
     bool isError = false,
+    ToastSeverity? severity,
     String? actionLabel,
     VoidCallback? onAction,
   }) {
     final id = _nextToastId++;
     if (_disposed) return id;
+    final resolved =
+        severity ?? (isError ? ToastSeverity.error : ToastSeverity.success);
     _toasts.add(
       GalleryToast(
         id: id,
         message: message,
-        isError: isError,
+        isError: resolved == ToastSeverity.error,
+        severity: resolved,
         actionLabel: actionLabel,
         onAction: onAction,
       ),
@@ -3768,6 +3916,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     toasts.dispose();
     hudVisible.dispose();
     genericFolderArt.dispose();
+    genericArtFolderIds.dispose();
+    duplicateTrashProgress.dispose();
     transferTicks.dispose();
     density.dispose();
     accentColorNotifier.dispose();

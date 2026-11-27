@@ -1,0 +1,247 @@
+{
+  "schemaVersion": 1,
+  "runId": "verify-2026-11-27",
+  "generatedAt": "2026-11-27T13:18:45Z",
+  "mode": "scan-only",
+  "target": "re-check of 8 carried-over claims against the uncommitted diff on fix_macos_mount_cache_issues (d5a44d0); not a fresh scan",
+  "filesScanned": 7,
+  "threatModelLoaded": false,
+  "dependencies": {
+    "status": "not-applicable",
+    "reason": "dependency scan not requested"
+  },
+  "counts": {
+    "findings": 8,
+    "confirmed": 1,
+    "dismissed": 1,
+    "manualReview": 6,
+    "unreviewed": 0
+  },
+  "confirmed": [
+    {
+      "id": "BUG-1",
+      "finding": {
+        "bugId": "BUG-1",
+        "severity": "Medium",
+        "category": "logic",
+        "file": "lib/ui/widgets/drive_glass_shell.dart",
+        "lines": "1145-1178",
+        "claim": "Details panel no longer fills its column: AnimatedSwitcher default layout is a loose centred Stack, so the panel shrinks to content height and sits mid-column.",
+        "evidence": "Positioned(top,right,bottom) > AnimatedSwitcher > FileDetailsPanel; panel root is SizedBox(width:300) > GlassSurface > SingleChildScrollView with no height source. Probe .bug-hunter/details_height_probe_test.dart: old slot rect 100..880 (780 px), new slot 421..559 (138 px). Production path agrees: MacosHostBridge builds Stack(fit: passthrough) with the AppKitView in Positioned.fill, so the surface takes its size from the content.",
+        "runtimeTrigger": "Pin the details panel with nothing or one short item selected.",
+        "crossReferences": [
+          "lib/ui/widgets/file_details_panel.dart:131-137",
+          "lib/core/platform/macos_host_bridge.dart:654-660"
+        ],
+        "confidenceScore": 95,
+        "confidenceLabel": "high"
+      },
+      "verdict": {
+        "bugId": "BUG-1",
+        "verdict": "REAL_BUG",
+        "trueSeverity": "Medium",
+        "confidenceScore": 95,
+        "confidenceLabel": "high",
+        "verificationMode": "INDEPENDENTLY_VERIFIED",
+        "analysisSummary": "Headless widget probe reproduces it: 138 px centred vs 780 px before the change.",
+        "suggestedFix": "Wrap the switcher child in SizedBox(height: double.infinity, child: details). Probe-verified. StackFit.expand and SizedBox.expand both throw: the slot has unbounded width."
+      }
+    }
+  ],
+  "dismissed": [
+    {
+      "id": "BUG-8",
+      "finding": {
+        "bugId": "BUG-8",
+        "severity": "Low",
+        "category": "error-handling",
+        "file": "lib/ui/state/app_state.dart",
+        "lines": "3216-3251",
+        "claim": "Duplicate-trash progress could stick after a failed check.",
+        "evidence": "Future.wait at 3226 sits inside try; finally at 3249 clears duplicateTrashProgress. eagerError defaults to false.",
+        "runtimeTrigger": "A drive.get failure during duplicate checks.",
+        "crossReferences": [
+          "lib/ui/widgets/drive_glass_shell.dart:783-785"
+        ],
+        "confidenceScore": 20,
+        "confidenceLabel": "low"
+      },
+      "verdict": {
+        "bugId": "BUG-8",
+        "verdict": "NOT_A_BUG",
+        "trueSeverity": "Low",
+        "confidenceScore": 20,
+        "confidenceLabel": "low",
+        "verificationMode": "EVIDENCE_BASED",
+        "analysisSummary": "finally always clears the progress value after every check has settled."
+      }
+    }
+  ],
+  "manualReview": [
+    {
+      "id": "BUG-2",
+      "finding": {
+        "bugId": "BUG-2",
+        "severity": "Low",
+        "category": "logic",
+        "file": "lib/ui/state/app_state.dart",
+        "lines": "946-977",
+        "claim": "With global generic art on, toggling one folder to mosaic turns the global setting off, flipping every other folder not in the per-folder set; the toast names one folder.",
+        "evidence": "toggleFolderGenericArt: if useGenericFolderArt, updateUiPreferences(useGenericFolderArt:false, ...). Code comment says this is intended.",
+        "runtimeTrigger": "Enable global generic art, then toggle one folder from its card or details panel.",
+        "crossReferences": [
+          "lib/ui/widgets/drive_glass_shell.dart:658-661"
+        ],
+        "confidenceScore": 90,
+        "confidenceLabel": "high"
+      },
+      "verdict": {
+        "bugId": "BUG-2",
+        "verdict": "MANUAL_REVIEW",
+        "trueSeverity": "Low",
+        "confidenceScore": 90,
+        "confidenceLabel": "high",
+        "verificationMode": "EVIDENCE_BASED",
+        "analysisSummary": "Behaviour confirmed from code and is documented as intended; whether it is acceptable is a product decision."
+      }
+    },
+    {
+      "id": "BUG-3",
+      "finding": {
+        "bugId": "BUG-3",
+        "severity": "Low",
+        "category": "api-contract",
+        "file": "lib/core/platform/macos_host_bridge.dart",
+        "lines": "606-667",
+        "claim": "hasUniformCorners early return removed: every native AppKitView glass surface is now wrapped in a Flutter ClipPath.",
+        "evidence": "Diff removes \"if (hasUniformCorners) return layered;\" and returns ClipPath(ShapeBorderClipper(squircle)) unconditionally.",
+        "runtimeTrigger": "Any glass surface on macOS.",
+        "crossReferences": [
+          "macos/Runner/GlassSurfaceView.swift:36-43"
+        ],
+        "confidenceScore": 60,
+        "confidenceLabel": "medium"
+      },
+      "verdict": {
+        "bugId": "BUG-3",
+        "verdict": "MANUAL_REVIEW",
+        "trueSeverity": "Low",
+        "confidenceScore": 60,
+        "confidenceLabel": "medium",
+        "verificationMode": "EVIDENCE_BASED",
+        "analysisSummary": "Diff fact confirmed. Cost and visual effect of path-clipping a platform view cannot be settled headlessly."
+      }
+    },
+    {
+      "id": "BUG-4",
+      "finding": {
+        "bugId": "BUG-4",
+        "severity": "Low",
+        "category": "api-contract",
+        "file": "lib/core/platform/macos_host_bridge.dart",
+        "lines": "606-608",
+        "claim": "Flutter ContinuousRectangleBorder(r) and CALayer cornerCurve .continuous with the same r are different curves, so the native glass, Flutter tint and clip may not line up.",
+        "evidence": "Dart uses ContinuousRectangleBorder(borderRadius); Swift sets layer.cornerRadius = r with cornerCurve = .continuous. Installed Flutter 3.50.1 ships RoundedSuperellipseBorder (painting/rounded_rectangle_border.dart:240) and ClipRSuperellipse (widgets/basic.dart:1139).",
+        "runtimeTrigger": "Any glass surface with a visible corner on macOS.",
+        "crossReferences": [
+          "macos/Runner/GlassSurfaceView.swift:36-43"
+        ],
+        "confidenceScore": 65,
+        "confidenceLabel": "medium"
+      },
+      "verdict": {
+        "bugId": "BUG-4",
+        "verdict": "MANUAL_REVIEW",
+        "trueSeverity": "Low",
+        "confidenceScore": 65,
+        "confidenceLabel": "medium",
+        "verificationMode": "EVIDENCE_BASED",
+        "analysisSummary": "Both shape choices and the SDK alternatives confirmed in source. The visible mismatch needs a rendered comparison.",
+        "suggestedFix": "RoundedSuperellipseBorder / ClipRSuperellipse."
+      }
+    },
+    {
+      "id": "BUG-5",
+      "finding": {
+        "bugId": "BUG-5",
+        "severity": "Low",
+        "category": "logic",
+        "file": "lib/ui/widgets/video_card.dart",
+        "lines": "531-538",
+        "claim": "ClipRRect replaced by ClipPath on the video card and the folder card, losing the rounded-rect fast path in a scrolling grid.",
+        "evidence": "Diff hunks: video_card.dart @@ -529 +531 and subfolder_card.dart @@ -215 +238 each swap ClipRRect for ClipPath.",
+        "runtimeTrigger": "Scrolling a large gallery.",
+        "crossReferences": [
+          "lib/ui/widgets/subfolder_card.dart:238-245"
+        ],
+        "confidenceScore": 50,
+        "confidenceLabel": "medium"
+      },
+      "verdict": {
+        "bugId": "BUG-5",
+        "verdict": "MANUAL_REVIEW",
+        "trueSeverity": "Low",
+        "confidenceScore": 50,
+        "confidenceLabel": "medium",
+        "verificationMode": "EVIDENCE_BASED",
+        "analysisSummary": "Swap confirmed. Whether it costs frames needs a scroll benchmark, not run here."
+      }
+    },
+    {
+      "id": "BUG-6",
+      "finding": {
+        "bugId": "BUG-6",
+        "severity": "Low",
+        "category": "api-contract",
+        "file": "macos/Runner/GlassSurfaceView.swift",
+        "lines": "36-81",
+        "claim": "Sets cornerRadius/masksToBounds on the layers of NSGlassEffectContainerView and NSGlassEffectView, which AppKit owns; may clip the glass rim or shadow.",
+        "evidence": "Diff adds wantsLayer + layer.cornerRadius + masksToBounds + cornerCurve on root, container and glassView.",
+        "runtimeTrigger": "Any Liquid Glass surface on macOS 26+.",
+        "crossReferences": [
+          "lib/core/platform/macos_host_bridge.dart:610"
+        ],
+        "confidenceScore": 50,
+        "confidenceLabel": "medium"
+      },
+      "verdict": {
+        "bugId": "BUG-6",
+        "verdict": "MANUAL_REVIEW",
+        "trueSeverity": "Low",
+        "confidenceScore": 50,
+        "confidenceLabel": "medium",
+        "verificationMode": "EVIDENCE_BASED",
+        "analysisSummary": "Diff fact confirmed. Effect on the rim is visual only."
+      }
+    },
+    {
+      "id": "BUG-7",
+      "finding": {
+        "bugId": "BUG-7",
+        "severity": "Low",
+        "category": "edge-case",
+        "file": "lib/ui/widgets/drive_glass_shell.dart",
+        "lines": "1149-1177",
+        "claim": "Outgoing details panel and search popover stay hit-testable while fading out (about 160 ms) with their old callbacks.",
+        "evidence": "transitionBuilder is FadeTransition > SlideTransition/ScaleTransition only; no IgnorePointer on the outgoing child. The outgoing FileDetailsPanel keeps its closures, e.g. onTrash: () => c.trashItems(ids) at drive_glass_shell.dart:650, bound to the ids selected at close time.",
+        "runtimeTrigger": "Close the panel, then click where Move to Trash was within the reverse duration.",
+        "crossReferences": [
+          "lib/ui/widgets/file_details_panel.dart:40-60"
+        ],
+        "confidenceScore": 70,
+        "confidenceLabel": "medium"
+      },
+      "verdict": {
+        "bugId": "BUG-7",
+        "verdict": "MANUAL_REVIEW",
+        "trueSeverity": "Low",
+        "confidenceScore": 70,
+        "confidenceLabel": "medium",
+        "verificationMode": "EVIDENCE_BASED",
+        "analysisSummary": "Mechanism confirmed in code; not reproduced with a test. Needs a sub-200 ms second click.",
+        "suggestedFix": "Wrap the outgoing child in IgnorePointer when animation.status is reverse."
+      }
+    }
+  ],
+  "unreviewed": []
+}
