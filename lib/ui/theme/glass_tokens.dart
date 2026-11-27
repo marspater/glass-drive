@@ -48,14 +48,20 @@ abstract final class GlassType {
 /// Interaction motion. Ambient loops (shimmer, breathing, spin) keep their own
 /// periods next to the animation they drive.
 abstract final class GlassMotion {
+  /// True when the system asks for reduced motion; set by `MotionScope`.
+  static bool reduced = false;
+
   /// Hover and press feedback.
-  static const Duration fast = Duration(milliseconds: 120);
+  static Duration get fast =>
+      reduced ? Duration.zero : const Duration(milliseconds: 120);
 
   /// Selection and state changes.
-  static const Duration base = Duration(milliseconds: 180);
+  static Duration get base =>
+      reduced ? Duration.zero : const Duration(milliseconds: 180);
 
   /// Surfaces entering or leaving.
-  static const Duration slow = Duration(milliseconds: 240);
+  static Duration get slow =>
+      reduced ? Duration.zero : const Duration(milliseconds: 240);
 
   static const Curve standard = Curves.easeOutCubic;
   static const Curve spring = Curves.easeOutBack;

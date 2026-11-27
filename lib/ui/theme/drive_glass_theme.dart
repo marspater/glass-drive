@@ -12,7 +12,7 @@ export 'glass_tokens.dart';
 /// progress sheen) in the live app while keeping `flutter test` deterministic
 /// under `tester.pumpAndSettle()`.
 bool get isAmbientMotionEnabled =>
-    !Platform.environment.containsKey('FLUTTER_TEST');
+    !GlassMotion.reduced && !Platform.environment.containsKey('FLUTTER_TEST');
 
 /// Constructs a Display P3 wide-gamut [Color].
 Color p3Color(double r, double g, double b, [double a = 1.0]) {
