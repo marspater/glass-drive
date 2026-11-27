@@ -31,6 +31,8 @@ enum VideoSort {
   sizeAsc('size_asc', 'Smallest'),
   resolutionDesc('res_desc', 'Highest Res'),
   openedDesc('opened_desc', 'Recently Watched'),
+  ratingDesc('rating_desc', 'Highest Rated'),
+  createdDesc('created_desc', 'Date Created'),
   kindAsc('kind_asc', 'Kind A–Z'),
   kindDesc('kind_desc', 'Kind Z–A');
 
@@ -45,6 +47,74 @@ enum VideoSort {
     return VideoSort.modifiedDesc;
   }
 }
+
+/// Natural numeric, case-insensitive string comparison (e.g. `clip2` < `clip10`).
+int compareNatural(String a, String b) {
+  var ia = 0;
+  var ib = 0;
+  final la = a.length;
+  final lb = b.length;
+
+  while (ia < la && ib < lb) {
+    final ca = a.codeUnitAt(ia);
+    final cb = b.codeUnitAt(ib);
+    final da = ca >= 0x30 && ca <= 0x39;
+    final db = cb >= 0x30 && cb <= 0x39;
+
+    if (da && db) {
+      final startA = ia;
+      final startB = ib;
+      while (ia < la && a.codeUnitAt(ia) == 0x30) {
+        ia++;
+      }
+      while (ib < lb && b.codeUnitAt(ib) == 0x30) {
+        ib++;
+      }
+      final sigStartA = ia;
+      final sigStartB = ib;
+      while (ia < la && _isAsciiDigit(a.codeUnitAt(ia))) {
+        ia++;
+      }
+      while (ib < lb && _isAsciiDigit(b.codeUnitAt(ib))) {
+        ib++;
+      }
+
+      final sigLenA = ia - sigStartA;
+      final sigLenB = ib - sigStartB;
+      if (sigLenA != sigLenB) {
+        return sigLenA.compareTo(sigLenB);
+      }
+
+      for (var k = 0; k < sigLenA; k++) {
+        final cmp = a.codeUnitAt(sigStartA + k).compareTo(
+              b.codeUnitAt(sigStartB + k),
+            );
+        if (cmp != 0) return cmp;
+      }
+
+      // Numerically equal: fewer leading zeros sorts first for determinism.
+      final rawLenA = ia - startA;
+      final rawLenB = ib - startB;
+      if (rawLenA != rawLenB) {
+        return rawLenA.compareTo(rawLenB);
+      }
+      continue;
+    }
+
+    final lowerA = a.substring(ia, ia + 1).toLowerCase();
+    final lowerB = b.substring(ib, ib + 1).toLowerCase();
+    final cmp = lowerA.compareTo(lowerB);
+    if (cmp != 0) return cmp;
+    ia++;
+    ib++;
+  }
+
+  if (ia < la) return 1;
+  if (ib < lb) return -1;
+  return a.compareTo(b);
+}
+
+bool _isAsciiDigit(int codeUnit) => codeUnit >= 0x30 && codeUnit <= 0x39;
 
 enum AppThemeMode {
   system('system', 'System'),
@@ -71,19 +141,33 @@ class UiPreferences {
     this.cardMinWidth = defaultCardMinWidth,
     this.defaultSort = VideoSort.modifiedDesc,
     this.recursiveDefault = false,
+    this.sidebarCollapsed = false,
+    this.previewPanelOpen = false,
+    this.previewPanelWidth = defaultPreviewPanelWidth,
+    this.foldersFirst = true,
   });
 
   factory UiPreferences.fromJson(Map<String, dynamic> json) {
     final rawSidebar = json['sidebarWidth'];
     final rawCard = json['cardMinWidth'];
+    final rawPreview = json['previewPanelWidth'];
     return UiPreferences(
       themeMode: AppThemeMode.fromApiKey(json['themeMode'] as String?),
-      sidebarWidth: (rawSidebar is num ? rawSidebar.toDouble() : defaultSidebarWidth)
-          .clamp(minSidebarWidth, maxSidebarWidth),
+      sidebarWidth:
+          (rawSidebar is num ? rawSidebar.toDouble() : defaultSidebarWidth)
+              .clamp(minSidebarWidth, maxSidebarWidth),
       cardMinWidth: (rawCard is num ? rawCard.toDouble() : defaultCardMinWidth)
           .clamp(minCardWidth, maxCardWidth),
       defaultSort: VideoSort.fromApiKey(json['defaultSort'] as String?),
       recursiveDefault: (json['recursiveDefault'] as bool?) ?? false,
+      sidebarCollapsed: (json['sidebarCollapsed'] as bool?) ?? false,
+      previewPanelOpen: (json['previewPanelOpen'] as bool?) ?? false,
+      previewPanelWidth:
+          (rawPreview is num
+                  ? rawPreview.toDouble()
+                  : defaultPreviewPanelWidth)
+              .clamp(minPreviewPanelWidth, maxPreviewPanelWidth),
+      foldersFirst: (json['foldersFirst'] as bool?) ?? true,
     );
   }
 
@@ -93,12 +177,19 @@ class UiPreferences {
   static const double defaultCardMinWidth = 240.0;
   static const double minCardWidth = 160.0;
   static const double maxCardWidth = 360.0;
+  static const double defaultPreviewPanelWidth = 300.0;
+  static const double minPreviewPanelWidth = 220.0;
+  static const double maxPreviewPanelWidth = 520.0;
 
   final AppThemeMode themeMode;
   final double sidebarWidth;
   final double cardMinWidth;
   final VideoSort defaultSort;
   final bool recursiveDefault;
+  final bool sidebarCollapsed;
+  final bool previewPanelOpen;
+  final double previewPanelWidth;
+  final bool foldersFirst;
 
   UiPreferences copyWith({
     AppThemeMode? themeMode,
@@ -106,6 +197,10 @@ class UiPreferences {
     double? cardMinWidth,
     VideoSort? defaultSort,
     bool? recursiveDefault,
+    bool? sidebarCollapsed,
+    bool? previewPanelOpen,
+    double? previewPanelWidth,
+    bool? foldersFirst,
   }) {
     return UiPreferences(
       themeMode: themeMode ?? this.themeMode,
@@ -119,6 +214,13 @@ class UiPreferences {
       ),
       defaultSort: defaultSort ?? this.defaultSort,
       recursiveDefault: recursiveDefault ?? this.recursiveDefault,
+      sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
+      previewPanelOpen: previewPanelOpen ?? this.previewPanelOpen,
+      previewPanelWidth: (previewPanelWidth ?? this.previewPanelWidth).clamp(
+        minPreviewPanelWidth,
+        maxPreviewPanelWidth,
+      ),
+      foldersFirst: foldersFirst ?? this.foldersFirst,
     );
   }
 
@@ -128,6 +230,10 @@ class UiPreferences {
     'cardMinWidth': cardMinWidth,
     'defaultSort': defaultSort.apiKey,
     'recursiveDefault': recursiveDefault,
+    'sidebarCollapsed': sidebarCollapsed,
+    'previewPanelOpen': previewPanelOpen,
+    'previewPanelWidth': previewPanelWidth,
+    'foldersFirst': foldersFirst,
   };
 
   @override
@@ -138,7 +244,11 @@ class UiPreferences {
             (other.sidebarWidth - sidebarWidth).abs() < 0.01 &&
             (other.cardMinWidth - cardMinWidth).abs() < 0.01 &&
             other.defaultSort == defaultSort &&
-            other.recursiveDefault == recursiveDefault);
+            other.recursiveDefault == recursiveDefault &&
+            other.sidebarCollapsed == sidebarCollapsed &&
+            other.previewPanelOpen == previewPanelOpen &&
+            (other.previewPanelWidth - previewPanelWidth).abs() < 0.01 &&
+            other.foldersFirst == foldersFirst);
   }
 
   @override
@@ -148,6 +258,10 @@ class UiPreferences {
     cardMinWidth.round(),
     defaultSort,
     recursiveDefault,
+    sidebarCollapsed,
+    previewPanelOpen,
+    previewPanelWidth.round(),
+    foldersFirst,
   );
 }
 
@@ -349,6 +463,56 @@ class SubfolderCard {
   final List<String> previewVideoIds;
 }
 
+/// Local tag stored in the SQLite `tags` table.
+class TagItem {
+  const TagItem({
+    required this.id,
+    required this.name,
+    this.color,
+  });
+
+  factory TagItem.fromJson(Map<String, dynamic> json) => TagItem(
+    id: (json['id'] as num).toInt(),
+    name: (json['name'] as String?) ?? '',
+    color: json['color'] as String?,
+  );
+
+  final int id;
+  final String name;
+  final String? color;
+
+  TagItem copyWith({
+    int? id,
+    String? name,
+    String? color,
+    bool clearColor = false,
+  }) {
+    return TagItem(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      color: clearColor ? null : (color ?? this.color),
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'id': id,
+    'name': name,
+    if (color != null) 'color': color,
+  };
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other is TagItem &&
+            other.id == id &&
+            other.name == name &&
+            other.color == color);
+  }
+
+  @override
+  int get hashCode => Object.hash(id, name, color);
+}
+
 /// Kept until the PR6 rename so existing code compiles unchanged.
 
 /// Any indexed Drive file (video, image, document, ...).
@@ -374,6 +538,9 @@ class DriveFile {
     this.ownerEmail,
     this.shared = false,
     this.driveId,
+    this.rating = 0,
+    this.colorLabel,
+    this.tags = const <String>[],
   });
 
   final String id;
@@ -396,13 +563,72 @@ class DriveFile {
   final String? ownerEmail;
   final bool shared;
   final String? driveId;
+  final int rating;
+  final String? colorLabel;
+  final List<String> tags;
 
   bool get isVideo => mimeType.startsWith('video/');
   bool get isImage => mimeType.startsWith('image/');
+  bool get isFolder => mimeType == 'application/vnd.google-apps.folder';
   bool get isGoogleWorkspaceFile =>
       mimeType.startsWith('application/vnd.google-apps.');
   bool get isPortrait => height > width && width > 0;
   bool get hasThumb => thumbStatus == 'ok';
+
+  DriveFile copyWith({
+    String? id,
+    String? name,
+    String? parentId,
+    bool clearParentId = false,
+    String? relPath,
+    bool? inMyDrive,
+    String? mimeType,
+    int? size,
+    String? modifiedTime,
+    int? durationMs,
+    int? width,
+    int? height,
+    String? thumbStatus,
+    int? lastOpened,
+    String? createdTime,
+    bool clearCreatedTime = false,
+    bool? starred,
+    bool? trashed,
+    String? md5,
+    String? ownerEmail,
+    bool? shared,
+    String? driveId,
+    int? rating,
+    String? colorLabel,
+    bool clearColorLabel = false,
+    List<String>? tags,
+  }) {
+    return DriveFile(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      parentId: clearParentId ? null : (parentId ?? this.parentId),
+      relPath: relPath ?? this.relPath,
+      inMyDrive: inMyDrive ?? this.inMyDrive,
+      mimeType: mimeType ?? this.mimeType,
+      size: size ?? this.size,
+      modifiedTime: modifiedTime ?? this.modifiedTime,
+      durationMs: durationMs ?? this.durationMs,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      thumbStatus: thumbStatus ?? this.thumbStatus,
+      lastOpened: lastOpened ?? this.lastOpened,
+      createdTime: clearCreatedTime ? null : (createdTime ?? this.createdTime),
+      starred: starred ?? this.starred,
+      trashed: trashed ?? this.trashed,
+      md5: md5 ?? this.md5,
+      ownerEmail: ownerEmail ?? this.ownerEmail,
+      shared: shared ?? this.shared,
+      driveId: driveId ?? this.driveId,
+      rating: rating ?? this.rating,
+      colorLabel: clearColorLabel ? null : (colorLabel ?? this.colorLabel),
+      tags: tags ?? this.tags,
+    );
+  }
 
   String get resolutionLabel {
     if (width <= 0 || height <= 0) return '';
@@ -446,6 +672,8 @@ class FileQuery {
     this.searchQuery = '',
     this.searchAllDrive = false,
     this.sort = VideoSort.modifiedDesc,
+    this.foldersFirst = true,
+    this.smartFolderId,
     this.limit = 5000,
     this.offset = 0,
     this.kind = FileKindFilter.all,
@@ -458,6 +686,8 @@ class FileQuery {
   final String searchQuery;
   final bool searchAllDrive;
   final VideoSort sort;
+  final bool foldersFirst;
+  final int? smartFolderId;
   final int limit;
   final int offset;
   final FileKindFilter kind;
@@ -472,6 +702,9 @@ class FileQuery {
     String? searchQuery,
     bool? searchAllDrive,
     VideoSort? sort,
+    bool? foldersFirst,
+    int? smartFolderId,
+    bool clearSmartFolderId = false,
     int? limit,
     int? offset,
     FileKindFilter? kind,
@@ -485,6 +718,10 @@ class FileQuery {
       searchQuery: searchQuery ?? this.searchQuery,
       searchAllDrive: searchAllDrive ?? this.searchAllDrive,
       sort: sort ?? this.sort,
+      foldersFirst: foldersFirst ?? this.foldersFirst,
+      smartFolderId: clearSmartFolderId
+          ? null
+          : (smartFolderId ?? this.smartFolderId),
       limit: limit ?? this.limit,
       offset: offset ?? this.offset,
       kind: kind ?? this.kind,
@@ -515,6 +752,28 @@ class FileQueryResult {
   final int offset;
   final List<String> matchedTerms;
   final int queryElapsedMs;
+
+  FileQueryResult copyWith({
+    List<BreadcrumbItem>? breadcrumbs,
+    List<SubfolderCard>? subfolders,
+    List<DriveFile>? files,
+    int? total,
+    int? limit,
+    int? offset,
+    List<String>? matchedTerms,
+    int? queryElapsedMs,
+  }) {
+    return FileQueryResult(
+      breadcrumbs: breadcrumbs ?? this.breadcrumbs,
+      subfolders: subfolders ?? this.subfolders,
+      files: files ?? this.files,
+      total: total ?? this.total,
+      limit: limit ?? this.limit,
+      offset: offset ?? this.offset,
+      matchedTerms: matchedTerms ?? this.matchedTerms,
+      queryElapsedMs: queryElapsedMs ?? this.queryElapsedMs,
+    );
+  }
 }
 
 class FolderTreeResult {

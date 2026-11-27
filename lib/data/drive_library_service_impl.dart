@@ -3,17 +3,21 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/services/drive_library_service.dart';
 import '../core/tasks/task_models.dart';
+import 'bulk_rename_engine.dart';
 import 'drive_rate_gate.dart';
 import 'drive_sync_isolate.dart';
+import 'drive_write_client.dart';
 import 'library_database.dart';
 import 'path_utils.dart';
 import 'rclone_downloader.dart';
+import 'smart_folder_rules.dart';
 import 'task_centre.dart';
 import 'thumbnail_fetcher.dart';
 
@@ -32,10 +36,13 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     String? rcloneConfPath,
     String? downloadsDirPath,
     String rcloneBin = '/opt/homebrew/bin/rclone',
+    DriveWriteClient? writeClient,
+    this._httpClient,
   }) : _dbPath = dbPath ?? _defaultDbPath(),
        _thumbsDirPath = thumbsDirPath ?? _defaultThumbsDirPath(),
        _mountDirPath = mountDirPath ?? _defaultMountDirPath(),
        _rcloneConfPath = rcloneConfPath ?? _defaultRcloneConfPath(),
+       _injectedWriteClient = writeClient,
        _downloader = RcloneDownloader(
          downloadsDir: downloadsDirPath ?? _defaultDownloadsDirPath(),
          rcloneBin: rcloneBin,
@@ -53,6 +60,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   late final LibraryDatabase _db;
   final RcloneDownloader _downloader;
+  final DriveWriteClient? _injectedWriteClient;
+  final http.Client? _httpClient;
+  DriveWriteClient? _ownedWriteClient;
 
   final _syncController = StreamController<SyncStatus>.broadcast();
   SyncStatus _currentSyncStatus = const SyncStatus();
@@ -113,12 +123,28 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   void updateBackendSettings(RcloneBackendSettings settings) {
     _mountDirPath = settings.mountDir;
-    _rcloneConfPath = settings.rcloneConfigPath;
-    _remoteName = settings.remoteName.trim().isEmpty
+    final nextConf = settings.rcloneConfigPath;
+    final nextRemote = settings.remoteName.trim().isEmpty
         ? 'gdrive'
         : settings.remoteName.trim();
+    if (nextConf != _rcloneConfPath || nextRemote != _remoteName) {
+      _ownedWriteClient?.close();
+      _ownedWriteClient = null;
+    }
+    _rcloneConfPath = nextConf;
+    _remoteName = nextRemote;
     _thumbSyncConcurrency = settings.thumbSyncConcurrency.clamp(4, 24);
     _downloader.updateBackendSettings(settings);
+  }
+
+  DriveWriteClient _getOrCreateWriteClient() {
+    final injected = _injectedWriteClient;
+    if (injected != null) return injected;
+    return _ownedWriteClient ??= DriveWriteClient.fromRcloneConfig(
+      rcloneConfPath: _rcloneConfPath,
+      remoteName: _remoteName,
+      httpClient: _httpClient,
+    );
   }
 
   @override
@@ -324,6 +350,114 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
+  Future<void> setFileStarred(String fileId, bool starred) async {
+    final prev = _db.setFileStarred(fileId, starred);
+    try {
+      await _getOrCreateWriteClient().setStarred(fileId, starred);
+    } catch (_) {
+      if (prev != null) {
+        _db.setFileStarred(fileId, prev);
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<TagItem>> getAllTags() async => _db.getAllTags();
+
+  @override
+  Future<TagItem> createTag(String name, {String? color}) async =>
+      _db.createTag(name, color: color);
+
+  @override
+  Future<void> deleteTag(int id) async => _db.deleteTag(id);
+
+  @override
+  Future<void> setFilesTags(
+    List<String> fileIds, {
+    List<String> addTags = const <String>[],
+    List<String> removeTags = const <String>[],
+  }) async {
+    _db.setFilesTags(fileIds, addTags: addTags, removeTags: removeTags);
+  }
+
+  @override
+  Future<void> setFilesRating(List<String> fileIds, int rating) async {
+    _db.setFilesRating(fileIds, rating);
+  }
+
+  @override
+  Future<void> setFilesColorLabel(
+    List<String> fileIds,
+    String? colorLabel,
+  ) async {
+    _db.setFilesColorLabel(fileIds, colorLabel);
+  }
+
+  @override
+  Future<List<SmartFolder>> getSmartFolders() async => _db.getSmartFolders();
+
+  @override
+  Future<SmartFolder> saveSmartFolder(SmartFolder folder) async =>
+      _db.saveSmartFolder(folder);
+
+  @override
+  Future<void> deleteSmartFolder(int id) async => _db.deleteSmartFolder(id);
+
+  @override
+  Future<List<({String fileId, String newName})>> executeBulkRename(
+    List<({String fileId, String newName})> renames,
+  ) async {
+    if (renames.isEmpty) {
+      return const <({String fileId, String newName})>[];
+    }
+    final filesById = <String, DriveFile>{};
+    for (final entry in renames) {
+      final f = _db.findFileById(entry.fileId);
+      if (f == null) {
+        throw BulkRenameException('File not found: ${entry.fileId}');
+      }
+      filesById[entry.fileId] = f;
+    }
+
+    final validationError = BulkRenameEngine.validateBatchRenames(
+      renames,
+      filesById,
+    );
+    if (validationError != null) {
+      throw BulkRenameException(validationError);
+    }
+
+    final writeClient = _getOrCreateWriteClient();
+    final inverse = <({String fileId, String newName})>[];
+
+    for (final entry in renames) {
+      final current = filesById[entry.fileId]!;
+      if (current.name == entry.newName) continue;
+      try {
+        await writeClient.renameFile(entry.fileId, entry.newName);
+        _db.renameFileLocally(entry.fileId, entry.newName);
+        inverse.add((fileId: entry.fileId, newName: current.name));
+      } catch (e) {
+        throw BulkRenameException(
+          e.toString(),
+          completedInverse: inverse.reversed.toList(),
+        );
+      }
+    }
+
+    return inverse.reversed.toList();
+  }
+
+  @override
+  Future<String?> getTabsSessionJson() async => _db.getTabsSessionJson();
+
+  @override
+  Future<void> saveTabsSessionJson(String json) async {
+    _db.saveTabsSessionJson(json);
+  }
+
+  @override
   Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) async {
     if (!file.inMyDrive || file.relPath.isEmpty) return null;
     final localPath = await resolveLocalFilePath(file.relPath);
@@ -501,6 +635,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     _pollTimer?.cancel();
     _activeSyncIsolate?.kill();
     _activeSyncIsolate = null;
+    _ownedWriteClient?.close();
+    _ownedWriteClient = null;
     _db.close();
     _thumbnails?.close();
     await _downloader.dispose();

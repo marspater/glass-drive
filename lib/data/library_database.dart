@@ -9,6 +9,7 @@ import '../core/models/drive_models.dart';
 import 'index_writer.dart' as iw;
 import 'migrations.dart';
 import 'path_utils.dart';
+import 'smart_folder_rules.dart';
 import 'smart_search_parser.dart';
 
 /// Opens a SQLite connection configured for WAL mode and safe concurrent access.
@@ -21,6 +22,7 @@ Database openLibraryDatabase(String dbPath) {
   db.execute('PRAGMA journal_mode=WAL;');
   db.execute('PRAGMA synchronous=NORMAL;');
   db.execute('PRAGMA busy_timeout=5000;');
+  db.execute('PRAGMA foreign_keys=ON;');
   return db;
 }
 
@@ -69,12 +71,14 @@ void rebuildFilesFts(Database db) {
 
 const _lastOpened = 'COALESCE(l.last_opened, 0)';
 const _thumbStatus = "COALESCE(l.thumb_status, 'pending')";
+const _ratingCol = 'COALESCE(l.rating, 0)';
 const _fileFrom = 'files f LEFT JOIN file_local l ON l.file_id = f.id';
 const _fileCols =
     'f.id, f.name, f.parent_id, f.rel_path, f.in_my_drive, f.mime_type, f.size, '
     'f.modified_time, f.duration_ms, f.width, f.height, f.created_time, f.starred, '
     'f.trashed, f.md5, f.owner_email, f.shared, f.drive_id, '
-    "$_thumbStatus AS thumb_status, $_lastOpened AS last_opened";
+    "$_thumbStatus AS thumb_status, $_lastOpened AS last_opened, "
+    '$_ratingCol AS rating, l.color_label AS color_label';
 // Videos that are not in the trash: what Home, Videos and Recent count.
 const _liveVideo = "f.mime_type LIKE 'video/%' AND f.trashed = 0";
 
@@ -301,195 +305,231 @@ class LibraryDatabase {
       final parsed = SmartSearchParser.parse(query.searchQuery);
       final isSearching = query.searchQuery.trim().isNotEmpty;
 
-      var sortSql = _sortSqlFor(query.sort);
+      var sortSql = _sortSqlFor(
+        query.sort,
+        foldersFirst: query.foldersFirst,
+      );
+      final isNaturalNameSort =
+          (query.sort == VideoSort.nameAsc ||
+              query.sort == VideoSort.nameDesc) &&
+          query.scope != LibraryScope.recentlyWatched;
       final where = <String>[];
       final args = <Object?>[];
       var breadcrumbs = <BreadcrumbItem>[];
       final subfolders = <SubfolderCard>[];
 
-      // Type/trash/star filters that hold for the scope even when searching all Drive.
-      where.add(switch (query.scope) {
-        LibraryScope.myDrive ||
-        LibraryScope.allVideos ||
-        LibraryScope.recentlyWatched => _liveVideo,
-        LibraryScope.trash => 'f.trashed = 1',
-        LibraryScope.favorites => 'f.starred = 1 AND f.trashed = 0',
-        // Mounted files only; other roots (e.g. "Computers" backups) stay out.
-        LibraryScope.allFiles => 'f.in_my_drive = 1 AND f.trashed = 0',
-        LibraryScope.sharedWebOnly => 'f.trashed = 0',
-      });
-
-      // Folder browsing over the My Drive tree; [live] decides which files count.
-      void browse(String rootName, String live) {
-        where.add('f.in_my_drive = 1');
-        final targetFolder = query.folderId.trim().isEmpty
-            ? rootId
-            : query.folderId.trim();
-        var folderRelPath = '';
-
-        if (targetFolder == rootId) {
-          breadcrumbs = <BreadcrumbItem>[
-            BreadcrumbItem(id: rootId, name: rootName),
-          ];
-        } else {
-          final fRows = db.select(
-            'SELECT id, name, parent_id, rel_path FROM folders WHERE id = ?',
-            [targetFolder],
+      if (query.smartFolderId != null) {
+        final sf = _getSmartFolderById(db, query.smartFolderId!);
+        if (sf == null) {
+          stopwatch.stop();
+          return FileQueryResult(
+            breadcrumbs: const <BreadcrumbItem>[],
+            subfolders: const <SubfolderCard>[],
+            files: const <DriveFile>[],
+            total: 0,
+            limit: limit,
+            offset: offset,
+            matchedTerms: parsed.matchedTerms,
+            queryElapsedMs: stopwatch.elapsedMilliseconds,
           );
-          final fRow = fRows.isNotEmpty ? fRows.first : null;
-          folderRelPath = (fRow?['rel_path'] as String?) ?? '';
-
-          final chain = <BreadcrumbItem>[];
-          var cur = fRow;
-          final seen = <String>{};
-          while (cur != null) {
-            final cid = cur['id'] as String;
-            if (!seen.add(cid)) break;
-            chain.add(BreadcrumbItem(id: cid, name: cur['name'] as String));
-            final pid = cur['parent_id'] as String?;
-            if (pid == null || pid.isEmpty || pid == rootId) break;
-            final nextRows = db.select(
-              'SELECT id, name, parent_id, rel_path FROM folders WHERE id = ?',
-              [pid],
-            );
-            cur = nextRows.isNotEmpty ? nextRows.first : null;
-          }
-          breadcrumbs = <BreadcrumbItem>[
-            BreadcrumbItem(id: rootId, name: rootName),
-            ...chain.reversed,
-          ];
         }
-
-        if (query.recursive &&
-            targetFolder != rootId &&
-            folderRelPath.isNotEmpty) {
-          where.add("f.rel_path LIKE ? ESCAPE '\\'");
-          args.add('${escapeSqlLike(folderRelPath)}/%');
-        } else if (query.recursive && targetFolder == rootId) {
-          // All My Drive videos already filtered by f.in_my_drive = 1.
-        } else {
-          where.add('f.parent_id = ?');
-          args.add(targetFolder);
-        }
-
-        if (!isSearching && !query.recursive) {
-          final subRows = db.select(
-            'SELECT id, name, rel_path FROM folders '
-            'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 ORDER BY name COLLATE NOCASE',
-            [targetFolder],
-          );
-          for (final sf in subRows) {
-            final sfId = sf['id'] as String;
-            final sfName = sf['name'] as String;
-            final prefix = (sf['rel_path'] as String?) ?? '';
-            final likePrefix = '${escapeSqlLike(prefix)}/%';
-
-            final cntRow = db.select(
-              'SELECT COUNT(*) AS c FROM files f '
-              "WHERE f.in_my_drive = 1 AND $live AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\'))",
-              [sfId, likePrefix],
-            ).first;
-            final cnt = (cntRow['c'] as int?) ?? 0;
-
-            {
-              final previewRows = db.select(
-                'SELECT f.id FROM $_fileFrom '
-                "WHERE f.in_my_drive = 1 AND $live AND $_thumbStatus = 'ok' "
-                "AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')) "
-                'ORDER BY f.modified_time DESC LIMIT 4',
-                [sfId, likePrefix],
-              );
-              subfolders.add(
-                SubfolderCard(
-                  id: sfId,
-                  name: sfName,
-                  relPath: prefix,
-                  videoCount: cnt,
-                  previewVideoIds: <String>[
-                    for (final r in previewRows) r['id'] as String,
-                  ],
-                ),
-              );
-            }
-          }
-        }
-      }
-
-      // Scope & folder filtering
-      if (isSearching && query.searchAllDrive) {
-        if (query.scope == LibraryScope.sharedWebOnly) {
-          where.add('f.in_my_drive = 0');
-          breadcrumbs = const <BreadcrumbItem>[
-            BreadcrumbItem(id: '', name: 'Shared with me (Web Only)'),
-          ];
-        } else {
-          breadcrumbs = const <BreadcrumbItem>[
-            BreadcrumbItem(id: '', name: 'All Drive'),
-          ];
-        }
+        breadcrumbs = <BreadcrumbItem>[
+          BreadcrumbItem(id: 'smart:${sf.id}', name: sf.name),
+        ];
+        where.add('f.trashed = 0');
+        final compiled = SmartFolderSqlCompiler.compile(sf.rules);
+        where.add(compiled.whereClause);
+        args.addAll(compiled.args);
       } else {
-        switch (query.scope) {
-          case LibraryScope.sharedWebOnly:
-            where.add('f.in_my_drive = 0');
-            breadcrumbs = const <BreadcrumbItem>[
-              BreadcrumbItem(id: '', name: 'Shared with me (Web Only)'),
+        // Type/trash/star filters that hold for the scope even when searching all Drive.
+        where.add(switch (query.scope) {
+          LibraryScope.myDrive ||
+          LibraryScope.allVideos ||
+          LibraryScope.recentlyWatched => _liveVideo,
+          LibraryScope.trash => 'f.trashed = 1',
+          LibraryScope.favorites => 'f.starred = 1 AND f.trashed = 0',
+          // Mounted files only; other roots (e.g. "Computers" backups) stay out.
+          LibraryScope.allFiles => 'f.in_my_drive = 1 AND f.trashed = 0',
+          LibraryScope.sharedWebOnly => 'f.trashed = 0',
+        });
+
+        // Folder browsing over the My Drive tree; [live] decides which files count.
+        void browse(String rootName, String live) {
+          where.add('f.in_my_drive = 1');
+          final targetFolder = query.folderId.trim().isEmpty
+              ? rootId
+              : query.folderId.trim();
+          var folderRelPath = '';
+
+          if (targetFolder == rootId) {
+            breadcrumbs = <BreadcrumbItem>[
+              BreadcrumbItem(id: rootId, name: rootName),
             ];
-          case LibraryScope.allFiles:
-            if (isSearching) {
-              breadcrumbs = const <BreadcrumbItem>[
-                BreadcrumbItem(id: '', name: 'All Files'),
-              ];
-            } else {
-              browse('All Files', _liveFile);
+          } else {
+            final fRows = db.select(
+              'SELECT id, name, parent_id, rel_path FROM folders WHERE id = ?',
+              [targetFolder],
+            );
+            final fRow = fRows.isNotEmpty ? fRows.first : null;
+            folderRelPath = (fRow?['rel_path'] as String?) ?? '';
+
+            final chain = <BreadcrumbItem>[];
+            var cur = fRow;
+            final seen = <String>{};
+            while (cur != null) {
+              final cid = cur['id'] as String;
+              if (!seen.add(cid)) break;
+              chain.add(BreadcrumbItem(id: cid, name: cur['name'] as String));
+              final pid = cur['parent_id'] as String?;
+              if (pid == null || pid.isEmpty || pid == rootId) break;
+              final nextRows = db.select(
+                'SELECT id, name, parent_id, rel_path FROM folders WHERE id = ?',
+                [pid],
+              );
+              cur = nextRows.isNotEmpty ? nextRows.first : null;
             }
-          case LibraryScope.favorites:
-            breadcrumbs = const <BreadcrumbItem>[
-              BreadcrumbItem(id: '', name: 'Favorites'),
+            breadcrumbs = <BreadcrumbItem>[
+              BreadcrumbItem(id: rootId, name: rootName),
+              ...chain.reversed,
             ];
-          case LibraryScope.trash:
-            breadcrumbs = const <BreadcrumbItem>[
-              BreadcrumbItem(id: '', name: 'Trash'),
-            ];
-            if (!isSearching) {
-              // Only the folder that was trashed, not the folders inside it.
-              for (final sf in db.select(
-                'SELECT id, name, rel_path FROM folders WHERE trashed = 1 '
-                'AND (parent_id IS NULL OR parent_id NOT IN '
-                '(SELECT id FROM folders WHERE trashed = 1)) '
-                'ORDER BY name COLLATE NOCASE',
-              )) {
-                final prefix = (sf['rel_path'] as String?) ?? '';
-                final cnt =
-                    (db.select(
-                          'SELECT COUNT(*) AS c FROM files f '
-                          "WHERE f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')",
-                          [sf['id'], '${escapeSqlLike(prefix)}/%'],
-                        ).first['c']
-                        as int?) ??
-                    0;
+          }
+
+          if (query.recursive &&
+              targetFolder != rootId &&
+              folderRelPath.isNotEmpty) {
+            where.add("f.rel_path LIKE ? ESCAPE '\\'");
+            args.add('${escapeSqlLike(folderRelPath)}/%');
+          } else if (query.recursive && targetFolder == rootId) {
+            // All My Drive videos already filtered by f.in_my_drive = 1.
+          } else {
+            where.add('f.parent_id = ?');
+            args.add(targetFolder);
+          }
+
+          if (!isSearching && !query.recursive) {
+            final subRows = db.select(
+              'SELECT id, name, rel_path FROM folders '
+              'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 ORDER BY name COLLATE NOCASE',
+              [targetFolder],
+            );
+            for (final sf in subRows) {
+              final sfId = sf['id'] as String;
+              final sfName = sf['name'] as String;
+              final prefix = (sf['rel_path'] as String?) ?? '';
+              final likePrefix = '${escapeSqlLike(prefix)}/%';
+
+              final cntRow = db.select(
+                'SELECT COUNT(*) AS c FROM files f '
+                "WHERE f.in_my_drive = 1 AND $live AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\'))",
+                [sfId, likePrefix],
+              ).first;
+              final cnt = (cntRow['c'] as int?) ?? 0;
+
+              {
+                final previewRows = db.select(
+                  'SELECT f.id FROM $_fileFrom '
+                  "WHERE f.in_my_drive = 1 AND $live AND $_thumbStatus = 'ok' "
+                  "AND (f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')) "
+                  'ORDER BY f.modified_time DESC LIMIT 4',
+                  [sfId, likePrefix],
+                );
                 subfolders.add(
                   SubfolderCard(
-                    id: sf['id'] as String,
-                    name: sf['name'] as String,
+                    id: sfId,
+                    name: sfName,
                     relPath: prefix,
                     videoCount: cnt,
+                    previewVideoIds: <String>[
+                      for (final r in previewRows) r['id'] as String,
+                    ],
                   ),
                 );
               }
             }
-          case LibraryScope.recentlyWatched:
-            where.add('$_lastOpened > 0');
+            subfolders.sort(
+              (a, b) => query.sort == VideoSort.nameDesc
+                  ? compareNatural(b.name, a.name)
+                  : compareNatural(a.name, b.name),
+            );
+          }
+        }
+
+        // Scope & folder filtering
+        if (isSearching && query.searchAllDrive) {
+          if (query.scope == LibraryScope.sharedWebOnly) {
+            where.add('f.in_my_drive = 0');
             breadcrumbs = const <BreadcrumbItem>[
-              BreadcrumbItem(id: '', name: 'Recently Watched'),
+              BreadcrumbItem(id: '', name: 'Shared with me (Web Only)'),
             ];
-            sortSql = '$_lastOpened DESC';
-          case LibraryScope.allVideos:
-            where.add('f.in_my_drive = 1');
+          } else {
             breadcrumbs = const <BreadcrumbItem>[
-              BreadcrumbItem(id: '', name: 'All Videos'),
+              BreadcrumbItem(id: '', name: 'All Drive'),
             ];
-          case LibraryScope.myDrive:
-            browse('Home', _liveVideo);
+          }
+        } else {
+          switch (query.scope) {
+            case LibraryScope.sharedWebOnly:
+              where.add('f.in_my_drive = 0');
+              breadcrumbs = const <BreadcrumbItem>[
+                BreadcrumbItem(id: '', name: 'Shared with me (Web Only)'),
+              ];
+            case LibraryScope.allFiles:
+              if (isSearching) {
+                breadcrumbs = const <BreadcrumbItem>[
+                  BreadcrumbItem(id: '', name: 'All Files'),
+                ];
+              } else {
+                browse('All Files', _liveFile);
+              }
+            case LibraryScope.favorites:
+              breadcrumbs = const <BreadcrumbItem>[
+                BreadcrumbItem(id: '', name: 'Favorites'),
+              ];
+            case LibraryScope.trash:
+              breadcrumbs = const <BreadcrumbItem>[
+                BreadcrumbItem(id: '', name: 'Trash'),
+              ];
+              if (!isSearching) {
+                // Only the folder that was trashed, not the folders inside it.
+                for (final sf in db.select(
+                  'SELECT id, name, rel_path FROM folders WHERE trashed = 1 '
+                  'AND (parent_id IS NULL OR parent_id NOT IN '
+                  '(SELECT id FROM folders WHERE trashed = 1)) '
+                  'ORDER BY name COLLATE NOCASE',
+                )) {
+                  final prefix = (sf['rel_path'] as String?) ?? '';
+                  final cnt =
+                      (db.select(
+                            'SELECT COUNT(*) AS c FROM files f '
+                            "WHERE f.parent_id = ? OR (f.rel_path != '' AND f.rel_path LIKE ? ESCAPE '\\')",
+                            [sf['id'], '${escapeSqlLike(prefix)}/%'],
+                          ).first['c']
+                          as int?) ??
+                      0;
+                  subfolders.add(
+                    SubfolderCard(
+                      id: sf['id'] as String,
+                      name: sf['name'] as String,
+                      relPath: prefix,
+                      videoCount: cnt,
+                    ),
+                  );
+                }
+              }
+            case LibraryScope.recentlyWatched:
+              where.add('$_lastOpened > 0');
+              breadcrumbs = const <BreadcrumbItem>[
+                BreadcrumbItem(id: '', name: 'Recently Watched'),
+              ];
+              sortSql = '$_lastOpened DESC';
+            case LibraryScope.allVideos:
+              where.add('f.in_my_drive = 1');
+              breadcrumbs = const <BreadcrumbItem>[
+                BreadcrumbItem(id: '', name: 'All Videos'),
+              ];
+            case LibraryScope.myDrive:
+              browse('Home', _liveVideo);
+          }
         }
       }
 
@@ -581,8 +621,20 @@ class LibraryDatabase {
           }
         }
 
-        // Stable rank sort (higher score first; preserve SQL tie-break order)
-        matched.sort((a, b) => b.score.compareTo(a.score));
+        // Stable rank sort (higher score first; preserve SQL/natural tie-break)
+        matched.sort((a, b) {
+          final scoreCmp = b.score.compareTo(a.score);
+          if (scoreCmp != 0) return scoreCmp;
+          if (isNaturalNameSort) {
+            return _compareNaturalFiles(
+              a.video,
+              b.video,
+              descending: query.sort == VideoSort.nameDesc,
+              foldersFirst: query.foldersFirst,
+            );
+          }
+          return 0;
+        });
         total = matched.length;
         final end = math.min(offset + limit, total);
         videos = offset < total
@@ -609,11 +661,46 @@ class LibraryDatabase {
               );
             }(),
         ];
-        matched.sort((a, b) => b.score.compareTo(a.score));
+        matched.sort((a, b) {
+          final scoreCmp = b.score.compareTo(a.score);
+          if (scoreCmp != 0) return scoreCmp;
+          if (isNaturalNameSort) {
+            return _compareNaturalFiles(
+              a.video,
+              b.video,
+              descending: query.sort == VideoSort.nameDesc,
+              foldersFirst: query.foldersFirst,
+            );
+          }
+          return 0;
+        });
         total = matched.length;
         final end = math.min(offset + limit, total);
         videos = offset < total
             ? <DriveFile>[for (var i = offset; i < end; i++) matched[i].video]
+            : const <DriveFile>[];
+      } else if (isNaturalNameSort) {
+        final rows = db.select(
+          '''
+          SELECT $_fileCols
+          FROM $_fileFrom
+          WHERE $baseWhereClause
+          ''',
+          args,
+        );
+        final all = <DriveFile>[for (final r in rows) _videoFromRow(r)];
+        all.sort(
+          (a, b) => _compareNaturalFiles(
+            a,
+            b,
+            descending: query.sort == VideoSort.nameDesc,
+            foldersFirst: query.foldersFirst,
+          ),
+        );
+        total = all.length;
+        final end = math.min(offset + limit, total);
+        videos = offset < total
+            ? all.sublist(offset, end)
             : const <DriveFile>[];
       } else {
         total =
@@ -638,6 +725,8 @@ class LibraryDatabase {
         );
         videos = <DriveFile>[for (final r in rows) _videoFromRow(r)];
       }
+
+      videos = _attachTags(db, videos);
 
       stopwatch.stop();
       return FileQueryResult(
@@ -759,28 +848,83 @@ class LibraryDatabase {
     }
   }
 
-  DriveFile _videoFromRow(Row r) => DriveFile(
-    id: r['id'] as String,
-    name: r['name'] as String,
-    parentId: r['parent_id'] as String?,
-    relPath: (r['rel_path'] as String?) ?? '',
-    inMyDrive: ((r['in_my_drive'] as int?) ?? 0) == 1,
-    mimeType: (r['mime_type'] as String?) ?? '',
-    size: (r['size'] as int?) ?? 0,
-    modifiedTime: (r['modified_time'] as String?) ?? '',
-    durationMs: (r['duration_ms'] as int?) ?? 0,
-    width: (r['width'] as int?) ?? 0,
-    height: (r['height'] as int?) ?? 0,
-    thumbStatus: (r['thumb_status'] as String?) ?? 'pending',
-    lastOpened: (r['last_opened'] as int?) ?? 0,
-    createdTime: r['created_time'] as String?,
-    starred: ((r['starred'] as int?) ?? 0) == 1,
-    trashed: ((r['trashed'] as int?) ?? 0) == 1,
-    md5: r['md5'] as String?,
-    ownerEmail: r['owner_email'] as String?,
-    shared: ((r['shared'] as int?) ?? 0) == 1,
-    driveId: r['drive_id'] as String?,
-  );
+  DriveFile _videoFromRow(Row r, {List<String> tags = const <String>[]}) =>
+      DriveFile(
+        id: r['id'] as String,
+        name: r['name'] as String,
+        parentId: r['parent_id'] as String?,
+        relPath: (r['rel_path'] as String?) ?? '',
+        inMyDrive: ((r['in_my_drive'] as int?) ?? 0) == 1,
+        mimeType: (r['mime_type'] as String?) ?? '',
+        size: (r['size'] as int?) ?? 0,
+        modifiedTime: (r['modified_time'] as String?) ?? '',
+        durationMs: (r['duration_ms'] as int?) ?? 0,
+        width: (r['width'] as int?) ?? 0,
+        height: (r['height'] as int?) ?? 0,
+        thumbStatus: (r['thumb_status'] as String?) ?? 'pending',
+        lastOpened: (r['last_opened'] as int?) ?? 0,
+        createdTime: r['created_time'] as String?,
+        starred: ((r['starred'] as int?) ?? 0) == 1,
+        trashed: ((r['trashed'] as int?) ?? 0) == 1,
+        md5: r['md5'] as String?,
+        ownerEmail: r['owner_email'] as String?,
+        shared: ((r['shared'] as int?) ?? 0) == 1,
+        driveId: r['drive_id'] as String?,
+        rating: (r['rating'] as int?) ?? 0,
+        colorLabel: r['color_label'] as String?,
+        tags: tags,
+      );
+
+  List<DriveFile> _attachTags(Database db, List<DriveFile> files) {
+    if (files.isEmpty) return files;
+    final tagsByFile = <String, List<String>>{};
+    final ids = <String>[for (final f in files) f.id];
+    for (var i = 0; i < ids.length; i += 500) {
+      final chunk = ids.sublist(i, math.min(i + 500, ids.length));
+      final placeholders = List<String>.filled(chunk.length, '?').join(', ');
+      final rows = db.select(
+        'SELECT ft.file_id, t.name FROM file_tags ft '
+        'JOIN tags t ON t.id = ft.tag_id '
+        'WHERE ft.file_id IN ($placeholders) '
+        'ORDER BY t.name COLLATE NOCASE ASC',
+        chunk,
+      );
+      for (final row in rows) {
+        final fid = row['file_id'] as String;
+        final name = row['name'] as String;
+        tagsByFile.putIfAbsent(fid, () => <String>[]).add(name);
+      }
+    }
+    if (tagsByFile.isEmpty) return files;
+    return <DriveFile>[
+      for (final f in files)
+        if (tagsByFile.containsKey(f.id))
+          f.copyWith(tags: List<String>.unmodifiable(tagsByFile[f.id]!))
+        else
+          f,
+    ];
+  }
+
+  DriveFile _hydrateSingleRow(Database db, Row row) {
+    final base = _videoFromRow(row);
+    final hydrated = _attachTags(db, <DriveFile>[base]);
+    return hydrated.first;
+  }
+
+  static int _compareNaturalFiles(
+    DriveFile a,
+    DriveFile b, {
+    required bool descending,
+    required bool foldersFirst,
+  }) {
+    if (foldersFirst) {
+      final af = a.isFolder ? 0 : 1;
+      final bf = b.isFolder ? 0 : 1;
+      if (af != bf) return af.compareTo(bf);
+    }
+    final cmp = compareNatural(a.name, b.name);
+    return descending ? -cmp : cmp;
+  }
 
   /// [thumbScan] lets a caller run the slow directory scan off this isolate.
   LibraryStats getLibraryStats({({int files, int bytes})? thumbScan}) {
@@ -956,33 +1100,417 @@ class LibraryDatabase {
     });
   }
 
+  String? getTabsSessionJson() {
+    return withSqliteBusyRetry(() {
+      final rows = _conn.select(
+        "SELECT value FROM meta WHERE key = 'tabs_session'",
+      );
+      if (rows.isEmpty) return null;
+      final raw = rows.first['value'] as String?;
+      if (raw == null || raw.isEmpty) return null;
+      return raw;
+    });
+  }
+
+  void saveTabsSessionJson(String json) {
+    withSqliteBusyRetry(() {
+      _conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES('tabs_session', ?)",
+        [json],
+      );
+    });
+  }
+
+  /// Updates `files.starred` immediately and returns the previous value (or null
+  /// if [fileId] is not in `files`).
+  bool? setFileStarred(String fileId, bool starred) {
+    if (fileId.isEmpty) return null;
+    return withSqliteBusyRetry(() {
+      final db = _conn;
+      db.execute('BEGIN IMMEDIATE;');
+      try {
+        final rows = db.select(
+          'SELECT starred FROM files WHERE id = ? LIMIT 1',
+          [fileId],
+        );
+        if (rows.isEmpty) {
+          db.execute('COMMIT;');
+          return null;
+        }
+        final prev = ((rows.first['starred'] as int?) ?? 0) == 1;
+        db.execute('UPDATE files SET starred = ? WHERE id = ?', [
+          starred ? 1 : 0,
+          fileId,
+        ]);
+        db.execute('COMMIT;');
+        return prev;
+      } catch (_) {
+        db.execute('ROLLBACK;');
+        rethrow;
+      }
+    });
+  }
+
+  List<TagItem> getAllTags() {
+    return withSqliteBusyRetry(() {
+      final rows = _conn.select(
+        'SELECT id, name, color FROM tags ORDER BY name COLLATE NOCASE ASC',
+      );
+      return <TagItem>[
+        for (final r in rows)
+          TagItem(
+            id: r['id'] as int,
+            name: r['name'] as String,
+            color: r['color'] as String?,
+          ),
+      ];
+    });
+  }
+
+  TagItem createTag(String name, {String? color}) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError.value(name, 'name', 'Tag name must not be empty.');
+    }
+    final normalizedColor =
+        color != null && color.trim().isNotEmpty ? color.trim() : null;
+    return withSqliteBusyRetry(() {
+      final db = _conn;
+      db.execute('BEGIN IMMEDIATE;');
+      try {
+        db.execute(
+          'INSERT INTO tags(name, color) VALUES(?, ?) '
+          'ON CONFLICT(name) DO UPDATE SET color = COALESCE(excluded.color, tags.color)',
+          [trimmed, normalizedColor],
+        );
+        final row = db
+            .select(
+              'SELECT id, name, color FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
+              [trimmed],
+            )
+            .first;
+        db.execute('COMMIT;');
+        return TagItem(
+          id: row['id'] as int,
+          name: row['name'] as String,
+          color: row['color'] as String?,
+        );
+      } catch (_) {
+        db.execute('ROLLBACK;');
+        rethrow;
+      }
+    });
+  }
+
+  void deleteTag(int id) {
+    withSqliteBusyRetry(() {
+      final db = _conn;
+      db.execute('BEGIN IMMEDIATE;');
+      try {
+        db.execute('DELETE FROM file_tags WHERE tag_id = ?', [id]);
+        db.execute('DELETE FROM tags WHERE id = ?', [id]);
+        db.execute('COMMIT;');
+      } catch (_) {
+        db.execute('ROLLBACK;');
+        rethrow;
+      }
+    });
+  }
+
+  void setFilesTags(
+    List<String> fileIds, {
+    List<String> addTags = const <String>[],
+    List<String> removeTags = const <String>[],
+  }) {
+    final cleanIds = <String>[
+      for (final id in fileIds)
+        if (id.isNotEmpty) id,
+    ];
+    final toAdd = <String>[
+      for (final t in addTags)
+        if (t.trim().isNotEmpty) t.trim(),
+    ];
+    final toRemove = <String>[
+      for (final t in removeTags)
+        if (t.trim().isNotEmpty) t.trim(),
+    ];
+    if (cleanIds.isEmpty || (toAdd.isEmpty && toRemove.isEmpty)) return;
+
+    withSqliteBusyRetry(() {
+      final db = _conn;
+      db.execute('BEGIN IMMEDIATE;');
+      try {
+        for (final tagName in toAdd) {
+          db.execute(
+            'INSERT INTO tags(name) VALUES(?) ON CONFLICT(name) DO NOTHING',
+            [tagName],
+          );
+          final tagId =
+              db
+                  .select(
+                    'SELECT id FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
+                    [tagName],
+                  )
+                  .first['id']
+                  as int;
+          for (final fid in cleanIds) {
+            db.execute(
+              'INSERT OR IGNORE INTO file_tags(file_id, tag_id) VALUES(?, ?)',
+              [fid, tagId],
+            );
+          }
+        }
+
+        for (final tagName in toRemove) {
+          final rows = db.select(
+            'SELECT id FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
+            [tagName],
+          );
+          if (rows.isEmpty) continue;
+          final tagId = rows.first['id'] as int;
+          for (final fid in cleanIds) {
+            db.execute(
+              'DELETE FROM file_tags WHERE file_id = ? AND tag_id = ?',
+              [fid, tagId],
+            );
+          }
+        }
+        db.execute('COMMIT;');
+      } catch (_) {
+        db.execute('ROLLBACK;');
+        rethrow;
+      }
+    });
+  }
+
+  void setFilesRating(List<String> fileIds, int rating) {
+    final cleanIds = <String>[
+      for (final id in fileIds)
+        if (id.isNotEmpty) id,
+    ];
+    if (cleanIds.isEmpty) return;
+    final clamped = rating.clamp(0, 5);
+    withSqliteBusyRetry(() {
+      final db = _conn;
+      db.execute('BEGIN IMMEDIATE;');
+      try {
+        final stmt = db.prepare(
+          'INSERT INTO file_local(file_id, rating) VALUES(?, ?) '
+          'ON CONFLICT(file_id) DO UPDATE SET rating = excluded.rating',
+        );
+        try {
+          for (final fid in cleanIds) {
+            stmt.execute([fid, clamped]);
+          }
+        } finally {
+          stmt.close();
+        }
+        db.execute('COMMIT;');
+      } catch (_) {
+        db.execute('ROLLBACK;');
+        rethrow;
+      }
+    });
+  }
+
+  void setFilesColorLabel(List<String> fileIds, String? colorLabel) {
+    final cleanIds = <String>[
+      for (final id in fileIds)
+        if (id.isNotEmpty) id,
+    ];
+    if (cleanIds.isEmpty) return;
+    final normalized =
+        colorLabel != null && colorLabel.trim().isNotEmpty
+            ? colorLabel.trim()
+            : null;
+    withSqliteBusyRetry(() {
+      final db = _conn;
+      db.execute('BEGIN IMMEDIATE;');
+      try {
+        final stmt = db.prepare(
+          'INSERT INTO file_local(file_id, color_label) VALUES(?, ?) '
+          'ON CONFLICT(file_id) DO UPDATE SET color_label = excluded.color_label',
+        );
+        try {
+          for (final fid in cleanIds) {
+            stmt.execute([fid, normalized]);
+          }
+        } finally {
+          stmt.close();
+        }
+        db.execute('COMMIT;');
+      } catch (_) {
+        db.execute('ROLLBACK;');
+        rethrow;
+      }
+    });
+  }
+
+  SmartFolder? _smartFolderFromRow(Row r) {
+    final rawQuery = r['query'] as String? ?? '{}';
+    SmartFolderGroup group = const SmartFolderGroup();
+    try {
+      final decoded = jsonDecode(rawQuery);
+      if (decoded is Map<String, dynamic>) {
+        group = SmartFolderGroup.fromJson(decoded);
+      }
+    } catch (_) {
+      // Keep empty group on malformed JSON.
+    }
+    return SmartFolder(
+      id: r['id'] as int,
+      name: r['name'] as String,
+      rules: group,
+      sort: VideoSort.fromApiKey(r['sort'] as String?),
+      createdAt: (r['created_at'] as int?) ?? 0,
+    );
+  }
+
+  SmartFolder? _getSmartFolderById(Database db, int id) {
+    final rows = db.select(
+      'SELECT id, name, query, sort, created_at FROM smart_folders WHERE id = ? LIMIT 1',
+      [id],
+    );
+    if (rows.isEmpty) return null;
+    return _smartFolderFromRow(rows.first);
+  }
+
+  List<SmartFolder> getSmartFolders() {
+    return withSqliteBusyRetry(() {
+      final rows = _conn.select(
+        'SELECT id, name, query, sort, created_at FROM smart_folders '
+        'ORDER BY name COLLATE NOCASE ASC, id ASC',
+      );
+      return <SmartFolder>[
+        for (final r in rows) ?_smartFolderFromRow(r),
+      ];
+    });
+  }
+
+  SmartFolder saveSmartFolder(SmartFolder folder) {
+    final trimmedName = folder.name.trim();
+    if (trimmedName.isEmpty) {
+      throw ArgumentError.value(
+        folder.name,
+        'name',
+        'Smart folder name must not be empty.',
+      );
+    }
+    if (!folder.rules.isValidDepth) {
+      throw ArgumentError('SmartFolderGroup supports at most 1 nesting level.');
+    }
+    final queryJson = jsonEncode(folder.rules.toJson());
+    final nowEpoch = folder.createdAt > 0
+        ? folder.createdAt
+        : DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+    return withSqliteBusyRetry(() {
+      final db = _conn;
+      db.execute('BEGIN IMMEDIATE;');
+      try {
+        late final int savedId;
+        if (folder.id == null) {
+          db.execute(
+            'INSERT INTO smart_folders(name, query, sort, created_at) VALUES(?, ?, ?, ?)',
+            [trimmedName, queryJson, folder.sort.apiKey, nowEpoch],
+          );
+          savedId = db.lastInsertRowId;
+        } else {
+          db.execute(
+            'INSERT INTO smart_folders(id, name, query, sort, created_at) VALUES(?, ?, ?, ?, ?) '
+            'ON CONFLICT(id) DO UPDATE SET name = excluded.name, query = excluded.query, sort = excluded.sort',
+            [folder.id, trimmedName, queryJson, folder.sort.apiKey, nowEpoch],
+          );
+          savedId = folder.id!;
+        }
+        final saved = _getSmartFolderById(db, savedId)!;
+        db.execute('COMMIT;');
+        return saved;
+      } catch (_) {
+        db.execute('ROLLBACK;');
+        rethrow;
+      }
+    });
+  }
+
+  void deleteSmartFolder(int id) {
+    withSqliteBusyRetry(() {
+      _conn.execute('DELETE FROM smart_folders WHERE id = ?', [id]);
+    });
+  }
+
+  /// Updates `files.name` and `files.rel_path` locally after a Drive rename,
+  /// returning the previous file name (or null if [fileId] was not found).
+  String? renameFileLocally(String fileId, String newName) {
+    if (fileId.isEmpty || newName.isEmpty) return null;
+    return withSqliteBusyRetry(() {
+      final db = _conn;
+      db.execute('BEGIN IMMEDIATE;');
+      try {
+        final rows = db.select(
+          'SELECT name, rel_path, in_my_drive FROM files WHERE id = ? LIMIT 1',
+          [fileId],
+        );
+        if (rows.isEmpty) {
+          db.execute('COMMIT;');
+          return null;
+        }
+        final row = rows.first;
+        final oldName = row['name'] as String;
+        final oldRelPath = (row['rel_path'] as String?) ?? '';
+        final inMyDrive = ((row['in_my_drive'] as int?) ?? 0) == 1;
+        final sanitized = rcloneSanitizeName(newName);
+        final String newRelPath;
+        if (!inMyDrive && oldRelPath.isEmpty) {
+          newRelPath = '';
+        } else {
+          final slash = oldRelPath.lastIndexOf('/');
+          newRelPath = slash >= 0
+              ? '${oldRelPath.substring(0, slash)}/$sanitized'
+              : sanitized;
+        }
+        db.execute(
+          'UPDATE files SET name = ?, rel_path = ? WHERE id = ?',
+          [newName, newRelPath, fileId],
+        );
+        db.execute('COMMIT;');
+        return oldName;
+      } catch (_) {
+        db.execute('ROLLBACK;');
+        rethrow;
+      }
+    });
+  }
+
   DriveFile? findFileByRelPath(String relPath) {
     if (relPath.isEmpty) return null;
     return withSqliteBusyRetry(() {
-      final exact = _conn.select(
+      final db = _conn;
+      final exact = db.select(
         'SELECT $_fileCols FROM $_fileFrom '
         'WHERE f.rel_path = ? AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
         [relPath],
       );
-      if (exact.isNotEmpty) return _videoFromRow(exact.first);
-      final nocase = _conn.select(
+      if (exact.isNotEmpty) return _hydrateSingleRow(db, exact.first);
+      final nocase = db.select(
         'SELECT $_fileCols FROM $_fileFrom '
         'WHERE f.rel_path = ? COLLATE NOCASE AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
         [relPath],
       );
-      return nocase.isNotEmpty ? _videoFromRow(nocase.first) : null;
+      return nocase.isNotEmpty ? _hydrateSingleRow(db, nocase.first) : null;
     });
   }
 
   DriveFile? findFileByMd5(String md5) {
     if (md5.isEmpty) return null;
     return withSqliteBusyRetry(() {
-      final rows = _conn.select(
+      final db = _conn;
+      final rows = db.select(
         'SELECT $_fileCols FROM $_fileFrom '
         'WHERE f.md5 = ? COLLATE NOCASE AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
         [md5],
       );
-      return rows.isNotEmpty ? _videoFromRow(rows.first) : null;
+      return rows.isNotEmpty ? _hydrateSingleRow(db, rows.first) : null;
     });
   }
 
@@ -993,23 +1521,24 @@ class LibraryDatabase {
   }) {
     if (name.isEmpty) return null;
     return withSqliteBusyRetry(() {
+      final db = _conn;
       if (modifiedTime != null && modifiedTime.isNotEmpty) {
-        final byMod = _conn.select(
+        final byMod = db.select(
           'SELECT $_fileCols FROM $_fileFrom '
           'WHERE f.name = ? COLLATE NOCASE AND f.modified_time = ? '
           'AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
           [name, modifiedTime],
         );
-        if (byMod.isNotEmpty) return _videoFromRow(byMod.first);
+        if (byMod.isNotEmpty) return _hydrateSingleRow(db, byMod.first);
       }
       if (size != null && size > 0) {
-        final bySize = _conn.select(
+        final bySize = db.select(
           'SELECT $_fileCols FROM $_fileFrom '
           'WHERE f.name = ? COLLATE NOCASE AND f.size = ? '
           'AND f.in_my_drive = 1 AND f.trashed = 0 LIMIT 1',
           [name, size],
         );
-        if (bySize.isNotEmpty) return _videoFromRow(bySize.first);
+        if (bySize.isNotEmpty) return _hydrateSingleRow(db, bySize.first);
       }
       return null;
     });
@@ -1018,11 +1547,12 @@ class LibraryDatabase {
   DriveFile? findFileById(String fileId) {
     if (fileId.isEmpty) return null;
     return withSqliteBusyRetry(() {
-      final rows = _conn.select(
+      final db = _conn;
+      final rows = db.select(
         'SELECT $_fileCols FROM $_fileFrom WHERE f.id = ? LIMIT 1',
         [fileId],
       );
-      return rows.isNotEmpty ? _videoFromRow(rows.first) : null;
+      return rows.isNotEmpty ? _hydrateSingleRow(db, rows.first) : null;
     });
   }
 
@@ -1069,33 +1599,28 @@ class LibraryDatabase {
     _db = null;
   }
 
-  static String _sortSqlFor(VideoSort sort) {
-    switch (sort) {
-      case VideoSort.modifiedDesc:
-        return 'f.modified_time DESC, f.name COLLATE NOCASE ASC';
-      case VideoSort.modifiedAsc:
-        return 'f.modified_time ASC, f.name COLLATE NOCASE ASC';
-      case VideoSort.nameAsc:
-        return 'f.name COLLATE NOCASE ASC';
-      case VideoSort.nameDesc:
-        return 'f.name COLLATE NOCASE DESC';
-      case VideoSort.durationDesc:
-        return 'f.duration_ms DESC, f.name COLLATE NOCASE ASC';
-      case VideoSort.durationAsc:
-        return 'f.duration_ms ASC, f.name COLLATE NOCASE ASC';
-      case VideoSort.sizeDesc:
-        return 'f.size DESC, f.name COLLATE NOCASE ASC';
-      case VideoSort.sizeAsc:
-        return 'f.size ASC, f.name COLLATE NOCASE ASC';
-      case VideoSort.resolutionDesc:
-        return '(f.width * f.height) DESC, f.duration_ms DESC';
-      case VideoSort.openedDesc:
-        return '$_lastOpened DESC, f.modified_time DESC';
-      case VideoSort.kindAsc:
-        return 'f.mime_type COLLATE NOCASE ASC, f.name COLLATE NOCASE ASC';
-      case VideoSort.kindDesc:
-        return 'f.mime_type COLLATE NOCASE DESC, f.name COLLATE NOCASE ASC';
-    }
+  static String _sortSqlFor(VideoSort sort, {bool foldersFirst = true}) {
+    final base = switch (sort) {
+      VideoSort.modifiedDesc => 'f.modified_time DESC, f.name COLLATE NOCASE ASC',
+      VideoSort.modifiedAsc => 'f.modified_time ASC, f.name COLLATE NOCASE ASC',
+      VideoSort.nameAsc => 'f.name COLLATE NOCASE ASC',
+      VideoSort.nameDesc => 'f.name COLLATE NOCASE DESC',
+      VideoSort.durationDesc => 'f.duration_ms DESC, f.name COLLATE NOCASE ASC',
+      VideoSort.durationAsc => 'f.duration_ms ASC, f.name COLLATE NOCASE ASC',
+      VideoSort.sizeDesc => 'f.size DESC, f.name COLLATE NOCASE ASC',
+      VideoSort.sizeAsc => 'f.size ASC, f.name COLLATE NOCASE ASC',
+      VideoSort.resolutionDesc => '(f.width * f.height) DESC, f.duration_ms DESC',
+      VideoSort.openedDesc => '$_lastOpened DESC, f.modified_time DESC',
+      VideoSort.ratingDesc => 'COALESCE(l.rating, 0) DESC, f.name COLLATE NOCASE ASC',
+      VideoSort.createdDesc =>
+        "COALESCE(f.created_time, f.modified_time, '') DESC, f.name COLLATE NOCASE ASC",
+      VideoSort.kindAsc =>
+        "LOWER(COALESCE(f.mime_type, '')) ASC, f.name COLLATE NOCASE ASC",
+      VideoSort.kindDesc =>
+        "LOWER(COALESCE(f.mime_type, '')) DESC, f.name COLLATE NOCASE ASC",
+    };
+    if (!foldersFirst) return base;
+    return "(CASE WHEN f.mime_type = 'application/vnd.google-apps.folder' THEN 0 ELSE 1 END) ASC, $base";
   }
 }
 
