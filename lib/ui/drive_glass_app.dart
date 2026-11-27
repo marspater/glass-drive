@@ -170,13 +170,22 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
     // One gate for every Drive call: thumbnails, the task centre, file ops.
     final gate = DriveRateGate();
     final lib = _libraryService;
-    final thumbs = lib is DriveLibraryServiceImpl
-        ? (lib.createThumbnailRunner(gate)
-            ..onLanded = (id) => ThumbnailImage.thumbnailLanded(
-              thumbsDirPath: lib.thumbsDirPath,
-              videoId: id,
-            ))
-        : null;
+    void Function(String id)? onThumbUpdated;
+    ThumbnailRunner? thumbs;
+    var phase7Runners = const <TaskRunner>[];
+    if (lib is DriveLibraryServiceImpl) {
+      onThumbUpdated = (id) => ThumbnailImage.thumbnailLanded(
+        thumbsDirPath: lib.thumbsDirPath,
+        videoId: id,
+      );
+      lib.hostBridge = _hostBridge;
+      lib.onThumbnailUpdated = onThumbUpdated;
+      thumbs = lib.createThumbnailRunner(gate)..onLanded = onThumbUpdated;
+      phase7Runners = lib.createPhase7Runners(
+        bridge: _hostBridge,
+        onUpdated: onThumbUpdated,
+      );
+    }
     final db = _taskDb;
     // File ops and uploads exist only for the real library; tests with an
     // injected service never reach the user's data or Drive.
@@ -186,7 +195,7 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
         ? TransferRunner(rc: _rc, kind: TransferRunner.uploadKind)
         : null;
     _taskCentre = TaskCentre(
-      runners: [transfers, ?uploadRunner, ?opRunner, ?thumbs],
+      runners: [transfers, ?uploadRunner, ?opRunner, ?thumbs, ...phase7Runners],
       store: db == null ? null : TaskStore(db),
       rateGate: gate,
     );
@@ -270,6 +279,7 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
       ),
       gate: gate,
     );
+    lib.driveApiClient = drive;
     return buildFileServices(
       db: db,
       drive: drive,
