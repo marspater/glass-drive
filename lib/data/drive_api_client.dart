@@ -1,0 +1,351 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:http/http.dart' as http;
+
+import '../core/logging/app_logger.dart';
+import 'drive_rate_gate.dart';
+import 'operation_journal.dart';
+import 'rclone_config.dart';
+
+/// A failed Drive call. `status` is 0 for a network error or timeout.
+class DriveWriteError extends OpExecutionError {
+  DriveWriteError(
+    super.message, {
+    required super.retryable,
+    this.status = 0,
+    this.reason,
+    this.rateLimited = false,
+  });
+
+  final int status;
+
+  /// `error.errors[0].reason` from Drive's answer.
+  final String? reason;
+
+  /// Drive answered 429 or a rate-limit 403. Implies retryable.
+  final bool rateLimited;
+
+  @override
+  String toString() => 'DriveWriteError($status ${reason ?? ''}: $message)';
+}
+
+/// One entry of a file's sharing list.
+typedef DrivePermission = ({
+  String id,
+  String type,
+  String role,
+  String? emailAddress,
+  String? displayName,
+  String? domain,
+  bool deleted,
+});
+
+const _folderMime = 'application/vnd.google-apps.folder';
+const _permissionFields =
+    'id,type,role,emailAddress,displayName,domain,deleted';
+
+/// The app's own Drive v3 calls: the journal's executor, the probe for
+/// recovery, and sharing. There is no file delete and no empty-trash call:
+/// [_send] refuses every DELETE except removing a permission.
+class DriveApiClient implements DriveItemProbe {
+  DriveApiClient({
+    required this._tokens,
+    required this._gate,
+    http.Client? client,
+  }) : _client = client ?? http.Client();
+
+  final GoogleTokenManager _tokens;
+  final DriveRateGate _gate;
+  final http.Client _client;
+  final _rng = math.Random();
+
+  static final _deletable = RegExp(r'^files/[^/]+/permissions/[^/]+$');
+
+  /// Throws unless a DELETE of [path] (under `drive/v3/`) is allowed.
+  static void checkDelete(String path) {
+    if (!_deletable.hasMatch(path)) {
+      throw StateError('Refusing DELETE $path: only permissions are deleted');
+    }
+  }
+
+  // ---- ids ----
+
+  final _ids = <String>[];
+  Future<void>? _refilling;
+
+  /// [n] pre-generated file ids, for copy and new folder (so a replay makes
+  /// no duplicate). Keeps at least 10 in the pool.
+  Future<List<String>> takeIds(int n) async {
+    while (_ids.length < n + 10) {
+      await (_refilling ??= _refill().whenComplete(() => _refilling = null));
+    }
+    final out = _ids.sublist(0, n);
+    _ids.removeRange(0, n);
+    return out;
+  }
+
+  Future<void> _refill() async {
+    // No supportsAllDrives here: generateIds does not take it.
+    final r = await _send(
+      'GET',
+      'files/generateIds',
+      query: {
+        'count': '100',
+        'space': 'drive',
+        'type': 'files',
+        'fields': 'ids',
+      },
+      allDrives: false,
+    );
+    _ids.addAll((r['ids'] as List).cast<String>());
+  }
+
+  // ---- probe ----
+
+  @override
+  Future<DriveItemState?> get(String fileId) async {
+    try {
+      final r = await _send(
+        'GET',
+        'files/$fileId',
+        query: {'fields': 'name,parents,trashed,starred'},
+      );
+      return DriveItemState(
+        name: r['name'] as String? ?? '',
+        parents: ((r['parents'] as List?) ?? const []).cast<String>(),
+        trashed: r['trashed'] == true,
+        starred: r['starred'] == true,
+      );
+    } on DriveWriteError catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  // ---- executor ----
+
+  /// Runs [op]'s Drive call; pass as the journal's [DriveOpExecutor]. When
+  /// Drive refuses with a 4xx (409 included) but already shows `after`, as
+  /// after a retried call whose first attempt landed, that counts as done.
+  Future<void> execute(OpRow op) async {
+    try {
+      await _write(op);
+    } on DriveWriteError catch (e) {
+      if (e.retryable ||
+          e.status < 400 ||
+          e.status >= 500 ||
+          e.status == 401 ||
+          e.status == 404) {
+        rethrow;
+      }
+      DriveItemState? now;
+      try {
+        now = await get(op.kind.makesItem ? op.newId! : op.fileId);
+      } on DriveWriteError catch (probeError) {
+        // A blip while probing must not revert an op that may have landed.
+        if (probeError.retryable) rethrow;
+        throw e;
+      }
+      if (now != null && OperationJournal.matches(op, now)) return;
+      rethrow;
+    }
+  }
+
+  Future<void> _write(OpRow op) {
+    final a = op.after;
+    Future<void> patch(Map<String, Object?> body, [Map<String, String>? q]) =>
+        _send(
+          'PATCH',
+          'files/${op.fileId}',
+          query: {'fields': 'id', ...?q},
+          body: body,
+          write: true,
+        );
+    return switch (op.kind) {
+      OpKind.rename => patch({'name': a['name']}),
+      OpKind.move => patch({}, {
+        'addParents': a['parent_id'] as String,
+        if (op.before['parent_id'] case final String p) 'removeParents': p,
+      }),
+      OpKind.trash || OpKind.restore => patch({'trashed': _bool(a['trashed'])}),
+      OpKind.star => patch({'starred': _bool(a['starred'])}),
+      // Drive refuses to copy a folder; that 4xx reverts the op.
+      OpKind.copy => _send(
+        'POST',
+        'files/${op.fileId}/copy',
+        query: {'fields': 'id'},
+        body: {
+          'id': op.newId,
+          if (a['name'] != null) 'name': a['name'],
+          if (a['parent_id'] != null) 'parents': [a['parent_id']],
+        },
+        write: true,
+      ),
+      OpKind.createFolder => _send(
+        'POST',
+        'files',
+        query: {'fields': 'id,name,parents,modifiedTime,driveId'},
+        body: {
+          'id': op.newId,
+          'name': a['name'],
+          'mimeType': _folderMime,
+          'parents': [op.fileId],
+        },
+        write: true,
+      ),
+    };
+  }
+
+  static bool _bool(Object? v) => v == true || v == 1;
+
+  // ---- sharing ----
+
+  Future<List<DrivePermission>> permissions(String fileId) async {
+    final r = await _send(
+      'GET',
+      'files/$fileId/permissions',
+      query: {'fields': 'permissions($_permissionFields)'},
+    );
+    return [
+      for (final p in (r['permissions'] as List? ?? const []))
+        _permission(p as Map<String, dynamic>),
+    ];
+  }
+
+  Future<String?> webViewLink(String fileId) async =>
+      (await _send(
+            'GET',
+            'files/$fileId',
+            query: {'fields': 'webViewLink'},
+          ))['webViewLink']
+          as String?;
+
+  /// Shares [fileId] with one person. [role] is `reader`, `commenter` or
+  /// `writer`.
+  Future<DrivePermission> addPermission(
+    String fileId, {
+    required String emailAddress,
+    required String role,
+    bool notify = true,
+  }) async => _permission(
+    await _send(
+      'POST',
+      'files/$fileId/permissions',
+      query: {'sendNotificationEmail': '$notify', 'fields': _permissionFields},
+      body: {'type': 'user', 'role': role, 'emailAddress': emailAddress},
+      write: true,
+    ),
+  );
+
+  Future<void> removePermission(String fileId, String permissionId) =>
+      _send('DELETE', 'files/$fileId/permissions/$permissionId', write: true);
+
+  static DrivePermission _permission(Map<String, dynamic> p) => (
+    id: p['id'] as String,
+    type: p['type'] as String? ?? '',
+    role: p['role'] as String? ?? '',
+    emailAddress: p['emailAddress'] as String?,
+    displayName: p['displayName'] as String?,
+    domain: p['domain'] as String?,
+    deleted: p['deleted'] == true,
+  );
+
+  // ---- transport ----
+
+  /// One Drive call. Writes get one retry, after a forced token refresh on a
+  /// 401, and no backoff of their own (TaskCentre backs off). Reads get 2
+  /// attempts, with 600 ms backoff plus jitter between them.
+  Future<Map<String, dynamic>> _send(
+    String method,
+    String path, {
+    Map<String, String> query = const {},
+    Map<String, Object?>? body,
+    bool write = false,
+    bool allDrives = true,
+  }) async {
+    if (method == 'DELETE') checkDelete(path);
+    final uri = Uri.https('www.googleapis.com', '/drive/v3/$path', {
+      if (allDrives) 'supportsAllDrives': 'true',
+      ...query,
+    });
+    var refreshed = false;
+    for (var attempt = 0; ; attempt++) {
+      await _gate.acquire(write: write);
+      DriveWriteError err;
+      try {
+        final token = await _tokens.getToken(forceRefresh: refreshed);
+        final req = http.Request(method, uri)
+          ..headers['Authorization'] = 'Bearer $token';
+        if (body != null) {
+          req.headers['Content-Type'] = 'application/json';
+          req.body = jsonEncode(body);
+        }
+        final resp = await _client
+            .send(req)
+            .then(http.Response.fromStream)
+            .timeout(const Duration(seconds: 30));
+        if (resp.statusCode < 300) {
+          return resp.body.isEmpty
+              ? const {}
+              : jsonDecode(resp.body) as Map<String, dynamic>;
+        }
+        if (resp.statusCode == 401 && !refreshed) {
+          refreshed = true;
+          continue;
+        }
+        err = _errorOf(resp);
+      } on OAuthExpiredException {
+        throw _reconnect();
+      } on ConfigMissingException {
+        throw _reconnect();
+      } on DriveRateLimitException catch (e) {
+        err = DriveWriteError(e.message, retryable: true);
+      } on HttpException catch (e) {
+        // Only the token refresh throws this; the http client wraps its own.
+        throw DriveWriteError(redactAndCap(e.message), retryable: false);
+      } on IOException catch (e) {
+        err = DriveWriteError(redactAndCap('$e'), retryable: true);
+      } on http.ClientException catch (e) {
+        err = DriveWriteError(redactAndCap(e.message), retryable: true);
+      } on TimeoutException {
+        err = DriveWriteError('Google Drive timed out', retryable: true);
+      }
+      if (write || attempt >= 1 || !err.retryable) throw err;
+      await Future<void>.delayed(
+        Duration(milliseconds: 600 * (1 << attempt) + _rng.nextInt(300)),
+      );
+    }
+  }
+
+  static DriveWriteError _reconnect() =>
+      DriveWriteError('Reconnect Google Drive', retryable: false, status: 401);
+
+  static DriveWriteError _errorOf(http.Response r) {
+    String? reason, message;
+    try {
+      final e = (jsonDecode(r.body) as Map<String, dynamic>)['error'] as Map;
+      message = e['message'] as String?;
+      reason = ((e['errors'] as List?)?.firstOrNull as Map?)?['reason'];
+    } catch (_) {}
+    final s = r.statusCode;
+    final rateLimited =
+        s == 429 ||
+        (s == 403 &&
+            (reason == 'rateLimitExceeded' ||
+                reason == 'userRateLimitExceeded'));
+    return DriveWriteError(
+      switch (s) {
+        401 => 'Reconnect Google Drive',
+        404 => 'gone',
+        _ => redactAndCap(message ?? 'Google Drive error $s'),
+      },
+      retryable: rateLimited || s >= 500,
+      status: s,
+      reason: reason,
+      rateLimited: rateLimited,
+    );
+  }
+}

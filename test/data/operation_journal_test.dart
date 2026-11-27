@@ -411,4 +411,189 @@ void main() {
     );
     expect((await j.recover(probe)).gone, [orphan]);
   });
+
+  group('folders', () {
+    setUp(() {
+      upsertFolders(db, [
+        {'id': 'p1', 'name': 'P1', 'rel_path': 'P1', 'in_my_drive': 1},
+        {'id': 'p2', 'name': 'P2', 'rel_path': 'P1/P2', 'parent_id': 'p1'},
+        {'id': 'sh', 'name': 'Shared', 'in_my_drive': 0, 'rel_path': ''},
+      ]);
+      db.execute("INSERT INTO meta(key, value) VALUES ('root_id', 'R')");
+    });
+
+    Map<String, Object?> folder(String id) {
+      final rows = db.select(
+        'SELECT name, parent_id, rel_path, in_my_drive, trashed '
+        'FROM folders WHERE id = ?',
+        [id],
+      );
+      return rows.isEmpty ? {} : Map.of(rows.single);
+    }
+
+    test('rename, move, trash update the folders row; revert restores', () {
+      final ids = j.recordBatch('F', [
+        (
+          kind: OpKind.rename,
+          fileId: 'p2',
+          before: {'name': 'P2'},
+          after: {'name': 'Q'},
+        ),
+        (
+          kind: OpKind.move,
+          fileId: 'p2',
+          before: {'parent_id': 'p1'},
+          after: {'parent_id': 'R'},
+        ),
+        (
+          kind: OpKind.trash,
+          fileId: 'p2',
+          before: {'trashed': 0},
+          after: {'trashed': 1},
+        ),
+      ]);
+      ids.forEach(j.applyLocal);
+      expect(folder('p2'), containsPair('name', 'Q'));
+      expect(folder('p2'), containsPair('parent_id', 'R'));
+      expect(folder('p2'), containsPair('trashed', 1));
+      for (final id in ids.reversed) {
+        j.revert(id, 'x');
+      }
+      expect(folder('p2'), {
+        'name': 'P2',
+        'parent_id': 'p1',
+        'rel_path': 'P1/P2',
+        'in_my_drive': 0,
+        'trashed': 0,
+      });
+      expect(file('a')['name'], 'a.mp4', reason: 'files rows untouched');
+    });
+
+    test('createFolder places the row like sync; revert drops it', () {
+      int make(String parent, String newId, String name) {
+        final id = j.record(
+          OpKind.createFolder,
+          parent,
+          before: {},
+          after: {'newId': newId, 'name': name},
+        );
+        j.applyLocal(id);
+        return id;
+      }
+
+      final inRoot = make('R', 'n1', 'a/b');
+      make('p1', 'n2', 'Sub');
+      make('sh', 'n3', 'X');
+      expect(folder('n1'), {
+        'name': 'a/b',
+        'parent_id': 'R',
+        'rel_path': 'a／b',
+        'in_my_drive': 1,
+        'trashed': 0,
+      });
+      expect(folder('n2')['rel_path'], 'P1/Sub');
+      expect(folder('n3'), containsPair('in_my_drive', 0));
+      expect(folder('n3'), containsPair('rel_path', ''));
+      expect(folder('p1')['name'], 'P1', reason: 'parent untouched');
+
+      j.complete(inRoot); // re-apply is a no-op, not a duplicate
+      final last = j.record(
+        OpKind.createFolder,
+        'p1',
+        before: {},
+        after: {'newId': 'n4', 'name': 'Gone'},
+      );
+      j.applyLocal(last);
+      j.revert(last, 'forbidden');
+      expect(folder('n4'), isEmpty);
+      expect(folder('p1'), isNotEmpty);
+      expect(
+        () => j.record(
+          OpKind.createFolder,
+          'p1',
+          before: {},
+          after: {'newId': 'n5'},
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('undo of createFolder trashes newId', () {
+      final [id] = j.recordBatch('N', [
+        (
+          kind: OpKind.createFolder,
+          fileId: 'p1',
+          before: <String, Object?>{},
+          after: {'newId': 'n1', 'name': 'New'},
+        ),
+      ]);
+      j.applyLocal(id);
+      j.complete(id);
+      final [undo] = j.undoBatch('N');
+      final u = j.get(undo);
+      expect(
+        [u.kind, u.fileId, u.after],
+        [
+          OpKind.trash,
+          'n1',
+          {'trashed': 1},
+        ],
+      );
+      j.applyLocal(undo);
+      expect(folder('n1')['trashed'], 1);
+    });
+
+    test('recovery probes newId; upTo skips newer ops; maxId', () async {
+      expect(j.maxId(), 0);
+      final made = j.record(
+        OpKind.createFolder,
+        'p1',
+        before: {},
+        after: {'newId': 'n1', 'name': 'New'},
+      );
+      final notMade = j.record(
+        OpKind.createFolder,
+        'p1',
+        before: {},
+        after: {'newId': 'n2', 'name': 'New 2'},
+      );
+      final upTo = j.maxId();
+      expect(upTo, notMade);
+      final later = j.record(
+        OpKind.rename,
+        'a',
+        before: {'name': 'a.mp4'},
+        after: {'name': 'q.mp4'},
+      );
+      crash();
+      final probe = FakeProbe()
+        ..items['n1'] = remote(name: 'New')
+        ..items['p1'] = remote(name: 'P1');
+      final r = await j.recover(probe, upTo: upTo);
+      expect(r.completed, [made]);
+      expect(r.requeued, [notMade]);
+      expect(j.get(later).state, OpState.pending, reason: 'after upTo');
+      expect(folder('n1')['name'], 'New');
+    });
+
+    test('matches: kind field, or existence for new items', () {
+      final mv = j.get(
+        j.record(
+          OpKind.move,
+          'a',
+          before: {'parent_id': 'p1'},
+          after: {'parent_id': 'p2'},
+        ),
+      );
+      expect(OperationJournal.matches(mv, remote(parents: ['p2'])), isTrue);
+      expect(
+        OperationJournal.matches(mv, remote(parents: ['p1', 'p2'])),
+        isFalse,
+      );
+      final cp = j.get(
+        j.record(OpKind.copy, 'a', before: {}, after: {'newId': 'c'}),
+      );
+      expect(OperationJournal.matches(cp, remote()), isTrue);
+    });
+  });
 }
