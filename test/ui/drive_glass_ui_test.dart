@@ -407,8 +407,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(env.mount.resetDefaultsCalls, 0); // F-02: only the draft changes
 
-        // Esc closes Settings.
+        // Esc asks before discarding the reset draft.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('settings_discard_bar')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('settings_discard_button')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('settings_sheet_surface')), findsNothing);
       },

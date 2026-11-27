@@ -36,10 +36,14 @@ class BrowserState extends ChangeNotifier {
        stale = initialStale {
     if (backStack != null) {
       _backStack.addAll(
-        backStack.skip((backStack.length - maxHistory).clamp(0, backStack.length)),
+        backStack.skip(
+          (backStack.length - maxHistory).clamp(0, backStack.length),
+        ),
       );
     }
-    if (forwardStack != null) _forwardStack.addAll(forwardStack.take(maxHistory));
+    if (forwardStack != null) {
+      _forwardStack.addAll(forwardStack.take(maxHistory));
+    }
     if (scrollOffset.isFinite && scrollOffset > 0) {
       scrollOffsets[viewKeyOf(_query)] = scrollOffset;
     }
@@ -161,17 +165,17 @@ class BrowserState extends ChangeNotifier {
   /// Creates an independent duplicate of this browser tab with [newId].
   BrowserState cloneWithId(String newId) {
     return BrowserState(
-      app,
-      id: newId,
-      initialQuery: _query,
-      backStack: _backStack,
-      forwardStack: _forwardStack,
-      scrollOffset: scrollOffset,
-      initialResult: _queryResult,
-      initialSelectedIndices: selectedIndices,
-      initialSelectedVideoIndex: selectedVideoIndex,
-      initialStale: stale,
-    )
+        app,
+        id: newId,
+        initialQuery: _query,
+        backStack: _backStack,
+        forwardStack: _forwardStack,
+        scrollOffset: scrollOffset,
+        initialResult: _queryResult,
+        initialSelectedIndices: selectedIndices,
+        initialSelectedVideoIndex: selectedVideoIndex,
+        initialStale: stale,
+      )
       ..cardMinWidth.value = cardMinWidth.value
       .._viewMode = _viewMode
       .._modifiedFilter = _modifiedFilter
@@ -211,7 +215,7 @@ class BrowserState extends ChangeNotifier {
   /// Shim over [selection]'s focus: its index in [videos], if it is a file.
   int? get selectedVideoIndex {
     final focus = selection.focus;
-    if (focus == null) return null;
+    if (focus == null || !selection.contains(focus)) return null;
     final i = videos.indexWhere((v) => v.id == focus);
     return i < 0 ? null : i;
   }
@@ -219,7 +223,7 @@ class BrowserState extends ChangeNotifier {
   /// Shim over [selection]'s focus, when it is a file.
   DriveFile? get selectedVideo {
     final focus = selection.focus;
-    if (focus == null) return null;
+    if (focus == null || !selection.contains(focus)) return null;
     _refreshCache();
     return _filesById[focus];
   }
@@ -300,8 +304,15 @@ class BrowserState extends ChangeNotifier {
       'item';
 
   List<String> _orderedIds(FileQueryResult result) => _query.foldersFirst
-      ? <String>[for (final f in result.subfolders) f.id, for (final f in result.files) f.id]
-      : mixedBrowserFiles(result.subfolders, result.files, _query.sort).map((f) => f.id).toList();
+      ? <String>[
+          for (final f in result.subfolders) f.id,
+          for (final f in result.files) f.id,
+        ]
+      : mixedBrowserFiles(
+          result.subfolders,
+          result.files,
+          _query.sort,
+        ).map((f) => f.id).toList();
 
   /// Runs the query again and replaces the results.
   Future<void> requery() async {
@@ -424,10 +435,11 @@ class BrowserState extends ChangeNotifier {
     }
   }
 
-  void saveActiveScrollOffset(double offset) {
+  void saveActiveScrollOffset(double offset, {String? forViewKey}) {
+    final key = forViewKey ?? viewKey;
     final normalized = offset.isFinite && offset > 0 ? offset : 0.0;
-    if ((scrollOffset - normalized).abs() < 0.5) return;
-    scrollOffsets[viewKey] = normalized;
+    if (((scrollOffsets[key] ?? 0.0) - normalized).abs() < 0.5) return;
+    scrollOffsets[key] = normalized;
     app.persistTabsSessionSoon();
   }
 

@@ -67,6 +67,11 @@ class ParsedSmartSearch {
 }
 
 class SmartSearchParser {
+  // unicode61 indexes letters, numbers and private-use characters.
+  static final RegExp _indexedCharacter = RegExp(
+    r'[\p{L}\p{N}\p{Co}]',
+    unicode: true,
+  );
   static final RegExp _tokenRegex = RegExp(r'-?"[^"]*"|\S+');
   static final RegExp _durOpRegex = RegExp(
     r'^(?:dur:)?([<>])(\d+(?:\.\d+)?)(s|m|h)$',
@@ -232,7 +237,12 @@ class SmartSearchParser {
         continue;
       }
 
-      freeTerms.add(token);
+      if (_indexedCharacter.hasMatch(token)) {
+        freeTerms.add(token);
+      } else {
+        // Punctuation is searchable literally but cannot form an FTS token.
+        exactPhrases.add(token);
+      }
     }
 
     return ParsedSmartSearch(

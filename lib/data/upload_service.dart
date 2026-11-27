@@ -81,6 +81,7 @@ class UploadService {
     TimerFactory? timer,
   }) : _now = now ?? DateTime.now,
        _timer = timer ?? Timer.new {
+    _retainLegacyReplacements();
     _tasks.addListener(_onTasks);
     _onTasks();
   }
@@ -106,7 +107,59 @@ class UploadService {
   Timer? _restoreRetryTimer;
   var _restoreRetryStep = 0;
   var _txSeq = 0;
+  final _planningTxIds = <String>{};
   var _disposed = false;
+
+  // Older releases kept the originals only in task args. Retain recovery
+  // state before restore() can settle a job that finished while closed.
+  void _retainLegacyReplacements() {
+    final pending = _loadPending();
+    var changed = false;
+    final rows = withSqliteBusyRetry(
+      () => _db.select(
+        "SELECT id, payload FROM tasks WHERE kind = ? "
+        "AND state NOT IN ('done', 'failed', 'cancelled')",
+        [TransferRunner.uploadKind],
+      ),
+    );
+    for (final row in rows) {
+      final Object? payload;
+      try {
+        payload = jsonDecode(row['payload'] as String? ?? '{}');
+      } on FormatException {
+        continue;
+      }
+      if (payload is! Map) continue;
+      final args = payload['args'];
+      if (args is! Map || args['replacementTxId'] != null) continue;
+      final ids = args['replaced'];
+      if (ids is! List || ids.isEmpty) continue;
+      final taskKey = payload['key'];
+      final existing = pending
+          .where(
+            (e) =>
+                e['taskId'] == row['id'] ||
+                // A missing key matches nothing: null == null merged records.
+                (taskKey != null && e['taskKey'] == taskKey),
+          )
+          .firstOrNull;
+      if (existing != null) {
+        existing['taskId'] = row['id'];
+      } else {
+        pending.add({
+          'txId': 'legacy_upload_${row['id']}',
+          'taskId': row['id'],
+          'taskKey': taskKey,
+          'destFolderId': args['destFolderId'],
+          'name': args['name'],
+          'ids': ids,
+          'phase': 'uploading',
+        });
+      }
+      changed = true;
+    }
+    if (changed) _savePending(pending);
+  }
 
   /// Ids awaiting restoration from Trash after a crashed or failed replace.
   List<String> get pendingRestorationIds => [
@@ -245,73 +298,86 @@ class UploadService {
         });
       }
       _savePending(pending);
+      _planningTxIds.addAll(txIds.values);
     }
 
-    final replaced = <String, List<String>>{};
-    for (final MapEntry(:key, :value) in toTrash.entries) {
-      for (final id in value) {
-        try {
-          await _trashExisting(id);
-          (replaced[key] ??= []).add(id);
-        } catch (_) {
-          // The upload's stat check then fails it with "already exists", so
-          // a failed trash never leaves two items of one name.
+    try {
+      final replaced = <String, List<String>>{};
+      for (final MapEntry(:key, :value) in toTrash.entries) {
+        for (final id in value) {
+          try {
+            await _trashExisting(id);
+            (replaced[key] ??= []).add(id);
+          } catch (_) {
+            // The upload's stat check then fails it with "already exists", so
+            // a failed trash never leaves two items of one name.
+          }
         }
       }
-    }
 
-    final s = _settings();
-    final out = <TaskRecord>[];
-    try {
-      _tasks.batch(() {
-        for (final (src, name, st) in planned) {
-          final isFolder = st.type == FileSystemEntityType.directory;
-          out.add(
-            _tasks.enqueue(
-              TransferRunner.uploadKind,
-              key: 'upload:$destFolderId/${name.toLowerCase()}',
-              cls: TaskClass.transfer,
-              args: {
-                ...uploadArgs(
-                  src: src,
-                  name: name,
-                  isFolder: isFolder,
-                  destFolderId: destFolderId,
-                  destRelPath: destRel,
-                  settings: s,
-                  size: isFolder || st.size < 0 ? 0 : st.size,
-                ),
-                // In the args so a restart still knows what to put back.
-                'replaced': ?replaced[name.toLowerCase()],
-              },
-            ),
-          );
+      final s = _settings();
+      final out = <TaskRecord>[];
+      try {
+        _tasks.batch(() {
+          for (final (src, name, st) in planned) {
+            final isFolder = st.type == FileSystemEntityType.directory;
+            out.add(
+              _tasks.enqueue(
+                TransferRunner.uploadKind,
+                key: 'upload:$destFolderId/${name.toLowerCase()}',
+                cls: TaskClass.transfer,
+                args: {
+                  ...uploadArgs(
+                    src: src,
+                    name: name,
+                    isFolder: isFolder,
+                    destFolderId: destFolderId,
+                    destRelPath: destRel,
+                    settings: s,
+                    size: isFolder || st.size < 0 ? 0 : st.size,
+                  ),
+                  // In the args so a restart still knows what to put back.
+                  'replaced': ?replaced[name.toLowerCase()],
+                  'replacementTxId': ?txIds[name.toLowerCase()],
+                },
+              ),
+            );
+          }
+        });
+      } catch (_) {
+        // Enqueue failed after trashing: convert the transactions to
+        // restore_needed and schedule restoration so originals are not stranded.
+        if (txIds.isNotEmpty) {
+          final pending = _loadPending();
+          for (final entry in pending) {
+            if (txIds.containsValue(entry['txId'])) {
+              entry['phase'] = 'restore_needed';
+            }
+          }
+          _savePending(pending);
+          unawaited(retryPendingRestorations());
         }
-      });
-    } catch (_) {
-      // Enqueue failed after trashing: convert the transactions to
-      // restore_needed and schedule restoration so originals are not stranded.
+        rethrow;
+      }
+
       if (txIds.isNotEmpty) {
         final pending = _loadPending();
         for (final entry in pending) {
-          if (txIds.containsValue(entry['txId'])) {
-            entry['phase'] = 'restore_needed';
+          if (!txIds.containsValue(entry['txId'])) continue;
+          final task = out
+              .where((t) => t.args['replacementTxId'] == entry['txId'])
+              .firstOrNull;
+          if (task != null && entry['phase'] == 'trashing') {
+            entry['phase'] = 'uploading';
+            entry['taskId'] = task.id;
           }
         }
         _savePending(pending);
-        unawaited(retryPendingRestorations());
       }
-      rethrow;
+      return out;
+    } finally {
+      _planningTxIds.removeAll(txIds.values);
     }
-
-    if (txIds.isNotEmpty) {
-      final created = txIds.values.toSet();
-      _savePending([
-        for (final entry in _loadPending())
-          if (!created.contains(entry['txId'])) entry,
-      ]);
-    }
-    return out;
   }
 
   /// Queues a download of [folder] into the downloads folder.
@@ -363,14 +429,25 @@ class UploadService {
       _watched.remove(t.id);
       if (t.state == TaskState.done) {
         _landing[t.id] = (t, _now());
+        final txId = t.args['replacementTxId'];
+        _savePending([
+          for (final e in _loadPending())
+            if (e['taskId'] != t.id && (txId == null || e['txId'] != txId)) e,
+        ]);
       } else if (t.args['replaced'] case final List<Object?> ids
           when ids.isNotEmpty) {
         // The replacement never arrived: persist the rollback before calling
         // restore so failures or crashes retain it for retry.
         final idList = ids.cast<String>();
         final pending = _loadPending();
+        final txId =
+            t.args['replacementTxId'] ??
+            pending.where((e) => e['taskId'] == t.id).firstOrNull?['txId'];
+        pending.removeWhere((e) => txId != null && e['txId'] == txId);
         pending.add(<String, Object?>{
-          'txId': 'restore_${t.id}_${_now().microsecondsSinceEpoch}_${_txSeq++}',
+          'txId':
+              txId ??
+              'restore_${t.id}_${_now().microsecondsSinceEpoch}_${_txSeq++}',
           'destFolderId': t.args['destFolderId'],
           'name': t.args['name'],
           'taskKey': t.key,
@@ -394,33 +471,83 @@ class UploadService {
     final pending = _loadPending();
     if (pending.isEmpty) return;
 
-    final liveKeys = <String>{
-      for (final t in _tasks.live)
-        if (t.kind == TransferRunner.uploadKind) t.key,
-    };
     final updated = <Map<String, Object?>>[];
     var changed = false;
+    var recoveredFailure = false;
     for (final entry in pending) {
       final phase = entry['phase'];
-      if (phase == 'trashing') {
-        final taskKey = entry['taskKey'] as String?;
-        final hasLiveTask = taskKey != null && liveKeys.contains(taskKey);
-        final alreadyIndexed = _indexed({
-          'destFolderId': entry['destFolderId'],
-          'name': entry['name'],
-        });
-        if (hasLiveTask || alreadyIndexed) {
-          // Upload was already persisted or landed before the crash.
-          changed = true;
-          continue;
-        }
-        updated.add({...entry, 'phase': 'restore_needed'});
-        changed = true;
-      } else {
+      if (_planningTxIds.contains(entry['txId']) ||
+          (phase != 'trashing' && phase != 'uploading')) {
         updated.add(entry);
+        continue;
       }
+      final taskId = entry['taskId'];
+      final taskKey = entry['taskKey'];
+      final hasLiveTask = _tasks.live.any(
+        (t) =>
+            t.kind == TransferRunner.uploadKind &&
+            !t.state.isTerminal &&
+            (taskId != null ? t.id == taskId : t.key == taskKey),
+      );
+      if (hasLiveTask) {
+        updated.add(entry);
+        continue;
+      }
+      final state = withSqliteBusyRetry(() {
+        if (taskId is int) {
+          return _db.select('SELECT state FROM tasks WHERE id = ?', [
+            taskId,
+          ]).firstOrNull?['state'];
+        }
+        // A crash can happen after enqueue persists the task but before its
+        // id is written back to the replacement transaction.
+        return _db.select(
+          "SELECT state FROM tasks WHERE kind = ? AND "
+          "json_extract(payload, '\$.args.replacementTxId') = ? "
+          'ORDER BY id DESC LIMIT 1',
+          [TransferRunner.uploadKind, entry['txId']],
+        ).firstOrNull?['state'];
+      });
+      if (state == 'done') {
+        changed = true;
+        continue;
+      }
+      if (state != null && state != 'failed' && state != 'cancelled') {
+        updated.add(entry);
+        continue;
+      }
+      // A same-name original still visible in the index is not proof that
+      // the replacement landed. Only accept a different Drive item.
+      final originals = (entry['ids'] as List<Object?>? ?? const []).toSet();
+      final alreadyIndexed = _db
+          .select(
+            'SELECT id FROM files WHERE parent_id = ? AND lower(name) = lower(?) '
+            'AND trashed = 0 UNION ALL '
+            'SELECT id FROM folders WHERE parent_id = ? AND lower(name) = lower(?) '
+            'AND trashed = 0',
+            [
+              entry['destFolderId'],
+              entry['name'],
+              entry['destFolderId'],
+              entry['name'],
+            ],
+          )
+          .any((row) => !originals.contains(row['id']));
+      if (state == null && alreadyIndexed) {
+        changed = true;
+        continue;
+      }
+      updated.add({...entry, 'phase': 'restore_needed'});
+      recoveredFailure = true;
+      changed = true;
     }
     if (changed) _savePending(updated);
+    if (recoveredFailure) {
+      _onMessage?.call(
+        'An interrupted replacement upload did not complete. Restoring the '
+        'original items from Trash.',
+      );
+    }
     await retryPendingRestorations();
   }
 
@@ -493,9 +620,9 @@ class UploadService {
   List<Map<String, Object?>> _loadPending() {
     if (_disposed) return [];
     final raw = withSqliteBusyRetry(
-      () => _db
-          .select('SELECT value FROM meta WHERE key = ?', [_pendingMetaKey])
-          .firstOrNull?['value'],
+      () => _db.select('SELECT value FROM meta WHERE key = ?', [
+        _pendingMetaKey,
+      ]).firstOrNull?['value'],
     );
     if (raw is! String || raw.isEmpty) return [];
     try {

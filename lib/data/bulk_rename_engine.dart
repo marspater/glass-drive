@@ -126,6 +126,9 @@ class BulkRenameEngine {
     if (name.trim().isEmpty) {
       return 'Name cannot be empty.';
     }
+    if (name != name.trim()) {
+      return 'Name cannot start or end with whitespace.';
+    }
     if (name.contains('/')) {
       return 'Name cannot contain "/".';
     }
@@ -234,11 +237,13 @@ class BulkRenameEngine {
               final batchOld =
                   batchOldNamesByParent[parentKey] ?? const <String>{};
               final collidesWithUnrenamed = existing.any(
-                (n) => n.toLowerCase() == nameKey &&
+                (n) =>
+                    n.toLowerCase() == nameKey &&
                     (existingNamesExcludeBatch || !batchOld.contains(nameKey)),
               );
               if (collidesWithUnrenamed) {
-                err = 'A file named "${item.newName}" already exists in this folder.';
+                err =
+                    'A file named "${item.newName}" already exists in this folder.';
               }
             }
           }

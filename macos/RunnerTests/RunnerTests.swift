@@ -334,6 +334,15 @@ struct RunnerTests {
     #expect(tinyCapResult.bytesRead <= 128)
     #expect(!FileManager.default.fileExists(atPath: tinyCapDest.path))
 
+    let tinyExtract = ThumbnailQuality.extractFrameAt(
+      videoPath: videoURL.path,
+      timestampMs: 100,
+      destPath: tinyCapDest.path,
+      maxBytes: 128
+    )
+    #expect(!tinyExtract.success)
+    #expect(!FileManager.default.fileExists(atPath: tinyCapDest.path))
+
     // Unsupported containers return {success: false, unsupported: true}.
     for ext in ["mkv", "webm", "wmv"] {
       let unsupportedURL = dir.appendingPathComponent("clip.\(ext)")

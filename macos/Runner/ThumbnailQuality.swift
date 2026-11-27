@@ -291,27 +291,10 @@ enum ThumbnailQuality {
       videoURL: videoURL,
       positions: effectivePositions,
       maxBytes: byteLimit,
-      destPath: trimmedDest,
-      useByteCappedLoader: true
+      destPath: trimmedDest
     )
     if cappedResult.success {
       return cappedResult
-    }
-
-    // The capped loader serves each request to its end and spends its whole budget
-    // on the start of the file, so it fails for most videos larger than the cap.
-    // Retry directly: AVFoundation reads only the ranges it needs from the file.
-    if let fileSize = fileSizeBytes(at: videoURL), fileSize > 0 {
-      let directResult = sampleFramesWithAsset(
-        videoURL: videoURL,
-        positions: effectivePositions,
-        maxBytes: byteLimit,
-        destPath: trimmedDest,
-        useByteCappedLoader: false
-      )
-      if directResult.success {
-        return directResult
-      }
     }
 
     return VideoFrameSampleResult(
@@ -378,21 +361,9 @@ enum ThumbnailQuality {
       videoURL: videoURL,
       timestampMs: clampedMs,
       maxBytes: byteLimit,
-      destPath: trimmedDest,
-      useByteCappedLoader: true
+      destPath: trimmedDest
     ) {
       return extracted
-    }
-
-    if let fileSize = fileSizeBytes(at: videoURL), fileSize > 0,
-       let direct = extractSingleFrame(
-         videoURL: videoURL,
-         timestampMs: clampedMs,
-         maxBytes: byteLimit,
-         destPath: trimmedDest,
-         useByteCappedLoader: false
-       ) {
-      return direct
     }
 
     return ExtractFrameResult(
@@ -411,31 +382,16 @@ enum ThumbnailQuality {
     videoURL: URL,
     positions: [Double],
     maxBytes: Int,
-    destPath: String,
-    useByteCappedLoader: Bool
+    destPath: String
   ) -> VideoFrameSampleResult {
-    let loaderHolder: ByteCappedAssetResourceLoader?
-    let asset: AVURLAsset
-    let loaderQueue = DispatchQueue(label: "com.marspater.driveGlass.assetLoader")
-
-    if useByteCappedLoader,
-       let loader = ByteCappedAssetResourceLoader(fileURL: videoURL, maxBytes: maxBytes),
-       let customURL = loader.customSchemeURL {
-      loaderHolder = loader
-      asset = AVURLAsset(
-        url: customURL,
-        options: [AVURLAssetPreferPreciseDurationAndTimingKey: false]
-      )
-      asset.resourceLoader.setDelegate(loader, queue: loaderQueue)
-    } else {
-      loaderHolder = nil
-      asset = AVURLAsset(
-        url: videoURL,
-        options: [AVURLAssetPreferPreciseDurationAndTimingKey: false]
-      )
+    guard let loader = ByteCappedAssetResourceLoader(fileURL: videoURL, maxBytes: maxBytes),
+          let url = loader.customSchemeURL else {
+      return VideoFrameSampleResult(success: false, unsupported: true, bestScore: 0, phash: 0, timestampMs: 0, bytesRead: 0)
     }
+    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
+    asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "com.marspater.driveGlass.assetLoader"))
 
-    return withExtendedLifetime(loaderHolder) {
+    return withExtendedLifetime(loader) {
       let videoTracks = asset.tracks(withMediaType: .video)
       guard !videoTracks.isEmpty else {
         return VideoFrameSampleResult(
@@ -444,7 +400,7 @@ enum ThumbnailQuality {
           bestScore: 0.0,
           phash: 0,
           timestampMs: 0,
-          bytesRead: loaderHolder?.bytesRead ?? 0
+          bytesRead: loader.bytesRead
         )
       }
 
@@ -456,7 +412,7 @@ enum ThumbnailQuality {
           bestScore: 0.0,
           phash: 0,
           timestampMs: 0,
-          bytesRead: loaderHolder?.bytesRead ?? 0
+          bytesRead: loader.bytesRead
         )
       }
 
@@ -471,7 +427,7 @@ enum ThumbnailQuality {
       var bestFrame: (image: CGImage, score: ThumbnailScoreResult, timestampMs: Int)?
 
       for pos in positions {
-        if let loader = loaderHolder, loader.bytesRead >= maxBytes {
+        if loader.bytesRead >= maxBytes {
           break
         }
         let targetSec = clamp(durationSeconds * pos, 0.0, max(0.0, durationSeconds - 0.01))
@@ -504,18 +460,17 @@ enum ThumbnailQuality {
           bestScore: 0.0,
           phash: 0,
           timestampMs: 0,
-          bytesRead: loaderHolder?.bytesRead ?? 0
+          bytesRead: loader.bytesRead
         )
       }
 
-      let measuredBytes = loaderHolder?.bytesRead ?? (fileSizeBytes(at: videoURL) ?? 0)
       return VideoFrameSampleResult(
         success: true,
         unsupported: false,
         bestScore: winner.score.score,
         phash: winner.score.phash,
         timestampMs: winner.timestampMs,
-        bytesRead: min(measuredBytes, maxBytes)
+        bytesRead: loader.bytesRead
       )
     }
   }
@@ -524,31 +479,16 @@ enum ThumbnailQuality {
     videoURL: URL,
     timestampMs: Int,
     maxBytes: Int,
-    destPath: String,
-    useByteCappedLoader: Bool
+    destPath: String
   ) -> ExtractFrameResult? {
-    let loaderHolder: ByteCappedAssetResourceLoader?
-    let asset: AVURLAsset
-    let loaderQueue = DispatchQueue(label: "com.marspater.driveGlass.extractLoader")
-
-    if useByteCappedLoader,
-       let loader = ByteCappedAssetResourceLoader(fileURL: videoURL, maxBytes: maxBytes),
-       let customURL = loader.customSchemeURL {
-      loaderHolder = loader
-      asset = AVURLAsset(
-        url: customURL,
-        options: [AVURLAssetPreferPreciseDurationAndTimingKey: false]
-      )
-      asset.resourceLoader.setDelegate(loader, queue: loaderQueue)
-    } else {
-      loaderHolder = nil
-      asset = AVURLAsset(
-        url: videoURL,
-        options: [AVURLAssetPreferPreciseDurationAndTimingKey: false]
-      )
+    guard let loader = ByteCappedAssetResourceLoader(fileURL: videoURL, maxBytes: maxBytes),
+          let url = loader.customSchemeURL else {
+      return nil
     }
+    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
+    asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "com.marspater.driveGlass.extractLoader"))
 
-    return withExtendedLifetime(loaderHolder) {
+    return withExtendedLifetime(loader) {
       guard !asset.tracks(withMediaType: .video).isEmpty else {
         return nil
       }
@@ -665,15 +605,6 @@ enum ThumbnailQuality {
     ]
     CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
     return CGImageDestinationFinalize(destination)
-  }
-
-  private static func fileSizeBytes(at url: URL) -> Int? {
-    guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-          let sizeNumber = attrs[.size] as? NSNumber
-    else {
-      return nil
-    }
-    return sizeNumber.intValue
   }
 
   private static func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {

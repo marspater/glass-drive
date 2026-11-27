@@ -225,6 +225,7 @@ class RcloneDownloader {
         'copyto',
         '$_remoteName:${video.relPath}',
         initialJob.destPath,
+        if (video.trashed) '--drive-trashed-only',
         '--ignore-existing',
         '--multi-thread-streams',
         '$_multiThreadStreams',

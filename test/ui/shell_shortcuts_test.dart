@@ -545,4 +545,54 @@ void main() {
     expect(find.byKey(const Key('command_palette_surface')), findsNothing);
     expect(find.byKey(const Key('task_panel')), findsOneWidget);
   });
+  testWidgets(
+    'Cmd+Backspace cannot trash a selection from a hidden browser',
+    (tester) async {
+      await pumpShell(tester);
+      c.selectItem('vid_root_4k');
+      await tester.pumpAndSettle();
+      for (final section in [
+        WorkspaceSection.duplicates,
+        WorkspaceSection.analytics,
+        WorkspaceSection.cleanup,
+      ]) {
+        c.app.selectWorkspaceSection(section);
+        await tester.pumpAndSettle();
+        await key(tester, LogicalKeyboardKey.backspace, meta: true);
+        expect(ops.calls.where((x) => x.startsWith('trash')), isEmpty);
+      }
+    },
+  );
+
+  testWidgets('deselecting the only file leaves no command target', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    c.browser.selection.toggle('vid_root_4k');
+    await tester.pumpAndSettle();
+    expect(c.selectedVideo, isNull);
+  });
+
+  testWidgets('dirty settings guard scrim, Escape and settings shortcut', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.openSettings();
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('settings_mount_host_field')),
+      'edited-host',
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('settings_discard_bar')), findsOneWidget);
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(c.settingsOpen, isTrue);
+    await key(tester, LogicalKeyboardKey.comma, meta: true);
+    expect(c.settingsOpen, isTrue);
+    expect(find.byKey(const Key('settings_discard_bar')), findsOneWidget);
+  });
+
 }

@@ -284,6 +284,16 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     }
   }
 
+  // Close hides instead: the Flutter view can't be rebuilt once the window closes.
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    if styleMask.contains(.fullScreen) {
+      NSApp.hide(nil)
+    } else {
+      orderOut(nil)
+    }
+    return false
+  }
+
   func windowWillClose(_ notification: Notification) {
     lastLeftMouseEvent = nil
     removeTitlebarFrameObserver()

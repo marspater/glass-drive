@@ -147,20 +147,7 @@ class MacosMountController implements MountController {
       return false;
     }
 
-    final loaded = await _isLaunchAgentLoaded();
-    if (!loaded) {
-      await Process.run(launchctlBinary, <String>[
-        'bootstrap',
-        'gui/$uid',
-        launchAgentPlistPath,
-      ]);
-    } else {
-      await Process.run(launchctlBinary, <String>[
-        'kickstart',
-        '-k',
-        'gui/$uid/$launchAgentLabel',
-      ]);
-    }
+    await _startLaunchAgent(uid);
 
     return _pollUntilMounted(mountDir: targetMountDir);
   }
@@ -200,23 +187,7 @@ class MacosMountController implements MountController {
       return 'Failed to determine current user UID';
     }
 
-    final loaded = await _isLaunchAgentLoaded();
-    final ProcessResult res;
-    if (loaded) {
-      res = await Process.run(launchctlBinary, <String>[
-        'kickstart',
-        '-k',
-        'gui/$uid/$launchAgentLabel',
-      ]);
-      // Give the previous process cleanup trap time to umount cleanly.
-      await Future<void>.delayed(const Duration(milliseconds: 450));
-    } else {
-      res = await Process.run(launchctlBinary, <String>[
-        'bootstrap',
-        'gui/$uid',
-        launchAgentPlistPath,
-      ]);
-    }
+    final res = await _startLaunchAgent(uid);
 
     if (res.exitCode != 0) {
       final stderrText = (res.stderr as String? ?? '').trim();
@@ -1156,6 +1127,30 @@ wait "\${RCLONE_PID}"
       await Process.run('/bin/chmod', <String>['0755', tmp.path]);
     }
     await tmp.rename(target.path);
+  }
+
+  /// Loads the agent if needed, then (re)starts it: it has no RunAtLoad, so
+  /// the app is what starts the backend (and AppDelegate stops it on quit).
+  Future<ProcessResult> _startLaunchAgent(String uid) async {
+    final loaded = await _isLaunchAgentLoaded();
+    if (!loaded) {
+      final boot = await Process.run(launchctlBinary, <String>[
+        'bootstrap',
+        'gui/$uid',
+        launchAgentPlistPath,
+      ]);
+      if (boot.exitCode != 0) return boot;
+    }
+    final res = await Process.run(launchctlBinary, <String>[
+      'kickstart',
+      if (loaded) '-k',
+      'gui/$uid/$launchAgentLabel',
+    ]);
+    if (loaded) {
+      // Give the previous process cleanup trap time to umount cleanly.
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+    }
+    return res;
   }
 
   Future<bool> _pollUntilMounted({

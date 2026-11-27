@@ -252,6 +252,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _thumbsSettledTimer;
   bool _rcRemountNeeded = false;
   final Map<String, DriveFile> _openedExternalFiles = <String, DriveFile>{};
+  Future<void>? _externalEditCheckInFlight;
   RcloneBackendSettings _backendSettings = RcloneBackendSettings.defaults();
   UiPreferences _uiPreferences = const UiPreferences();
   double _sidebarWidth = defaultSidebarWidth;
@@ -297,6 +298,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final ValueNotifier<GlassDensity> density = ValueNotifier<GlassDensity>(
     GlassDensity.comfortable,
   );
+
   /// One debounce for view prefs and UI preferences (panel widths, card
   /// size); [flushViewPrefs] writes whatever is pending.
   Timer? _viewPrefsTimer;
@@ -331,11 +333,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   List<SmartFolder> get smartFolders =>
       List<SmartFolder>.unmodifiable(_smartFolders);
   bool get canUndoBulkRename =>
-      _lastBulkRenameInverse != null && _lastBulkRenameInverse!.isNotEmpty &&
-      (_lastBulkRenameBatchId == null || fileOps?.latestUndoBatchId == _lastBulkRenameBatchId);
-  List<BrowserTabState> get tabs => List<BrowserTabState>.unmodifiable(<BrowserTabState>[
-    for (final b in _browsers) b.toTabState(),
-  ]);
+      _lastBulkRenameInverse != null &&
+      _lastBulkRenameInverse!.isNotEmpty &&
+      (_lastBulkRenameBatchId == null ||
+          fileOps?.latestUndoBatchId == _lastBulkRenameBatchId);
+  List<BrowserTabState> get tabs => List<BrowserTabState>.unmodifiable(
+    <BrowserTabState>[for (final b in _browsers) b.toTabState()],
+  );
   int get activeTabIndex =>
       _browsers.indexOf(activeBrowser.value).clamp(0, _browsers.length - 1);
   BrowserTabState get activeTab => browser.toTabState();
@@ -766,7 +770,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _notify();
       await _recoverOps();
 
-      if (!_disposed && initError == null && _backendSettings.autoSyncOnLaunch) {
+      if (!_disposed &&
+          initError == null &&
+          _backendSettings.autoSyncOnLaunch) {
         unawaited(triggerSync());
       }
     } catch (e, st) {
@@ -843,7 +849,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _uiPreferences = prefs;
       genericFolderArt.value = prefs.useGenericFolderArt;
       genericArtFolderIds.value = prefs.genericArtFolderIds;
-      _sidebarWidth = prefs.sidebarWidth.clamp(minSidebarWidth, maxSidebarWidth);
+      _sidebarWidth = prefs.sidebarWidth.clamp(
+        minSidebarWidth,
+        maxSidebarWidth,
+      );
       _sidebarCollapsed = prefs.sidebarCollapsed;
       _previewPanelOpen = prefs.previewPanelOpen;
       _previewPanelWidth = prefs.previewPanelWidth.clamp(
@@ -1109,17 +1118,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
     }
-    if (t.state.isTerminal) {
-      _previousTransferStates.remove(t.id);
-    } else {
-      _previousTransferStates[t.id] = t.state;
-    }
+    _previousTransferStates[t.id] = t.state;
   }
 
   void _handleSyncStatus(SyncStatus status) {
     if (_disposed) return;
     // Recovery that stopped offline retries once a sync gets through.
     if (status.phase == SyncPhase.done) unawaited(_recoverOps());
+    final finishedNow = _wasSyncRunning && !status.running;
+    _wasSyncRunning = status.running;
     // A background poll surfaces its error once; repeats of the same kind (and
     // the polls' own "running" blips) leave the banner and HUD untouched.
     if (status.quiet &&
@@ -1132,8 +1139,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _quietErrorKind = status.quiet && status.phase == SyncPhase.error
         ? status.errorKind
         : SyncErrorKind.none;
-    final finishedNow = _wasSyncRunning && !status.running;
-    _wasSyncRunning = status.running;
     _syncStatus = status;
     _syncAutoDismissTimer?.cancel();
 
@@ -1346,10 +1351,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> toggleStar(DriveFile file) async {
     final nextStarred = !file.starred;
     final origin = browser;
-    final previousById = origin.applyOptimisticFileUpdates(
-      <String>{file.id},
-      (f) => f.copyWith(starred: nextStarred),
-    );
+    final previousById = origin.applyOptimisticFileUpdates(<String>{
+      file.id,
+    }, (f) => f.copyWith(starred: nextStarred));
     _markOtherTabsStale();
     _notify();
 
@@ -1357,6 +1361,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final ops = fileOps;
       if (ops != null) {
         final result = await ops.star(<String>[file.id], nextStarred);
+        // The star is now the newest undo entry: an older toast's Undo
+        // would undo it instead of the change that toast names.
+        final oldUndo = _undoToastId;
+        if (oldUndo != null) dismissToast(oldUndo);
         final settled = await result.settled;
         if (_disposed) return;
         if (!settled) {
@@ -1377,7 +1385,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         await libraryService.setFileStarred(file.id, nextStarred);
       }
       if (_disposed) return;
-
     } catch (e, st) {
       AppLogger.instance.error(
         'GalleryController',
@@ -1420,7 +1427,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         clamped,
       );
       if (_disposed) return;
-
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Set rating failed', e, st);
       if (_disposed) return;
@@ -1434,15 +1440,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> setColorLabel(
-    List<DriveFile> files,
-    String? colorLabel,
-  ) async {
+  Future<void> setColorLabel(List<DriveFile> files, String? colorLabel) async {
     if (files.isEmpty) return;
-    final normalized =
-        colorLabel != null && colorLabel.trim().isNotEmpty
-            ? colorLabel.trim()
-            : null;
+    final normalized = colorLabel != null && colorLabel.trim().isNotEmpty
+        ? colorLabel.trim()
+        : null;
     final targetIds = <String>{for (final f in files) f.id};
     final origin = browser;
     final previousById = origin.applyOptimisticFileUpdates(
@@ -1460,7 +1462,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         normalized,
       );
       if (_disposed) return;
-
     } catch (e, st) {
       AppLogger.instance.error(
         'GalleryController',
@@ -1503,7 +1504,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed) return;
       await refreshTags();
       if (_disposed) return;
-
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Add tag failed', e, st);
       if (_disposed) return;
@@ -1538,14 +1538,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         removeTags: <String>[trimmed],
       );
       if (_disposed) return;
-
     } catch (e, st) {
-      AppLogger.instance.error(
-        'GalleryController',
-        'Remove tag failed',
-        e,
-        st,
-      );
+      AppLogger.instance.error('GalleryController', 'Remove tag failed', e, st);
       if (_disposed) return;
       if (_browsers.contains(origin)) origin.restoreFileSnapshots(previousById);
       showToast('Failed to remove tag "$trimmed": $e', isError: true);
@@ -1562,8 +1556,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     BulkRenameRule rule,
   ) {
     return BulkRenameEngine.preview(
-      files, rule,
-      existingNamesByParent: libraryService.siblingNamesExcluding({for (final f in files) f.id}),
+      files,
+      rule,
+      existingNamesByParent: libraryService.siblingNamesExcluding({
+        for (final f in files) f.id,
+      }),
       existingNamesExcludeBatch: true,
     );
   }
@@ -1647,7 +1644,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final ops = fileOps;
       if (batchId != null) {
         if (ops == null || !await ops.undoBatchIfLatest(batchId)) {
-          if (!_disposed) showToast('Bulk rename could not be undone.', isError: true);
+          if (!_disposed) {
+            showToast('Bulk rename could not be undone.', isError: true);
+          }
           return false;
         }
       } else {
@@ -2009,8 +2008,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> playVideo(DriveFile video) =>
-      _userAction('Could not play “${video.name}”', null, () => _playVideo(video));
+  Future<void> playVideo(DriveFile video) => _userAction(
+    'Could not play “${video.name}”',
+    null,
+    () => _playVideo(video),
+  );
 
   Future<void> _playVideo(DriveFile video) async {
     final b = browser;
@@ -2188,9 +2190,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     DriveFile file, {
     bool wait = true,
   }) async {
-    if (file.isGoogleWorkspaceFile ||
-        !file.inMyDrive ||
-        file.relPath.isEmpty) {
+    if (file.isGoogleWorkspaceFile || !file.inMyDrive || file.relPath.isEmpty) {
       return const <OpenWithApp>[];
     }
     final ext = p.extension(file.name).toLowerCase();
@@ -2198,9 +2198,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (cached != null) return cached;
     Future<List<OpenWithApp>> lookUp() async {
       // No ensureMounted: a right-click must never restart the mount.
-      final localPath = await libraryService.resolveLocalFilePath(
-        file.relPath,
-      );
+      final localPath = await libraryService.resolveLocalFilePath(file.relPath);
       if (_disposed || localPath == null || localPath.isEmpty) {
         return const <OpenWithApp>[];
       }
@@ -2265,7 +2263,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _openedExternalFiles[file.id] = file;
     await libraryService.markFileOpened(file.id);
     if (_disposed) return true;
-    showToast('Opened "${file.name}" with ${appName.isEmpty ? 'app' : appName}');
+    showToast(
+      'Opened "${file.name}" with ${appName.isEmpty ? 'app' : appName}',
+    );
 
     await refreshFolderTree();
     if (_disposed) return true;
@@ -2294,8 +2294,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return hostBridge.startFileDrag(paths);
   }
 
-  Future<bool> copySelectedFilesToPasteboard() =>
-      _userAction('Could not copy the files', false, _copySelectedFilesToPasteboard);
+  Future<bool> copySelectedFilesToPasteboard() => _userAction(
+    'Could not copy the files',
+    false,
+    _copySelectedFilesToPasteboard,
+  );
 
   Future<bool> _copySelectedFilesToPasteboard() async {
     final files = browser.selectedFiles;
@@ -2305,7 +2308,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (await mountController.ensureMounted()) {
       for (final file in files) {
         if (!file.inMyDrive || file.relPath.isEmpty) continue;
-        final resolved = await libraryService.resolveLocalFilePath(file.relPath);
+        final resolved = await libraryService.resolveLocalFilePath(
+          file.relPath,
+        );
         if (_disposed) return false;
         if (resolved != null && resolved.isNotEmpty) {
           localPaths.add(resolved);
@@ -2339,8 +2344,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  Future<bool> pasteFilesFromPasteboard() =>
-      _userAction('Could not paste the files', false, _pasteFilesFromPasteboard);
+  Future<bool> pasteFilesFromPasteboard() => _userAction(
+    'Could not paste the files',
+    false,
+    _pasteFilesFromPasteboard,
+  );
 
   Future<bool> _pasteFilesFromPasteboard() async {
     final paths = await hostBridge.readFilesFromPasteboard();
@@ -2354,9 +2362,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> handleDroppedFiles(List<String> paths) async {
+    // Exact paths: macOS names may end in whitespace.
     final clean = paths
-        .map((path) => path.trim())
-        .where((path) => path.isNotEmpty)
+        .where((path) => path.trim().isNotEmpty)
         .toList(growable: false);
     if (clean.isEmpty) return;
 
@@ -2487,16 +2495,44 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _checkPendingExternalEdits,
   );
 
-  Future<void> _checkPendingExternalEdits() async {
+  Future<void> _checkPendingExternalEdits() {
+    final existing = _externalEditCheckInFlight;
+    if (existing != null) return existing;
+    final future = _performPendingExternalEditChecks();
+    _externalEditCheckInFlight = future;
+    void done([Object? _]) {
+      if (identical(_externalEditCheckInFlight, future)) {
+        _externalEditCheckInFlight = null;
+      }
+    }
+
+    unawaited(future.then(done, onError: done));
+    return future;
+  }
+
+  Future<void> _performPendingExternalEditChecks() async {
     if (_disposed || _openedExternalFiles.isEmpty) return;
-    final tracked = List<DriveFile>.of(_openedExternalFiles.values);
     var anyModified = false;
-    for (final file in tracked) {
-      final status = await libraryService.checkExternalEdit(file);
-      if (_disposed) return;
-      if (status != null && status.modifiedExternally) {
-        anyModified = true;
-        showToast('Updated "${file.name}" after external edit');
+    // Loops until no file opened during the check is left unchecked.
+    final checked = <String>{};
+    while (true) {
+      final pending = _openedExternalFiles.values
+          .where((f) => checked.add(f.id))
+          .toList(growable: false);
+      if (pending.isEmpty) break;
+      for (final file in pending) {
+        final status = await libraryService.checkExternalEdit(file);
+        if (_disposed) return;
+        if (status != null && status.modifiedExternally) {
+          if (!identical(_openedExternalFiles[file.id], file)) continue;
+          _openedExternalFiles[file.id] = file.copyWith(
+            size: status.localSize,
+            modifiedTime: status.localModifiedTime,
+            md5: status.localMd5,
+          );
+          anyModified = true;
+          showToast('Updated "${file.name}" after external edit');
+        }
       }
     }
     if (anyModified) {
@@ -2714,6 +2750,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _transfers.removeWhere((_, o) => transferKey(o) == transferKey(t));
       _transfers[t.id] = t;
     }
+    _previousTransferStates.removeWhere((id, _) => !_transfers.containsKey(id));
     // Thumbnail tasks churn by the thousand: react only to transfers. Byte
     // progress reaches [transferTicks] only; rows and states reach chrome.
     final shape = Object.hashAll([
@@ -2914,13 +2951,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> clearVfsStreamingCache() async {
-    if (_isClearingCache) return;
+  /// Whether the clear succeeded; failures are already toasted.
+  Future<bool> clearVfsStreamingCache() async {
+    if (_isClearingCache) return false;
     _isClearingCache = true;
     _notify();
     try {
       final freedBytes = await mountController.clearVfsStreamingCache();
-      if (_disposed) return;
+      if (_disposed) return false;
       await refreshMountStatus();
       if (activeSection == WorkspaceSection.cleanup) {
         unawaited(loadCleanupAssistant());
@@ -2928,9 +2966,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       showToast(
         'Cleared ${formatBytes(freedBytes)} from temporary streaming cache',
       );
+      return true;
     } catch (e, st) {
       AppLogger.instance.error('GalleryController', 'Clear cache error', e, st);
       showToast('Failed to clear streaming cache: $e', isError: true);
+      return false;
     } finally {
       if (!_disposed) {
         _isClearingCache = false;
@@ -3221,8 +3261,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           }
         }
 
-        final workerCount =
-            concurrency < totalGroups ? concurrency : totalGroups;
+        final workerCount = concurrency < totalGroups
+            ? concurrency
+            : totalGroups;
         await Future.wait<void>([
           for (var i = 0; i < workerCount; i++) worker(),
         ]);
@@ -3254,22 +3295,34 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> trashEmptyFolders(List<String> ids) async {
     final drive = _files?.drive;
     if (drive == null) {
-      showToast('Cannot verify empty folders while Drive is unavailable.', isError: true);
+      showToast(
+        'Cannot verify empty folders while Drive is unavailable.',
+        isError: true,
+      );
       return;
     }
     try {
       for (final id in ids) {
         if (!await drive.isFolderEmpty(id)) {
-          if (!_disposed) showToast('A selected folder is no longer empty. Nothing was trashed.', isError: true);
+          if (!_disposed) {
+            showToast(
+              'A selected folder is no longer empty. Nothing was trashed.',
+              isError: true,
+            );
+          }
           return;
         }
         if (_disposed) return;
       }
       if (!_disposed && ids.isNotEmpty) {
-        final result = await _op((ops) => ops.trashEmptyFolders(ids),
-          (r) => 'Moved ${r.applied} empty folder(s) to Trash');
+        final result = await _op(
+          (ops) => ops.trashEmptyFolders(ids),
+          (r) => 'Moved ${r.applied} empty folder(s) to Trash',
+        );
         if (result != null) await result.settled;
-        if (!_disposed && activeSection == WorkspaceSection.cleanup) await loadCleanupAssistant();
+        if (!_disposed && activeSection == WorkspaceSection.cleanup) {
+          await loadCleanupAssistant();
+        }
       }
     } catch (e) {
       if (!_disposed) showToast('Could not verify folders: $e', isError: true);
@@ -3283,7 +3336,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       (ops) => ops.trash(ids),
       (r) => 'Moved ${_count(r.applied, '“${b.nameOf(ids.first)}”')} to Trash',
     );
-    if (result != null && !_disposed && activeSection != WorkspaceSection.browser) {
+    if (result != null &&
+        !_disposed &&
+        activeSection != WorkspaceSection.browser) {
       unawaited(refreshStats());
       if (activeSection == WorkspaceSection.duplicates) {
         unawaited(loadDuplicates());
@@ -3524,7 +3579,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Duplicate scan failed', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Duplicate scan failed',
+        e,
+        st,
+      );
       if (!_disposed) showToast('Could not scan duplicates: $e', isError: true);
     } finally {
       if (!_disposed && token == _duplicatesToken) {
@@ -3545,7 +3605,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _bumpPhase7();
       showToast('Queued content hash verification in Tasks');
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Hash check queue failed', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Hash check queue failed',
+        e,
+        st,
+      );
       if (!_disposed) {
         showToast('Could not queue hash check: $e', isError: true);
       }
@@ -3576,7 +3641,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Analytics load failed', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Analytics load failed',
+        e,
+        st,
+      );
       if (!_disposed) {
         showToast('Could not load storage analytics: $e', isError: true);
       }
@@ -3606,7 +3676,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
     } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Cleanup load failed', e, st);
+      AppLogger.instance.error(
+        'GalleryController',
+        'Cleanup load failed',
+        e,
+        st,
+      );
       if (!_disposed) {
         showToast('Could not load cleanup suggestions: $e', isError: true);
       }

@@ -577,6 +577,7 @@ class TransferRunner implements TaskRunner {
           height: 0,
           thumbStatus: 'ok',
           lastOpened: 0,
+          trashed: a['trashed'] == true,
         ),
       );
       if (started.state == DownloadState.error) {

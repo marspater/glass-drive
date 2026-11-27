@@ -219,8 +219,8 @@ class SettingsSheetState extends State<SettingsSheet> {
 
   Future<void> _handleConfirmClearCache() async {
     setState(() => _confirmingClearCache = false);
-    await widget.controller.clearVfsStreamingCache();
-    if (!mounted) return;
+    final cleared = await widget.controller.clearVfsStreamingCache();
+    if (!mounted || !cleared) return;
     _clearFeedbackTimer?.cancel();
     setState(() => _clearCacheCompleted = true);
     _clearFeedbackTimer = Timer(const Duration(milliseconds: 1800), () {
@@ -242,9 +242,7 @@ class SettingsSheetState extends State<SettingsSheet> {
 
   Future<void> _handleApplyAndRemount() async {
     final sent = _draft;
-    final result = await widget.controller.applyBackendSettingsAndRemount(
-      sent,
-    );
+    final result = await widget.controller.applyBackendSettingsAndRemount(sent);
     if (!mounted || result == null) return;
     if (result.success) {
       _applyFeedbackTimer?.cancel();
@@ -479,9 +477,8 @@ class SettingsSheetState extends State<SettingsSheet> {
                         stats: stats,
                         controller: controller,
                       ),
-                      _SettingsTab.transfersAndSync => _buildTransfersAndSyncTab(
-                        palette: palette,
-                      ),
+                      _SettingsTab.transfersAndSync =>
+                        _buildTransfersAndSyncTab(palette: palette),
                       _SettingsTab.commandAndLogs => _buildCommandAndLogsTab(
                         palette: palette,
                         controller: controller,
@@ -518,9 +515,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                           applyResult.rolledBack) ...<Widget>[
                         _InlineNoticeBanner(
                           key: const Key('settings_rollback_banner'),
-                          message:
-                              applyResult.error ??
-                              'Remount failed — automatically rolled back to previous working mount script.',
+                          message: applyResult.error ?? 'Remount failed — automatically rolled back to previous working mount script.',
                           color: palette.statusAmber,
                           icon: Icons.restore_rounded,
                         ),
@@ -803,11 +798,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                                 'Light',
                                 Icons.light_mode_rounded,
                               ),
-                              (
-                                ThemeMode.dark,
-                                'Dark',
-                                Icons.dark_mode_rounded,
-                              ),
+                              (ThemeMode.dark, 'Dark', Icons.dark_mode_rounded),
                             ].indexed) ...<Widget>[
                           if (i > 0) const SizedBox(width: GlassSpace.sm),
                           Expanded(
@@ -816,9 +807,8 @@ class SettingsSheetState extends State<SettingsSheet> {
                               selected: activeThemeMode == option.$1,
                               borderRadius: GlassRadii.control,
                               palette: palette,
-                              onActivate: () => unawaited(
-                                controller.setThemeMode(option.$1),
-                              ),
+                              onActivate: () =>
+                                  unawaited(controller.setThemeMode(option.$1)),
                               child: GlassPill(
                                 key: Key('settings_theme_${option.$1.name}'),
                                 radius: GlassRadii.control,
