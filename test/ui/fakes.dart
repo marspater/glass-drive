@@ -712,6 +712,25 @@ class FakeDriveLibraryService implements DriveLibraryService {
     return job;
   }
 
+  /// One byte-progress tick for the running download [id].
+  void emitDownloadProgress(String id, int bytes) {
+    final i = _downloads.indexWhere((d) => d.id == id);
+    final j = _downloads[i];
+    _downloads[i] = DownloadJob(
+      id: j.id,
+      name: j.name,
+      relPath: j.relPath,
+      destPath: j.destPath,
+      state: j.state,
+      startedAt: j.startedAt,
+      bytesTransferred: bytes,
+      totalBytes: j.totalBytes,
+      speedBytesPerSec: j.speedBytesPerSec,
+      etaSeconds: j.etaSeconds,
+    );
+    _downloadsController.add(List<DownloadJob>.of(_downloads));
+  }
+
   @override
   Future<DownloadJob> retryDownload(DriveFile video) async {
     retriedDownloadVideoIds.add(video.id);

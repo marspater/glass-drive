@@ -25,9 +25,10 @@ export 'browser_state.dart';
 /// Every member delegates; browser members follow the active tab. Its own
 /// notifications are a coarse "something on screen changed" signal: app
 /// chrome, toasts, HUD visibility and the active browser (results, selection,
-/// view options, card width, upload placeholders). Download byte-progress
-/// ticks never reach it. New widgets should listen to the narrow notifiers
-/// on [app] and [browser] instead.
+/// view options). Download byte-progress ticks, card width
+/// ([BrowserState.cardMinWidth]) and upload placeholders
+/// ([BrowserState.placeholders]) never reach it. New widgets should listen to
+/// the narrow notifiers on [app] and [browser] instead.
 class GalleryController extends ChangeNotifier {
   GalleryController({
     required DriveLibraryService libraryService,
@@ -66,17 +67,9 @@ class GalleryController extends ChangeNotifier {
   late BrowserState _watched;
   bool _disposed = false;
 
-  void _watch(BrowserState b) {
-    b.addListener(_notify);
-    b.cardMinWidth.addListener(_notify);
-    b.placeholders.addListener(_notify);
-  }
+  void _watch(BrowserState b) => b.addListener(_notify);
 
-  void _unwatch(BrowserState b) {
-    b.removeListener(_notify);
-    b.cardMinWidth.removeListener(_notify);
-    b.placeholders.removeListener(_notify);
-  }
+  void _unwatch(BrowserState b) => b.removeListener(_notify);
 
   void _onActiveBrowserChanged() {
     _unwatch(_watched);

@@ -283,17 +283,8 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
           home: shell,
         );
       },
-      // The controller's coarse signal skips download progress ticks; the
-      // shell still rebuilds on everything else until it listens scoped.
-      child: ListenableBuilder(
-        listenable: _controller,
-        builder: (context, _) {
-          return DriveGlassShell(
-            controller: _controller,
-            hostBridge: _hostBridge,
-          );
-        },
-      ),
+      // The shell listens to narrow notifiers itself and builds once here.
+      child: DriveGlassShell(controller: _controller, hostBridge: _hostBridge),
     );
     final request = _requestThumbnail;
     return request == null

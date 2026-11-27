@@ -9,6 +9,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../../data/drive_api_client.dart' show DrivePermission;
 import '../../data/file_operations_service.dart' show NameConflict;
+import '../../data/upload_service.dart' show UploadPlaceholder;
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import 'conflict_dialog.dart';
@@ -86,6 +87,14 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
   ({NameConflict conflict, Completer<ConflictPromptAnswer?> answer})? _conflict;
 
+  /// The platform menus and the inputs they were built from: rebuilding them
+  /// only on a key change keeps `Menu.setMenus` off the channel otherwise.
+  List<PlatformMenu>? _menus;
+  Object? _menusKey;
+
+  /// [AppState.isInitializing] swaps the whole grid; no narrower signal has it.
+  late bool _initializing;
+
   bool get _modalOpen =>
       _conflict != null ||
       _tasksOpen ||
@@ -97,6 +106,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   void initState() {
     super.initState();
     widget.controller.conflictPrompt = _promptConflict;
+    _initializing = widget.controller.isInitializing;
+    widget.controller.app.addListener(_onAppChanged);
+  }
+
+  void _onAppChanged() {
+    if (_initializing == widget.controller.isInitializing) return;
+    setState(() => _initializing = !_initializing);
   }
 
   @override
@@ -107,6 +123,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         old.controller.conflictPrompt = null;
       }
       widget.controller.conflictPrompt = _promptConflict;
+      old.controller.app.removeListener(_onAppChanged);
+      widget.controller.app.addListener(_onAppChanged);
+      _initializing = widget.controller.isInitializing;
     }
   }
 
@@ -115,6 +134,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     if (widget.controller.conflictPrompt == _promptConflict) {
       widget.controller.conflictPrompt = null;
     }
+    widget.controller.app.removeListener(_onAppChanged);
     _conflict?.answer.complete(null);
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -491,6 +511,16 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     ];
   }
 
+  /// [_buildPlatformMenus], rebuilt only when what it reads changes.
+  List<PlatformMenu> _platformMenus(GalleryController c) {
+    final key = (c, c.selectedVideo, c.query.recursive, c.query.scope);
+    if (key != _menusKey) {
+      _menusKey = key;
+      _menus = _buildPlatformMenus(c);
+    }
+    return _menus!;
+  }
+
   /// The Home folder tree for Move to, rooted at My Drive.
   FolderNode _folderRoot(GalleryController c) {
     FolderNode node(DriveFolder f) => FolderNode(
@@ -507,6 +537,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       ],
     );
   }
+
+  bool _showsDetails(GalleryController c) =>
+      c.detailsOpen &&
+      (c.selectedFolders.isNotEmpty || c.selectedFiles.isNotEmpty);
 
   /// The docked File details panel for the selection, or null.
   Widget? _detailsPanel(GalleryController c, DriveGlassPalette palette) {
@@ -600,9 +634,52 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final palette = DriveGlassPalette.of(context);
+    // A tab switch rebuilds everything; otherwise each part listens narrowly.
+    return ListenableBuilder(
+      listenable: controller.app.activeBrowser,
+      builder: (context, _) {
+        final browser = controller.browser;
+        return ListenableBuilder(
+          listenable: Listenable.merge(<Listenable>[controller.app, browser]),
+          // An identical child: app chrome changes never rebuild the grid.
+          child: ListenableBuilder(
+            listenable: Listenable.merge(<Listenable>[
+              browser,
+              browser.cardMinWidth,
+            ]),
+            builder: (context, _) => _buildGridLayer(controller),
+          ),
+          builder: (context, grid) => _buildChrome(context, grid!),
+        );
+      },
+    );
+  }
+
+  Widget _buildGridLayer(GalleryController controller) {
     final viewKey =
         '${controller.query.scope.name}:${controller.query.folderId}';
+    // Cross-fade view transitions across scope/folder switches.
+    return Padding(
+      padding: EdgeInsets.only(
+        right: _showsDetails(controller) ? _detailsInset : 0,
+      ),
+      child: AnimatedSwitcher(
+        duration: GlassMotion.base,
+        switchInCurve: GlassMotion.standard,
+        switchOutCurve: GlassMotion.exit,
+        child: _GalleryContentGrid(
+          key: ValueKey<String>(viewKey),
+          controller: controller,
+          onClearSearch: _clearSearch,
+        ),
+      ),
+    );
+  }
+
+  /// Everything but the grid, which arrives as [grid].
+  Widget _buildChrome(BuildContext context, Widget grid) {
+    final controller = widget.controller;
+    final palette = DriveGlassPalette.of(context);
     final details = _detailsPanel(controller, palette);
 
     final shortcuts = <ShortcutActivator, VoidCallback>{
@@ -692,7 +769,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     }
 
     return PlatformMenuBar(
-      menus: _buildPlatformMenus(controller),
+      menus: _platformMenus(controller),
       child: CallbackShortcuts(
         bindings: shortcuts,
         child: Focus(
@@ -713,22 +790,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                     Expanded(
                       child: Stack(
                         children: <Widget>[
-                          // Cross-fade view transitions across scope/folder switches.
-                          Padding(
-                            padding: EdgeInsets.only(
-                              right: details == null ? 0 : _detailsInset,
-                            ),
-                            child: AnimatedSwitcher(
-                              duration: GlassMotion.base,
-                              switchInCurve: GlassMotion.standard,
-                              switchOutCurve: GlassMotion.exit,
-                              child: _GalleryContentGrid(
-                                key: ValueKey<String>(viewKey),
-                                controller: controller,
-                                onClearSearch: _clearSearch,
-                              ),
-                            ),
-                          ),
+                          grid,
                           if (details != null)
                             Positioned(
                               top: GlassToolbar.height + GlassSpace.xl,
@@ -822,11 +884,14 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                           Positioned(
                             left: GlassSpace.lg,
                             bottom: GlassSpace.lg,
-                            child: _ToastStack(
-                              toasts: controller.toasts,
-                              palette: palette,
-                              onDismiss: controller.dismissToast,
-                              onAction: controller.runToastAction,
+                            child: ValueListenableBuilder<List<GalleryToast>>(
+                              valueListenable: controller.app.toasts,
+                              builder: (context, toasts, _) => _ToastStack(
+                                toasts: toasts,
+                                palette: palette,
+                                onDismiss: controller.dismissToast,
+                                onAction: controller.runToastAction,
+                              ),
                             ),
                           ),
                         ],
@@ -940,16 +1005,21 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
 
         final selection = controller.selection;
         final listMode = controller.viewMode == GalleryViewMode.list;
-        final placeholders = controller.uploadPlaceholders;
         final inTrash = controller.query.scope == LibraryScope.trash;
 
-        return GlassOverlayScrollbar(
-          key: const Key('main_overlay_scrollbar'),
-          controller: _scrollController,
-          padding: EdgeInsets.only(
-            top: GlassToolbar.height + GlassSpace.lg,
-            bottom: controller.showHud ? 92 : GlassSpace.lgPlus,
-            right: GlassSpace.xs,
+        // The grid hears its browser and card width (from the shell); app
+        // state reaches only the slivers below that listen to it.
+        return ValueListenableBuilder<bool>(
+          valueListenable: controller.app.hudVisible,
+          builder: (context, hud, scroll) => GlassOverlayScrollbar(
+            key: const Key('main_overlay_scrollbar'),
+            controller: _scrollController,
+            padding: EdgeInsets.only(
+              top: GlassToolbar.height + GlassSpace.lg,
+              bottom: hud ? 92 : GlassSpace.lgPlus,
+              right: GlassSpace.xs,
+            ),
+            child: scroll!,
           ),
           child: RubberBandArea(
             onHits: selection.rubberBand,
@@ -985,56 +1055,71 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                           horizontalPadding,
                           GlassSpace.lg,
                         ),
-                        child: _PaneHeader(controller: controller),
-                      ),
-                    ),
-                    if (controller.hasActionableRecoveryBanner)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            horizontalPadding,
-                            0,
-                            horizontalPadding,
-                            GlassSpace.mdPlus,
-                          ),
-                          child: _RecoveryBanner(
-                            controller: controller,
-                            palette: palette,
-                          ),
+                        child: ListenableBuilder(
+                          listenable: controller.app,
+                          builder: (context, _) =>
+                              _PaneHeader(controller: controller),
                         ),
                       ),
-                    if (controller.loadError != null)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            horizontalPadding,
-                            0,
-                            horizontalPadding,
-                            GlassSpace.mdPlus,
-                          ),
-                          child: Container(
-                            padding: const EdgeInsets.all(GlassSpace.md),
-                            decoration: BoxDecoration(
-                              color: palette.statusRed.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(
-                                GlassRadii.menu,
-                              ),
-                              border: Border.all(
-                                color: palette.statusRed.withValues(
-                                  alpha: 0.35,
+                    ),
+                    ListenableBuilder(
+                      listenable: controller.app,
+                      builder: (context, _) =>
+                          !controller.hasActionableRecoveryBanner
+                          ? const SliverToBoxAdapter()
+                          : SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  horizontalPadding,
+                                  0,
+                                  horizontalPadding,
+                                  GlassSpace.mdPlus,
+                                ),
+                                child: _RecoveryBanner(
+                                  controller: controller,
+                                  palette: palette,
                                 ),
                               ),
                             ),
-                            child: Text(
-                              controller.loadError!,
-                              style: TextStyle(
-                                fontSize: GlassType.body,
-                                color: palette.statusRed,
+                    ),
+                    ListenableBuilder(
+                      listenable: controller.app,
+                      builder: (context, _) => controller.loadError == null
+                          ? const SliverToBoxAdapter()
+                          : SliverToBoxAdapter(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  horizontalPadding,
+                                  0,
+                                  horizontalPadding,
+                                  GlassSpace.mdPlus,
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.all(GlassSpace.md),
+                                  decoration: BoxDecoration(
+                                    color: palette.statusRed.withValues(
+                                      alpha: 0.12,
+                                    ),
+                                    borderRadius: BorderRadius.circular(
+                                      GlassRadii.menu,
+                                    ),
+                                    border: Border.all(
+                                      color: palette.statusRed.withValues(
+                                        alpha: 0.35,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    controller.loadError!,
+                                    style: TextStyle(
+                                      fontSize: GlassType.body,
+                                      color: palette.statusRed,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                      ),
+                    ),
                     if (controller.isInitializing)
                       SliverFillRemaining(
                         hasScrollBody: false,
@@ -1160,27 +1245,34 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                 : null,
                           ),
                         ),
-                      if (placeholders.isNotEmpty)
-                        SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(
-                            horizontalPadding,
-                            0,
-                            horizontalPadding,
-                            GlassSpace.md,
-                          ),
-                          sliver: SliverList.list(
-                            children: <Widget>[
-                              for (final u in placeholders)
-                                _UploadPlaceholderRow(
-                                  key: Key('upload_placeholder_${u.taskId}'),
-                                  name: u.name,
-                                  isFolder: u.isFolder,
-                                  progress: u.progress,
-                                  palette: palette,
+                      ValueListenableBuilder<List<UploadPlaceholder>>(
+                        valueListenable: controller.browser.placeholders,
+                        builder: (context, placeholders, _) =>
+                            placeholders.isEmpty
+                            ? const SliverToBoxAdapter()
+                            : SliverPadding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  horizontalPadding,
+                                  0,
+                                  horizontalPadding,
+                                  GlassSpace.md,
                                 ),
-                            ],
-                          ),
-                        ),
+                                sliver: SliverList.list(
+                                  children: <Widget>[
+                                    for (final u in placeholders)
+                                      _UploadPlaceholderRow(
+                                        key: Key(
+                                          'upload_placeholder_${u.taskId}',
+                                        ),
+                                        name: u.name,
+                                        isFolder: u.isFolder,
+                                        progress: u.progress,
+                                        palette: palette,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                      ),
                       if (videos.isNotEmpty && listMode)
                         SliverPadding(
                           padding: const EdgeInsets.symmetric(
