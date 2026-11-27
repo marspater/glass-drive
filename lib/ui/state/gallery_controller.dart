@@ -213,7 +213,7 @@ class GalleryController extends ChangeNotifier {
   bool get isLoadingAnalytics => app.isLoadingAnalytics;
   CleanupReport? get cleanupReport => app.cleanupReport;
   bool get isLoadingCleanup => app.isLoadingCleanup;
-  String? get loadError => app.loadError;
+  String? get loadError => app.initError ?? app.loadError;
   List<GalleryToast> get toasts => app.toasts.value;
 
   FileOperationsService? get fileOps => app.fileOps;

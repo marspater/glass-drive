@@ -61,7 +61,9 @@ class _CommandPaletteState extends State<CommandPalette> {
   }
 
   List<AppCommand> _filteredCommands() {
-    final matches = widget.registry.searchCommands(_searchController.text);
+    final matches = widget.registry
+        .searchCommands(_searchController.text)
+        .where((cmd) => cmd.id != 'app.commandPalette');
     // Keep enabled commands first when searching so Enter executes immediately.
     final enabled = <AppCommand>[];
     final disabled = <AppCommand>[];
@@ -77,8 +79,10 @@ class _CommandPaletteState extends State<CommandPalette> {
 
   void _executeCommand(AppCommand cmd) {
     if (!cmd.enabled || cmd.execute == null) return;
+    final execute = cmd.execute!;
     widget.onClose();
-    cmd.execute!.call();
+    // After the palette field gives up focus, so Copy and Paste see the grid.
+    WidgetsBinding.instance.addPostFrameCallback((_) => execute());
   }
 
   void _moveSelection(int delta, List<AppCommand> items) {

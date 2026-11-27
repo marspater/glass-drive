@@ -9,6 +9,7 @@ import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/bulk_rename_engine.dart';
 import 'package:drive_glass/data/drive_api_client.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
+import 'package:drive_glass/data/operation_journal.dart' show DriveItemState;
 import 'package:drive_glass/data/path_utils.dart';
 import 'package:drive_glass/data/rclone_rc_client.dart';
 import 'package:drive_glass/data/smart_folder_rules.dart';
@@ -115,6 +116,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   final List<({bool allowDirectories, bool allowMultiple})> uploadPickerCalls =
       <({bool allowDirectories, bool allowMultiple})>[];
   int pickDownloadDirectoryCalls = 0;
+  int pasteCalls = 0;
   final List<({String title, String body, String? identifier})>
   sentNotifications = <({String title, String body, String? identifier})>[];
   final List<String> revealedPaths = <String>[];
@@ -260,6 +262,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
 
   @override
   Future<List<String>> readFilesFromPasteboard() async {
+    pasteCalls++;
     return List<String>.of(pasteboardFiles);
   }
 
@@ -451,8 +454,15 @@ class FakeMountController implements MountController {
   @override
   Future<bool> ensureMounted() async {
     ensureMountedCalls++;
+    if (ensureMountedError case final e?) throw e;
     return ensureMountedResult;
   }
+
+  /// When set, [ensureMounted] throws it.
+  Object? ensureMountedError;
+
+  /// When set, [loadSettings] waits for it.
+  Completer<void>? loadSettingsGate;
 
   @override
   Future<MountStatus> startOrRestartMount() async {
@@ -509,7 +519,11 @@ class FakeMountController implements MountController {
   }
 
   @override
-  Future<RcloneBackendSettings> loadSettings() async => settings;
+  Future<RcloneBackendSettings> loadSettings() async {
+    final loaded = settings;
+    await loadSettingsGate?.future;
+    return loaded;
+  }
 
   @override
   Future<MountApplyResult> applySettingsAndRemount(
@@ -616,6 +630,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
   final bool resolvePaths;
   bool failSetFileStarred;
   bool failBulkRename;
+  bool failSaveSmartFolder = false;
   UiPreferences _uiPreferences;
   String? _tabsSessionJson;
   int _nextTagId = 1;
@@ -678,6 +693,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
   int clearThumbnailCacheCalls = 0;
   int clearedThumbnailFreedBytes = 48 * 1024 * 1024;
   int refreshDriveQuotaCalls = 0;
+  int getDriveQuotaCalls = 0;
   var _nextFakeTaskId = -100;
 
   @override
@@ -698,8 +714,13 @@ class FakeDriveLibraryService implements DriveLibraryService {
     _downloadsController.add(List<DownloadJob>.of(_downloads));
   }
 
+  /// When set, [initialize] throws it.
+  Object? failInitialize;
+
   @override
-  Future<void> initialize() async {}
+  Future<void> initialize() async {
+    if (failInitialize case final e?) throw e;
+  }
 
   @override
   void updateBackendSettings(RcloneBackendSettings settings) {
@@ -1409,6 +1430,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
 
   @override
   Future<DriveStorageQuota?> getDriveQuota({bool forceRefresh = false}) async {
+    getDriveQuotaCalls++;
     if (forceRefresh) refreshDriveQuotaCalls++;
     return driveQuota;
   }
@@ -1700,6 +1722,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
 
   @override
   Future<SmartFolder> saveSmartFolder(SmartFolder folder) async {
+    if (failSaveSmartFolder) throw StateError('database is locked');
     final trimmed = folder.name.trim();
     if (trimmed.isEmpty) {
       throw ArgumentError.value(
@@ -2139,6 +2162,19 @@ class FakeUploads implements UploadService {
 class FakeShareDrive implements DriveApiClient {
   @override
   Future<bool> isFolderEmpty(String folderId) async => true;
+
+  /// Live Drive state by id; ids not listed are present and not trashed.
+  final Map<String, DriveItemState?> items = <String, DriveItemState?>{};
+
+  @override
+  Future<DriveItemState?> get(String fileId) async => items.containsKey(fileId)
+      ? items[fileId]
+      : const DriveItemState(
+          name: '',
+          parents: <String>[],
+          trashed: false,
+          starred: false,
+        );
   final Map<String, List<DrivePermission>> people =
       <String, List<DrivePermission>>{};
   final List<String> calls = <String>[];

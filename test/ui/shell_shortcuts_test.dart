@@ -1,0 +1,494 @@
+import 'dart:async';
+
+import 'package:drive_glass/core/commands/command_registry.dart';
+import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/data/file_operations_service.dart';
+import 'package:drive_glass/data/smart_folder_rules.dart';
+import 'package:drive_glass/data/task_centre.dart';
+import 'package:drive_glass/ui/state/gallery_controller.dart';
+import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
+import 'package:drive_glass/ui/widgets/bulk_rename_dialog.dart';
+import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
+import 'package:drive_glass/ui/widgets/settings_sheet.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'fakes.dart';
+
+void main() {
+  late FakeDriveLibraryService lib;
+  late FakeHostPlatformBridge host;
+  late TaskCentre centre;
+  late FakeFileOps ops;
+  late FakeUploads uploads;
+  late GalleryController c;
+  String clipboard = '';
+
+  Future<void> pumpShell(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        switch (call.method) {
+          case 'Clipboard.getData':
+            return <String, Object?>{'text': clipboard};
+          case 'Clipboard.hasStrings':
+            return <String, Object?>{'value': clipboard.isNotEmpty};
+          case 'Clipboard.setData':
+            clipboard =
+                (call.arguments as Map<Object?, Object?>)['text']! as String;
+            return null;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    lib = FakeDriveLibraryService();
+    host = FakeHostPlatformBridge();
+    centre = TaskCentre(runners: const []);
+    ops = FakeFileOps();
+    uploads = FakeUploads();
+    c = GalleryController(
+      libraryService: lib,
+      hostBridge: host,
+      mountController: FakeMountController(),
+      taskCentre: centre,
+      createFileServices: () =>
+          (ops: ops, uploads: uploads, drive: FakeShareDrive()),
+      chooseUploadItems: () async => <String>['/tmp/clip.mov'],
+    );
+    addTearDown(() async {
+      c.dispose();
+      centre.dispose();
+      await lib.dispose();
+      await host.dispose();
+    });
+    unawaited(c.initialize());
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF007AFF),
+        ),
+        home: ListenableBuilder(
+          listenable: c,
+          builder: (context, _) =>
+              DriveGlassShell(controller: c, hostBridge: host),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> cmd(WidgetTester tester, LogicalKeyboardKey key) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(key);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+  }
+
+  EditableText searchField(WidgetTester tester) => tester.widget<EditableText>(
+    find.descendant(
+      of: find.byKey(const Key('toolbar_search_field')),
+      matching: find.byType(EditableText),
+    ),
+  );
+
+  testWidgets(
+    'U-01: Cmd+V and Cmd+A reach a focused text field',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      await pumpShell(tester);
+      await tester.tap(find.byKey(const Key('toolbar_search_field')));
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'search');
+      clipboard = 'sunrise';
+      await cmd(tester, LogicalKeyboardKey.keyV);
+      expect(searchField(tester).controller.text, 'sunrise');
+
+      await cmd(tester, LogicalKeyboardKey.keyA);
+      final sel = searchField(tester).controller.selection;
+      expect((sel.start, sel.end), (0, 'sunrise'.length));
+      expect(c.selection.isEmpty, isTrue);
+    },
+  );
+
+  PlatformMenuItem? menuItem(WidgetTester tester, String label) {
+    PlatformMenuItem? find0(List<PlatformMenuItem> items) {
+      for (final i in items) {
+        if (i is PlatformMenu) {
+          final hit = find0(i.menus);
+          if (hit != null) return hit;
+        } else if (i is PlatformMenuItemGroup) {
+          final hit = find0(i.members);
+          if (hit != null) return hit;
+        } else if (i.label == label) {
+          return i;
+        }
+      }
+      return null;
+    }
+
+    return find0(
+      tester.widget<PlatformMenuBar>(find.byType(PlatformMenuBar)).menus,
+    );
+  }
+
+  Future<void> key(
+    WidgetTester tester,
+    LogicalKeyboardKey k, {
+    bool meta = false,
+    bool shift = false,
+    bool alt = false,
+  }) async {
+    if (meta) await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    if (alt) await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(k);
+    if (alt) await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    if (meta) await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('U-02: Bulk Rename keeps its files; Cmd+2 does not switch '
+      'tabs behind it', (tester) async {
+    await pumpShell(tester);
+    c.newTab();
+    c.selectTab(0);
+    await tester.pumpAndSettle();
+    c.selectItem('vid_root_4k');
+    c.selectItem('vid_root_portrait', toggle: true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('preview_bulk_rename_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Bulk Rename (2 items)'), findsOneWidget);
+
+    await key(tester, LogicalKeyboardKey.digit2, meta: true);
+    expect(c.activeTabIndex, 0);
+
+    c.selectItem('vid_root_4k');
+    await tester.pumpAndSettle();
+    expect(find.text('Bulk Rename (2 items)'), findsOneWidget);
+  });
+
+  testWidgets('U-02: menu items do nothing while a modal is open', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    await key(tester, LogicalKeyboardKey.keyT, meta: true, alt: true);
+    expect(find.byKey(const Key('task_panel')), findsOneWidget);
+    menuItem(tester, 'Select All')!.onSelected!();
+    await tester.pumpAndSettle();
+    expect(c.selection.isEmpty, isTrue);
+    // The shortcut that closes the open modal still works.
+    await key(tester, LogicalKeyboardKey.keyT, meta: true, alt: true);
+    expect(find.byKey(const Key('task_panel')), findsNothing);
+  });
+
+  testWidgets('U-03: palette runs commands after it lets go of focus and '
+      'does not list itself', (tester) async {
+    await pumpShell(tester);
+    await key(tester, LogicalKeyboardKey.keyK, meta: true);
+    await tester.enterText(
+      find.byKey(const Key('command_palette_search_field')),
+      'Command Palette',
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('command_palette_item_app.commandPalette')),
+      findsNothing,
+    );
+    await tester.enterText(
+      find.byKey(const Key('command_palette_search_field')),
+      'Select All',
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('command_palette_surface')), findsNothing);
+    expect(c.selection.length, 4);
+  });
+
+  testWidgets('U-08: held Return opens once; arrows go to a focused control',
+      (tester) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(host.openedInPlayerCalls, hasLength(1));
+
+    Focus.of(
+      tester.element(find.byKey(const Key('sidebar_resize_handle'))),
+    ).requestFocus();
+    await tester.pump();
+    await key(tester, LogicalKeyboardKey.arrowDown);
+    expect(c.selectedIds, <String>['vid_root_4k']);
+  });
+
+  testWidgets('S-13: Cmd+A selects folders too when only files are selected',
+      (tester) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    c.selectItem('vid_root_portrait', toggle: true);
+    await tester.pumpAndSettle();
+    await key(tester, LogicalKeyboardKey.keyA, meta: true);
+    expect(c.selection.length, 4);
+    await key(tester, LogicalKeyboardKey.keyA, meta: true);
+    expect(c.selection.isEmpty, isTrue);
+  });
+
+  testWidgets('S-11: a lone folder can be opened but not bulk renamed', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    final registry = CommandRegistry(
+      controller: c,
+      onFocusSearch: () {},
+      isEditingText: () => false,
+      onOpenBulkRename: () {},
+    );
+    AppCommand command(String id) =>
+        registry.getCommands().firstWhere((x) => x.id == id);
+    c.selectItem('folder_trips');
+    await tester.pumpAndSettle();
+    expect(command('edit.bulkRename').enabled, isFalse);
+    expect(command('file.toggleStar').enabled, isFalse);
+    expect(command('file.download').enabled, isFalse);
+    expect(command('edit.copyPath').enabled, isFalse);
+    await key(tester, LogicalKeyboardKey.keyO, meta: true);
+    expect(c.query.folderId, 'folder_trips');
+  });
+
+  testWidgets('S-10: Cmd+Backspace trashes, Cmd+Z undoes, Shift+Cmd+Z redoes, '
+      'Shift+Cmd+N adds a folder', (tester) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    await tester.pumpAndSettle();
+    await key(tester, LogicalKeyboardKey.backspace, meta: true);
+    expect(ops.calls.last, 'trash vid_root_4k');
+    expect(menuItem(tester, 'Undo Rename'), isNotNull);
+    await key(tester, LogicalKeyboardKey.keyZ, meta: true);
+    expect(ops.calls.last, 'undo');
+    await key(tester, LogicalKeyboardKey.keyZ, meta: true, shift: true);
+    expect(ops.calls.last, 'redo');
+    await key(tester, LogicalKeyboardKey.keyN, meta: true, shift: true);
+    expect(ops.calls.last, startsWith('newFolder '));
+  });
+
+  testWidgets('S-10: Cmd+Z in a text field stays with the field', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    ops.canUndo = true;
+    await tester.tap(find.byKey(const Key('toolbar_search_field')));
+    await tester.pumpAndSettle();
+    await key(tester, LogicalKeyboardKey.keyZ, meta: true);
+    expect(ops.calls, isNot(contains('undo')));
+  });
+
+  NameConflict conflictFor(String name) => NameConflict(
+    name: name,
+    destFolderId: 'root',
+    existingId: 'vid_root_4k',
+    existingIsFolder: false,
+    incomingIsFolder: false,
+    remaining: 0,
+  );
+
+  testWidgets('F-06: a second conflict waits for the first; the open modal '
+      'survives', (tester) async {
+    await pumpShell(tester);
+    c.toggleSettings();
+    await tester.pumpAndSettle();
+    final settings = tester.state(find.byType(SettingsSheet));
+
+    ConflictChoice? first;
+    var firstDone = false;
+    unawaited(
+      c.resolveConflict(conflictFor('a.mov')).then((v) {
+        first = v;
+        firstDone = true;
+      }),
+    );
+    await tester.pumpAndSettle();
+    final second = c.resolveConflict(conflictFor('b.mov'));
+    await tester.pumpAndSettle();
+    expect(firstDone, isFalse, reason: 'the first prompt must not be cancelled');
+    expect(find.text('"a.mov" already exists'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('conflict_replace')));
+    await tester.pumpAndSettle();
+    expect(first, (action: ConflictAction.replace, applyToAll: false));
+    expect(find.text('"b.mov" already exists'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('conflict_skip')));
+    await tester.pumpAndSettle();
+    expect(await second, (action: ConflictAction.skip, applyToAll: false));
+
+    expect(find.byKey(const Key('conflict_dialog')), findsNothing);
+    expect(identical(tester.state(find.byType(SettingsSheet)), settings), isTrue);
+  });
+
+  testWidgets('F-08: toasts paint above the modal scrim', (tester) async {
+    await pumpShell(tester);
+    c.toggleSettings();
+    await tester.pumpAndSettle();
+    c.showToast('Apply failed', isError: true);
+    await tester.pumpAndSettle();
+    // Render children are visited in paint order.
+    final order = <RenderObject>[];
+    void walk(RenderObject r) {
+      order.add(r);
+      r.visitChildren(walk);
+    }
+
+    walk(tester.binding.renderViews.first);
+    final scrim = order.indexOf(
+      tester.renderObject(find.byKey(const Key('modal_scrim'))),
+    );
+    final toast = order.indexOf(tester.renderObject(find.text('Apply failed')));
+    expect(scrim, isNonNegative);
+    expect(toast, greaterThan(scrim));
+    expect(c.settingsOpen, isTrue);
+  });
+
+  testWidgets('S-04: drops and pastes go through the upload service', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    host.emitDroppedFiles(<String>['/tmp/new.mov']);
+    await tester.pumpAndSettle();
+    expect(uploads.plans.single.$1, <String>['/tmp/new.mov']);
+
+    host.pasteboardFiles = <String>['/tmp/pasted.mov'];
+    await c.pasteFilesFromPasteboard();
+    await tester.pumpAndSettle();
+    expect(uploads.plans.last.$1, <String>['/tmp/pasted.mov']);
+
+    // Trash has no destination: refused, nothing copied into My Drive.
+    c.selectScope(LibraryScope.trash);
+    await tester.pumpAndSettle();
+    host.emitDroppedFiles(<String>['/tmp/trash.mov']);
+    await tester.pumpAndSettle();
+    expect(uploads.plans, hasLength(2));
+    expect(lib.uploadedFileBatches, isEmpty);
+    expect(find.textContaining('to upload'), findsOneWidget);
+  });
+
+  testWidgets('F-10: a failed Smart Folder save keeps the dialog open', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    menuItem(tester, 'New Smart Folder…')!.onSelected!();
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('smart_folder_name_field')),
+      'Clips',
+    );
+    lib.failSaveSmartFolder = true;
+    await tester.tap(find.byKey(const Key('smart_folder_save_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('smart_folder_name_field')), findsOneWidget);
+    expect(find.text('Clips'), findsWidgets);
+  });
+
+  testWidgets('F-11: Bulk Rename undo reports the real result', (tester) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    c.selectItem('vid_root_portrait', toggle: true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('preview_bulk_rename_button')));
+    await tester.pumpAndSettle();
+    final dialog = tester.widget<BulkRenameDialog>(
+      find.byType(BulkRenameDialog),
+    );
+    // Nothing to undo yet: the shell must hand the dialog `false`.
+    final Object? result = await (dialog.onUndo() as Future<Object?>);
+    expect(result, isFalse);
+  });
+
+  testWidgets('U-12: deleting a smart folder offers Undo', (tester) async {
+    await pumpShell(tester);
+    final saved = await c.saveSmartFolder(
+      const SmartFolder(name: 'Clips', rules: SmartFolderGroup()),
+    );
+    await tester.pumpAndSettle();
+    await c.deleteSmartFolder(saved!.id!);
+    await tester.pumpAndSettle();
+    expect(c.smartFolders, isEmpty);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(c.smartFolders.map((f) => f.name), <String>['Clips']);
+  });
+
+  testWidgets('F-06: Esc answers the conflict, not the dialog under it', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    c.selectItem('vid_root_portrait', toggle: true);
+    await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('preview_bulk_rename_button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('bulk_rename_prefix_field')),
+      'draft_',
+    );
+    await tester.pumpAndSettle();
+    final answer = c.resolveConflict(conflictFor('a.mov'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await answer, isNull);
+    expect(find.byKey(const Key('conflict_dialog')), findsNothing);
+    expect(find.byKey(const Key('bulk_rename_prefix_field')), findsOneWidget);
+    expect(find.text('draft_'), findsOneWidget);
+    expect(
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<BulkRenameDialog>(),
+      isNotNull,
+      reason: 'focus goes back to the dialog underneath',
+    );
+  });
+
+  testWidgets('S-10: menu Undo and Move to Trash leave a focused text field '
+      'alone; palette menu item waits behind a modal', (tester) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    ops.canUndo = true;
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('toolbar_search_field')));
+    await tester.pumpAndSettle();
+    menuItem(tester, 'Move to Trash')!.onSelected!();
+    menuItem(tester, 'Undo Rename')!.onSelected!();
+    await tester.pumpAndSettle();
+    expect(ops.calls, isEmpty);
+
+    await key(tester, LogicalKeyboardKey.keyT, meta: true, alt: true);
+    expect(find.byKey(const Key('task_panel')), findsOneWidget);
+    menuItem(tester, 'Command Palette…')!.onSelected!();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('command_palette_surface')), findsNothing);
+    expect(find.byKey(const Key('task_panel')), findsOneWidget);
+  });
+}

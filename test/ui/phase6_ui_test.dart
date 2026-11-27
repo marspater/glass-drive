@@ -761,6 +761,7 @@ void main() {
             .getSize(find.byKey(const Key('preview_panel_container')))
             .width;
         expect(widenedPreviewWidth, greaterThan(initialPreviewWidth + 30));
+        await tester.pump(const Duration(milliseconds: 500)); // save debounce
         expect(
           env.library.savedUiPreferencesCalls.last.previewPanelWidth,
           closeTo(widenedPreviewWidth, 1.0),

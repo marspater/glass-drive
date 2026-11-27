@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/platform/host_platform_bridge.dart';
 import '../core/platform/macos_mount_controller.dart';
@@ -155,19 +156,30 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
     final mount = _mountController;
     // Real DB, rc socket and pmset only for the real app; injected services
     // (tests) get an in-memory centre on the legacy downloader path.
+    Object? dbError;
     if (_ownsLibraryService) {
       if (mount is MacosMountController) {
         _rc = RcloneRcClient(mount.rcSocketPath);
       }
-      _taskDb = openLibraryDatabase(
-        p.join(
-          requireHomeDir(),
-          'Library',
-          'Application Support',
-          'DriveGallery',
-          'library.db',
-        ),
-      );
+      // A locked or corrupt DB falls back to the in-memory task centre.
+      try {
+        _taskDb = openLibraryDatabase(
+          p.join(
+            requireHomeDir(),
+            'Library',
+            'Application Support',
+            'DriveGallery',
+            'library.db',
+          ),
+        );
+      } catch (e) {
+        dbError = e;
+        AppLogger.instance.error(
+          'DriveGlassApp',
+          'Library database open failed',
+          e,
+        );
+      }
     }
     final transfers = TransferRunner(rc: _rc, legacy: _libraryService);
     // One gate for every Drive call: thumbnails, the task centre, file ops.
@@ -230,6 +242,10 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
           : null,
       initialThemeMode: widget.themeMode,
     );
+    if (dbError != null) {
+      _controller.app.initError =
+          'Could not open the library database: $dbError';
+    }
     if (_ownsLibraryService && rc != null) {
       final source = _netPath = NetworkPathSource();
       _netWatch = NetworkWatch(

@@ -509,7 +509,9 @@ void main() {
         ]);
         expect(env.host.quickLookFilesCalls.single.initialIndex, 1);
 
-        // ⌘A when all selected toggles Deselect All, so Space does nothing.
+        // ⌘A adds the folders; a second ⌘A deselects all, so Space does
+        // nothing.
+        await sendShortcut(tester, LogicalKeyboardKey.keyA, meta: true);
         await sendShortcut(tester, LogicalKeyboardKey.keyA, meta: true);
         await tester.sendKeyEvent(LogicalKeyboardKey.space);
         await tester.pumpAndSettle();
@@ -694,13 +696,18 @@ void main() {
         env.library.emitSyncStatus(const SyncStatus(phase: SyncPhase.done));
         await tester.pumpAndSettle();
 
-        // ⌘= / ⌘- / ⌘0 -> Adjust & reset thumbnail size (persisted).
+        // ⌘= / ⌘- / ⌘0 -> Adjust & reset thumbnail size (persisted after
+        // the save debounce).
+        const debounce = Duration(milliseconds: 500);
         await sendShortcut(tester, LogicalKeyboardKey.equal, meta: true);
+        await tester.pump(debounce);
         expect((await env.library.getUiPreferences()).cardMinWidth, 264.0);
         await sendShortcut(tester, LogicalKeyboardKey.minus, meta: true);
+        await tester.pump(debounce);
         expect((await env.library.getUiPreferences()).cardMinWidth, 240.0);
         await sendShortcut(tester, LogicalKeyboardKey.equal, meta: true);
         await sendShortcut(tester, LogicalKeyboardKey.digit0, meta: true);
+        await tester.pump(debounce);
         expect(
           (await env.library.getUiPreferences()).cardMinWidth,
           GalleryController.defaultCardWidth,
