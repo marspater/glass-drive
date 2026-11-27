@@ -492,7 +492,16 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
             await ids(
               const FileQuery(scope: LibraryScope.allFiles, limit: 100),
             ),
-            <String>['doc1', 'img1', 'v1', 'v2', 'v3'],
+            <String>['doc1', 'img1', 'v1'],
+          );
+          expect(
+            await ids(
+              const FileQuery(
+                scope: LibraryScope.allFiles,
+                folderId: 'f_japan',
+              ),
+            ),
+            <String>['v2', 'v3'],
           );
         },
       );

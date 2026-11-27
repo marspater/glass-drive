@@ -478,6 +478,8 @@ class FakeDriveLibraryService implements DriveLibraryService {
           a.width * a.height,
         ),
         VideoSort.openedDesc => b.lastOpened.compareTo(a.lastOpened),
+        VideoSort.kindAsc => a.mimeType.compareTo(b.mimeType),
+        VideoSort.kindDesc => b.mimeType.compareTo(a.mimeType),
       },
     );
 
