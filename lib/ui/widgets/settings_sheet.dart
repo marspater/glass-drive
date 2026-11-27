@@ -1173,6 +1173,41 @@ class _SettingsSheetState extends State<SettingsSheet> {
                 _updateDraft(_draft.copyWith(autoSyncOnLaunch: v)),
           ),
         ),
+        const SizedBox(height: GlassSpace.md),
+        // Applies at once: view options are not part of the Apply draft.
+        _SettingsSectionCard(
+          title: 'Display Density',
+          palette: palette,
+          child: ValueListenableBuilder<GlassDensity>(
+            valueListenable: widget.controller.density,
+            builder: (context, density, _) => Container(
+              padding: const EdgeInsets.all(GlassSpace.xs),
+              decoration: BoxDecoration(
+                color: palette.controlSurface,
+                borderRadius: BorderRadius.circular(GlassRadii.menu),
+                border: Border.all(color: palette.hairlineBorder, width: 0.75),
+              ),
+              child: Row(
+                children: <Widget>[
+                  for (final d in GlassDensity.values)
+                    Expanded(
+                      child: GlassPill(
+                        key: Key('settings_density_${d.name}'),
+                        borderless: true,
+                        radius: GlassRadii.control,
+                        label: switch (d) {
+                          GlassDensity.comfortable => 'Comfortable',
+                          GlassDensity.compact => 'Compact',
+                        },
+                        active: density == d,
+                        onTap: () => widget.controller.setDensity(d),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }

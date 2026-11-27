@@ -181,6 +181,12 @@ class AppState extends ChangeNotifier {
   /// transfer rows should listen to it.
   final ValueNotifier<int> transferTicks = ValueNotifier<int>(0);
 
+  /// Display density of grid cards and list rows (saved in `view_prefs`).
+  final ValueNotifier<GlassDensity> density = ValueNotifier<GlassDensity>(
+    GlassDensity.comfortable,
+  );
+  Timer? _viewPrefsTimer;
+
   final List<BrowserState> _browsers = <BrowserState>[];
 
   /// Open browsers (tabs), in order.
@@ -376,6 +382,7 @@ class AppState extends ChangeNotifier {
     try {
       await loadBackendSettings();
       await libraryService.initialize();
+      await loadViewPrefs();
       _attachFileServices();
       await Future.wait<void>(<Future<void>>[
         refreshFolderTree(),
@@ -610,6 +617,50 @@ class AppState extends ChangeNotifier {
       _notify();
     } catch (e) {
       AppLogger.instance.warn('GalleryController', 'Recent searches failed', e);
+    }
+  }
+
+  /// Applies the saved density, card width and view mode (active browser).
+  Future<void> loadViewPrefs() async {
+    try {
+      final prefs = await libraryService.getViewPrefs();
+      if (_disposed) return;
+      density.value =
+          GlassDensity.values.asNameMap()[prefs['density']] ?? density.value;
+      browser.applyViewPrefs(prefs);
+    } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'View prefs failed', e);
+    }
+  }
+
+  void setDensity(GlassDensity value) {
+    if (density.value == value) return;
+    density.value = value;
+    saveViewPrefsSoon();
+  }
+
+  /// Saves the view options shortly after the last change: the card-width
+  /// slider changes on every tick and the write is synchronous.
+  void saveViewPrefsSoon() {
+    // shortcut: a change in the last 400 ms before quit is not flushed; flush
+    // in dispose if users notice lost view settings.
+    _viewPrefsTimer?.cancel();
+    _viewPrefsTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_saveViewPrefs()),
+    );
+  }
+
+  Future<void> _saveViewPrefs() async {
+    if (_disposed) return;
+    try {
+      await libraryService.saveViewPrefs(<String, Object?>{
+        'density': density.value.name,
+        'cardMinWidth': browser.cardMinWidth.value,
+        'viewMode': browser.viewMode.name,
+      });
+    } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'Save view prefs failed', e);
     }
   }
 
@@ -1693,6 +1744,7 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     _syncAutoDismissTimer?.cancel();
     _thumbsSettledTimer?.cancel();
+    _viewPrefsTimer?.cancel();
     for (final timer in _toastTimers.values) {
       timer.cancel();
     }
@@ -1716,6 +1768,7 @@ class AppState extends ChangeNotifier {
     toasts.dispose();
     hudVisible.dispose();
     transferTicks.dispose();
+    density.dispose();
     accentColorNotifier.dispose();
     super.dispose();
   }

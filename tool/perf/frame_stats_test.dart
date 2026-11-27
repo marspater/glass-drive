@@ -27,4 +27,21 @@ void main() {
     expect((s['frame']! as Map<String, double>)['max'], 30);
     expect((s['build']! as Map<String, double>)['max'], 20);
   });
+
+  test('summarizeFrames sums build and raster per frame', () {
+    // Sums: 12, 23, 35, 2 -> two of four fit the 16.7 ms budget.
+    final s = summarizeFrames(<double>[2, 20, 5, 1], <double>[10, 3, 30, 1]);
+    expect((s['frame_sum']! as Map<String, double>)['max'], 35);
+    expect((s['frame_sum']! as Map<String, double>)['p50'], 12);
+    expect(s['under_budget_sum_pct'], 50.0);
+    // Each thread fits alone (10 + 10), the sum does not.
+    expect(
+      summarizeFrames(<double>[10], <double>[10])['under_budget_sum_pct'],
+      0.0,
+    );
+    expect(
+      summarizeFrames(<double>[], <double>[])['under_budget_sum_pct'],
+      0.0,
+    );
+  });
 }

@@ -11,6 +11,7 @@ import '../../data/file_operations_service.dart';
 import '../../data/task_centre.dart';
 import '../../data/transfer_runner.dart';
 import '../../data/upload_service.dart';
+import '../theme/glass_tokens.dart';
 import '../widgets/main_pane_header.dart' show HeaderModifiedFilter;
 import 'app_state.dart';
 import 'browser_state.dart';
@@ -138,6 +139,9 @@ class GalleryController extends ChangeNotifier {
   List<String> get recentSearches => app.recentSearches;
   bool get searchPopoverOpen => browser.searchPopoverOpen;
   double get cardMinWidth => browser.cardMinWidth.value;
+
+  /// Display density of grid cards and list rows.
+  ValueNotifier<GlassDensity> get density => app.density;
 
   /// Shim over [selection]'s focus: its index in [videos], if it is a file.
   int? get selectedVideoIndex => browser.selectedVideoIndex;
@@ -290,6 +294,7 @@ class GalleryController extends ChangeNotifier {
   void closeDetails() => browser.closeDetails();
   void setViewMode(GalleryViewMode mode) => browser.setViewMode(mode);
   void toggleViewMode() => browser.toggleViewMode();
+  void setDensity(GlassDensity value) => app.setDensity(value);
 
   /// The header's Type chip.
   void setKindFilter(FileKindFilter kind) => browser.setKindFilter(kind);

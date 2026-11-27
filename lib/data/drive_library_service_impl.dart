@@ -305,6 +305,14 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
+  Future<Map<String, Object?>> getViewPrefs() async => _db.getViewPrefs();
+
+  @override
+  Future<void> saveViewPrefs(Map<String, Object?> prefs) async {
+    _db.saveViewPrefs(prefs);
+  }
+
+  @override
   Future<void> dispose() async {
     _disposed = true;
     _pollTimer?.cancel();

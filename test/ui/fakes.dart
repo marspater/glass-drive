@@ -388,9 +388,25 @@ class FakeDriveLibraryService implements DriveLibraryService {
     );
   }
 
+  /// While set and not completed, queries wait on it (to hold results back).
+  Completer<void>? queryGate;
+
+  /// The saved view options (`view_prefs`).
+  Map<String, Object?> viewPrefs = <String, Object?>{};
+
+  @override
+  Future<Map<String, Object?>> getViewPrefs() async =>
+      Map<String, Object?>.of(viewPrefs);
+
+  @override
+  Future<void> saveViewPrefs(Map<String, Object?> prefs) async {
+    viewPrefs = Map<String, Object?>.of(prefs);
+  }
+
   @override
   Future<FileQueryResult> queryFiles(FileQuery query) async {
     recordedQueries.add(query);
+    await queryGate?.future;
 
     final breadcrumbs = _buildBreadcrumbs(query);
     final subfolders = _buildSubfolders(query);

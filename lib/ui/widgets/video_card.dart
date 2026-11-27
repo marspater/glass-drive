@@ -41,9 +41,11 @@ class VideoGridCard extends StatefulWidget {
     required this.onCopyPath,
     required this.onOpenInDriveWeb,
     required this.onSelect,
+    this.density = GlassDensity.comfortable,
   });
 
   final DriveFile video;
+  final GlassDensity density;
   final String thumbsDirPath;
   final double targetCardWidth;
   final bool selected;
@@ -525,11 +527,11 @@ class _VideoGridCardState extends State<VideoGridCard> {
                     ),
                     Expanded(
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(
+                        padding: EdgeInsets.fromLTRB(
                           GlassSpace.md,
-                          GlassSpace.smPlus,
+                          widget.density.metaInset,
                           GlassSpace.md,
-                          GlassSpace.smPlus,
+                          widget.density.metaInset,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -546,7 +548,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                   palette: palette,
                                 ),
                                 key: Key('video_title_${video.id}'),
-                                maxLines: 2,
+                                maxLines: widget.density.titleLines,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),

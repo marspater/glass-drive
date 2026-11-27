@@ -901,6 +901,32 @@ class LibraryDatabase {
     });
   }
 
+  Map<String, Object?> getViewPrefs() {
+    return withSqliteBusyRetry(() {
+      final rows = _conn.select(
+        "SELECT value FROM meta WHERE key = 'view_prefs'",
+      );
+      final raw = rows.isEmpty ? null : rows.first['value'] as String?;
+      if (raw == null || raw.isEmpty) return const <String, Object?>{};
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, Object?>) return decoded;
+      } catch (_) {
+        // Ignore malformed JSON.
+      }
+      return const <String, Object?>{};
+    });
+  }
+
+  void saveViewPrefs(Map<String, Object?> prefs) {
+    withSqliteBusyRetry(() {
+      _conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES('view_prefs', ?)",
+        [jsonEncode(prefs)],
+      );
+    });
+  }
+
   void close() {
     _db?.close();
     _db = null;

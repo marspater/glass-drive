@@ -45,6 +45,7 @@ class FileListView extends StatelessWidget {
     required this.onOpen,
     this.controller,
     this.asSliver = false,
+    this.rowExtent = rowHeight,
   });
 
   static const double rowHeight = 36;
@@ -57,6 +58,9 @@ class FileListView extends StatelessWidget {
   final ValueChanged<DriveFile> onOpen;
   final ScrollController? controller;
 
+  /// Row height for the display density; [rowHeight] by default.
+  final double rowExtent;
+
   /// Header and rows as slivers, for a [CustomScrollView] that scrolls the
   /// folder cards above them too ([controller] is then unused).
   final bool asSliver;
@@ -68,6 +72,7 @@ class FileListView extends StatelessWidget {
       id: f.id,
       child: _Row(
         file: f,
+        height: rowExtent,
         selected: selection.contains(f.id),
         onTap: () => _tap(f),
         onOpen: () => onOpen(f),
@@ -85,7 +90,7 @@ class FileListView extends StatelessWidget {
           ListenableBuilder(
             listenable: selection,
             builder: (context, _) => SliverFixedExtentList(
-              itemExtent: rowHeight,
+              itemExtent: rowExtent,
               delegate: SliverChildBuilderDelegate(
                 _item,
                 childCount: files.length,
@@ -103,7 +108,7 @@ class FileListView extends StatelessWidget {
             listenable: selection,
             builder: (context, _) => ListView.builder(
               controller: controller,
-              itemExtent: rowHeight,
+              itemExtent: rowExtent,
               itemCount: files.length,
               itemBuilder: _item,
             ),
@@ -227,12 +232,14 @@ class _Header extends StatelessWidget {
 class _Row extends StatefulWidget {
   const _Row({
     required this.file,
+    required this.height,
     required this.selected,
     required this.onTap,
     required this.onOpen,
   });
 
   final DriveFile file;
+  final double height;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onOpen;
@@ -263,7 +270,7 @@ class _RowState extends State<_Row> {
           onTapDown: (_) => widget.onTap(),
           onDoubleTap: widget.onOpen,
           child: Container(
-            height: FileListView.rowHeight,
+            height: widget.height,
             padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
             decoration: BoxDecoration(
               color: widget.selected

@@ -58,13 +58,23 @@ class BrowserState extends ChangeNotifier {
   bool _searchPopoverOpen = false;
   int _gridCrossAxisCount = 4;
   bool _detailsOpen = true;
-  // shortcut: the view mode lives in memory only; persist it with the other
-  // view settings if users ask for it.
+  String? _resultViewKey;
   GalleryViewMode _viewMode = GalleryViewMode.grid;
   HeaderModifiedFilter _modifiedFilter = HeaderModifiedFilter.any;
   bool _disposed = false;
 
   bool get isActive => app.activeBrowser.value == this;
+
+  /// The grid view key (`scope:folderId`) of [q]: scroll offsets and
+  /// skeletons go by it.
+  static String viewKeyOf(FileQuery q) => '${q.scope.name}:${q.folderId}';
+
+  /// The view key of the current query.
+  String get viewKey => viewKeyOf(_query);
+
+  /// The view key of the query [queryResult] came from; differs from
+  /// [viewKey] while a newly opened view's results are on the way.
+  String? get resultViewKey => _resultViewKey;
   FileQuery get query => _query;
   FileQueryResult? get queryResult => _queryResult;
   bool get isLoadingVideos => _isLoadingVideos;
@@ -146,7 +156,8 @@ class BrowserState extends ChangeNotifier {
 
     try {
       final perf = PerfMarks.stopwatch();
-      final result = await app.libraryService.queryFiles(_query);
+      final q = _query;
+      final result = await app.libraryService.queryFiles(q);
       if (perf != null) {
         PerfMarks.mark(
           'query',
@@ -156,6 +167,7 @@ class BrowserState extends ChangeNotifier {
       }
       if (_disposed || token != _queryToken) return;
       _queryResult = result;
+      _resultViewKey = viewKeyOf(q);
       selection.order = <String>[
         for (final f in result.subfolders) f.id,
         for (final f in result.files) f.id,
@@ -309,6 +321,20 @@ class BrowserState extends ChangeNotifier {
     final clamped = width.clamp(minCardWidth, maxCardWidth);
     if ((clamped - cardMinWidth.value).abs() < 0.5) return;
     cardMinWidth.value = clamped;
+    app.saveViewPrefsSoon();
+  }
+
+  /// Applies saved view options without saving them back.
+  void applyViewPrefs(Map<String, Object?> prefs) {
+    final width = prefs['cardMinWidth'];
+    if (width is num) {
+      cardMinWidth.value = width.toDouble().clamp(minCardWidth, maxCardWidth);
+    }
+    final mode = GalleryViewMode.values.asNameMap()[prefs['viewMode']];
+    if (mode != null && mode != _viewMode) {
+      _viewMode = mode;
+      _notify();
+    }
   }
 
   void adjustCardMinWidth(double delta) =>
@@ -383,6 +409,7 @@ class BrowserState extends ChangeNotifier {
     if (_viewMode == mode) return;
     _viewMode = mode;
     _notify();
+    app.saveViewPrefsSoon();
   }
 
   void toggleViewMode() => setViewMode(
