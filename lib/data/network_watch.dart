@@ -20,21 +20,17 @@ class ProbeSkipped implements Exception {
   const ProbeSkipped();
 }
 
-ProbeFailure classifyProbeError(Object e) {
-  if (e is ProbeSkipped) return ProbeFailure.skipped;
+ProbeFailure classifyProbeError(Object e) => switch (e) {
+  ProbeSkipped() => ProbeFailure.skipped,
   // Status 0 is the rc socket timing out or failing; a dead socket is
   // filtered out before the probe.
-  if (e is TimeoutException || (e is RcException && e.status == 0)) {
-    return ProbeFailure.transport;
-  }
-  if (e is RcException && e.status == 401) return ProbeFailure.auth;
-  final m = '$e';
-  if (isNetworkError(m)) return ProbeFailure.transport;
-  if (m.contains('invalid_grant') || RegExp(r'\b401\b').hasMatch(m)) {
-    return ProbeFailure.auth;
-  }
-  return ProbeFailure.other;
-}
+  TimeoutException() || RcException(status: 0) => ProbeFailure.transport,
+  RcException(status: 401) => ProbeFailure.auth,
+  _ when isNetworkError('$e') => ProbeFailure.transport,
+  _ when '$e'.contains('invalid_grant') || RegExp(r'\b401\b').hasMatch('$e') =>
+    ProbeFailure.auth,
+  _ => ProbeFailure.other,
+};
 
 /// Watches the network path and pauses transfers only once a real request
 /// confirms the network is gone, then resumes them when it is back.

@@ -267,8 +267,13 @@ class GlassPill extends StatelessWidget {
         return AnimatedContainer(
           duration: GlassMotion.fast,
           curve: GlassMotion.standard,
-          height: chip ? GlassControl.chipHeight : GlassControl.height,
-          padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
+          constraints: BoxConstraints(
+            minHeight: chip ? GlassControl.chipHeight : GlassControl.height,
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: GlassSpace.smPlus,
+            vertical: GlassSpace.xxs,
+          ),
           decoration: ShapeDecoration(
             color: fill,
             shape: shape,

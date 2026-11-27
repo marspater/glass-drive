@@ -1,0 +1,354 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
+
+import '../core/logging/app_logger.dart';
+import '../core/models/drive_models.dart';
+import '../core/platform/host_platform_bridge.dart';
+import '../core/platform/macos_mount_controller.dart';
+import '../core/platform/network_path.dart';
+import '../core/platform/platform_factory.dart';
+import '../core/platform/power_source.dart';
+import '../core/services/drive_library_service.dart';
+import '../core/tasks/task_models.dart';
+import '../ui/state/gallery_controller.dart';
+import '../ui/widgets/thumbnail_image.dart';
+import 'drive_api_client.dart';
+import 'drive_library_service_impl.dart';
+import 'drive_rate_gate.dart';
+import 'file_operations_service.dart';
+import 'library_database.dart';
+import 'network_watch.dart';
+import 'operation_journal.dart';
+import 'rclone_config.dart';
+import 'rclone_rc_client.dart';
+import 'task_centre.dart';
+import 'task_store.dart';
+import 'thumbnail_fetcher.dart';
+import 'transfer_runner.dart';
+import 'upload_service.dart';
+
+/// The file-operation stack on the library [db], wired to [controller]
+/// (index refresh, conflict prompt, toasts). Call after migrations.
+FileServices buildFileServices({
+  required Database db,
+  required DriveApiClient drive,
+  required TaskCentre tasks,
+  required FileOpRunner runner,
+  required GalleryController controller,
+  required Future<bool> Function() kickSync,
+  RcloneRcClient? rc,
+}) {
+  final c = controller;
+  final ops = FileOperationsService(
+    db: db,
+    journal: OperationJournal(db),
+    drive: drive,
+    tasks: tasks,
+    runner: runner,
+    rc: rc,
+    onIndexChanged: () => unawaited(c.refreshAllAfterSync()),
+    kickSync: kickSync,
+    resolver: c.resolveConflict,
+    onMessage: (m) => c.showToast(m, isError: true),
+  );
+  final uploads = UploadService(
+    db: db,
+    tasks: tasks,
+    settings: () => c.backendSettings,
+    // Replace uploads only once Drive has the old item in the Trash.
+    trashExisting: (id) async {
+      if (!await (await ops.trash([id])).settled) {
+        throw StateError('Could not move the existing item to Trash');
+      }
+    },
+    restoreExisting: (ids) async {
+      if (!await (await ops.restore(ids)).settled) {
+        throw StateError('Could not restore replaced items from Trash');
+      }
+    },
+    onMessage: (m) => c.showToast(m, isError: true),
+    kickSync: kickSync,
+    rc: rc,
+  );
+  return (ops: ops, uploads: uploads, drive: drive);
+}
+
+/// What Settings > Diagnostics reads in the real app. [tokens] is read when
+/// the test runs: the token manager exists only once file services are built.
+DiagnosticsSource buildDiagnosticsSource({
+  RcloneRcClient? rc,
+  NetworkWatch? watch,
+  required GoogleTokenManager? Function() tokens,
+}) => DiagnosticsSource(
+  rc: rc,
+  watch: watch,
+  refreshToken: () async {
+    final t = tokens();
+    if (t == null) throw StateError('Drive token manager not loaded yet');
+    await t.getToken(forceRefresh: true);
+  },
+);
+
+/// Assembles and owns the data-layer services, database, task centre, and
+/// [GalleryController] outside of widget [State].
+class AppBootstrap {
+  AppBootstrap._({
+    required this.libraryService,
+    required this.hostBridge,
+    required this.mountController,
+    required this.controller,
+    required this._taskCentre,
+    required this._ownsLibraryService,
+    required this._requestThumbnail,
+    this._taskDb,
+    this._rc,
+    this._power,
+    this._netPath,
+    this._netWatch,
+  });
+
+  factory AppBootstrap.create({
+    DriveLibraryService? libraryService,
+    HostPlatformBridge? hostBridge,
+    MountController? mountController,
+    ThemeMode? initialThemeMode,
+  }) {
+    final ownsLibraryService = libraryService == null;
+    final lib = libraryService ?? createDriveLibraryService();
+    final bridge = hostBridge ?? createHostPlatformBridge();
+    final mount = mountController ?? createMountController();
+
+    // Real DB, rc socket and pmset only for the real app; injected services
+    // (tests) get an in-memory centre on the legacy downloader path.
+    Object? dbError;
+    Database? taskDb;
+    RcloneRcClient? rc;
+    if (ownsLibraryService) {
+      if (mount is MacosMountController) {
+        rc = RcloneRcClient(mount.rcSocketPath);
+      }
+      // A locked or corrupt DB falls back to the in-memory task centre.
+      try {
+        taskDb = openLibraryDatabase(
+          p.join(
+            requireHomeDir(),
+            'Library',
+            'Application Support',
+            'DriveGallery',
+            'library.db',
+          ),
+        );
+      } catch (e) {
+        dbError = e;
+        AppLogger.instance.error(
+          'DriveGlassApp',
+          'Library database open failed',
+          e,
+        );
+      }
+    }
+
+    final transfers = TransferRunner(rc: rc, legacy: lib);
+    // One gate for every Drive call: thumbnails, the task centre, file ops.
+    final gate = DriveRateGate();
+    void Function(String id)? onThumbUpdated;
+    ThumbnailRunner? thumbs;
+    var phase7Runners = const <TaskRunner>[];
+    if (lib is DriveLibraryServiceImpl) {
+      onThumbUpdated = (id) => ThumbnailImage.thumbnailLanded(
+        thumbsDirPath: lib.thumbsDirPath,
+        videoId: id,
+      );
+      lib.hostBridge = bridge;
+      lib.onThumbnailUpdated = onThumbUpdated;
+      thumbs = lib.createThumbnailRunner(gate)..onLanded = onThumbUpdated;
+      phase7Runners = lib.createPhase7Runners(
+        bridge: bridge,
+        onUpdated: onThumbUpdated,
+      );
+    }
+
+    final real = taskDb != null && lib is DriveLibraryServiceImpl;
+    final opRunner = real ? FileOpRunner() : null;
+    final uploadRunner = real
+        ? TransferRunner(rc: rc, kind: TransferRunner.uploadKind)
+        : null;
+    final taskCentre = TaskCentre(
+      runners: [transfers, ?uploadRunner, ?opRunner, ?thumbs, ...phase7Runners],
+      store: taskDb == null ? null : TaskStore(taskDb),
+      rateGate: gate,
+    );
+
+    void Function(String fileId)? requestThumbnail;
+    if (lib is DriveLibraryServiceImpl) {
+      lib.taskCentre = taskCentre;
+      requestThumbnail = (id) =>
+          enqueueThumbnail(taskCentre, id, TaskClass.interactive);
+    }
+
+    PowerSource? power;
+    if (ownsLibraryService) {
+      power = PowerSource()..start(taskCentre.setOnBattery);
+    }
+
+    GoogleTokenManager? tokens;
+    late final GalleryController controller;
+
+    controller = GalleryController(
+      libraryService: lib,
+      hostBridge: bridge,
+      mountController: mount,
+      taskCentre: taskCentre,
+      transfers: transfers,
+      uploadTransfers: uploadRunner,
+      rcRemountCheck: rc != null && mount is MacosMountController
+          ? () => _rcNeedsRemount(rc!, mount.mountScriptPath)
+          : null,
+      remountCheck: ownsLibraryService && mount is MacosMountController
+          ? mount.needsRemount
+          : null,
+      createFileServices:
+          taskDb != null && opRunner != null && lib is DriveLibraryServiceImpl
+          ? () {
+              final s = controller.backendSettings;
+              // shortcut: a remote or rclone.conf change in Settings reaches
+              // the token manager only after a relaunch; rebuild on change if needed.
+              final drive = DriveApiClient(
+                tokens: tokens = GoogleTokenManager(
+                  rcloneConfPath: s.rcloneConfigPath,
+                  remoteName: s.remoteName.trim().isEmpty
+                      ? 'gdrive'
+                      : s.remoteName.trim(),
+                ),
+                gate: gate,
+              );
+              lib.driveApiClient = drive;
+              return buildFileServices(
+                db: taskDb!,
+                drive: drive,
+                tasks: taskCentre,
+                runner: opRunner,
+                controller: controller,
+                kickSync: () => lib.startSync(quiet: true),
+                rc: rc,
+              );
+            }
+          : null,
+      initialThemeMode: initialThemeMode,
+    );
+
+    if (dbError != null) {
+      controller.app.initError =
+          'Could not open the library database: $dbError';
+    }
+
+    NetworkPathSource? netPath;
+    NetworkWatch? netWatch;
+    if (ownsLibraryService && rc != null) {
+      final rcClient = rc;
+      final source = netPath = NetworkPathSource();
+      netWatch = NetworkWatch(
+        paths: source.paths,
+        probe: () => _probeRemote(rcClient, controller),
+        tasks: taskCentre,
+        progressOf: (id) =>
+            transfers.progressOf(id) ?? uploadRunner?.progressOf(id),
+        refreshToken: () async => tokens?.getToken(),
+        pollPath: source.pollNow,
+        onOnline: () =>
+            unawaited(controller.app.retryPendingUploadRestorations()),
+      );
+      source.start();
+    }
+
+    if (ownsLibraryService) {
+      controller.diagnostics = buildDiagnosticsSource(
+        rc: rc,
+        watch: netWatch,
+        tokens: () => tokens,
+      );
+    }
+
+    unawaited(controller.initialize());
+
+    return AppBootstrap._(
+      libraryService: lib,
+      hostBridge: bridge,
+      mountController: mount,
+      controller: controller,
+      taskCentre: taskCentre,
+      ownsLibraryService: ownsLibraryService,
+      requestThumbnail: requestThumbnail,
+      taskDb: taskDb,
+      rc: rc,
+      power: power,
+      netPath: netPath,
+      netWatch: netWatch,
+    );
+  }
+
+  final DriveLibraryService libraryService;
+  final HostPlatformBridge hostBridge;
+  final MountController mountController;
+  final GalleryController controller;
+  final TaskCentre _taskCentre;
+  final bool _ownsLibraryService;
+  final void Function(String fileId)? _requestThumbnail;
+  final Database? _taskDb;
+  final RcloneRcClient? _rc;
+  final PowerSource? _power;
+  final NetworkPathSource? _netPath;
+  final NetworkWatch? _netWatch;
+
+  void Function(String fileId)? get requestThumbnail => _requestThumbnail;
+
+  /// One read-only Drive call through rclone's own network path and auth.
+  static Future<void> _probeRemote(
+    RcloneRcClient rc,
+    GalleryController controller,
+  ) async {
+    // A dead socket says nothing about the network; leave the queue alone.
+    if (!await rc.isAvailable()) throw const ProbeSkipped();
+    final name = controller.backendSettings.remoteName.trim();
+    await rc.call('operations/about', {
+      'fs': '${name.isEmpty ? 'gdrive' : name}:',
+    }, NetworkWatch.probeTimeout);
+  }
+
+  static Future<bool> _rcNeedsRemount(
+    RcloneRcClient rc,
+    String scriptPath,
+  ) async {
+    if (await rc.isAvailable()) return false;
+    try {
+      final script = await File(scriptPath).readAsString();
+      return !RegExp(
+        r'(?:^|\s)--rc(?:\s|\\|$)',
+        multiLine: true,
+      ).hasMatch(script);
+    } on FileSystemException {
+      return false; // no script yet: the first Apply writes one with rc
+    }
+  }
+
+  void dispose() {
+    controller.dispose();
+    _power?.dispose();
+    _netWatch?.dispose();
+    _netPath?.dispose();
+    final lib = libraryService;
+    if (lib is DriveLibraryServiceImpl && lib.taskCentre == _taskCentre) {
+      lib.taskCentre = null;
+    }
+    _taskCentre.dispose();
+    _rc?.close();
+    _taskDb?.close();
+    if (_ownsLibraryService) {
+      unawaited(libraryService.dispose());
+    }
+  }
+}

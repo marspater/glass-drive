@@ -44,42 +44,39 @@ class _SyncIsolateArgs {
 /// Classifies a sync exception into a structured [SyncErrorKind] and optional recovery command.
 ({SyncErrorKind kind, String? recoveryActionLabel, String? recoveryCommand})
 classifySyncError(Object error, {String remoteName = 'gdrive'}) {
-  if (error is OAuthExpiredException) {
-    return (
-      kind: SyncErrorKind.oauthExpired,
-      recoveryActionLabel: 'Reconnect Google Drive',
-      recoveryCommand: error.recoveryCommand,
-    );
-  }
-  if (error is ConfigMissingException) {
-    return (
-      kind: SyncErrorKind.configMissing,
-      recoveryActionLabel: null,
-      recoveryCommand: null,
-    );
-  }
-  if (error is DriveRateLimitException) {
-    return (
-      kind: SyncErrorKind.rateLimited,
-      recoveryActionLabel: null,
-      recoveryCommand: null,
-    );
-  }
-  if (error is SocketException ||
-      error is TimeoutException ||
-      error is HandshakeException) {
-    return (
-      kind: SyncErrorKind.networkOffline,
-      recoveryActionLabel: null,
-      recoveryCommand: null,
-    );
-  }
-  if (isSqliteBusyError(error)) {
-    return (
-      kind: SyncErrorKind.sqliteBusy,
-      recoveryActionLabel: null,
-      recoveryCommand: null,
-    );
+  switch (error) {
+    case OAuthExpiredException(:final recoveryCommand):
+      return (
+        kind: SyncErrorKind.oauthExpired,
+        recoveryActionLabel: 'Reconnect Google Drive',
+        recoveryCommand: recoveryCommand,
+      );
+    case ConfigMissingException():
+      return (
+        kind: SyncErrorKind.configMissing,
+        recoveryActionLabel: null,
+        recoveryCommand: null,
+      );
+    case DriveRateLimitException():
+      return (
+        kind: SyncErrorKind.rateLimited,
+        recoveryActionLabel: null,
+        recoveryCommand: null,
+      );
+    case SocketException() || TimeoutException() || HandshakeException():
+      return (
+        kind: SyncErrorKind.networkOffline,
+        recoveryActionLabel: null,
+        recoveryCommand: null,
+      );
+    case final e when isSqliteBusyError(e):
+      return (
+        kind: SyncErrorKind.sqliteBusy,
+        recoveryActionLabel: null,
+        recoveryCommand: null,
+      );
+    default:
+      break;
   }
   final msg = error.toString().toLowerCase();
   if (msg.contains('invalid_grant') ||

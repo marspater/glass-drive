@@ -57,7 +57,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
             hostBridge: widget.hostBridge,
             variant: GlassVariant.popover,
             elevated: true,
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(GlassSpace.lgPlus),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -106,9 +106,11 @@ class _ConflictDialogState extends State<ConflictDialog> {
                             color: _all ? palette.accent : palette.textTertiary,
                           ),
                           const SizedBox(width: GlassSpace.sm),
-                          line(
-                            'Apply to all (${widget.remaining} more)',
-                            palette.textPrimary,
+                          Flexible(
+                            child: line(
+                              'Apply to all (${widget.remaining} more)',
+                              palette.textPrimary,
+                            ),
                           ),
                         ],
                       ),

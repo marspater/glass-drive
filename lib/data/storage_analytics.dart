@@ -324,13 +324,13 @@ class StorageAnalyticsService {
     final raw = _readMeta(driveQuotaMetaKey);
     if (raw == null || raw.isEmpty) return null;
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        return DriveStorageQuota.fromJson(decoded);
-      }
-      if (decoded is Map) {
-        return DriveStorageQuota.fromJson(decoded.cast<String, dynamic>());
-      }
+      return switch (jsonDecode(raw)) {
+        final Map<String, dynamic> m => DriveStorageQuota.fromJson(m),
+        final Map<Object?, Object?> m => DriveStorageQuota.fromJson(
+          m.cast<String, dynamic>(),
+        ),
+        _ => null,
+      };
     } catch (_) {
       // Ignore malformed cached quota.
     }
@@ -425,9 +425,8 @@ class StorageAnalyticsService {
       final cats = <String, int>{};
       final rawCats = d['categoryBytes'];
       if (rawCats is Map) {
-        for (final entry in rawCats.entries) {
-          final v = entry.value;
-          if (v is num) cats['${entry.key}'] = v.toInt();
+        for (final MapEntry(:key, :value) in rawCats.entries) {
+          if (value is num) cats['$key'] = value.toInt();
         }
       }
       return StorageSnapshot(

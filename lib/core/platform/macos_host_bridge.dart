@@ -42,13 +42,11 @@ class MacosHostBridge implements HostPlatformBridge {
 
   Future<dynamic> _handleMethodCall(MethodCall call) async {
     if (call.method == 'onFilesDropped') {
-      final raw = call.arguments;
-      List<Object?>? items;
-      if (raw is List) {
-        items = raw;
-      } else if (raw is Map && raw['filePaths'] is List) {
-        items = raw['filePaths'] as List<Object?>;
-      }
+      final List<Object?>? items = switch (call.arguments) {
+        final List<Object?> list => list,
+        {'filePaths': final List<Object?> list} => list,
+        _ => null,
+      };
       if (items != null) {
         final paths = items
             .whereType<String>()
@@ -498,18 +496,16 @@ class MacosHostBridge implements HostPlatformBridge {
         'scoreThumbnail',
         <String, dynamic>{'path': path},
       );
-      if (raw == null) return null;
-      final reason = (raw['reason'] as String?) ?? '';
-      if (reason == 'unreadable') return null;
-      final score = (raw['score'] as num?)?.toDouble();
-      final phash = (raw['phash'] as num?)?.toInt();
-      if (score == null || phash == null) return null;
-      return ThumbnailScoreResult(
-        score: score.clamp(0.0, 1.0),
-        isBad: (raw['isBad'] as bool?) ?? score < 0.35,
-        phash: phash,
-        reason: reason,
-      );
+      if (raw case {'score': final num score, 'phash': final num phash}
+          when raw['reason'] != 'unreadable') {
+        return ThumbnailScoreResult(
+          score: score.toDouble().clamp(0.0, 1.0),
+          isBad: (raw['isBad'] as bool?) ?? score < 0.35,
+          phash: phash.toInt(),
+          reason: (raw['reason'] as String?) ?? '',
+        );
+      }
+      return null;
     } on MissingPluginException {
       return null;
     } on PlatformException {

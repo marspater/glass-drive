@@ -132,7 +132,7 @@ class _ShareSheetState extends State<ShareSheet> {
         hostBridge: widget.hostBridge,
         variant: GlassVariant.popover,
         elevated: true,
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(GlassSpace.lgPlus),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -153,6 +153,7 @@ class _ShareSheetState extends State<ShareSheet> {
                       ),
                     ),
                   ),
+                  const SizedBox(width: GlassSpace.sm),
                   GlassPill(
                     key: const Key('share_copy_link'),
                     icon: Icons.link_rounded,
@@ -162,7 +163,8 @@ class _ShareSheetState extends State<ShareSheet> {
                 ],
               ),
               const SizedBox(height: GlassSpace.md),
-              Flexible(
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
                 child: SingleChildScrollView(
                   child: Column(
                     children: <Widget>[
@@ -266,7 +268,11 @@ class _ShareSheetState extends State<ShareSheet> {
                 ],
               ),
               const SizedBox(height: GlassSpace.sm),
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: GlassSpace.sm,
+                runSpacing: GlassSpace.sm,
                 children: <Widget>[
                   GlassPressable(
                     key: const Key('share_notify'),
@@ -291,19 +297,23 @@ class _ShareSheetState extends State<ShareSheet> {
                       ],
                     ),
                   ),
-                  const Spacer(),
-                  GlassPill(
-                    key: const Key('share_done'),
-                    label: 'Done',
-                    borderless: true,
-                    onTap: widget.onClose,
-                  ),
-                  const SizedBox(width: GlassSpace.sm),
-                  GlassPill(
-                    key: const Key('share_add'),
-                    label: 'Add',
-                    prominent: true,
-                    onTap: _valid && !widget.busy ? _add : null,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      GlassPill(
+                        key: const Key('share_done'),
+                        label: 'Done',
+                        borderless: true,
+                        onTap: widget.onClose,
+                      ),
+                      const SizedBox(width: GlassSpace.sm),
+                      GlassPill(
+                        key: const Key('share_add'),
+                        label: 'Add',
+                        prominent: true,
+                        onTap: _valid && !widget.busy ? _add : null,
+                      ),
+                    ],
                   ),
                 ],
               ),

@@ -380,13 +380,13 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
               color: pal.textPrimary,
             ),
           ),
-          for (final e in rows.entries)
+          for (final MapEntry(:key, :value) in rows.entries)
             SelectableText(
-              '${e.key}: ${e.value}',
+              '$key: $value',
               style: TextStyle(
                 fontFamily: 'Menlo',
                 fontSize: GlassType.caption,
-                color: e.key == 'warning' ? pal.textPrimary : pal.textSecondary,
+                color: key == 'warning' ? pal.textPrimary : pal.textSecondary,
               ),
             ),
         ],

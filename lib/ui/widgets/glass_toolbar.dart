@@ -270,23 +270,27 @@ class GlassToolbar extends StatelessWidget {
                             onTap: controller.togglePreviewPanel,
                           ),
                         ],
-                        SizedBox(width: gap),
-                        _FocusableToolbarControl(
-                          semanticLabel: listMode
-                              ? 'Show as icons'
-                              : 'Show as list',
-                          borderRadius: GlassRadii.pill,
-                          palette: palette,
-                          onActivate: controller.toggleViewMode,
-                          child: GlassPill(
-                            key: const Key('toolbar_view_toggle'),
-                            tooltip: listMode ? 'Show as icons' : 'Show as list',
-                            icon: listMode
-                                ? Icons.grid_view_rounded
-                                : Icons.view_list_rounded,
-                            onTap: controller.toggleViewMode,
+                        if (maxWidth >= 200) ...<Widget>[
+                          SizedBox(width: gap),
+                          _FocusableToolbarControl(
+                            semanticLabel: listMode
+                                ? 'Show as icons'
+                                : 'Show as list',
+                            borderRadius: GlassRadii.pill,
+                            palette: palette,
+                            onActivate: controller.toggleViewMode,
+                            child: GlassPill(
+                              key: const Key('toolbar_view_toggle'),
+                              tooltip: listMode
+                                  ? 'Show as icons'
+                                  : 'Show as list',
+                              icon: listMode
+                                  ? Icons.grid_view_rounded
+                                  : Icons.view_list_rounded,
+                              onTap: controller.toggleViewMode,
+                            ),
                           ),
-                        ),
+                        ],
                         if (maxWidth >= 540) ...<Widget>[
                           SizedBox(width: gap),
                           _FocusableToolbarControl(

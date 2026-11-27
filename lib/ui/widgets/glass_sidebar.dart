@@ -117,41 +117,6 @@ class _GlassSidebarState extends State<GlassSidebar> {
                         ),
                       ),
                       const SizedBox(height: GlassSpace.sm),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: GlassSpace.smPlus,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            _SectionLabel(label: 'LIBRARY', palette: palette),
-                            const SizedBox(height: GlassSpace.xs),
-                            for (final (i, scope) in sidebarScopes.indexed)
-                              _ScopeTile(
-                                key: Key('scope_${scope.name}'),
-                                icon: scopeIcon(scope),
-                                label: scopeDisplayName(scope),
-                                count: switch (scope) {
-                                  LibraryScope.myDrive => totalMyDrive,
-                                  LibraryScope.allVideos => totalAll,
-                                  LibraryScope.recentlyWatched => totalRecent,
-                                  LibraryScope.sharedWebOnly => totalShared,
-                                  _ => null,
-                                },
-                                shortcutHint: '⌃⌘${i + 1}',
-                                selected:
-                                    inBrowser &&
-                                    controller.selectedSmartFolderId == null &&
-                                    controller.query.scope == scope &&
-                                    (scope != LibraryScope.myDrive ||
-                                        controller.query.folderId.isEmpty),
-                                palette: palette,
-                                onTap: () => controller.selectScope(scope),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: GlassSpace.smPlus),
                       Expanded(
                         child: GlassOverlayScrollbar(
                           key: const Key('sidebar_overlay_scrollbar'),
@@ -171,6 +136,31 @@ class _GlassSidebarState extends State<GlassSidebar> {
                               GlassSpace.md,
                             ),
                             children: <Widget>[
+                              _SectionLabel(label: 'LIBRARY', palette: palette),
+                              const SizedBox(height: GlassSpace.xs),
+                              for (final (i, scope) in sidebarScopes.indexed)
+                                _ScopeTile(
+                                  key: Key('scope_${scope.name}'),
+                                  icon: scopeIcon(scope),
+                                  label: scopeDisplayName(scope),
+                                  count: switch (scope) {
+                                    LibraryScope.myDrive => totalMyDrive,
+                                    LibraryScope.allVideos => totalAll,
+                                    LibraryScope.recentlyWatched => totalRecent,
+                                    LibraryScope.sharedWebOnly => totalShared,
+                                    _ => null,
+                                  },
+                                  shortcutHint: '⌃⌘${i + 1}',
+                                  selected:
+                                      inBrowser &&
+                                      controller.selectedSmartFolderId == null &&
+                                      controller.query.scope == scope &&
+                                      (scope != LibraryScope.myDrive ||
+                                          controller.query.folderId.isEmpty),
+                                  palette: palette,
+                                  onTap: () => controller.selectScope(scope),
+                                ),
+                              const SizedBox(height: GlassSpace.md),
                               _SectionLabel(label: 'STORAGE', palette: palette),
                               const SizedBox(height: GlassSpace.xs),
                               _ScopeTile(
