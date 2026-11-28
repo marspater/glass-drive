@@ -819,6 +819,17 @@ class BrowserState extends ChangeNotifier {
 
   /// The header's Type chip.
   void setKindFilter(FileKindFilter kind) {
+    if (_query.scope == LibraryScope.allVideos &&
+        kind != FileKindFilter.videos) {
+      _query = _query.copyWith(
+        scope: LibraryScope.myDrive,
+        kind: kind,
+        recursive: true,
+        offset: 0,
+      );
+      unawaited(requery());
+      return;
+    }
     if (_query.kind == kind) return;
     _query = _query.copyWith(kind: kind, offset: 0);
     unawaited(requery());

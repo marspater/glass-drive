@@ -599,7 +599,7 @@ class MacosHostBridge implements HostPlatformBridge {
     }
 
     final double cornerRadius = borderRadius.topLeft.x;
-    final ShapeBorder squircle = ContinuousRectangleBorder(
+    final ShapeBorder squircle = RoundedSuperellipseBorder(
       borderRadius: borderRadius,
     );
 
@@ -687,7 +687,7 @@ class MacosHostBridge implements HostPlatformBridge {
         (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF000000)).withValues(
           alpha: isDark ? 0.12 : 0.08,
         );
-    final squircle = ContinuousRectangleBorder(borderRadius: borderRadius);
+    final squircle = RoundedSuperellipseBorder(borderRadius: borderRadius);
 
     return ClipPath(
       clipper: ShapeBorderClipper(shape: squircle),
@@ -696,7 +696,7 @@ class MacosHostBridge implements HostPlatformBridge {
         DecoratedBox(
           decoration: ShapeDecoration(
             color: baseColor.withValues(alpha: opacity),
-            shape: ContinuousRectangleBorder(
+            shape: RoundedSuperellipseBorder(
               borderRadius: borderRadius,
               side: BorderSide(color: borderColor, width: 0.75),
             ),

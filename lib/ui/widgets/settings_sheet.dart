@@ -580,6 +580,60 @@ class SettingsSheetState extends State<SettingsSheet> {
                             ),
                           ),
                           const Spacer(),
+                          if (remount &&
+                              !controller.isApplyingSettings &&
+                              !_applyCompleted) ...<Widget>[
+                            Flexible(
+                              child: Container(
+                                key: const Key('settings_remount_indicator'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: GlassSpace.smPlus,
+                                  vertical: GlassSpace.xs,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.statusAmber.withValues(
+                                    alpha: 0.12,
+                                  ),
+                                  borderRadius: BorderRadius.circular(
+                                    GlassRadii.pill,
+                                  ),
+                                  border: Border.all(
+                                    color: palette.statusAmber.withValues(
+                                      alpha: 0.30,
+                                    ),
+                                    width: GlassControl.hairline,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        color: palette.statusAmber,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: GlassSpace.xsPlus),
+                                    Flexible(
+                                      child: Text(
+                                        'Will remount Drive',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: GlassType.caption,
+                                          fontWeight: FontWeight.w500,
+                                          color: palette.statusAmber,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: GlassSpace.smPlus),
+                          ],
                           _SettingsFocusableControl(
                             semanticLabel: controller.isApplyingSettings
                                 ? 'Applying and remounting'
@@ -1261,7 +1315,6 @@ class SettingsSheetState extends State<SettingsSheet> {
               _FieldLabel(
                 'VFS Cache Mode (--vfs-cache-mode)',
                 palette,
-                live: false,
               ),
               const SizedBox(height: GlassSpace.xsPlus),
               Wrap(
@@ -1294,7 +1347,6 @@ class SettingsSheetState extends State<SettingsSheet> {
                       label: 'Max Age (e.g. 24h)',
                       controller: _vfsMaxAgeCtrl,
                       palette: palette,
-                      live: false,
                       help: 'How long unused cached chunks stay on disk.',
                       onChanged: (v) => _updateDraft(
                         _draft.copyWith(vfsCacheMaxAge: v.trim()),
@@ -1308,7 +1360,6 @@ class SettingsSheetState extends State<SettingsSheet> {
                       label: 'Max Cache Size (e.g. 4G)',
                       controller: _vfsMaxSizeCtrl,
                       palette: palette,
-                      live: false,
                       help: 'Disk space the streaming cache may use.',
                       onChanged: (v) => _updateDraft(
                         _draft.copyWith(vfsCacheMaxSize: v.trim()),
@@ -1321,7 +1372,6 @@ class SettingsSheetState extends State<SettingsSheet> {
                       label: 'Min Free Space (e.g. 10G)',
                       controller: _vfsMinFreeCtrl,
                       palette: palette,
-                      live: false,
                       help: 'The cache shrinks to keep this much disk free.',
                       onChanged: (v) => _updateDraft(
                         _draft.copyWith(vfsCacheMinFreeSpace: v.trim()),
@@ -1339,7 +1389,6 @@ class SettingsSheetState extends State<SettingsSheet> {
                       label: 'Dir Cache Time',
                       controller: _dirCacheTimeCtrl,
                       palette: palette,
-                      live: false,
                       help: 'How long folder listings are trusted.',
                       onChanged: (v) =>
                           _updateDraft(_draft.copyWith(dirCacheTime: v.trim())),
@@ -1351,7 +1400,6 @@ class SettingsSheetState extends State<SettingsSheet> {
                       label: 'Poll Interval',
                       controller: _pollIntervalCtrl,
                       palette: palette,
-                      live: false,
                       help: 'How often Drive is asked for changes.',
                       onChanged: (v) =>
                           _updateDraft(_draft.copyWith(pollInterval: v.trim())),
@@ -1366,7 +1414,6 @@ class SettingsSheetState extends State<SettingsSheet> {
                     'Prevent accidental writes or deletes on mounted Drive',
                 value: _draft.readOnly,
                 palette: palette,
-                live: false,
                 onChanged: (v) => _updateDraft(_draft.copyWith(readOnly: v)),
               ),
             ],
@@ -1401,7 +1448,6 @@ class SettingsSheetState extends State<SettingsSheet> {
       label: label,
       controller: ctrl,
       palette: palette,
-      live: false,
       help: help,
       onChanged: (v) => _updateDraft(apply(v.trim())),
     );
@@ -1458,7 +1504,6 @@ class SettingsSheetState extends State<SettingsSheet> {
           max: 16,
           suffix: 'streams',
           palette: palette,
-          live: false,
           help: 'Parallel chunk readers; 0 reads in order (measured faster).',
           onChanged: (v) =>
               _updateDraft(_draft.copyWith(vfsReadChunkStreams: v)),
@@ -1494,7 +1539,6 @@ class SettingsSheetState extends State<SettingsSheet> {
           max: 10,
           suffix: 'tries',
           palette: palette,
-          live: false,
           help: 'Retries of a whole failed operation.',
           onChanged: (v) => _updateDraft(_draft.copyWith(retries: v)),
         ),
@@ -1505,7 +1549,6 @@ class SettingsSheetState extends State<SettingsSheet> {
           max: 100,
           suffix: 'tries',
           palette: palette,
-          live: false,
           help: 'Retries of a single HTTP request.',
           onChanged: (v) => _updateDraft(_draft.copyWith(lowLevelRetries: v)),
         ),
@@ -1516,7 +1559,6 @@ class SettingsSheetState extends State<SettingsSheet> {
           max: 100,
           suffix: 'tps',
           palette: palette,
-          live: false,
           help: 'Drive API calls per second; 0 is unlimited.',
           onChanged: (v) => _updateDraft(_draft.copyWith(tpsLimit: v)),
         ),
@@ -1525,7 +1567,6 @@ class SettingsSheetState extends State<SettingsSheet> {
           subtitle: 'rclone keeps HTTP/2 off for Drive by default.',
           value: _draft.driveHttp2,
           palette: palette,
-          live: false,
           onChanged: (v) => _updateDraft(_draft.copyWith(driveHttp2: v)),
         ),
         const SizedBox(height: GlassSpace.md),

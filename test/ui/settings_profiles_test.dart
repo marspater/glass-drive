@@ -74,8 +74,10 @@ void main() {
     await tap(tester, 'settings_tab_vfsCache');
     expect(picked(tester, RcloneProfile.balanced), isTrue);
     expect(applyLabel('Apply'), findsOneWidget);
-    // Every VFS-tab field needs a remount; log level is Live, in Advanced.
-    expect(find.text('Remount'), findsWidgets);
+    // Per-field Remount badges are omitted; footer indicator appears when
+    // pending changes require a remount.
+    expect(find.text('Remount'), findsNothing);
+    expect(find.byKey(const Key('settings_remount_indicator')), findsNothing);
     expect(find.text('Live'), findsNothing);
 
     await tap(tester, 'settings_profile_performance');
@@ -83,6 +85,7 @@ void main() {
     expect(picked(tester, RcloneProfile.balanced), isFalse);
     // Upload chunk size is a mount flag.
     expect(applyLabel('Apply & Remount'), findsOneWidget);
+    expect(find.byKey(const Key('settings_remount_indicator')), findsOneWidget);
 
     await tap(tester, 'settings_advanced_toggle');
     await tester.enterText(find.widgetWithText(TextField, '32M'), '16M');

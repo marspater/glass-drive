@@ -104,10 +104,7 @@ IconData scopeIcon(LibraryScope scope) {
 }
 
 /// Scopes that list videos only; the others show every file type.
-bool isVideoScope(LibraryScope scope) =>
-    scope == LibraryScope.myDrive ||
-    scope == LibraryScope.allVideos ||
-    scope == LibraryScope.recentlyWatched;
+bool isVideoScope(LibraryScope scope) => scope == LibraryScope.allVideos;
 
 /// Library scopes in sidebar order; the menu shortcut is ⌃⌘ + (index + 1).
 const List<LibraryScope> sidebarScopes = <LibraryScope>[

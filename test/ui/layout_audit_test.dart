@@ -193,4 +193,58 @@ void main() {
     );
     await tester.pumpAndSettle();
   });
+
+  testWidgets(
+    'Toolbar GlassPills keep compact height and header PopupMenuButtons are pill-rounded',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final lib = FakeDriveLibraryService();
+      final host = FakeHostPlatformBridge();
+      final centre = TaskCentre(runners: const []);
+      final c = GalleryController(
+        libraryService: lib,
+        hostBridge: host,
+        mountController: FakeMountController(),
+        taskCentre: centre,
+      );
+      addTearDown(() async {
+        c.dispose();
+        centre.dispose();
+        await lib.dispose();
+        await host.dispose();
+      });
+
+      unawaited(c.initialize());
+      await tester.pumpWidget(
+        scaledApp(DriveGlassShell(controller: c, hostBridge: host), scale: 1.0),
+      );
+      await tester.pumpAndSettle();
+
+      final uploadSize = tester.getSize(
+        find.byKey(const Key('toolbar_upload_button')),
+      );
+      expect(uploadSize.height, GlassControl.height);
+
+      final recursiveSize = tester.getSize(
+        find.byKey(const Key('toolbar_recursive_toggle')),
+      );
+      expect(recursiveSize.height, GlassControl.height);
+
+      final typeButton = tester.widget<PopupMenuButton<dynamic>>(
+        find.byKey(const Key('chip_type')),
+      );
+      expect(typeButton.borderRadius, BorderRadius.circular(GlassRadii.pill));
+
+      final sortButton = tester.widget<PopupMenuButton<Object>>(
+        find.byKey(const Key('toolbar_sort_button')),
+      );
+      expect(sortButton.borderRadius, BorderRadius.circular(GlassRadii.pill));
+    },
+  );
 }

@@ -103,6 +103,7 @@ class _ShareSheetState extends State<ShareSheet> {
       PopupMenuButton<ShareRole>(
         key: key,
         tooltip: 'Role',
+        borderRadius: BorderRadius.circular(GlassRadii.pill),
         onSelected: pick,
         itemBuilder: (_) => <PopupMenuEntry<ShareRole>>[
           for (final r in ShareRole.values)

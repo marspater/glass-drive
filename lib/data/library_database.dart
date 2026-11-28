@@ -351,13 +351,13 @@ class LibraryDatabase {
       } else {
         // Type/trash/star filters that hold for the scope even when searching all Drive.
         where.add(switch (query.scope) {
-          LibraryScope.myDrive ||
-          LibraryScope.allVideos ||
-          LibraryScope.recentlyWatched => _liveVideo,
+          LibraryScope.allVideos => _liveVideo,
           LibraryScope.trash => 'f.trashed = 1',
           LibraryScope.favorites => 'f.starred = 1 AND f.trashed = 0',
           // Mounted files only; other roots (e.g. "Computers" backups) stay out.
+          LibraryScope.myDrive ||
           LibraryScope.allFiles => 'f.in_my_drive = 1 AND f.trashed = 0',
+          LibraryScope.recentlyWatched ||
           LibraryScope.sharedWebOnly => 'f.trashed = 0',
         });
 
@@ -539,7 +539,7 @@ class LibraryDatabase {
                 BreadcrumbItem(id: '', name: 'All Videos'),
               ];
             case LibraryScope.myDrive:
-              browse('Home', _liveVideo);
+              browse('Home', _liveFile);
           }
         }
       }

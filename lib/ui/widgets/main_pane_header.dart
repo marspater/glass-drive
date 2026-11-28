@@ -101,6 +101,7 @@ class MainPaneHeader extends StatelessWidget {
   }) => PopupMenuButton<T>(
     key: key,
     tooltip: label,
+    borderRadius: BorderRadius.circular(GlassRadii.pill),
     onSelected: onSelected,
     itemBuilder: (_) => <PopupMenuEntry<T>>[
       for (final (value, text) in options)

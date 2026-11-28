@@ -81,7 +81,7 @@ void main() {
     expect(desc.first, 'vid');
   });
 
-  test('All files browses folders with all-type counts; Home stays videos', () {
+  test('Home and All files browse folders with all-type counts; Videos stays videos', () {
     final root = lib.queryFiles(const FileQuery(scope: LibraryScope.allFiles));
     expect(root.files.map((f) => f.id).toSet(), {'vid', 'img'});
     expect(root.subfolders.map((s) => s.id), ['docs']);
@@ -96,8 +96,23 @@ void main() {
     expect(docs.breadcrumbs.map((b) => b.name), ['All Files', 'Docs']);
 
     final home = lib.queryFiles(const FileQuery());
-    expect(home.files.map((f) => f.id), ['vid']);
-    expect(home.subfolders.single.videoCount, 0);
+    expect(home.files.map((f) => f.id).toSet(), {'vid', 'img'});
+    expect(home.subfolders.single.videoCount, 4);
+
+    final homeImages = lib.queryFiles(
+      const FileQuery(kind: FileKindFilter.images),
+    );
+    expect(homeImages.files.map((f) => f.id), ['img']);
+
+    final homePdfs = lib.queryFiles(
+      const FileQuery(recursive: true, kind: FileKindFilter.pdfs),
+    );
+    expect(homePdfs.files.map((f) => f.id), ['pdf']);
+
+    final videosOnly = lib.queryFiles(
+      const FileQuery(scope: LibraryScope.allVideos),
+    );
+    expect(videosOnly.files.map((f) => f.id), ['vid']);
   });
 
   test('Trash lists trashed folders whose parent is not trashed', () {

@@ -613,10 +613,14 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       });
 
       test(
-        'Home excludes images and trash; All files is every live My Drive type',
+        'Home and All files show all live My Drive types; Videos is videos only',
         () async {
           seedExtra();
-          expect(await ids(const FileQuery()), <String>['v1']);
+          expect(await ids(const FileQuery()), <String>['doc1', 'img1', 'v1']);
+          expect(
+            await ids(const FileQuery(kind: FileKindFilter.images)),
+            <String>['img1'],
+          );
           expect(
             await ids(const FileQuery(scope: LibraryScope.allVideos)),
             <String>['v1', 'v2', 'v3'],

@@ -57,6 +57,7 @@ class GlassPressable extends StatefulWidget {
     this.cursor,
     this.pressScale = GlassMotion.pressScale,
     this.focusable = true,
+    this.borderRadius = GlassRadii.control,
   });
 
   final Widget Function(BuildContext context, bool hovered, bool pressed)
@@ -68,6 +69,9 @@ class GlassPressable extends StatefulWidget {
 
   /// False when an enclosing widget is already the keyboard stop for it.
   final bool focusable;
+
+  /// Corner radius for the keyboard focus ring.
+  final double borderRadius;
 
   @override
   State<GlassPressable> createState() => _GlassPressableState();
@@ -128,7 +132,7 @@ class _GlassPressableState extends State<GlassPressable> {
                     color: DriveGlassPalette.of(context).accent,
                     width: 2,
                   ),
-                  borderRadius: BorderRadius.circular(GlassRadii.control),
+                  borderRadius: BorderRadius.circular(widget.borderRadius),
                 )
               : const BoxDecoration(),
           child: child,
@@ -236,6 +240,7 @@ class GlassPill extends StatelessWidget {
       onTap: onTap,
       tooltip: tooltip,
       cursor: cursor,
+      borderRadius: radius,
       builder: (context, hovered, _) {
         final Color fill;
         final Color border;
@@ -260,7 +265,7 @@ class GlassPill extends StatelessWidget {
             ? StadiumBorder(
                 side: BorderSide(color: border, width: GlassControl.hairline),
               )
-            : ContinuousRectangleBorder(
+            : RoundedSuperellipseBorder(
                 borderRadius: BorderRadius.circular(radius),
                 side: BorderSide(color: border, width: GlassControl.hairline),
               );
@@ -283,6 +288,7 @@ class GlassPill extends StatelessWidget {
           ),
           child: Center(
             widthFactor: 1,
+            heightFactor: 1,
             child: IconTheme.merge(
               data: IconThemeData(size: iconSize, color: iconColor),
               child: DefaultTextStyle.merge(

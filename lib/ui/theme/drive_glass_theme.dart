@@ -498,7 +498,7 @@ class SpecularGlassFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shape = ContinuousRectangleBorder(borderRadius: borderRadius);
+    final shape = RoundedSuperellipseBorder(borderRadius: borderRadius);
     return CustomPaint(
       foregroundPainter: _SpecularRimPainter(
         isDark: palette.isDark,
@@ -546,7 +546,7 @@ class _SpecularRimPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final path = ContinuousRectangleBorder(
+    final path = RoundedSuperellipseBorder(
       borderRadius: borderRadius,
     ).getOuterPath(rect.deflate(0.5));
 

@@ -332,6 +332,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
               PopupMenuButton<OpenWithApp>(
                 key: const Key('preview_open_with_button'),
                 tooltip: 'Open With',
+                borderRadius: BorderRadius.circular(GlassRadii.pill),
                 onSelected: (app) =>
                     unawaited(controller.openWithApp(file, app.path)),
                 itemBuilder: (context) => _openWithApps

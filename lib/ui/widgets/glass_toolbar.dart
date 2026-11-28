@@ -869,6 +869,7 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
       child: PopupMenuButton<Object>(
         key: const Key('toolbar_sort_button'),
         tooltip: 'Sort files',
+        borderRadius: BorderRadius.circular(GlassRadii.pill),
         onSelected: (value) {
           if (value == _foldersFirstAction) {
             widget.onToggleFoldersFirst();
