@@ -240,8 +240,10 @@ void main() {
       createdAt: DateTime.now(),
       state: TaskState.running,
       args: {
-        'name': 'a.mov', 'destFolderId': 'F1',
-        'destRelPath': 'Work', 'replaced': ['E1'],
+        'name': 'a.mov',
+        'destFolderId': 'F1',
+        'destRelPath': 'Work',
+        'replaced': ['E1'],
       },
     );
     old.id = store.insert(old);
@@ -371,11 +373,7 @@ void main() {
     final other = File('${dir.path}/other/x.mov')
       ..createSync(recursive: true)
       ..writeAsBytesSync(<int>[1]);
-    final out = await svc.plan(
-      [local('x.mov'), other.path],
-      'F1',
-      never,
-    );
+    final out = await svc.plan([local('x.mov'), other.path], 'F1', never);
     expect(first.single.args['name'], 'x.mov');
     expect(out.map((t) => t.args['name']), ['x (2).mov', 'x (3).mov']);
   });
@@ -542,50 +540,53 @@ void main() {
     expect(localSvc.pendingRestorationIds, isEmpty);
   });
 
-  test('failed upload restoration schedules automatic backoff retry timer', () async {
-    svc.dispose();
-    var shouldFailRestore = true;
-    final scheduled = <({Duration delay, void Function() fire})>[];
-    final localSvc = UploadService(
-      db: db,
-      tasks: tasks,
-      settings: () => settings,
-      trashExisting: (id) async {
-        trashed.add(id);
-        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
-      },
-      restoreExisting: (ids) async {
-        if (shouldFailRestore) throw StateError('offline');
-        restored.addAll(ids);
-      },
-      kickSync: () async => true,
-      rc: rc,
-      now: () => now,
-      timer: (delay, cb) {
-        scheduled.add((delay: delay, fire: cb));
-        return Timer(const Duration(days: 1), () {})..cancel();
-      },
-    );
-    addTearDown(localSvc.dispose);
+  test(
+    'failed upload restoration schedules automatic backoff retry timer',
+    () async {
+      svc.dispose();
+      var shouldFailRestore = true;
+      final scheduled = <({Duration delay, void Function() fire})>[];
+      final localSvc = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings,
+        trashExisting: (id) async {
+          trashed.add(id);
+          db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+        },
+        restoreExisting: (ids) async {
+          if (shouldFailRestore) throw StateError('offline');
+          restored.addAll(ids);
+        },
+        kickSync: () async => true,
+        rc: rc,
+        now: () => now,
+        timer: (delay, cb) {
+          scheduled.add((delay: delay, fire: cb));
+          return Timer(const Duration(days: 1), () {})..cancel();
+        },
+      );
+      addTearDown(localSvc.dispose);
 
-    final out = await localSvc.plan(
-      [local('A.mov')],
-      'F1',
-      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
-    );
-    await waitFor(() => runner.started.contains(out.single.id));
-    runner.fail(out.single.id, const TaskError('upload failed'));
-    await waitFor(() => scheduled.isNotEmpty);
+      final out = await localSvc.plan(
+        [local('A.mov')],
+        'F1',
+        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      );
+      await waitFor(() => runner.started.contains(out.single.id));
+      runner.fail(out.single.id, const TaskError('upload failed'));
+      await waitFor(() => scheduled.isNotEmpty);
 
-    expect(scheduled.single.delay, const Duration(seconds: 30));
-    expect(localSvc.pendingRestorationIds, ['E1']);
+      expect(scheduled.single.delay, const Duration(seconds: 30));
+      expect(localSvc.pendingRestorationIds, ['E1']);
 
-    shouldFailRestore = false;
-    scheduled.single.fire();
-    await waitFor(() => restored.isNotEmpty);
-    expect(restored, ['E1']);
-    expect(localSvc.pendingRestorationIds, isEmpty);
-  });
+      shouldFailRestore = false;
+      scheduled.single.fire();
+      await waitFor(() => restored.isNotEmpty);
+      expect(restored, ['E1']);
+      expect(localSvc.pendingRestorationIds, isEmpty);
+    },
+  );
 
   test('new failed upload arriving while timer restoration is in flight is also restored', () async {
     svc.dispose();

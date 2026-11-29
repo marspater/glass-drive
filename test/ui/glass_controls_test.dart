@@ -137,8 +137,12 @@ void main() {
   testWidgets('an explicit inactive pill reads as not selected', (
     tester,
   ) async {
-    Widget pillWith(bool? active) =>
-        GlassPill(key: const Key('p'), label: 'Tab', active: active, onTap: () {});
+    Widget pillWith(bool? active) => GlassPill(
+      key: const Key('p'),
+      label: 'Tab',
+      active: active,
+      onTap: () {},
+    );
     Semantics semanticsOf() => tester.widget<Semantics>(
       find
           .descendant(
@@ -233,9 +237,8 @@ void main() {
   });
 
   testWidgets('a closing modal plays the exit scale', (tester) async {
-    Widget at(Widget? modal) => host(
-      SizedBox.expand(child: GlassModalHost(modal: modal)),
-    );
+    Widget at(Widget? modal) =>
+        host(SizedBox.expand(child: GlassModalHost(modal: modal)));
     // The scrim scales the dialog; the host only fades the whole modal.
     final modal = GlassModalScrim(
       key: const Key('scrim'),
@@ -248,7 +251,12 @@ void main() {
     await tester.pump(GlassMotion.base ~/ 2);
     final scale = tester
         .widget<Transform>(
-          find.ancestor(of: find.byKey(const Key('m')), matching: find.byType(Transform)).first,
+          find
+              .ancestor(
+                of: find.byKey(const Key('m')),
+                matching: find.byType(Transform),
+              )
+              .first,
         )
         .transform
         .entry(0, 0); // x scale; getMaxScaleOnAxis would see z = 1
@@ -358,16 +366,22 @@ void main() {
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
-    expect(hasPrimaryFocusIn(const Key('s2')), isTrue,
-        reason: 'Tab lands on the selected segment, not the first');
+    expect(
+      hasPrimaryFocusIn(const Key('s2')),
+      isTrue,
+      reason: 'Tab lands on the selected segment, not the first',
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pump();
     expect(selected, 1, reason: 'steps from C, not from A');
     expect(hasPrimaryFocusIn(const Key('s1')), isTrue);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
-    expect(hasPrimaryFocusIn(const Key('after')), isTrue,
-        reason: 'the other segments are not Tab stops');
+    expect(
+      hasPrimaryFocusIn(const Key('after')),
+      isTrue,
+      reason: 'the other segments are not Tab stops',
+    );
 
     // Focus on a segment that is not selected: arrows step from it.
     tester
@@ -469,7 +483,10 @@ void main() {
     double modalOpacity() => tester
         .widget<Opacity>(
           find
-              .ancestor(of: find.byKey(const Key('m')), matching: find.byType(Opacity))
+              .ancestor(
+                of: find.byKey(const Key('m')),
+                matching: find.byType(Opacity),
+              )
               .first,
         )
         .opacity;
@@ -571,169 +588,183 @@ void main() {
     expect(opacityOf(tester, const Key('dd')), 1.0);
   });
 
-  testWidgets('a modal takes focus from its opener; Enter and Escape stay in it', (
-    tester,
-  ) async {
-    var opened = 0;
-    var dismissed = 0;
-    var open = false;
-    await tester.pumpWidget(
-      host(
-        StatefulBuilder(
-          builder: (context, setState) => SizedBox(
-            width: 400,
-            height: 300,
-            child: Stack(
-              children: <Widget>[
-                Center(
-                  child: GlassPill(
-                    key: const Key('opener'),
-                    label: 'Open',
-                    onTap: () => setState(() {
-                      opened++;
-                      open = true;
-                    }),
-                  ),
-                ),
-                Positioned.fill(
-                  child: GlassModalHost(
-                    modal: open
-                        ? GlassModalScrim(
-                            key: const Key('dialog'),
-                            onDismiss: () => setState(() {
-                              dismissed++;
-                              open = false;
-                            }),
-                            child: const Text('No focusable child'),
-                          )
-                        : null,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pump();
-    expect(hasPrimaryFocusIn(const Key('opener')), isTrue);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(opened, 1);
-    expect(hasPrimaryFocusIn(const Key('dialog')), isTrue,
-        reason: 'the modal took focus from the opener');
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(opened, 1, reason: 'Enter does not re-trigger the opener');
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(dismissed, 1, reason: 'Escape reaches the dialog');
-    expect(find.byKey(const Key('dialog')), findsNothing);
-    expect(hasPrimaryFocusIn(const Key('opener')), isTrue,
-        reason: 'focus goes back to the opener');
-  });
-
-  testWidgets('an entering modal blocks the whole window; a leaving one is inert', (
-    tester,
-  ) async {
-    var behind = 0;
-    var inside = 0;
-    var open = false;
-    late StateSetter set;
-    await tester.pumpWidget(
-      host(
-        StatefulBuilder(
-          builder: (context, setState) {
-            set = setState;
-            return SizedBox(
+  testWidgets(
+    'a modal takes focus from its opener; Enter and Escape stay in it',
+    (tester) async {
+      var opened = 0;
+      var dismissed = 0;
+      var open = false;
+      await tester.pumpWidget(
+        host(
+          StatefulBuilder(
+            builder: (context, setState) => SizedBox(
               width: 400,
               height: 300,
               child: Stack(
                 children: <Widget>[
-                  Positioned(
-                    left: 0,
-                    top: 0,
+                  Center(
                     child: GlassPill(
-                      key: const Key('behind'),
-                      label: 'Behind',
-                      onTap: () => behind++,
+                      key: const Key('opener'),
+                      label: 'Open',
+                      onTap: () => setState(() {
+                        opened++;
+                        open = true;
+                      }),
                     ),
                   ),
                   Positioned.fill(
                     child: GlassModalHost(
                       modal: open
                           ? GlassModalScrim(
-                              dismissOnBarrierTap: false,
-                              onDismiss: () {},
-                              child: GlassPill(
-                                key: const Key('inside'),
-                                label: 'Inside',
-                                onTap: () => inside++,
-                              ),
+                              key: const Key('dialog'),
+                              onDismiss: () => setState(() {
+                                dismissed++;
+                                open = false;
+                              }),
+                              child: const Text('No focusable child'),
                             )
                           : null,
                     ),
                   ),
                 ],
               ),
-            );
-          },
-        ),
-      ),
-    );
-    set(() => open = true);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16)); // first frames
-    expect(
-      tester.getSize(find.byKey(const Key('modal_scrim'))),
-      const Size(400, 300),
-      reason: 'the barrier is full size while the dialog still scales',
-    );
-    await tester.tapAt(
-      tester.getCenter(find.byKey(const Key('behind'))),
-      // Hit-test warnings are expected: the barrier is on top.
-    );
-    await tester.pump();
-    expect(behind, 0, reason: 'nothing behind the barrier is reachable');
-
-    await tester.pumpAndSettle();
-    final insideAt = tester.getCenter(find.byKey(const Key('inside')));
-    set(() => open = false);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 30)); // mid-exit
-    expect(find.byKey(const Key('inside')), findsOneWidget);
-    await tester.tapAt(insideAt);
-    await tester.pump();
-    expect(inside, 0, reason: 'a leaving modal ignores pointer input');
-    await tester.pumpAndSettle();
-  });
-
-  test('a Display P3 accent keeps its colour space through the contrast fix', () {
-    final accents = <Color>[
-      DriveGlassPalette.defaultAccentP3,
-      p3Color(0.10, 0.14, 0.40), // too dark on dark cards: must be lifted
-      p3Color(0.55, 0.75, 1.0), // too light on light cards: must be deepened
-    ];
-    for (final accent in accents) {
-      for (final b in Brightness.values) {
-        DriveGlassTheme.build(brightness: b, accentColor: accent); // no assert
-        final p = b == Brightness.dark
-            ? DriveGlassPalette.dark(accent)
-            : DriveGlassPalette.light(accent);
-        expect(p.accentText.colorSpace, ColorSpace.displayP3);
-        expect(
-          wcagContrastRatio(
-            p.accentText,
-            b == Brightness.dark ? p.cardHoverSurface : p.cardInsetSurface,
+            ),
           ),
-          greaterThanOrEqualTo(4.6),
-        );
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(hasPrimaryFocusIn(const Key('opener')), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+      expect(
+        hasPrimaryFocusIn(const Key('dialog')),
+        isTrue,
+        reason: 'the modal took focus from the opener',
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(opened, 1, reason: 'Enter does not re-trigger the opener');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(dismissed, 1, reason: 'Escape reaches the dialog');
+      expect(find.byKey(const Key('dialog')), findsNothing);
+      expect(
+        hasPrimaryFocusIn(const Key('opener')),
+        isTrue,
+        reason: 'focus goes back to the opener',
+      );
+    },
+  );
+
+  testWidgets(
+    'an entering modal blocks the whole window; a leaving one is inert',
+    (tester) async {
+      var behind = 0;
+      var inside = 0;
+      var open = false;
+      late StateSetter set;
+      await tester.pumpWidget(
+        host(
+          StatefulBuilder(
+            builder: (context, setState) {
+              set = setState;
+              return SizedBox(
+                width: 400,
+                height: 300,
+                child: Stack(
+                  children: <Widget>[
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      child: GlassPill(
+                        key: const Key('behind'),
+                        label: 'Behind',
+                        onTap: () => behind++,
+                      ),
+                    ),
+                    Positioned.fill(
+                      child: GlassModalHost(
+                        modal: open
+                            ? GlassModalScrim(
+                                dismissOnBarrierTap: false,
+                                onDismiss: () {},
+                                child: GlassPill(
+                                  key: const Key('inside'),
+                                  label: 'Inside',
+                                  onTap: () => inside++,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      set(() => open = true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16)); // first frames
+      expect(
+        tester.getSize(find.byKey(const Key('modal_scrim'))),
+        const Size(400, 300),
+        reason: 'the barrier is full size while the dialog still scales',
+      );
+      await tester.tapAt(
+        tester.getCenter(find.byKey(const Key('behind'))),
+        // Hit-test warnings are expected: the barrier is on top.
+      );
+      await tester.pump();
+      expect(behind, 0, reason: 'nothing behind the barrier is reachable');
+
+      await tester.pumpAndSettle();
+      final insideAt = tester.getCenter(find.byKey(const Key('inside')));
+      set(() => open = false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30)); // mid-exit
+      expect(find.byKey(const Key('inside')), findsOneWidget);
+      await tester.tapAt(insideAt);
+      await tester.pump();
+      expect(inside, 0, reason: 'a leaving modal ignores pointer input');
+      await tester.pumpAndSettle();
+    },
+  );
+
+  test(
+    'a Display P3 accent keeps its colour space through the contrast fix',
+    () {
+      final accents = <Color>[
+        DriveGlassPalette.defaultAccentP3,
+        p3Color(0.10, 0.14, 0.40), // too dark on dark cards: must be lifted
+        p3Color(0.55, 0.75, 1.0), // too light on light cards: must be deepened
+      ];
+      for (final accent in accents) {
+        for (final b in Brightness.values) {
+          DriveGlassTheme.build(
+            brightness: b,
+            accentColor: accent,
+          ); // no assert
+          final p = b == Brightness.dark
+              ? DriveGlassPalette.dark(accent)
+              : DriveGlassPalette.light(accent);
+          expect(p.accentText.colorSpace, ColorSpace.displayP3);
+          expect(
+            wcagContrastRatio(
+              p.accentText,
+              b == Brightness.dark ? p.cardHoverSurface : p.cardInsetSurface,
+            ),
+            greaterThanOrEqualTo(4.6),
+          );
+        }
       }
-    }
-  });
+    },
+  );
 
   test('onFill picks near-black on light fills and white on dark ones', () {
     final p = DriveGlassPalette.dark(const Color(0xFF007AFF));
@@ -837,11 +868,7 @@ void main() {
     testWidgets('a progress strip takes a corner radius', (tester) async {
       await tester.pumpWidget(
         host(
-          const GlassProgressStrip(
-            visible: true,
-            label: 'Upload',
-            radius: 7,
-          ),
+          const GlassProgressStrip(visible: true, label: 'Upload', radius: 7),
         ),
       );
       final box = tester.widget<Container>(

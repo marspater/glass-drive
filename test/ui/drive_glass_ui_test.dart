@@ -317,7 +317,9 @@ void main() {
 
         // Eject unmounts without remounting: the main button becomes Mount
         // and Eject goes away until the drive is mounted again.
-        await tester.pump(const Duration(seconds: 3)); // "Remounted" feedback ends
+        await tester.pump(
+          const Duration(seconds: 3),
+        ); // "Remounted" feedback ends
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('settings_eject_button')));
         await tester.pumpAndSettle();
@@ -675,7 +677,10 @@ void main() {
           await tester.pumpAndSettle();
           // 1440 wide: the panel stays docked, so the grid does not reflow.
           expect(find.byKey(const Key('file_details_empty')), findsOneWidget);
-          expect(find.byKey(const Key('details_value_Sync status')), findsNothing);
+          expect(
+            find.byKey(const Key('details_value_Sync status')),
+            findsNothing,
+          );
 
           // Empty state with Browse My Drive action.
           await tester.enterText(

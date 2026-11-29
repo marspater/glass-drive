@@ -273,8 +273,8 @@ class GlassToolbar extends StatelessWidget {
                         ],
                         // Below this the view toggle yields to the search
                         // capsule's floor with a query (CodeRabbit D).
-                        if (maxWidth >= GlassControl.viewToggleBreakpoint)
-                          ...<Widget>[
+                        if (maxWidth >=
+                            GlassControl.viewToggleBreakpoint) ...<Widget>[
                           SizedBox(width: gap),
                           GlassPill(
                             key: const Key('toolbar_view_toggle'),

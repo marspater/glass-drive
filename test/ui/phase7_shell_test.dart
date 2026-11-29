@@ -285,12 +285,17 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nav_duplicates')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('workspace_duplicates_view')), findsOneWidget);
+      expect(
+        find.byKey(const Key('workspace_duplicates_view')),
+        findsOneWidget,
+      );
 
       // Queue opt-in content hash check on Probable group.
       await tester.tap(find.byKey(const Key('dup_filter_probable')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('dup_verify_hash_fake_dup_prob_a')));
+      await tester.tap(
+        find.byKey(const Key('dup_verify_hash_fake_dup_prob_a')),
+      );
       await tester.pumpAndSettle();
       expect(env.library.queuedHashVerifications, hasLength(1));
       expect(
@@ -304,7 +309,10 @@ void main() {
       expect(find.byKey(const Key('dup_select_all_redundant')), findsOneWidget);
       await tester.tap(find.byKey(const Key('dup_select_all_redundant')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('duplicates_trash_selected')), findsOneWidget);
+      expect(
+        find.byKey(const Key('duplicates_trash_selected')),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('duplicates_trash_selected')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('trash_confirm_dialog')), findsOneWidget);
@@ -491,7 +499,10 @@ void main() {
           find.byKey(const Key('search_popover_surface')),
         );
         final fieldRect = tester.getRect(field);
-        expect(popover.right, lessThanOrEqualTo(width - GlassSpace.windowInset + 0.5));
+        expect(
+          popover.right,
+          lessThanOrEqualTo(width - GlassSpace.windowInset + 0.5),
+        );
         expect(popover.left, greaterThanOrEqualTo(0));
         expect(popover.top, greaterThanOrEqualTo(fieldRect.bottom - 2));
         // Left-aligned with the capsule whenever it fits: shifted only by

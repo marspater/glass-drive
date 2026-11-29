@@ -360,7 +360,11 @@ class _SpringScaleState extends State<SpringScale>
       if (_reduced) {
         _controller.value = widget.scale;
       } else {
-        springTo(_controller, widget.scale, widget.spring ?? GlassSprings.hover);
+        springTo(
+          _controller,
+          widget.scale,
+          widget.spring ?? GlassSprings.hover,
+        );
       }
     }
   }

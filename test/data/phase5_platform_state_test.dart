@@ -70,20 +70,23 @@ void main() {
       await service2.dispose();
     });
 
-    test('clamps out-of-range sidebarWidth and cardMinWidth in UiPreferences', () {
-      final clamped = UiPreferences.fromJson(const <String, dynamic>{
-        'themeMode': 'dark',
-        'sidebarWidth': 50.0,
-        'cardMinWidth': 900.0,
-        'defaultSort': 'size_desc',
-        'recursiveDefault': true,
-      });
-      expect(clamped.themeMode, AppThemeMode.dark);
-      expect(clamped.sidebarWidth, UiPreferences.minSidebarWidth);
-      expect(clamped.cardMinWidth, UiPreferences.maxCardWidth);
-      expect(clamped.defaultSort, VideoSort.sizeDesc);
-      expect(clamped.recursiveDefault, isTrue);
-    });
+    test(
+      'clamps out-of-range sidebarWidth and cardMinWidth in UiPreferences',
+      () {
+        final clamped = UiPreferences.fromJson(const <String, dynamic>{
+          'themeMode': 'dark',
+          'sidebarWidth': 50.0,
+          'cardMinWidth': 900.0,
+          'defaultSort': 'size_desc',
+          'recursiveDefault': true,
+        });
+        expect(clamped.themeMode, AppThemeMode.dark);
+        expect(clamped.sidebarWidth, UiPreferences.minSidebarWidth);
+        expect(clamped.cardMinWidth, UiPreferences.maxCardWidth);
+        expect(clamped.defaultSort, VideoSort.sizeDesc);
+        expect(clamped.recursiveDefault, isTrue);
+      },
+    );
 
     test('checkExternalEdit & relinkLocalFile detect modified file by path, md5, and modTime', () async {
       final db = openLibraryDatabase(dbPath);
@@ -96,7 +99,10 @@ void main() {
 
       String? initialMd5;
       if (File('/sbin/md5').existsSync()) {
-        final md5Res = Process.runSync('/sbin/md5', <String>['-q', sampleFile.path]);
+        final md5Res = Process.runSync('/sbin/md5', <String>[
+          '-q',
+          sampleFile.path,
+        ]);
         if (md5Res.exitCode == 0) {
           initialMd5 = (md5Res.stdout as String).trim();
         }
@@ -204,33 +210,36 @@ void main() {
       expect(saved.sidebarWidth, 340.0);
     });
 
-    test('navigates folders with Back, Forward, and Enclosing Folder history', () async {
-      expect(controller.canGoBack, isFalse);
-      expect(controller.canGoForward, isFalse);
-      expect(controller.canGoToEnclosingFolder, isFalse);
+    test(
+      'navigates folders with Back, Forward, and Enclosing Folder history',
+      () async {
+        expect(controller.canGoBack, isFalse);
+        expect(controller.canGoForward, isFalse);
+        expect(controller.canGoToEnclosingFolder, isFalse);
 
-      controller.navigateToFolder('folder_trips');
-      await pumpEventQueue();
-      expect(controller.canGoBack, isTrue);
-      expect(controller.canGoToEnclosingFolder, isTrue);
+        controller.navigateToFolder('folder_trips');
+        await pumpEventQueue();
+        expect(controller.canGoBack, isTrue);
+        expect(controller.canGoToEnclosingFolder, isTrue);
 
-      controller.navigateToFolder('folder_kyoto');
-      await pumpEventQueue();
-      expect(controller.query.folderId, 'folder_kyoto');
+        controller.navigateToFolder('folder_kyoto');
+        await pumpEventQueue();
+        expect(controller.query.folderId, 'folder_kyoto');
 
-      controller.goToEnclosingFolder();
-      await pumpEventQueue();
-      expect(controller.query.folderId, 'folder_trips');
+        controller.goToEnclosingFolder();
+        await pumpEventQueue();
+        expect(controller.query.folderId, 'folder_trips');
 
-      controller.goBack();
-      await pumpEventQueue();
-      expect(controller.query.folderId, 'folder_kyoto');
-      expect(controller.canGoForward, isTrue);
+        controller.goBack();
+        await pumpEventQueue();
+        expect(controller.query.folderId, 'folder_kyoto');
+        expect(controller.canGoForward, isTrue);
 
-      controller.goForward();
-      await pumpEventQueue();
-      expect(controller.query.folderId, 'folder_trips');
-    });
+        controller.goForward();
+        await pumpEventQueue();
+        expect(controller.query.folderId, 'folder_trips');
+      },
+    );
 
     test('handles Open With for mounted files, Google Docs web fallback, and missing app', () async {
       final mountedVideo = FakeDriveLibraryService.sampleVideos.first;
@@ -238,7 +247,10 @@ void main() {
       expect(apps.length, 2);
       expect(apps.first.isDefault, isTrue);
 
-      final ok = await controller.openWithApp(mountedVideo, '/Applications/IINA.app');
+      final ok = await controller.openWithApp(
+        mountedVideo,
+        '/Applications/IINA.app',
+      );
       expect(ok, isTrue);
       expect(host.openWithAppCalls.length, 1);
 
@@ -267,7 +279,10 @@ void main() {
         lastOpened: 0,
       );
       expect(await controller.getOpenWithApps(googleDoc), isEmpty);
-      final webOk = await controller.openWithApp(googleDoc, '/Applications/Preview.app');
+      final webOk = await controller.openWithApp(
+        googleDoc,
+        '/Applications/Preview.app',
+      );
       expect(webOk, isTrue);
       expect(host.openedUrls, contains(googleDoc.driveWebUrl));
     });
@@ -291,9 +306,13 @@ void main() {
       host.pasteboardFiles = <String>['/tmp/external_clip.mov'];
       final pasted = await controller.pasteFilesFromPasteboard();
       expect(pasted, isTrue);
-      expect(library.uploadedFileBatches.single.localPaths, <String>['/tmp/external_clip.mov']);
+      expect(library.uploadedFileBatches.single.localPaths, <String>[
+        '/tmp/external_clip.mov',
+      ]);
 
-      host.emitDroppedFiles(<String>['/Users/marspater/RcloneDrive/Alpine Sunrise 4K.mov']);
+      host.emitDroppedFiles(<String>[
+        '/Users/marspater/RcloneDrive/Alpine Sunrise 4K.mov',
+      ]);
       await pumpEventQueue();
       expect(
         library.relinkedLocalPaths,
@@ -340,52 +359,65 @@ void main() {
       expect(host.sentNotifications.last.identifier, 'download_${vid.id}');
     });
 
-    test('automatic syncs in the background notify as one digest per interval', () async {
-      var now = DateTime(2026, 11, 29, 10);
-      controller.app.clock = () => now;
-      controller.didChangeAppLifecycleState(AppLifecycleState.hidden);
-      void quietSync(int rows) {
+    test(
+      'automatic syncs in the background notify as one digest per interval',
+      () async {
+        var now = DateTime(2026, 11, 29, 10);
+        controller.app.clock = () => now;
+        controller.didChangeAppLifecycleState(AppLifecycleState.hidden);
+        void quietSync(int rows) {
+          library.emitSyncStatus(
+            const SyncStatus(
+              running: true,
+              phase: SyncPhase.listing,
+              quiet: true,
+            ),
+          );
+          library.emitSyncStatus(
+            SyncStatus(phase: SyncPhase.done, rowsWritten: rows, quiet: true),
+          );
+        }
+
+        // The digest clock starts on the first use, so nothing is due yet.
+        quietSync(2);
+        now = now.add(const Duration(minutes: 30));
+        quietSync(1);
+        await pumpEventQueue();
+        expect(host.sentNotifications, isEmpty);
+
+        now = now.add(const Duration(hours: 2));
+        quietSync(4);
+        await pumpEventQueue();
+        expect(host.sentNotifications, hasLength(1));
+        expect(host.sentNotifications.single.identifier, 'sync_digest');
+        expect(host.sentNotifications.single.body, contains('7 changes'));
+        expect(
+          host.sentNotifications.single.body,
+          contains('3 automatic syncs'),
+        );
+
+        // A change left pending is flushed by a later unchanged poll.
+        quietSync(5);
+        now = now.add(const Duration(hours: 3));
+        quietSync(0);
+        await pumpEventQueue();
+        expect(host.sentNotifications, hasLength(2));
+        expect(
+          host.sentNotifications.last.body,
+          contains('5 changes across 1 automatic sync'),
+        );
+
+        // A failure is never held back.
         library.emitSyncStatus(
-          const SyncStatus(running: true, phase: SyncPhase.listing, quiet: true),
+          const SyncStatus(running: true, phase: SyncPhase.listing),
         );
         library.emitSyncStatus(
-          SyncStatus(phase: SyncPhase.done, rowsWritten: rows, quiet: true),
+          const SyncStatus(phase: SyncPhase.error, error: 'offline'),
         );
-      }
-
-      // The digest clock starts on the first use, so nothing is due yet.
-      quietSync(2);
-      now = now.add(const Duration(minutes: 30));
-      quietSync(1);
-      await pumpEventQueue();
-      expect(host.sentNotifications, isEmpty);
-
-      now = now.add(const Duration(hours: 2));
-      quietSync(4);
-      await pumpEventQueue();
-      expect(host.sentNotifications, hasLength(1));
-      expect(host.sentNotifications.single.identifier, 'sync_digest');
-      expect(host.sentNotifications.single.body, contains('7 changes'));
-      expect(host.sentNotifications.single.body, contains('3 automatic syncs'));
-
-      // A change left pending is flushed by a later unchanged poll.
-      quietSync(5);
-      now = now.add(const Duration(hours: 3));
-      quietSync(0);
-      await pumpEventQueue();
-      expect(host.sentNotifications, hasLength(2));
-      expect(host.sentNotifications.last.body, contains('5 changes across 1 automatic sync'));
-
-      // A failure is never held back.
-      library.emitSyncStatus(
-        const SyncStatus(running: true, phase: SyncPhase.listing),
-      );
-      library.emitSyncStatus(
-        const SyncStatus(phase: SyncPhase.error, error: 'offline'),
-      );
-      await pumpEventQueue();
-      expect(host.sentNotifications.last.identifier, 'sync_error');
-    });
+        await pumpEventQueue();
+        expect(host.sentNotifications.last.identifier, 'sync_error');
+      },
+    );
 
     test('re-checks external edits when app returns to foreground', () async {
       final mountedVideo = FakeDriveLibraryService.sampleVideos.first;
@@ -422,35 +454,40 @@ void main() {
   });
 
   group('DriveGlassApp themeMode persistence wiring', () {
-    testWidgets('DriveGlassApp adopts persisted UiPreferences.themeMode when themeMode arg is omitted', (tester) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+    testWidgets(
+      'DriveGlassApp adopts persisted UiPreferences.themeMode when themeMode arg is omitted',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
 
-      final lib = FakeDriveLibraryService(
-        initialUiPreferences: const UiPreferences(themeMode: AppThemeMode.light),
-      );
-      final host = FakeHostPlatformBridge();
-      final mount = FakeMountController();
-      addTearDown(() async {
-        await lib.dispose();
-        await host.dispose();
-      });
+        final lib = FakeDriveLibraryService(
+          initialUiPreferences: const UiPreferences(
+            themeMode: AppThemeMode.light,
+          ),
+        );
+        final host = FakeHostPlatformBridge();
+        final mount = FakeMountController();
+        addTearDown(() async {
+          await lib.dispose();
+          await host.dispose();
+        });
 
-      await tester.pumpWidget(
-        DriveGlassApp(
-          libraryService: lib,
-          hostBridge: host,
-          mountController: mount,
-        ),
-      );
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          DriveGlassApp(
+            libraryService: lib,
+            hostBridge: host,
+            mountController: mount,
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
-      expect(app.themeMode, ThemeMode.light);
-    });
+        final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+        expect(app.themeMode, ThemeMode.light);
+      },
+    );
   });
 }

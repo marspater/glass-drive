@@ -69,7 +69,8 @@ void main() {
     rootId = 'root';
     filesPage = (_) => {'files': listing};
     startToken = 'tok1';
-    changes = (_) => (200, {'newStartPageToken': 'tok1', 'changes': <Object>[]});
+    changes = (_) =>
+        (200, {'newStartPageToken': 'tok1', 'changes': <Object>[]});
     listing = [
       _item('f1', 'Trips', mime: _folderMime),
       _item('v1', 'clip.mp4', parent: 'f1'),
@@ -557,9 +558,11 @@ void main() {
     expect(file('vB')['rel_path'], 'Work/b.mp4');
     expect(file('vB')['in_my_drive'], 1);
     // The user's own ratings and tags survive for a switch back.
-    final local = db.select(
-      "SELECT rating, thumb_status FROM file_local WHERE file_id = 'v1'",
-    ).single;
+    final local = db
+        .select(
+          "SELECT rating, thumb_status FROM file_local WHERE file_id = 'v1'",
+        )
+        .single;
     expect((local['rating'], local['thumb_status']), (4, 'pending'));
     expect(db.select('SELECT 1 FROM file_tags'), hasLength(1));
     expect(db.select('SELECT name FROM tags').single['name'], 'keep');

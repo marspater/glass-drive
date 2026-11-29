@@ -149,11 +149,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   /// Hoisted Trash confirmation dialog (from Cleanup / Duplicates views) so it
   /// dims the entire window with a blurred scrim, traps focus, and sets
   /// [_modalOpen].
-  ({
-    String title,
-    List<TrashConfirmationItem> items,
-    Completer<bool> answer,
-  })?
+  ({String title, List<TrashConfirmationItem> items, Completer<bool> answer})?
   _trashConfirm;
 
   /// Incremented on arrow-key grid/list navigation so the focused card/row
@@ -1402,8 +1398,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     } else if (_trashConfirm != null) {
       final confirm = _trashConfirm!;
       modalKey = 'trash_confirm_${confirm.hashCode}';
-      modalDismiss = () =>
-          _answerTrashConfirm(false, request: confirm.answer);
+      modalDismiss = () => _answerTrashConfirm(false, request: confirm.answer);
       modalSemanticLabel = '${confirm.title} confirmation dialog';
       // GlassModalScrim takes focus on open and the host restores it.
       activeModal = TrashConfirmationDialog(
@@ -1448,421 +1443,456 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
             body: FocusTraversalGroup(
               policy: OrderedTraversalPolicy(),
               child: Stack(
-              children: <Widget>[
-                FocusTraversalOrder(
-                  order: const NumericFocusOrder(1),
-                  child: ExcludeFocus(
-                  excluding: _modalOpen,
-                  child: FocusTraversalGroup(
-                    policy: OrderedTraversalPolicy(),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        if (!controller.sidebarCollapsed)
-                          FocusTraversalOrder(
-                            order: const NumericFocusOrder(1),
-                            child: GlassSidebar(
-                              controller: controller,
-                              hostBridge: widget.hostBridge,
-                              maxWidth: sidebarMaxW,
-                              onCreateSmartFolder: _openNewSmartFolderDialog,
-                              onEditSmartFolder: _openEditSmartFolderDialog,
-                            ),
-                          ),
-                        Expanded(
-                          child: Stack(
-                            key: _contentStackKey,
-                            children: <Widget>[
+                children: <Widget>[
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(1),
+                    child: ExcludeFocus(
+                      excluding: _modalOpen,
+                      child: FocusTraversalGroup(
+                        policy: OrderedTraversalPolicy(),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            if (!controller.sidebarCollapsed)
                               FocusTraversalOrder(
-                                order: const NumericFocusOrder(3),
-                                child: Semantics(
-                                  container: true,
-                                  label: 'Library content',
-                                  child: grid,
+                                order: const NumericFocusOrder(1),
+                                child: GlassSidebar(
+                                  controller: controller,
+                                  hostBridge: widget.hostBridge,
+                                  maxWidth: sidebarMaxW,
+                                  onCreateSmartFolder:
+                                      _openNewSmartFolderDialog,
+                                  onEditSmartFolder: _openEditSmartFolderDialog,
                                 ),
                               ),
-                              Positioned(
-                                top: topChromeHeight + GlassSpace.xl,
-                                right: GlassSpace.windowInset,
-                                bottom: GlassSpace.windowInset,
-                                child: FocusTraversalOrder(
-                                  order: const NumericFocusOrder(4),
-                                  child: AnimatedSwitcher(
-                                    duration: reduced
-                                        ? Duration.zero
-                                        : GlassMotion.surface,
-                                    reverseDuration: reduced
-                                        ? Duration.zero
-                                        : GlassMotion.base,
-                                    transitionBuilder: (child, animation) =>
-                                        reduced
-                                        ? child
-                                        : FadeTransition(
-                                            opacity: CurvedAnimation(
-                                              parent: animation,
-                                              curve: GlassMotion.surfaceFade,
-                                              reverseCurve: GlassMotion.exit,
-                                            ),
-                                            child: SlideTransition(
-                                              position:
-                                                  Tween<Offset>(
-                                                    begin: const Offset(
-                                                      0.16,
-                                                      0,
-                                                    ),
-                                                    end: Offset.zero,
-                                                  ).animate(
-                                                    CurvedAnimation(
-                                                      parent: animation,
-                                                      curve: GlassMotion
-                                                          .springSoft,
-                                                      reverseCurve:
-                                                          GlassMotion.exit,
-                                                    ),
-                                                  ),
-                                              child: child,
-                                            ),
-                                          ),
-                                    // The switcher's Stack is loose: without a
-                                    // height the panel shrinks to its content.
-                                    child: details == null
-                                        ? const SizedBox.shrink(
-                                            key: ValueKey<String>(
-                                              'details_closed',
-                                            ),
-                                          )
-                                        : SizedBox(
-                                            height: double.infinity,
-                                            child: details,
-                                          ),
-                                  ),
-                                ),
-                              ),
-                              // Progressive top fade scrim so scrolled thumbnails melt
-                              // softly behind the floating Liquid Glass tab strip & toolbar.
-                              Positioned(
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                height: topChromeHeight + GlassSpace.xxl,
-                                child: IgnorePointer(
-                                  child: DecoratedBox(
-                                    key: const Key('content_top_scroll_scrim'),
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: <Color>[
-                                          palette.canvasBackground.withValues(
-                                            alpha: GlassAlpha.chromeScrim.top,
-                                          ),
-                                          palette.canvasBackground.withValues(
-                                            alpha: GlassAlpha.chromeScrim.upper,
-                                          ),
-                                          palette.canvasBackground.withValues(
-                                            alpha: GlassAlpha.chromeScrim.lower,
-                                          ),
-                                          palette.canvasBackground.withValues(
-                                            alpha: 0.0,
-                                          ),
-                                        ],
-                                        stops: const <double>[
-                                          0.0,
-                                          0.48,
-                                          0.78,
-                                          1.0,
-                                        ],
-                                      ),
+                            Expanded(
+                              child: Stack(
+                                key: _contentStackKey,
+                                children: <Widget>[
+                                  FocusTraversalOrder(
+                                    order: const NumericFocusOrder(3),
+                                    child: Semantics(
+                                      container: true,
+                                      label: 'Library content',
+                                      child: grid,
                                     ),
                                   ),
-                                ),
-                              ),
-                              // Tap-outside detector to close smart search popover cleanly.
-                              if (controller.searchPopoverOpen)
-                                Positioned.fill(
-                                  child: GestureDetector(
-                                    key: const Key('search_popover_backdrop'),
-                                    behavior: HitTestBehavior.translucent,
-                                    onTap: _closeSearchPopover,
-                                  ),
-                                ),
-                              // Floating Liquid Glass Tab Strip + Toolbar header stack.
-                              Positioned(
-                                top: GlassSpace.windowInset,
-                                left: tabStripLeftInset,
-                                right: GlassSpace.mdPlus,
-                                child: FocusTraversalOrder(
-                                  order: const NumericFocusOrder(1.5),
-                                  child: TabStrip(
-                                    tabs: controller.tabs,
-                                    activeTabIndex: controller.activeTabIndex,
-                                    canReopenClosedTab:
-                                        controller.canReopenClosedTab,
-                                    hostBridge: widget.hostBridge,
-                                    onSelectTab: controller.selectTab,
-                                    onNewTab: controller.newTab,
-                                    onCloseTab: controller.closeTab,
-                                    onDuplicateTab: controller.duplicateTab,
-                                    onReorderTab: controller.reorderTab,
-                                    onReopenClosedTab:
-                                        controller.reopenClosedTab,
-                                  ),
-                                ),
-                              ),
-                              Positioned(
-                                top:
-                                    GlassSpace.windowInset +
-                                    TabStrip.height +
-                                    GlassSpace.xsPlus,
-                                left: GlassSpace.mdPlus,
-                                right: GlassSpace.mdPlus,
-                                child: FocusTraversalOrder(
-                                  order: const NumericFocusOrder(2),
-                                  child: GlassToolbar(
-                                    controller: controller,
-                                    hostBridge: widget.hostBridge,
-                                    searchController: _searchController,
-                                    searchFocusNode: _searchFocusNode,
-                                    onClearSearch: _clearSearch,
-                                    onSubmitSearch: _submitSearch,
-                                    onOpenCommandPalette: _toggleCommandPalette,
-                                    searchBarLink: _searchBarLink,
-                                  ),
-                                ),
-                              ),
-                              // Smart search popover under the search capsule's left
-                              // edge, nudged left by [_searchPopoverShift] so it
-                              // never clips off narrow/medium windows.
-                              Positioned(
-                                top: 0,
-                                left: 0,
-                                child: FocusTraversalOrder(
-                                  order: const NumericFocusOrder(2.5),
-                                  child: CompositedTransformFollower(
-                                    link: _searchBarLink,
-                                    showWhenUnlinked: false,
-                                    targetAnchor: Alignment.bottomLeft,
-                                    offset: Offset(
-                                      _searchPopoverShift,
-                                      GlassSpace.sm,
-                                    ),
-                                    child: ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                        maxWidth: _searchPopoverMaxWidth,
-                                        maxHeight: _searchPopoverMaxHeight,
-                                      ),
-                                      child: KeyedSubtree(
-                                      key: _searchPopoverKey,
+                                  Positioned(
+                                    top: topChromeHeight + GlassSpace.xl,
+                                    right: GlassSpace.windowInset,
+                                    bottom: GlassSpace.windowInset,
+                                    child: FocusTraversalOrder(
+                                      order: const NumericFocusOrder(4),
                                       child: AnimatedSwitcher(
-                                      duration: reduced
-                                          ? Duration.zero
-                                          : GlassMotion.surface,
-                                      reverseDuration: reduced
-                                          ? Duration.zero
-                                          : GlassMotion.fast,
-                                      transitionBuilder: (child, animation) =>
-                                          reduced
-                                          ? child
-                                          : FadeTransition(
-                                              opacity: CurvedAnimation(
-                                                parent: animation,
-                                                curve: GlassMotion.surfaceFade,
-                                                reverseCurve: GlassMotion.exit,
+                                        duration: reduced
+                                            ? Duration.zero
+                                            : GlassMotion.surface,
+                                        reverseDuration: reduced
+                                            ? Duration.zero
+                                            : GlassMotion.base,
+                                        transitionBuilder: (child, animation) =>
+                                            reduced
+                                            ? child
+                                            : FadeTransition(
+                                                opacity: CurvedAnimation(
+                                                  parent: animation,
+                                                  curve:
+                                                      GlassMotion.surfaceFade,
+                                                  reverseCurve:
+                                                      GlassMotion.exit,
+                                                ),
+                                                child: SlideTransition(
+                                                  position:
+                                                      Tween<Offset>(
+                                                        begin: const Offset(
+                                                          0.16,
+                                                          0,
+                                                        ),
+                                                        end: Offset.zero,
+                                                      ).animate(
+                                                        CurvedAnimation(
+                                                          parent: animation,
+                                                          curve: GlassMotion
+                                                              .springSoft,
+                                                          reverseCurve:
+                                                              GlassMotion.exit,
+                                                        ),
+                                                      ),
+                                                  child: child,
+                                                ),
                                               ),
-                                              child: ScaleTransition(
-                                                alignment: Alignment.topLeft,
-                                                scale:
-                                                    Tween<double>(
-                                                      begin: GlassMotion
-                                                          .enterScale,
-                                                      end: 1.0,
-                                                    ).animate(
-                                                      CurvedAnimation(
+                                        // The switcher's Stack is loose: without a
+                                        // height the panel shrinks to its content.
+                                        child: details == null
+                                            ? const SizedBox.shrink(
+                                                key: ValueKey<String>(
+                                                  'details_closed',
+                                                ),
+                                              )
+                                            : SizedBox(
+                                                height: double.infinity,
+                                                child: details,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                  // Progressive top fade scrim so scrolled thumbnails melt
+                                  // softly behind the floating Liquid Glass tab strip & toolbar.
+                                  Positioned(
+                                    top: 0,
+                                    left: 0,
+                                    right: 0,
+                                    height: topChromeHeight + GlassSpace.xxl,
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        key: const Key(
+                                          'content_top_scroll_scrim',
+                                        ),
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            colors: <Color>[
+                                              palette.canvasBackground
+                                                  .withValues(
+                                                    alpha: GlassAlpha
+                                                        .chromeScrim
+                                                        .top,
+                                                  ),
+                                              palette.canvasBackground
+                                                  .withValues(
+                                                    alpha: GlassAlpha
+                                                        .chromeScrim
+                                                        .upper,
+                                                  ),
+                                              palette.canvasBackground
+                                                  .withValues(
+                                                    alpha: GlassAlpha
+                                                        .chromeScrim
+                                                        .lower,
+                                                  ),
+                                              palette.canvasBackground
+                                                  .withValues(alpha: 0.0),
+                                            ],
+                                            stops: const <double>[
+                                              0.0,
+                                              0.48,
+                                              0.78,
+                                              1.0,
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  // Tap-outside detector to close smart search popover cleanly.
+                                  if (controller.searchPopoverOpen)
+                                    Positioned.fill(
+                                      child: GestureDetector(
+                                        key: const Key(
+                                          'search_popover_backdrop',
+                                        ),
+                                        behavior: HitTestBehavior.translucent,
+                                        onTap: _closeSearchPopover,
+                                      ),
+                                    ),
+                                  // Floating Liquid Glass Tab Strip + Toolbar header stack.
+                                  Positioned(
+                                    top: GlassSpace.windowInset,
+                                    left: tabStripLeftInset,
+                                    right: GlassSpace.mdPlus,
+                                    child: FocusTraversalOrder(
+                                      order: const NumericFocusOrder(1.5),
+                                      child: TabStrip(
+                                        tabs: controller.tabs,
+                                        activeTabIndex:
+                                            controller.activeTabIndex,
+                                        canReopenClosedTab:
+                                            controller.canReopenClosedTab,
+                                        hostBridge: widget.hostBridge,
+                                        onSelectTab: controller.selectTab,
+                                        onNewTab: controller.newTab,
+                                        onCloseTab: controller.closeTab,
+                                        onDuplicateTab: controller.duplicateTab,
+                                        onReorderTab: controller.reorderTab,
+                                        onReopenClosedTab:
+                                            controller.reopenClosedTab,
+                                      ),
+                                    ),
+                                  ),
+                                  Positioned(
+                                    top:
+                                        GlassSpace.windowInset +
+                                        TabStrip.height +
+                                        GlassSpace.xsPlus,
+                                    left: GlassSpace.mdPlus,
+                                    right: GlassSpace.mdPlus,
+                                    child: FocusTraversalOrder(
+                                      order: const NumericFocusOrder(2),
+                                      child: GlassToolbar(
+                                        controller: controller,
+                                        hostBridge: widget.hostBridge,
+                                        searchController: _searchController,
+                                        searchFocusNode: _searchFocusNode,
+                                        onClearSearch: _clearSearch,
+                                        onSubmitSearch: _submitSearch,
+                                        onOpenCommandPalette:
+                                            _toggleCommandPalette,
+                                        searchBarLink: _searchBarLink,
+                                      ),
+                                    ),
+                                  ),
+                                  // Smart search popover under the search capsule's left
+                                  // edge, nudged left by [_searchPopoverShift] so it
+                                  // never clips off narrow/medium windows.
+                                  Positioned(
+                                    top: 0,
+                                    left: 0,
+                                    child: FocusTraversalOrder(
+                                      order: const NumericFocusOrder(2.5),
+                                      child: CompositedTransformFollower(
+                                        link: _searchBarLink,
+                                        showWhenUnlinked: false,
+                                        targetAnchor: Alignment.bottomLeft,
+                                        offset: Offset(
+                                          _searchPopoverShift,
+                                          GlassSpace.sm,
+                                        ),
+                                        child: ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxWidth: _searchPopoverMaxWidth,
+                                            maxHeight: _searchPopoverMaxHeight,
+                                          ),
+                                          child: KeyedSubtree(
+                                            key: _searchPopoverKey,
+                                            child: AnimatedSwitcher(
+                                              duration: reduced
+                                                  ? Duration.zero
+                                                  : GlassMotion.surface,
+                                              reverseDuration: reduced
+                                                  ? Duration.zero
+                                                  : GlassMotion.fast,
+                                              transitionBuilder:
+                                                  (child, animation) => reduced
+                                                  ? child
+                                                  : FadeTransition(
+                                                      opacity: CurvedAnimation(
                                                         parent: animation,
-                                                        curve:
-                                                            GlassMotion.spring,
+                                                        curve: GlassMotion
+                                                            .surfaceFade,
                                                         reverseCurve:
                                                             GlassMotion.exit,
                                                       ),
+                                                      child: ScaleTransition(
+                                                        alignment:
+                                                            Alignment.topLeft,
+                                                        scale:
+                                                            Tween<double>(
+                                                              begin: GlassMotion
+                                                                  .enterScale,
+                                                              end: 1.0,
+                                                            ).animate(
+                                                              CurvedAnimation(
+                                                                parent:
+                                                                    animation,
+                                                                curve:
+                                                                    GlassMotion
+                                                                        .spring,
+                                                                reverseCurve:
+                                                                    GlassMotion
+                                                                        .exit,
+                                                              ),
+                                                            ),
+                                                        child: child,
+                                                      ),
                                                     ),
-                                                child: child,
-                                              ),
+                                              child:
+                                                  controller.searchPopoverOpen
+                                                  ? SearchPopover(
+                                                      key:
+                                                          const ValueKey<
+                                                            String
+                                                          >(
+                                                            'search_popover_open',
+                                                          ),
+                                                      controller: controller,
+                                                      hostBridge:
+                                                          widget.hostBridge,
+                                                      searchController:
+                                                          _searchController,
+                                                      onApplyQuery: (q) =>
+                                                          _applySearchQuery(
+                                                            q,
+                                                            saveHistory:
+                                                                q.isNotEmpty,
+                                                          ),
+                                                      onClose:
+                                                          _closeSearchPopover,
+                                                    )
+                                                  : const SizedBox.shrink(
+                                                      key: ValueKey<String>(
+                                                        'search_popover_closed',
+                                                      ),
+                                                    ),
                                             ),
-                                      child: controller.searchPopoverOpen
-                                          ? SearchPopover(
-                                              key: const ValueKey<String>(
-                                                'search_popover_open',
-                                              ),
-                                              controller: controller,
-                                              hostBridge: widget.hostBridge,
-                                              searchController:
-                                                  _searchController,
-                                              onApplyQuery: (q) =>
-                                                  _applySearchQuery(
-                                                    q,
-                                                    saveHistory: q.isNotEmpty,
-                                                  ),
-                                              onClose: _closeSearchPopover,
-                                            )
-                                          : const SizedBox.shrink(
-                                              key: ValueKey<String>(
-                                                'search_popover_closed',
-                                              ),
-                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     ),
+                                  ),
+                                  Positioned(
+                                    left: GlassSpace.lg,
+                                    right: details == null
+                                        ? GlassSpace.lg
+                                        : _detailsInset + GlassSpace.xs,
+                                    bottom: GlassSpace.lg,
+                                    child: FocusTraversalOrder(
+                                      order: const NumericFocusOrder(5),
+                                      child: Align(
+                                        alignment: Alignment.bottomRight,
+                                        child: FloatingHud(
+                                          controller: controller,
+                                          hostBridge: widget.hostBridge,
+                                          onOpenTaskPanel: _openTasks,
+                                        ),
+                                      ),
                                     ),
+                                  ),
+                                  // Drop-target visual highlight overlay when files
+                                  // are dropped from Finder.
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      ignoring: !_dropHighlightVisible,
+                                      child: AnimatedSwitcher(
+                                        duration: reduced
+                                            ? Duration.zero
+                                            : GlassMotion.base,
+                                        child: _dropHighlightVisible
+                                            ? _DropTargetHighlightOverlay(
+                                                key: const Key(
+                                                  'drop_target_overlay',
+                                                ),
+                                                fileCount: _droppedFileCount,
+                                                destinationLabel:
+                                                    currentLocationName,
+                                                topChromeHeight:
+                                                    topChromeHeight,
+                                                palette: palette,
+                                                hostBridge: widget.hostBridge,
+                                              )
+                                            : const SizedBox.shrink(),
+                                      ),
                                     ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (controller.previewPanelOpen &&
+                                controller.activeSection ==
+                                    WorkspaceSection.browser)
+                              // Never shown with the details panel (order 4).
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(4.5),
+                                child: PreviewPanel(
+                                  controller: controller,
+                                  hostBridge: widget.hostBridge,
+                                  onOpenBulkRename: _openBulkRenameDialog,
+                                  maxWidth: _previewMaxWidth(
+                                    context,
+                                    controller,
                                   ),
                                 ),
                               ),
-                              Positioned(
-                                left: GlassSpace.lg,
-                                right: details == null
-                                    ? GlassSpace.lg
-                                    : _detailsInset + GlassSpace.xs,
-                                bottom: GlassSpace.lg,
-                                child: FocusTraversalOrder(
-                                  order: const NumericFocusOrder(5),
-                                  child: Align(
-                                    alignment: Alignment.bottomRight,
-                                    child: FloatingHud(
-                                      controller: controller,
-                                      hostBridge: widget.hostBridge,
-                                      onOpenTaskPanel: _openTasks,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              // Drop-target visual highlight overlay when files
-                              // are dropped from Finder.
-                              Positioned.fill(
-                                child: IgnorePointer(
-                                  ignoring: !_dropHighlightVisible,
-                                  child: AnimatedSwitcher(
-                                    duration: reduced
-                                        ? Duration.zero
-                                        : GlassMotion.base,
-                                    child: _dropHighlightVisible
-                                        ? _DropTargetHighlightOverlay(
-                                            key: const Key(
-                                              'drop_target_overlay',
-                                            ),
-                                            fileCount: _droppedFileCount,
-                                            destinationLabel:
-                                                currentLocationName,
-                                            topChromeHeight: topChromeHeight,
-                                            palette: palette,
-                                            hostBridge: widget.hostBridge,
-                                          )
-                                        : const SizedBox.shrink(),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (controller.previewPanelOpen &&
-                            controller.activeSection ==
-                                WorkspaceSection.browser)
-                          // Never shown with the details panel (order 4).
-                          FocusTraversalOrder(
-                            order: const NumericFocusOrder(4.5),
-                            child: PreviewPanel(
-                              controller: controller,
-                              hostBridge: widget.hostBridge,
-                              onOpenBulkRename: _openBulkRenameDialog,
-                              maxWidth: _previewMaxWidth(context, controller),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                ),
-                // Spring-animated modal overlay with blurred scrim, BlockSemantics,
-                // closed-loop focus trapping, and focus restoration.
-                Positioned.fill(
-                  child: GlassModalHost(
-                    modal: activeModal != null
-                        ? GlassModalScrim(
-                            key: ValueKey<String>(modalKey),
-                            semanticLabel: modalSemanticLabel,
-                            onDismiss: modalDismiss!,
-                            child: activeModal,
-                          )
-                        : null,
-                  ),
-                ),
-                // Above the modal so the modal's State and draft survive.
-                Positioned.fill(
-                  child: GlassModalHost(
-                    modal: pendingConflict != null
-                        ? GlassModalScrim(
-                            key: ObjectKey(pendingConflict.answer),
-                            semanticLabel: 'Name conflict dialog',
-                            onDismiss: () => _answerConflict(
-                              null,
-                              request: pendingConflict.answer,
-                            ),
-                            child: ConflictDialog(
-                              hostBridge: widget.hostBridge,
-                              name: pendingConflict.conflict.name,
-                              existingIsFolder:
-                                  pendingConflict.conflict.existingIsFolder,
-                              remaining: pendingConflict.conflict.remaining,
-                              onChoose: (action, all) => _answerConflict(
-                                (action: action, applyToAll: all),
-                                request: pendingConflict.answer,
-                              ),
-                              onCancel: () => _answerConflict(
-                                null,
-                                request: pendingConflict.answer,
-                              ),
-                            ),
-                          )
-                        : null,
-                  ),
-                ),
-                // Toasts paint over every modal so errors stay readable, avoiding
-                // collision with FloatingHud on narrow/medium windows.
-                ValueListenableBuilder<bool>(
-                  valueListenable: controller.app.hudVisible,
-                  builder: (context, hudVisible, child) {
-                    final toastLeft = controller.sidebarCollapsed
-                        ? GlassSpace.lg
-                        : effectiveSidebarWidth + GlassSpace.lg;
-                    final narrowForBoth =
-                        hudVisible &&
-                        (windowWidth - toastLeft) < _toastBesideHudMinWidth;
-                    return Positioned(
-                      left: toastLeft,
-                      right: hudVisible && !narrowForBoth
-                          ? _hudMaxWidth + GlassSpace.xl
-                          : GlassSpace.lg,
-                      bottom: narrowForBoth
-                          ? _toastAboveHudBottom
-                          : GlassSpace.lg,
-                      child: child!,
-                    );
-                  },
-                  child: FocusTraversalOrder(
-                    order: const NumericFocusOrder(6),
-                    child: IgnorePointer(
-                      ignoring: activeModal != null || pendingConflict != null,
-                      child: ValueListenableBuilder<List<GalleryToast>>(
-                        valueListenable: controller.app.toasts,
-                        builder: (context, toasts, _) => _ToastStack(
-                          toasts: toasts,
-                          palette: palette,
-                          onDismiss: controller.dismissToast,
-                          onAction: controller.runToastAction,
+                          ],
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
+                  // Spring-animated modal overlay with blurred scrim, BlockSemantics,
+                  // closed-loop focus trapping, and focus restoration.
+                  Positioned.fill(
+                    child: GlassModalHost(
+                      modal: activeModal != null
+                          ? GlassModalScrim(
+                              key: ValueKey<String>(modalKey),
+                              semanticLabel: modalSemanticLabel,
+                              onDismiss: modalDismiss!,
+                              child: activeModal,
+                            )
+                          : null,
+                    ),
+                  ),
+                  // Above the modal so the modal's State and draft survive.
+                  Positioned.fill(
+                    child: GlassModalHost(
+                      modal: pendingConflict != null
+                          ? GlassModalScrim(
+                              key: ObjectKey(pendingConflict.answer),
+                              semanticLabel: 'Name conflict dialog',
+                              onDismiss: () => _answerConflict(
+                                null,
+                                request: pendingConflict.answer,
+                              ),
+                              child: ConflictDialog(
+                                hostBridge: widget.hostBridge,
+                                name: pendingConflict.conflict.name,
+                                existingIsFolder:
+                                    pendingConflict.conflict.existingIsFolder,
+                                remaining: pendingConflict.conflict.remaining,
+                                onChoose: (action, all) => _answerConflict((
+                                  action: action,
+                                  applyToAll: all,
+                                ), request: pendingConflict.answer),
+                                onCancel: () => _answerConflict(
+                                  null,
+                                  request: pendingConflict.answer,
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                  // Toasts paint over every modal so errors stay readable, avoiding
+                  // collision with FloatingHud on narrow/medium windows.
+                  ValueListenableBuilder<bool>(
+                    valueListenable: controller.app.hudVisible,
+                    builder: (context, hudVisible, child) {
+                      final toastLeft = controller.sidebarCollapsed
+                          ? GlassSpace.lg
+                          : effectiveSidebarWidth + GlassSpace.lg;
+                      final narrowForBoth =
+                          hudVisible &&
+                          (windowWidth - toastLeft) < _toastBesideHudMinWidth;
+                      return Positioned(
+                        left: toastLeft,
+                        right: hudVisible && !narrowForBoth
+                            ? _hudMaxWidth + GlassSpace.xl
+                            : GlassSpace.lg,
+                        bottom: narrowForBoth
+                            ? _toastAboveHudBottom
+                            : GlassSpace.lg,
+                        child: child!,
+                      );
+                    },
+                    child: FocusTraversalOrder(
+                      order: const NumericFocusOrder(6),
+                      child: IgnorePointer(
+                        ignoring:
+                            activeModal != null || pendingConflict != null,
+                        child: ValueListenableBuilder<List<GalleryToast>>(
+                          valueListenable: controller.app.toasts,
+                          builder: (context, toasts, _) => _ToastStack(
+                            toasts: toasts,
+                            palette: palette,
+                            onDismiss: controller.dismissToast,
+                            onAction: controller.runToastAction,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -2033,7 +2063,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
       _scrollToNavigated(epoch);
       // The jump lays out next frame; whatever did not mount by then never
       // takes focus.
-      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal.disarm(epoch));
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _reveal.disarm(epoch),
+      );
       WidgetsBinding.instance.scheduleFrame();
     });
   }
@@ -2322,398 +2354,192 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                 child: KeyboardRevealScope(
                   reveal: _reveal,
                   child: CustomScrollView(
-                  key: const Key('gallery_scroll_view'),
-                  controller: _scrollController,
-                  scrollCacheExtent: const ScrollCacheExtent.pixels(
-                    _galleryCacheExtent,
-                  ),
-                  slivers: <Widget>[
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: widget.topChromeHeight + GlassSpace.xl,
-                      ),
+                    key: const Key('gallery_scroll_view'),
+                    controller: _scrollController,
+                    scrollCacheExtent: const ScrollCacheExtent.pixels(
+                      _galleryCacheExtent,
                     ),
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          horizontalPadding,
-                          0,
-                          horizontalPadding,
-                          GlassSpace.lg,
-                        ),
-                        child: ListenableBuilder(
-                          listenable: controller.app,
-                          builder: (context, _) =>
-                              _PaneHeader(controller: controller),
+                    slivers: <Widget>[
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: widget.topChromeHeight + GlassSpace.xl,
                         ),
                       ),
-                    ),
-                    ListenableBuilder(
-                      listenable: controller.app,
-                      builder: (context, _) {
-                        final reduced = MotionScope.isReduced(context);
-                        return SliverToBoxAdapter(
-                          child: AnimatedSize(
-                            duration: reduced ? Duration.zero : GlassMotion.base,
-                            curve: GlassMotion.standard,
-                            alignment: Alignment.topCenter,
-                            child: !controller.hasActionableRecoveryBanner
-                                ? const SizedBox.shrink()
-                                : Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      horizontalPadding,
-                                      0,
-                                      horizontalPadding,
-                                      GlassSpace.mdPlus,
-                                    ),
-                                    child: _RecoveryBanner(
-                                      controller: controller,
-                                      palette: palette,
-                                    ),
-                                  ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            horizontalPadding,
+                            0,
+                            horizontalPadding,
+                            GlassSpace.lg,
                           ),
-                        );
-                      },
-                    ),
-                    ListenableBuilder(
-                      listenable: controller.app,
-                      builder: (context, _) {
-                        final reduced = MotionScope.isReduced(context);
-                        final err = controller.loadError;
-                        return SliverToBoxAdapter(
-                          child: AnimatedSize(
-                            duration: reduced ? Duration.zero : GlassMotion.base,
-                            curve: GlassMotion.standard,
-                            alignment: Alignment.topCenter,
-                            child: err == null
-                                ? const SizedBox.shrink()
-                                : Semantics(
-                                    liveRegion: true,
-                                    child: Padding(
+                          child: ListenableBuilder(
+                            listenable: controller.app,
+                            builder: (context, _) =>
+                                _PaneHeader(controller: controller),
+                          ),
+                        ),
+                      ),
+                      ListenableBuilder(
+                        listenable: controller.app,
+                        builder: (context, _) {
+                          final reduced = MotionScope.isReduced(context);
+                          return SliverToBoxAdapter(
+                            child: AnimatedSize(
+                              duration: reduced
+                                  ? Duration.zero
+                                  : GlassMotion.base,
+                              curve: GlassMotion.standard,
+                              alignment: Alignment.topCenter,
+                              child: !controller.hasActionableRecoveryBanner
+                                  ? const SizedBox.shrink()
+                                  : Padding(
                                       padding: const EdgeInsets.fromLTRB(
                                         horizontalPadding,
                                         0,
                                         horizontalPadding,
                                         GlassSpace.mdPlus,
                                       ),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(
-                                          GlassSpace.md,
+                                      child: _RecoveryBanner(
+                                        controller: controller,
+                                        palette: palette,
+                                      ),
+                                    ),
+                            ),
+                          );
+                        },
+                      ),
+                      ListenableBuilder(
+                        listenable: controller.app,
+                        builder: (context, _) {
+                          final reduced = MotionScope.isReduced(context);
+                          final err = controller.loadError;
+                          return SliverToBoxAdapter(
+                            child: AnimatedSize(
+                              duration: reduced
+                                  ? Duration.zero
+                                  : GlassMotion.base,
+                              curve: GlassMotion.standard,
+                              alignment: Alignment.topCenter,
+                              child: err == null
+                                  ? const SizedBox.shrink()
+                                  : Semantics(
+                                      liveRegion: true,
+                                      child: Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          horizontalPadding,
+                                          0,
+                                          horizontalPadding,
+                                          GlassSpace.mdPlus,
                                         ),
-                                        decoration: ShapeDecoration(
-                                          color: palette.statusRed.withValues(
-                                            alpha: GlassAlpha.statusFill,
+                                        child: Container(
+                                          padding: const EdgeInsets.all(
+                                            GlassSpace.md,
                                           ),
-                                          shape: RoundedSuperellipseBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              GlassRadii.menu,
+                                          decoration: ShapeDecoration(
+                                            color: palette.statusRed.withValues(
+                                              alpha: GlassAlpha.statusFill,
                                             ),
-                                            side: BorderSide(
-                                              color: palette.statusRed
-                                                  .withValues(alpha: GlassAlpha.statusRim),
-                                              width: GlassControl.hairline,
-                                            ),
-                                          ),
-                                        ),
-                                        child: Row(
-                                          children: <Widget>[
-                                            ExcludeSemantics(
-                                              child: Icon(
-                                                Icons.error_outline_rounded,
-                                                size: 16,
-                                                color: palette.statusRed,
+                                            shape: RoundedSuperellipseBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    GlassRadii.menu,
+                                                  ),
+                                              side: BorderSide(
+                                                color: palette.statusRed
+                                                    .withValues(
+                                                      alpha:
+                                                          GlassAlpha.statusRim,
+                                                    ),
+                                                width: GlassControl.hairline,
                                               ),
                                             ),
-                                            const SizedBox(
-                                              width: GlassSpace.sm,
-                                            ),
-                                            Expanded(
-                                              child: Text(
-                                                err,
-                                                style: GlassText.body(
+                                          ),
+                                          child: Row(
+                                            children: <Widget>[
+                                              ExcludeSemantics(
+                                                child: Icon(
+                                                  Icons.error_outline_rounded,
+                                                  size: 16,
                                                   color: palette.statusRed,
                                                 ),
                                               ),
-                                            ),
-                                          ],
+                                              const SizedBox(
+                                                width: GlassSpace.sm,
+                                              ),
+                                              Expanded(
+                                                child: Text(
+                                                  err,
+                                                  style: GlassText.body(
+                                                    color: palette.statusRed,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                            ),
+                          );
+                        },
+                      ),
+                      if (showSkeleton)
+                        SliverPadding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: horizontalPadding,
                           ),
-                        );
-                      },
-                    ),
-                    if (showSkeleton)
-                      SliverPadding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: horizontalPadding,
-                        ),
-                        sliver: SliverSemantics(
-                          label: 'Loading',
-                          sliver: SliverGrid(
-                            key: const Key('gallery_skeleton'),
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: videoCrossAxisCount,
-                                  mainAxisSpacing: gridSpacing,
-                                  crossAxisSpacing: gridSpacing,
-                                  mainAxisExtent: videoCardExtent,
+                          sliver: SliverSemantics(
+                            label: 'Loading',
+                            sliver: SliverGrid(
+                              key: const Key('gallery_skeleton'),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: videoCrossAxisCount,
+                                    mainAxisSpacing: gridSpacing,
+                                    crossAxisSpacing: gridSpacing,
+                                    mainAxisExtent: videoCardExtent,
+                                  ),
+                              delegate: SliverChildBuilderDelegate(
+                                (context, _) => _SkeletonCard(
+                                  palette: palette,
+                                  density: density,
                                 ),
-                            delegate: SliverChildBuilderDelegate(
-                              (context, _) =>
-                                  _SkeletonCard(palette: palette, density: density),
-                              childCount: 12,
+                                childCount: 12,
+                              ),
                             ),
                           ),
-                        ),
-                      )
-                    else ...<Widget>[
-                      if (!mixed && subfolders.isNotEmpty) ...<Widget>[
-                        SliverToBoxAdapter(
-                          child: _GridSectionHeader(
-                            title: 'Folders',
-                            count: subfolders.length,
-                            palette: palette,
-                          ),
-                        ),
-                        SliverPadding(
-                          key: _foldersSliverKey,
-                          padding: const EdgeInsets.fromLTRB(
-                            horizontalPadding,
-                            0,
-                            horizontalPadding,
-                            GlassSpace.xl,
-                          ),
-                          sliver: SliverGrid(
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: folderCrossAxisCount,
-                                  mainAxisSpacing: gridSpacing,
-                                  crossAxisSpacing: gridSpacing,
-                                  mainAxisExtent: folderCardExtent,
-                                ),
-                            delegate: SliverChildBuilderDelegate((
-                              context,
-                              index,
-                            ) {
-                              final folder = subfolders[index];
-                              final folderPath = _mountedFolderPath(folder);
-                              return RubberBandItem(
-                                id: folder.id,
-                                child: ListenableBuilder(
-                                  listenable: Listenable.merge(<Listenable>[
-                                    controller.app.genericFolderArt,
-                                    controller.app.genericArtFolderIds,
-                                    widget.keyboardFocusEpoch,
-                                  ]),
-                                  builder: (context, _) => SubfolderMosaicCard(
-                                    key: Key('subfolder_card_${folder.id}'),
-                                    folder: folder,
-                                    density: density,
-                                    useGenericArt: controller
-                                        .folderUsesGenericArt(folder.id),
-                                    onToggleGenericArt: () =>
-                                        controller.toggleFolderGenericArt(
-                                          folder.id,
-                                          folderName: folder.name,
-                                        ),
-                                    thumbsDirPath:
-                                        controller.libraryService.thumbsDirPath,
-                                    targetCardWidth: actualFolderCardWidth,
-                                    hostBridge: hostBridge,
-                                    selected: selection.contains(folder.id),
-                                    isFocusedItem: selection.focus == folder.id,
-                                    keyboardFocusEpoch:
-                                        widget.keyboardFocusEpoch.value,
-                                    onSelect: () => _clickWithModifiers(
-                                      controller,
-                                      folder.id,
-                                    ),
-                                    // A trashed folder is selected, never opened.
-                                    onTap: inTrash
-                                        ? () {}
-                                        : () => controller.navigateToFolder(
-                                            folder.id,
-                                          ),
-                                    onRevealInFinder: () => unawaited(
-                                      hostBridge.revealInFinder(folderPath),
-                                    ),
-                                    onCopyPath: () {
-                                      unawaited(
-                                        hostBridge.copyToClipboard(folderPath),
-                                      );
-                                      controller.showToast(
-                                        'Copied folder path to clipboard',
-                                      );
-                                    },
-                                    onOpenInDriveWeb: () => unawaited(
-                                      hostBridge.openUrl(
-                                        'https://drive.google.com/drive/folders/${folder.id}',
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }, childCount: subfolders.length),
-                          ),
-                        ),
-                      ],
-                      if (videos.isNotEmpty || subfolders.isEmpty)
-                        SliverToBoxAdapter(
-                          child: _GridSectionHeader(
-                            title:
-                                !mixed && isVideoScope(controller.query.scope)
-                                ? 'Videos'
-                                : 'Files',
-                            count: total,
-                            palette: palette,
-                            isLoading: controller.isLoadingVideos,
-                            trailing: controller.query.searchQuery.isNotEmpty
-                                ? Wrap(
-                                    spacing: GlassSpace.sm,
-                                    runSpacing: GlassSpace.xs,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    children: <Widget>[
-                                      Container(
-                                        key: const Key(
-                                          'header_search_timing_pill',
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: GlassSpace.sm,
-                                          vertical: GlassSpace.xs,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: palette.controlSurface,
-                                          borderRadius: BorderRadius.circular(
-                                            GlassRadii.pill,
-                                          ),
-                                          border: Border.all(
-                                            color: palette.hairlineBorder,
-                                            width: GlassControl.hairline,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          '${controller.queryElapsedMs}ms',
-                                          style: GlassText.captionStrong(
-                                            color: palette.textSecondary,
-                                            tabular: true,
-                                          ),
-                                        ),
-                                      ),
-                                      _FilterChipPill(
-                                        label:
-                                            'Search: "${controller.query.searchQuery}"',
-                                        palette: palette,
-                                        onClear: widget.onClearSearch,
-                                      ),
-                                    ],
-                                  )
-                                : null,
-                          ),
-                        ),
-                      ValueListenableBuilder<List<UploadPlaceholder>>(
-                        valueListenable: controller.browser.placeholders,
-                        builder: (context, placeholders, _) =>
-                            placeholders.isEmpty
-                            ? const SliverToBoxAdapter()
-                            : SliverPadding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  horizontalPadding,
-                                  0,
-                                  horizontalPadding,
-                                  GlassSpace.md,
-                                ),
-                                sliver: SliverList.list(
-                                  children: <Widget>[
-                                    for (final u in placeholders)
-                                      _UploadPlaceholderRow(
-                                        key: Key(
-                                          'upload_placeholder_${u.taskId}',
-                                        ),
-                                        name: u.name,
-                                        isFolder: u.isFolder,
-                                        progress: u.progress,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                      ),
-                      if (videos.isNotEmpty && listMode)
-                        SliverPadding(
-                          key: _itemsSliverKey,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: horizontalPadding,
-                          ),
-                          // Rows rebuild on selection alone, so the epoch
-                          // reaches them here, with the arrow press.
-                          sliver: ValueListenableBuilder<int>(
-                            valueListenable: widget.keyboardFocusEpoch,
-                            builder: (context, epoch, _) => FileListView(
-                            key: const Key('gallery_file_list'),
-                            asSliver: true,
-                            files: videos,
-                            selection: selection,
-                            sort: controller.query.sort,
-                            rowExtent: density.listRowHeight,
-                            keyboardFocusEpoch: epoch,
-                            onSortChanged: controller.setSort,
-                            onContextMenu: (f, position) {
-                              // Select first so the spec's count and labels
-                              // describe what the menu will act on.
-                              if (!selection.contains(f.id)) {
-                                selection.click(f.id);
-                              }
-                              // The file menu does not fit folders.
-                              if (f.isFolder) return;
-                              unawaited(
-                                showFileContextMenu(
-                                  menuSpec(f),
-                                  position,
-                                  isMounted: () => mounted,
-                                ),
-                              );
-                            },
-                            onStartDrag: (f) {
-                              final files =
-                                  selection.contains(f.id) &&
-                                      controller.selectedFiles.length > 1
-                                  ? controller.selectedFiles
-                                  : <DriveFile>[f];
-                              unawaited(controller.startFileDrag(files));
-                            },
-                            onOpen: (f) {
-                              if (foldersById.containsKey(f.id)) {
-                                if (!inTrash) controller.navigateToFolder(f.id);
-                              } else {
-                                unawaited(controller.openFile(f));
-                              }
-                            },
-                          ),
-                          ),
                         )
-                      else if (videos.isNotEmpty)
-                        SliverPadding(
-                          key: _itemsSliverKey,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: horizontalPadding,
+                      else ...<Widget>[
+                        if (!mixed && subfolders.isNotEmpty) ...<Widget>[
+                          SliverToBoxAdapter(
+                            child: _GridSectionHeader(
+                              title: 'Folders',
+                              count: subfolders.length,
+                              palette: palette,
+                            ),
                           ),
-                          sliver: SliverGrid(
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: videoCrossAxisCount,
-                                  mainAxisSpacing: gridSpacing,
-                                  crossAxisSpacing: gridSpacing,
-                                  mainAxisExtent: videoCardExtent,
-                                ),
-                            delegate: SliverChildBuilderDelegate((
-                              context,
-                              index,
-                            ) {
-                              final video = videos[index];
-                              final folder = foldersById[video.id];
-                              if (mixed && folder != null) {
+                          SliverPadding(
+                            key: _foldersSliverKey,
+                            padding: const EdgeInsets.fromLTRB(
+                              horizontalPadding,
+                              0,
+                              horizontalPadding,
+                              GlassSpace.xl,
+                            ),
+                            sliver: SliverGrid(
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: folderCrossAxisCount,
+                                    mainAxisSpacing: gridSpacing,
+                                    crossAxisSpacing: gridSpacing,
+                                    mainAxisExtent: folderCardExtent,
+                                  ),
+                              delegate: SliverChildBuilderDelegate((
+                                context,
+                                index,
+                              ) {
+                                final folder = subfolders[index];
                                 final folderPath = _mountedFolderPath(folder);
                                 return RubberBandItem(
                                   id: folder.id,
@@ -2721,6 +2547,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                     listenable: Listenable.merge(<Listenable>[
                                       controller.app.genericFolderArt,
                                       controller.app.genericArtFolderIds,
+                                      widget.keyboardFocusEpoch,
                                     ]),
                                     builder: (context, _) => SubfolderMosaicCard(
                                       key: Key('subfolder_card_${folder.id}'),
@@ -2736,7 +2563,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                       thumbsDirPath: controller
                                           .libraryService
                                           .thumbsDirPath,
-                                      targetCardWidth: actualVideoCardWidth,
+                                      targetCardWidth: actualFolderCardWidth,
                                       hostBridge: hostBridge,
                                       selected: selection.contains(folder.id),
                                       isFocusedItem:
@@ -2774,124 +2601,353 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                     ),
                                   ),
                                 );
-                              }
-                              return RubberBandItem(
-                                id: video.id,
-                                child: VideoGridCard(
-                                  key: Key('video_card_${video.id}'),
-                                  video: video,
-                                  thumbsDirPath:
-                                      controller.libraryService.thumbsDirPath,
-                                  targetCardWidth: actualVideoCardWidth,
-                                  selected: selection.contains(video.id),
-                                  isFocusedItem: selection.focus == video.id,
-                                  keyboardFocusEpoch:
-                                      widget.keyboardFocusEpoch.value,
-                                  showFolderPath: showFolderPath,
-                                  density: density,
-                                  matchedTerms: matchedTerms,
-                                  hostBridge: hostBridge,
-                                  onLoadOpenWithApps: () => controller
-                                      .getOpenWithApps(video, wait: false),
-                                  onOpenWithApp: (appPath) => unawaited(
-                                    controller.openWithApp(video, appPath),
-                                  ),
-                                  onGetInfo: () =>
-                                      controller.openInspector(video),
-                                  onCopyFile: () => unawaited(
-                                    controller.copySelectedFilesToPasteboard(),
-                                  ),
-                                  onStartDrag: () {
-                                    final files =
-                                        selection.contains(video.id) &&
-                                            controller.selectedFiles.length > 1
-                                        ? controller.selectedFiles
-                                        : <DriveFile>[video];
-                                    unawaited(controller.startFileDrag(files));
-                                  },
-                                  onSelect: () =>
-                                      _clickWithModifiers(controller, video.id),
-                                  onFocusSelect: () =>
-                                      controller.selectItem(video.id),
-                                  onToggleStar: () =>
-                                      unawaited(controller.toggleStar(video)),
-                                  onBulkRename: widget.onOpenBulkRename,
-                                  selectedCount: selectedFileCount,
-                                  onPlay: () =>
-                                      unawaited(controller.openFile(video)),
-                                  onDownload: () => unawaited(
-                                    controller.startDownload(video),
-                                  ),
-                                  onQuickLook: () => unawaited(
-                                    controller.quickLookVideo(video),
-                                  ),
-                                  onRevealInFinder: () => unawaited(
-                                    controller.revealVideoInFinder(video),
-                                  ),
-                                  onCopyPath: () => unawaited(
-                                    controller.copyVideoPath(video),
-                                  ),
-                                  onOpenInDriveWeb: () => unawaited(
-                                    controller.openInDriveWeb(video),
-                                  ),
-                                  onChooseThumbnail:
-                                      (video.isVideo || video.isImage)
-                                      ? () => widget.onChooseThumbnail(video)
-                                      : null,
-                                  onFixThumbnail: inTrash
-                                      ? null
-                                      : () => unawaited(
-                                          controller.fixThumbnailsFor(<String>[
-                                            for (final f
-                                                in controller.selectedFiles)
-                                              if (f.isVideo) f.id,
-                                          ]),
-                                        ),
-                                  onMoveTo:
-                                      inTrash || controller.fileOps == null
-                                      ? null
-                                      : widget.onMoveSelection,
-                                  onTrash: inTrash || controller.fileOps == null
-                                      ? null
-                                      : () => unawaited(
-                                          controller.trashItems(
-                                            controller.selectedIds,
+                              }, childCount: subfolders.length),
+                            ),
+                          ),
+                        ],
+                        if (videos.isNotEmpty || subfolders.isEmpty)
+                          SliverToBoxAdapter(
+                            child: _GridSectionHeader(
+                              title:
+                                  !mixed && isVideoScope(controller.query.scope)
+                                  ? 'Videos'
+                                  : 'Files',
+                              count: total,
+                              palette: palette,
+                              isLoading: controller.isLoadingVideos,
+                              trailing: controller.query.searchQuery.isNotEmpty
+                                  ? Wrap(
+                                      spacing: GlassSpace.sm,
+                                      runSpacing: GlassSpace.xs,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: <Widget>[
+                                        Container(
+                                          key: const Key(
+                                            'header_search_timing_pill',
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: GlassSpace.sm,
+                                            vertical: GlassSpace.xs,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: palette.controlSurface,
+                                            borderRadius: BorderRadius.circular(
+                                              GlassRadii.pill,
+                                            ),
+                                            border: Border.all(
+                                              color: palette.hairlineBorder,
+                                              width: GlassControl.hairline,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            '${controller.queryElapsedMs}ms',
+                                            style: GlassText.captionStrong(
+                                              color: palette.textSecondary,
+                                              tabular: true,
+                                            ),
                                           ),
                                         ),
-                                ),
-                              );
-                            }, childCount: videos.length),
+                                        _FilterChipPill(
+                                          label:
+                                              'Search: "${controller.query.searchQuery}"',
+                                          palette: palette,
+                                          onClear: widget.onClearSearch,
+                                        ),
+                                      ],
+                                    )
+                                  : null,
+                            ),
                           ),
-                        )
-                      else if (subfolders.isEmpty)
-                        SliverFillRemaining(
-                          hasScrollBody: false,
-                          // Fades and rises in as the last items leave;
-                          // instant under Reduce Motion.
-                          child: TweenAnimationBuilder<double>(
-                            tween: Tween<double>(begin: 0.0, end: 1.0),
-                            duration: MotionScope.isReduced(context)
-                                ? Duration.zero
-                                : GlassMotion.base,
-                            curve: GlassMotion.standard,
-                            builder: (context, t, child) => Opacity(
-                              opacity: t,
-                              child: Transform.translate(
-                                offset: Offset(0, (1.0 - t) * GlassSpace.sm),
-                                child: child,
+                        ValueListenableBuilder<List<UploadPlaceholder>>(
+                          valueListenable: controller.browser.placeholders,
+                          builder: (context, placeholders, _) =>
+                              placeholders.isEmpty
+                              ? const SliverToBoxAdapter()
+                              : SliverPadding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    horizontalPadding,
+                                    0,
+                                    horizontalPadding,
+                                    GlassSpace.md,
+                                  ),
+                                  sliver: SliverList.list(
+                                    children: <Widget>[
+                                      for (final u in placeholders)
+                                        _UploadPlaceholderRow(
+                                          key: Key(
+                                            'upload_placeholder_${u.taskId}',
+                                          ),
+                                          name: u.name,
+                                          isFolder: u.isFolder,
+                                          progress: u.progress,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                        ),
+                        if (videos.isNotEmpty && listMode)
+                          SliverPadding(
+                            key: _itemsSliverKey,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: horizontalPadding,
+                            ),
+                            // Rows rebuild on selection alone, so the epoch
+                            // reaches them here, with the arrow press.
+                            sliver: ValueListenableBuilder<int>(
+                              valueListenable: widget.keyboardFocusEpoch,
+                              builder: (context, epoch, _) => FileListView(
+                                key: const Key('gallery_file_list'),
+                                asSliver: true,
+                                files: videos,
+                                selection: selection,
+                                sort: controller.query.sort,
+                                rowExtent: density.listRowHeight,
+                                keyboardFocusEpoch: epoch,
+                                onSortChanged: controller.setSort,
+                                onContextMenu: (f, position) {
+                                  // Select first so the spec's count and labels
+                                  // describe what the menu will act on.
+                                  if (!selection.contains(f.id)) {
+                                    selection.click(f.id);
+                                  }
+                                  // The file menu does not fit folders.
+                                  if (f.isFolder) return;
+                                  unawaited(
+                                    showFileContextMenu(
+                                      menuSpec(f),
+                                      position,
+                                      isMounted: () => mounted,
+                                    ),
+                                  );
+                                },
+                                onStartDrag: (f) {
+                                  final files =
+                                      selection.contains(f.id) &&
+                                          controller.selectedFiles.length > 1
+                                      ? controller.selectedFiles
+                                      : <DriveFile>[f];
+                                  unawaited(controller.startFileDrag(files));
+                                },
+                                onOpen: (f) {
+                                  if (foldersById.containsKey(f.id)) {
+                                    if (!inTrash)
+                                      controller.navigateToFolder(f.id);
+                                  } else {
+                                    unawaited(controller.openFile(f));
+                                  }
+                                },
                               ),
                             ),
-                            child: _EmptyGalleryState(
-                              controller: controller,
-                              palette: palette,
-                              onClearSearch: widget.onClearSearch,
+                          )
+                        else if (videos.isNotEmpty)
+                          SliverPadding(
+                            key: _itemsSliverKey,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: horizontalPadding,
+                            ),
+                            sliver: SliverGrid(
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: videoCrossAxisCount,
+                                    mainAxisSpacing: gridSpacing,
+                                    crossAxisSpacing: gridSpacing,
+                                    mainAxisExtent: videoCardExtent,
+                                  ),
+                              delegate: SliverChildBuilderDelegate((
+                                context,
+                                index,
+                              ) {
+                                final video = videos[index];
+                                final folder = foldersById[video.id];
+                                if (mixed && folder != null) {
+                                  final folderPath = _mountedFolderPath(folder);
+                                  return RubberBandItem(
+                                    id: folder.id,
+                                    child: ListenableBuilder(
+                                      listenable: Listenable.merge(<Listenable>[
+                                        controller.app.genericFolderArt,
+                                        controller.app.genericArtFolderIds,
+                                      ]),
+                                      builder: (context, _) => SubfolderMosaicCard(
+                                        key: Key('subfolder_card_${folder.id}'),
+                                        folder: folder,
+                                        density: density,
+                                        useGenericArt: controller
+                                            .folderUsesGenericArt(folder.id),
+                                        onToggleGenericArt: () =>
+                                            controller.toggleFolderGenericArt(
+                                              folder.id,
+                                              folderName: folder.name,
+                                            ),
+                                        thumbsDirPath: controller
+                                            .libraryService
+                                            .thumbsDirPath,
+                                        targetCardWidth: actualVideoCardWidth,
+                                        hostBridge: hostBridge,
+                                        selected: selection.contains(folder.id),
+                                        isFocusedItem:
+                                            selection.focus == folder.id,
+                                        keyboardFocusEpoch:
+                                            widget.keyboardFocusEpoch.value,
+                                        onSelect: () => _clickWithModifiers(
+                                          controller,
+                                          folder.id,
+                                        ),
+                                        // A trashed folder is selected, never opened.
+                                        onTap: inTrash
+                                            ? () {}
+                                            : () => controller.navigateToFolder(
+                                                folder.id,
+                                              ),
+                                        onRevealInFinder: () => unawaited(
+                                          hostBridge.revealInFinder(folderPath),
+                                        ),
+                                        onCopyPath: () {
+                                          unawaited(
+                                            hostBridge.copyToClipboard(
+                                              folderPath,
+                                            ),
+                                          );
+                                          controller.showToast(
+                                            'Copied folder path to clipboard',
+                                          );
+                                        },
+                                        onOpenInDriveWeb: () => unawaited(
+                                          hostBridge.openUrl(
+                                            'https://drive.google.com/drive/folders/${folder.id}',
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
+                                return RubberBandItem(
+                                  id: video.id,
+                                  child: VideoGridCard(
+                                    key: Key('video_card_${video.id}'),
+                                    video: video,
+                                    thumbsDirPath:
+                                        controller.libraryService.thumbsDirPath,
+                                    targetCardWidth: actualVideoCardWidth,
+                                    selected: selection.contains(video.id),
+                                    isFocusedItem: selection.focus == video.id,
+                                    keyboardFocusEpoch:
+                                        widget.keyboardFocusEpoch.value,
+                                    showFolderPath: showFolderPath,
+                                    density: density,
+                                    matchedTerms: matchedTerms,
+                                    hostBridge: hostBridge,
+                                    onLoadOpenWithApps: () => controller
+                                        .getOpenWithApps(video, wait: false),
+                                    onOpenWithApp: (appPath) => unawaited(
+                                      controller.openWithApp(video, appPath),
+                                    ),
+                                    onGetInfo: () =>
+                                        controller.openInspector(video),
+                                    onCopyFile: () => unawaited(
+                                      controller
+                                          .copySelectedFilesToPasteboard(),
+                                    ),
+                                    onStartDrag: () {
+                                      final files =
+                                          selection.contains(video.id) &&
+                                              controller.selectedFiles.length >
+                                                  1
+                                          ? controller.selectedFiles
+                                          : <DriveFile>[video];
+                                      unawaited(
+                                        controller.startFileDrag(files),
+                                      );
+                                    },
+                                    onSelect: () => _clickWithModifiers(
+                                      controller,
+                                      video.id,
+                                    ),
+                                    onFocusSelect: () =>
+                                        controller.selectItem(video.id),
+                                    onToggleStar: () =>
+                                        unawaited(controller.toggleStar(video)),
+                                    onBulkRename: widget.onOpenBulkRename,
+                                    selectedCount: selectedFileCount,
+                                    onPlay: () =>
+                                        unawaited(controller.openFile(video)),
+                                    onDownload: () => unawaited(
+                                      controller.startDownload(video),
+                                    ),
+                                    onQuickLook: () => unawaited(
+                                      controller.quickLookVideo(video),
+                                    ),
+                                    onRevealInFinder: () => unawaited(
+                                      controller.revealVideoInFinder(video),
+                                    ),
+                                    onCopyPath: () => unawaited(
+                                      controller.copyVideoPath(video),
+                                    ),
+                                    onOpenInDriveWeb: () => unawaited(
+                                      controller.openInDriveWeb(video),
+                                    ),
+                                    onChooseThumbnail:
+                                        (video.isVideo || video.isImage)
+                                        ? () => widget.onChooseThumbnail(video)
+                                        : null,
+                                    onFixThumbnail: inTrash
+                                        ? null
+                                        : () => unawaited(
+                                            controller.fixThumbnailsFor(
+                                              <String>[
+                                                for (final f
+                                                    in controller.selectedFiles)
+                                                  if (f.isVideo) f.id,
+                                              ],
+                                            ),
+                                          ),
+                                    onMoveTo:
+                                        inTrash || controller.fileOps == null
+                                        ? null
+                                        : widget.onMoveSelection,
+                                    onTrash:
+                                        inTrash || controller.fileOps == null
+                                        ? null
+                                        : () => unawaited(
+                                            controller.trashItems(
+                                              controller.selectedIds,
+                                            ),
+                                          ),
+                                  ),
+                                );
+                              }, childCount: videos.length),
+                            ),
+                          )
+                        else if (subfolders.isEmpty)
+                          SliverFillRemaining(
+                            hasScrollBody: false,
+                            // Fades and rises in as the last items leave;
+                            // instant under Reduce Motion.
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween<double>(begin: 0.0, end: 1.0),
+                              duration: MotionScope.isReduced(context)
+                                  ? Duration.zero
+                                  : GlassMotion.base,
+                              curve: GlassMotion.standard,
+                              builder: (context, t, child) => Opacity(
+                                opacity: t,
+                                child: Transform.translate(
+                                  offset: Offset(0, (1.0 - t) * GlassSpace.sm),
+                                  child: child,
+                                ),
+                              ),
+                              child: _EmptyGalleryState(
+                                controller: controller,
+                                palette: palette,
+                                onClearSearch: widget.onClearSearch,
+                              ),
                             ),
                           ),
-                        ),
-                      const SliverToBoxAdapter(child: SizedBox(height: 112)),
+                        const SliverToBoxAdapter(child: SizedBox(height: 112)),
+                      ],
                     ],
-                  ],
-                ),
+                  ),
                 ),
               ),
             ),
@@ -3297,100 +3353,101 @@ class _RecoveryBanner extends StatelessWidget {
       liveRegion: true,
       label: title,
       child: Container(
-      key: Key(isOauth ? 'oauth_recovery_banner' : 'sync_recovery_banner'),
-      padding: const EdgeInsets.all(GlassSpace.mdPlus),
-      decoration: ShapeDecoration(
-        color: color.withValues(alpha: GlassAlpha.statusFill),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(GlassRadii.card),
-          side: BorderSide(
-            color: color.withValues(alpha: GlassAlpha.statusBannerRim),
-            width: GlassControl.hairline,
+        key: Key(isOauth ? 'oauth_recovery_banner' : 'sync_recovery_banner'),
+        padding: const EdgeInsets.all(GlassSpace.mdPlus),
+        decoration: ShapeDecoration(
+          color: color.withValues(alpha: GlassAlpha.statusFill),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(GlassRadii.card),
+            side: BorderSide(
+              color: color.withValues(alpha: GlassAlpha.statusBannerRim),
+              width: GlassControl.hairline,
+            ),
           ),
         ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          ExcludeSemantics(
-            child: Icon(
-              isOauth ? Icons.key_off_rounded : Icons.warning_amber_rounded,
-              size: 18,
-              color: color,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            ExcludeSemantics(
+              child: Icon(
+                isOauth ? Icons.key_off_rounded : Icons.warning_amber_rounded,
+                size: 18,
+                color: color,
+              ),
             ),
-          ),
-          const SizedBox(width: GlassSpace.smPlus),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                ExcludeSemantics(
-                  child: Text(
-                    title,
-                    style: GlassText.bodyStrong(color: palette.textPrimary),
+            const SizedBox(width: GlassSpace.smPlus),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  ExcludeSemantics(
+                    child: Text(
+                      title,
+                      style: GlassText.bodyStrong(color: palette.textPrimary),
+                    ),
                   ),
-                ),
-                const SizedBox(height: GlassSpace.xs),
-                Text(
-                  detail,
-                  style: GlassText.caption(
-                    color: palette.textSecondary,
-                    height: 1.35,
+                  const SizedBox(height: GlassSpace.xs),
+                  Text(
+                    detail,
+                    style: GlassText.caption(
+                      color: palette.textSecondary,
+                      height: 1.35,
+                    ),
                   ),
-                ),
-                const SizedBox(height: GlassSpace.smPlus),
-                Wrap(
-                  spacing: GlassSpace.sm,
-                  runSpacing: GlassSpace.xsPlus,
-                  children: <Widget>[
-                    if (isOauth) ...<Widget>[
+                  const SizedBox(height: GlassSpace.smPlus),
+                  Wrap(
+                    spacing: GlassSpace.sm,
+                    runSpacing: GlassSpace.xsPlus,
+                    children: <Widget>[
+                      if (isOauth) ...<Widget>[
+                        GlassPill(
+                          key: const Key('oauth_open_terminal_button'),
+                          prominent: true,
+                          icon: Icons.terminal_rounded,
+                          label: 'Open Terminal',
+                          action: true,
+                          onTap: () =>
+                              unawaited(controller.openOauthRecoveryTerminal()),
+                        ),
+                        GlassPill(
+                          key: const Key('oauth_copy_command_button'),
+                          icon: Icons.content_copy_rounded,
+                          label: 'Copy `${controller.oauthReconnectCommand}`',
+                          action: true,
+                          onTap: () => unawaited(controller.copyOauthCommand()),
+                        ),
+                      ] else if (missingConfig) ...<Widget>[
+                        GlassPill(
+                          prominent: true,
+                          icon: Icons.tune_rounded,
+                          label: 'Open Settings',
+                          action: true,
+                          onTap: controller.openSettings,
+                        ),
+                      ],
                       GlassPill(
-                        key: const Key('oauth_open_terminal_button'),
-                        prominent: true,
-                        icon: Icons.terminal_rounded,
-                        label: 'Open Terminal',
+                        icon: Icons.sync_rounded,
+                        label: 'Retry Sync',
                         action: true,
-                        onTap: () =>
-                            unawaited(controller.openOauthRecoveryTerminal()),
-                      ),
-                      GlassPill(
-                        key: const Key('oauth_copy_command_button'),
-                        icon: Icons.content_copy_rounded,
-                        label: 'Copy `${controller.oauthReconnectCommand}`',
-                        action: true,
-                        onTap: () => unawaited(controller.copyOauthCommand()),
-                      ),
-                    ] else if (missingConfig) ...<Widget>[
-                      GlassPill(
-                        prominent: true,
-                        icon: Icons.tune_rounded,
-                        label: 'Open Settings',
-                        action: true,
-                        onTap: controller.openSettings,
+                        onTap: () => unawaited(
+                          controller.triggerSync(retryFailed: true),
+                        ),
                       ),
                     ],
-                    GlassPill(
-                      icon: Icons.sync_rounded,
-                      label: 'Retry Sync',
-                      action: true,
-                      onTap: () =>
-                          unawaited(controller.triggerSync(retryFailed: true)),
-                    ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          GlassPill(
-            icon: Icons.close_rounded,
-            chip: true,
-            borderless: true,
-            action: true,
-            tooltip: 'Dismiss',
-            onTap: controller.dismissSyncRecoveryBanner,
-          ),
-        ],
-      ),
+            GlassPill(
+              icon: Icons.close_rounded,
+              chip: true,
+              borderless: true,
+              action: true,
+              tooltip: 'Dismiss',
+              onTap: controller.dismissSyncRecoveryBanner,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3431,43 +3488,43 @@ class _GridSectionHeader extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-          Flexible(
-            child: Text(
-              title.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GlassText.overline(color: palette.textTertiary),
-            ),
-          ),
-          const SizedBox(width: GlassSpace.sm),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: GlassSpace.sm,
-              vertical: GlassSpace.xxs,
-            ),
-            decoration: BoxDecoration(
-              color: palette.controlSurface,
-              borderRadius: BorderRadius.circular(GlassRadii.pill),
-            ),
-            child: Text(
-              formatIntWithCommas(count),
-              style: GlassText.caption(
-                color: palette.textSecondary,
-                weight: FontWeight.w500,
-                tabular: true,
+              Flexible(
+                child: Text(
+                  title.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GlassText.overline(color: palette.textTertiary),
+                ),
               ),
-            ),
-          ),
-          if (isLoading) ...<Widget>[
-            const SizedBox(width: GlassSpace.sm),
-            const SizedBox(
-              width: 11,
-              height: 11,
-              child: CircularProgressIndicator(
-                strokeWidth: GlassControl.spinnerStroke,
+              const SizedBox(width: GlassSpace.sm),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.sm,
+                  vertical: GlassSpace.xxs,
+                ),
+                decoration: BoxDecoration(
+                  color: palette.controlSurface,
+                  borderRadius: BorderRadius.circular(GlassRadii.pill),
+                ),
+                child: Text(
+                  formatIntWithCommas(count),
+                  style: GlassText.caption(
+                    color: palette.textSecondary,
+                    weight: FontWeight.w500,
+                    tabular: true,
+                  ),
+                ),
               ),
-            ),
-          ],
+              if (isLoading) ...<Widget>[
+                const SizedBox(width: GlassSpace.sm),
+                const SizedBox(
+                  width: 11,
+                  height: 11,
+                  child: CircularProgressIndicator(
+                    strokeWidth: GlassControl.spinnerStroke,
+                  ),
+                ),
+              ],
             ],
           ),
           ?trailing,
@@ -3732,8 +3789,7 @@ class _ToastStackState extends State<_ToastStack> {
               duration: GlassMotion.base,
               curve: GlassMotion.exit,
               onEnd: () => _gone(toast.id),
-              builder: (context, t, child) =>
-                  Opacity(opacity: t, child: child),
+              builder: (context, t, child) => Opacity(opacity: t, child: child),
               child: IgnorePointer(
                 child: ExcludeFocus(
                   child: ExcludeSemantics(

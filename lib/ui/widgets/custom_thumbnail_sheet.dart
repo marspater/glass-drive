@@ -641,8 +641,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                           ),
                                         ),
                                         Text(
-                                          _selectedLabel ??
-                                              'Pick a JPEG, PNG or HEIC image under 20 MB',
+                                          _selectedLabel ?? 'Pick a JPEG, PNG or HEIC image under 20 MB',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: GlassText.caption(
@@ -967,7 +966,9 @@ class _CandidateTile extends StatelessWidget {
                           ),
                           decoration: BoxDecoration(
                             color: palette.statusGreen.withValues(alpha: 0.9),
-                            borderRadius: BorderRadius.circular(GlassRadii.badge),
+                            borderRadius: BorderRadius.circular(
+                              GlassRadii.badge,
+                            ),
                           ),
                           child: Text(
                             'Best',

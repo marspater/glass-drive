@@ -98,9 +98,10 @@ void main() {
     expect(bridge.scoredThumbnailPaths, [p.join(thumbsDir, 'v1.jpg')]);
     expect(bridge.sampledVideoFrameCalls, isEmpty);
 
-    final row = db
-        .select('SELECT thumb_score, phash, last_opened FROM file_local WHERE file_id = ?', ['v1'])
-        .single;
+    final row = db.select(
+      'SELECT thumb_score, phash, last_opened FROM file_local WHERE file_id = ?',
+      ['v1'],
+    ).single;
     expect(row['thumb_score'], closeTo(0.78, 0.001));
     expect(row['phash'], 0x00AABBCCDDEEFF11);
     expect(row['last_opened'], 1700000123);
@@ -119,7 +120,9 @@ void main() {
     upsertThumbStates(db, [('v_old', 'ok', '2026-11-01')]);
     File(p.join(thumbsDir, 'v_old.jpg')).writeAsBytesSync([1, 2, 3, 4]);
     // Scored by an older formula, before any version was recorded.
-    db.execute("UPDATE file_local SET thumb_score = 1.0 WHERE file_id = 'v_old'");
+    db.execute(
+      "UPDATE file_local SET thumb_score = 1.0 WHERE file_id = 'v_old'",
+    );
     bridge.onScoreThumbnail = (_) => const ThumbnailScoreResult(
       score: 0.61,
       isBad: false,
@@ -139,50 +142,53 @@ void main() {
     expect(await svc.queueThumbnailQualityScan(), isEmpty);
   });
 
-  test('replaces bad thumbnail (<0.35) via sampleVideoFrames and evicts cache', () async {
-    upsertFiles(db, [
-      {
-        'id': 'v_bad',
-        'name': 'BlackStart.mp4',
-        'rel_path': 'BlackStart.mp4',
-        'mime_type': 'video/mp4',
-        'duration_ms': 60000,
-      },
-    ]);
-    upsertThumbStates(db, [('v_bad', 'ok', '2026-11-01')]);
-    final thumbFile = File(p.join(thumbsDir, 'v_bad.jpg'))
-      ..writeAsStringSync('old_black_thumb');
-    File(p.join(mountDir, 'BlackStart.mp4')).writeAsStringSync('fake_mp4');
+  test(
+    'replaces bad thumbnail (<0.35) via sampleVideoFrames and evicts cache',
+    () async {
+      upsertFiles(db, [
+        {
+          'id': 'v_bad',
+          'name': 'BlackStart.mp4',
+          'rel_path': 'BlackStart.mp4',
+          'mime_type': 'video/mp4',
+          'duration_ms': 60000,
+        },
+      ]);
+      upsertThumbStates(db, [('v_bad', 'ok', '2026-11-01')]);
+      final thumbFile = File(p.join(thumbsDir, 'v_bad.jpg'))
+        ..writeAsStringSync('old_black_thumb');
+      File(p.join(mountDir, 'BlackStart.mp4')).writeAsStringSync('fake_mp4');
 
-    bridge.onScoreThumbnail = (_) => const ThumbnailScoreResult(
-      score: 0.12,
-      isBad: true,
-      phash: 100,
-      reason: 'dark',
-    );
-    bridge.onSampleVideoFrames = (videoPath, destPath, positions) {
-      expect(positions, defaultSamplePositions);
-      File(destPath).writeAsStringSync('better_sampled_frame');
-      return const VideoFrameSampleResult(
-        success: true,
-        bestScore: 0.89,
-        phash: 999999,
-        timestampMs: 30000,
+      bridge.onScoreThumbnail = (_) => const ThumbnailScoreResult(
+        score: 0.12,
+        isBad: true,
+        phash: 100,
+        reason: 'dark',
       );
-    };
+      bridge.onSampleVideoFrames = (videoPath, destPath, positions) {
+        expect(positions, defaultSamplePositions);
+        File(destPath).writeAsStringSync('better_sampled_frame');
+        return const VideoFrameSampleResult(
+          success: true,
+          bestScore: 0.89,
+          phash: 999999,
+          timestampMs: 30000,
+        );
+      };
 
-    final tasks = await svc.queueThumbnailQualityScan(fileIds: ['v_bad']);
-    await waitForTasks(tasks);
+      final tasks = await svc.queueThumbnailQualityScan(fileIds: ['v_bad']);
+      await waitForTasks(tasks);
 
-    expect(bridge.sampledVideoFrameCalls, hasLength(1));
-    expect(thumbFile.readAsStringSync(), 'better_sampled_frame');
-    expect(updatedThumbs, ['v_bad']);
+      expect(bridge.sampledVideoFrameCalls, hasLength(1));
+      expect(thumbFile.readAsStringSync(), 'better_sampled_frame');
+      expect(updatedThumbs, ['v_bad']);
 
-    final info = await svc.getThumbnailScore('v_bad');
-    expect(info?.score, closeTo(0.89, 0.001));
-    expect(info?.phash, 999999);
-    expect(info?.isBad, isFalse);
-  });
+      final info = await svc.getThumbnailScore('v_bad');
+      expect(info?.score, closeTo(0.89, 0.001));
+      expect(info?.phash, 999999);
+      expect(info?.isBad, isFalse);
+    },
+  );
 
   test('a forced fix replaces a thumbnail whose score passes', () async {
     upsertFiles(db, [
@@ -215,7 +221,9 @@ void main() {
     };
 
     // Unforced, a passing score leaves the thumbnail alone.
-    await waitForTasks(await svc.queueThumbnailQualityScan(fileIds: ['v_intro']));
+    await waitForTasks(
+      await svc.queueThumbnailQualityScan(fileIds: ['v_intro']),
+    );
     expect(thumb.readAsStringSync(), 'studio_intro');
 
     final forced = await svc.queueThumbnailQualityScan(
@@ -237,36 +245,39 @@ void main() {
     expect(unreadable.single.resume['outcome'], thumbFixUnreadable);
   });
 
-  test('falls back to existing Drive thumbnail when container is unsupported', () async {
-    upsertFiles(db, [
-      {
-        'id': 'v_mkv',
-        'name': 'Movie.mkv',
-        'rel_path': 'Movie.mkv',
-        'mime_type': 'video/x-matroska',
-        'duration_ms': 120000,
-      },
-    ]);
-    upsertThumbStates(db, [('v_mkv', 'ok', '2026-11-01')]);
-    final thumbFile = File(p.join(thumbsDir, 'v_mkv.jpg'))
-      ..writeAsStringSync('drive_fallback_thumb');
-    File(p.join(mountDir, 'Movie.mkv')).writeAsStringSync('fake_mkv');
+  test(
+    'falls back to existing Drive thumbnail when container is unsupported',
+    () async {
+      upsertFiles(db, [
+        {
+          'id': 'v_mkv',
+          'name': 'Movie.mkv',
+          'rel_path': 'Movie.mkv',
+          'mime_type': 'video/x-matroska',
+          'duration_ms': 120000,
+        },
+      ]);
+      upsertThumbStates(db, [('v_mkv', 'ok', '2026-11-01')]);
+      final thumbFile = File(p.join(thumbsDir, 'v_mkv.jpg'))
+        ..writeAsStringSync('drive_fallback_thumb');
+      File(p.join(mountDir, 'Movie.mkv')).writeAsStringSync('fake_mkv');
 
-    bridge.onScoreThumbnail = (_) => const ThumbnailScoreResult(
-      score: 0.18,
-      isBad: true,
-      phash: 42,
-      reason: 'dark',
-    );
-    bridge.onSampleVideoFrames = (_, _, _) =>
-        const VideoFrameSampleResult(success: false, unsupported: true);
+      bridge.onScoreThumbnail = (_) => const ThumbnailScoreResult(
+        score: 0.18,
+        isBad: true,
+        phash: 42,
+        reason: 'dark',
+      );
+      bridge.onSampleVideoFrames = (_, _, _) =>
+          const VideoFrameSampleResult(success: false, unsupported: true);
 
-    final tasks = await svc.queueThumbnailQualityScan(fileIds: ['v_mkv']);
-    await waitForTasks(tasks);
+      final tasks = await svc.queueThumbnailQualityScan(fileIds: ['v_mkv']);
+      await waitForTasks(tasks);
 
-    expect(thumbFile.readAsStringSync(), 'drive_fallback_thumb');
-    expect(updatedThumbs, isEmpty);
-  });
+      expect(thumbFile.readAsStringSync(), 'drive_fallback_thumb');
+      expect(updatedThumbs, isEmpty);
+    },
+  );
 
   test('extractThumbnailCandidates & setCustomThumbnail update thumb and evict cache', () async {
     upsertFiles(db, [
@@ -296,7 +307,13 @@ void main() {
 
     final candidates = await svc.extractThumbnailCandidates('v_custom');
     expect(candidates, hasLength(5));
-    expect(candidates.map((c) => c.timestampMs), [1000, 2500, 5000, 7500, 9000]);
+    expect(candidates.map((c) => c.timestampMs), [
+      1000,
+      2500,
+      5000,
+      7500,
+      9000,
+    ]);
 
     final picked = await svc.setCustomThumbnail('v_custom', timestampMs: 5000);
     expect(picked, isNotNull);

@@ -343,9 +343,7 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
   /// against [onAccent] vs [darkInk] so bright fills like green or amber never
   /// receive low-contrast white text.
   Color onFill(Color fill) {
-    final opaque = fill.a < 1.0
-        ? Color.alphaBlend(fill, cardSurface)
-        : fill;
+    final opaque = fill.a < 1.0 ? Color.alphaBlend(fill, cardSurface) : fill;
     return wcagContrastRatio(onAccent, opaque) >=
             wcagContrastRatio(darkInk, opaque)
         ? onAccent
@@ -449,11 +447,7 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
   /// Default macOS Display P3 blue accent calibrated for ≥4.5:1 with white ink.
   static final Color defaultAccentP3 = p3Color(0.04, 0.43, 0.94);
 
-  static Color _ensureContrast(
-    Color fg,
-    Color bg, {
-    required double minRatio,
-  }) {
+  static Color _ensureContrast(Color fg, Color bg, {required double minRatio}) {
     if (wcagContrastRatio(fg, bg) >= minRatio) return fg;
     // Same colour space as fg, so a Display P3 accent stays P3. Color.lerp
     // would also convert to the wider space, but this keeps it explicit.
@@ -885,9 +879,8 @@ class _SpecularRimPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final path = RoundedSuperellipseBorder(
-      borderRadius: borderRadius,
-    ).getOuterPath(rect.deflate(0.5));
+    final path = RoundedSuperellipseBorder(borderRadius: borderRadius)
+        .getOuterPath(rect.deflate(0.5));
 
     final strokePaint = Paint()
       ..style = PaintingStyle.stroke

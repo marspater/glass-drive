@@ -176,10 +176,7 @@ Future<ByteData> _render(
 /// The shader's own output over [input], written with [BlendMode.src] onto
 /// a clear target and read back premultiplied, 8 bits per channel: the test
 /// renderer does not honour a float target.
-Future<Uint8List> _rawOutput(
-  ui.FragmentShader shader,
-  ui.Image input,
-) async {
+Future<Uint8List> _rawOutput(ui.FragmentShader shader, ui.Image input) async {
   shader.setImageSampler(0, input);
   final rec = ui.PictureRecorder();
   Canvas(rec).drawRect(
@@ -265,13 +262,19 @@ void main() {
           for (final thickness in <double>[0, -4]) {
             final px = await at(thickness, mode);
             final why = 'thickness $thickness, mode $mode';
-            expect(minSlabAlpha(px), greaterThanOrEqualTo(floor - 3), reason: why);
+            expect(
+              minSlabAlpha(px),
+              greaterThanOrEqualTo(floor - 3),
+              reason: why,
+            );
             if (asset == LiquidGlass.shadedAsset) {
               var worstDiff = 0;
               for (var y = _rect.top.toInt(); y < _rect.bottom; y++) {
-                for (var i = (y * _w + _rect.left.toInt()) * 4;
-                    i < (y * _w + _rect.right.toInt()) * 4;
-                    i++) {
+                for (
+                  var i = (y * _w + _rect.left.toInt()) * 4;
+                  i < (y * _w + _rect.right.toInt()) * 4;
+                  i++
+                ) {
                   worstDiff = math.max(worstDiff, (px[i] - reference[i]).abs());
                 }
               }
@@ -310,7 +313,11 @@ void main() {
                 worst = math.max(worst, px[i + c] - px[i + 3]);
               }
             }
-            expect(worst, lessThanOrEqualTo(1), reason: 'dark $dark, mode $mode');
+            expect(
+              worst,
+              lessThanOrEqualTo(1),
+              reason: 'dark $dark, mode $mode',
+            );
           }
         }
         input.dispose();
@@ -375,7 +382,9 @@ void main() {
           final cx = _rect.center.dx.round();
           for (var x = cx - period ~/ 2; x < cx + period ~/ 2; x++) {
             final l =
-                0.2126 * ch(x, y, 0) + 0.7152 * ch(x, y, 1) + 0.0722 * ch(x, y, 2);
+                0.2126 * ch(x, y, 0) +
+                0.7152 * ch(x, y, 1) +
+                0.0722 * ch(x, y, 2);
             lo = math.min(lo, l);
             hi = math.max(hi, l);
             for (var k = 0; k < 3; k++) {
@@ -420,7 +429,8 @@ void main() {
         LiquidGlass.shadedAsset,
       );
       final backdrops = <Color>[
-        for (var v = 0.0; v <= 1.0001; v += 0.05) Color.from(alpha: 1, red: v, green: v, blue: v),
+        for (var v = 0.0; v <= 1.0001; v += 0.05)
+          Color.from(alpha: 1, red: v, green: v, blue: v),
         const Color(0xFFFF0000),
         const Color(0xFF00FF00),
         const Color(0xFF0000FF),
@@ -597,9 +607,10 @@ void main() {
         ),
       );
       final ui.Image shot = (await tester.runAsync(
-        () => (boundary.currentContext!.findRenderObject()!
-                as RenderRepaintBoundary)
-            .toImage(),
+        () =>
+            (boundary.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary)
+                .toImage(),
       ))!;
       final px = (await tester.runAsync(shot.toByteData))!;
       shot.dispose();
@@ -752,7 +763,9 @@ Future<void> _check(WidgetTester tester, String tag, String asset) async {
         );
         for (var k = 0; k < base.lengthInBytes; k++) {
           if (specAmbient.getUint8(k) != base.getUint8(k)) {
-            fail('specularAmbient $ambient differs from the default at byte $k');
+            fail(
+              'specularAmbient $ambient differs from the default at byte $k',
+            );
           }
         }
       }

@@ -619,8 +619,7 @@ class _CleanupViewState extends State<CleanupView> {
       accentColor: palette.statusGreen,
       title: 'Local Disk Caches',
       savingsLabel: formatBytes(totalLocal),
-      reason:
-          'Local caches speed up playback and browsing on this Mac and never affect your Google Drive files.',
+      reason: 'Local caches speed up playback and browsing on this Mac and never affect your Google Drive files.',
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -682,8 +681,7 @@ class _CleanupViewState extends State<CleanupView> {
       accentColor: palette.textSecondary,
       title: 'Google Drive Trash',
       savingsLabel: formatBytes(data.driveTrashBytes),
-      reason:
-          'Items in Google Drive Trash still count toward your Drive storage quota until emptied in Google Drive Web. Glass Drive never permanently deletes files.',
+      reason: 'Items in Google Drive Trash still count toward your Drive storage quota until emptied in Google Drive Web. Glass Drive never permanently deletes files.',
       actions: <Widget>[
         if (widget.onViewTrashScope != null)
           GlassPill(

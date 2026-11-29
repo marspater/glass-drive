@@ -298,54 +298,51 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       },
     );
 
-    test(
-      'a restart right after cancel waits for the old rclone to exit and '
-      'keeps its own state',
-      () async {
-        final tmp = Directory.systemTemp.createTempSync('dg_dl_');
-        addTearDown(() => tmp.deleteSync(recursive: true));
-        // Takes 0.3 s to exit after SIGTERM, with a non-zero code.
-        final fakeRclone = File(p.join(tmp.path, 'fake_rclone.sh'))
-          ..writeAsStringSync(
-            '#!/bin/sh\ntrap \'sleep 0.3; exit 1\' TERM\n'
-            'sleep 3 &\nwait \$!\n',
-          );
-        Process.runSync('chmod', ['+x', fakeRclone.path]);
-        final downloader = RcloneDownloader(
-          downloadsDir: tmp.path,
-          rcloneBin: fakeRclone.path,
-          maxConcurrentDownloads: 1,
+    test('a restart right after cancel waits for the old rclone to exit and '
+        'keeps its own state', () async {
+      final tmp = Directory.systemTemp.createTempSync('dg_dl_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      // Takes 0.3 s to exit after SIGTERM, with a non-zero code.
+      final fakeRclone = File(p.join(tmp.path, 'fake_rclone.sh'))
+        ..writeAsStringSync(
+          '#!/bin/sh\ntrap \'sleep 0.3; exit 1\' TERM\n'
+          'sleep 3 &\nwait \$!\n',
         );
-        addTearDown(downloader.dispose);
-        const v1 = DriveFile(
-          id: 'v1',
-          name: 'v1.mp4',
-          parentId: 'root',
-          relPath: 'v1.mp4',
-          inMyDrive: true,
-          mimeType: 'video/mp4',
-          size: 1000,
-          modifiedTime: '2026-11-01T00:00:00Z',
-          durationMs: 1000,
-          width: 1920,
-          height: 1080,
-          thumbStatus: 'ok',
-          lastOpened: 0,
-        );
+      Process.runSync('chmod', ['+x', fakeRclone.path]);
+      final downloader = RcloneDownloader(
+        downloadsDir: tmp.path,
+        rcloneBin: fakeRclone.path,
+        maxConcurrentDownloads: 1,
+      );
+      addTearDown(downloader.dispose);
+      const v1 = DriveFile(
+        id: 'v1',
+        name: 'v1.mp4',
+        parentId: 'root',
+        relPath: 'v1.mp4',
+        inMyDrive: true,
+        mimeType: 'video/mp4',
+        size: 1000,
+        modifiedTime: '2026-11-01T00:00:00Z',
+        durationMs: 1000,
+        width: 1920,
+        height: 1080,
+        thumbStatus: 'ok',
+        lastOpened: 0,
+      );
 
-        await downloader.startDownload(v1);
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        final cancelled = downloader.cancelDownload('v1');
-        final again = await downloader.startDownload(v1);
-        expect(again.state, DownloadState.downloading);
-        expect(downloader.activeCount, 1);
-        await cancelled;
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        final job = downloader.currentDownloads.single;
-        expect(job.state, DownloadState.downloading);
-        expect(downloader.activeCount, 1);
-      },
-    );
+      await downloader.startDownload(v1);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final cancelled = downloader.cancelDownload('v1');
+      final again = await downloader.startDownload(v1);
+      expect(again.state, DownloadState.downloading);
+      expect(downloader.activeCount, 1);
+      await cancelled;
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final job = downloader.currentDownloads.single;
+      expect(job.state, DownloadState.downloading);
+      expect(downloader.activeCount, 1);
+    });
 
     test(
       'never targets an existing local file or a path outside the folder',
@@ -389,9 +386,11 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         );
         expect(p.isWithin(dl.path, p.normalize(escape.destPath)), isTrue);
 
-        for (var i = 0;
+        for (
+          var i = 0;
           i < 500 && !(args.existsSync() && args.lengthSync() > 0);
-          i++) {
+          i++
+        ) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
         final line = args.readAsLinesSync().first;
@@ -466,26 +465,33 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       tempDir.deleteSync(recursive: true);
     });
 
-    test('punctuation searches retain SQL order across large rank ties', () async {
-      final db = openLibraryDatabase(dbPath);
-      for (var i = 0; i < 70; i++) {
-        final name = 'Artist - Song Tom & Jerry $i.mp4';
-        db.execute(
-          'INSERT INTO files(id,name,parent_id,rel_path,in_my_drive,mime_type,size) '
-          'VALUES(?,?,?,?,1,?,?)',
-          ['rank$i', name, 'root_1', name, 'video/mp4', i + 1],
-        );
-      }
-      db.close();
-      for (final text in ['artist - song', 'tom & jerry', '"Tom & Jerry"']) {
-        final page = await service.queryFiles(FileQuery(
-          scope: LibraryScope.allVideos,
-          searchQuery: text,
-          sort: VideoSort.sizeDesc,
-        ));
-        expect(page.files.map((f) => f.size), [for (var i = 70; i > 0; i--) i]);
-      }
-    });
+    test(
+      'punctuation searches retain SQL order across large rank ties',
+      () async {
+        final db = openLibraryDatabase(dbPath);
+        for (var i = 0; i < 70; i++) {
+          final name = 'Artist - Song Tom & Jerry $i.mp4';
+          db.execute(
+            'INSERT INTO files(id,name,parent_id,rel_path,in_my_drive,mime_type,size) '
+            'VALUES(?,?,?,?,1,?,?)',
+            ['rank$i', name, 'root_1', name, 'video/mp4', i + 1],
+          );
+        }
+        db.close();
+        for (final text in ['artist - song', 'tom & jerry', '"Tom & Jerry"']) {
+          final page = await service.queryFiles(
+            FileQuery(
+              scope: LibraryScope.allVideos,
+              searchQuery: text,
+              sort: VideoSort.sizeDesc,
+            ),
+          );
+          expect(page.files.map((f) => f.size), [
+            for (var i = 70; i > 0; i--) i,
+          ]);
+        }
+      },
+    );
 
     test(
       'getFolderTree builds nested tree and keeps folders with no videos',
@@ -603,45 +609,40 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
         db.close();
       }
 
-      test('root breadcrumb says Home for Home and All Files for All files', () async {
-        final home = await service.queryFiles(const FileQuery());
-        expect(home.breadcrumbs.single.name, 'Home');
-        final all = await service.queryFiles(
-          const FileQuery(scope: LibraryScope.allFiles),
-        );
-        expect(all.breadcrumbs.single.name, 'All Files');
-      });
-
       test(
-        'Home and All files show all live My Drive types; Videos is videos only',
+        'root breadcrumb says Home for Home and All Files for All files',
         () async {
-          seedExtra();
-          expect(await ids(const FileQuery()), <String>['doc1', 'img1', 'v1']);
-          expect(
-            await ids(const FileQuery(kind: FileKindFilter.images)),
-            <String>['img1'],
+          final home = await service.queryFiles(const FileQuery());
+          expect(home.breadcrumbs.single.name, 'Home');
+          final all = await service.queryFiles(
+            const FileQuery(scope: LibraryScope.allFiles),
           );
-          expect(
-            await ids(const FileQuery(scope: LibraryScope.allVideos)),
-            <String>['v1', 'v2', 'v3'],
-          );
-          expect(
-            await ids(
-              const FileQuery(scope: LibraryScope.allFiles, limit: 100),
-            ),
-            <String>['doc1', 'img1', 'v1'],
-          );
-          expect(
-            await ids(
-              const FileQuery(
-                scope: LibraryScope.allFiles,
-                folderId: 'f_japan',
-              ),
-            ),
-            <String>['v2', 'v3'],
-          );
+          expect(all.breadcrumbs.single.name, 'All Files');
         },
       );
+
+      test('Home and All files show all live My Drive types; Videos is videos only', () async {
+        seedExtra();
+        expect(await ids(const FileQuery()), <String>['doc1', 'img1', 'v1']);
+        expect(
+          await ids(const FileQuery(kind: FileKindFilter.images)),
+          <String>['img1'],
+        );
+        expect(
+          await ids(const FileQuery(scope: LibraryScope.allVideos)),
+          <String>['v1', 'v2', 'v3'],
+        );
+        expect(
+          await ids(const FileQuery(scope: LibraryScope.allFiles, limit: 100)),
+          <String>['doc1', 'img1', 'v1'],
+        );
+        expect(
+          await ids(
+            const FileQuery(scope: LibraryScope.allFiles, folderId: 'f_japan'),
+          ),
+          <String>['v2', 'v3'],
+        );
+      });
 
       test('favorites, trash and shared scopes', () async {
         seedExtra();

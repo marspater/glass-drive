@@ -121,7 +121,9 @@ class ThumbnailQualityRunner implements TaskRunner {
 
     final relPath = (row['rel_path'] as String?) ?? '';
     final videoPath = await _resolve(fileId, relPath);
-    if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+    if (videoPath == null ||
+        videoPath.isEmpty ||
+        !File(videoPath).existsSync()) {
       ctx.saveResume(const <String, Object?>{'outcome': thumbFixOffline});
       ctx.progress(1.0);
       return;
@@ -321,7 +323,9 @@ class ThumbnailQualityService {
     if (durationMs <= 0) return const <ThumbnailCandidate>[];
 
     final videoPath = await _resolve(fileId, relPath);
-    if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+    if (videoPath == null ||
+        videoPath.isEmpty ||
+        !File(videoPath).existsSync()) {
       return const <ThumbnailCandidate>[];
     }
 
@@ -371,7 +375,9 @@ class ThumbnailQualityService {
     final relPath = (row['rel_path'] as String?) ?? '';
     final durationMs = (row['duration_ms'] as int?) ?? 0;
     final videoPath = await _resolve(fileId, relPath);
-    if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+    if (videoPath == null ||
+        videoPath.isEmpty ||
+        !File(videoPath).existsSync()) {
       return null;
     }
 
@@ -390,7 +396,9 @@ class ThumbnailQualityService {
     final scored = await hostBridge.scoreThumbnail(dest);
     return ThumbnailCandidate(
       timestampMs: timestampMs,
-      position: durationMs > 0 ? (timestampMs / durationMs).clamp(0.0, 1.0) : 0.0,
+      position: durationMs > 0
+          ? (timestampMs / durationMs).clamp(0.0, 1.0)
+          : 0.0,
       filePath: dest,
       score: scored?.score,
       phash: scored?.phash,
@@ -424,7 +432,10 @@ class ThumbnailQualityService {
       if (sourceImagePath != null && sourceImagePath.isNotEmpty) {
         final src = File(sourceImagePath);
         if (!src.existsSync()) {
-          throw FileSystemException('Custom thumbnail not found', sourceImagePath);
+          throw FileSystemException(
+            'Custom thumbnail not found',
+            sourceImagePath,
+          );
         }
         // The cache file is always `<id>.jpg`; the picker transcodes to JPEG.
         if (!_isJpeg(src)) return null;

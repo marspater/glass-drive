@@ -224,6 +224,7 @@ class FileOperationsService extends ChangeNotifier {
     }
     return result;
   }
+
   bool get canRedo => _redo.isNotEmpty;
 
   /// Action names, such as "Rename" or "Move to Trash"; the UI adds "Undo".
@@ -269,7 +270,8 @@ class FileOperationsService extends ChangeNotifier {
             'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0',
             [item.parentId],
           ))
-            if (!renamed.contains(row['id'])) (row['name'] as String).toLowerCase(),
+            if (!renamed.contains(row['id']))
+              (row['name'] as String).toLowerCase(),
         },
       );
       if (!taken.add(name.toLowerCase())) {
@@ -357,9 +359,7 @@ class FileOperationsService extends ChangeNotifier {
     ConflictResolver? onConflict,
     List<String> newIds,
   ) async {
-    final items = [
-      for (final id in fileIds) _item(id),
-    ];
+    final items = [for (final id in fileIds) _item(id)];
     if (items.any((i) => i.isFolder)) {
       throw const FileOpException('Folders can’t be copied.');
     }
@@ -432,17 +432,27 @@ class FileOperationsService extends ChangeNotifier {
   /// Cleanup-only trash: the journal carries the empty-folder guard through
   /// retries, recovery, undo and redo. Ordinary intentional trash is unchanged.
   Future<OpResult> trashEmptyFolders(List<String> ids) async {
-    final items = [for (final id in {...ids}) _item(id)];
+    final items = [
+      for (final id in {...ids}) _item(id),
+    ];
     if (items.any((i) => !i.isFolder)) {
       throw const FileOpException('Cleanup accepts only folders.');
     }
     final intents = [
       for (final i in items)
-        if (!i.trashed) (kind: OpKind.trash, id: i.id,
-          after: <String, Object?>{'trashed': 1, 'requireEmptyFolder': true}),
+        if (!i.trashed)
+          (
+            kind: OpKind.trash,
+            id: i.id,
+            after: <String, Object?>{'trashed': 1, 'requireEmptyFolder': true},
+          ),
     ];
-    return _commit('Move empty folders to Trash', intents,
-      applied: intents.length, skipped: items.length - intents.length);
+    return _commit(
+      'Move empty folders to Trash',
+      intents,
+      applied: intents.length,
+      skipped: items.length - intents.length,
+    );
   }
 
   Future<OpResult> restore(List<String> ids, {bool undoable = true}) => _flag(
@@ -526,16 +536,24 @@ class FileOperationsService extends ChangeNotifier {
 
   /// Undoes the newest batch once it has settled. Undo of a copy or a new
   /// folder trashes it.
-  Future<void> undo() async { await _unwind(_undo, _redo); }
+  Future<void> undo() async {
+    await _unwind(_undo, _redo);
+  }
 
   Future<bool> undoBatchIfLatest(String batchId) async {
     if (latestUndoBatchId != batchId) return false;
     return await _unwind(_undo, _redo, waitForSettlement: true);
   }
 
-  Future<void> redo() async { await _unwind(_redo, _undo); }
+  Future<void> redo() async {
+    await _unwind(_redo, _undo);
+  }
 
-  Future<bool> _unwind(List<_Entry> from, List<_Entry> to, {bool waitForSettlement = false}) async {
+  Future<bool> _unwind(
+    List<_Entry> from,
+    List<_Entry> to, {
+    bool waitForSettlement = false,
+  }) async {
     if (from.isEmpty) return false;
     final e = from.removeLast();
     notifyListeners();
@@ -550,7 +568,10 @@ class FileOperationsService extends ChangeNotifier {
       notifyListeners();
       rethrow;
     }
-    if (opIds.isEmpty) { _settle(b, true); return true; }
+    if (opIds.isEmpty) {
+      _settle(b, true);
+      return true;
+    }
     b.opIds = opIds;
     for (final id in opIds) {
       final op = _journal.get(id);

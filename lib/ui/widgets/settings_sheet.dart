@@ -497,9 +497,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                           applyResult.rolledBack) ...<Widget>[
                         _InlineNoticeBanner(
                           key: const Key('settings_rollback_banner'),
-                          message:
-                              applyResult.error ??
-                              'Remount failed — automatically rolled back to previous working mount script.',
+                          message: applyResult.error ?? 'Remount failed — automatically rolled back to previous working mount script.',
                           color: palette.statusAmber,
                           icon: Icons.restore_rounded,
                         ),
@@ -665,7 +663,9 @@ class SettingsSheetState extends State<SettingsSheet> {
                                 ? null
                                 : (_applyCompleted
                                       ? 'Applied'
-                                      : (remount ? 'Apply & Remount' : 'Apply')),
+                                      : (remount
+                                            ? 'Apply & Remount'
+                                            : 'Apply')),
                             child: controller.isApplyingSettings
                                 ? _BusyLabel(
                                     palette: palette,
@@ -1113,7 +1113,10 @@ class SettingsSheetState extends State<SettingsSheet> {
           const SizedBox(height: GlassSpace.xs),
           Text(
             'Last sync: ${formatIsoDateTime(stats?.lastSync)}',
-            style: GlassText.caption(color: palette.textTertiary, tabular: true),
+            style: GlassText.caption(
+              color: palette.textTertiary,
+              tabular: true,
+            ),
           ),
           const SizedBox(height: GlassSpace.xsPlus),
           Text(
@@ -1212,9 +1215,8 @@ class SettingsSheetState extends State<SettingsSheet> {
                                 tint: palette.statusRed,
                                 onTap: controller.isClearingCache
                                     ? null
-                                    : () => unawaited(
-                                        _handleConfirmClearCache(),
-                                      ),
+                                    : () =>
+                                          unawaited(_handleConfirmClearCache()),
                                 label: 'Confirm Clear',
                               ),
                               GlassPill(
@@ -1266,12 +1268,10 @@ class SettingsSheetState extends State<SettingsSheet> {
               ),
               _HelpText(switch (profile) {
                 RcloneProfile.balanced => 'Measured streaming defaults.',
-                RcloneProfile.performance =>
-                  'Balanced streaming, more transfer slots and larger upload chunks.',
+                RcloneProfile.performance => 'Balanced streaming, more transfer slots and larger upload chunks.',
                 RcloneProfile.lowResource =>
                   'Smaller cache, buffers and fewer parallel jobs.',
-                RcloneProfile.limitedBandwidth =>
-                  'Caps bandwidth at 2M up, 8M down (also slows playback) and keeps cache longer.',
+                RcloneProfile.limitedBandwidth => 'Caps bandwidth at 2M up, 8M down (also slows playback) and keeps cache longer.',
                 RcloneProfile.custom =>
                   'Your own values. Pick a profile to replace them.',
               }, palette),
@@ -1649,8 +1649,7 @@ class SettingsSheetState extends State<SettingsSheet> {
           palette: palette,
           child: _SettingsSwitchRow(
             title: 'Auto-Sync Library on Launch',
-            subtitle:
-                'Run incremental metadata & missing thumbnail sync automatically at startup',
+            subtitle: 'Run incremental metadata & missing thumbnail sync automatically at startup',
             value: _draft.autoSyncOnLaunch,
             palette: palette,
             live: true,
@@ -2075,11 +2074,7 @@ class _SettingsSwitchRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: GlassSpace.sm),
-        GlassSwitch(
-          semanticLabel: title,
-          value: value,
-          onChanged: onChanged,
-        ),
+        GlassSwitch(semanticLabel: title, value: value, onChanged: onChanged),
       ],
     );
   }

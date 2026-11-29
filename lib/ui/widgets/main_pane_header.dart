@@ -102,48 +102,50 @@ class MainPaneHeader extends StatelessWidget {
     required ValueChanged<T> onSelected,
   }) => PopupTriggerFocusRing(
     child: PopupMenuButton<T>(
-    key: key,
-    tooltip: label,
-    borderRadius: BorderRadius.circular(GlassRadii.pill),
-    onSelected: onSelected,
-    itemBuilder: (context) {
-      final palette = DriveGlassPalette.of(context);
-      return <PopupMenuEntry<T>>[
-        for (final (value, text) in options)
-          PopupMenuItem<T>(
-            value: value,
-            height: GlassControl.height,
-            child: Row(
-              children: <Widget>[
-                SizedBox(
-                  width: GlassControl.menuCheckColumn,
-                  child: value == current
-                      ? Icon(
-                          Icons.check_rounded,
-                          size: GlassControl.iconSmall,
-                          color: palette.accentText,
-                        )
-                      : null,
-                ),
-                Text(text, style: GlassText.body(color: palette.textPrimary)),
-              ],
+      key: key,
+      tooltip: label,
+      borderRadius: BorderRadius.circular(GlassRadii.pill),
+      onSelected: onSelected,
+      itemBuilder: (context) {
+        final palette = DriveGlassPalette.of(context);
+        return <PopupMenuEntry<T>>[
+          for (final (value, text) in options)
+            PopupMenuItem<T>(
+              value: value,
+              height: GlassControl.height,
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: GlassControl.menuCheckColumn,
+                    child: value == current
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: GlassControl.iconSmall,
+                            color: palette.accentText,
+                          )
+                        : null,
+                  ),
+                  Text(text, style: GlassText.body(color: palette.textPrimary)),
+                ],
+              ),
             ),
-          ),
-      ];
-    },
-    child: GlassPill(
-      chip: true,
-      active: active,
-      focusable: false,
-      staticLabel: true,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(label),
-          const ExcludeSemantics(child: Icon(Icons.keyboard_arrow_down_rounded)),
-        ],
+        ];
+      },
+      child: GlassPill(
+        chip: true,
+        active: active,
+        focusable: false,
+        staticLabel: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(label),
+            const ExcludeSemantics(
+              child: Icon(Icons.keyboard_arrow_down_rounded),
+            ),
+          ],
+        ),
       ),
-    ),
     ),
   );
 

@@ -23,10 +23,9 @@ void main() {
       BulkRenameEngine.preview([f(name)], rule).single.newName;
 
   test('outer whitespace is rejected before a bulk rename can be applied', () {
-    final item = BulkRenameEngine.preview(
-      [f('clip.mp4')],
-      const BulkRenameRule(prefix: ' '),
-    ).single;
+    final item = BulkRenameEngine.preview([
+      f('clip.mp4'),
+    ], const BulkRenameRule(prefix: ' ')).single;
     expect(item.error, isNotNull);
   });
 
@@ -46,12 +45,20 @@ void main() {
 
   test('Title Case knows non-ASCII letters and keeps apostrophes inside '
       'words', () {
-    const title = BulkRenameRule(caseTransform: BulkRenameCaseTransform.titleCase);
+    const title = BulkRenameRule(
+      caseTransform: BulkRenameCaseTransform.titleCase,
+    );
     expect(rename("élan vital don't.mp4", title), "Élan Vital Don't.mp4");
     expect(rename('über_straße-weg.mp4', title), 'Über_Straße-Weg.mp4');
-    expect(rename('a.b c.mp4', const BulkRenameRule(
-      caseTransform: BulkRenameCaseTransform.titleCase,
-      preserveExtension: false,
-    )), 'A.B C.Mp4');
+    expect(
+      rename(
+        'a.b c.mp4',
+        const BulkRenameRule(
+          caseTransform: BulkRenameCaseTransform.titleCase,
+          preserveExtension: false,
+        ),
+      ),
+      'A.B C.Mp4',
+    );
   });
 }

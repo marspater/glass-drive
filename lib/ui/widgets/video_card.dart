@@ -568,8 +568,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
         formattedDate: formattedDate,
         watched: watched,
       ),
-      hint:
-          'Double-click or press Enter to open, Space for Quick Look, or right-click for actions',
+      hint: 'Double-click or press Enter to open, Space for Quick Look, or right-click for actions',
       onTap: () {
         widget.onSelect();
         widget.onPlay();
@@ -839,8 +838,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                   ),
                                                   semanticLabel:
                                                       'Fast download ${video.name}',
-                                                  tooltip:
-                                                      'Fast multi-stream download to ~/Downloads',
+                                                  tooltip: 'Fast multi-stream download to ~/Downloads',
                                                   icon: Icons.download_rounded,
                                                   accentColor: palette.accent,
                                                   borderRadius:
@@ -963,8 +961,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                   color:
                                                       GlassColorLabels.swatchFor(
                                                         video.colorLabel,
-                                                        fallback:
-                                                            palette.textTertiary,
+                                                        fallback: palette
+                                                            .textTertiary,
                                                       ),
                                                   boxShadow:
                                                       GlassElevation.dotGlow(
@@ -1033,7 +1031,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                 children: <Widget>[
                                                   Icon(
                                                     Icons.star_rounded,
-                                                    size: GlassControl.iconBadge,
+                                                    size:
+                                                        GlassControl.iconBadge,
                                                     color:
                                                         palette.badge4kGoldText,
                                                   ),

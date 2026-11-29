@@ -380,9 +380,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           ),
                           const SizedBox(height: GlassSpace.xs),
                           _DropdownBox<BulkRenameCaseTransform>(
-                            dropdownKey: const Key(
-                              'bulk_rename_case_dropdown',
-                            ),
+                            dropdownKey: const Key('bulk_rename_case_dropdown'),
                             semanticLabel: 'Case Transform',
                             value: _caseTransform,
                             values: BulkRenameCaseTransform.values,

@@ -136,10 +136,7 @@ void main() {
           .data,
       '—',
     );
-    expect(
-      find.byKey(const Key('details_value_Location')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const Key('details_value_Location')), findsOneWidget);
     expect(
       tester.widget(find.byKey(const Key('details_value_Location'))),
       isA<SelectableText>(),

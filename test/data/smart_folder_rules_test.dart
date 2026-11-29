@@ -95,7 +95,11 @@ void main() {
     for (final g in [
       one(SmartRuleField.sizeBytes, SmartRuleOperator.greaterThan, 'big'),
       one(SmartRuleField.modifiedTime, SmartRuleOperator.equals, 'May 1'),
-      one(SmartRuleField.modifiedTime, SmartRuleOperator.lessThan, '2026-02-31'),
+      one(
+        SmartRuleField.modifiedTime,
+        SmartRuleOperator.lessThan,
+        '2026-02-31',
+      ),
       one(SmartRuleField.durationMs, SmartRuleOperator.lessThan, '1:2:3:4'),
     ]) {
       final rule = g.rules.single;
@@ -107,7 +111,10 @@ void main() {
     expect(SmartFolderSqlCompiler.validateRule(ok.rules.single), isNull);
     // Only blank rules is nothing; no rules at all is the whole library.
     final blank = one(SmartRuleField.name, SmartRuleOperator.contains, ' ');
-    expect((sqlMatches(blank), matchesSmartFolderGroup(f, blank)), (false, false));
+    expect(
+      (sqlMatches(blank), matchesSmartFolderGroup(f, blank)),
+      (false, false),
+    );
     expect(sqlMatches(const SmartFolderGroup()), isTrue);
     expect(matchesSmartFolderGroup(f, const SmartFolderGroup()), isTrue);
   });
@@ -124,7 +131,10 @@ void main() {
       SmartRuleOperator.equals,
       '1:00:00',
     );
-    expect((sqlMatches(other), matchesSmartFolderGroup(f, other)), (false, false));
+    expect(
+      (sqlMatches(other), matchesSmartFolderGroup(f, other)),
+      (false, false),
+    );
   });
 
   test('overflowing clock and numeric durations return validation error without throwing', () {
@@ -133,20 +143,40 @@ void main() {
       '9999999999999999999:00:00',
       '9' * 400,
     ]) {
-      final g = one(SmartRuleField.durationMs, SmartRuleOperator.greaterThan, bad);
-      expect(SmartFolderSqlCompiler.validateRule(g.rules.single), isNotNull, reason: bad);
+      final g = one(
+        SmartRuleField.durationMs,
+        SmartRuleOperator.greaterThan,
+        bad,
+      );
+      expect(
+        SmartFolderSqlCompiler.validateRule(g.rules.single),
+        isNotNull,
+        reason: bad,
+      );
       expect(sqlMatches(g), isFalse, reason: bad);
-      expect(matchesSmartFolderGroup(file(noonMay1, durationMs: 1000), g), isFalse, reason: bad);
+      expect(
+        matchesSmartFolderGroup(file(noonMay1, durationMs: 1000), g),
+        isFalse,
+        reason: bad,
+      );
     }
     expect(
       SmartFolderSqlCompiler.validateRule(
-        one(SmartRuleField.durationMs, SmartRuleOperator.greaterThan, '1:30').rules.single,
+        one(
+          SmartRuleField.durationMs,
+          SmartRuleOperator.greaterThan,
+          '1:30',
+        ).rules.single,
       ),
       isNull,
     );
     expect(
       SmartFolderSqlCompiler.validateRule(
-        one(SmartRuleField.durationMs, SmartRuleOperator.greaterThan, '1:30:00').rules.single,
+        one(
+          SmartRuleField.durationMs,
+          SmartRuleOperator.greaterThan,
+          '1:30:00',
+        ).rules.single,
       ),
       isNull,
     );

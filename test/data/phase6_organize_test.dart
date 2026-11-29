@@ -36,10 +36,10 @@ class _CompleterStarLibraryService extends FakeDriveLibraryService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('Phase 6 — Favorites as Drive Stars (Optimistic, Rollback & Scope)', () {
-    test(
-      'optimistically toggles star before completion, persists to Favorites scope, and rolls back on failure',
-      () async {
+  group(
+    'Phase 6 — Favorites as Drive Stars (Optimistic, Rollback & Scope)',
+    () {
+      test('optimistically toggles star before completion, persists to Favorites scope, and rolls back on failure', () async {
         final library = _CompleterStarLibraryService();
         final host = FakeHostPlatformBridge();
         final mount = FakeMountController();
@@ -58,7 +58,9 @@ void main() {
         });
 
         await controller.initialize();
-        final target = controller.videos.firstWhere((v) => v.id == 'vid_root_4k');
+        final target = controller.videos.firstWhere(
+          (v) => v.id == 'vid_root_4k',
+        );
         expect(target.starred, isFalse);
 
         // Gate the network call so we can inspect optimistic state mid-flight.
@@ -113,12 +115,9 @@ void main() {
           ),
           isTrue,
         );
-      },
-    );
+      });
 
-    test(
-      'end-to-end SQLite + DriveWriteClient optimistic update, rollback on HTTP 500, and Favorites scope',
-      () async {
+      test('end-to-end SQLite + DriveWriteClient optimistic update, rollback on HTTP 500, and Favorites scope', () async {
         final tmp = Directory.systemTemp.createTempSync('dg_p6_org_star_');
         addTearDown(() => tmp.deleteSync(recursive: true));
         final dbPath = p.join(tmp.path, 'library.db');
@@ -190,7 +189,9 @@ void main() {
         // Verify SQLite files.starred = 1.
         final checkDb = openLibraryDatabase(dbPath);
         expect(
-          checkDb.select("SELECT starred FROM files WHERE id = 'v1'").first['starred'],
+          checkDb
+              .select("SELECT starred FROM files WHERE id = 'v1'")
+              .first['starred'],
           1,
         );
         checkDb.close();
@@ -206,13 +207,15 @@ void main() {
         );
         final verifyDb = openLibraryDatabase(dbPath);
         expect(
-          verifyDb.select("SELECT starred FROM files WHERE id = 'v1'").first['starred'],
+          verifyDb
+              .select("SELECT starred FROM files WHERE id = 'v1'")
+              .first['starred'],
           1,
         );
         verifyDb.close();
-      },
-    );
-  });
+      });
+    },
+  );
 
   group('Phase 6 — Tags, Color Labels, Ratings & Bulk Tagging (Phase 1 Tables)', () {
     late Directory tmp;
@@ -242,117 +245,117 @@ void main() {
 
     tearDown(() => tmp.deleteSync(recursive: true));
 
-    test(
-      'persists tags, file_tags, ratings, and color_label in Phase 1 SQLite tables across service restarts',
-      () async {
-        final s1 = DriveLibraryServiceImpl(
-          dbPath: dbPath,
-          thumbsDirPath: thumbsDir,
-          mountDirPath: tmp.path,
-        );
-        await s1.initialize();
+    test('persists tags, file_tags, ratings, and color_label in Phase 1 SQLite tables across service restarts', () async {
+      final s1 = DriveLibraryServiceImpl(
+        dbPath: dbPath,
+        thumbsDirPath: thumbsDir,
+        mountDirPath: tmp.path,
+      );
+      await s1.initialize();
 
-        await s1.createTag('Drone', color: '#22C55E');
-        await s1.setFilesTags(
-          const <String>['f1', 'f2', 'f3'],
-          addTags: const <String>['Drone', 'Client A'],
-        );
-        await s1.setFilesTags(
-          const <String>['f2'],
-          removeTags: const <String>['Client A'],
-        );
-        await s1.setFilesRating(const <String>['f1', 'f2'], 4);
-        await s1.setFilesRating(const <String>['f3'], 5);
-        await s1.setFilesColorLabel(const <String>['f1', 'f3'], 'orange');
-        await s1.setFilesColorLabel(const <String>['f2'], 'blue');
-        await s1.dispose();
+      await s1.createTag('Drone', color: '#22C55E');
+      await s1.setFilesTags(
+        const <String>['f1', 'f2', 'f3'],
+        addTags: const <String>['Drone', 'Client A'],
+      );
+      await s1.setFilesTags(
+        const <String>['f2'],
+        removeTags: const <String>['Client A'],
+      );
+      await s1.setFilesRating(const <String>['f1', 'f2'], 4);
+      await s1.setFilesRating(const <String>['f3'], 5);
+      await s1.setFilesColorLabel(const <String>['f1', 'f3'], 'orange');
+      await s1.setFilesColorLabel(const <String>['f2'], 'blue');
+      await s1.dispose();
 
-        // Inspect Phase 1 schema tables directly.
-        final rawDb = openLibraryDatabase(dbPath);
-        final tagRows = rawDb.select('SELECT name, color FROM tags ORDER BY name');
-        expect(
-          tagRows.map((r) => (r['name'], r['color'])).toList(),
-          <(Object?, Object?)>[('Client A', null), ('Drone', '#22C55E')],
-        );
-        final fileTagCount =
-            rawDb.select('SELECT COUNT(*) AS c FROM file_tags').first['c'] as int;
-        // f1: 2, f2: 1, f3: 2 => 5 join rows.
-        expect(fileTagCount, 5);
-        final localRows = rawDb.select(
-          'SELECT file_id, rating, color_label FROM file_local ORDER BY file_id',
-        );
-        expect(
-          localRows
-              .map((r) => (r['file_id'], r['rating'], r['color_label']))
-              .toList(),
-          <(Object?, Object?, Object?)>[
-            ('f1', 4, 'orange'),
-            ('f2', 4, 'blue'),
-            ('f3', 5, 'orange'),
-          ],
-        );
-        rawDb.close();
+      // Inspect Phase 1 schema tables directly.
+      final rawDb = openLibraryDatabase(dbPath);
+      final tagRows = rawDb.select(
+        'SELECT name, color FROM tags ORDER BY name',
+      );
+      expect(
+        tagRows.map((r) => (r['name'], r['color'])).toList(),
+        <(Object?, Object?)>[('Client A', null), ('Drone', '#22C55E')],
+      );
+      final fileTagCount =
+          rawDb.select('SELECT COUNT(*) AS c FROM file_tags').first['c'] as int;
+      // f1: 2, f2: 1, f3: 2 => 5 join rows.
+      expect(fileTagCount, 5);
+      final localRows = rawDb.select(
+        'SELECT file_id, rating, color_label FROM file_local ORDER BY file_id',
+      );
+      expect(
+        localRows
+            .map((r) => (r['file_id'], r['rating'], r['color_label']))
+            .toList(),
+        <(Object?, Object?, Object?)>[
+          ('f1', 4, 'orange'),
+          ('f2', 4, 'blue'),
+          ('f3', 5, 'orange'),
+        ],
+      );
+      rawDb.close();
 
-        // Reopen with a brand-new service instance -> hydrated identically.
-        final s2 = DriveLibraryServiceImpl(
-          dbPath: dbPath,
-          thumbsDirPath: thumbsDir,
-          mountDirPath: tmp.path,
-        );
-        await s2.initialize();
-        addTearDown(s2.dispose);
+      // Reopen with a brand-new service instance -> hydrated identically.
+      final s2 = DriveLibraryServiceImpl(
+        dbPath: dbPath,
+        thumbsDirPath: thumbsDir,
+        mountDirPath: tmp.path,
+      );
+      await s2.initialize();
+      addTearDown(s2.dispose);
 
-        final res = await s2.queryFiles(
-          const FileQuery(scope: LibraryScope.allFiles, sort: VideoSort.nameAsc),
-        );
-        final byId = {for (final f in res.files) f.id: f};
-        expect(byId['f1']!.tags, <String>['Client A', 'Drone']);
-        expect(byId['f1']!.rating, 4);
-        expect(byId['f1']!.colorLabel, 'orange');
-        expect(byId['f2']!.tags, <String>['Drone']);
-        expect(byId['f2']!.rating, 4);
-        expect(byId['f2']!.colorLabel, 'blue');
-        expect(byId['f3']!.tags, <String>['Client A', 'Drone']);
-        expect(byId['f3']!.rating, 5);
-        expect(byId['f3']!.colorLabel, 'orange');
-      },
-    );
+      final res = await s2.queryFiles(
+        const FileQuery(scope: LibraryScope.allFiles, sort: VideoSort.nameAsc),
+      );
+      final byId = {for (final f in res.files) f.id: f};
+      expect(byId['f1']!.tags, <String>['Client A', 'Drone']);
+      expect(byId['f1']!.rating, 4);
+      expect(byId['f1']!.colorLabel, 'orange');
+      expect(byId['f2']!.tags, <String>['Drone']);
+      expect(byId['f2']!.rating, 4);
+      expect(byId['f2']!.colorLabel, 'blue');
+      expect(byId['f3']!.tags, <String>['Client A', 'Drone']);
+      expect(byId['f3']!.rating, 5);
+      expect(byId['f3']!.colorLabel, 'orange');
+    });
   });
 
   group('Phase 6 — Natural Name Sort, Folders First & Extended Sorts', () {
-    test('compareNatural handles multi-digit numbers, leading zeros, and case', () {
-      final names = <String>[
-        'Episode 10.mp4',
-        'Episode 2.mp4',
-        'episode 1.mp4',
-        'Episode 100.mp4',
-        'Episode 03.mp4',
-        'Episode 20.mp4',
-      ]..sort(compareNatural);
-
-      expect(names, <String>[
-        'episode 1.mp4',
-        'Episode 2.mp4',
-        'Episode 03.mp4',
-        'Episode 10.mp4',
-        'Episode 20.mp4',
-        'Episode 100.mp4',
-      ]);
-    });
-
     test(
-      'SQLite queryFiles honors foldersFirst on/off with natural sort and extended sorts',
-      () async {
-        final tmp = Directory.systemTemp.createTempSync('dg_p6_org_sort_');
-        addTearDown(() => tmp.deleteSync(recursive: true));
-        final dbPath = p.join(tmp.path, 'library.db');
-        final thumbsDir = p.join(tmp.path, 'thumbs');
-        Directory(thumbsDir).createSync();
+      'compareNatural handles multi-digit numbers, leading zeros, and case',
+      () {
+        final names = <String>[
+          'Episode 10.mp4',
+          'Episode 2.mp4',
+          'episode 1.mp4',
+          'Episode 100.mp4',
+          'Episode 03.mp4',
+          'Episode 20.mp4',
+        ]..sort(compareNatural);
 
-        final db = openLibraryDatabase(dbPath);
-        ensureLibrarySchema(db);
-        db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'r1')");
-        db.execute('''
+        expect(names, <String>[
+          'episode 1.mp4',
+          'Episode 2.mp4',
+          'Episode 03.mp4',
+          'Episode 10.mp4',
+          'Episode 20.mp4',
+          'Episode 100.mp4',
+        ]);
+      },
+    );
+
+    test('SQLite queryFiles honors foldersFirst on/off with natural sort and extended sorts', () async {
+      final tmp = Directory.systemTemp.createTempSync('dg_p6_org_sort_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final dbPath = p.join(tmp.path, 'library.db');
+      final thumbsDir = p.join(tmp.path, 'thumbs');
+      Directory(thumbsDir).createSync();
+
+      final db = openLibraryDatabase(dbPath);
+      ensureLibrarySchema(db);
+      db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'r1')");
+      db.execute('''
           INSERT INTO files(
             id, name, parent_id, rel_path, in_my_drive, mime_type, size,
             created_time, modified_time, duration_ms, width, height, starred, trashed
@@ -363,153 +366,152 @@ void main() {
           ('pdf', 'Notes.pdf',   'r1', 'Notes.pdf',   1, 'application/pdf', 50, '2026-11-15T10:00:00Z', '2026-11-02T10:00:00Z', 0, 0, 0, 0, 0),
           ('fld', 'Zeta Folder', 'r1', 'Zeta Folder', 1, 'application/vnd.google-apps.folder', 0, '2026-10-01T10:00:00Z', '2026-10-01T10:00:00Z', 0, 0, 0, 0, 0)
         ''');
-        db.close();
+      db.close();
 
-        final service = DriveLibraryServiceImpl(
-          dbPath: dbPath,
-          thumbsDirPath: thumbsDir,
-          mountDirPath: tmp.path,
-        );
-        await service.initialize();
-        addTearDown(service.dispose);
+      final service = DriveLibraryServiceImpl(
+        dbPath: dbPath,
+        thumbsDirPath: thumbsDir,
+        mountDirPath: tmp.path,
+      );
+      await service.initialize();
+      addTearDown(service.dispose);
 
-        await service.setFilesRating(const <String>['v10'], 5);
-        await service.setFilesRating(const <String>['v1'], 3);
+      await service.setFilesRating(const <String>['v10'], 5);
+      await service.setFilesRating(const <String>['v1'], 3);
 
-        // foldersFirst = true -> Zeta Folder comes first even though Z > N/S.
-        final ffTrue = await service.queryFiles(
-          const FileQuery(
-            scope: LibraryScope.allFiles,
-            sort: VideoSort.nameAsc,
-          ),
-        );
-        expect(ffTrue.files.map((v) => v.id), <String>[
-          'fld',
-          'pdf',
-          'v1',
-          'v2',
-          'v10',
-        ]);
+      // foldersFirst = true -> Zeta Folder comes first even though Z > N/S.
+      final ffTrue = await service.queryFiles(
+        const FileQuery(scope: LibraryScope.allFiles, sort: VideoSort.nameAsc),
+      );
+      expect(ffTrue.files.map((v) => v.id), <String>[
+        'fld',
+        'pdf',
+        'v1',
+        'v2',
+        'v10',
+      ]);
 
-        // foldersFirst = false -> Zeta Folder sorts naturally at the end.
-        final ffFalse = await service.queryFiles(
-          const FileQuery(
-            scope: LibraryScope.allFiles,
-            sort: VideoSort.nameAsc,
-            foldersFirst: false,
-          ),
-        );
-        expect(ffFalse.files.map((v) => v.id), <String>[
-          'pdf',
-          'v1',
-          'v2',
-          'v10',
-          'fld',
-        ]);
+      // foldersFirst = false -> Zeta Folder sorts naturally at the end.
+      final ffFalse = await service.queryFiles(
+        const FileQuery(
+          scope: LibraryScope.allFiles,
+          sort: VideoSort.nameAsc,
+          foldersFirst: false,
+        ),
+      );
+      expect(ffFalse.files.map((v) => v.id), <String>[
+        'pdf',
+        'v1',
+        'v2',
+        'v10',
+        'fld',
+      ]);
 
-        // Extended sorts: ratingDesc (with foldersFirst = false).
-        final byRating = await service.queryFiles(
-          const FileQuery(
-            scope: LibraryScope.allFiles,
-            sort: VideoSort.ratingDesc,
-            foldersFirst: false,
-          ),
-        );
-        expect(byRating.files.take(2).map((v) => v.id), <String>['v10', 'v1']);
+      // Extended sorts: ratingDesc (with foldersFirst = false).
+      final byRating = await service.queryFiles(
+        const FileQuery(
+          scope: LibraryScope.allFiles,
+          sort: VideoSort.ratingDesc,
+          foldersFirst: false,
+        ),
+      );
+      expect(byRating.files.take(2).map((v) => v.id), <String>['v10', 'v1']);
 
-        // Extended sorts: createdDesc (pdf was created 2026-11-15).
-        final byCreated = await service.queryFiles(
-          const FileQuery(
-            scope: LibraryScope.allFiles,
-            sort: VideoSort.createdDesc,
-            foldersFirst: false,
-          ),
-        );
-        expect(byCreated.files.take(2).map((v) => v.id), <String>['pdf', 'v2']);
+      // Extended sorts: createdDesc (pdf was created 2026-11-15).
+      final byCreated = await service.queryFiles(
+        const FileQuery(
+          scope: LibraryScope.allFiles,
+          sort: VideoSort.createdDesc,
+          foldersFirst: false,
+        ),
+      );
+      expect(byCreated.files.take(2).map((v) => v.id), <String>['pdf', 'v2']);
 
-        // Extended sorts: kindAsc (application/pdf < application/vnd... < video/mp4).
-        final byKind = await service.queryFiles(
-          const FileQuery(
-            scope: LibraryScope.allFiles,
-            sort: VideoSort.kindAsc,
-            foldersFirst: false,
-          ),
-        );
-        expect(byKind.files.take(2).map((v) => v.id), <String>['pdf', 'fld']);
-      },
-    );
+      // Extended sorts: kindAsc (application/pdf < application/vnd... < video/mp4).
+      final byKind = await service.queryFiles(
+        const FileQuery(
+          scope: LibraryScope.allFiles,
+          sort: VideoSort.kindAsc,
+          foldersFirst: false,
+        ),
+      );
+      expect(byKind.files.take(2).map((v) => v.id), <String>['pdf', 'fld']);
+    });
   });
 
-  group('Phase 6 — Smart Folders (SQL Compiler & Zero-Rescan Sync Updates)', () {
-    test('compiles nested AND/OR rules, LIKE escaping, inLastDays, and rejects depth > 1', () {
-      final nowUtc = DateTime.utc(2026, 11, 27, 12);
-      final compiled = SmartFolderSqlCompiler.compile(
-        const SmartFolderGroup(
-          rules: <SmartFolderRule>[
-            SmartFolderRule(
-              field: SmartRuleField.name,
-              operator: SmartRuleOperator.contains,
-              value: '100%_raw',
-            ),
-            SmartFolderRule(
-              field: SmartRuleField.modifiedTime,
-              operator: SmartRuleOperator.inLastDays,
-              value: '7',
-            ),
-          ],
-          groups: <SmartFolderGroup>[
-            SmartFolderGroup(
-              combinator: SmartRuleCombinator.or,
-              rules: <SmartFolderRule>[
-                SmartFolderRule(
-                  field: SmartRuleField.starred,
-                  operator: SmartRuleOperator.isTrue,
-                ),
-                SmartFolderRule(
-                  field: SmartRuleField.rating,
-                  operator: SmartRuleOperator.greaterOrEqual,
-                  value: '4',
-                ),
-              ],
-            ),
-          ],
-        ),
-        nowUtc: nowUtc,
-      );
-
-      expect(compiled.whereClause, contains('AND'));
-      expect(compiled.whereClause, contains('OR'));
-      expect(compiled.whereClause, contains("ESCAPE '\\'"));
-      expect(compiled.args[0], r'%100\%\_raw%');
-      expect(compiled.args[1], DateTime.utc(2026, 11, 20, 12).toIso8601String());
-      expect(compiled.args[2], 4);
-
-      expect(
-        () => SmartFolderSqlCompiler.compile(
+  group(
+    'Phase 6 — Smart Folders (SQL Compiler & Zero-Rescan Sync Updates)',
+    () {
+      test('compiles nested AND/OR rules, LIKE escaping, inLastDays, and rejects depth > 1', () {
+        final nowUtc = DateTime.utc(2026, 11, 27, 12);
+        final compiled = SmartFolderSqlCompiler.compile(
           const SmartFolderGroup(
+            rules: <SmartFolderRule>[
+              SmartFolderRule(
+                field: SmartRuleField.name,
+                operator: SmartRuleOperator.contains,
+                value: '100%_raw',
+              ),
+              SmartFolderRule(
+                field: SmartRuleField.modifiedTime,
+                operator: SmartRuleOperator.inLastDays,
+                value: '7',
+              ),
+            ],
             groups: <SmartFolderGroup>[
               SmartFolderGroup(
-                groups: <SmartFolderGroup>[
-                  SmartFolderGroup(
-                    rules: <SmartFolderRule>[
-                      SmartFolderRule(
-                        field: SmartRuleField.starred,
-                        operator: SmartRuleOperator.isTrue,
-                      ),
-                    ],
+                combinator: SmartRuleCombinator.or,
+                rules: <SmartFolderRule>[
+                  SmartFolderRule(
+                    field: SmartRuleField.starred,
+                    operator: SmartRuleOperator.isTrue,
+                  ),
+                  SmartFolderRule(
+                    field: SmartRuleField.rating,
+                    operator: SmartRuleOperator.greaterOrEqual,
+                    value: '4',
                   ),
                 ],
               ),
             ],
           ),
-        ),
-        throwsArgumentError,
-      );
-    });
+          nowUtc: nowUtc,
+        );
 
-    test(
-      'smart folder updates immediately after sync writes to SQLite with no rescan',
-      () async {
+        expect(compiled.whereClause, contains('AND'));
+        expect(compiled.whereClause, contains('OR'));
+        expect(compiled.whereClause, contains("ESCAPE '\\'"));
+        expect(compiled.args[0], r'%100\%\_raw%');
+        expect(
+          compiled.args[1],
+          DateTime.utc(2026, 11, 20, 12).toIso8601String(),
+        );
+        expect(compiled.args[2], 4);
+
+        expect(
+          () => SmartFolderSqlCompiler.compile(
+            const SmartFolderGroup(
+              groups: <SmartFolderGroup>[
+                SmartFolderGroup(
+                  groups: <SmartFolderGroup>[
+                    SmartFolderGroup(
+                      rules: <SmartFolderRule>[
+                        SmartFolderRule(
+                          field: SmartRuleField.starred,
+                          operator: SmartRuleOperator.isTrue,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          throwsArgumentError,
+        );
+      });
+
+      test('smart folder updates immediately after sync writes to SQLite with no rescan', () async {
         final tmp = Directory.systemTemp.createTempSync('dg_p6_org_sf_');
         addTearDown(() => tmp.deleteSync(recursive: true));
         final dbPath = p.join(tmp.path, 'library.db');
@@ -580,216 +582,221 @@ void main() {
           'v_new_big',
           'v_4k_old',
         ]);
-      },
-    );
-  });
+      });
+    },
+  );
 
   group('Phase 6 — Tabs Lifecycle, Session Restore & Zero Background Work', () {
-    test(
-      'supports new, close, duplicate, reorder, reopen, ⌘1-8/⌘9, per-tab history & scroll offset, and session restore',
-      () async {
-        final library = FakeDriveLibraryService();
-        final host = FakeHostPlatformBridge();
-        final mount = FakeMountController();
-        final taskCentre1 = TaskCentre(runners: const []);
-        final c1 = GalleryController(
-          libraryService: library,
-          hostBridge: host,
-          mountController: mount,
-          taskCentre: taskCentre1,
-        );
-        addTearDown(taskCentre1.dispose);
-        await c1.initialize();
+    test('supports new, close, duplicate, reorder, reopen, ⌘1-8/⌘9, per-tab history & scroll offset, and session restore', () async {
+      final library = FakeDriveLibraryService();
+      final host = FakeHostPlatformBridge();
+      final mount = FakeMountController();
+      final taskCentre1 = TaskCentre(runners: const []);
+      final c1 = GalleryController(
+        libraryService: library,
+        hostBridge: host,
+        mountController: mount,
+        taskCentre: taskCentre1,
+      );
+      addTearDown(taskCentre1.dispose);
+      await c1.initialize();
 
-        // Tab 0 navigates into folder_trips and scrolls to 340.0.
-        c1.navigateToFolder('folder_trips');
-        await Future<void>.delayed(Duration.zero);
-        c1.saveActiveScrollOffset(340.0);
-        expect(c1.canGoBack, isTrue);
-        expect(c1.activeTab.scrollOffset, 340.0);
+      // Tab 0 navigates into folder_trips and scrolls to 340.0.
+      c1.navigateToFolder('folder_trips');
+      await Future<void>.delayed(Duration.zero);
+      c1.saveActiveScrollOffset(340.0);
+      expect(c1.canGoBack, isTrue);
+      expect(c1.activeTab.scrollOffset, 340.0);
 
-        // New tab (Tab 1) -> Favorites scope, scroll offset 120.0.
-        c1.newTab();
-        await Future<void>.delayed(Duration.zero);
-        expect(c1.tabs, hasLength(2));
-        expect(c1.activeTabIndex, 1);
-        expect(c1.canGoBack, isFalse); // Independent per-tab history!
-        c1.selectScope(LibraryScope.allVideos);
-        await Future<void>.delayed(Duration.zero);
-        c1.saveActiveScrollOffset(120.0);
+      // New tab (Tab 1) -> Favorites scope, scroll offset 120.0.
+      c1.newTab();
+      await Future<void>.delayed(Duration.zero);
+      expect(c1.tabs, hasLength(2));
+      expect(c1.activeTabIndex, 1);
+      expect(c1.canGoBack, isFalse); // Independent per-tab history!
+      c1.selectScope(LibraryScope.allVideos);
+      await Future<void>.delayed(Duration.zero);
+      c1.saveActiveScrollOffset(120.0);
 
-        // Duplicate Tab 1 -> Tab 2 inherits query, history, and scrollOffset.
-        c1.duplicateTab(1);
-        await Future<void>.delayed(Duration.zero);
-        expect(c1.tabs, hasLength(3));
-        expect(c1.activeTabIndex, 2);
-        expect(c1.activeTab.query.scope, LibraryScope.allVideos);
-        expect(c1.activeTab.scrollOffset, 120.0);
-        expect(c1.activeTab.backStack, hasLength(1));
+      // Duplicate Tab 1 -> Tab 2 inherits query, history, and scrollOffset.
+      c1.duplicateTab(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(c1.tabs, hasLength(3));
+      expect(c1.activeTabIndex, 2);
+      expect(c1.activeTab.query.scope, LibraryScope.allVideos);
+      expect(c1.activeTab.scrollOffset, 120.0);
+      expect(c1.activeTab.backStack, hasLength(1));
 
-        // Reorder Tab 2 to index 0 -> active tab follows moved tab.
-        final movedId = c1.activeTab.id;
-        c1.reorderTab(2, 0);
-        expect(c1.tabs.first.id, movedId);
-        expect(c1.activeTabIndex, 0);
+      // Reorder Tab 2 to index 0 -> active tab follows moved tab.
+      final movedId = c1.activeTab.id;
+      c1.reorderTab(2, 0);
+      expect(c1.tabs.first.id, movedId);
+      expect(c1.activeTabIndex, 0);
 
-        // Select last tab (⌘9).
-        c1.selectLastTab();
-        expect(c1.activeTabIndex, 2);
+      // Select last tab (⌘9).
+      c1.selectLastTab();
+      expect(c1.activeTabIndex, 2);
 
-        // Close active tab -> moves to closed history; reopen restores it.
-        final closedId = c1.activeTab.id;
-        c1.closeTab(2);
-        await Future<void>.delayed(Duration.zero);
-        expect(c1.tabs, hasLength(2));
-        expect(c1.canReopenClosedTab, isTrue);
+      // Close active tab -> moves to closed history; reopen restores it.
+      final closedId = c1.activeTab.id;
+      c1.closeTab(2);
+      await Future<void>.delayed(Duration.zero);
+      expect(c1.tabs, hasLength(2));
+      expect(c1.canReopenClosedTab, isTrue);
 
-        c1.reopenClosedTab();
-        await Future<void>.delayed(Duration.zero);
-        expect(c1.tabs, hasLength(3));
-        expect(c1.activeTab.id, closedId);
+      c1.reopenClosedTab();
+      await Future<void>.delayed(Duration.zero);
+      expect(c1.tabs, hasLength(3));
+      expect(c1.activeTab.id, closedId);
 
-        // Verify per-tab history on Tab 1 (the Trips tab now at index 1).
-        c1.selectTab(1);
-        await Future<void>.delayed(Duration.zero);
-        expect(c1.query.folderId, 'folder_trips');
-        expect(c1.activeTab.scrollOffset, 340.0);
-        expect(c1.canGoBack, isTrue);
+      // Verify per-tab history on Tab 1 (the Trips tab now at index 1).
+      c1.selectTab(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(c1.query.folderId, 'folder_trips');
+      expect(c1.activeTab.scrollOffset, 340.0);
+      expect(c1.canGoBack, isTrue);
 
-        final expectedTabCount = c1.tabs.length;
-        final expectedActiveIndex = c1.activeTabIndex;
-        final expectedIds = c1.tabs.map((t) => t.id).toList();
-        c1.dispose();
+      final expectedTabCount = c1.tabs.length;
+      final expectedActiveIndex = c1.activeTabIndex;
+      final expectedIds = c1.tabs.map((t) => t.id).toList();
+      c1.dispose();
 
-        // Relaunch a brand-new controller against the same library service ->
-        // session JSON restores exact tabs, active index, history & scroll offsets.
-        final taskCentre2 = TaskCentre(runners: const []);
-        final c2 = GalleryController(
-          libraryService: library,
-          hostBridge: host,
-          mountController: mount,
-          taskCentre: taskCentre2,
-        );
-        addTearDown(() async {
-          c2.dispose();
-          taskCentre2.dispose();
-          await library.dispose();
-          await host.dispose();
-        });
-        await c2.initialize();
-
-        expect(c2.tabs, hasLength(expectedTabCount));
-        expect(c2.activeTabIndex, expectedActiveIndex);
-        expect(c2.tabs.map((t) => t.id).toList(), expectedIds);
-        expect(c2.query.folderId, 'folder_trips');
-        expect(c2.activeTab.scrollOffset, 340.0);
-        expect(c2.canGoBack, isTrue);
-
-        // Cannot close the last remaining tab.
-        c2.closeTab(2);
-        c2.closeTab(0);
-        expect(c2.tabs, hasLength(1));
-        c2.closeTab(0);
-        expect(c2.tabs, hasLength(1));
-      },
-    );
-
-    test(
-      'inactive tabs perform zero background work during sync, star toggles, and renames',
-      () async {
-        final library = FakeDriveLibraryService();
-        final host = FakeHostPlatformBridge();
-        final mount = FakeMountController();
-        final taskCentre = TaskCentre(runners: const []);
-        final controller = GalleryController(
-          libraryService: library,
-          hostBridge: host,
-          mountController: mount,
-          taskCentre: taskCentre,
-        );
-        addTearDown(() async {
-          controller.dispose();
-          taskCentre.dispose();
-          await library.dispose();
-          await host.dispose();
-        });
-
-        await controller.initialize();
-        // Open Tab 1 (All Videos) and Tab 2 (Favorites), then switch back to Tab 0 (My Drive).
-        controller.newTab(
-          initialQuery: const FileQuery(scope: LibraryScope.allVideos),
-        );
-        await Future<void>.delayed(Duration.zero);
-        controller.newTab(
-          initialQuery: const FileQuery(scope: LibraryScope.favorites),
-        );
-        await Future<void>.delayed(Duration.zero);
-        controller.selectTab(0);
-        await Future<void>.delayed(Duration.zero);
-
-        library.recordedQueries.clear();
-
-        // Trigger a full sync completion -> ONLY the active tab (My Drive) is queried!
-        library.emitSyncStatus(
-          const SyncStatus(
-            running: true,
-            phase: SyncPhase.listing,
-            message: 'Listing…',
-          ),
-        );
-        library.emitSyncStatus(
-          const SyncStatus(
-            phase: SyncPhase.done,
-            message: 'Synced 1 change',
-            rowsWritten: 1,
-          ),
-        );
-        await Future<void>.delayed(Duration.zero);
-
-        expect(library.recordedQueries, hasLength(1));
-        expect(library.recordedQueries.single.scope, LibraryScope.myDrive);
-
-        // Toggle star on active tab -> still zero queries for inactive tabs!
-        library.recordedQueries.clear();
-        await controller.toggleStar(controller.videos.first);
-        // The active tab re-queries itself after the star settles; no other tab does.
-        expect(
-          library.recordedQueries.where((q) => q.scope != LibraryScope.myDrive),
-          isEmpty,
-        );
-        library.recordedQueries.clear();
-
-        // Switching to Tab 2 (which was marked stale) refreshes Tab 2 lazily once,
-        // while Tab 1 (still inactive) has still received zero queries.
-        controller.selectTab(2);
-        await Future<void>.delayed(Duration.zero);
-        expect(library.recordedQueries, hasLength(1));
-        expect(library.recordedQueries.single.scope, LibraryScope.favorites);
-        expect(
-          library.recordedQueries.where((q) => q.scope == LibraryScope.allVideos),
-          isEmpty,
-        );
-      },
-    );
-
-    test('TabsSessionData.tryDecode safely handles corrupt JSON and duplicate IDs', () {
-      expect(TabsSessionData.tryDecode(null), isNull);
-      expect(TabsSessionData.tryDecode('not json'), isNull);
-      expect(TabsSessionData.tryDecode('{"tabs":[]}'), isNull);
-
-      final dupJson = jsonEncode({
-        'activeTabIndex': 99,
-        'tabs': [
-          {'id': 'tab_1', 'title': 'A', 'query': {'scope': 'myDrive'}},
-          {'id': 'tab_1', 'title': 'B', 'query': {'scope': 'favorites'}},
-        ],
+      // Relaunch a brand-new controller against the same library service ->
+      // session JSON restores exact tabs, active index, history & scroll offsets.
+      final taskCentre2 = TaskCentre(runners: const []);
+      final c2 = GalleryController(
+        libraryService: library,
+        hostBridge: host,
+        mountController: mount,
+        taskCentre: taskCentre2,
+      );
+      addTearDown(() async {
+        c2.dispose();
+        taskCentre2.dispose();
+        await library.dispose();
+        await host.dispose();
       });
-      final decoded = TabsSessionData.tryDecode(dupJson)!;
-      expect(decoded.tabs, hasLength(2));
-      expect(decoded.tabs[0].id, 'tab_1');
-      expect(decoded.tabs[1].id, 'tab_1_1');
-      expect(decoded.activeTabIndex, 1);
+      await c2.initialize();
+
+      expect(c2.tabs, hasLength(expectedTabCount));
+      expect(c2.activeTabIndex, expectedActiveIndex);
+      expect(c2.tabs.map((t) => t.id).toList(), expectedIds);
+      expect(c2.query.folderId, 'folder_trips');
+      expect(c2.activeTab.scrollOffset, 340.0);
+      expect(c2.canGoBack, isTrue);
+
+      // Cannot close the last remaining tab.
+      c2.closeTab(2);
+      c2.closeTab(0);
+      expect(c2.tabs, hasLength(1));
+      c2.closeTab(0);
+      expect(c2.tabs, hasLength(1));
     });
+
+    test('inactive tabs perform zero background work during sync, star toggles, and renames', () async {
+      final library = FakeDriveLibraryService();
+      final host = FakeHostPlatformBridge();
+      final mount = FakeMountController();
+      final taskCentre = TaskCentre(runners: const []);
+      final controller = GalleryController(
+        libraryService: library,
+        hostBridge: host,
+        mountController: mount,
+        taskCentre: taskCentre,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        taskCentre.dispose();
+        await library.dispose();
+        await host.dispose();
+      });
+
+      await controller.initialize();
+      // Open Tab 1 (All Videos) and Tab 2 (Favorites), then switch back to Tab 0 (My Drive).
+      controller.newTab(
+        initialQuery: const FileQuery(scope: LibraryScope.allVideos),
+      );
+      await Future<void>.delayed(Duration.zero);
+      controller.newTab(
+        initialQuery: const FileQuery(scope: LibraryScope.favorites),
+      );
+      await Future<void>.delayed(Duration.zero);
+      controller.selectTab(0);
+      await Future<void>.delayed(Duration.zero);
+
+      library.recordedQueries.clear();
+
+      // Trigger a full sync completion -> ONLY the active tab (My Drive) is queried!
+      library.emitSyncStatus(
+        const SyncStatus(
+          running: true,
+          phase: SyncPhase.listing,
+          message: 'Listing…',
+        ),
+      );
+      library.emitSyncStatus(
+        const SyncStatus(
+          phase: SyncPhase.done,
+          message: 'Synced 1 change',
+          rowsWritten: 1,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(library.recordedQueries, hasLength(1));
+      expect(library.recordedQueries.single.scope, LibraryScope.myDrive);
+
+      // Toggle star on active tab -> still zero queries for inactive tabs!
+      library.recordedQueries.clear();
+      await controller.toggleStar(controller.videos.first);
+      // The active tab re-queries itself after the star settles; no other tab does.
+      expect(
+        library.recordedQueries.where((q) => q.scope != LibraryScope.myDrive),
+        isEmpty,
+      );
+      library.recordedQueries.clear();
+
+      // Switching to Tab 2 (which was marked stale) refreshes Tab 2 lazily once,
+      // while Tab 1 (still inactive) has still received zero queries.
+      controller.selectTab(2);
+      await Future<void>.delayed(Duration.zero);
+      expect(library.recordedQueries, hasLength(1));
+      expect(library.recordedQueries.single.scope, LibraryScope.favorites);
+      expect(
+        library.recordedQueries.where((q) => q.scope == LibraryScope.allVideos),
+        isEmpty,
+      );
+    });
+
+    test(
+      'TabsSessionData.tryDecode safely handles corrupt JSON and duplicate IDs',
+      () {
+        expect(TabsSessionData.tryDecode(null), isNull);
+        expect(TabsSessionData.tryDecode('not json'), isNull);
+        expect(TabsSessionData.tryDecode('{"tabs":[]}'), isNull);
+
+        final dupJson = jsonEncode({
+          'activeTabIndex': 99,
+          'tabs': [
+            {
+              'id': 'tab_1',
+              'title': 'A',
+              'query': {'scope': 'myDrive'},
+            },
+            {
+              'id': 'tab_1',
+              'title': 'B',
+              'query': {'scope': 'favorites'},
+            },
+          ],
+        });
+        final decoded = TabsSessionData.tryDecode(dupJson)!;
+        expect(decoded.tabs, hasLength(2));
+        expect(decoded.tabs[0].id, 'tab_1');
+        expect(decoded.tabs[1].id, 'tab_1_1');
+        expect(decoded.activeTabIndex, 1);
+      },
+    );
   });
 
   group('Phase 6 — Bulk Rename Validation, Execution & 1-Step Undo', () {
@@ -826,10 +833,10 @@ void main() {
       );
 
       // Different parents: same target name is valid!
-      final diffParent = BulkRenameEngine.preview(
-        const <DriveFile>[fileInTrips, fileInStudio],
-        const BulkRenameRule(find: r'_\d+$', useRegex: true),
-      );
+      final diffParent = BulkRenameEngine.preview(const <DriveFile>[
+        fileInTrips,
+        fileInStudio,
+      ], const BulkRenameRule(find: r'_\d+$', useRegex: true));
       expect(diffParent.every((i) => i.isValid), isTrue);
       expect(diffParent[0].newName, 'clip.mp4');
       expect(diffParent[1].newName, 'clip.mp4');
@@ -846,83 +853,25 @@ void main() {
       expect(existingClash.single.error, contains('already exists'));
 
       // Invalid regex blocks all rows.
-      final badRegex = BulkRenameEngine.preview(
-        const <DriveFile>[fileInTrips],
-        const BulkRenameRule(find: '[unclosed', useRegex: true),
-      );
+      final badRegex = BulkRenameEngine.preview(const <DriveFile>[
+        fileInTrips,
+      ], const BulkRenameRule(find: '[unclosed', useRegex: true));
       expect(badRegex.single.isValid, isFalse);
       expect(badRegex.single.error, contains('Invalid regular expression'));
     });
 
-    test('GalleryController executes bulk rename and performs 1-step undo', () async {
-      final library = FakeDriveLibraryService();
-      final host = FakeHostPlatformBridge();
-      final mount = FakeMountController();
-      final taskCentre = TaskCentre(runners: const []);
-      final controller = GalleryController(
-        libraryService: library,
-        hostBridge: host,
-        mountController: mount,
-        taskCentre: taskCentre,
-      );
-      addTearDown(() async {
-        controller.dispose();
-        taskCentre.dispose();
-        await library.dispose();
-        await host.dispose();
-      });
-
-      await controller.initialize();
-      final files = controller.videos;
-      expect(files.length, greaterThanOrEqualTo(2));
-
-      final preview = controller.previewBulkRename(
-        files,
-        const BulkRenameRule(
-          prefix: 'Trip_',
-          numberPlacement: BulkRenameNumberPlacement.suffix,
-        ),
-      );
-      expect(preview.every((p) => p.isValid && p.hasChanged), isTrue);
-
-      final oldNames = {for (final f in files) f.id: f.name};
-      final pairs = [
-        for (final item in preview) (fileId: item.file.id, newName: item.newName),
-      ];
-
-      expect(controller.canUndoBulkRename, isFalse);
-      final ok = await controller.executeBulkRename(pairs);
-      expect(ok, isTrue);
-      expect(controller.canUndoBulkRename, isTrue);
-      expect(
-        controller.videos.every((v) => v.name.startsWith('Trip_')),
-        isTrue,
-      );
-
-      // 1-step undo reverts every file and clears canUndoBulkRename.
-      final undone = await controller.undoLastBulkRename();
-      expect(undone, isTrue);
-      expect(controller.canUndoBulkRename, isFalse);
-      for (final v in controller.videos) {
-        expect(v.name, oldNames[v.id]);
-      }
-      expect(await controller.undoLastBulkRename(), isFalse);
-    });
-
     test(
-      'routes toggleStar and executeBulkRename through FileOperationsService when available',
+      'GalleryController executes bulk rename and performs 1-step undo',
       () async {
         final library = FakeDriveLibraryService();
         final host = FakeHostPlatformBridge();
         final mount = FakeMountController();
         final taskCentre = TaskCentre(runners: const []);
-        final ops = FakeFileOps();
         final controller = GalleryController(
           libraryService: library,
           hostBridge: host,
           mountController: mount,
           taskCentre: taskCentre,
-          createFileServices: () => (ops: ops, uploads: null, drive: null),
         );
         addTearDown(() async {
           controller.dispose();
@@ -932,59 +881,122 @@ void main() {
         });
 
         await controller.initialize();
-        final target = controller.videos.firstWhere((v) => v.id == 'vid_root_4k');
-        await controller.toggleStar(target);
-        expect(ops.calls, contains('star vid_root_4k true'));
-        expect(library.setFileStarredCalls, isEmpty);
+        final files = controller.videos;
+        expect(files.length, greaterThanOrEqualTo(2));
 
-        final ok = await controller.executeBulkRename(<({String fileId, String newName})>[
-          (fileId: 'vid_root_4k', newName: 'Renamed 4K.mov'),
-          (fileId: 'vid_root_portrait', newName: 'Renamed Portrait.mp4'),
-        ]);
-        expect(ok, isTrue);
-        expect(
-          ops.calls,
-          contains(
-            'renameAll {vid_root_4k: Renamed 4K.mov, vid_root_portrait: Renamed Portrait.mp4}',
+        final preview = controller.previewBulkRename(
+          files,
+          const BulkRenameRule(
+            prefix: 'Trip_',
+            numberPlacement: BulkRenameNumberPlacement.suffix,
           ),
         );
+        expect(preview.every((p) => p.isValid && p.hasChanged), isTrue);
+
+        final oldNames = {for (final f in files) f.id: f.name};
+        final pairs = [
+          for (final item in preview)
+            (fileId: item.file.id, newName: item.newName),
+        ];
+
+        expect(controller.canUndoBulkRename, isFalse);
+        final ok = await controller.executeBulkRename(pairs);
+        expect(ok, isTrue);
         expect(controller.canUndoBulkRename, isTrue);
-        expect(await controller.undoLastBulkRename(), isTrue);
-        expect(ops.calls.last, 'undo');
+        expect(
+          controller.videos.every((v) => v.name.startsWith('Trip_')),
+          isTrue,
+        );
+
+        // 1-step undo reverts every file and clears canUndoBulkRename.
+        final undone = await controller.undoLastBulkRename();
+        expect(undone, isTrue);
+        expect(controller.canUndoBulkRename, isFalse);
+        for (final v in controller.videos) {
+          expect(v.name, oldNames[v.id]);
+        }
+        expect(await controller.undoLastBulkRename(), isFalse);
       },
     );
-  });
 
-  test('tab, smart folder and history navigation leave Phase 7 sections', () async {
-    final library = FakeDriveLibraryService();
-    final host = FakeHostPlatformBridge();
-    final taskCentre = TaskCentre(runners: const []);
-    final controller = GalleryController(
-      libraryService: library,
-      hostBridge: host,
-      mountController: FakeMountController(),
-      taskCentre: taskCentre,
-    );
-    addTearDown(() async {
-      controller.dispose();
-      taskCentre.dispose();
-      await library.dispose();
-      await host.dispose();
+    test('routes toggleStar and executeBulkRename through FileOperationsService when available', () async {
+      final library = FakeDriveLibraryService();
+      final host = FakeHostPlatformBridge();
+      final mount = FakeMountController();
+      final taskCentre = TaskCentre(runners: const []);
+      final ops = FakeFileOps();
+      final controller = GalleryController(
+        libraryService: library,
+        hostBridge: host,
+        mountController: mount,
+        taskCentre: taskCentre,
+        createFileServices: () => (ops: ops, uploads: null, drive: null),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        taskCentre.dispose();
+        await library.dispose();
+        await host.dispose();
+      });
+
+      await controller.initialize();
+      final target = controller.videos.firstWhere((v) => v.id == 'vid_root_4k');
+      await controller.toggleStar(target);
+      expect(ops.calls, contains('star vid_root_4k true'));
+      expect(library.setFileStarredCalls, isEmpty);
+
+      final ok = await controller.executeBulkRename(
+        <({String fileId, String newName})>[
+          (fileId: 'vid_root_4k', newName: 'Renamed 4K.mov'),
+          (fileId: 'vid_root_portrait', newName: 'Renamed Portrait.mp4'),
+        ],
+      );
+      expect(ok, isTrue);
+      expect(
+        ops.calls,
+        contains(
+          'renameAll {vid_root_4k: Renamed 4K.mov, vid_root_portrait: Renamed Portrait.mp4}',
+        ),
+      );
+      expect(controller.canUndoBulkRename, isTrue);
+      expect(await controller.undoLastBulkRename(), isTrue);
+      expect(ops.calls.last, 'undo');
     });
-    await controller.initialize();
-
-    final actions = <void Function()>[
-      controller.newTab,
-      () => controller.selectTab(0),
-      () => controller.selectSmartFolder(
-        const SmartFolder(id: 1, name: 'Any', rules: SmartFolderGroup()),
-      ),
-      controller.goBack,
-    ];
-    for (final action in actions) {
-      controller.selectWorkspaceSection(WorkspaceSection.duplicates);
-      action();
-      expect(controller.activeSection, WorkspaceSection.browser);
-    }
   });
+
+  test(
+    'tab, smart folder and history navigation leave Phase 7 sections',
+    () async {
+      final library = FakeDriveLibraryService();
+      final host = FakeHostPlatformBridge();
+      final taskCentre = TaskCentre(runners: const []);
+      final controller = GalleryController(
+        libraryService: library,
+        hostBridge: host,
+        mountController: FakeMountController(),
+        taskCentre: taskCentre,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        taskCentre.dispose();
+        await library.dispose();
+        await host.dispose();
+      });
+      await controller.initialize();
+
+      final actions = <void Function()>[
+        controller.newTab,
+        () => controller.selectTab(0),
+        () => controller.selectSmartFolder(
+          const SmartFolder(id: 1, name: 'Any', rules: SmartFolderGroup()),
+        ),
+        controller.goBack,
+      ];
+      for (final action in actions) {
+        controller.selectWorkspaceSection(WorkspaceSection.duplicates);
+        action();
+        expect(controller.activeSection, WorkspaceSection.browser);
+      }
+    },
+  );
 }

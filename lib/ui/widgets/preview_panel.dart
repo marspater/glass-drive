@@ -353,43 +353,43 @@ class _PreviewPanelState extends State<PreviewPanel> {
             if (!_loadingOpenWith && _openWithApps.isNotEmpty)
               PopupTriggerFocusRing(
                 child: PopupMenuButton<OpenWithApp>(
-                key: const Key('preview_open_with_button'),
-                tooltip: 'Open With',
-                borderRadius: BorderRadius.circular(GlassRadii.pill),
-                onSelected: (app) =>
-                    unawaited(controller.openWithApp(file, app.path)),
-                itemBuilder: (context) => _openWithApps
-                    .map(
-                      (app) => PopupMenuItem<OpenWithApp>(
-                        value: app,
-                        height: GlassControl.height,
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                app.isDefault
-                                    ? '${app.name} (Default)'
-                                    : app.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GlassText.body(
-                                  color: palette.textPrimary,
+                  key: const Key('preview_open_with_button'),
+                  tooltip: 'Open With',
+                  borderRadius: BorderRadius.circular(GlassRadii.pill),
+                  onSelected: (app) =>
+                      unawaited(controller.openWithApp(file, app.path)),
+                  itemBuilder: (context) => _openWithApps
+                      .map(
+                        (app) => PopupMenuItem<OpenWithApp>(
+                          value: app,
+                          height: GlassControl.height,
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  app.isDefault
+                                      ? '${app.name} (Default)'
+                                      : app.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GlassText.body(
+                                    color: palette.textPrimary,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    )
-                    .toList(growable: false),
-                child: const GlassPill(
-                  chip: true,
-                  focusable: false,
-                  staticLabel: true,
-                  icon: Icons.apps_rounded,
-                  label: 'Open With',
+                      )
+                      .toList(growable: false),
+                  child: const GlassPill(
+                    chip: true,
+                    focusable: false,
+                    staticLabel: true,
+                    icon: Icons.apps_rounded,
+                    label: 'Open With',
+                  ),
                 ),
-              ),
               ),
           ],
         ),
@@ -519,10 +519,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
             _SectionHeading(label: 'RATING', palette: palette),
             const Spacer(),
             if (mixedRating)
-              Text(
-                'Mixed',
-                style: GlassText.micro(color: palette.textTertiary),
-              )
+              Text('Mixed', style: GlassText.micro(color: palette.textTertiary))
             else if (commonRating > 0)
               GlassPill(
                 key: const Key('preview_rating_clear'),
@@ -826,7 +823,10 @@ class _SectionHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       header: true,
-      child: Text(label, style: GlassText.overline(color: palette.textTertiary)),
+      child: Text(
+        label,
+        style: GlassText.overline(color: palette.textTertiary),
+      ),
     );
   }
 }
@@ -872,7 +872,9 @@ class _ColorLabelDotButton extends StatelessWidget {
                 : (hovered ? GlassMedia.swatchHoverRim : Colors.transparent),
             width: selected ? GlassControl.focusRing : GlassControl.borderHover,
           ),
-          boxShadow: selected || hovered ? GlassElevation.dotGlow(swatch) : null,
+          boxShadow: selected || hovered
+              ? GlassElevation.dotGlow(swatch)
+              : null,
         ),
         child: selected
             ? Icon(
@@ -1046,18 +1048,18 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
     final currentPx = widget.currentWidth.round();
     final increasedPx =
         (widget.currentWidth + GlassControl.resizeAccessibilityStep)
-        .clamp(
-          GalleryController.minPreviewPanelWidth,
-          GalleryController.maxPreviewPanelWidth,
-        )
-        .round();
+            .clamp(
+              GalleryController.minPreviewPanelWidth,
+              GalleryController.maxPreviewPanelWidth,
+            )
+            .round();
     final decreasedPx =
         (widget.currentWidth - GlassControl.resizeAccessibilityStep)
-        .clamp(
-          GalleryController.minPreviewPanelWidth,
-          GalleryController.maxPreviewPanelWidth,
-        )
-        .round();
+            .clamp(
+              GalleryController.minPreviewPanelWidth,
+              GalleryController.maxPreviewPanelWidth,
+            )
+            .round();
 
     return Semantics(
       slider: true,

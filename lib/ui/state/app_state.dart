@@ -1810,7 +1810,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed || token != _mountToken) return;
       _mountStatus = status;
       // Not while an eject/remount is running: its status would be stale.
-      if (!_isMountBusy && !_mountSettingsLocked) _resumeEjectedTransfers(status);
+      if (!_isMountBusy && !_mountSettingsLocked)
+        _resumeEjectedTransfers(status);
       if (status.availableRemotes.isNotEmpty) {
         _availableRemotes = status.availableRemotes;
       }
@@ -3086,40 +3087,41 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   });
 
-  Future<void> startOrRestartMount() => _runMountSettingsOp<void>(null, () async {
-    if (_isMountBusy) return;
-    _isMountBusy = true;
-    _notify();
-    final paused = _pauseRunningTransfers();
-    try {
-      final status = await mountController.startOrRestartMount();
-      if (_disposed) return;
-      _mountToken++; // a refresh already in flight must not overwrite this
-      _mountStatus = status;
-      _resumeEjectedTransfers(status);
-      showToast(
-        status.mounted
-            ? 'RcloneDrive mount is active'
-            : (status.error ?? 'Mount restart did not connect'),
-        isError: !status.mounted,
-      );
-    } catch (e, st) {
-      AppLogger.instance.error(
-        'GalleryController',
-        'Mount restart error',
-        e,
-        st,
-      );
-      showToast('Mount error: $e', isError: true);
-    } finally {
-      paused.forEach(taskCentre.resume);
-      if (!_disposed) {
-        _isMountBusy = false;
+  Future<void> startOrRestartMount() =>
+      _runMountSettingsOp<void>(null, () async {
+        if (_isMountBusy) return;
+        _isMountBusy = true;
         _notify();
-        unawaited(refreshRcRemountNotice());
-      }
-    }
-  });
+        final paused = _pauseRunningTransfers();
+        try {
+          final status = await mountController.startOrRestartMount();
+          if (_disposed) return;
+          _mountToken++; // a refresh already in flight must not overwrite this
+          _mountStatus = status;
+          _resumeEjectedTransfers(status);
+          showToast(
+            status.mounted
+                ? 'RcloneDrive mount is active'
+                : (status.error ?? 'Mount restart did not connect'),
+            isError: !status.mounted,
+          );
+        } catch (e, st) {
+          AppLogger.instance.error(
+            'GalleryController',
+            'Mount restart error',
+            e,
+            st,
+          );
+          showToast('Mount error: $e', isError: true);
+        } finally {
+          paused.forEach(taskCentre.resume);
+          if (!_disposed) {
+            _isMountBusy = false;
+            _notify();
+            unawaited(refreshRcRemountNotice());
+          }
+        }
+      });
 
   /// Whether the clear succeeded; failures are already toasted.
   Future<bool> clearVfsStreamingCache() async {
@@ -3228,43 +3230,43 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<RcloneBackendSettings?> resetBackendSettingsToDefaults() async {
     return _runMountSettingsOp<RcloneBackendSettings?>(null, () async {
-        if (_isResettingSettings) return null;
-        _isResettingSettings = true;
-        _notify();
-        try {
-          // The controller keeps the remote and rclone.conf on disk; while
-          // file services are live, memory keeps them too.
-          var defaults = await mountController.resetSettingsToDefaults();
-          if (_disposed) return null;
-          if (_files != null) {
-            defaults = defaults.copyWith(
-              remoteName: _backendSettings.remoteName,
-              rcloneConfigPath: _backendSettings.rcloneConfigPath,
-            );
-          }
-          _settingsToken++;
-          _backendSettings = defaults;
-          libraryService.updateBackendSettings(defaults);
-          taskCentre.setTransferCap(defaults.maxConcurrentDownloads);
-          _lastApplyResult = null;
-          showToast('Reset backend settings to defaults');
-          return defaults;
-        } catch (e, st) {
-          AppLogger.instance.error(
-            'GalleryController',
-            'Reset settings error',
-            e,
-            st,
+      if (_isResettingSettings) return null;
+      _isResettingSettings = true;
+      _notify();
+      try {
+        // The controller keeps the remote and rclone.conf on disk; while
+        // file services are live, memory keeps them too.
+        var defaults = await mountController.resetSettingsToDefaults();
+        if (_disposed) return null;
+        if (_files != null) {
+          defaults = defaults.copyWith(
+            remoteName: _backendSettings.remoteName,
+            rcloneConfigPath: _backendSettings.rcloneConfigPath,
           );
-          showToast('Failed to reset settings: $e', isError: true);
-          return null;
-        } finally {
-          if (!_disposed) {
-            _isResettingSettings = false;
-            _notify();
-          }
         }
-      });
+        _settingsToken++;
+        _backendSettings = defaults;
+        libraryService.updateBackendSettings(defaults);
+        taskCentre.setTransferCap(defaults.maxConcurrentDownloads);
+        _lastApplyResult = null;
+        showToast('Reset backend settings to defaults');
+        return defaults;
+      } catch (e, st) {
+        AppLogger.instance.error(
+          'GalleryController',
+          'Reset settings error',
+          e,
+          st,
+        );
+        showToast('Failed to reset settings: $e', isError: true);
+        return null;
+      } finally {
+        if (!_disposed) {
+          _isResettingSettings = false;
+          _notify();
+        }
+      }
+    });
   }
 
   Future<bool> updateMountHost(String newHost) async {

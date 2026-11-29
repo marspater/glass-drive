@@ -478,6 +478,7 @@ class GlassMaterialSpec {
   final Color tintColor;
   final double tintOpacity;
   final double blurSigma;
+
   /// Extra scatter the shader adds at the rim, easing to none on the face.
   final double scatterSigma;
   final double bevel;
@@ -581,9 +582,7 @@ class GlassMaterialSpec {
     };
 
     final Color borderColor = highContrast
-        ? (isDark
-              ? p3Color(1.0, 1.0, 1.0, 0.32)
-              : p3Color(0.0, 0.0, 0.0, 0.28))
+        ? (isDark ? p3Color(1.0, 1.0, 1.0, 0.32) : p3Color(0.0, 0.0, 0.0, 0.28))
         : (isDark
               ? p3Color(1.0, 1.0, 1.0, elevated ? 0.175 : 0.12)
               : p3Color(0.0, 0.0, 0.0, elevated ? 0.15 : 0.095));

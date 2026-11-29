@@ -108,9 +108,9 @@ class KeyboardReveal {
     if (sliver == null) return null;
     final c = sliver.constraints;
     if (sliver is RenderSliverGrid) {
-      final g = sliver.gridDelegate.getLayout(c).getGeometryForChildIndex(
-        index,
-      );
+      final g = sliver.gridDelegate
+          .getLayout(c)
+          .getGeometryForChildIndex(index);
       final start = c.precedingScrollExtent + g.scrollOffset;
       return (start, start + g.mainAxisExtent);
     }

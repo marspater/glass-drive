@@ -78,19 +78,22 @@ void main() {
       expect(gate.acquired, isEmpty);
     });
 
-    test('takes a write slot per attempt and cools the shared gate on 429', () async {
-      answers.add(429);
-      final out = await client.patchFileMetadata('abc_-1', const {
-        'starred': true,
-      });
-      expect(out['id'], 'ok');
-      expect(patches.map((r) => r.url.path), [
-        '/drive/v3/files/abc_-1',
-        '/drive/v3/files/abc_-1',
-      ]);
-      expect(gate.acquired, [true, true]);
-      expect(gate.coolDowns, hasLength(1));
-    });
+    test(
+      'takes a write slot per attempt and cools the shared gate on 429',
+      () async {
+        answers.add(429);
+        final out = await client.patchFileMetadata('abc_-1', const {
+          'starred': true,
+        });
+        expect(out['id'], 'ok');
+        expect(patches.map((r) => r.url.path), [
+          '/drive/v3/files/abc_-1',
+          '/drive/v3/files/abc_-1',
+        ]);
+        expect(gate.acquired, [true, true]);
+        expect(gate.coolDowns, hasLength(1));
+      },
+    );
   });
 
   group('BUG-02 UploadService.plan', () {
@@ -139,9 +142,13 @@ void main() {
     }
 
     List<Map<String, Object?>> pending() {
-      final raw = db.select(
-        "SELECT value FROM meta WHERE key = 'upload_replace_pending'",
-      ).firstOrNull?['value'] as String?;
+      final raw =
+          db
+                  .select(
+                    "SELECT value FROM meta WHERE key = 'upload_replace_pending'",
+                  )
+                  .firstOrNull?['value']
+              as String?;
       if (raw == null) return const [];
       return [
         for (final e in jsonDecode(raw) as List<Object?>)
@@ -163,9 +170,10 @@ void main() {
       expect(secondDone, isFalse);
       expect(tasks.live, isEmpty);
 
-      answer.complete(
-        (action: UploadConflictAction.keepBoth, applyToAll: false),
-      );
+      answer.complete((
+        action: UploadConflictAction.keepBoth,
+        applyToAll: false,
+      ));
       expect((await first).single.args['name'], 'a (2).mov');
       expect((await second).single.args['name'], 'z.mov');
     });
@@ -180,17 +188,21 @@ void main() {
       expect(messages.single, contains('gone.mov'));
     });
 
-    test('a replace whose trash never started leaves no pending transaction', () async {
-      trash = (_) async => throw const ReplaceTrashNotStarted('gone');
-      final out = await svc.plan(
-        [local('a.mov')],
-        'F1',
-        (_) async => (action: UploadConflictAction.replace, applyToAll: false),
-      );
-      expect(out, hasLength(1));
-      expect(out.single.args['replacementTxId'], isNull);
-      expect(pending(), isEmpty);
-    });
+    test(
+      'a replace whose trash never started leaves no pending transaction',
+      () async {
+        trash = (_) async => throw const ReplaceTrashNotStarted('gone');
+        final out = await svc.plan(
+          [local('a.mov')],
+          'F1',
+          (_) async =>
+              (action: UploadConflictAction.replace, applyToAll: false),
+        );
+        expect(out, hasLength(1));
+        expect(out.single.args['replacementTxId'], isNull);
+        expect(pending(), isEmpty);
+      },
+    );
 
     test('a replace whose trash may have landed stays restorable', () async {
       // e.g. Drive applied the trash but the reply or settle failed.
@@ -207,18 +219,22 @@ void main() {
       expect(pending().single['ids'], ['A1', 'A2']);
     });
 
-    test('a partly failed replace keeps only the ids that may be in Trash', () async {
-      trash = (id) async {
-        if (id == 'A2') throw const ReplaceTrashNotStarted('gone');
-      };
-      final out = await svc.plan(
-        [local('a.mov')],
-        'F1',
-        (_) async => (action: UploadConflictAction.replace, applyToAll: false),
-      );
-      expect(out.single.args['replaced'], ['A1']);
-      expect(pending().single['ids'], ['A1']);
-    });
+    test(
+      'a partly failed replace keeps only the ids that may be in Trash',
+      () async {
+        trash = (id) async {
+          if (id == 'A2') throw const ReplaceTrashNotStarted('gone');
+        };
+        final out = await svc.plan(
+          [local('a.mov')],
+          'F1',
+          (_) async =>
+              (action: UploadConflictAction.replace, applyToAll: false),
+        );
+        expect(out.single.args['replaced'], ['A1']);
+        expect(pending().single['ids'], ['A1']);
+      },
+    );
   });
 
   group('BUG-04 setCustomThumbnail', () {
@@ -300,10 +316,7 @@ void main() {
       },
     ]);
     final fake = FakeDrive()
-      ..items['h1'] = FakeItem(
-        name: 'abc.bin',
-        content: 'abc'.codeUnits,
-      );
+      ..items['h1'] = FakeItem(name: 'abc.bin', content: 'abc'.codeUnits);
     final svc = DriveLibraryServiceImpl(
       dbPath: dbPath,
       thumbsDirPath: p.join(tmp.path, 'thumbs'),

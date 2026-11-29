@@ -185,8 +185,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                           child: Semantics(
                             textField: true,
                             label: 'Search commands',
-                            hint:
-                                'Type to filter commands, scopes, or smart folders',
+                            hint: 'Type to filter commands, scopes, or smart folders',
                             child: TextField(
                               key: const Key('command_palette_search_field'),
                               controller: _searchController,
@@ -596,10 +595,7 @@ class _FooterHint extends StatelessWidget {
           ),
           child: Text(
             keyLabel,
-            style: GlassText.micro(
-              color: palette.textSecondary,
-              tabular: true,
-            ),
+            style: GlassText.micro(color: palette.textSecondary, tabular: true),
           ),
         ),
         const SizedBox(width: GlassSpace.xs),

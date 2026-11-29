@@ -151,8 +151,7 @@ class DriveApiClient implements DriveItemProbe {
           e.status >= 500 ||
           e.status == 401 ||
           e.status == 404 ||
-          (op.kind == OpKind.trash &&
-              op.after['requireEmptyFolder'] == true)) {
+          (op.kind == OpKind.trash && op.after['requireEmptyFolder'] == true)) {
         rethrow;
       }
       DriveItemState? now;
@@ -355,13 +354,18 @@ class DriveApiClient implements DriveItemProbe {
     final escaped = folderId.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
     String? page;
     do {
-      final result = await _send('GET', 'files', query: {
-        'q': "'$escaped' in parents and trashed = true",
-        'fields': 'nextPageToken,incompleteSearch,files(id,explicitlyTrashed)',
-        'spaces': 'drive',
-        'includeItemsFromAllDrives': 'true',
-        'pageToken': ?page,
-      });
+      final result = await _send(
+        'GET',
+        'files',
+        query: {
+          'q': "'$escaped' in parents and trashed = true",
+          'fields':
+              'nextPageToken,incompleteSearch,files(id,explicitlyTrashed)',
+          'spaces': 'drive',
+          'includeItemsFromAllDrives': 'true',
+          'pageToken': ?page,
+        },
+      );
       final files = result['files'];
       if (result['incompleteSearch'] == true || files is! List) return true;
       if (files.any((f) => f is! Map || f['explicitlyTrashed'] != true)) {
@@ -373,14 +377,23 @@ class DriveApiClient implements DriveItemProbe {
   }
 
   /// Live identity and revision for an ID-addressed content download.
-  Future<({String version, int size, String modifiedTime})?> contentRevision(String fileId) async {
-    final data = await _send('GET', 'files/${Uri.encodeComponent(fileId)}',
-      query: {'fields': 'id,version,size,modifiedTime,trashed'});
+  Future<({String version, int size, String modifiedTime})?> contentRevision(
+    String fileId,
+  ) async {
+    final data = await _send(
+      'GET',
+      'files/${Uri.encodeComponent(fileId)}',
+      query: {'fields': 'id,version,size,modifiedTime,trashed'},
+    );
     final version = data['version']?.toString();
     final size = int.tryParse(data['size']?.toString() ?? '');
     final modified = data['modifiedTime'] as String?;
-    if (data['id'] != fileId || data['trashed'] != false ||
-        version == null || version.isEmpty || size == null || modified == null) {
+    if (data['id'] != fileId ||
+        data['trashed'] != false ||
+        version == null ||
+        version.isEmpty ||
+        size == null ||
+        modified == null) {
       return null;
     }
     return (version: version, size: size, modifiedTime: modified);
@@ -388,19 +401,29 @@ class DriveApiClient implements DriveItemProbe {
 
   /// Stream binary content by unique Drive ID, never by mounted filename.
   Stream<List<int>> fileContent(String fileId) async* {
-    final uri = Uri.https('www.googleapis.com', '/drive/v3/files/${Uri.encodeComponent(fileId)}',
-      {'alt': 'media', 'supportsAllDrives': 'true'});
+    final uri = Uri.https(
+      'www.googleapis.com',
+      '/drive/v3/files/${Uri.encodeComponent(fileId)}',
+      {'alt': 'media', 'supportsAllDrives': 'true'},
+    );
     for (var attempt = 0; attempt < 2; attempt++) {
       await _gate.acquire();
       final token = await _tokens.getToken(forceRefresh: attempt > 0);
-      final response = await _client.send(http.Request('GET', uri)
-        ..headers['Authorization'] = 'Bearer $token').timeout(const Duration(seconds: 30));
+      final response = await _client
+          .send(
+            http.Request('GET', uri)
+              ..headers['Authorization'] = 'Bearer $token',
+          )
+          .timeout(const Duration(seconds: 30));
       if (response.statusCode == 401 && attempt == 0) {
         await response.stream.drain<void>();
         continue;
       }
       if (response.statusCode != 200) {
-        throw _errorOf(await http.Response.fromStream(response).timeout(const Duration(seconds: 30)));
+        throw _errorOf(
+          await http.Response.fromStream(response)
+              .timeout(const Duration(seconds: 30)),
+        );
       }
       yield* response.stream.timeout(const Duration(seconds: 30));
       return;
@@ -417,7 +440,8 @@ class DriveApiClient implements DriveItemProbe {
       query: {'fields': 'storageQuota'},
       allDrives: false,
     );
-    final raw = (r['storageQuota'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final raw =
+        (r['storageQuota'] as Map?)?.cast<String, dynamic>() ?? const {};
     return DriveStorageQuota.fromJson(raw);
   }
 
@@ -506,7 +530,8 @@ class DriveApiClient implements DriveItemProbe {
     try {
       final e = (jsonDecode(r.body) as Map<String, dynamic>)['error'] as Map;
       message = e['message'] as String?;
-      reason = ((e['errors'] as List?)?.firstOrNull as Map?)?['reason'] as String?;
+      reason =
+          ((e['errors'] as List?)?.firstOrNull as Map?)?['reason'] as String?;
     } catch (_) {}
     final s = r.statusCode;
     final rateLimited =

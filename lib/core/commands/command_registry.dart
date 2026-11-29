@@ -518,11 +518,11 @@ class CommandRegistry {
   // Like Copy and Paste: a ⌘Z or ⌘⌫ a text field let through reaches the
   // native menu, which must not then act on files.
   // The cached closure may hold an edited-since copy; open the current one.
-void _selectSmartFolder(SmartFolder sf) => controller.selectSmartFolder(
-  controller.smartFolders.where((x) => x.id == sf.id).firstOrNull ?? sf,
-);
+  void _selectSmartFolder(SmartFolder sf) => controller.selectSmartFolder(
+    controller.smartFolders.where((x) => x.id == sf.id).firstOrNull ?? sf,
+  );
 
-void _undo() {
+  void _undo() {
     if (!isEditingText()) unawaited(controller.undo());
   }
 

@@ -251,9 +251,9 @@ void main() {
       ),
     );
 
-    bool rowFocused(WidgetTester tester, String id) => Focus.of(
-      tester.element(find.byKey(Key('list_row_$id'))),
-    ).hasPrimaryFocus;
+    bool rowFocused(WidgetTester tester, String id) =>
+        Focus.of(tester.element(find.byKey(Key('list_row_$id'))))
+            .hasPrimaryFocus;
 
     testWidgets('a row mounted after the navigation epoch takes focus', (
       tester,
@@ -371,34 +371,31 @@ void main() {
         KeyboardRevealScope(
           reveal: KeyboardReveal()..arm(300),
           child: SizedBox(
-          width: 240,
-          height: 260,
-          child: VideoGridCard(
-            video: file('v', 'v.mov'),
-            thumbsDirPath: '/tmp',
-            targetCardWidth: 220,
-            selected: true,
-            showFolderPath: false,
-            isFocusedItem: true,
-            keyboardFocusEpoch: 300,
-            onPlay: () {},
-            onDownload: () {},
-            onQuickLook: () {},
-            onRevealInFinder: () {},
-            onCopyPath: () {},
-            onOpenInDriveWeb: () {},
-            onSelect: () {},
+            width: 240,
+            height: 260,
+            child: VideoGridCard(
+              video: file('v', 'v.mov'),
+              thumbsDirPath: '/tmp',
+              targetCardWidth: 220,
+              selected: true,
+              showFolderPath: false,
+              isFocusedItem: true,
+              keyboardFocusEpoch: 300,
+              onPlay: () {},
+              onDownload: () {},
+              onQuickLook: () {},
+              onRevealInFinder: () {},
+              onCopyPath: () {},
+              onOpenInDriveWeb: () {},
+              onSelect: () {},
+            ),
           ),
-        ),
         ),
       ),
     );
     await tester.pumpAndSettle();
     final focus = FocusManager.instance.primaryFocus?.context;
     expect(focus, isNotNull);
-    expect(
-      focus!.findAncestorWidgetOfExactType<VideoGridCard>(),
-      isNotNull,
-    );
+    expect(focus!.findAncestorWidgetOfExactType<VideoGridCard>(), isNotNull);
   });
 }

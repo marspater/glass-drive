@@ -119,7 +119,11 @@ abstract final class LiquidGlass {
       ready.value = true;
     } on Object catch (e) {
       // A missing or uncompilable shader must not take the chrome down.
-      AppLogger.instance.warn('LiquidGlass', 'Liquid Glass shader unavailable', e);
+      AppLogger.instance.warn(
+        'LiquidGlass',
+        'Liquid Glass shader unavailable',
+        e,
+      );
     }
   }
 
@@ -604,7 +608,12 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
       rect,
       Radius.circular(effectiveRadius),
     );
-    final cutout = _buildShadowCutoutPath(rect, shape, shadowExtent, shadowDrop);
+    final cutout = _buildShadowCutoutPath(
+      rect,
+      shape,
+      shadowExtent,
+      shadowDrop,
+    );
     final recorder = ui.PictureRecorder();
     _drawFallbackGlassShadow(
       Canvas(recorder),

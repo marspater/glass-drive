@@ -190,67 +190,70 @@ class _MoveToSheetState extends State<MoveToSheet> {
       builder: (_, hovered, _) => Semantics(
         expanded: n.children.isEmpty ? null : open,
         child: AnimatedContainer(
-        duration: reduced ? Duration.zero : GlassMotion.fast,
-        curve: GlassMotion.standard,
-        padding: EdgeInsets.only(
-          left: GlassSpace.sm + depth * GlassSpace.lg,
-          top: GlassSpace.xs,
-          bottom: GlassSpace.xs,
-          right: GlassSpace.sm,
-        ),
-        decoration: BoxDecoration(
-          color: selected
-              ? palette.accentSoft
-              : (hovered && !disabled
-                    ? palette.controlSurface
-                    : Colors.transparent),
-          borderRadius: BorderRadius.circular(GlassRadii.small),
-          border: disabled && isFocused
-              ? Border.all(color: palette.accent, width: GlassControl.focusRing)
-              : null,
-        ),
-        child: Row(
-          children: <Widget>[
-            SizedBox(
-              width: GlassControl.minIconTarget,
-              child: n.children.isEmpty
-                  ? null
-                  : GlassPill(
-                      key: Key('move_to_toggle_${n.id}'),
-                      chip: true,
-                      borderless: true,
-                      action: true,
-                      tooltip: open
-                          ? 'Collapse ${n.name}'
-                          : 'Expand ${n.name}',
-                      icon: open
-                          ? Icons.expand_more_rounded
-                          : Icons.chevron_right_rounded,
-                      onTap: () => setState(
-                        () => open ? _open.remove(n.id) : _open.add(n.id),
+          duration: reduced ? Duration.zero : GlassMotion.fast,
+          curve: GlassMotion.standard,
+          padding: EdgeInsets.only(
+            left: GlassSpace.sm + depth * GlassSpace.lg,
+            top: GlassSpace.xs,
+            bottom: GlassSpace.xs,
+            right: GlassSpace.sm,
+          ),
+          decoration: BoxDecoration(
+            color: selected
+                ? palette.accentSoft
+                : (hovered && !disabled
+                      ? palette.controlSurface
+                      : Colors.transparent),
+            borderRadius: BorderRadius.circular(GlassRadii.small),
+            border: disabled && isFocused
+                ? Border.all(
+                    color: palette.accent,
+                    width: GlassControl.focusRing,
+                  )
+                : null,
+          ),
+          child: Row(
+            children: <Widget>[
+              SizedBox(
+                width: GlassControl.minIconTarget,
+                child: n.children.isEmpty
+                    ? null
+                    : GlassPill(
+                        key: Key('move_to_toggle_${n.id}'),
+                        chip: true,
+                        borderless: true,
+                        action: true,
+                        tooltip: open
+                            ? 'Collapse ${n.name}'
+                            : 'Expand ${n.name}',
+                        icon: open
+                            ? Icons.expand_more_rounded
+                            : Icons.chevron_right_rounded,
+                        onTap: () => setState(
+                          () => open ? _open.remove(n.id) : _open.add(n.id),
+                        ),
                       ),
-                    ),
-            ),
-            const SizedBox(width: GlassSpace.xs),
-            ExcludeSemantics(
-              child: Icon(
-                Icons.folder_rounded,
-                size: GlassControl.iconRow,
-                color: color,
               ),
-            ),
-            const SizedBox(width: GlassSpace.sm),
-            Expanded(
-              child: Text(
-                n.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GlassText.body(color: color),
+              const SizedBox(width: GlassSpace.xs),
+              ExcludeSemantics(
+                child: Icon(
+                  Icons.folder_rounded,
+                  size: GlassControl.iconRow,
+                  color: color,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(width: GlassSpace.sm),
+              Expanded(
+                child: Text(
+                  n.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GlassText.body(color: color),
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
       ),
     );
 

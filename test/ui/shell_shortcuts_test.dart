@@ -224,8 +224,9 @@ void main() {
     expect(c.selection.length, 4);
   });
 
-  testWidgets('U-08: held Return opens once; arrows go to a focused control',
-      (tester) async {
+  testWidgets('U-08: held Return opens once; arrows go to a focused control', (
+    tester,
+  ) async {
     await pumpShell(tester);
     c.selectItem('vid_root_4k');
     await tester.pumpAndSettle();
@@ -236,16 +237,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(host.openedInPlayerCalls, hasLength(1));
 
-    Focus.of(
-      tester.element(find.byKey(const Key('sidebar_resize_handle'))),
-    ).requestFocus();
+    Focus.of(tester.element(find.byKey(const Key('sidebar_resize_handle'))))
+        .requestFocus();
     await tester.pump();
     await key(tester, LogicalKeyboardKey.arrowDown);
     expect(c.selectedIds, <String>['vid_root_4k']);
   });
 
-  testWidgets('S-13: Cmd+A selects folders too when only files are selected',
-      (tester) async {
+  testWidgets('S-13: Cmd+A selects folders too when only files are selected', (
+    tester,
+  ) async {
     await pumpShell(tester);
     c.selectItem('vid_root_4k');
     c.selectItem('vid_root_portrait', toggle: true);
@@ -332,7 +333,11 @@ void main() {
     await tester.pumpAndSettle();
     final second = c.resolveConflict(conflictFor('b.mov'));
     await tester.pumpAndSettle();
-    expect(firstDone, isFalse, reason: 'the first prompt must not be cancelled');
+    expect(
+      firstDone,
+      isFalse,
+      reason: 'the first prompt must not be cancelled',
+    );
     expect(find.text('"a.mov" already exists'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('conflict_replace')));
@@ -344,7 +349,10 @@ void main() {
     expect(await second, (action: ConflictAction.skip, applyToAll: false));
 
     expect(find.byKey(const Key('conflict_dialog')), findsNothing);
-    expect(identical(tester.state(find.byType(SettingsSheet)), settings), isTrue);
+    expect(
+      identical(tester.state(find.byType(SettingsSheet)), settings),
+      isTrue,
+    );
   });
 
   testWidgets('a conflict dialog fading out cannot answer the next prompt', (
@@ -592,24 +600,23 @@ void main() {
     expect(find.byKey(const Key('command_palette_surface')), findsNothing);
     expect(find.byKey(const Key('task_panel')), findsOneWidget);
   });
-  testWidgets(
-    'Cmd+Backspace cannot trash a selection from a hidden browser',
-    (tester) async {
-      await pumpShell(tester);
-      c.selectItem('vid_root_4k');
+  testWidgets('Cmd+Backspace cannot trash a selection from a hidden browser', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    await tester.pumpAndSettle();
+    for (final section in [
+      WorkspaceSection.duplicates,
+      WorkspaceSection.analytics,
+      WorkspaceSection.cleanup,
+    ]) {
+      c.app.selectWorkspaceSection(section);
       await tester.pumpAndSettle();
-      for (final section in [
-        WorkspaceSection.duplicates,
-        WorkspaceSection.analytics,
-        WorkspaceSection.cleanup,
-      ]) {
-        c.app.selectWorkspaceSection(section);
-        await tester.pumpAndSettle();
-        await key(tester, LogicalKeyboardKey.backspace, meta: true);
-        expect(ops.calls.where((x) => x.startsWith('trash')), isEmpty);
-      }
-    },
-  );
+      await key(tester, LogicalKeyboardKey.backspace, meta: true);
+      expect(ops.calls.where((x) => x.startsWith('trash')), isEmpty);
+    }
+  });
 
   testWidgets('deselecting the only file leaves no command target', (
     tester,
@@ -807,13 +814,10 @@ void main() {
         // The first item whose top is clear of the chrome; the row above it
         // is (at least partly) hidden under the toolbar.
         final chrome = chromeBottom(tester);
-        final start = c.videos
-            .map((v) => v.id)
-            .firstWhere((id) {
-              final f = card(id, list: list);
-              return f.evaluate().isNotEmpty &&
-                  tester.getRect(f).top >= chrome;
-            });
+        final start = c.videos.map((v) => v.id).firstWhere((id) {
+          final f = card(id, list: list);
+          return f.evaluate().isNotEmpty && tester.getRect(f).top >= chrome;
+        });
         c.selectItem(start);
         await tester.pumpAndSettle();
         await key(tester, LogicalKeyboardKey.arrowUp);

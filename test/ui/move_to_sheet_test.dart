@@ -45,7 +45,8 @@ void main() {
       ),
     );
     await tester.tap(find.byKey(const Key('move_to_toggle_a')));
-    await tester.pumpAndSettle(); // AnimatedSize must finish before rows are tapped.
+    await tester
+        .pumpAndSettle(); // AnimatedSize must finish before rows are tapped.
 
     Future<void> tapNode(String id) async {
       await tester.tap(find.byKey(Key('move_to_node_$id')));
@@ -65,22 +66,22 @@ void main() {
 
   Future<void> pumpSheet(WidgetTester tester, {String? currentFolderId}) =>
       tester.pumpWidget(
-    MaterialApp(
-      theme: DriveGlassTheme.build(
-        brightness: Brightness.dark,
-        accentColor: const Color(0xFF007AFF),
-      ),
-      home: Scaffold(
-        body: MoveToSheet(
-          hostBridge: FakeHostPlatformBridge(),
-          root: root,
-          currentFolderId: currentFolderId,
-          onMove: (_) {},
-          onCancel: () {},
+        MaterialApp(
+          theme: DriveGlassTheme.build(
+            brightness: Brightness.dark,
+            accentColor: const Color(0xFF007AFF),
+          ),
+          home: Scaffold(
+            body: MoveToSheet(
+              hostBridge: FakeHostPlatformBridge(),
+              root: root,
+              currentFolderId: currentFolderId,
+              onMove: (_) {},
+              onCancel: () {},
+            ),
+          ),
         ),
-      ),
-    ),
-  );
+      );
 
   testWidgets('tree rows expose their expanded state to VoiceOver', (
     tester,
@@ -106,7 +107,9 @@ void main() {
   ) async {
     final handle = tester.ensureSemantics();
     await pumpSheet(tester, currentFolderId: 'root');
-    final node = tester.getSemantics(find.byKey(const Key('move_to_node_root')));
+    final node = tester.getSemantics(
+      find.byKey(const Key('move_to_node_root')),
+    );
     expect(node.flagsCollection.isExpanded, Tristate.isTrue);
     expect(node.label, 'My Drive');
     handle.dispose();

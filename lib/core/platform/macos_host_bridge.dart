@@ -716,7 +716,8 @@ class MacosHostBridge implements HostPlatformBridge {
           child: Stack(
             fit: StackFit.passthrough,
             children: <Widget>[
-              if (!(ready && shaderIsGlass)) Positioned.fill(child: nativeGlass),
+              if (!(ready && shaderIsGlass))
+                Positioned.fill(child: nativeGlass),
               ?foreground,
             ],
           ),

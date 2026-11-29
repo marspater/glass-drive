@@ -119,7 +119,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     for (final t in list) {
-      expect(t.state, TaskState.done, reason: 'Task ${t.kind}:${t.key} failed: ${t.error}');
+      expect(
+        t.state,
+        TaskState.done,
+        reason: 'Task ${t.kind}:${t.key} failed: ${t.error}',
+      );
     }
   }
 
@@ -165,7 +169,8 @@ void main() {
         'duration_ms': 120000,
         'width': 3840,
         'height': 2160,
-        'sha256': 'deadbeef00112233445566778899aabbccddeeff00112233445566778899aabb',
+        'sha256':
+            'deadbeef00112233445566778899aabbccddeeff00112233445566778899aabb',
         'shared': 1,
         'owned_by_me': 1,
       },
@@ -182,7 +187,8 @@ void main() {
         'duration_ms': 120000,
         'width': 3840,
         'height': 2160,
-        'sha256': 'deadbeef00112233445566778899aabbccddeeff00112233445566778899aabb',
+        'sha256':
+            'deadbeef00112233445566778899aabbccddeeff00112233445566778899aabb',
         'shared': 0,
       },
       // Probable group (same size/duration/res + similar name, no checksum).
@@ -294,306 +300,344 @@ void main() {
     }
   }
 
-  test('empty-folder trash refuses a child added since the index was built', () async {
-    upsertFolders(db, [{'id': 'stale_empty', 'name': 'Stale', 'parent_id': 'root', 'in_my_drive': 1}]);
-    fakeDrive.items['stale_empty'] = FakeItem(name: 'Stale', mimeType: 'application/vnd.google-apps.folder');
-    fakeDrive.items['remote_child'] = FakeItem(name: 'New file', parents: ['stale_empty']);
-    final result = await fileOps.trashEmptyFolders(['stale_empty']);
-    expect(await result.settled, isFalse);
-    expect(fakeDrive.items['stale_empty']!.trashed, isFalse);
-    expect(db.select("SELECT trashed FROM folders WHERE id = 'stale_empty'").single['trashed'], 0);
-  });
-
   test(
-    '5,000-file duplicate scan runs < 2s with 0 bytes downloaded and labels confirmed/probable/visually similar',
+    'empty-folder trash refuses a child added since the index was built',
     () async {
-      seedFiveThousandIndexedFiles();
-
-      final result = await svc.scanDuplicates();
-
-      expect(result.scannedFiles, 5000);
-      // x10 headroom: the suite runs files in parallel on a loaded machine.
-      expect(result.elapsedMs, lessThan(20000));
-      expect(result.bytesDownloaded, 0);
-      expect(fakeDrive.log, isEmpty);
-      expect(result.lastSync, '2026-11-27T05:00:00Z');
-
-      final confirmed = result.groupsFor(DuplicateConfidence.confirmedIdentical);
-      final probable = result.groupsFor(DuplicateConfidence.probable);
-      final visual = result.groupsFor(DuplicateConfidence.visuallySimilar);
-
-      expect(confirmed, hasLength(1));
-      expect(confirmed.single.confidence.label, 'Confirmed Identical');
-      expect(confirmed.single.recommendedKeeperId, 'conf_keep');
-      expect(confirmed.single.removableFiles.map((f) => f.id), ['conf_dup']);
-
-      expect(probable, hasLength(1));
-      expect(probable.single.confidence.label, 'Probable');
-      expect(probable.single.recommendedKeeperId, 'prob_keep');
-      expect(probable.single.removableFiles.map((f) => f.id), ['prob_dup']);
-
-      expect(visual, hasLength(1));
-      expect(visual.single.confidence.label, 'Visually Similar');
-      expect(visual.single.recommendedKeeperId, 'vis_keep');
-      expect(visual.single.hammingDistance, 3);
-    },
-  );
-
-  test(
-    'never auto-deletes; removal goes only via FileOperationsService.trash (journaled & undoable)',
-    () async {
-      seedFiveThousandIndexedFiles();
-      fakeDrive.items['f_videos'] = FakeItem(
-        name: 'Videos',
-        mimeType: _folderMime,
-      );
-      fakeDrive.items['f_archive'] = FakeItem(
-        name: 'Archive',
-        parents: ['f_videos'],
-        mimeType: _folderMime,
-      );
-      fakeDrive.items['f_empty'] = FakeItem(
-        name: 'Empty_Scratch',
-        mimeType: _folderMime,
-      );
-      fakeDrive.items['conf_keep'] = FakeItem(
-        name: 'Keynote_Final.mp4',
-        parents: ['f_videos'],
-      );
-      fakeDrive.items['conf_dup'] = FakeItem(
-        name: 'Keynote_Final_backup.mp4',
-        parents: ['f_archive'],
-      );
-
-      // Scanning duplicates and building a cleanup report must NEVER mutate Drive or SQLite.
-      final dupScan = await svc.scanDuplicates();
-      final cleanup = await svc.getCleanupReport();
-      expect(fakeDrive.log, isEmpty);
-      expect(
-        db.select('SELECT COUNT(*) AS c FROM files WHERE trashed = 1').first['c'],
-        0,
-      );
-      expect(
-        db.select('SELECT COUNT(*) AS c FROM folders WHERE trashed = 1').first['c'],
-        0,
-      );
-
-      // Remove only the non-keeper duplicate and empty folder through FileOperationsService.trash.
-      final confirmedGroup = dupScan
-          .groupsFor(DuplicateConfidence.confirmedIdentical)
-          .single;
-      final removableIds = <String>[
-        for (final f in confirmedGroup.removableFiles) f.id,
-        for (final f in cleanup.emptyFolders) f.id,
-      ];
-      expect(removableIds, containsAll(<String>['conf_dup', 'f_empty']));
-      expect(removableIds, isNot(contains('conf_keep')));
-
-      final op = await fileOps.trash(removableIds);
-      expect(await op.settled, isTrue);
-
-      // FakeDrive must receive ONLY PATCH {trashed: true}, NEVER DELETE.
-      expect(fakeDrive.log.any((r) => r.method == 'DELETE'), isFalse);
-      final patchBodies = fakeDrive.log
-          .where((r) => r.method == 'PATCH')
-          .map((r) => jsonDecode(r.body) as Map<String, dynamic>)
-          .toList();
-      expect(patchBodies, hasLength(2));
-      expect(patchBodies.every((b) => b['trashed'] == true), isTrue);
-
-      // Keeper remains untouched; duplicate & empty folder are trashed.
-      expect(fakeDrive.items['conf_keep']!.trashed, isFalse);
-      expect(fakeDrive.items['conf_dup']!.trashed, isTrue);
-      expect(fakeDrive.items['f_empty']!.trashed, isTrue);
-
-      // OperationJournal recorded the trash batch and FileOperationsService.undo restores both.
-      expect(fileOps.canUndo, isTrue);
-      expect(op.batchId, isNotNull);
-      final journalRows = db.select(
-        'SELECT kind, file_id, state FROM operations ORDER BY id ASC',
-      );
-      expect(journalRows, hasLength(2));
-      expect(journalRows.every((r) => r['kind'] == 'trash'), isTrue);
-      expect(journalRows.every((r) => r['state'] == 'done'), isTrue);
-
-      await fileOps.undo();
-      for (var i = 0; i < 1000 && fileOps.pendingIds.isNotEmpty; i++) { // 10 s ceiling
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(fileOps.pendingIds, isEmpty);
-
-      expect(fakeDrive.items['conf_dup']!.trashed, isFalse);
-      expect(fakeDrive.items['f_empty']!.trashed, isFalse);
-      expect(
-        db
-            .select("SELECT trashed FROM files WHERE id = 'conf_dup'")
-            .single['trashed'],
-        0,
-      );
-      expect(
-        db
-            .select("SELECT trashed FROM folders WHERE id = 'f_empty'")
-            .single['trashed'],
-        0,
-      );
-    },
-  );
-
-  test(
-    'analytics & cleanup never list/rescan Drive, show freshness, load < 200ms, and match FakeDrive quota within 1%',
-    () async {
-      seedFiveThousandIndexedFiles();
-
-      // Fetch quota once (uses GET about?fields=storageQuota only).
-      final quota = await svc.getDriveQuota(forceRefresh: true);
-      expect(quota, isNotNull);
-      expect(fakeDrive.log, hasLength(1));
-      expect(fakeDrive.log.single.method, 'GET');
-      expect(fakeDrive.log.single.url.path, endsWith('/about'));
-
-      // Analytics and Cleanup must NOT issue any Drive list/rescan requests.
-      final logCountBefore = fakeDrive.log.length;
-      final analytics = await svc.getStorageAnalytics();
-      final cleanup = await svc.getCleanupReport();
-      expect(fakeDrive.log.length, logCountBefore);
-
-      // Freshness + performance (< 200 ms for 5,000 indexed files).
-      expect(analytics.lastSync, '2026-11-27T05:00:00Z');
-      expect(cleanup.lastSync, '2026-11-27T05:00:00Z');
-      expect(analytics.totalFiles, 5000);
-      // x10 headroom: the suite runs files in parallel on a loaded machine.
-      expect(analytics.elapsedMs, lessThan(2000));
-
-      // Quota summary matches FakeDrive within 1%.
-      final expectedLimit = int.parse(fakeDrive.storageQuota['limit']! as String);
-      final expectedUsage = int.parse(fakeDrive.storageQuota['usage']! as String);
-      final expectedDrive =
-          int.parse(fakeDrive.storageQuota['usageInDrive']! as String);
-      final expectedTrash =
-          int.parse(fakeDrive.storageQuota['usageInDriveTrash']! as String);
-      final reportQuota = analytics.quota!;
-      expect((reportQuota.limitBytes! - expectedLimit).abs() / expectedLimit, lessThan(0.01));
-      expect((reportQuota.usageBytes - expectedUsage).abs() / expectedUsage, lessThan(0.01));
-      expect((reportQuota.usageInDriveBytes - expectedDrive).abs() / expectedDrive, lessThan(0.01));
-      expect((reportQuota.usageInDriveTrashBytes - expectedTrash).abs() / expectedTrash, lessThan(0.01));
-
-      // Largest & oldest files in cleanup report are strictly informational-only.
-      final infoSuggestions = cleanup.suggestions.where(
-        (s) =>
-            s.category == CleanupCategory.largestFiles ||
-            s.category == CleanupCategory.oldestFiles,
-      );
-      expect(infoSuggestions, hasLength(2));
-      for (final s in infoSuggestions) {
-        expect(s.isInformationalOnly, isTrue);
-        expect(s.canMoveToTrash, isFalse);
-      }
-    },
-  );
-
-  test(
-    'hashing, thumbnail scoring, and snapshots enqueue exclusively on TaskCentre (no custom pool)',
-    () async {
-      // Without TaskCentre attached, all three background entry points fail fast.
-      final unattached = DriveLibraryServiceImpl(
-        dbPath: dbPath,
-        thumbsDirPath: thumbsDir,
-        mountDirPath: mountDir,
-        hostBridge: bridge,
-      );
-      await unattached.initialize();
-      try {
-        await expectLater(
-          () => unattached.queueDuplicateHashVerification(['a', 'b']),
-          throwsStateError,
-        );
-        await expectLater(
-          () => unattached.queueThumbnailQualityScan(fileIds: ['a']),
-          throwsStateError,
-        );
-        await expectLater(
-          unattached.queueStorageSnapshot,
-          throwsStateError,
-        );
-      } finally {
-        await unattached.dispose();
-      }
-
-      // Seed a probable duplicate pair with identical local files on mount, plus a thumbnail.
-      upsertFiles(db, const <Map<String, Object?>>[
+      upsertFolders(db, [
         {
-          'id': 'h1',
-          'name': 'Clip.mp4',
-          'rel_path': 'Clip.mp4',
+          'id': 'stale_empty',
+          'name': 'Stale',
+          'parent_id': 'root',
           'in_my_drive': 1,
-          'mime_type': 'video/mp4',
-          'size': 22,
-          'modified_time': '2026-11-20T00:00:00Z',
-          'duration_ms': 15000,
-          'width': 1920,
-          'height': 1080,
-        },
-        {
-          'id': 'h2',
-          'name': 'Clip (1).mp4',
-          'rel_path': 'Clip (1).mp4',
-          'in_my_drive': 1,
-          'mime_type': 'video/mp4',
-          'size': 22,
-          'modified_time': '2026-11-21T00:00:00Z',
-          'duration_ms': 15000,
-          'width': 1920,
-          'height': 1080,
         },
       ]);
-      fakeDrive.items['h1'] = FakeItem(name: 'Clip.mp4', content: List<int>.filled(22, 42), modifiedTime: '2026-11-20T00:00:00Z');
-      fakeDrive.items['h2'] = FakeItem(name: 'Clip (1).mp4', content: List<int>.filled(22, 42), modifiedTime: '2026-11-21T00:00:00Z');
-      File(p.join(mountDir, 'Clip.mp4')).writeAsStringSync('identical-video-bytes!');
-      File(p.join(mountDir, 'Clip (1).mp4')).writeAsStringSync('identical-video-bytes!');
-      upsertThumbStates(db, [('h1', 'ok', '2026-11-20T00:00:00Z')]);
-      File(p.join(thumbsDir, 'h1.jpg')).writeAsBytesSync([0xFF, 0xD8, 0xFF, 0xD9]);
-
-      bridge.onScoreThumbnail = (_) => const ThumbnailScoreResult(
-        score: 0.82,
-        isBad: false,
-        phash: 0x123456789ABCDEF0,
-        reason: 'ok',
+      fakeDrive.items['stale_empty'] = FakeItem(
+        name: 'Stale',
+        mimeType: 'application/vnd.google-apps.folder',
       );
-
-      final before = await svc.scanDuplicates();
-      expect(before.groupsFor(DuplicateConfidence.probable), hasLength(1));
-
-      final hashTask = await svc.queueDuplicateHashVerification(['h1', 'h2']);
-      final thumbTasks = await svc.queueThumbnailQualityScan(fileIds: ['h1']);
-      final snapTask = await svc.queueStorageSnapshot();
-
-      expect(hashTask.kind, contentHashKind);
-      expect(hashTask.cls, TaskClass.maintenance);
-      expect(thumbTasks.single.kind, thumbQualityKind);
-      expect(thumbTasks.single.cls, TaskClass.maintenance);
-      expect(snapTask.kind, snapshotKind);
-      expect(snapTask.cls, TaskClass.maintenance);
-
-      await waitForTasks(<TaskRecord>[hashTask, ...thumbTasks, snapTask]);
-
-      // All three ran through the shared TaskCentre.
-      final observedKinds = observedTasks.map((t) => t.kind).toSet();
+      fakeDrive.items['remote_child'] = FakeItem(
+        name: 'New file',
+        parents: ['stale_empty'],
+      );
+      final result = await fileOps.trashEmptyFolders(['stale_empty']);
+      expect(await result.settled, isFalse);
+      expect(fakeDrive.items['stale_empty']!.trashed, isFalse);
       expect(
-        observedKinds,
-        containsAll(<String>[contentHashKind, thumbQualityKind, snapshotKind]),
+        db
+            .select("SELECT trashed FROM folders WHERE id = 'stale_empty'")
+            .single['trashed'],
+        0,
       );
-
-      // Stage 3 hash verification promoted the Probable pair to Confirmed Identical.
-      final after = await svc.scanDuplicates();
-      expect(after.groupsFor(DuplicateConfidence.confirmedIdentical), hasLength(1));
-      expect(after.groupsFor(DuplicateConfidence.probable), isEmpty);
-
-      // Snapshot persisted in SQLite.
-      final snapshots = await svc.getStorageSnapshots();
-      expect(snapshots, isNotEmpty);
-      expect(snapshots.last.totalFiles, 2);
     },
   );
+
+  test('5,000-file duplicate scan runs < 2s with 0 bytes downloaded and labels confirmed/probable/visually similar', () async {
+    seedFiveThousandIndexedFiles();
+
+    final result = await svc.scanDuplicates();
+
+    expect(result.scannedFiles, 5000);
+    // x10 headroom: the suite runs files in parallel on a loaded machine.
+    expect(result.elapsedMs, lessThan(20000));
+    expect(result.bytesDownloaded, 0);
+    expect(fakeDrive.log, isEmpty);
+    expect(result.lastSync, '2026-11-27T05:00:00Z');
+
+    final confirmed = result.groupsFor(DuplicateConfidence.confirmedIdentical);
+    final probable = result.groupsFor(DuplicateConfidence.probable);
+    final visual = result.groupsFor(DuplicateConfidence.visuallySimilar);
+
+    expect(confirmed, hasLength(1));
+    expect(confirmed.single.confidence.label, 'Confirmed Identical');
+    expect(confirmed.single.recommendedKeeperId, 'conf_keep');
+    expect(confirmed.single.removableFiles.map((f) => f.id), ['conf_dup']);
+
+    expect(probable, hasLength(1));
+    expect(probable.single.confidence.label, 'Probable');
+    expect(probable.single.recommendedKeeperId, 'prob_keep');
+    expect(probable.single.removableFiles.map((f) => f.id), ['prob_dup']);
+
+    expect(visual, hasLength(1));
+    expect(visual.single.confidence.label, 'Visually Similar');
+    expect(visual.single.recommendedKeeperId, 'vis_keep');
+    expect(visual.single.hammingDistance, 3);
+  });
+
+  test('never auto-deletes; removal goes only via FileOperationsService.trash (journaled & undoable)', () async {
+    seedFiveThousandIndexedFiles();
+    fakeDrive.items['f_videos'] = FakeItem(
+      name: 'Videos',
+      mimeType: _folderMime,
+    );
+    fakeDrive.items['f_archive'] = FakeItem(
+      name: 'Archive',
+      parents: ['f_videos'],
+      mimeType: _folderMime,
+    );
+    fakeDrive.items['f_empty'] = FakeItem(
+      name: 'Empty_Scratch',
+      mimeType: _folderMime,
+    );
+    fakeDrive.items['conf_keep'] = FakeItem(
+      name: 'Keynote_Final.mp4',
+      parents: ['f_videos'],
+    );
+    fakeDrive.items['conf_dup'] = FakeItem(
+      name: 'Keynote_Final_backup.mp4',
+      parents: ['f_archive'],
+    );
+
+    // Scanning duplicates and building a cleanup report must NEVER mutate Drive or SQLite.
+    final dupScan = await svc.scanDuplicates();
+    final cleanup = await svc.getCleanupReport();
+    expect(fakeDrive.log, isEmpty);
+    expect(
+      db.select('SELECT COUNT(*) AS c FROM files WHERE trashed = 1').first['c'],
+      0,
+    );
+    expect(
+      db
+          .select('SELECT COUNT(*) AS c FROM folders WHERE trashed = 1')
+          .first['c'],
+      0,
+    );
+
+    // Remove only the non-keeper duplicate and empty folder through FileOperationsService.trash.
+    final confirmedGroup = dupScan
+        .groupsFor(DuplicateConfidence.confirmedIdentical)
+        .single;
+    final removableIds = <String>[
+      for (final f in confirmedGroup.removableFiles) f.id,
+      for (final f in cleanup.emptyFolders) f.id,
+    ];
+    expect(removableIds, containsAll(<String>['conf_dup', 'f_empty']));
+    expect(removableIds, isNot(contains('conf_keep')));
+
+    final op = await fileOps.trash(removableIds);
+    expect(await op.settled, isTrue);
+
+    // FakeDrive must receive ONLY PATCH {trashed: true}, NEVER DELETE.
+    expect(fakeDrive.log.any((r) => r.method == 'DELETE'), isFalse);
+    final patchBodies = fakeDrive.log
+        .where((r) => r.method == 'PATCH')
+        .map((r) => jsonDecode(r.body) as Map<String, dynamic>)
+        .toList();
+    expect(patchBodies, hasLength(2));
+    expect(patchBodies.every((b) => b['trashed'] == true), isTrue);
+
+    // Keeper remains untouched; duplicate & empty folder are trashed.
+    expect(fakeDrive.items['conf_keep']!.trashed, isFalse);
+    expect(fakeDrive.items['conf_dup']!.trashed, isTrue);
+    expect(fakeDrive.items['f_empty']!.trashed, isTrue);
+
+    // OperationJournal recorded the trash batch and FileOperationsService.undo restores both.
+    expect(fileOps.canUndo, isTrue);
+    expect(op.batchId, isNotNull);
+    final journalRows = db.select(
+      'SELECT kind, file_id, state FROM operations ORDER BY id ASC',
+    );
+    expect(journalRows, hasLength(2));
+    expect(journalRows.every((r) => r['kind'] == 'trash'), isTrue);
+    expect(journalRows.every((r) => r['state'] == 'done'), isTrue);
+
+    await fileOps.undo();
+    for (var i = 0; i < 1000 && fileOps.pendingIds.isNotEmpty; i++) {
+      // 10 s ceiling
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(fileOps.pendingIds, isEmpty);
+
+    expect(fakeDrive.items['conf_dup']!.trashed, isFalse);
+    expect(fakeDrive.items['f_empty']!.trashed, isFalse);
+    expect(
+      db
+          .select("SELECT trashed FROM files WHERE id = 'conf_dup'")
+          .single['trashed'],
+      0,
+    );
+    expect(
+      db
+          .select("SELECT trashed FROM folders WHERE id = 'f_empty'")
+          .single['trashed'],
+      0,
+    );
+  });
+
+  test('analytics & cleanup never list/rescan Drive, show freshness, load < 200ms, and match FakeDrive quota within 1%', () async {
+    seedFiveThousandIndexedFiles();
+
+    // Fetch quota once (uses GET about?fields=storageQuota only).
+    final quota = await svc.getDriveQuota(forceRefresh: true);
+    expect(quota, isNotNull);
+    expect(fakeDrive.log, hasLength(1));
+    expect(fakeDrive.log.single.method, 'GET');
+    expect(fakeDrive.log.single.url.path, endsWith('/about'));
+
+    // Analytics and Cleanup must NOT issue any Drive list/rescan requests.
+    final logCountBefore = fakeDrive.log.length;
+    final analytics = await svc.getStorageAnalytics();
+    final cleanup = await svc.getCleanupReport();
+    expect(fakeDrive.log.length, logCountBefore);
+
+    // Freshness + performance (< 200 ms for 5,000 indexed files).
+    expect(analytics.lastSync, '2026-11-27T05:00:00Z');
+    expect(cleanup.lastSync, '2026-11-27T05:00:00Z');
+    expect(analytics.totalFiles, 5000);
+    // x10 headroom: the suite runs files in parallel on a loaded machine.
+    expect(analytics.elapsedMs, lessThan(2000));
+
+    // Quota summary matches FakeDrive within 1%.
+    final expectedLimit = int.parse(fakeDrive.storageQuota['limit']! as String);
+    final expectedUsage = int.parse(fakeDrive.storageQuota['usage']! as String);
+    final expectedDrive = int.parse(
+      fakeDrive.storageQuota['usageInDrive']! as String,
+    );
+    final expectedTrash = int.parse(
+      fakeDrive.storageQuota['usageInDriveTrash']! as String,
+    );
+    final reportQuota = analytics.quota!;
+    expect(
+      (reportQuota.limitBytes! - expectedLimit).abs() / expectedLimit,
+      lessThan(0.01),
+    );
+    expect(
+      (reportQuota.usageBytes - expectedUsage).abs() / expectedUsage,
+      lessThan(0.01),
+    );
+    expect(
+      (reportQuota.usageInDriveBytes - expectedDrive).abs() / expectedDrive,
+      lessThan(0.01),
+    );
+    expect(
+      (reportQuota.usageInDriveTrashBytes - expectedTrash).abs() /
+          expectedTrash,
+      lessThan(0.01),
+    );
+
+    // Largest & oldest files in cleanup report are strictly informational-only.
+    final infoSuggestions = cleanup.suggestions.where(
+      (s) =>
+          s.category == CleanupCategory.largestFiles ||
+          s.category == CleanupCategory.oldestFiles,
+    );
+    expect(infoSuggestions, hasLength(2));
+    for (final s in infoSuggestions) {
+      expect(s.isInformationalOnly, isTrue);
+      expect(s.canMoveToTrash, isFalse);
+    }
+  });
+
+  test('hashing, thumbnail scoring, and snapshots enqueue exclusively on TaskCentre (no custom pool)', () async {
+    // Without TaskCentre attached, all three background entry points fail fast.
+    final unattached = DriveLibraryServiceImpl(
+      dbPath: dbPath,
+      thumbsDirPath: thumbsDir,
+      mountDirPath: mountDir,
+      hostBridge: bridge,
+    );
+    await unattached.initialize();
+    try {
+      await expectLater(
+        () => unattached.queueDuplicateHashVerification(['a', 'b']),
+        throwsStateError,
+      );
+      await expectLater(
+        () => unattached.queueThumbnailQualityScan(fileIds: ['a']),
+        throwsStateError,
+      );
+      await expectLater(unattached.queueStorageSnapshot, throwsStateError);
+    } finally {
+      await unattached.dispose();
+    }
+
+    // Seed a probable duplicate pair with identical local files on mount, plus a thumbnail.
+    upsertFiles(db, const <Map<String, Object?>>[
+      {
+        'id': 'h1',
+        'name': 'Clip.mp4',
+        'rel_path': 'Clip.mp4',
+        'in_my_drive': 1,
+        'mime_type': 'video/mp4',
+        'size': 22,
+        'modified_time': '2026-11-20T00:00:00Z',
+        'duration_ms': 15000,
+        'width': 1920,
+        'height': 1080,
+      },
+      {
+        'id': 'h2',
+        'name': 'Clip (1).mp4',
+        'rel_path': 'Clip (1).mp4',
+        'in_my_drive': 1,
+        'mime_type': 'video/mp4',
+        'size': 22,
+        'modified_time': '2026-11-21T00:00:00Z',
+        'duration_ms': 15000,
+        'width': 1920,
+        'height': 1080,
+      },
+    ]);
+    fakeDrive.items['h1'] = FakeItem(
+      name: 'Clip.mp4',
+      content: List<int>.filled(22, 42),
+      modifiedTime: '2026-11-20T00:00:00Z',
+    );
+    fakeDrive.items['h2'] = FakeItem(
+      name: 'Clip (1).mp4',
+      content: List<int>.filled(22, 42),
+      modifiedTime: '2026-11-21T00:00:00Z',
+    );
+    File(p.join(mountDir, 'Clip.mp4'))
+        .writeAsStringSync('identical-video-bytes!');
+    File(p.join(mountDir, 'Clip (1).mp4'))
+        .writeAsStringSync('identical-video-bytes!');
+    upsertThumbStates(db, [('h1', 'ok', '2026-11-20T00:00:00Z')]);
+    File(p.join(thumbsDir, 'h1.jpg'))
+        .writeAsBytesSync([0xFF, 0xD8, 0xFF, 0xD9]);
+
+    bridge.onScoreThumbnail = (_) => const ThumbnailScoreResult(
+      score: 0.82,
+      isBad: false,
+      phash: 0x123456789ABCDEF0,
+      reason: 'ok',
+    );
+
+    final before = await svc.scanDuplicates();
+    expect(before.groupsFor(DuplicateConfidence.probable), hasLength(1));
+
+    final hashTask = await svc.queueDuplicateHashVerification(['h1', 'h2']);
+    final thumbTasks = await svc.queueThumbnailQualityScan(fileIds: ['h1']);
+    final snapTask = await svc.queueStorageSnapshot();
+
+    expect(hashTask.kind, contentHashKind);
+    expect(hashTask.cls, TaskClass.maintenance);
+    expect(thumbTasks.single.kind, thumbQualityKind);
+    expect(thumbTasks.single.cls, TaskClass.maintenance);
+    expect(snapTask.kind, snapshotKind);
+    expect(snapTask.cls, TaskClass.maintenance);
+
+    await waitForTasks(<TaskRecord>[hashTask, ...thumbTasks, snapTask]);
+
+    // All three ran through the shared TaskCentre.
+    final observedKinds = observedTasks.map((t) => t.kind).toSet();
+    expect(
+      observedKinds,
+      containsAll(<String>[contentHashKind, thumbQualityKind, snapshotKind]),
+    );
+
+    // Stage 3 hash verification promoted the Probable pair to Confirmed Identical.
+    final after = await svc.scanDuplicates();
+    expect(
+      after.groupsFor(DuplicateConfidence.confirmedIdentical),
+      hasLength(1),
+    );
+    expect(after.groupsFor(DuplicateConfidence.probable), isEmpty);
+
+    // Snapshot persisted in SQLite.
+    final snapshots = await svc.getStorageSnapshots();
+    expect(snapshots, isNotEmpty);
+    expect(snapshots.last.totalFiles, 2);
+  });
 
   test(
     'black-frame thumbnail replaced; sampling failure falls back cleanly',
@@ -630,7 +674,8 @@ void main() {
       final fallbackThumb = File(p.join(thumbsDir, 'v_fallback.jpg'))
         ..writeAsStringSync('original_mkv_drive_thumb');
       File(p.join(mountDir, 'IntroBlack.mp4')).writeAsStringSync('mp4_data');
-      File(p.join(mountDir, 'LegacyContainer.mkv')).writeAsStringSync('mkv_data');
+      File(p.join(mountDir, 'LegacyContainer.mkv'))
+          .writeAsStringSync('mkv_data');
 
       bridge.onScoreThumbnail = (_) => const ThumbnailScoreResult(
         score: 0.08,
@@ -640,7 +685,10 @@ void main() {
       );
       bridge.onSampleVideoFrames = (videoPath, destPath, positions) {
         if (videoPath.endsWith('.mkv')) {
-          return const VideoFrameSampleResult(success: false, unsupported: true);
+          return const VideoFrameSampleResult(
+            success: false,
+            unsupported: true,
+          );
         }
         File(destPath).writeAsStringSync('replacement_bright_frame_jpeg');
         return const VideoFrameSampleResult(

@@ -450,8 +450,9 @@ class LibraryDatabase {
                 ') WHERE rn <= 4 ORDER BY sf_id, rn',
                 [targetFolder],
               )) {
-                (previewsBySubfolder[r['sf_id'] as String] ??= <String>[])
-                    .add(r['file_id'] as String);
+                (previewsBySubfolder[r['sf_id'] as String] ??= <String>[]).add(
+                  r['file_id'] as String,
+                );
               }
 
               for (final sf in subRows) {

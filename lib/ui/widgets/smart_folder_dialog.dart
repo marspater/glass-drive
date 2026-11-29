@@ -395,8 +395,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                               isDense: true,
                               border: InputBorder.none,
                               contentPadding: EdgeInsets.zero,
-                              hintText:
-                                  'Smart Folder Name (e.g. 4K Favorites)',
+                              hintText: 'Smart Folder Name (e.g. 4K Favorites)',
                               hintStyle: GlassText.body(
                                 color: palette.textTertiary,
                               ),
@@ -1010,9 +1009,9 @@ class _CombinatorSegmented extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final segWidth = MediaQuery.textScalerOf(
-      context,
-    ).scale(116).clamp(116.0, 200.0);
+    final segWidth = MediaQuery.textScalerOf(context)
+        .scale(116)
+        .clamp(116.0, 200.0);
     return SizedBox(
       width: segWidth,
       child: GlassSegmentedControl<SmartRuleCombinator>(

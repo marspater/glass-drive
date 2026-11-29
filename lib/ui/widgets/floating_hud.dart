@@ -267,100 +267,100 @@ class _FloatingHudCard extends StatelessWidget {
       explicitChildNodes: true,
       label: 'Activity',
       child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: GlassControl.hudMaxWidth),
-      child: GlassSurface(
-        key: const Key('floating_hud_surface'),
-        hostBridge: hostBridge,
-        variant: GlassVariant.hud,
-        elevated: true,
-        child: Padding(
-          padding: const EdgeInsets.all(GlassSpace.md),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (showSync)
-                _SyncHudSection(
-                  status: controller.syncStatus,
-                  palette: palette,
-                  onRetry: () =>
-                      unawaited(controller.triggerSync(retryFailed: true)),
-                  onReconnectOauth: () =>
-                      unawaited(controller.openOauthRecoveryTerminal()),
-                  onDismiss: controller.dismissSyncBanner,
-                ),
-              if (showSync && showTasks)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: GlassSpace.smPlus,
+        constraints: const BoxConstraints(maxWidth: GlassControl.hudMaxWidth),
+        child: GlassSurface(
+          key: const Key('floating_hud_surface'),
+          hostBridge: hostBridge,
+          variant: GlassVariant.hud,
+          elevated: true,
+          child: Padding(
+            padding: const EdgeInsets.all(GlassSpace.md),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (showSync)
+                  _SyncHudSection(
+                    status: controller.syncStatus,
+                    palette: palette,
+                    onRetry: () =>
+                        unawaited(controller.triggerSync(retryFailed: true)),
+                    onReconnectOauth: () =>
+                        unawaited(controller.openOauthRecoveryTerminal()),
+                    onDismiss: controller.dismissSyncBanner,
                   ),
-                  child: Divider(
-                    height: 1,
-                    thickness: GlassControl.hairline,
-                    color: palette.hairlineBorder,
-                  ),
-                ),
-              if (showTasks) ...<Widget>[
-                Row(
-                  children: <Widget>[
-                    ExcludeSemantics(
-                      child: Icon(
-                        Icons.download_for_offline_rounded,
-                        size: 15,
-                        color: palette.accentText,
-                      ),
+                if (showSync && showTasks)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: GlassSpace.smPlus,
                     ),
-                    const SizedBox(width: GlassSpace.xsPlus),
-                    Expanded(
-                      child: Semantics(
-                        header: true,
-                        child: Text(
-                          _header(),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GlassText.captionStrong(
-                            color: palette.textPrimary,
-                            tabular: true,
+                    child: Divider(
+                      height: 1,
+                      thickness: GlassControl.hairline,
+                      color: palette.hairlineBorder,
+                    ),
+                  ),
+                if (showTasks) ...<Widget>[
+                  Row(
+                    children: <Widget>[
+                      ExcludeSemantics(
+                        child: Icon(
+                          Icons.download_for_offline_rounded,
+                          size: 15,
+                          color: palette.accentText,
+                        ),
+                      ),
+                      const SizedBox(width: GlassSpace.xsPlus),
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            _header(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GlassText.captionStrong(
+                              color: palette.textPrimary,
+                              tabular: true,
+                            ),
                           ),
                         ),
                       ),
+                      actions,
+                    ],
+                  ),
+                  if (showAggregate) ...<Widget>[
+                    const SizedBox(height: GlassSpace.sm),
+                    // Not live: each job announces itself.
+                    GlassProgressStrip(
+                      key: const Key('hud_aggregate_progress'),
+                      visible: true,
+                      label: 'Overall progress',
+                      progress: aggregate,
+                      icon: Icons.downloading_rounded,
+                      liveMessage: '',
+                      radius: _hudRowRadius,
                     ),
-                    actions,
                   ],
-                ),
-                if (showAggregate) ...<Widget>[
-                  const SizedBox(height: GlassSpace.sm),
-                  // Not live: each job announces itself.
-                  GlassProgressStrip(
-                    key: const Key('hud_aggregate_progress'),
-                    visible: true,
-                    label: 'Overall progress',
-                    progress: aggregate,
-                    icon: Icons.downloading_rounded,
-                    liveMessage: '',
-                    radius: _hudRowRadius,
-                  ),
-                ],
-                for (final job in rows) ...<Widget>[
-                  const SizedBox(height: GlassSpace.sm),
-                  _DownloadJobRow(
-                    job: job,
-                    task: byFile[job.id],
-                    palette: palette,
-                    onCancel: () =>
-                        unawaited(controller.cancelDownload(job.id)),
-                    onRetry: () => unawaited(controller.retryDownload(job)),
-                    onResume: () {
-                      final t = byFile[job.id];
-                      if (t != null) controller.taskCentre.resume(t.id);
-                    },
-                  ),
+                  for (final job in rows) ...<Widget>[
+                    const SizedBox(height: GlassSpace.sm),
+                    _DownloadJobRow(
+                      job: job,
+                      task: byFile[job.id],
+                      palette: palette,
+                      onCancel: () =>
+                          unawaited(controller.cancelDownload(job.id)),
+                      onRetry: () => unawaited(controller.retryDownload(job)),
+                      onResume: () {
+                        final t = byFile[job.id];
+                        if (t != null) controller.taskCentre.resume(t.id);
+                      },
+                    ),
+                  ],
                 ],
               ],
-            ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }

@@ -136,211 +136,245 @@ class _GlassSidebarState extends State<GlassSidebar> {
                           builder: (context, space) => Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
-                      Expanded(
-                        child: GlassOverlayScrollbar(
-                          key: const Key('sidebar_overlay_scrollbar'),
-                          controller: _folderScrollController,
-                          padding: const EdgeInsets.only(
-                            top: GlassSpace.xs,
-                            bottom: GlassSpace.sm,
-                            right: GlassSpace.xs,
-                          ),
-                          child: ListView(
-                            key: const Key('sidebar_folder_tree'),
-                            controller: _folderScrollController,
-                            padding: const EdgeInsets.fromLTRB(
-                              GlassSpace.smPlus,
-                              0,
-                              GlassSpace.md,
-                              GlassSpace.md,
-                            ),
-                            children: <Widget>[
-                              _SectionLabel(label: 'LIBRARY', palette: palette),
-                              const SizedBox(height: GlassSpace.xs),
-                              for (final (i, scope) in sidebarScopes.indexed)
-                                _ScopeTile(
-                                  key: Key('scope_${scope.name}'),
-                                  icon: scopeIcon(scope),
-                                  label: scopeDisplayName(scope),
-                                  count: switch (scope) {
-                                    LibraryScope.myDrive => totalMyDrive,
-                                    LibraryScope.allVideos => totalAll,
-                                    LibraryScope.recentlyWatched => totalRecent,
-                                    LibraryScope.sharedWebOnly => totalShared,
-                                    _ => null,
-                                  },
-                                  shortcutHint: '⌃⌘${i + 1}',
-                                  selected:
-                                      inBrowser &&
-                                      controller.selectedSmartFolderId ==
-                                          null &&
-                                      controller.query.scope == scope &&
-                                      (scope != LibraryScope.myDrive ||
-                                          controller.query.folderId.isEmpty),
-                                  palette: palette,
-                                  onTap: () => controller.selectScope(scope),
-                                ),
-                              const SizedBox(height: GlassSpace.md),
-                              _SectionLabel(label: 'STORAGE', palette: palette),
-                              const SizedBox(height: GlassSpace.xs),
-                              _ScopeTile(
-                                key: const Key('nav_duplicates'),
-                                icon: Icons.copy_all_rounded,
-                                label: 'Duplicates',
-                                count: dupGroupsCount,
-                                shortcutHint: 'Duplicates',
-                                selected:
-                                    controller.activeSection ==
-                                    WorkspaceSection.duplicates,
-                                palette: palette,
-                                onTap: () => controller.selectWorkspaceSection(
-                                  WorkspaceSection.duplicates,
-                                ),
-                              ),
-                              _ScopeTile(
-                                key: const Key('nav_analytics'),
-                                icon: Icons.pie_chart_outline_rounded,
-                                label: 'Analytics',
-                                count: null,
-                                shortcutHint: 'Storage Analytics',
-                                selected:
-                                    controller.activeSection ==
-                                    WorkspaceSection.analytics,
-                                palette: palette,
-                                onTap: () => controller.selectWorkspaceSection(
-                                  WorkspaceSection.analytics,
-                                ),
-                              ),
-                              _ScopeTile(
-                                key: const Key('nav_cleanup'),
-                                icon: Icons.cleaning_services_rounded,
-                                label: 'Cleanup',
-                                count: null,
-                                shortcutHint: 'Smart Cleanup',
-                                selected:
-                                    controller.activeSection ==
-                                    WorkspaceSection.cleanup,
-                                palette: palette,
-                                onTap: () => controller.selectWorkspaceSection(
-                                  WorkspaceSection.cleanup,
-                                ),
-                              ),
-                              const SizedBox(height: GlassSpace.md),
-                              Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: _SectionLabel(
-                                      label: 'SMART FOLDERS',
-                                      palette: palette,
-                                    ),
+                              Expanded(
+                                child: GlassOverlayScrollbar(
+                                  key: const Key('sidebar_overlay_scrollbar'),
+                                  controller: _folderScrollController,
+                                  padding: const EdgeInsets.only(
+                                    top: GlassSpace.xs,
+                                    bottom: GlassSpace.sm,
+                                    right: GlassSpace.xs,
                                   ),
-                                  GlassPressable(
-                                    key: const Key(
-                                      'sidebar_add_smart_folder_button',
+                                  child: ListView(
+                                    key: const Key('sidebar_folder_tree'),
+                                    controller: _folderScrollController,
+                                    padding: const EdgeInsets.fromLTRB(
+                                      GlassSpace.smPlus,
+                                      0,
+                                      GlassSpace.md,
+                                      GlassSpace.md,
                                     ),
-                                    semanticLabel: 'New Smart Folder',
-                                    excludeChildSemantics: true,
-                                    tooltip: 'New Smart Folder',
-                                    borderRadius: GlassRadii.badge,
-                                    pressScale: 0.9,
-                                    onTap: widget.onCreateSmartFolder,
-                                    builder: (context, hovered, _) =>
-                                        AnimatedContainer(
-                                          duration: reduced
-                                              ? Duration.zero
-                                              : GlassMotion.fast,
-                                          width: GlassControl.minHitTarget,
-                                          height: GlassControl.minHitTarget,
-                                          decoration: BoxDecoration(
-                                            color: hovered
-                                                ? palette.controlHoverSurface
-                                                : Colors.transparent,
-                                            borderRadius: BorderRadius.circular(
-                                              GlassRadii.badge,
-                                            ),
-                                          ),
-                                          child: Icon(
-                                            Icons.add_rounded,
-                                            size: GlassControl.iconSmall,
-                                            color: hovered
-                                                ? palette.accentText
-                                                : palette.textTertiary,
-                                          ),
+                                    children: <Widget>[
+                                      _SectionLabel(
+                                        label: 'LIBRARY',
+                                        palette: palette,
+                                      ),
+                                      const SizedBox(height: GlassSpace.xs),
+                                      for (final (i, scope)
+                                          in sidebarScopes.indexed)
+                                        _ScopeTile(
+                                          key: Key('scope_${scope.name}'),
+                                          icon: scopeIcon(scope),
+                                          label: scopeDisplayName(scope),
+                                          count: switch (scope) {
+                                            LibraryScope.myDrive =>
+                                              totalMyDrive,
+                                            LibraryScope.allVideos => totalAll,
+                                            LibraryScope.recentlyWatched =>
+                                              totalRecent,
+                                            LibraryScope.sharedWebOnly =>
+                                              totalShared,
+                                            _ => null,
+                                          },
+                                          shortcutHint: '⌃⌘${i + 1}',
+                                          selected:
+                                              inBrowser &&
+                                              controller
+                                                      .selectedSmartFolderId ==
+                                                  null &&
+                                              controller.query.scope == scope &&
+                                              (scope != LibraryScope.myDrive ||
+                                                  controller
+                                                      .query
+                                                      .folderId
+                                                      .isEmpty),
+                                          palette: palette,
+                                          onTap: () =>
+                                              controller.selectScope(scope),
                                         ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: GlassSpace.xs),
-                              if (smartFolders.isEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    GlassSpace.sm,
-                                    GlassSpace.xxs,
-                                    GlassSpace.sm,
-                                    GlassSpace.sm,
-                                  ),
-                                  child: Text(
-                                    'No smart folders yet',
-                                    style: GlassText.caption(
-                                      color: palette.textTertiary,
-                                    ),
-                                  ),
-                                )
-                              else
-                                for (final sf in smartFolders)
-                                  _SmartFolderTile(
-                                    key: Key('smart_folder_tile_${sf.id}'),
-                                    folder: sf,
-                                    selected:
-                                        inBrowser &&
-                                        controller.selectedSmartFolderId ==
-                                            sf.id,
-                                    palette: palette,
-                                    hostBridge: hostBridge,
-                                    onTap: () =>
-                                        controller.selectSmartFolder(sf),
-                                    onEdit: widget.onEditSmartFolder != null
-                                        ? () => widget.onEditSmartFolder!(sf)
-                                        : null,
-                                    onDelete: sf.id != null
-                                        ? () => unawaited(
-                                            controller.deleteSmartFolder(
-                                              sf.id!,
+                                      const SizedBox(height: GlassSpace.md),
+                                      _SectionLabel(
+                                        label: 'STORAGE',
+                                        palette: palette,
+                                      ),
+                                      const SizedBox(height: GlassSpace.xs),
+                                      _ScopeTile(
+                                        key: const Key('nav_duplicates'),
+                                        icon: Icons.copy_all_rounded,
+                                        label: 'Duplicates',
+                                        count: dupGroupsCount,
+                                        shortcutHint: 'Duplicates',
+                                        selected:
+                                            controller.activeSection ==
+                                            WorkspaceSection.duplicates,
+                                        palette: palette,
+                                        onTap: () =>
+                                            controller.selectWorkspaceSection(
+                                              WorkspaceSection.duplicates,
                                             ),
-                                          )
-                                        : null,
+                                      ),
+                                      _ScopeTile(
+                                        key: const Key('nav_analytics'),
+                                        icon: Icons.pie_chart_outline_rounded,
+                                        label: 'Analytics',
+                                        count: null,
+                                        shortcutHint: 'Storage Analytics',
+                                        selected:
+                                            controller.activeSection ==
+                                            WorkspaceSection.analytics,
+                                        palette: palette,
+                                        onTap: () =>
+                                            controller.selectWorkspaceSection(
+                                              WorkspaceSection.analytics,
+                                            ),
+                                      ),
+                                      _ScopeTile(
+                                        key: const Key('nav_cleanup'),
+                                        icon: Icons.cleaning_services_rounded,
+                                        label: 'Cleanup',
+                                        count: null,
+                                        shortcutHint: 'Smart Cleanup',
+                                        selected:
+                                            controller.activeSection ==
+                                            WorkspaceSection.cleanup,
+                                        palette: palette,
+                                        onTap: () =>
+                                            controller.selectWorkspaceSection(
+                                              WorkspaceSection.cleanup,
+                                            ),
+                                      ),
+                                      const SizedBox(height: GlassSpace.md),
+                                      Row(
+                                        children: <Widget>[
+                                          Expanded(
+                                            child: _SectionLabel(
+                                              label: 'SMART FOLDERS',
+                                              palette: palette,
+                                            ),
+                                          ),
+                                          GlassPressable(
+                                            key: const Key(
+                                              'sidebar_add_smart_folder_button',
+                                            ),
+                                            semanticLabel: 'New Smart Folder',
+                                            excludeChildSemantics: true,
+                                            tooltip: 'New Smart Folder',
+                                            borderRadius: GlassRadii.badge,
+                                            pressScale: 0.9,
+                                            onTap: widget.onCreateSmartFolder,
+                                            builder: (context, hovered, _) =>
+                                                AnimatedContainer(
+                                                  duration: reduced
+                                                      ? Duration.zero
+                                                      : GlassMotion.fast,
+                                                  width:
+                                                      GlassControl.minHitTarget,
+                                                  height:
+                                                      GlassControl.minHitTarget,
+                                                  decoration: BoxDecoration(
+                                                    color: hovered
+                                                        ? palette
+                                                              .controlHoverSurface
+                                                        : Colors.transparent,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          GlassRadii.badge,
+                                                        ),
+                                                  ),
+                                                  child: Icon(
+                                                    Icons.add_rounded,
+                                                    size:
+                                                        GlassControl.iconSmall,
+                                                    color: hovered
+                                                        ? palette.accentText
+                                                        : palette.textTertiary,
+                                                  ),
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: GlassSpace.xs),
+                                      if (smartFolders.isEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(
+                                            GlassSpace.sm,
+                                            GlassSpace.xxs,
+                                            GlassSpace.sm,
+                                            GlassSpace.sm,
+                                          ),
+                                          child: Text(
+                                            'No smart folders yet',
+                                            style: GlassText.caption(
+                                              color: palette.textTertiary,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        for (final sf in smartFolders)
+                                          _SmartFolderTile(
+                                            key: Key(
+                                              'smart_folder_tile_${sf.id}',
+                                            ),
+                                            folder: sf,
+                                            selected:
+                                                inBrowser &&
+                                                controller
+                                                        .selectedSmartFolderId ==
+                                                    sf.id,
+                                            palette: palette,
+                                            hostBridge: hostBridge,
+                                            onTap: () => controller
+                                                .selectSmartFolder(sf),
+                                            onEdit:
+                                                widget.onEditSmartFolder != null
+                                                ? () =>
+                                                      widget.onEditSmartFolder!(
+                                                        sf,
+                                                      )
+                                                : null,
+                                            onDelete: sf.id != null
+                                                ? () => unawaited(
+                                                    controller
+                                                        .deleteSmartFolder(
+                                                          sf.id!,
+                                                        ),
+                                                  )
+                                                : null,
+                                          ),
+                                      const SizedBox(height: GlassSpace.md),
+                                      _SectionLabel(
+                                        label: 'FOLDERS',
+                                        palette: palette,
+                                      ),
+                                      const SizedBox(height: GlassSpace.xs),
+                                      if (rootFolders.isEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: GlassSpace.sm,
+                                            vertical: GlassSpace.sm,
+                                          ),
+                                          child: Text(
+                                            controller.isInitializing
+                                                ? 'Loading folders…'
+                                                : 'No folders indexed',
+                                            style: GlassText.callout(
+                                              color: palette.textTertiary,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        for (final folder in rootFolders)
+                                          _FolderTreeBranch(
+                                            folder: folder,
+                                            depth: 0,
+                                            controller: controller,
+                                            expandedIds: expandedFolderIds,
+                                            palette: palette,
+                                          ),
+                                    ],
                                   ),
-                              const SizedBox(height: GlassSpace.md),
-                              _SectionLabel(label: 'FOLDERS', palette: palette),
-                              const SizedBox(height: GlassSpace.xs),
-                              if (rootFolders.isEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: GlassSpace.sm,
-                                    vertical: GlassSpace.sm,
-                                  ),
-                                  child: Text(
-                                    controller.isInitializing
-                                        ? 'Loading folders…'
-                                        : 'No folders indexed',
-                                    style: GlassText.callout(
-                                      color: palette.textTertiary,
-                                    ),
-                                  ),
-                                )
-                              else
-                                for (final folder in rootFolders)
-                                  _FolderTreeBranch(
-                                    folder: folder,
-                                    depth: 0,
-                                    controller: controller,
-                                    expandedIds: expandedFolderIds,
-                                    palette: palette,
-                                  ),
-                            ],
-                          ),
-                        ),
-                      ),
+                                ),
+                              ),
                               ConstrainedBox(
                                 // The folder list keeps a usable minimum,
                                 // at most half the space.
@@ -447,18 +481,18 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
     final currentPx = widget.currentWidth.round();
     final increasedPx =
         (widget.currentWidth + GlassControl.resizeAccessibilityStep)
-        .clamp(
-          GalleryController.minSidebarWidth,
-          GalleryController.maxSidebarWidth,
-        )
-        .round();
+            .clamp(
+              GalleryController.minSidebarWidth,
+              GalleryController.maxSidebarWidth,
+            )
+            .round();
     final decreasedPx =
         (widget.currentWidth - GlassControl.resizeAccessibilityStep)
-        .clamp(
-          GalleryController.minSidebarWidth,
-          GalleryController.maxSidebarWidth,
-        )
-        .round();
+            .clamp(
+              GalleryController.minSidebarWidth,
+              GalleryController.maxSidebarWidth,
+            )
+            .round();
     return Semantics(
       slider: true,
       label: 'Resize sidebar width',
@@ -631,23 +665,23 @@ class _BrandHeader extends StatelessWidget {
                   label: subtitle,
                   excludeSemantics: true,
                   child: AnimatedSwitcher(
-                  duration: reduced ? Duration.zero : GlassMotion.base,
-                  switchInCurve: GlassMotion.standard,
-                  switchOutCurve: GlassMotion.exit,
-                  child: Align(
-                    key: ValueKey<String>(subtitle),
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      subtitle,
-                      style: GlassText.caption(
-                        color: isSyncing
-                            ? palette.accentText
-                            : palette.textSecondary,
-                        tabular: true,
+                    duration: reduced ? Duration.zero : GlassMotion.base,
+                    switchInCurve: GlassMotion.standard,
+                    switchOutCurve: GlassMotion.exit,
+                    child: Align(
+                      key: ValueKey<String>(subtitle),
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        subtitle,
+                        style: GlassText.caption(
+                          color: isSyncing
+                              ? palette.accentText
+                              : palette.textSecondary,
+                          tabular: true,
+                        ),
                       ),
                     ),
                   ),
-                ),
                 ),
               ],
             ),
@@ -815,9 +849,7 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: GlassText.body(
-                          weight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+                          weight: selected ? FontWeight.w600 : FontWeight.w400,
                           color: palette.textPrimary,
                         ),
                       ),
@@ -857,7 +889,10 @@ class _SectionLabel extends StatelessWidget {
       header: true,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
-        child: Text(label, style: GlassText.overline(color: palette.textTertiary)),
+        child: Text(
+          label,
+          style: GlassText.overline(color: palette.textTertiary),
+        ),
       ),
     );
   }

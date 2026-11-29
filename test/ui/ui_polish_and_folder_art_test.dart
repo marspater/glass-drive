@@ -40,7 +40,10 @@ void main() {
       expect(decoded, equals(prefs));
       expect(decoded.hashCode, equals(prefs.hashCode));
       expect(decoded.useGenericFolderArt, isFalse);
-      expect(decoded.genericArtFolderIds, containsAll(<String>['folder_a', 'folder_b']));
+      expect(
+        decoded.genericArtFolderIds,
+        containsAll(<String>['folder_a', 'folder_b']),
+      );
     });
 
     test('GalleryToast resolves explicit and fallback severities', () {
@@ -115,36 +118,35 @@ void main() {
       },
     );
 
-    testWidgets(
-      'FileDetailsPanel exposes per-folder generic artwork toggle',
-      (tester) async {
-        var toggled = 0;
-        await tester.pumpWidget(
-          wrap(
-            FileDetailsPanel(
-              hostBridge: FakeHostPlatformBridge(),
-              preview: const SizedBox.expand(),
-              item: const FileDetailsData(
-                id: 'f1',
-                name: 'Archive',
-                location: 'My Drive',
-                modified: 'Nov 27, 2026',
-                isFolder: true,
-              ),
-              onToggleGenericFolderArt: () => toggled++,
+    testWidgets('FileDetailsPanel exposes per-folder generic artwork toggle', (
+      tester,
+    ) async {
+      var toggled = 0;
+      await tester.pumpWidget(
+        wrap(
+          FileDetailsPanel(
+            hostBridge: FakeHostPlatformBridge(),
+            preview: const SizedBox.expand(),
+            item: const FileDetailsData(
+              id: 'f1',
+              name: 'Archive',
+              location: 'My Drive',
+              modified: 'Nov 27, 2026',
+              isFolder: true,
             ),
+            onToggleGenericFolderArt: () => toggled++,
           ),
-        );
-        await tester.pump();
+        ),
+      );
+      await tester.pump();
 
-        final button = find.byKey(const Key('details_toggle_generic_art'));
-        expect(button, findsOneWidget);
-        expect(find.text('Use Generic Artwork'), findsOneWidget);
-        await tester.tap(button);
-        await tester.pump();
-        expect(toggled, 1);
-      },
-    );
+      final button = find.byKey(const Key('details_toggle_generic_art'));
+      expect(button, findsOneWidget);
+      expect(find.text('Use Generic Artwork'), findsOneWidget);
+      await tester.tap(button);
+      await tester.pump();
+      expect(toggled, 1);
+    });
 
     testWidgets(
       'AnalyticsView and CleanupView show progress strips while refreshing',
@@ -164,7 +166,10 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.byKey(const Key('analytics_refresh_strip')), findsOneWidget);
+        expect(
+          find.byKey(const Key('analytics_refresh_strip')),
+          findsOneWidget,
+        );
         expect(find.text('Refreshing…'), findsOneWidget);
 
         await tester.pumpWidget(
@@ -263,9 +268,8 @@ void main() {
             accentColor: const Color(0xFF007AFF),
           ),
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(scale),
-            ),
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
             child: child!,
           ),
           home: DriveGlassShell(controller: c, hostBridge: host),

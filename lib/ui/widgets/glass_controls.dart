@@ -154,8 +154,7 @@ class _GlassPressableState extends State<GlassPressable>
     vsync: this,
   );
 
-  double get _restScale =>
-      (!_reducedMotion && _hovered && widget.onTap != null)
+  double get _restScale => (!_reducedMotion && _hovered && widget.onTap != null)
       ? widget.hoverScale
       : 1.0;
 
@@ -358,9 +357,8 @@ class _DualToneFocusRingPainter extends CustomPainter {
         borderRadius: BorderRadius.circular(borderRadius),
       ).getOuterPath(rect);
     }
-    return Path()..addRRect(
-      RRect.fromRectAndRadius(rect, Radius.circular(borderRadius)),
-    );
+    return Path()
+      ..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(borderRadius)));
   }
 
   @override
@@ -610,7 +608,8 @@ class GlassPill extends StatelessWidget {
     final disabled =
         (prominent || ((action ?? true) && !staticLabel)) && onTap == null;
     final effectiveLabel = semanticLabel ?? (iconOnly ? tooltip : null);
-    final excludeChildren = semanticLabel != null || (iconOnly && tooltip != null);
+    final excludeChildren =
+        semanticLabel != null || (iconOnly && tooltip != null);
 
     return GlassPressable(
       onTap: onTap,
@@ -1525,38 +1524,38 @@ class GlassProgressStrip extends StatelessWidget {
                           Expanded(
                             child: ExcludeSemantics(
                               child: Text(
-                              label,
-                              style: GlassText.calloutStrong(
-                                color: palette.textPrimary,
-                                tabular: true,
+                                label,
+                                style: GlassText.calloutStrong(
+                                  color: palette.textPrimary,
+                                  tabular: true,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
                             ),
                           ),
                           if (detail != null) ...<Widget>[
                             const SizedBox(width: GlassSpace.sm),
                             ExcludeSemantics(
                               child: Text(
-                              detail!,
-                              style: GlassText.caption(
-                                color: palette.textSecondary,
-                                tabular: true,
+                                detail!,
+                                style: GlassText.caption(
+                                  color: palette.textSecondary,
+                                  tabular: true,
+                                ),
                               ),
-                            ),
                             ),
                           ],
                           if (pct != null) ...<Widget>[
                             const SizedBox(width: GlassSpace.sm),
                             ExcludeSemantics(
                               child: Text(
-                              pct,
-                              style: GlassText.captionStrong(
-                                color: palette.accentText,
-                                tabular: true,
+                                pct,
+                                style: GlassText.captionStrong(
+                                  color: palette.accentText,
+                                  tabular: true,
+                                ),
                               ),
-                            ),
                             ),
                           ],
                           if (trailing != null) ...<Widget>[

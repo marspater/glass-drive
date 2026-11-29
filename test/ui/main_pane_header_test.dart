@@ -54,9 +54,7 @@ void main() {
     expect(line(tester), '12 items · Offline · 3 changes pending');
   });
 
-  testWidgets('status line is one live region, also mid-fade', (
-    tester,
-  ) async {
+  testWidgets('status line is one live region, also mid-fade', (tester) async {
     final handle = tester.ensureSemantics();
     await tester.pumpWidget(app(header()));
     await tester.pumpWidget(

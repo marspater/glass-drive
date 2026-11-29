@@ -191,13 +191,12 @@ void main() {
     const channel = MethodChannel('drive_glass/host_bridge');
 
     void answer(WidgetTester tester, Future<Object?> Function() reply) {
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        channel,
-        (call) async {
-          if (call.method != 'chooseImage') return null;
-          return reply();
-        },
-      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method != 'chooseImage') return null;
+        return reply();
+      });
       addTearDown(
         () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           channel,

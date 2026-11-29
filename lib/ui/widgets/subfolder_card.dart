@@ -214,8 +214,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
       selected: widget.selected,
       focused: _focused,
       label: 'Folder ${widget.folder.name}, $countLabel',
-      hint:
-          'Double-click or press Enter to open folder, or right-click for folder actions',
+      hint: 'Double-click or press Enter to open folder, or right-click for folder actions',
       onTap: widget.onTap,
       customSemanticsActions: customActions.isEmpty ? null : customActions,
       child: Focus(

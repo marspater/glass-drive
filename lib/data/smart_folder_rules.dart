@@ -304,6 +304,7 @@ class SmartFolderSqlCompiler {
       _ => '$what: enter a value.',
     };
   }
+
   static CompiledSmartFolderSql compile(
     SmartFolderGroup group, {
     DateTime? nowUtc,
@@ -329,9 +330,7 @@ class SmartFolderSqlCompiler {
     required DateTime nowUtc,
   }) {
     if (depth > 1) {
-      throw ArgumentError(
-        'SmartFolderGroup supports at most 1 nesting level.',
-      );
+      throw ArgumentError('SmartFolderGroup supports at most 1 nesting level.');
     }
 
     final parts = <String>[];
@@ -357,7 +356,9 @@ class SmartFolderSqlCompiler {
 
     if (parts.isEmpty) return null;
     if (parts.length == 1) return parts.first;
-    final joiner = group.combinator == SmartRuleCombinator.or ? ' OR ' : ' AND ';
+    final joiner = group.combinator == SmartRuleCombinator.or
+        ? ' OR '
+        : ' AND ';
     return '(${parts.join(joiner)})';
   }
 
@@ -395,7 +396,12 @@ class SmartFolderSqlCompiler {
       case SmartRuleField.sizeBytes:
         final bytes = _parseSizeBytes(raw);
         if (bytes == null) return null;
-        return _compileNumericExpr('COALESCE(f.size, 0)', rule.operator, bytes, args);
+        return _compileNumericExpr(
+          'COALESCE(f.size, 0)',
+          rule.operator,
+          bytes,
+          args,
+        );
       case SmartRuleField.durationMs:
         final ms = _parseDurationMs(raw);
         if (ms == null) return null;
@@ -532,12 +538,18 @@ class SmartFolderSqlCompiler {
     List<Object?> args,
   ) {
     if (lower.isEmpty) return null;
-    final neg = op == SmartRuleOperator.notEquals || op == SmartRuleOperator.notContains;
+    final neg =
+        op == SmartRuleOperator.notEquals ||
+        op == SmartRuleOperator.notContains;
     final expr = switch (lower) {
-      '4k' => '(MAX(f.width, f.height) >= 3840 OR MIN(f.width, f.height) >= 2160)',
-      '1080p' => '(MAX(f.width, f.height) >= 1920 OR MIN(f.width, f.height) >= 1080)',
-      '720p' => '(MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720)',
-      'hd' => '(MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720)',
+      '4k' =>
+        '(MAX(f.width, f.height) >= 3840 OR MIN(f.width, f.height) >= 2160)',
+      '1080p' =>
+        '(MAX(f.width, f.height) >= 1920 OR MIN(f.width, f.height) >= 1080)',
+      '720p' =>
+        '(MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720)',
+      'hd' =>
+        '(MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720)',
       'portrait' || 'vertical' => '(f.height > f.width AND f.width > 0)',
       'landscape' => '(f.width >= f.height AND f.width > 0)',
       _ => null,
@@ -737,14 +749,19 @@ bool? _evalRule(
         final mime = file.mimeType.toLowerCase();
         final matched = switch (lower) {
           'video' || 'videos' => mime.startsWith('video/'),
-          'image' || 'images' || 'photo' || 'photos' => mime.startsWith('image/'),
+          'image' ||
+          'images' ||
+          'photo' ||
+          'photos' => mime.startsWith('image/'),
           'audio' => mime.startsWith('audio/'),
           'pdf' => mime == 'application/pdf',
           'folder' => mime == 'application/vnd.google-apps.folder',
           'document' || 'doc' || 'docs' => mime.contains('document'),
           _ => mime == lower,
         };
-        return rule.operator == SmartRuleOperator.notEquals ? !matched : matched;
+        return rule.operator == SmartRuleOperator.notEquals
+            ? !matched
+            : matched;
       }
       return _evalText(file.mimeType, rule.operator, raw);
     case SmartRuleField.extension:
@@ -894,7 +911,8 @@ bool? _evalDate(
     SmartRuleOperator.notEquals => !inDay,
     SmartRuleOperator.greaterThan => actual.compareTo(end) >= 0,
     SmartRuleOperator.greaterOrEqual => actual.compareTo(start) >= 0,
-    SmartRuleOperator.lessThan => actual.isNotEmpty && actual.compareTo(start) < 0,
+    SmartRuleOperator.lessThan =>
+      actual.isNotEmpty && actual.compareTo(start) < 0,
     _ => actual.isNotEmpty && actual.compareTo(end) < 0, // lessOrEqual
   };
 }
