@@ -436,9 +436,13 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
     required double minRatio,
   }) {
     if (wcagContrastRatio(fg, bg) >= minRatio) return fg;
-    final target = bg.computeLuminance() < 0.5
-        ? const Color(0xFFFFFFFF)
-        : const Color(0xFF0A0C12);
+    // Same colour space as fg, so a Display P3 accent stays P3. Color.lerp
+    // would also convert to the wider space, but this keeps it explicit.
+    final target =
+        (bg.computeLuminance() < 0.5
+                ? const Color(0xFFFFFFFF)
+                : const Color(0xFF0A0C12))
+            .withValues(colorSpace: fg.colorSpace);
     var lo = 0.0;
     var hi = 1.0;
     for (var i = 0; i < 10; i++) {

@@ -88,6 +88,8 @@ class GlassPressable extends StatefulWidget {
     this.isButton,
     this.minHitTarget,
     this.focusNode,
+    this.focusRingOutset,
+    this.skipTraversal = false,
   });
 
   final Widget Function(BuildContext context, bool hovered, bool pressed)
@@ -127,6 +129,15 @@ class GlassPressable extends StatefulWidget {
   final double? minHitTarget;
 
   final FocusNode? focusNode;
+
+  /// Draw the focus ring this far outside the visual control instead of
+  /// inside the hit target, for small controls that fill with the accent
+  /// (switch, checkbox), where an inside ring would vanish (A11Y-04).
+  final double? focusRingOutset;
+
+  /// Still focusable (arrow keys, `requestFocus`) but not a Tab stop; how a
+  /// roving-tabindex group keeps one stop.
+  final bool skipTraversal;
 
   @override
   State<GlassPressable> createState() => _GlassPressableState();
@@ -227,10 +238,28 @@ class _GlassPressableState extends State<GlassPressable>
     final minTarget =
         widget.minHitTarget ?? (interactive ? GlassControl.minHitTarget : 0.0);
 
+    final ring = _focusHighlight
+        ? _DualToneFocusRingPainter(
+            accent: palette.accent,
+            contrastHalo: widget.prominent
+                ? palette.onFill(palette.accent)
+                : palette.focusHalo(
+                    highContrast:
+                        MediaQuery.maybeHighContrastOf(context) ?? false,
+                  ),
+            borderRadius: widget.borderRadius + (widget.focusRingOutset ?? 0),
+            outset: widget.focusRingOutset ?? 0,
+          )
+        : null;
+    final ringOutside = widget.focusRingOutset != null;
+
     Widget child = ScaleTransition(
       scale: _scale,
       child: widget.builder(context, _hovered, _pressed),
     );
+    if (ringOutside) {
+      child = CustomPaint(foregroundPainter: ring, child: child);
+    }
     if (minTarget > 0) {
       child = ConstrainedBox(
         constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
@@ -249,6 +278,7 @@ class _GlassPressableState extends State<GlassPressable>
       child = FocusableActionDetector(
         enabled: widget.focusable,
         focusNode: widget.focusNode,
+        skipTraversal: widget.skipTraversal,
         shortcuts: _activateKeys,
         actions: <Type, Action<Intent>>{
           ActivateIntent: CallbackAction<ActivateIntent>(
@@ -260,18 +290,7 @@ class _GlassPressableState extends State<GlassPressable>
         },
         onShowFocusHighlight: (v) => setState(() => _focusHighlight = v),
         child: CustomPaint(
-          foregroundPainter: _focusHighlight
-              ? _DualToneFocusRingPainter(
-                  accent: palette.accent,
-                  contrastHalo: widget.prominent
-                      ? palette.onFill(palette.accent)
-                      : palette.focusHalo(
-                          highContrast:
-                              MediaQuery.maybeHighContrastOf(context) ?? false,
-                        ),
-                  borderRadius: widget.borderRadius,
-                )
-              : null,
+          foregroundPainter: ringOutside ? null : ring,
           child: child,
         ),
       );
@@ -313,11 +332,15 @@ class _DualToneFocusRingPainter extends CustomPainter {
     required this.accent,
     required this.contrastHalo,
     required this.borderRadius,
+    this.outset = 0,
   });
 
   final Color accent;
   final Color contrastHalo;
   final double borderRadius;
+
+  /// Grows the ring beyond the painted box (it is not clipped).
+  final double outset;
 
   Path _pathFor(Rect rect) {
     if (borderRadius >= GlassRadii.pill) {
@@ -336,7 +359,7 @@ class _DualToneFocusRingPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
-    final rect = Offset.zero & size;
+    final rect = (Offset.zero & size).inflate(outset);
     // Outer accent ring.
     final outerPaint = Paint()
       ..style = PaintingStyle.stroke
@@ -363,7 +386,8 @@ class _DualToneFocusRingPainter extends CustomPainter {
   bool shouldRepaint(covariant _DualToneFocusRingPainter oldDelegate) =>
       oldDelegate.accent != accent ||
       oldDelegate.contrastHalo != contrastHalo ||
-      oldDelegate.borderRadius != borderRadius;
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.outset != outset;
 }
 
 /// Recessed box around an inline text field or dropdown; the border turns to
@@ -477,6 +501,7 @@ class GlassPill extends StatelessWidget {
     this.toggled,
     this.focusable = true,
     this.focusNode,
+    this.skipTraversal = false,
   }) : assert(icon != null || label != null || child != null),
        assert(
          selected == null || toggled == null,
@@ -529,6 +554,9 @@ class GlassPill extends StatelessWidget {
   final bool? toggled;
   final bool focusable;
   final FocusNode? focusNode;
+
+  /// See [GlassPressable.skipTraversal].
+  final bool skipTraversal;
 
   @override
   Widget build(BuildContext context) {
@@ -586,6 +614,7 @@ class GlassPill extends StatelessWidget {
       borderRadius: radius,
       focusable: focusable,
       focusNode: focusNode,
+      skipTraversal: skipTraversal,
       semanticLabel: effectiveLabel,
       semanticHint: semanticHint,
       // A toggle reports [toggled]; otherwise an explicit [active] (either
@@ -735,12 +764,35 @@ class GlassSegmentedControl<T> extends StatefulWidget {
 class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
   final List<FocusNode> _nodes = <FocusNode>[];
 
+  int get _selectedIndex =>
+      widget.options.indexWhere((o) => o.value == widget.selected);
+
+  @override
+  void initState() {
+    super.initState();
+    _syncNodes();
+  }
+
+  @override
+  void didUpdateWidget(covariant GlassSegmentedControl<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncNodes();
+  }
+
+  /// One node per segment, created and disposed with the options.
   void _syncNodes() {
     while (_nodes.length < widget.options.length) {
       _nodes.add(FocusNode(debugLabel: 'GlassSegment ${_nodes.length}'));
     }
-    while (_nodes.length > widget.options.length) {
-      _nodes.removeLast().dispose();
+    if (_nodes.length > widget.options.length) {
+      final removed = _nodes.sublist(widget.options.length);
+      _nodes.removeRange(widget.options.length, _nodes.length);
+      // Their Focus widgets unmount in the coming build; dispose after it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final node in removed) {
+          node.dispose();
+        }
+      });
     }
   }
 
@@ -759,36 +811,40 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
     _nodes[index].requestFocus();
   }
 
+  /// Steps from the focused segment, falling back to the selected one.
   void _step(int delta) {
-    final options = widget.options;
-    if (options.isEmpty) return;
-    final current = options.indexWhere((o) => o.value == widget.selected);
-    _select(
-      current < 0 ? 0 : (current + delta + options.length) % options.length,
-    );
+    final count = widget.options.length;
+    if (count == 0) return;
+    final focused = _nodes.indexWhere((n) => n.hasFocus);
+    final from = focused >= 0 ? focused : _selectedIndex;
+    _select(from < 0 ? 0 : (from + delta + count) % count);
   }
 
   @override
   Widget build(BuildContext context) {
-    _syncNodes();
     final options = widget.options;
     final palette = DriveGlassPalette.of(context);
     final reduced = MotionScope.isReduced(context);
     const outerRadius = GlassRadii.menu;
     const inset = GlassSpace.xs;
     final innerRadius = GlassRadii.inner(outerRadius, inset);
-    final selectedIndex = options.indexWhere((o) => o.value == widget.selected);
-    final activeIdx = selectedIndex < 0 ? 0 : selectedIndex;
+    final selectedIndex = _selectedIndex;
+    // Roving tab stop: only the selected segment (or the first, when none
+    // is) is in Tab order; arrows reach the others.
+    final tabStop = selectedIndex < 0 ? 0 : selectedIndex;
     final alignX = options.length <= 1
         ? 0.0
-        : -1.0 + (2.0 * activeIdx / (options.length - 1));
+        : -1.0 + (2.0 * selectedIndex / (options.length - 1));
 
     final segments = Stack(
       alignment: Alignment.center,
       children: <Widget>[
-        if (options.isNotEmpty)
+        if (selectedIndex >= 0)
           Positioned.fill(
             child: AnimatedAlign(
+              // A new key when Reduce Motion flips remounts it at the target,
+              // settling a slide already running.
+              key: ValueKey<bool>(reduced),
               duration: reduced ? Duration.zero : GlassMotion.slow,
               curve: GlassMotion.springSoft,
               alignment: Alignment(alignX, 0),
@@ -826,6 +882,7 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
                   chip: widget.compact,
                   radius: innerRadius,
                   focusNode: _nodes[i],
+                  skipTraversal: i != tabStop,
                   onTap: () => widget.onChanged(options[i].value),
                 ),
               ),
@@ -905,6 +962,7 @@ class GlassCheckbox extends StatelessWidget {
       isButton: false,
       excludeChildSemantics: semanticLabel != null,
       borderRadius: GlassRadii.badge,
+      focusRingOutset: GlassControl.focusRingOutset,
       builder: (context, hovered, _) {
         final bg = value
             ? palette.accent
@@ -917,6 +975,8 @@ class GlassCheckbox extends StatelessWidget {
           active: value,
           peakScale: GlassMotion.checkPopScale,
           child: AnimatedContainer(
+            // Remounts at the target when Reduce Motion flips mid-fade.
+            key: ValueKey<bool>(reduced),
             duration: reduced ? Duration.zero : GlassMotion.fast,
             curve: GlassMotion.standard,
             width: GlassControl.checkboxSize,
@@ -988,6 +1048,7 @@ class GlassSwitch extends StatelessWidget {
       isButton: false,
       excludeChildSemantics: true,
       borderRadius: GlassRadii.pill,
+      focusRingOutset: GlassControl.focusRingOutset,
       builder: (context, hovered, _) {
         hovered = hovered && enabled;
         final track = value
@@ -997,6 +1058,9 @@ class GlassSwitch extends StatelessWidget {
             ? palette.accent
             : (hovered ? palette.strongHairline : palette.hairlineBorder);
         return AnimatedContainer(
+          // A new key when Reduce Motion flips remounts track and thumb at
+          // their targets, settling a slide already running.
+          key: ValueKey<bool>(reduced),
           duration: reduced ? Duration.zero : GlassMotion.fast,
           curve: GlassMotion.standard,
           width: GlassControl.switchWidth,
@@ -1116,7 +1180,7 @@ class GlassDropdown<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    return GlassFieldBox(
+    final field = GlassFieldBox(
       child: MergeSemantics(
         child: Semantics(
           label: semanticLabel,
@@ -1144,6 +1208,10 @@ class GlassDropdown<T> extends StatelessWidget {
         ),
       ),
     );
+    // DropdownButton keeps the explicit text colour when disabled.
+    return onChanged == null
+        ? Opacity(opacity: GlassControl.disabledOpacity, child: field)
+        : field;
   }
 }
 
@@ -1161,6 +1229,23 @@ class _GlassFocusRing extends StatefulWidget {
 
 class _GlassFocusRingState extends State<_GlassFocusRing> {
   bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
+    super.dispose();
+  }
+
+  // Click then arrow key: the mode flips with focus unchanged.
+  void _onHighlightMode(FocusHighlightMode _) {
+    if (_focused && mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1506,17 +1591,21 @@ class _GlassModalHostState extends State<GlassModalHost> {
         children: <Widget>[...previousChildren, ?currentChild],
       ),
       transitionBuilder: (child, animation) {
-        if (reduced) return child;
-        // The builder runs once per child, so the direction is read on every
-        // frame: an outgoing modal's animation runs in reverse.
+        // The builder runs once per child, so direction and Reduce Motion are
+        // read on every frame: an outgoing modal's animation runs in reverse,
+        // and Reduce Motion turning on mid-run snaps it to its end state.
         return AnimatedBuilder(
           animation: animation,
           child: child,
           builder: (context, child) {
             final t = animation.value;
+            final exiting = animation.status == AnimationStatus.reverse;
             final double opacity;
             final double scale;
-            if (animation.status == AnimationStatus.reverse) {
+            if (MotionScope.isReduced(context)) {
+              opacity = exiting ? 0.0 : 1.0;
+              scale = 1.0;
+            } else if (exiting) {
               // t runs 1 -> 0; flipped makes the exit accelerate away.
               final out = GlassMotion.exit.flipped.transform(t);
               opacity = out;
@@ -1529,9 +1618,21 @@ class _GlassModalHostState extends State<GlassModalHost> {
                 GlassMotion.springSoft.transform(t),
               )!;
             }
-            return Opacity(
-              opacity: opacity.clamp(0.0, 1.0),
-              child: Transform.scale(scale: scale, child: child),
+            // Only the dialog scales (GlassModalScrim reads the scale); the
+            // barrier stays full size, so it blocks the window from the
+            // first frame. A leaving modal takes no pointer or key input.
+            return _ModalTransitionScope(
+              scale: scale,
+              child: IgnorePointer(
+                ignoring: exiting,
+                child: ExcludeFocus(
+                  excluding: exiting,
+                  child: Opacity(
+                    opacity: opacity.clamp(0.0, 1.0),
+                    child: child,
+                  ),
+                ),
+              ),
             );
           },
         );
@@ -1539,6 +1640,24 @@ class _GlassModalHostState extends State<GlassModalHost> {
       child: widget.modal ?? const SizedBox.shrink(),
     );
   }
+}
+
+/// The dialog scale of the modal transition in [GlassModalHost].
+class _ModalTransitionScope extends InheritedWidget {
+  const _ModalTransitionScope({required this.scale, required super.child});
+
+  final double scale;
+
+  /// 1 outside a [GlassModalHost] (e.g. a scrim pushed as a route).
+  static double scaleOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_ModalTransitionScope>()
+          ?.scale ??
+      1.0;
+
+  @override
+  bool updateShouldNotify(_ModalTransitionScope oldWidget) =>
+      oldWidget.scale != scale;
 }
 
 /// Blurred modal scrim with `BlockSemantics`, closed-loop `FocusScope`,
@@ -1568,6 +1687,16 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    // autofocus yields while the opener still holds focus, which would leave
+    // Enter on the opener and Escape outside the dialog: take it explicitly.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_scopeNode.hasFocus) _scopeNode.requestFocus();
+    });
+  }
+
+  @override
   void dispose() {
     _scopeNode.dispose();
     super.dispose();
@@ -1576,13 +1705,15 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
   @override
   Widget build(BuildContext context) {
     return BlockSemantics(
-      child: FocusScope(
-        node: _scopeNode,
-        autofocus: true,
-        child: CallbackShortcuts(
-          bindings: <ShortcutActivator, VoidCallback>{
-            const SingleActivator(LogicalKeyboardKey.escape): widget.onDismiss,
-          },
+      // Above the scope, so Escape arrives whether the scope itself or a
+      // control inside it holds focus.
+      child: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.escape): widget.onDismiss,
+        },
+        child: FocusScope(
+          node: _scopeNode,
+          autofocus: true,
           child: Semantics(
             scopesRoute: true,
             namesRoute: true,
@@ -1612,9 +1743,12 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                   ),
                 ),
                 Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(GlassSpace.xl),
-                    child: widget.child,
+                  child: Transform.scale(
+                    scale: _ModalTransitionScope.scaleOf(context),
+                    child: Padding(
+                      padding: const EdgeInsets.all(GlassSpace.xl),
+                      child: widget.child,
+                    ),
                   ),
                 ),
               ],

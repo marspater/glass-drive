@@ -1,5 +1,8 @@
+import 'dart:ui' show ColorSpace;
+
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
+import 'package:drive_glass/ui/widgets/motion_scope.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +13,43 @@ Widget host(Widget child) => MaterialApp(
     accentColor: const Color(0xFF007AFF),
   ),
   home: Scaffold(body: Center(child: child)),
+);
+
+/// [host] under a live Reduce Motion setting.
+Widget motionHost(Widget child, {required bool reduced}) => MaterialApp(
+  theme: DriveGlassTheme.build(
+    brightness: Brightness.dark,
+    accentColor: const Color(0xFF007AFF),
+  ),
+  home: MediaQuery(
+    data: MediaQueryData(disableAnimations: reduced),
+    child: MotionScope(
+      child: Scaffold(body: Center(child: child)),
+    ),
+  ),
+);
+
+const _segments = <GlassSegmentOption<int>>[
+  GlassSegmentOption(value: 0, label: 'A', key: Key('s0')),
+  GlassSegmentOption(value: 1, label: 'B', key: Key('s1')),
+  GlassSegmentOption(value: 2, label: 'C', key: Key('s2')),
+];
+
+bool hasPrimaryFocusIn(Key key) => find
+    .descendant(
+      of: find.byKey(key),
+      matching: find.byElementPredicate(
+        (e) => e == FocusManager.instance.primaryFocus?.context,
+      ),
+    )
+    .evaluate()
+    .isNotEmpty;
+
+Finder focusRingPaint(Finder of) => find.descendant(
+  of: of,
+  matching: find.byWidgetPredicate(
+    (w) => w is CustomPaint && w.foregroundPainter != null,
+  ),
 );
 
 double opacityOf(WidgetTester tester, Key key) {
@@ -195,7 +235,12 @@ void main() {
     Widget at(Widget? modal) => host(
       SizedBox.expand(child: GlassModalHost(modal: modal)),
     );
-    const modal = SizedBox(key: Key('m'), width: 100, height: 100);
+    // The scrim scales the dialog; the host only fades the whole modal.
+    final modal = GlassModalScrim(
+      key: const Key('scrim'),
+      onDismiss: () {},
+      child: const SizedBox(key: Key('m'), width: 100, height: 100),
+    );
     await tester.pumpWidget(at(modal));
     await tester.pumpAndSettle();
     await tester.pumpWidget(at(null));
@@ -283,6 +328,409 @@ void main() {
       expect(hc.hoverColor, isNot(normal.hoverColor));
       final p = hc.extension<DriveGlassPalette>()!;
       expect(p.focusHalo(highContrast: true).a, 1.0);
+    }
+  });
+
+  testWidgets('segmented control is one Tab stop and arrows step from focus', (
+    tester,
+  ) async {
+    var selected = 2;
+    await tester.pumpWidget(
+      host(
+        StatefulBuilder(
+          builder: (context, setState) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SizedBox(
+                width: 300,
+                child: GlassSegmentedControl<int>(
+                  options: _segments,
+                  selected: selected,
+                  onChanged: (v) => setState(() => selected = v),
+                ),
+              ),
+              GlassPill(key: const Key('after'), label: 'After', onTap: () {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(hasPrimaryFocusIn(const Key('s2')), isTrue,
+        reason: 'Tab lands on the selected segment, not the first');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(selected, 1, reason: 'steps from C, not from A');
+    expect(hasPrimaryFocusIn(const Key('s1')), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(hasPrimaryFocusIn(const Key('after')), isTrue,
+        reason: 'the other segments are not Tab stops');
+
+    // Focus on a segment that is not selected: arrows step from it.
+    tester
+        .widget<Focus>(
+          find
+              .descendant(
+                of: find.byKey(const Key('s0')),
+                matching: find.byWidgetPredicate(
+                  (w) => w is Focus && w.focusNode != null,
+                ),
+              )
+              .first,
+        )
+        .focusNode!
+        .requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(selected, 1, reason: 'A + 1, not B + 1');
+    expect(hasPrimaryFocusIn(const Key('s1')), isTrue);
+  });
+
+  testWidgets('segmented control survives losing a segment', (tester) async {
+    Widget at(List<GlassSegmentOption<int>> options) => host(
+      SizedBox(
+        width: 300,
+        child: GlassSegmentedControl<int>(
+          options: options,
+          selected: 0,
+          onChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpWidget(at(_segments));
+    await tester.pumpWidget(at(_segments.sublist(0, 2)));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('s2')), findsNothing);
+  });
+
+  testWidgets('switch and checkbox focus rings sit outside the accent fill', (
+    tester,
+  ) async {
+    const accent = Color(0xFF007AFF);
+    for (final control in <Widget>[
+      GlassSwitch(value: true, semanticLabel: 'On', onChanged: (_) {}),
+      GlassCheckbox(value: true, semanticLabel: 'On', onChanged: (_) {}),
+    ]) {
+      await tester.pumpWidget(host(control));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final paint = focusRingPaint(find.byWidget(control));
+      expect(paint, findsOneWidget);
+      final size = tester.getSize(paint);
+      expect(
+        tester.renderObject(paint),
+        paints..path(
+          color: accent,
+          // Just outside the control's left edge, mid-height.
+          includes: <Offset>[Offset(-1.5, size.height / 2)],
+        ),
+        reason: '${control.runtimeType} ring must clear the accent fill',
+      );
+    }
+  });
+
+  testWidgets('Reduce Motion mid-run settles switch, highlight and modal', (
+    tester,
+  ) async {
+    addTearDown(() => GlassMotion.reduced = false);
+    Widget at({required bool on, required bool reduced, Widget? modal}) =>
+        motionHost(
+          SizedBox(
+            width: 300,
+            height: 300,
+            child: Stack(
+              children: <Widget>[
+                Column(
+                  children: <Widget>[
+                    GlassSwitch(
+                      value: on,
+                      semanticLabel: 'S',
+                      onChanged: (_) {},
+                    ),
+                    GlassSegmentedControl<int>(
+                      options: _segments,
+                      selected: on ? 2 : 0,
+                      onChanged: (_) {},
+                    ),
+                  ],
+                ),
+                Positioned.fill(child: GlassModalHost(modal: modal)),
+              ],
+            ),
+          ),
+          reduced: reduced,
+        );
+    const modal = SizedBox(key: Key('m'), width: 50, height: 50);
+    double modalOpacity() => tester
+        .widget<Opacity>(
+          find
+              .ancestor(of: find.byKey(const Key('m')), matching: find.byType(Opacity))
+              .first,
+        )
+        .opacity;
+
+    await tester.pumpWidget(at(on: false, reduced: false));
+    await tester.pumpWidget(at(on: true, reduced: false, modal: modal));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(tester.hasRunningAnimations, isTrue);
+    expect(modalOpacity(), lessThan(1.0));
+
+    await tester.pumpWidget(at(on: true, reduced: true, modal: modal));
+    expect(
+      find.descendant(
+        of: find.byType(GlassSwitch),
+        matching: find.byWidgetPredicate(
+          (w) => w is Align && w.alignment == Alignment.centerRight,
+        ),
+      ),
+      findsOneWidget,
+      reason: 'switch thumb at its target',
+    );
+    expect(
+      find.descendant(
+        of: find.byType(GlassSegmentedControl<int>),
+        matching: find.byWidgetPredicate(
+          (w) => w is Align && w.alignment == const Alignment(1, 0),
+        ),
+      ),
+      findsOneWidget,
+      reason: 'segmented highlight on the last segment',
+    );
+    expect(modalOpacity(), 1.0, reason: 'entering modal snaps in');
+
+    // Exit: close normally, then Reduce Motion turns on mid-exit.
+    await tester.pumpWidget(at(on: true, reduced: false, modal: modal));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(at(on: true, reduced: false));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(modalOpacity(), greaterThan(0.0));
+    await tester.pumpWidget(at(on: true, reduced: true));
+    if (find.byKey(const Key('m')).evaluate().isNotEmpty) {
+      expect(modalOpacity(), 0.0, reason: 'exiting modal snaps out');
+    }
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('m')), findsNothing);
+  });
+
+  testWidgets('slider ring follows the highlight mode, not only focus', (
+    tester,
+  ) async {
+    final node = FocusNode();
+    addTearDown(node.dispose);
+    await tester.pumpWidget(
+      host(
+        SizedBox(
+          width: 200,
+          child: GlassSlider(
+            key: const Key('sl'),
+            value: 0.5,
+            semanticLabel: 'Volume',
+            focusNode: node,
+            onChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.tapAt(const Offset(5, 5)); // touch pointer: touch mode
+    node.requestFocus();
+    await tester.pump();
+    expect(FocusManager.instance.highlightMode, FocusHighlightMode.touch);
+    expect(focusRingPaint(find.byKey(const Key('sl'))), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      focusRingPaint(find.byKey(const Key('sl'))),
+      findsOneWidget,
+      reason: 'a key press shows the ring without any other rebuild',
+    );
+  });
+
+  testWidgets('a disabled dropdown is dimmed', (tester) async {
+    Widget at(ValueChanged<int?>? onChanged) => host(
+      SizedBox(
+        width: 200,
+        child: GlassDropdown<int>(
+          key: const Key('dd'),
+          value: 1,
+          semanticLabel: 'Quality',
+          items: const <DropdownMenuItem<int>>[
+            DropdownMenuItem(value: 1, child: Text('High')),
+          ],
+          onChanged: onChanged,
+        ),
+      ),
+    );
+    await tester.pumpWidget(at(null));
+    expect(opacityOf(tester, const Key('dd')), GlassControl.disabledOpacity);
+    await tester.pumpWidget(at((_) {}));
+    expect(opacityOf(tester, const Key('dd')), 1.0);
+  });
+
+  testWidgets('a modal takes focus from its opener; Enter and Escape stay in it', (
+    tester,
+  ) async {
+    var opened = 0;
+    var dismissed = 0;
+    var open = false;
+    await tester.pumpWidget(
+      host(
+        StatefulBuilder(
+          builder: (context, setState) => SizedBox(
+            width: 400,
+            height: 300,
+            child: Stack(
+              children: <Widget>[
+                Center(
+                  child: GlassPill(
+                    key: const Key('opener'),
+                    label: 'Open',
+                    onTap: () => setState(() {
+                      opened++;
+                      open = true;
+                    }),
+                  ),
+                ),
+                Positioned.fill(
+                  child: GlassModalHost(
+                    modal: open
+                        ? GlassModalScrim(
+                            key: const Key('dialog'),
+                            onDismiss: () => setState(() {
+                              dismissed++;
+                              open = false;
+                            }),
+                            child: const Text('No focusable child'),
+                          )
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(hasPrimaryFocusIn(const Key('opener')), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+    expect(hasPrimaryFocusIn(const Key('dialog')), isTrue,
+        reason: 'the modal took focus from the opener');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(opened, 1, reason: 'Enter does not re-trigger the opener');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(dismissed, 1, reason: 'Escape reaches the dialog');
+    expect(find.byKey(const Key('dialog')), findsNothing);
+    expect(hasPrimaryFocusIn(const Key('opener')), isTrue,
+        reason: 'focus goes back to the opener');
+  });
+
+  testWidgets('an entering modal blocks the whole window; a leaving one is inert', (
+    tester,
+  ) async {
+    var behind = 0;
+    var inside = 0;
+    var open = false;
+    late StateSetter set;
+    await tester.pumpWidget(
+      host(
+        StatefulBuilder(
+          builder: (context, setState) {
+            set = setState;
+            return SizedBox(
+              width: 400,
+              height: 300,
+              child: Stack(
+                children: <Widget>[
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    child: GlassPill(
+                      key: const Key('behind'),
+                      label: 'Behind',
+                      onTap: () => behind++,
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: GlassModalHost(
+                      modal: open
+                          ? GlassModalScrim(
+                              dismissOnBarrierTap: false,
+                              onDismiss: () {},
+                              child: GlassPill(
+                                key: const Key('inside'),
+                                label: 'Inside',
+                                onTap: () => inside++,
+                              ),
+                            )
+                          : null,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    set(() => open = true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16)); // first frames
+    expect(
+      tester.getSize(find.byKey(const Key('modal_scrim'))),
+      const Size(400, 300),
+      reason: 'the barrier is full size while the dialog still scales',
+    );
+    await tester.tapAt(
+      tester.getCenter(find.byKey(const Key('behind'))),
+      // Hit-test warnings are expected: the barrier is on top.
+    );
+    await tester.pump();
+    expect(behind, 0, reason: 'nothing behind the barrier is reachable');
+
+    await tester.pumpAndSettle();
+    final insideAt = tester.getCenter(find.byKey(const Key('inside')));
+    set(() => open = false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 30)); // mid-exit
+    expect(find.byKey(const Key('inside')), findsOneWidget);
+    await tester.tapAt(insideAt);
+    await tester.pump();
+    expect(inside, 0, reason: 'a leaving modal ignores pointer input');
+    await tester.pumpAndSettle();
+  });
+
+  test('a Display P3 accent keeps its colour space through the contrast fix', () {
+    final accents = <Color>[
+      DriveGlassPalette.defaultAccentP3,
+      p3Color(0.10, 0.14, 0.40), // too dark on dark cards: must be lifted
+      p3Color(0.55, 0.75, 1.0), // too light on light cards: must be deepened
+    ];
+    for (final accent in accents) {
+      for (final b in Brightness.values) {
+        DriveGlassTheme.build(brightness: b, accentColor: accent); // no assert
+        final p = b == Brightness.dark
+            ? DriveGlassPalette.dark(accent)
+            : DriveGlassPalette.light(accent);
+        expect(p.accentText.colorSpace, ColorSpace.displayP3);
+        expect(
+          wcagContrastRatio(
+            p.accentText,
+            b == Brightness.dark ? p.cardHoverSurface : p.cardInsetSurface,
+          ),
+          greaterThanOrEqualTo(4.6),
+        );
+      }
     }
   });
 
