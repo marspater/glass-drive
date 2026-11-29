@@ -996,8 +996,10 @@ final class HostBridgePlugin: NSObject {
       if ThumbnailQuality.transcodeToJPEG(fromPath: url.path, toPath: outURL.path) {
         DispatchQueue.main.async { result(outURL.path) }
       } else {
-        // Fallback to original path so Dart/ThumbnailQualityService reports unreadable safely.
-        DispatchQueue.main.async { result(url.path) }
+        // Nothing readable to hand over: Dart must only ever see a JPEG.
+        DispatchQueue.main.async {
+          result(FlutterError(code: "unreadable_image", message: "Could not read \(url.lastPathComponent)", details: nil))
+        }
       }
     }
   }
@@ -1054,7 +1056,10 @@ final class HostBridgePlugin: NSObject {
             clickCount: 1,
             pressure: 1.0
           )
-          guard let event = dragEvent else {
+          // The existence check ran off main: if the button came up in the
+          // meantime the gesture is over, and a session started now would
+          // follow a mouse nobody is holding.
+          guard let event = dragEvent, NSEvent.pressedMouseButtons & 1 != 0 else {
             result(false)
             return
           }

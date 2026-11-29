@@ -660,21 +660,7 @@ enum ThumbnailQuality {
       let total = CMBlockBufferGetDataLength(block)
       var bytes = [UInt8](repeating: 0, count: total)
       guard total > n, CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: total, destination: &bytes) == noErr else { continue }
-      var hasIDR = false
-      var i = 0
-      while i + n <= total {
-        var len = 0
-        for k in 0..<n { len = (len << 8) | Int(bytes[i + k]) }
-        i += n
-        guard len > 0, i + len <= total else { break }
-        switch bytes[i] & 0x1F {
-        case 7: sps = Array(bytes[i..<(i + len)])
-        case 8: pps = Array(bytes[i..<(i + len)])
-        case 5: hasIDR = true
-        default: break
-        }
-        i += len
-      }
+      let hasIDR = scanNALUnits(bytes, lengthSize: n, sps: &sps, pps: &pps)
       guard hasIDR, let currentSps = sps, let currentPps = pps else { continue }
 
       var format: CMFormatDescription?
@@ -707,6 +693,35 @@ enum ThumbnailQuality {
       }
     }
     return nil
+  }
+
+  /// Walks one length-prefixed H.264 sample: replaces [sps] and [pps] with
+  /// any parameter sets it carries and leaves them alone otherwise, so sets
+  /// seen in an earlier sample still decode a later keyframe. True when the
+  /// sample holds an IDR slice.
+  static func scanNALUnits(
+    _ bytes: [UInt8],
+    lengthSize n: Int,
+    sps: inout [UInt8]?,
+    pps: inout [UInt8]?
+  ) -> Bool {
+    let total = bytes.count
+    var hasIDR = false
+    var i = 0
+    while i + n <= total {
+      var len = 0
+      for k in 0..<n { len = (len << 8) | Int(bytes[i + k]) }
+      i += n
+      guard len > 0, i + len <= total else { break }
+      switch bytes[i] & 0x1F {
+      case 7: sps = Array(bytes[i..<(i + len)])
+      case 8: pps = Array(bytes[i..<(i + len)])
+      case 5: hasIDR = true
+      default: break
+      }
+      i += len
+    }
+    return hasIDR
   }
 
   /// Transcodes an image (e.g. PNG or HEIC) to a normalized JPEG file using ImageIO,

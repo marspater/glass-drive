@@ -37,6 +37,11 @@ class LiquidGlassStyle {
   /// Light blur applied before the shader runs, as a Gaussian sigma.
   final double preBlurSigma;
 
+  /// [preBlurSigma] as applied: never negative and never more than the
+  /// whole [blurSigma], so a thin surface is not frosted past its token.
+  double get effectivePreBlurSigma =>
+      math.min(math.max(0.0, preBlurSigma), math.max(0.0, blurSigma));
+
   /// Width of the rounded edge that bends light.
   final double bevel;
 
@@ -46,13 +51,17 @@ class LiquidGlassStyle {
   /// Index of refraction. Window glass is about 1.5.
   final double ior;
 
-  /// Optional ambient specular reflectance override matching token specs.
+  /// Ambient light the top face mirrors (`u_specular_ambient`). Null keeps
+  /// the shaders' built-in appearance default.
   final double? specularAmbient;
 
   /// Blur for the flat interior's own pass: with the light blur every
   /// surface gets before the shader, it adds up to [blurSigma].
   double get interiorSigma => math.sqrt(
-    math.max(0.0, blurSigma * blurSigma - preBlurSigma * preBlurSigma),
+    math.max(
+      0.0,
+      blurSigma * blurSigma - effectivePreBlurSigma * effectivePreBlurSigma,
+    ),
   );
 
   @override
@@ -764,7 +773,9 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
       ..setFloat(17, tintColor?.r ?? 0.0)
       ..setFloat(18, tintColor?.g ?? 0.0)
       ..setFloat(19, tintColor?.b ?? 0.0)
-      ..setFloat(20, tintColor == null ? 0.0 : 1.0);
+      ..setFloat(20, tintColor == null ? 0.0 : 1.0)
+      // 0 selects the shaders' built-in ambient.
+      ..setFloat(21, shadow ? 0.0 : (style.specularAmbient ?? 0.0));
     if (!ui.ImageFilter.isShaderFilterSupported) {
       engineLayer = null;
       if (shadow && !rect.isEmpty) {
@@ -779,7 +790,7 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
       _shader,
       filterQuality: ui.FilterQuality.low,
     );
-    final preBlur = style.preBlurSigma;
+    final preBlur = style.effectivePreBlurSigma;
     engineLayer = builder.pushBackdropFilter(
       // Glass inside glass skips the light blur too: the outer surface has
       // frosted its backdrop already.

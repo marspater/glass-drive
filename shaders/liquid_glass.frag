@@ -26,6 +26,7 @@ uniform float u_mode;      // 0 glass, 1 tint only, 2 coordinates, 3 shadow
 uniform float u_scatter;   // interior scatter radius, pixels
 uniform vec3 u_pointer;    // pointer x, y in texture pixels; z = strength
 uniform vec4 u_tint_color; // tokenized tint RGB + active flag (a > 0.5)
+uniform float u_specular_ambient; // room ambient; <= 0 uses the built-in default
 uniform sampler2D u_tex;
 
 out vec4 frag_color;
@@ -109,7 +110,13 @@ void main() {
       vec2 shift = inside.xy / max(-inside.z, 1e-3) * u_thickness;
       vec3 leaving = refract(inside, vec3(0.0, 0.0, 1.0), u_ior);
       if (dot(leaving, leaving) > 1e-6) {
-        shift += leaving.xy / max(-leaving.z, 0.08) * (u_thickness * kGap);
+        // At the critical angle the outgoing ray becomes tangent to the back
+        // face. Fade its screen-space projection before total internal
+        // reflection, instead of abruptly dropping a large displacement.
+        float exitCos = max(-leaving.z, 0.0);
+        float exitWeight = smoothstep(0.0, 0.25, exitCos);
+        shift += leaving.xy / max(exitCos, 0.08) *
+            (u_thickness * kGap * exitWeight);
       }
 
       // Scatter. The flat interior arrives already frosted (the engine blurs it
@@ -145,11 +152,12 @@ void main() {
       vec3 col = mid.rgb;
       if (dot(shift, shift) > 0.25 && alpha > 1e-4) {
         // Dispersion: red bends a little less than green, blue a little more.
-        // Scale point-sample deltas smoothly as scatter increases and enforce
+        // These are single samples, not the scattered average: suppress the
+        // high-frequency correction as the scattering radius grows, and keep
         // premultiplied [0, alpha] bounds before luminance and vibrancy.
         vec4 tapR = tap((fc + shift * 0.90));
         vec4 tapB = tap((fc + shift * 1.10));
-        float dispMix = 1.0 / (1.0 + 0.12 * max(scatter, 0.0));
+        float dispMix = 1.0 / (1.0 + 0.08 * scatter * scatter);
         float rDelta = (tapR.r / max(tapR.a, 1e-4) - at.r / max(at.a, 1e-4)) * alpha;
         float bDelta = (tapB.b / max(tapB.a, 1e-4) - at.b / max(at.a, 1e-4)) * alpha;
         col.r += rDelta * dispMix;
@@ -182,7 +190,8 @@ void main() {
       // flat-face ambient/room Fresnel reflection so fades never snap.
       float f0 = pow((u_ior - 1.0) / (u_ior + 1.0), 2.0);
       vec3 up = reflect(view, n);
-      float ambient = mix(0.55, 0.14, u_dark) * (0.70 + 0.30 * clamp(-up.y, 0.0, 1.0));
+      float ambientBase = u_specular_ambient > 0.0 ? u_specular_ambient : mix(0.55, 0.14, u_dark);
+      float ambient = ambientBase * (0.70 + 0.30 * clamp(-up.y, 0.0, 1.0));
       float key = 11.0 *
           pow(max(dot(up, normalize(vec3(-0.45, -0.80, 0.75))), 0.0), 9.0);
       float fill = 3.0 *

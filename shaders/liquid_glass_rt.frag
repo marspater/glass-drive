@@ -19,7 +19,7 @@
 //   - a slightly rough top face and a frosted back face spread the paths.
 // It is not hardware ray tracing, and nothing accumulates between frames.
 //
-// Uniform slots, the tint-only mode and the shadow mode match
+// Uniform slots, the tint-only, coordinate and shadow modes match
 // liquid_glass.frag, so the same Dart code drives either shader.
 #include <flutter/runtime_effect.glsl>
 
@@ -33,10 +33,11 @@ uniform float u_thickness; // slab thickness, pixels (shadow: drop offset)
 uniform float u_ior;       // index of refraction
 uniform float u_dark;      // 1 dark appearance, 0 light
 uniform float u_tint;      // base tint opacity (shadow: strength)
-uniform float u_mode;      // 0 glass, 1 tint only, 3 shadow
+uniform float u_mode;      // 0 glass, 1 tint only, 2 coordinates, 3 shadow
 uniform float u_scatter;   // back-face scatter radius, pixels
 uniform vec3 u_pointer;    // pointer x, y in texture pixels; z = strength
 uniform vec4 u_tint_color; // tokenized tint RGB + active flag (a > 0.5)
+uniform float u_specular_ambient; // room ambient; <= 0 uses the built-in default
 uniform sampler2D u_tex;
 
 out vec4 frag_color;
@@ -96,7 +97,8 @@ float schlick(float cosTheta, float f0) {
 // and the pointer as a low lamp. The boxes are wide, as windows are, so the
 // bevel carries a band of light and not a pinpoint.
 vec3 room(vec3 dir, vec2 toPointer, float reach, float onBevel) {
-  float ambient = mix(0.55, 0.14, u_dark) * (0.55 + 0.45 * clamp(-dir.y, 0.0, 1.0));
+  float ambientBase = u_specular_ambient > 0.0 ? u_specular_ambient : mix(0.55, 0.14, u_dark);
+  float ambient = ambientBase * (0.55 + 0.45 * clamp(-dir.y, 0.0, 1.0));
   float key = 11.0 *
       pow(max(dot(dir, normalize(vec3(-0.45, -0.80, 0.75))), 0.0), 9.0);
   float fill = 3.0 *
@@ -118,7 +120,9 @@ void main() {
   float d = field(fc);
   vec4 outColor = vec4(0.0);
 
-  if (u_mode > 2.5) {
+  if (u_mode > 1.5 && u_mode < 2.5) {
+    outColor = vec4(fract(fc / 100.0), u_size.x / 4000.0, 1.0);
+  } else if (u_mode > 2.5) {
     // Shadow: only outside the slab, dropped down by u_thickness.
     vec4 bg = tap(fc);
     float dropped = field(fc - vec2(0.0, u_thickness));

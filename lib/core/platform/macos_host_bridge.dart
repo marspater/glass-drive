@@ -616,11 +616,12 @@ class MacosHostBridge implements HostPlatformBridge {
       final ShapeBorder squircle = RoundedSuperellipseBorder(
         borderRadius: borderRadius,
       );
-      final double nativeTintAlpha = variant == GlassVariant.sidebar
-          ? (highContrast ? spec.tintOpacity : 0.0)
-          : (highContrast
-                ? spec.tintOpacity
-                : (spec.tintOpacity * 0.42).clamp(0.0, 0.95));
+      // The optical SDF, interior frost and shadow all use rounded
+      // rectangles: where the shader is the glass, clip to that geometry.
+      // The native fallback keeps the superellipse.
+      final ShapeBorder opticalShape = RoundedRectangleBorder(
+        borderRadius: borderRadius,
+      );
 
       final Widget nativeGlass = AppKitView(
         key: ValueKey<String>(
@@ -637,7 +638,7 @@ class MacosHostBridge implements HostPlatformBridge {
           'tintR': spec.tintColor.r,
           'tintG': spec.tintColor.g,
           'tintB': spec.tintColor.b,
-          'tintA': nativeTintAlpha,
+          'tintA': spec.nativeTintOpacity,
         },
         creationParamsCodec: const StandardMessageCodec(),
       );
@@ -700,20 +701,20 @@ class MacosHostBridge implements HostPlatformBridge {
       // desktop behind the window, which only AppKit can reach.
       final bool shaderIsGlass =
           child != null && variant != GlassVariant.sidebar && !_perfNoFrost;
-      final Widget layered = ValueListenableBuilder<bool>(
+      final Widget surface = ValueListenableBuilder<bool>(
         valueListenable: LiquidGlass.ready,
-        builder: (context, ready, _) => Stack(
-          fit: StackFit.passthrough,
-          children: <Widget>[
-            if (!(ready && shaderIsGlass)) Positioned.fill(child: nativeGlass),
-            ?foreground,
-          ],
+        builder: (context, ready, _) => ClipPath(
+          clipper: ShapeBorderClipper(
+            shape: ready && shaderIsGlass ? opticalShape : squircle,
+          ),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: <Widget>[
+              if (!(ready && shaderIsGlass)) Positioned.fill(child: nativeGlass),
+              ?foreground,
+            ],
+          ),
         ),
-      );
-
-      final Widget surface = ClipPath(
-        clipper: ShapeBorderClipper(shape: squircle),
-        child: layered,
       );
       // The sidebar is flush with the window edge and casts nothing in it.
       if (variant == GlassVariant.sidebar || _perfNoFrost) return surface;

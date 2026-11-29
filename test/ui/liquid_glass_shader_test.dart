@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:drive_glass/core/platform/liquid_glass.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -84,34 +86,75 @@ Future<ui.Image> _filterInput(ui.Image sharp, {required double bevel}) async {
   return out;
 }
 
+/// Every uniform both shaders declare, in declaration order: `u_size` (0-1),
+/// `u_rect` (2-5), `u_radius`, `u_bevel`, `u_thickness`, `u_ior`, `u_dark`,
+/// `u_tint`, `u_mode`, `u_scatter`, `u_pointer` (14-16), `u_tint_color`
+/// (17-20) and `u_specular_ambient` (21).
+const _uniformCount = 22;
+
+ui.FragmentShader _configure(
+  ui.FragmentProgram program, {
+  required bool dark,
+  Offset? pointer,
+  bool shadow = false,
+  double mode = 0,
+  double thickness = 30,
+  Color? tintColor,
+  double specularAmbient = 0,
+}) {
+  final values = <double>[
+    _w.toDouble(),
+    _h.toDouble(),
+    _rect.left,
+    _rect.top,
+    _rect.width,
+    _rect.height,
+    28,
+    shadow ? 26 : 18, // bevel, or shadow extent
+    shadow ? 8 : thickness, // thickness, or shadow drop
+    1.45,
+    dark ? 1 : 0,
+    shadow ? 0.5 : (dark ? 0.46 : 0.34),
+    shadow ? 3 : mode,
+    38,
+    pointer?.dx ?? 0,
+    pointer?.dy ?? 0,
+    pointer == null ? 0 : 1,
+    tintColor?.r ?? 0,
+    tintColor?.g ?? 0,
+    tintColor?.b ?? 0,
+    tintColor == null ? 0 : 1,
+    specularAmbient,
+  ];
+  assert(values.length == _uniformCount);
+  final shader = program.fragmentShader();
+  for (var i = 0; i < values.length; i++) {
+    shader.setFloat(i, values[i]);
+  }
+  return shader;
+}
+
 Future<ByteData> _render(
   ui.FragmentProgram program, {
   required bool dark,
   required String name,
   Offset? pointer,
   bool shadow = false,
+  double mode = 0,
+  Color? tintColor,
+  double specularAmbient = 0,
 }) async {
   final sharp = await _backdrop();
   final soft = await _filterInput(sharp, bevel: 18);
-  final shader = program.fragmentShader()
-    ..setFloat(0, _w.toDouble())
-    ..setFloat(1, _h.toDouble())
-    ..setFloat(2, _rect.left)
-    ..setFloat(3, _rect.top)
-    ..setFloat(4, _rect.width)
-    ..setFloat(5, _rect.height)
-    ..setFloat(6, 28)
-    ..setFloat(7, shadow ? 26 : 18) // bevel, or shadow extent
-    ..setFloat(8, shadow ? 8 : 30) // thickness, or shadow drop
-    ..setFloat(9, 1.45)
-    ..setFloat(10, dark ? 1 : 0)
-    ..setFloat(11, shadow ? 0.5 : (dark ? 0.46 : 0.34))
-    ..setFloat(12, shadow ? 3 : 0)
-    ..setFloat(13, 38)
-    ..setFloat(14, pointer?.dx ?? 0)
-    ..setFloat(15, pointer?.dy ?? 0)
-    ..setFloat(16, pointer == null ? 0 : 1)
-    ..setImageSampler(0, shadow ? sharp : soft);
+  final shader = _configure(
+    program,
+    dark: dark,
+    pointer: pointer,
+    shadow: shadow,
+    mode: mode,
+    tintColor: tintColor,
+    specularAmbient: specularAmbient,
+  )..setImageSampler(0, shadow ? sharp : soft);
   final rec = ui.PictureRecorder();
   final canvas = Canvas(rec)..drawImage(sharp, Offset.zero, Paint());
   if (shadow) {
@@ -136,6 +179,48 @@ Future<ByteData> _render(
   return bytes;
 }
 
+/// The shader's own output over [input], written with [BlendMode.src] onto
+/// a clear target and read back premultiplied, 8 bits per channel: the test
+/// renderer does not honour a float target.
+Future<Uint8List> _rawOutput(
+  ui.FragmentShader shader,
+  ui.Image input,
+) async {
+  shader.setImageSampler(0, input);
+  final rec = ui.PictureRecorder();
+  Canvas(rec).drawRect(
+    const Rect.fromLTWH(0, 0, 720, 420),
+    Paint()
+      ..blendMode = BlendMode.src
+      ..shader = shader,
+  );
+  final out = await rec.endRecording().toImage(_w, _h);
+  final data = (await out.toByteData())!;
+  out.dispose();
+  shader.dispose();
+  return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+}
+
+/// The backdrop at partial coverage, as window glass behind the view gives:
+/// the premultiplied invariant only bites where alpha is below 1.
+Future<ui.Image> _translucentBackdrop() async {
+  final sharp = await _backdrop();
+  final rec = ui.PictureRecorder();
+  Canvas(rec)
+    ..saveLayer(null, Paint()..color = const Color(0x80000000))
+    ..drawImage(sharp, Offset.zero, Paint())
+    ..restore()
+    ..drawRect(
+      const Rect.fromLTWH(0, 0, 720, 60),
+      Paint()
+        ..blendMode = BlendMode.clear
+        ..color = const Color(0x00000000),
+    );
+  final out = await rec.endRecording().toImage(_w, _h);
+  sharp.dispose();
+  return out;
+}
+
 void main() {
   for (final (label, asset) in <(String, String)>[
     ('shaded', LiquidGlass.shadedAsset),
@@ -146,7 +231,203 @@ void main() {
     ) async {
       await _check(tester, label.replaceAll(' ', '_'), asset);
     });
+
+    testWidgets('$label glass stays finite at zero or negative thickness', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final program = await ui.FragmentProgram.fromAsset(asset);
+        final input = await _translucentBackdrop();
+        // An 8-bit target cannot hold NaN or Inf, so this checks what they
+        // leave behind: a divide by a zero thickness in the path tracer
+        // drops slab coverage by about 20 levels. Every slab pixel must keep
+        // the coverage a barely positive thickness gives (the backdrop is at
+        // half alpha there and the tint only adds), and the shaded program,
+        // whose optics scale smoothly with thickness, must also look the same.
+        Future<Uint8List> at(double thickness, double mode) => _rawOutput(
+          _configure(
+            program,
+            dark: true,
+            thickness: thickness,
+            mode: mode,
+            pointer: _rect.centerRight,
+          ),
+          input,
+        );
+        int minSlabAlpha(Uint8List px) {
+          var low = 255;
+          for (var y = _rect.top.toInt() + 1; y < _rect.bottom - 1; y++) {
+            for (var x = _rect.left.toInt() + 1; x < _rect.right - 1; x++) {
+              low = math.min(low, px[(y * _w + x) * 4 + 3]);
+            }
+          }
+          return low;
+        }
+
+        for (final mode in <double>[0, 1]) {
+          final reference = await at(0.01, mode);
+          final floor = minSlabAlpha(reference);
+          expect(floor, greaterThan(127));
+          for (final thickness in <double>[0, -4]) {
+            final px = await at(thickness, mode);
+            final why = 'thickness $thickness, mode $mode';
+            expect(minSlabAlpha(px), greaterThanOrEqualTo(floor - 3), reason: why);
+            if (asset == LiquidGlass.shadedAsset) {
+              var worstDiff = 0;
+              for (var y = _rect.top.toInt(); y < _rect.bottom; y++) {
+                for (var i = (y * _w + _rect.left.toInt()) * 4;
+                    i < (y * _w + _rect.right.toInt()) * 4;
+                    i++) {
+                  worstDiff = math.max(worstDiff, (px[i] - reference[i]).abs());
+                }
+              }
+              expect(worstDiff, lessThan(20), reason: why);
+            }
+          }
+        }
+        input.dispose();
+      });
+    });
+
+    testWidgets('$label glass output stays premultiplied in [0, alpha]', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final program = await ui.FragmentProgram.fromAsset(asset);
+        final input = await _translucentBackdrop();
+        for (final dark in <bool>[true, false]) {
+          for (final mode in <double>[0, 1, 3]) {
+            final px = await _rawOutput(
+              _configure(
+                program,
+                dark: dark,
+                shadow: mode == 3,
+                mode: mode,
+                pointer: Offset(_rect.right + 20, _rect.center.dy),
+                tintColor: dark ? null : const Color(0xFFF0F4FF),
+              ),
+              input,
+            );
+            // Premultiplied storage would hide an overflow by clamping, so
+            // an over-range colour shows up as a channel above alpha.
+            var worst = 0;
+            for (var i = 0; i < px.length; i += 4) {
+              for (var c = 0; c < 3; c++) {
+                worst = math.max(worst, px[i + c] - px[i + 3]);
+              }
+            }
+            expect(worst, lessThanOrEqualTo(1), reason: 'dark $dark, mode $mode');
+          }
+        }
+        input.dispose();
+      });
+    });
+
+    testWidgets('$label mode 2 draws the coordinate diagnostic', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final program = await ui.FragmentProgram.fromAsset(asset);
+        final input = await _translucentBackdrop();
+        final px = await _rawOutput(
+          _configure(program, dark: true, mode: 2),
+          input,
+        );
+        for (final (x, y) in <(int, int)>[(150, 250), (5, 5), (719, 419)]) {
+          final i = (y * _w + x) * 4;
+          // FlutterFragCoord is the pixel centre.
+          expect(px[i] / 255, closeTo(((x + 0.5) / 100) % 1, 1 / 255));
+          expect(px[i + 1] / 255, closeTo(((y + 0.5) / 100) % 1, 1 / 255));
+          expect(px[i + 2] / 255, closeTo(_w / 4000, 1 / 255));
+          expect(px[i + 3], 255);
+        }
+        input.dispose();
+      });
+    });
   }
+
+  group('LiquidGlass widgets with the shader loaded', () {
+    setUp(() => LiquidGlass.ready.value = false);
+    tearDown(() => LiquidGlass.ready.value = false);
+
+    Future<void> load(WidgetTester tester) async {
+      final loading = LiquidGlass.debugUse(LiquidGlass.shadedAsset);
+      await tester.pump();
+      await tester.runAsync(() => loading);
+      expect(LiquidGlass.ready.value, isTrue);
+    }
+
+    testWidgets('a zero-width backdrop lays out and paints', (tester) async {
+      await load(tester);
+      await tester.pumpWidget(
+        const Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              width: 0,
+              height: 40,
+              child: LiquidGlassBackdrop(
+                radius: 12,
+                dark: true,
+                style: LiquidGlassStyle(tint: 0.5, specularAmbient: 0.14),
+                child: SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getSize(find.byType(LiquidGlassBackdrop)),
+        const Size(0, 40),
+      );
+    });
+
+    testWidgets('a faded adaptive surface still paints its shadow', (
+      tester,
+    ) async {
+      await load(tester);
+      final boundary = GlobalKey();
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: RepaintBoundary(
+              key: boundary,
+              child: Container(
+                width: 200,
+                height: 160,
+                color: const Color(0xFFFFFFFF),
+                alignment: Alignment.center,
+                child: const Opacity(
+                  opacity: 0.5,
+                  child: LiquidGlassShadow(
+                    radius: 12,
+                    dark: false,
+                    adaptive: true,
+                    child: SizedBox(width: 100, height: 60),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final ui.Image shot = (await tester.runAsync(
+        () => (boundary.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary)
+            .toImage(),
+      ))!;
+      final px = (await tester.runAsync(shot.toByteData))!;
+      shot.dispose();
+      int red(int x, int y) => px.getUint8((y * 200 + x) * 4);
+      // Just below the slab (it spans y 50-110) versus a far corner.
+      expect(red(100, 114), lessThan(red(2, 2) - 4));
+      expect(red(2, 2), 255);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
 
 Future<void> _check(WidgetTester tester, String tag, String asset) async {
@@ -171,6 +452,42 @@ Future<void> _check(WidgetTester tester, String tag, String asset) async {
         greaterThan(lum(dark, centre.dx, centre.dy) + 0.2),
       );
       expect(lum(light, centre.dx, centre.dy), lessThan(0.9));
+      // A fade (tint-only mode) keeps the flat face's tint and ambient
+      // reflection, so the surface does not snap as it starts to fade.
+      for (final isDark in <bool>[true, false]) {
+        final full = isDark ? dark : light;
+        final faded = await _render(
+          program,
+          dark: isDark,
+          name: '${tag}_faded_${isDark ? 'dark' : 'light'}',
+          mode: 1,
+        );
+        expect(
+          lum(faded, centre.dx, centre.dy),
+          closeTo(lum(full, centre.dx, centre.dy), 0.06),
+        );
+      }
+      // The tokenized tint colour replaces the built-in one when flagged.
+      final tinted = await _render(
+        program,
+        dark: true,
+        name: '${tag}_tinted',
+        tintColor: const Color(0xFF4060FF),
+      );
+      final i = (centre.dy.round() * _w + centre.dx.round()) * 4;
+      expect(tinted.getUint8(i + 2), greaterThan(dark.getUint8(i + 2) + 20));
+      // The spec's ambient (0.14 dark) reproduces the built-in default.
+      final specAmbient = await _render(
+        program,
+        dark: true,
+        name: '${tag}_spec_ambient',
+        specularAmbient: 0.14,
+      );
+      for (var k = 0; k < dark.lengthInBytes; k++) {
+        if (specAmbient.getUint8(k) != dark.getUint8(k)) {
+          fail('specularAmbient 0.14 differs from the default at byte $k');
+        }
+      }
       // The top bevel catches the key light somewhere along its curve:
       // brighter than the flat slab below it.
       var bevelPeak = 0.0;

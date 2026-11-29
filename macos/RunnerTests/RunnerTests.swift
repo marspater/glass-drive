@@ -569,4 +569,33 @@ struct RunnerTests {
       #expect(firstAppItem.image?.size == NSSize(width: 16, height: 16))
     }
   }
+
+  @Test func keyframeScanKeepsParameterSetsSeenInEarlierSamples() {
+    // 4-byte length prefixes. Sample 1 carries SPS (type 7) and PPS (type 8),
+    // sample 2 only an IDR slice (type 5), as spliced recordings do.
+    let spsNAL: [UInt8] = [0x67, 0x42, 0x00, 0x1E]
+    let ppsNAL: [UInt8] = [0x68, 0xCE, 0x3C, 0x80]
+    let idrNAL: [UInt8] = [0x65, 0x88, 0x84]
+    func prefixed(_ nal: [UInt8]) -> [UInt8] { [0, 0, 0, UInt8(nal.count)] + nal }
+
+    var sps: [UInt8]?
+    var pps: [UInt8]?
+    let first = ThumbnailQuality.scanNALUnits(
+      prefixed(spsNAL) + prefixed(ppsNAL), lengthSize: 4, sps: &sps, pps: &pps)
+    #expect(!first)
+    #expect(sps == spsNAL)
+    #expect(pps == ppsNAL)
+
+    let second = ThumbnailQuality.scanNALUnits(
+      prefixed(idrNAL), lengthSize: 4, sps: &sps, pps: &pps)
+    #expect(second)
+    #expect(sps == spsNAL)
+    #expect(pps == ppsNAL)
+
+    // A truncated length stops the walk without reading past the sample.
+    var noSps: [UInt8]?
+    var noPps: [UInt8]?
+    #expect(!ThumbnailQuality.scanNALUnits([0, 0, 0, 9, 0x65], lengthSize: 4, sps: &noSps, pps: &noPps))
+    #expect(noSps == nil && noPps == nil)
+  }
 }
