@@ -51,8 +51,14 @@ jobs:
           channel: stable
           cache: true
 
+      # Flutter writes the Xcode config; xcodebuild then compiles with explicit
+      # modules and compilation caching off, which CodeQL's Swift tracer needs.
       - if: matrix.language == 'swift'
-        run: flutter build macos --debug
+        run: |
+          flutter build macos --debug --config-only
+          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner \
+            -configuration Debug build CODE_SIGNING_ALLOWED=NO \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO COMPILATION_CACHE_ENABLE_CACHING=NO
 
       - uses: github/codeql-action/analyze@v4
         with:
