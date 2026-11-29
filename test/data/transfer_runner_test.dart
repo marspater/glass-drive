@@ -30,6 +30,8 @@ class FakeRc extends RcloneRcClient {
   Map<String, dynamic> listReply = {'list': <Object?>[]};
   Object? startError;
   void Function(String method, Map<String, Object?> params)? onCall;
+  // When set, operations/stat waits on it: a Drive lookup that stalls.
+  Completer<Map<String, dynamic>>? statGate;
 
   void restart() {
     executeIdNow = 'exec-${executeIdNow.hashCode}';
@@ -101,6 +103,8 @@ class FakeRc extends RcloneRcClient {
     calls.add((method, params));
     timeouts[method] = timeout;
     onCall?.call(method, params);
+    final gate = statGate;
+    if (method == 'operations/stat' && gate != null) return gate.future;
     return switch (method) {
       'operations/stat' => statReply,
       'operations/list' => listReply,
@@ -644,9 +648,13 @@ void main() {
       final t = moveUpload(c, src.path, 'a.mov');
       await waitFor(() => rc.copies == 1);
       expect(trashed, isEmpty);
+      // The name check lists the Drive folder: 2,243 files took 5.6 s.
+      expect(rc.timeouts['operations/stat'], const Duration(minutes: 2));
+      rc.timeouts.clear();
       rc.statReply = statOf(src, hash: md5Hex(bytes).toUpperCase());
       rc.finish(1);
       await waitFor(() => t.state == TaskState.done);
+      expect(rc.timeouts['operations/stat'], const Duration(minutes: 2));
       expect(trashed, [src.path]);
       expect(rc.of('operations/stat').last['opt'], {
         'showHash': true,
@@ -929,6 +937,21 @@ void main() {
     c.cancel(t.id);
     await waitFor(() => t.state.isTerminal);
     expect(t.state, TaskState.cancelled);
+    expect(rc.copies, 0);
+  });
+
+  test('Cancel during a slow destination name check stops at once', () async {
+    final src = File('${dir.path}/a.mov')..writeAsBytesSync([1]);
+    final (c, r) = uploadCentre();
+    var reading = false;
+    r.materialize = (_) async => reading = true;
+    rc.statGate = Completer(); // Drive never answers the lookup
+    final t = upload(c, src.path, 'a.mov');
+    await waitFor(() => rc.of('operations/stat').isNotEmpty);
+    c.cancel(t.id);
+    await waitFor(() => t.state.isTerminal);
+    expect(t.state, TaskState.cancelled);
+    expect(reading, isFalse);
     expect(rc.copies, 0);
   });
 
