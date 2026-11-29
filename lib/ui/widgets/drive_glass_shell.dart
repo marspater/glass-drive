@@ -2731,8 +2731,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                 },
                                 onOpen: (f) {
                                   if (foldersById.containsKey(f.id)) {
-                                    if (!inTrash)
+                                    if (!inTrash) {
                                       controller.navigateToFolder(f.id);
+                                    }
                                   } else {
                                     unawaited(controller.openFile(f));
                                   }

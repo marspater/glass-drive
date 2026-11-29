@@ -1810,8 +1810,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed || token != _mountToken) return;
       _mountStatus = status;
       // Not while an eject/remount is running: its status would be stale.
-      if (!_isMountBusy && !_mountSettingsLocked)
+      if (!_isMountBusy && !_mountSettingsLocked) {
         _resumeEjectedTransfers(status);
+      }
       if (status.availableRemotes.isNotEmpty) {
         _availableRemotes = status.availableRemotes;
       }
