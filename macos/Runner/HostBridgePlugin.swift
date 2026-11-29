@@ -143,25 +143,23 @@ final class HostBridgePlugin: NSObject {
   private let accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
   private let accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
   let quickLookController = QuickLookPreviewController()
-  // Two lanes, four workers in all. Background repair (`sampleVideoFrames`,
-  // run by thumbnail-quality tasks) reads whole videos off the cloud mount
-  // and can stall there; the sheet the user is waiting on (`extractFrameAt`,
-  // and `scoreThumbnail`, which only reads local JPEGs) must never queue
-  // behind it.
-  let thumbnailQueue: OperationQueue = {
+  // Three bounded lanes, split by what can stall. Reads off the cloud mount
+  // can block for minutes on an offline file, so they never share workers
+  // with `scoreThumbnail`, which only reads a local JPEG; and the sheet's
+  // `extractFrameAt` never waits behind background `sampleVideoFrames`.
+  static func makeLane(_ name: String, width: Int) -> OperationQueue {
     let queue = OperationQueue()
-    queue.name = "com.driveglass.thumbnail_quality"
+    queue.name = name
     queue.qualityOfService = .userInitiated
-    queue.maxConcurrentOperationCount = 2
+    queue.maxConcurrentOperationCount = width
     return queue
-  }()
-  let interactiveThumbnailQueue: OperationQueue = {
-    let queue = OperationQueue()
-    queue.name = "com.driveglass.thumbnail_interactive"
-    queue.qualityOfService = .userInitiated
-    queue.maxConcurrentOperationCount = 2
-    return queue
-  }()
+  }
+  /// Background repair: `sampleVideoFrames` (mount reads).
+  let thumbnailQueue = makeLane("com.driveglass.thumbnail_quality", width: 2)
+  /// The sheet the user waits on: `extractFrameAt` (mount reads).
+  let frameExtractQueue = makeLane("com.driveglass.thumbnail_extract", width: 2)
+  /// Local JPEG scoring, for both of the above.
+  let scoreQueue = makeLane("com.driveglass.thumbnail_score", width: 2)
   private var isDisposed = false
 
   init(registrar: any FlutterPluginRegistrar, window: NSWindow) {
@@ -195,8 +193,9 @@ final class HostBridgePlugin: NSObject {
   func dispose() {
     guard !isDisposed else { return }
     isDisposed = true
-    thumbnailQueue.cancelAllOperations()
-    interactiveThumbnailQueue.cancelAllOperations()
+    for lane in [thumbnailQueue, frameExtractQueue, scoreQueue] {
+      lane.cancelAllOperations()
+    }
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
     accentP3EventChannel.setStreamHandler(nil)
@@ -529,7 +528,7 @@ final class HostBridgePlugin: NSObject {
         result(FlutterError(code: "INVALID_ARGS", message: "Missing path", details: nil))
         return
       }
-      interactiveThumbnailQueue.addOperation {
+      scoreQueue.addOperation {
         let scored = ThumbnailQuality.scoreThumbnail(atPath: path).toDictionary()
         DispatchQueue.main.async {
           result(scored)
@@ -573,7 +572,7 @@ final class HostBridgePlugin: NSObject {
         return
       }
       let timestampMs = (args["timestampMs"] as? NSNumber)?.intValue ?? 0
-      interactiveThumbnailQueue.addOperation {
+      frameExtractQueue.addOperation {
         let extracted = ThumbnailQuality.extractFrameAt(
           videoPath: videoPath,
           timestampMs: timestampMs,
@@ -1017,6 +1016,8 @@ final class HostBridgePlugin: NSObject {
     }
   }
 
+  static let dragExistenceTimeout: TimeInterval = 3
+
   private func beginFileDrag(filePaths: [String], result: @escaping FlutterResult) {
     let trimmedCandidates = filePaths
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -1047,9 +1048,19 @@ final class HostBridgePlugin: NSObject {
       let fallbackPoint = window.mouseLocationOutsideOfEventStream
       let windowNumber = window.windowNumber
 
+      // A hung mount must not leave the call unanswered: give up after a
+      // few seconds. Both answers run on main, so `answered` needs no lock.
+      var answered = false
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.dragExistenceTimeout) {
+        guard !answered else { return }
+        answered = true
+        result(false)
+      }
       DispatchQueue.global(qos: .userInitiated).async { [weak self] in
         let existingPaths = Self.filterExistingPaths(trimmedCandidates)
         DispatchQueue.main.async {
+          guard !answered else { return }
+          answered = true
           guard let self = self,
                 !existingPaths.isEmpty,
                 let window = self.window,

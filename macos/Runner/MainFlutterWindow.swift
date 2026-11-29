@@ -20,8 +20,13 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   override func awakeFromNib() {
     // The XCTest host is this app: it must not take the lock from, or quit
     // because of, a Glass Drive the developer has open. Without the lock it
-    // also never stops the backend on quit.
+    // also never stops the backend on quit. Debug builds only: a release
+    // build always takes the lock, whatever its environment says.
+    #if DEBUG
     let underXCTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    #else
+    let underXCTest = false
+    #endif
     guard underXCTest || AppDelegate.acquireBackendOwnership() else {
       let alert = NSAlert()
       alert.messageText = "Glass Drive backend is unavailable"
