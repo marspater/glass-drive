@@ -238,7 +238,7 @@ class _GlassPressableState extends State<GlassPressable>
         widget.minHitTarget ?? (interactive ? GlassControl.minHitTarget : 0.0);
 
     final ring = _focusHighlight
-        ? _DualToneFocusRingPainter(
+        ? GlassFocusRingPainter(
             accent: palette.accent,
             contrastHalo: widget.prominent
                 ? palette.onFill(palette.accent)
@@ -333,8 +333,8 @@ class _GlassPressableState extends State<GlassPressable>
 
 /// Dual-tone keyboard focus ring visible on both tonal surfaces and prominent
 /// accent-filled controls (WCAG 1.4.11 non-text contrast ≥ 3:1).
-class _DualToneFocusRingPainter extends CustomPainter {
-  const _DualToneFocusRingPainter({
+class GlassFocusRingPainter extends CustomPainter {
+  const GlassFocusRingPainter({
     required this.accent,
     required this.contrastHalo,
     required this.borderRadius,
@@ -388,7 +388,7 @@ class _DualToneFocusRingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _DualToneFocusRingPainter oldDelegate) =>
+  bool shouldRepaint(covariant GlassFocusRingPainter oldDelegate) =>
       oldDelegate.accent != accent ||
       oldDelegate.contrastHalo != contrastHalo ||
       oldDelegate.borderRadius != borderRadius ||
@@ -1266,7 +1266,7 @@ class _GlassFocusRingState extends State<_GlassFocusRing> {
       onFocusChange: (v) => setState(() => _focused = v),
       child: CustomPaint(
         foregroundPainter: _focused && keyboard
-            ? _DualToneFocusRingPainter(
+            ? GlassFocusRingPainter(
                 accent: palette.accent,
                 contrastHalo: palette.focusHalo(
                   highContrast:

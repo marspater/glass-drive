@@ -453,16 +453,11 @@ void main() {
             radius;
       }
 
-      for (final (name, rect, radius, bevel, thickness) in <(
-        String,
-        Rect,
-        double,
-        double,
-        double,
-      )>[
-        ('capsule', const Rect.fromLTWH(20, 200, 680, 64), 32, 18, 40),
-        ('slab', _rect, 28, 18, 30),
-      ]) {
+      for (final (name, rect, radius, bevel, thickness)
+          in <(String, Rect, double, double, double)>[
+            ('capsule', const Rect.fromLTWH(20, 200, 680, 64), 32, 18, 40),
+            ('slab', _rect, 28, 18, 30),
+          ]) {
         for (final dark in <bool>[false, true]) {
           final px = await _rawOutput(
             _configure(
@@ -478,7 +473,8 @@ void main() {
           // Scan every row and column of the face, everywhere past the
           // bevel: the rim's own steep, deliberate highlight lives inside
           // it, and there the edge direction is continuous.
-          bool face(int x, int y) => -sd(x + 0.5, y + 0.5, rect, radius) >= bevel;
+          bool face(int x, int y) =>
+              -sd(x + 0.5, y + 0.5, rect, radius) >= bevel;
           var worst = 0;
           var at = '';
           for (var y = rect.top.toInt(); y < rect.bottom; y++) {
@@ -488,7 +484,8 @@ void main() {
                 if (!face(nx, ny)) continue;
                 for (var k = 0; k < 3; k++) {
                   final step =
-                      (px[(y * _w + x) * 4 + k] - px[(ny * _w + nx) * 4 + k]).abs();
+                      (px[(y * _w + x) * 4 + k] - px[(ny * _w + nx) * 4 + k])
+                          .abs();
                   if (step > worst) {
                     worst = step;
                     at = '($x, $y)';
