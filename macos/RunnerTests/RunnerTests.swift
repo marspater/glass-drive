@@ -11,6 +11,35 @@ import UniformTypeIdentifiers
 
 struct RunnerTests {
 
+  @Test func thumbnailLocalWorkRunsWhileMountWorkersAreBlocked() {
+    for name in ["sample", "extract"] {
+      let lanes = ThumbnailVideoLanes(name: "test.\(name)", riskyMounts: { ["/mount"] })
+      let started = DispatchSemaphore(value: 0)
+      let release = DispatchSemaphore(value: 0)
+      let localFinished = DispatchSemaphore(value: 0)
+      let blockWorker = {
+        started.signal()
+        release.wait()
+      }
+      lanes.addOperation(videoPath: "/mount/video.mp4", blockWorker)
+      lanes.addOperation(videoPath: "/alias/video.mp4", mountBacked: true, blockWorker)
+      defer { release.signal(); release.signal(); lanes.cancelAllOperations() }
+      #expect(started.wait(timeout: .now() + 2) == .success)
+      #expect(started.wait(timeout: .now() + 2) == .success)
+      // A sibling name must not be mistaken for a path inside the mount.
+      lanes.addOperation(videoPath: "/mount-local/video.mp4") { localFinished.signal() }
+      #expect(localFinished.wait(timeout: .now() + 2) == .success)
+    }
+  }
+
+  @MainActor
+  @Test func nativeTestHostDoesNotStartFlutter() throws {
+    let window = try #require(NSApplication.shared.windows.compactMap {
+      $0 as? MainFlutterWindow
+    }.first)
+    #expect(!(window.contentViewController is FlutterViewController))
+  }
+
   private func makeTempDir() throws -> URL {
     let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("glass_drive_runner_tests_\(UUID().uuidString)", isDirectory: true)

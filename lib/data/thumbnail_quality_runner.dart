@@ -123,7 +123,7 @@ class ThumbnailQualityRunner implements TaskRunner {
     final videoPath = await _resolve(fileId, relPath);
     if (videoPath == null ||
         videoPath.isEmpty ||
-        !File(videoPath).existsSync()) {
+        !await File(videoPath).exists()) {
       ctx.saveResume(const <String, Object?>{'outcome': thumbFixOffline});
       ctx.progress(1.0);
       return;
@@ -134,6 +134,7 @@ class ThumbnailQualityRunner implements TaskRunner {
     try {
       final sampled = await hostBridge.sampleVideoFrames(
         videoPath: videoPath,
+        mountBacked: resolveLocalPath == null,
         destPath: tmpPath,
       );
 
@@ -333,7 +334,7 @@ class ThumbnailQualityService {
     final videoPath = await _resolve(fileId, relPath);
     if (videoPath == null ||
         videoPath.isEmpty ||
-        !File(videoPath).existsSync()) {
+        !await File(videoPath).exists()) {
       return const <ThumbnailCandidate>[];
     }
 
@@ -350,6 +351,7 @@ class ThumbnailQualityService {
       final dest = _candidatePath(fileId, tsMs);
       final ok = await hostBridge.extractFrameAt(
         videoPath: videoPath,
+        mountBacked: resolveLocalPath == null,
         timestampMs: tsMs,
         destPath: dest,
       );
@@ -394,7 +396,7 @@ class ThumbnailQualityService {
     final videoPath = await _resolve(fileId, relPath);
     if (videoPath == null ||
         videoPath.isEmpty ||
-        !File(videoPath).existsSync()) {
+        !await File(videoPath).exists()) {
       return null;
     }
 
@@ -405,6 +407,7 @@ class ThumbnailQualityService {
     final dest = _candidatePath(fileId, timestampMs);
     final ok = await hostBridge.extractFrameAt(
       videoPath: videoPath,
+      mountBacked: resolveLocalPath == null,
       timestampMs: timestampMs,
       destPath: dest,
     );
@@ -468,11 +471,12 @@ class ThumbnailQualityService {
         final videoPath = await _resolve(fileId, relPath);
         if (videoPath == null ||
             videoPath.isEmpty ||
-            !File(videoPath).existsSync()) {
+            !await File(videoPath).exists()) {
           return null;
         }
         final ok = await hostBridge.extractFrameAt(
           videoPath: videoPath,
+          mountBacked: resolveLocalPath == null,
           timestampMs: timestampMs!,
           destPath: tmpPath,
         );

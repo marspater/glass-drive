@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import FlutterMacOS
 import Quartz
 import UniformTypeIdentifiers
@@ -130,6 +131,60 @@ final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
   }
 }
 
+// Keep potentially stalled network and FUSE reads away from local files.  The
+// mount table is read with MNT_NOWAIT so classification does not probe a mount.
+final class ThumbnailVideoLanes {
+  private let local: OperationQueue
+  private let mounted: OperationQueue
+  private let riskyMounts: () -> [String]
+
+  init(name: String, riskyMounts: @escaping () -> [String] = ThumbnailVideoLanes.currentRiskyMounts) {
+    local = HostBridgePlugin.makeLane("\(name).local", width: 2)
+    mounted = HostBridgePlugin.makeLane("\(name).mounted", width: 2)
+    self.riskyMounts = riskyMounts
+  }
+
+  func addOperation(
+    videoPath: String, mountBacked: Bool = false, _ operation: @escaping () -> Void
+  ) {
+    let path = URL(fileURLWithPath: videoPath).standardizedFileURL.path
+    let onRiskyMount = mountBacked || riskyMounts().contains { root in
+      let normalized = URL(fileURLWithPath: root).standardizedFileURL.path
+      return path == normalized || path.hasPrefix(normalized == "/" ? "/" : normalized + "/")
+    }
+    (onRiskyMount ? mounted : local).addOperation(operation)
+  }
+
+  func cancelAllOperations() {
+    local.cancelAllOperations()
+    mounted.cancelAllOperations()
+  }
+
+  static func currentRiskyMounts() -> [String] {
+    var mounts: UnsafeMutablePointer<statfs>?
+    let count = getmntinfo(&mounts, MNT_NOWAIT)
+    guard count > 0, let mounts else { return ["/"] }
+    return (0..<Int(count)).compactMap { index in
+      var entry = mounts[index]
+      let typeCapacity = MemoryLayout.size(ofValue: entry.f_fstypename)
+      let type = withUnsafePointer(to: &entry.f_fstypename) {
+        $0.withMemoryRebound(to: CChar.self, capacity: typeCapacity) {
+          String(cString: $0)
+        }
+      }
+      guard (entry.f_flags & UInt32(MNT_LOCAL)) == 0 || type.lowercased().contains("fuse") else {
+        return nil
+      }
+      let pathCapacity = MemoryLayout.size(ofValue: entry.f_mntonname)
+      return withUnsafePointer(to: &entry.f_mntonname) {
+        $0.withMemoryRebound(to: CChar.self, capacity: pathCapacity) {
+          String(cString: $0)
+        }
+      }
+    }
+  }
+}
+
 final class HostBridgePlugin: NSObject {
   static let methodChannelName = "drive_glass/host_bridge"
   static let accentEventChannelName = "drive_glass/accent_color"
@@ -143,10 +198,6 @@ final class HostBridgePlugin: NSObject {
   private let accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
   private let accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
   let quickLookController = QuickLookPreviewController()
-  // Three bounded lanes, split by what can stall. Reads off the cloud mount
-  // can block for minutes on an offline file, so they never share workers
-  // with `scoreThumbnail`, which only reads a local JPEG; and the sheet's
-  // `extractFrameAt` never waits behind background `sampleVideoFrames`.
   static func makeLane(_ name: String, width: Int) -> OperationQueue {
     let queue = OperationQueue()
     queue.name = name
@@ -154,11 +205,8 @@ final class HostBridgePlugin: NSObject {
     queue.maxConcurrentOperationCount = width
     return queue
   }
-  /// Background repair: `sampleVideoFrames` (mount reads).
-  let thumbnailQueue = makeLane("com.driveglass.thumbnail_quality", width: 2)
-  /// The sheet the user waits on: `extractFrameAt` (mount reads).
-  let frameExtractQueue = makeLane("com.driveglass.thumbnail_extract", width: 2)
-  /// Local JPEG scoring, for both of the above.
+  let thumbnailQueue = ThumbnailVideoLanes(name: "com.driveglass.thumbnail_quality")
+  let frameExtractQueue = ThumbnailVideoLanes(name: "com.driveglass.thumbnail_extract")
   let scoreQueue = makeLane("com.driveglass.thumbnail_score", width: 2)
   private var isDisposed = false
 
@@ -193,9 +241,9 @@ final class HostBridgePlugin: NSObject {
   func dispose() {
     guard !isDisposed else { return }
     isDisposed = true
-    for lane in [thumbnailQueue, frameExtractQueue, scoreQueue] {
-      lane.cancelAllOperations()
-    }
+    thumbnailQueue.cancelAllOperations()
+    frameExtractQueue.cancelAllOperations()
+    scoreQueue.cancelAllOperations()
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
     accentP3EventChannel.setStreamHandler(nil)
@@ -549,7 +597,9 @@ final class HostBridgePlugin: NSObject {
       let positions = (args["positions"] as? [NSNumber])?.map { $0.doubleValue }
         ?? (args["positions"] as? [Double])
         ?? ThumbnailQuality.defaultSamplePositions
-      thumbnailQueue.addOperation {
+      thumbnailQueue.addOperation(
+        videoPath: videoPath, mountBacked: args["mountBacked"] as? Bool ?? false
+      ) {
         let sampled = ThumbnailQuality.sampleVideoFrames(
           videoPath: videoPath,
           positions: positions,
@@ -572,7 +622,9 @@ final class HostBridgePlugin: NSObject {
         return
       }
       let timestampMs = (args["timestampMs"] as? NSNumber)?.intValue ?? 0
-      frameExtractQueue.addOperation {
+      frameExtractQueue.addOperation(
+        videoPath: videoPath, mountBacked: args["mountBacked"] as? Bool ?? false
+      ) {
         let extracted = ThumbnailQuality.extractFrameAt(
           videoPath: videoPath,
           timestampMs: timestampMs,

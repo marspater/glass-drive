@@ -336,6 +336,7 @@ class UploadService {
           'name': key,
           'taskKey': 'upload:$destFolderId/$key',
           'ids': value,
+          'originalIds': value,
           'phase': 'trashing',
         });
       }
@@ -363,7 +364,8 @@ class UploadService {
       }
 
       // Remove any replacement tx whose items were never trashed, and narrow
-      // partially trashed entries to only the IDs that actually moved to Trash.
+      // partially trashed entries to IDs that may need restoration. Keep the
+      // complete original set separately for identifying a landed upload.
       if (txIds.isNotEmpty) {
         final pending = _loadPending();
         var pendingChanged = false;
@@ -600,7 +602,10 @@ class UploadService {
       }
       // A same-name original still visible in the index is not proof that
       // the replacement landed. Only accept a different Drive item.
-      final originals = (entry['ids'] as List<Object?>? ?? const []).toSet();
+      // Older records may have had ids narrowed before a crash, so they cannot
+      // safely distinguish an untouched original from a new upload.
+      final originalIds = entry['originalIds'];
+      final originals = originalIds is List ? originalIds.toSet() : null;
       final alreadyIndexed = _db
           .select(
             'SELECT id FROM files WHERE parent_id = ? AND lower(name) = lower(?) '
@@ -614,7 +619,7 @@ class UploadService {
               entry['name'],
             ],
           )
-          .any((row) => !originals.contains(row['id']));
+          .any((row) => originals != null && !originals.contains(row['id']));
       if (state == null && alreadyIndexed) {
         changed = true;
         continue;

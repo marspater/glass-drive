@@ -532,6 +532,7 @@ class MacosHostBridge implements HostPlatformBridge {
   Future<VideoFrameSampleResult> sampleVideoFrames({
     required String videoPath,
     required String destPath,
+    bool mountBacked = false,
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
   }) async {
     if (!_useNativePlatformViews || videoPath.isEmpty || destPath.isEmpty) {
@@ -542,6 +543,7 @@ class MacosHostBridge implements HostPlatformBridge {
         'sampleVideoFrames',
         <String, dynamic>{
           'videoPath': videoPath,
+          'mountBacked': mountBacked,
           'positions': positions,
           'destPath': destPath,
         },
@@ -568,6 +570,7 @@ class MacosHostBridge implements HostPlatformBridge {
     required String videoPath,
     required int timestampMs,
     required String destPath,
+    bool mountBacked = false,
   }) async {
     if (!_useNativePlatformViews || videoPath.isEmpty || destPath.isEmpty) {
       return false;
@@ -577,6 +580,7 @@ class MacosHostBridge implements HostPlatformBridge {
         'extractFrameAt',
         <String, dynamic>{
           'videoPath': videoPath,
+          'mountBacked': mountBacked,
           'timestampMs': timestampMs,
           'destPath': destPath,
         },

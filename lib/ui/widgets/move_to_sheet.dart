@@ -88,19 +88,21 @@ class _MoveToSheetState extends State<MoveToSheet> {
     return result;
   }
 
-  void _focusEntry(String id) {
+  void _focusEntry(String id, {bool towardStart = false}) {
     setState(() => _focusedId = id);
     final fn = _focusNodeFor(id);
     if (fn.canRequestFocus) {
       fn.requestFocus();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || _focusedId != id) return;
       final ctx = fn.context;
       if (ctx != null) {
         Scrollable.ensureVisible(
           ctx,
-          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          alignmentPolicy: towardStart
+              ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+              : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
         );
       }
     });
@@ -113,7 +115,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
     final nextIdx = currentIdx < 0
         ? (delta > 0 ? 0 : entries.length - 1)
         : (currentIdx + delta).clamp(0, entries.length - 1);
-    _focusEntry(entries[nextIdx].node.id);
+    _focusEntry(entries[nextIdx].node.id, towardStart: delta < 0);
   }
 
   void _handleArrowRight() {
@@ -121,7 +123,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
     if (entries.isEmpty) return;
     final currentIdx = entries.indexWhere((e) => e.node.id == _focusedId);
     if (currentIdx < 0) {
-      _focusEntry(entries.first.node.id);
+      _focusEntry(entries.first.node.id, towardStart: true);
       return;
     }
     final entry = entries[currentIdx];
@@ -138,14 +140,14 @@ class _MoveToSheetState extends State<MoveToSheet> {
     if (entries.isEmpty) return;
     final currentIdx = entries.indexWhere((e) => e.node.id == _focusedId);
     if (currentIdx < 0) {
-      _focusEntry(entries.first.node.id);
+      _focusEntry(entries.first.node.id, towardStart: true);
       return;
     }
     final entry = entries[currentIdx];
     if (_open.contains(entry.node.id) && entry.node.children.isNotEmpty) {
       setState(() => _open.remove(entry.node.id));
     } else if (entry.parentId != null) {
-      _focusEntry(entry.parentId!);
+      _focusEntry(entry.parentId!, towardStart: true);
     }
   }
 
@@ -313,7 +315,9 @@ class _MoveToSheetState extends State<MoveToSheet> {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): _handleArrowLeft,
         const SingleActivator(LogicalKeyboardKey.home): () {
           final entries = _visibleEntries();
-          if (entries.isNotEmpty) _focusEntry(entries.first.node.id);
+          if (entries.isNotEmpty) {
+            _focusEntry(entries.first.node.id, towardStart: true);
+          }
         },
         const SingleActivator(LogicalKeyboardKey.end): () {
           final entries = _visibleEntries();

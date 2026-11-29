@@ -1002,16 +1002,21 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       // A view fading out takes no clicks or keys, so a confirmation in it
       // cannot fire after the section changed. Every child gets the same
       // wrapper, keyed like the child, so the outgoing one keeps its State.
-      layoutBuilder: (current, previous) => Stack(
-        alignment: Alignment.center,
-        children: <Widget>[
-          for (final child in previous) _inputGate(child, active: false),
-          if (current != null) _inputGate(current, active: true),
-        ],
-      ),
+      layoutBuilder: _inputGatedSwitcherLayout,
       child: content,
     );
   }
+
+  static Widget _inputGatedSwitcherLayout(
+    Widget? current,
+    List<Widget> previous,
+  ) => Stack(
+    alignment: Alignment.center,
+    children: <Widget>[
+      for (final child in previous) _inputGate(child, active: false),
+      if (current != null) _inputGate(current, active: true),
+    ],
+  );
 
   static Widget _inputGate(Widget child, {required bool active}) {
     return IgnorePointer(
@@ -1528,8 +1533,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                   child: child,
                                                 ),
                                               ),
-                                        // The switcher's Stack is loose: without a
-                                        // height the panel shrinks to its content.
+                                        layoutBuilder:
+                                            _inputGatedSwitcherLayout,
                                         child: details == null
                                             ? const SizedBox.shrink(
                                                 key: ValueKey<String>(

@@ -83,6 +83,42 @@ void main() {
         ),
       );
 
+  testWidgets('Home reveals the root after End scrolls a long tree', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MoveToSheet(
+            hostBridge: FakeHostPlatformBridge(),
+            root: FolderNode(
+              id: 'root',
+              name: 'My Drive',
+              children: [
+                for (var i = 0; i < 40; i++)
+                  FolderNode(id: 'folder_$i', name: 'Folder $i'),
+              ],
+            ),
+            onMove: (_) {},
+            onCancel: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('move_to_node_root')));
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.pumpAndSettle();
+    final scroll = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    expect(scroll.pixels, greaterThan(0));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pumpAndSettle();
+    expect(scroll.pixels, 0);
+  });
+
   testWidgets('tree rows expose their expanded state to VoiceOver', (
     tester,
   ) async {

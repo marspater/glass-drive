@@ -344,6 +344,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   Future<VideoFrameSampleResult> sampleVideoFrames({
     required String videoPath,
     required String destPath,
+    bool mountBacked = false,
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
   }) async {
     sampledVideoFrameCalls.add((
@@ -368,6 +369,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     required String videoPath,
     required int timestampMs,
     required String destPath,
+    bool mountBacked = false,
   }) async {
     extractedFrameCalls.add((
       videoPath: videoPath,

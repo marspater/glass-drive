@@ -494,6 +494,89 @@ void main() {
     expect(recoveredSvc.pendingRestorationIds, isEmpty);
   });
 
+  test(
+    'recovery does not mistake an untouched duplicate for the upload',
+    () async {
+      db.execute(
+        "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES ('E3', 'A.mov', 'F1', 'Work/A.mov', 1, 0)",
+      );
+      svc.dispose();
+      svc = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings,
+        trashExisting: (id) async {
+          if (id == 'E3') throw const ReplaceTrashNotStarted('not started');
+          db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+        },
+        restoreExisting: (ids) async => restored.addAll(ids),
+        kickSync: () async => true,
+      );
+      await svc.plan(
+        [local('A.mov')],
+        'F1',
+        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      );
+      final entries = jsonDecode(
+        db
+                .select(
+                  "SELECT value FROM meta WHERE key = 'upload_replace_pending'",
+                )
+                .single['value']
+            as String,
+      ) as List;
+      final entry = entries.single as Map<String, dynamic>;
+      expect(entry['ids'], ['E1']);
+      expect(entry['originalIds'], containsAll(['E1', 'E3']));
+      // Simulate the crash after narrowing restoration IDs but before enqueue.
+      entry['phase'] = 'trashing';
+      entry.remove('taskId');
+      db.execute(
+        "UPDATE meta SET value = ? WHERE key = 'upload_replace_pending'",
+        [jsonEncode(entries)],
+      );
+      svc.dispose();
+      final freshTasks = TaskCentre(
+        runners: [FakeRunner(TransferRunner.uploadKind)],
+      );
+      addTearDown(freshTasks.dispose);
+      final recovered = UploadService(
+        db: db,
+        tasks: freshTasks,
+        settings: () => settings,
+        trashExisting: (id) async {},
+        restoreExisting: (ids) async => restored.addAll(ids),
+        kickSync: () async => true,
+      );
+      addTearDown(recovered.dispose);
+      await recovered.reconcilePendingReplacements();
+      expect(restored, ['E1']);
+    },
+  );
+
+  test('legacy narrowed journal restores even with a same-name item', () async {
+    db.execute("UPDATE files SET trashed = 1 WHERE id = 'E1'");
+    db.execute(
+      "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES ('E3', 'A.mov', 'F1', 'Work/A.mov', 1, 0)",
+    );
+    db.execute(
+      "INSERT OR REPLACE INTO meta(key, value) VALUES('upload_replace_pending', ?)",
+      [
+        jsonEncode([
+          {
+            'txId': 'old',
+            'destFolderId': 'F1',
+            'name': 'A.mov',
+            'ids': ['E1'],
+            'phase': 'trashing',
+          },
+        ]),
+      ],
+    );
+    await svc.reconcilePendingReplacements();
+    expect(restored, ['E1']);
+  });
+
   test('failed upload restoration notifies user, retains ids, and succeeds on retry', () async {
     svc.dispose();
     var shouldFailRestore = true;

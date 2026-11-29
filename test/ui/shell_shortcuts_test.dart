@@ -402,6 +402,27 @@ void main() {
     expect(cleanup, findsNothing);
   });
 
+  testWidgets('closing File Details disables Trash while the panel fades', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    c.showDetails();
+    await tester.pumpAndSettle();
+
+    final trash = find.byKey(const Key('details_trash'));
+    final point = tester.getCenter(trash);
+    await tester.tap(find.byKey(const Key('file_details_close')));
+    await tester.pump();
+    expect(trash, findsOneWidget);
+
+    await tester.tapAt(point);
+    await tester.pump();
+    expect(ops.calls, isEmpty);
+    await tester.pumpAndSettle();
+    expect(trash, findsNothing);
+  });
+
   testWidgets('F-08: toasts paint above the modal scrim', (tester) async {
     await pumpShell(tester);
     c.toggleSettings();
