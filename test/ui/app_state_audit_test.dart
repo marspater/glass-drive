@@ -275,7 +275,7 @@ void main() {
     expect(await c.pickCustomThumbnailImage(), isNull);
     expect(
       c.app.toasts.value.map((t) => t.message),
-      contains('Choose a JPEG or PNG image under 20 MB'),
+      contains('Choose a JPEG, PNG or HEIC image under 20 MB'),
     );
 
     final dir = Directory.systemTemp.createTempSync('gd_thumb_');

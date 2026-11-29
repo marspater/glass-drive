@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/core/platform/macos_mount_controller.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/drive_api_client.dart';
 import 'package:drive_glass/data/drive_library_service_impl.dart';
@@ -179,8 +180,8 @@ void main() {
       expect(messages.single, contains('gone.mov'));
     });
 
-    test('a replace whose trash fails leaves no pending transaction', () async {
-      trash = (_) async => throw StateError('offline');
+    test('a replace whose trash never started leaves no pending transaction', () async {
+      trash = (_) async => throw const ReplaceTrashNotStarted('gone');
       final out = await svc.plan(
         [local('a.mov')],
         'F1',
@@ -191,9 +192,24 @@ void main() {
       expect(pending(), isEmpty);
     });
 
-    test('a partly failed replace keeps only the ids that reached Trash', () async {
+    test('a replace whose trash may have landed stays restorable', () async {
+      // e.g. Drive applied the trash but the reply or settle failed.
+      trash = (_) async => throw StateError('lost reply');
+      final out = await svc.plan(
+        [local('a.mov')],
+        'F1',
+        (_) async => (action: UploadConflictAction.replace, applyToAll: false),
+      );
+      final tx = out.single.args['replacementTxId'];
+      expect(tx, isNotNull);
+      expect(out.single.args['replaced'], ['A1', 'A2']);
+      expect(pending().single['txId'], tx);
+      expect(pending().single['ids'], ['A1', 'A2']);
+    });
+
+    test('a partly failed replace keeps only the ids that may be in Trash', () async {
       trash = (id) async {
-        if (id == 'A2') throw StateError('offline');
+        if (id == 'A2') throw const ReplaceTrashNotStarted('gone');
       };
       final out = await svc.plan(
         [local('a.mov')],
@@ -246,6 +262,11 @@ void main() {
       expect(
         await svc.setCustomThumbnail('v1', sourceImagePath: src.path),
         isNull,
+      );
+      // Scored before the rename, under a name ImageIO reads as a JPEG.
+      expect(
+        bridge.scoredThumbnailPaths.single,
+        allOf(endsWith('.jpg'), isNot(existing.path)),
       );
       expect(existing.readAsBytesSync(), [0xFF, 0xD8, 0xFF, 1]);
       expect(leftovers(), isEmpty);
@@ -316,6 +337,27 @@ void main() {
       hashes['sha256'],
       'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
     );
+  });
+
+  test('Reset to defaults keeps the Drive identity on disk', () async {
+    final ctl = MacosMountController(homeDir: tmp.path);
+    final saved = RcloneBackendSettings.defaults(homeDir: tmp.path).copyWith(
+      remoteName: 'work',
+      rcloneConfigPath: p.join(tmp.path, 'work.conf'),
+      bwLimit: '9M',
+    );
+    File(ctl.settingsFilePath)
+      ..createSync(recursive: true)
+      ..writeAsStringSync(jsonEncode(saved.toJson()));
+
+    final reset = await ctl.resetSettingsToDefaults();
+    final loaded = await ctl.loadSettings();
+    final defaults = RcloneBackendSettings.defaults(homeDir: tmp.path);
+    for (final s in [reset, loaded]) {
+      expect(s.remoteName, 'work');
+      expect(s.rcloneConfigPath, p.join(tmp.path, 'work.conf'));
+      expect(s.bwLimit, defaults.bwLimit);
+    }
   });
 
   group('BUG-08 batched subfolder counts', () {

@@ -415,7 +415,9 @@ class ThumbnailQualityService {
     }
 
     final destPath = p.join(thumbsDirPath, '$fileId.jpg');
-    final tmpPath = p.join(thumbsDirPath, '.$fileId.custom.jpg.tmp');
+    // Ends in .jpg so the scorer sees an image type; the leading dot keeps
+    // the cache prune and cleanup scans away from it.
+    final tmpPath = p.join(thumbsDirPath, '.$fileId.custom.tmp.jpg');
     final tmpFile = File(tmpPath);
 
     try {

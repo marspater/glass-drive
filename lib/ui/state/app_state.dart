@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection' show Queue;
 import 'dart:io';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -2581,18 +2582,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return node?.relPath ?? '';
   }
 
-  Future<void> pickAndUploadFiles({bool allowDirectories = false}) async {
-    final picked = await hostBridge.pickFilesForUpload(
-      allowDirectories: allowDirectories,
-    );
-    if (_disposed || picked.isEmpty) return;
-    if (uploads != null) {
-      await uploadItems(paths: picked);
-      return;
-    }
-    await handleDroppedFiles(picked);
-  }
-
   Future<String?> pickDownloadDirectory() async {
     final picked = await hostBridge.pickDownloadDirectory();
     if (_disposed || picked == null || picked.isEmpty) return null;
@@ -3238,17 +3227,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<RcloneBackendSettings?> resetBackendSettingsToDefaults() async {
-    if (!_allowsBackendIdentity(RcloneBackendSettings.defaults())) {
-      _reportBackendIdentityChange();
-      return null;
-    }
     return _runMountSettingsOp<RcloneBackendSettings?>(null, () async {
         if (_isResettingSettings) return null;
         _isResettingSettings = true;
         _notify();
         try {
-          final defaults = await mountController.resetSettingsToDefaults();
+          // The controller keeps the remote and rclone.conf on disk; while
+          // file services are live, memory keeps them too.
+          var defaults = await mountController.resetSettingsToDefaults();
           if (_disposed) return null;
+          if (_files != null) {
+            defaults = defaults.copyWith(
+              remoteName: _backendSettings.remoteName,
+              rcloneConfigPath: _backendSettings.rcloneConfigPath,
+            );
+          }
           _settingsToken++;
           _backendSettings = defaults;
           libraryService.updateBackendSettings(defaults);
@@ -4098,7 +4091,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<String?> pickCustomThumbnailImage() async {
     final override = chooseCustomThumbnailImage;
     if (override != null) return override();
-    final path = await _chooseImage();
+    final String? path;
+    try {
+      path = await _chooseImage();
+    } on PlatformException catch (e) {
+      // The picker could not read or convert the image; cancel stays null.
+      if (!_disposed) {
+        showToast(e.message ?? 'Could not read the image', isError: true);
+      }
+      return null;
+    }
     if (path == null || _disposed) return null;
     final stat = File(path).statSync();
     // The native picker hands back the original JPEG (any of its extensions)
@@ -4107,7 +4109,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (stat.type != FileSystemEntityType.file ||
         !types.contains(p.extension(path).toLowerCase()) ||
         stat.size > 20 * 1024 * 1024) {
-      showToast('Choose a JPEG or PNG image under 20 MB', isError: true);
+      showToast('Choose a JPEG, PNG or HEIC image under 20 MB', isError: true);
       return null;
     }
     return path;

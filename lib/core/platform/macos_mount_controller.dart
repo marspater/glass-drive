@@ -816,7 +816,13 @@ class MacosMountController implements MountController {
 
   @override
   Future<RcloneBackendSettings> resetSettingsToDefaults() async {
-    final defaults = RcloneBackendSettings.defaults(homeDir: _homeDir);
+    // The library and task journal belong to one Drive account: a reset
+    // keeps the remote and rclone.conf and resets everything else.
+    final current = await loadSettings();
+    final defaults = RcloneBackendSettings.defaults(homeDir: _homeDir).copyWith(
+      remoteName: current.remoteName,
+      rcloneConfigPath: current.rcloneConfigPath,
+    );
     await _writeFileAtomically(
       File(settingsFilePath),
       const JsonEncoder.withIndent('  ').convert(defaults.toJson()),

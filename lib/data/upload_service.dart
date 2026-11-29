@@ -21,6 +21,17 @@ enum UploadConflictAction { keepBoth, replace, skip }
 
 typedef UploadConflictChoice = ({UploadConflictAction action, bool applyToAll});
 
+/// What `trashExisting` throws when the trash certainly never reached Drive,
+/// so a replace may drop that id from its recovery record. Any other error
+/// may follow a trash that landed, and keeps the id restorable.
+class ReplaceTrashNotStarted implements Exception {
+  const ReplaceTrashNotStarted(this.cause);
+  final Object cause;
+
+  @override
+  String toString() => 'Move to Trash not started: $cause';
+}
+
 class UploadConflict {
   const UploadConflict({
     required this.name,
@@ -339,9 +350,14 @@ class UploadService {
           try {
             await _trashExisting(id);
             (replaced[key] ??= []).add(id);
+          } on ReplaceTrashNotStarted {
+            // Nothing reached Drive. The upload's stat check then fails it
+            // with "already exists", so it never leaves two items of one name.
           } catch (_) {
-            // The upload's stat check then fails it with "already exists", so
-            // a failed trash never leaves two items of one name.
+            // The trash may have landed (lost reply, failed settle): keep
+            // the id so a failed upload restores it. Restoring an item that
+            // is not in the Trash is a no-op.
+            (replaced[key] ??= []).add(id);
           }
         }
       }

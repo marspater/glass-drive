@@ -590,7 +590,11 @@ class FakeMountController implements MountController {
   @override
   Future<RcloneBackendSettings> resetSettingsToDefaults() async {
     resetDefaultsCalls++;
-    settings = RcloneBackendSettings.defaults();
+    // Like MacosMountController: the Drive identity survives a reset.
+    settings = RcloneBackendSettings.defaults().copyWith(
+      remoteName: settings.remoteName,
+      rcloneConfigPath: settings.rcloneConfigPath,
+    );
     return settings;
   }
 

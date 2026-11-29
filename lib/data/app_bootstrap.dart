@@ -61,7 +61,14 @@ FileServices buildFileServices({
     settings: () => c.backendSettings,
     // Replace uploads only once Drive has the old item in the Trash.
     trashExisting: (id) async {
-      if (!await (await ops.trash([id], undoable: false)).settled) {
+      final OpResult op;
+      try {
+        op = await ops.trash([id], undoable: false);
+      } on FileOpException catch (e) {
+        // Refused before anything was journaled or sent to Drive.
+        throw ReplaceTrashNotStarted(e);
+      }
+      if (!await op.settled) {
         throw StateError('Could not move the existing item to Trash');
       }
     },
