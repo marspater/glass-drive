@@ -368,8 +368,11 @@ void main() {
 
   test('two items of one name, or one in flight, get free names', () async {
     final first = await svc.plan([local('x.mov')], 'F1', never);
+    final other = File('${dir.path}/other/x.mov')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(<int>[1]);
     final out = await svc.plan(
-      [local('x.mov'), '${dir.path}/other/x.mov'],
+      [local('x.mov'), other.path],
       'F1',
       never,
     );

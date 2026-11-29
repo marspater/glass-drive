@@ -422,23 +422,19 @@ class LibraryDatabase {
               [targetFolder],
             );
             if (subRows.isNotEmpty) {
+              // One query per kind instead of two per subfolder; a file counts
+              // when it is a direct child or its rel_path sits under the folder.
+              const subtreeJoin =
+                  'folders sf JOIN files f ON (f.parent_id = sf.id OR '
+                  "(f.rel_path != '' AND "
+                  "instr(f.rel_path, COALESCE(sf.rel_path, '') || '/') = 1))";
+              const subfolderWhere =
+                  'sf.parent_id = ? AND sf.in_my_drive = 1 AND sf.trashed = 0 '
+                  'AND f.in_my_drive = 1';
               final countBySubfolder = <String, int>{};
               for (final r in db.select(
-                '''
-                WITH RECURSIVE sub_tree(sf_id, folder_id) AS (
-                  SELECT id, id FROM folders
-                  WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0
-                  UNION
-                  SELECT st.sf_id, c.id FROM folders c
-                  JOIN sub_tree st ON c.parent_id = st.folder_id
-                  WHERE c.in_my_drive = 1 AND c.trashed = 0
-                )
-                SELECT st.sf_id, COUNT(f.id) AS c
-                FROM sub_tree st
-                JOIN files f ON f.parent_id = st.folder_id
-                WHERE f.in_my_drive = 1 AND $live
-                GROUP BY st.sf_id
-                ''',
+                'SELECT sf.id AS sf_id, COUNT(f.id) AS c FROM $subtreeJoin '
+                'WHERE $subfolderWhere AND $live GROUP BY sf.id',
                 [targetFolder],
               )) {
                 countBySubfolder[r['sf_id'] as String] = (r['c'] as int?) ?? 0;
@@ -446,28 +442,12 @@ class LibraryDatabase {
 
               final previewsBySubfolder = <String, List<String>>{};
               for (final r in db.select(
-                '''
-                WITH RECURSIVE sub_tree(sf_id, folder_id) AS (
-                  SELECT id, id FROM folders
-                  WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0
-                  UNION
-                  SELECT st.sf_id, c.id FROM folders c
-                  JOIN sub_tree st ON c.parent_id = st.folder_id
-                  WHERE c.in_my_drive = 1 AND c.trashed = 0
-                ),
-                ranked AS (
-                  SELECT st.sf_id, f.id AS file_id,
-                         ROW_NUMBER() OVER (
-                           PARTITION BY st.sf_id
-                           ORDER BY f.modified_time DESC
-                         ) AS rn
-                  FROM sub_tree st
-                  JOIN files f ON f.parent_id = st.folder_id
-                  JOIN file_local l ON l.file_id = f.id
-                  WHERE f.in_my_drive = 1 AND $live AND l.thumb_status = 'ok'
-                )
-                SELECT sf_id, file_id FROM ranked WHERE rn <= 4 ORDER BY sf_id, rn
-                ''',
+                'SELECT sf_id, file_id FROM ('
+                'SELECT sf.id AS sf_id, f.id AS file_id, ROW_NUMBER() OVER '
+                '(PARTITION BY sf.id ORDER BY f.modified_time DESC) AS rn '
+                'FROM $subtreeJoin LEFT JOIN file_local l ON l.file_id = f.id '
+                "WHERE $subfolderWhere AND $live AND $_thumbStatus = 'ok'"
+                ') WHERE rn <= 4 ORDER BY sf_id, rn',
                 [targetFolder],
               )) {
                 (previewsBySubfolder[r['sf_id'] as String] ??= <String>[])
@@ -544,20 +524,16 @@ class LibraryDatabase {
                 );
                 if (trashSubRows.isNotEmpty) {
                   final trashCounts = <String, int>{};
-                  for (final r in db.select('''
-                    WITH RECURSIVE trash_tree(sf_id, folder_id) AS (
-                      SELECT id, id FROM folders
-                      WHERE trashed = 1
-                        AND (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM folders WHERE trashed = 1))
-                      UNION
-                      SELECT tt.sf_id, c.id FROM folders c
-                      JOIN trash_tree tt ON c.parent_id = tt.folder_id
-                    )
-                    SELECT tt.sf_id, COUNT(f.id) AS c
-                    FROM trash_tree tt
-                    JOIN files f ON f.parent_id = tt.folder_id
-                    GROUP BY tt.sf_id
-                  ''')) {
+                  // Same predicate as the old per-folder count, in one query.
+                  for (final r in db.select(
+                    'SELECT sf.id AS sf_id, COUNT(f.id) AS c FROM folders sf '
+                    'JOIN files f ON (f.parent_id = sf.id OR '
+                    "(f.rel_path != '' AND "
+                    "instr(f.rel_path, COALESCE(sf.rel_path, '') || '/') = 1)) "
+                    'WHERE sf.trashed = 1 AND (sf.parent_id IS NULL OR '
+                    'sf.parent_id NOT IN (SELECT id FROM folders WHERE trashed = 1)) '
+                    'GROUP BY sf.id',
+                  )) {
                     trashCounts[r['sf_id'] as String] = (r['c'] as int?) ?? 0;
                   }
                   for (final sf in trashSubRows) {

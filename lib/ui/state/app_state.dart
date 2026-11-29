@@ -227,19 +227,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     T disposedValue,
     Future<T> Function() action,
   ) async {
-    while (_mountSettingsLocked && !_disposed) {
+    if (_mountSettingsLocked) {
+      // FIFO: the releasing op hands the lock straight to this waiter.
       final waiter = Completer<void>();
       _mountSettingsWaiters.addLast(waiter);
       await waiter.future;
+    } else {
+      _mountSettingsLocked = true;
     }
-    if (_disposed) return disposedValue;
-    _mountSettingsLocked = true;
     try {
+      if (_disposed) return disposedValue;
       return await action();
     } finally {
-      _mountSettingsLocked = false;
       if (_mountSettingsWaiters.isNotEmpty) {
         _mountSettingsWaiters.removeFirst().complete();
+      } else {
+        _mountSettingsLocked = false;
       }
     }
   }
@@ -859,12 +862,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     files.uploads?.dispose();
     files.ops.dispose();
     files.drive?.close();
-  }
-
-  void _rebuildFileServices() {
-    if (_disposed || createFileServices == null) return;
-    _disposeFileServices();
-    _attachFileServices();
   }
 
   Future<void> _recoverOps() async {
@@ -1825,21 +1822,34 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  // File services and their recovery journal are bound to the identity
+  // selected at startup. Remounting a different remote while they are live
+  // can send a queued mutation to the wrong account.
+  bool _allowsBackendIdentity(RcloneBackendSettings next) {
+    if (_files == null) return true;
+    return next.remoteName.trim() == _backendSettings.remoteName.trim() &&
+        next.rcloneConfigPath == _backendSettings.rcloneConfigPath;
+  }
+
+  void _reportBackendIdentityChange() {
+    showToast(
+      'Changing Drive accounts requires an isolated library and task journal. '
+      'Live account changes are not supported.',
+      isError: true,
+    );
+  }
+
   Future<void> loadBackendSettings() async {
     final token = ++_settingsToken;
     try {
       final loaded = await mountController.loadSettings();
       if (_disposed || token != _settingsToken) return;
-      final previous = _backendSettings;
-      final accountChanged =
-          previous.remoteName.trim() != loaded.remoteName.trim() ||
-          previous.rcloneConfigPath != loaded.rcloneConfigPath;
+      if (!_allowsBackendIdentity(loaded)) {
+        _reportBackendIdentityChange();
+        return;
+      }
       _backendSettings = loaded;
       libraryService.updateBackendSettings(loaded);
-      if (accountChanged && _files != null) {
-        _driveQuota = null;
-        _rebuildFileServices();
-      }
       taskCentre.setTransferCap(loaded.maxConcurrentDownloads);
       _notify();
     } catch (e) {
@@ -3158,6 +3168,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       showToast(validationError, isError: true);
       return null;
     }
+    if (!_allowsBackendIdentity(settings)) {
+      _reportBackendIdentityChange();
+      return null;
+    }
     return _runMountSettingsOp<MountApplyResult?>(null, () async {
       if (_isApplyingSettings) return null;
       _isApplyingSettings = true;
@@ -3179,16 +3193,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _resumeEjectedTransfers(result.status);
         if (result.success) {
           final previous = _backendSettings;
-          final accountChanged =
-              previous.remoteName.trim() != settings.remoteName.trim() ||
-              previous.rcloneConfigPath != settings.rcloneConfigPath;
           _settingsToken++; // a slower load started earlier must not win
           _backendSettings = settings;
           libraryService.updateBackendSettings(settings);
-          if (accountChanged) {
-            _driveQuota = null;
-            _rebuildFileServices();
-          }
           taskCentre.setTransferCap(settings.maxConcurrentDownloads);
           if (result.remounted) {
             showToast('Settings applied and RcloneDrive remounted');
@@ -3230,25 +3237,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
-  Future<RcloneBackendSettings?> resetBackendSettingsToDefaults() =>
-      _runMountSettingsOp<RcloneBackendSettings?>(null, () async {
+  Future<RcloneBackendSettings?> resetBackendSettingsToDefaults() async {
+    if (!_allowsBackendIdentity(RcloneBackendSettings.defaults())) {
+      _reportBackendIdentityChange();
+      return null;
+    }
+    return _runMountSettingsOp<RcloneBackendSettings?>(null, () async {
         if (_isResettingSettings) return null;
         _isResettingSettings = true;
         _notify();
         try {
-          final previous = _backendSettings;
           final defaults = await mountController.resetSettingsToDefaults();
           if (_disposed) return null;
-          final accountChanged =
-              previous.remoteName.trim() != defaults.remoteName.trim() ||
-              previous.rcloneConfigPath != defaults.rcloneConfigPath;
           _settingsToken++;
           _backendSettings = defaults;
           libraryService.updateBackendSettings(defaults);
-          if (accountChanged) {
-            _driveQuota = null;
-            _rebuildFileServices();
-          }
           taskCentre.setTransferCap(defaults.maxConcurrentDownloads);
           _lastApplyResult = null;
           showToast('Reset backend settings to defaults');
@@ -3269,6 +3272,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           }
         }
       });
+  }
 
   Future<bool> updateMountHost(String newHost) async {
     final trimmed = newHost.trim();
@@ -3287,6 +3291,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       try {
         // Same path as Apply: pause running transfers if rclone restarts.
         final current = await mountController.loadSettings();
+        if (_disposed) return false;
+        if (!_allowsBackendIdentity(current)) {
+          _reportBackendIdentityChange();
+          return false;
+        }
         final nextSettings = current.copyWith(mountHost: trimmed);
         final result = await mountController.applySettingsAndRemount(
           nextSettings,
@@ -4092,7 +4101,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final path = await _chooseImage();
     if (path == null || _disposed) return null;
     final stat = File(path).statSync();
-    const types = <String>{'.jpg', '.jpeg', '.png'};
+    // The native picker hands back the original JPEG (any of its extensions)
+    // or a transcoded `.jpg`; setCustomThumbnail refuses non-JPEG bytes.
+    const types = <String>{'.jpg', '.jpeg', '.jpe', '.png'};
     if (stat.type != FileSystemEntityType.file ||
         !types.contains(p.extension(path).toLowerCase()) ||
         stat.size > 20 * 1024 * 1024) {

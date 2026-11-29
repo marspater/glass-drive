@@ -185,6 +185,25 @@ void main() {
     expect(titles, contains('Upload Complete'));
   });
 
+  testWidgets('live file services reject a different Drive identity', (
+    tester,
+  ) async {
+    await start(tester);
+    final original = c.backendSettings;
+    final next = original.copyWith(remoteName: 'another-account');
+    expect(await c.applyBackendSettingsAndRemount(next), isNull);
+    expect(c.backendSettings.remoteName, original.remoteName);
+    expect(
+      c.app.toasts.value.map((t) => t.message),
+      contains(contains('Live account changes are not supported')),
+    );
+    final config = original.copyWith(
+      rcloneConfigPath: '/tmp/other-rclone.conf',
+    );
+    expect(await c.applyBackendSettingsAndRemount(config), isNull);
+    expect(c.backendSettings.rcloneConfigPath, original.rcloneConfigPath);
+  });
+
   testWidgets('S-12: a slow settings load does not undo an Apply', (
     tester,
   ) async {

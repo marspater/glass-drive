@@ -2189,14 +2189,24 @@ class FakeUploads implements UploadService {
 
 /// Sharing calls of [DriveApiClient], in memory.
 class FakeShareDrive implements DriveApiClient {
+  int closeCalls = 0;
+
+  @override
+  void close() => closeCalls++;
+
   @override
   Future<bool> isFolderEmpty(String folderId) async => true;
 
   /// Live Drive state by id; ids not listed are present and not trashed.
   final Map<String, DriveItemState?> items = <String, DriveItemState?>{};
 
+  /// When set, [get] throws it.
+  Object? getError;
+
   @override
-  Future<DriveItemState?> get(String fileId) async => items.containsKey(fileId)
+  Future<DriveItemState?> get(String fileId) async {
+    if (getError case final e?) throw e;
+    return items.containsKey(fileId)
       ? items[fileId]
       : const DriveItemState(
           name: '',
@@ -2204,6 +2214,8 @@ class FakeShareDrive implements DriveApiClient {
           trashed: false,
           starred: false,
         );
+  }
+
   final Map<String, List<DrivePermission>> people =
       <String, List<DrivePermission>>{};
   final List<String> calls = <String>[];

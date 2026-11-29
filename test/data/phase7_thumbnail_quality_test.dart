@@ -285,7 +285,7 @@ void main() {
       return true;
     };
     bridge.onScoreThumbnail = (path) {
-      final content = File(path).readAsStringSync();
+      final content = String.fromCharCodes(File(path).readAsBytesSync());
       return ThumbnailScoreResult(
         score: content == 'frame_5000' ? 0.95 : 0.72,
         isBad: false,
@@ -308,15 +308,16 @@ void main() {
     expect(updatedThumbs, ['v_custom']);
 
     // Custom image picker path
+    final coverBytes = <int>[0xFF, 0xD8, 0xFF, ...'custom_cover'.codeUnits];
     final customImg = File(p.join(tmp.path, 'custom_cover.jpg'))
-      ..writeAsStringSync('custom_cover_bytes');
+      ..writeAsBytesSync(coverBytes);
     final fromFile = await svc.setCustomThumbnail(
       'v_custom',
       sourceImagePath: customImg.path,
     );
     expect(
-      File(p.join(thumbsDir, 'v_custom.jpg')).readAsStringSync(),
-      'custom_cover_bytes',
+      File(p.join(thumbsDir, 'v_custom.jpg')).readAsBytesSync(),
+      coverBytes,
     );
     expect(fromFile?.thumbStatus, 'ok');
     expect(updatedThumbs, ['v_custom', 'v_custom']);

@@ -122,6 +122,10 @@ class CommandMenuState {
     required this.smartFolderSignature,
   });
 
+  // Without an UploadService a paste still relinks or copies into the mount.
+  static bool _pasteAllowed(GalleryController controller) =>
+      controller.uploads == null || controller.uploadRefusal == null;
+
   factory CommandMenuState.fromController(GalleryController controller) {
     final inBrowser = controller.activeSection == WorkspaceSection.browser;
     final selected = inBrowser ? controller.selectedVideo : null;
@@ -159,7 +163,7 @@ class CommandMenuState {
           controller.fileOps != null &&
           controller.query.scope != LibraryScope.trash,
       canNewFolder: inBrowser && controller.newFolderRefusal == null,
-      canPasteFiles: inBrowser && controller.uploadRefusal == null,
+      canPasteFiles: inBrowser && _pasteAllowed(controller),
       scope: controller.query.scope,
       recursive: controller.query.recursive,
       foldersFirst: controller.foldersFirst,
@@ -494,7 +498,7 @@ class CommandRegistry {
   void _pasteFiles() {
     if (isEditingText() ||
         controller.activeSection != WorkspaceSection.browser ||
-        controller.uploadRefusal != null) {
+        !CommandMenuState._pasteAllowed(controller)) {
       return;
     }
     unawaited(controller.pasteFilesFromPasteboard());

@@ -424,6 +424,8 @@ class ThumbnailQualityService {
         if (!src.existsSync()) {
           throw FileSystemException('Custom thumbnail not found', sourceImagePath);
         }
+        // The cache file is always `<id>.jpg`; the picker transcodes to JPEG.
+        if (!_isJpeg(src)) return null;
         await src.copy(tmpPath);
       } else {
         final row = withSqliteBusyRetry(
@@ -507,6 +509,20 @@ class ThumbnailQualityService {
     } on FileSystemException {
       // Ignore cleanup errors.
     }
+  }
+}
+
+/// Whether [file] starts with the JPEG SOI marker (FF D8 FF).
+bool _isJpeg(File file) {
+  final raf = file.openSync();
+  try {
+    final head = raf.readSync(3);
+    return head.length == 3 &&
+        head[0] == 0xFF &&
+        head[1] == 0xD8 &&
+        head[2] == 0xFF;
+  } finally {
+    raf.closeSync();
   }
 }
 

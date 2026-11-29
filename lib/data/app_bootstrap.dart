@@ -216,6 +216,8 @@ class AppBootstrap {
           taskDb != null && opRunner != null && lib is DriveLibraryServiceImpl
           ? () {
               final s = controller.backendSettings;
+              // Built once: AppState refuses a remote or rclone.conf change
+              // while these services are live, so the identity stays fixed.
               final drive = DriveApiClient(
                 tokens: tokens = GoogleTokenManager(
                   rcloneConfPath: s.rcloneConfigPath,
