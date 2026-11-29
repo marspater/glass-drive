@@ -1,3 +1,7 @@
+// The mount script is zsh for macOS launchd; its checks run /bin/zsh.
+@TestOn('mac-os')
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
