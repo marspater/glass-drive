@@ -10,6 +10,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
+import 'file_list_view.dart' show KeyboardReveal;
 import 'motion_scope.dart';
 import 'thumbnail_image.dart';
 
@@ -76,30 +77,35 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
   bool _focused = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Arrow navigation to a card outside the cache extent: it mounts later.
+    if (KeyboardReveal.claimMount(
+      context,
+      isFocusedItem: widget.isFocusedItem,
+      epoch: widget.keyboardFocusEpoch,
+    )) {
+      _scheduleReveal();
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant SubfolderMosaicCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final navigatedHere =
-        widget.isFocusedItem &&
-        (widget.keyboardFocusEpoch != oldWidget.keyboardFocusEpoch ||
-            (!oldWidget.isFocusedItem && widget.keyboardFocusEpoch > 0));
-    if (navigatedHere) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !widget.isFocusedItem) return;
-        if (!_focusNode.hasFocus) {
-          _focusNode.requestFocus();
-        }
-        unawaited(
-          Scrollable.ensureVisible(
-            context,
-            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-            duration: MotionScope.isReduced(context)
-                ? Duration.zero
-                : GlassMotion.fast,
-            curve: GlassMotion.standard,
-          ),
-        );
-      });
+    if (KeyboardReveal.navigated(
+      isFocusedItem: widget.isFocusedItem,
+      epoch: widget.keyboardFocusEpoch,
+      oldEpoch: oldWidget.keyboardFocusEpoch,
+    )) {
+      _scheduleReveal();
     }
+  }
+
+  void _scheduleReveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isFocusedItem) return;
+      KeyboardReveal.reveal(context, _focusNode, beforeFocus: () {});
+    });
   }
 
   @override
@@ -353,13 +359,9 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                         decoration: BoxDecoration(
                                           gradient: LinearGradient(
                                             colors: <Color>[
-                                              GlassMedia.onMedia.withValues(
-                                                alpha: 0.04,
-                                              ),
+                                              GlassMedia.edgeFade,
                                               GlassMedia.highlight,
-                                              GlassMedia.onMedia.withValues(
-                                                alpha: 0.04,
-                                              ),
+                                              GlassMedia.edgeFade,
                                             ],
                                           ),
                                         ),
@@ -379,7 +381,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                 children: <Widget>[
                                   Icon(
                                     Icons.folder_rounded,
-                                    size: 15,
+                                    size: GlassControl.iconBody,
                                     color: _hovered || isHighlighted
                                         ? palette.accentText
                                         : palette.textSecondary,
@@ -403,7 +405,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                   const SizedBox(width: GlassSpace.xs),
                                   Icon(
                                     Icons.chevron_right_rounded,
-                                    size: 15,
+                                    size: GlassControl.iconBody,
                                     color: _hovered || isHighlighted
                                         ? palette.accentText
                                         : palette.textTertiary,
@@ -455,8 +457,8 @@ class _FolderMosaicGrid extends StatelessWidget {
         child: Center(
           child: Icon(
             Icons.folder_rounded,
-            size: 28,
-            color: palette.textTertiary.withValues(alpha: 0.65),
+            size: GlassControl.iconPlaceholder,
+            color: palette.placeholderGlyph,
           ),
         ),
       );
@@ -572,15 +574,34 @@ class _LiquidGlassFolderPainter extends CustomPainter {
       variantIndex,
     );
 
+    final a = isDark ? GlassFolderArtPalette.dark : GlassFolderArtPalette.light;
+    const specular = GlassFolderArtPalette.specular;
+
     // 1. Deep Display P3 Liquid Glass backdrop.
     final bgColors = isDark
         ? <Color>[
-            Color.lerp(GlassFolderArtPalette.darkBaseTop, primary, 0.16)!,
-            Color.lerp(GlassFolderArtPalette.darkBaseBottom, secondary, 0.10)!,
+            Color.lerp(
+              GlassFolderArtPalette.darkBaseTop,
+              primary,
+              a.baseTopMix,
+            )!,
+            Color.lerp(
+              GlassFolderArtPalette.darkBaseBottom,
+              secondary,
+              a.baseBottomMix,
+            )!,
           ]
         : <Color>[
-            Color.lerp(GlassFolderArtPalette.lightBaseTop, primary, 0.14)!,
-            Color.lerp(GlassFolderArtPalette.lightBaseBottom, secondary, 0.12)!,
+            Color.lerp(
+              GlassFolderArtPalette.lightBaseTop,
+              primary,
+              a.baseTopMix,
+            )!,
+            Color.lerp(
+              GlassFolderArtPalette.lightBaseBottom,
+              secondary,
+              a.baseBottomMix,
+            )!,
           ];
     canvas.drawRect(
       rect,
@@ -600,7 +621,7 @@ class _LiquidGlassFolderPainter extends CustomPainter {
           center: const Alignment(0, -0.05),
           radius: 0.78,
           colors: <Color>[
-            glow.withValues(alpha: isDark ? 0.28 : 0.24),
+            glow.withValues(alpha: a.halo),
             Colors.transparent,
           ],
         ).createShader(rect),
@@ -620,8 +641,8 @@ class _LiquidGlassFolderPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: <Color>[
-            Colors.white.withValues(alpha: isDark ? 0.06 : 0.26),
-            Colors.white.withValues(alpha: 0.0),
+            specular.withValues(alpha: a.sheen),
+            specular.withValues(alpha: 0.0),
           ],
         ).createShader(rect),
     );
@@ -665,7 +686,7 @@ class _LiquidGlassFolderPainter extends CustomPainter {
     canvas.drawPath(
       backPath.shift(Offset(0, fh * 0.08)),
       Paint()
-        ..color = Colors.black.withValues(alpha: isDark ? 0.34 : 0.14)
+        ..color = GlassFolderArtPalette.shade.withValues(alpha: a.shadow)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, fw * 0.10),
     );
 
@@ -677,8 +698,8 @@ class _LiquidGlassFolderPainter extends CustomPainter {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: <Color>[
-            primary.withValues(alpha: isDark ? 0.78 : 0.85),
-            secondary.withValues(alpha: isDark ? 0.66 : 0.75),
+            primary.withValues(alpha: a.backPrimary),
+            secondary.withValues(alpha: a.backSecondary),
           ],
         ).createShader(backRect),
     );
@@ -693,17 +714,11 @@ class _LiquidGlassFolderPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: isDark
-              ? <Color>[
-                  Colors.white.withValues(alpha: 0.24),
-                  primary.withValues(alpha: 0.34),
-                  secondary.withValues(alpha: 0.24),
-                ]
-              : <Color>[
-                  Colors.white.withValues(alpha: 0.62),
-                  primary.withValues(alpha: 0.26),
-                  secondary.withValues(alpha: 0.22),
-                ],
+          colors: <Color>[
+            specular.withValues(alpha: a.flapSpecular),
+            primary.withValues(alpha: a.flapPrimary),
+            secondary.withValues(alpha: a.flapSecondary),
+          ],
         ).createShader(flapRect),
     );
 
@@ -717,8 +732,8 @@ class _LiquidGlassFolderPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: <Color>[
-            Colors.white.withValues(alpha: isDark ? 0.48 : 0.78),
-            Colors.white.withValues(alpha: isDark ? 0.10 : 0.24),
+            specular.withValues(alpha: a.rimTop),
+            specular.withValues(alpha: a.rimBottom),
           ],
         ).createShader(flapRect),
     );
@@ -738,7 +753,7 @@ class _LiquidGlassFolderPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = math.max(1.2, pr * 0.16)
         ..strokeJoin = StrokeJoin.round
-        ..color = Colors.white.withValues(alpha: isDark ? 0.56 : 0.72),
+        ..color = specular.withValues(alpha: a.emblem),
     );
   }
 

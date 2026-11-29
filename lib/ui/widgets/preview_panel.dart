@@ -11,6 +11,7 @@ import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
+import 'main_pane_header.dart' show PopupTriggerFocusRing;
 import 'motion_scope.dart';
 import 'thumbnail_image.dart';
 
@@ -200,7 +201,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   top: GlassRadii.panel,
                   bottom: GlassRadii.panel,
                   left: 0,
-                  width: 8,
+                  width: GlassControl.resizeHandleWidth,
                   child: _PreviewResizeHandle(
                     palette: palette,
                     currentWidth: panelWidth,
@@ -256,7 +257,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     child: Center(
                       child: Icon(
                         fileTypeIcon(file.mimeType),
-                        size: 44,
+                        size: GlassControl.iconPreview,
                         color: palette.textTertiary,
                       ),
                     ),
@@ -291,18 +292,18 @@ class _PreviewPanelState extends State<PreviewPanel> {
               onTap: () => unawaited(controller.toggleStar(file)),
               builder: (context, hovered, _) => AnimatedContainer(
                 duration: reduced ? Duration.zero : GlassMotion.fast,
-                width: 30,
-                height: 30,
+                width: GlassControl.previewButton,
+                height: GlassControl.previewButton,
                 decoration: BoxDecoration(
                   color: file.starred
-                      ? palette.statusRed.withValues(alpha: 0.16)
+                      ? palette.starredFill
                       : (hovered
                             ? palette.controlHoverSurface
                             : palette.controlSurface),
                   borderRadius: BorderRadius.circular(GlassRadii.small),
                   border: Border.all(
                     color: file.starred
-                        ? palette.statusRed.withValues(alpha: 0.55)
+                        ? palette.starredBorder
                         : palette.hairlineBorder,
                     width: GlassControl.hairline,
                   ),
@@ -310,12 +311,12 @@ class _PreviewPanelState extends State<PreviewPanel> {
                 child: SpringScale.pop(
                   trigger: file.starred,
                   active: file.starred,
-                  peakScale: 1.30,
+                  peakScale: GlassMotion.starPopScale,
                   child: Icon(
                     file.starred
                         ? Icons.favorite_rounded
                         : Icons.favorite_border_rounded,
-                    size: 15,
+                    size: GlassControl.iconBody,
                     color: file.starred
                         ? palette.statusRed
                         : palette.textSecondary,
@@ -350,7 +351,8 @@ class _PreviewPanelState extends State<PreviewPanel> {
               onTap: () => unawaited(controller.openFile(file)),
             ),
             if (!_loadingOpenWith && _openWithApps.isNotEmpty)
-              PopupMenuButton<OpenWithApp>(
+              PopupTriggerFocusRing(
+                child: PopupMenuButton<OpenWithApp>(
                 key: const Key('preview_open_with_button'),
                 tooltip: 'Open With',
                 borderRadius: BorderRadius.circular(GlassRadii.pill),
@@ -387,6 +389,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   icon: Icons.apps_rounded,
                   label: 'Open With',
                 ),
+              ),
               ),
           ],
         ),
@@ -555,7 +558,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     padding: const EdgeInsets.only(right: GlassSpace.xs),
                     child: Icon(
                       filled ? Icons.star_rounded : Icons.star_border_rounded,
-                      size: 22,
+                      size: GlassControl.iconStar,
                       color: filled || hovered
                           ? palette.badge4kGoldText
                           : palette.textTertiary,
@@ -607,8 +610,8 @@ class _PreviewPanelState extends State<PreviewPanel> {
               borderRadius: GlassRadii.pill,
               onTap: () => unawaited(controller.setColorLabel(files, null)),
               builder: (context, hovered, _) => Container(
-                width: 20,
-                height: 20,
+                width: GlassControl.swatch,
+                height: GlassControl.swatch,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: hovered
@@ -621,7 +624,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                 ),
                 child: Icon(
                   Icons.block_rounded,
-                  size: 12,
+                  size: GlassControl.iconMicro,
                   color: palette.textTertiary,
                 ),
               ),
@@ -739,7 +742,7 @@ class _PreviewPanelHeader extends StatelessWidget {
           ExcludeSemantics(
             child: Icon(
               Icons.info_outline_rounded,
-              size: 16,
+              size: GlassControl.iconLarge,
               color: palette.accentText,
             ),
           ),
@@ -788,7 +791,7 @@ class _EmptyPreviewState extends StatelessWidget {
             ExcludeSemantics(
               child: Icon(
                 Icons.view_sidebar_outlined,
-                size: 30,
+                size: GlassControl.iconEmptyState,
                 color: palette.textTertiary,
               ),
             ),
@@ -858,17 +861,15 @@ class _ColorLabelDotButton extends StatelessWidget {
       pressScale: 0.88,
       builder: (context, hovered, _) => AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.fast,
-        width: 20,
-        height: 20,
+        width: GlassControl.swatch,
+        height: GlassControl.swatch,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: swatch,
           border: Border.all(
             color: selected
                 ? palette.textPrimary
-                : (hovered
-                      ? GlassMedia.onMedia.withValues(alpha: 0.7)
-                      : Colors.transparent),
+                : (hovered ? GlassMedia.swatchHoverRim : Colors.transparent),
             width: selected ? GlassControl.focusRing : GlassControl.borderHover,
           ),
           boxShadow: selected || hovered ? GlassElevation.dotGlow(swatch) : null,
@@ -876,7 +877,7 @@ class _ColorLabelDotButton extends StatelessWidget {
         child: selected
             ? Icon(
                 Icons.check_rounded,
-                size: 12,
+                size: GlassControl.iconMicro,
                 color: palette.onFill(swatch),
               )
             : null,
@@ -914,7 +915,7 @@ class _RemovableTagChip extends StatelessWidget {
         color: palette.accentSoft,
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
-          color: palette.accentBorder.withValues(alpha: 0.55),
+          color: palette.accentBorderSoft,
           width: GlassControl.hairline,
         ),
       ),
@@ -945,7 +946,7 @@ class _RemovableTagChip extends StatelessWidget {
               padding: const EdgeInsets.all(GlassSpace.xs),
               child: Icon(
                 Icons.close_rounded,
-                size: 13,
+                size: GlassControl.iconCaption,
                 color: hovered ? palette.statusRed : palette.accentText,
               ),
             ),
@@ -972,7 +973,7 @@ class _MetaRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             SizedBox(
-              width: 88,
+              width: GlassControl.previewLabelColumn,
               child: Text(
                 label,
                 style: GlassText.callout(color: palette.textTertiary),
@@ -1028,11 +1029,11 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
       return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      widget.onResizeDelta(-12);
+      widget.onResizeDelta(-GlassControl.resizeKeyStep);
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      widget.onResizeDelta(12);
+      widget.onResizeDelta(GlassControl.resizeKeyStep);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -1043,13 +1044,15 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
     final reduced = MotionScope.isReduced(context);
     final active = _hovered || _dragging || _focused;
     final currentPx = widget.currentWidth.round();
-    final increasedPx = (widget.currentWidth + 16)
+    final increasedPx =
+        (widget.currentWidth + GlassControl.resizeAccessibilityStep)
         .clamp(
           GalleryController.minPreviewPanelWidth,
           GalleryController.maxPreviewPanelWidth,
         )
         .round();
-    final decreasedPx = (widget.currentWidth - 16)
+    final decreasedPx =
+        (widget.currentWidth - GlassControl.resizeAccessibilityStep)
         .clamp(
           GalleryController.minPreviewPanelWidth,
           GalleryController.maxPreviewPanelWidth,
@@ -1063,8 +1066,10 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
       increasedValue: '$increasedPx pixels',
       decreasedValue: '$decreasedPx pixels',
       hint: 'Drag horizontally or press Left and Right Arrow keys to resize',
-      onIncrease: () => widget.onResizeDelta(-16),
-      onDecrease: () => widget.onResizeDelta(16),
+      onIncrease: () =>
+          widget.onResizeDelta(-GlassControl.resizeAccessibilityStep),
+      onDecrease: () =>
+          widget.onResizeDelta(GlassControl.resizeAccessibilityStep),
       child: Focus(
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
@@ -1087,8 +1092,10 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
               alignment: Alignment.centerLeft,
               child: AnimatedContainer(
                 duration: reduced ? Duration.zero : GlassMotion.fast,
-                width: _dragging || _focused ? 3.0 : 2.0,
-                height: active ? 56.0 : 0.0,
+                width: _dragging || _focused
+                    ? GlassControl.resizeGripActive
+                    : GlassControl.resizeGrip,
+                height: active ? GlassControl.resizeGripLength : 0.0,
                 margin: const EdgeInsets.only(left: GlassSpace.xxs),
                 decoration: BoxDecoration(
                   color: _dragging || _focused

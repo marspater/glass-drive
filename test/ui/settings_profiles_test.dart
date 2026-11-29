@@ -433,6 +433,68 @@ void main() {
     await tester.pump(const Duration(seconds: 10)); // feedback and toast timers
   });
 
+  testWidgets('Reset then Apply keeps a non-default Drive identity', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final lib = FakeDriveLibraryService();
+    final host = FakeHostPlatformBridge();
+    final centre = TaskCentre(runners: const []);
+    mount = FakeMountController(
+      initialSettings: RcloneBackendSettings.defaults().copyWith(
+        remoteName: 'work',
+        rcloneConfigPath: '/tmp/work-rclone.conf',
+        bwLimit: '50M',
+      ),
+    );
+    // Live file services arm the account-identity guard on Apply.
+    c = GalleryController(
+      libraryService: lib,
+      hostBridge: host,
+      mountController: mount,
+      taskCentre: centre,
+      createFileServices: () =>
+          (ops: FakeFileOps(), uploads: FakeUploads(), drive: FakeShareDrive()),
+    );
+    addTearDown(() async {
+      c.dispose();
+      centre.dispose();
+      await lib.dispose();
+      await host.dispose();
+    });
+    await c.initialize();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF007AFF),
+        ),
+        home: Scaffold(
+          body: Center(
+            child: SettingsSheet(controller: c, hostBridge: host),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tap(tester, 'settings_reset_defaults_button');
+    await tap(tester, 'settings_apply_remount_button');
+
+    expect(mount.appliedSettings, hasLength(1));
+    final applied = mount.appliedSettings.single;
+    expect(applied.remoteName, 'work');
+    expect(applied.rcloneConfigPath, '/tmp/work-rclone.conf');
+    expect(applied.bwLimit, RcloneBackendSettings.defaults().bwLimit);
+    expect(
+      c.app.toasts.value.map((t) => t.message),
+      isNot(contains(contains('Live account changes are not supported'))),
+    );
+    await tester.pump(const Duration(seconds: 10)); // feedback and toast timers
+  });
+
   testWidgets('F-09: closing with unsaved edits asks first', (tester) async {
     await pumpSheet(tester);
     c.openSettings();

@@ -176,7 +176,7 @@ class TabStrip extends StatelessWidget {
                         ),
                         child: Icon(
                           Icons.add_rounded,
-                          size: 15,
+                          size: GlassControl.iconBody,
                           color: hovered
                               ? palette.textPrimary
                               : palette.textSecondary,
@@ -343,9 +343,9 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         duration: reduced ? Duration.zero : GlassMotion.fast,
         curve: GlassMotion.standard,
         constraints: const BoxConstraints(
-          minWidth: 108,
-          maxWidth: 210,
-          minHeight: 28,
+          minWidth: GlassControl.tabMinWidth,
+          maxWidth: GlassControl.tabMaxWidth,
+          minHeight: GlassControl.tabMinHeight,
         ),
         padding: const EdgeInsets.symmetric(
           horizontal: GlassSpace.sm,
@@ -361,7 +361,9 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                           : (_hovered
                                 ? palette.controlHoverSurface
                                 : palette.controlSurface.withValues(
-                                    alpha: palette.controlSurface.a * 0.55,
+                                    alpha:
+                                        palette.controlSurface.a *
+                                        GlassControl.tabInactiveFill,
                                   )))),
           shape: RoundedSuperellipseBorder(
             borderRadius: BorderRadius.circular(innerRadius),
@@ -369,7 +371,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
               color: _dragOver || _focused
                   ? palette.accent
                   : (active
-                        ? palette.accentBorder.withValues(alpha: 0.65)
+                        ? palette.accentBorderActive
                         : (_hovered
                               ? palette.strongHairline
                               : palette.hairlineBorder)),
@@ -392,7 +394,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                   ExcludeSemantics(
                     child: Icon(
                       _tabIcon(),
-                      size: 13,
+                      size: GlassControl.iconCaption,
                       color: active
                           ? palette.accentText
                           : palette.textSecondary,
@@ -431,8 +433,8 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                   onTap: widget.onClose,
                   builder: (context, closeHovered, _) => AnimatedContainer(
                     duration: reduced ? Duration.zero : GlassMotion.fast,
-                    width: 20,
-                    height: 20,
+                    width: GlassControl.swatch,
+                    height: GlassControl.swatch,
                     decoration: BoxDecoration(
                       color: closeHovered
                           ? palette.controlHoverSurface
@@ -441,7 +443,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                     ),
                     child: Icon(
                       Icons.close_rounded,
-                      size: 12.5,
+                      size: GlassControl.chipIcon,
                       color: closeHovered || active
                           ? palette.textPrimary
                           : palette.textTertiary,

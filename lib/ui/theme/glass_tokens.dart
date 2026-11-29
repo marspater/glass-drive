@@ -74,6 +74,10 @@ abstract final class GlassType {
   static const double title = 15.0;
   static const double headline = 17.0;
   static const double display = 22.0;
+
+  /// Letter spacing of the resolution badge and of media chips.
+  static const double badgeTracking = 0.25;
+  static const double chipTracking = 0.15;
 }
 
 /// Interaction motion. Ambient loops (shimmer, breathing, spin) use
@@ -126,6 +130,12 @@ abstract final class GlassMotion {
 
   /// Peak of the checkbox tick pop.
   static const double checkPopScale = 1.18;
+
+  /// Peak of the star toggle pop.
+  static const double starPopScale = 1.30;
+
+  /// Vertical slide, as a share of its height, of the HUD entering.
+  static const double hudSlideOffset = 0.22;
 }
 
 /// Canonical periods and holds for ambient and timed UI motion.
@@ -138,6 +148,9 @@ abstract final class GlassAmbientMotion {
   static const Duration feedbackHold = Duration(milliseconds: 1800);
   static const Duration scrollbarFade = Duration(milliseconds: 1100);
   static const Duration toastHold = Duration(milliseconds: 4200);
+
+  /// Wait after the last keystroke before a live preview recomputes.
+  static const Duration debounce = Duration(milliseconds: 150);
 }
 
 /// Springs for velocity-carrying animations (`SpringScale`, `GlassPressable`):
@@ -219,6 +232,121 @@ abstract final class GlassControl {
   /// Glyph sizes inside pills: toolbar height and chip height.
   static const double pillIcon = 14.5;
   static const double chipIcon = 12.5;
+
+  /// Free-standing glyph sizes, smallest to largest.
+  static const double iconBadge = 10.5;
+  static const double iconTiny = 11.0;
+  static const double iconMicro = 12.0;
+  static const double iconCaption = 13.0;
+  static const double iconSmall = 14.0;
+  static const double iconBody = 15.0;
+  static const double iconLarge = 16.0;
+  static const double iconRow = 18.0;
+  static const double iconStar = 22.0;
+  static const double iconPlaceholder = 28.0;
+  static const double iconEmptyState = 30.0;
+  static const double iconThumbnail = 40.0;
+  static const double iconPreview = 44.0;
+
+  /// Colour-label swatches and the tab close glyph.
+  static const double swatch = 20.0;
+
+  /// Status and colour-label dots; the pulse ring and its box.
+  static const double dot = 7.0;
+  static const double pulseDot = 8.0;
+  static const double pulseDotBox = 12.0;
+
+  /// Square buttons over media and in the preview header.
+  static const double mediaButton = 28.0;
+  static const double previewButton = 30.0;
+
+  /// Round play glyph over a video thumbnail.
+  static const double playGlyph = 46.0;
+  static const double playGlyphIcon = 25.0;
+  static const double webGlyphIcon = 19.0;
+
+  /// Leading check column in popup menus.
+  static const double menuCheckColumn = 18.0;
+
+  /// Label column of the preview panel's metadata rows.
+  static const double previewLabelColumn = 88.0;
+
+  /// Panel resize handles: hit strip, grip length and grip thickness.
+  static const double resizeHandleWidth = 8.0;
+  static const double resizeGripLength = 56.0;
+  static const double resizeGrip = 2.0;
+  static const double resizeGripActive = 3.0;
+
+  /// Width steps of a resize handle: arrow keys and VoiceOver.
+  static const double resizeKeyStep = 12.0;
+  static const double resizeAccessibilityStep = 16.0;
+
+  /// Folder list kept visible in the sidebar when large text grows the
+  /// footer; clamped to half the space when even that does not fit.
+  static const double sidebarListMinHeight = 96.0;
+
+  /// Browser tab pill bounds.
+  static const double tabMinWidth = 108.0;
+  static const double tabMaxWidth = 210.0;
+  static const double tabMinHeight = 28.0;
+
+  /// Inactive tab fill, as a share of the control surface's own alpha.
+  static const double tabInactiveFill = 0.55;
+
+  /// Activity HUD card width.
+  static const double hudMaxWidth = 384.0;
+
+  /// List view column widths.
+  static const double listKindColumn = 72.0;
+  static const double listSizeColumn = 88.0;
+  static const double listModifiedColumn = 120.0;
+
+  /// Toolbar search capsule widths at rest and focused, narrowest window
+  /// first; the toolbar picks one by its content width.
+  static const ({
+    double tiny,
+    double narrow,
+    double small,
+    double compact,
+    double tight,
+    double wide,
+  })
+  searchWidth = (
+    tiny: 52.0,
+    narrow: 72.0,
+    small: 86.0,
+    compact: 112.0,
+    tight: 140.0,
+    wide: 172.0,
+  );
+  static const ({
+    double tiny,
+    double narrow,
+    double small,
+    double compact,
+    double tight,
+    double wide,
+  })
+  searchFocusedWidth = (
+    tiny: 60.0,
+    narrow: 84.0,
+    small: 98.0,
+    compact: 128.0,
+    tight: 158.0,
+    wide: 200.0,
+  );
+
+  /// Toolbar content widths below which the search capsule steps down.
+  static const double searchTinyBreakpoint = 280.0;
+  static const double searchNarrowBreakpoint = 420.0;
+
+  /// Toolbar content width the view toggle needs.
+  static const double viewToggleBreakpoint = 210.0;
+
+  /// Thumbnail-size slider widths: ultra-compact, tight, wide toolbar.
+  static const double sliderCompact = 42.0;
+  static const double sliderTight = 52.0;
+  static const double sliderWide = 72.0;
 
   static const double checkboxSize = 18.0;
   static const double checkboxGlyph = 13.0;
@@ -475,6 +603,25 @@ abstract final class GlassMedia {
 
   /// Specular highlight on media.
   static const Color highlight = Color(0x3DFFFFFF); // 24%
+
+  /// Ends of the hover highlight line along a thumbnail's top edge.
+  static final Color edgeFade = onMedia.withValues(alpha: 0.04);
+
+  /// Middle stop of the play glyph's glass gradient, and its rim.
+  static final Color glassMid = onMedia.withValues(alpha: 0.14);
+  static final Color glassRim = onMedia.withValues(alpha: 0.58);
+
+  /// Rim of a hovered button over media.
+  static final Color hoverRim = onMedia.withValues(alpha: 0.55);
+
+  /// Rim of a hovered colour-label swatch.
+  static final Color swatchHoverRim = onMedia.withValues(alpha: 0.7);
+
+  /// Alphas applied to a status colour (heart, 4K gold) over media: the
+  /// hovered fill, the set state's rim and the 4K badge rim.
+  static const double statusFillAlpha = 0.90;
+  static const double statusRimAlpha = 0.72;
+  static const double goldRimAlpha = 0.62;
 }
 
 /// Canonical macOS Finder-style Display P3 color label swatches.
@@ -554,7 +701,63 @@ abstract final class GlassFolderArtPalette {
 
   static (Color primary, Color secondary, Color glow) toneFor(int index) =>
       tones[index.abs() % tones.length];
+
+  /// Light and shade the folder art paints over its tones.
+  static const Color specular = Color(0xFFFFFFFF);
+  static const Color shade = Color(0xFF000000);
+
+  /// Opacities of the folder art layers in dark mode.
+  static const FolderArtAlphas dark = (
+    baseTopMix: 0.16,
+    baseBottomMix: 0.10,
+    halo: 0.28,
+    sheen: 0.06,
+    shadow: 0.34,
+    backPrimary: 0.78,
+    backSecondary: 0.66,
+    flapSpecular: 0.24,
+    flapPrimary: 0.34,
+    flapSecondary: 0.24,
+    rimTop: 0.48,
+    rimBottom: 0.10,
+    emblem: 0.56,
+  );
+
+  /// Opacities of the folder art layers in light mode.
+  static const FolderArtAlphas light = (
+    baseTopMix: 0.14,
+    baseBottomMix: 0.12,
+    halo: 0.24,
+    sheen: 0.26,
+    shadow: 0.14,
+    backPrimary: 0.85,
+    backSecondary: 0.75,
+    flapSpecular: 0.62,
+    flapPrimary: 0.26,
+    flapSecondary: 0.22,
+    rimTop: 0.78,
+    rimBottom: 0.24,
+    emblem: 0.72,
+  );
 }
+
+/// Per-layer opacities of the folder art; `*Mix` are lerp amounts of the
+/// tone into the base gradient.
+typedef FolderArtAlphas = ({
+  double baseTopMix,
+  double baseBottomMix,
+  double halo,
+  double sheen,
+  double shadow,
+  double backPrimary,
+  double backSecondary,
+  double flapSpecular,
+  double flapPrimary,
+  double flapSecondary,
+  double rimTop,
+  double rimBottom,
+  double emblem,
+});
 
 /// Display density: grid card meta height, grid gaps and list rows.
 enum GlassDensity {

@@ -126,7 +126,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
   // kept out of build() and coalesced while typing.
   void _schedulePreview() {
     _previewDebounce?.cancel();
-    _previewDebounce = Timer(const Duration(milliseconds: 150), () {
+    _previewDebounce = Timer(GlassAmbientMotion.debounce, () {
       if (mounted) setState(_recomputePreview);
     });
   }
@@ -387,7 +387,6 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                             value: _caseTransform,
                             values: BulkRenameCaseTransform.values,
                             labelOf: (v) => v.label,
-                            palette: palette,
                             onChanged: (v) {
                               if (v != null) {
                                 _setRule(() => _caseTransform = v);
@@ -446,7 +445,6 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                             value: _numberPlacement,
                             values: BulkRenameNumberPlacement.values,
                             labelOf: (v) => v.label,
-                            palette: palette,
                             onChanged: (v) {
                               if (v != null) {
                                 _setRule(() => _numberPlacement = v);
@@ -816,7 +814,6 @@ class _DropdownBox<T> extends StatelessWidget {
     required this.value,
     required this.values,
     required this.labelOf,
-    required this.palette,
     required this.onChanged,
   });
 
@@ -825,13 +822,12 @@ class _DropdownBox<T> extends StatelessWidget {
   final T value;
   final List<T> values;
   final String Function(T) labelOf;
-  final DriveGlassPalette palette;
   final ValueChanged<T?> onChanged;
 
   @override
   Widget build(BuildContext context) {
     return GlassDropdown<T>(
-        key: dropdownKey,
+      key: dropdownKey,
       semanticLabel: semanticLabel,
       value: value,
       items: values

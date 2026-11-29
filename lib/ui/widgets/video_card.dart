@@ -329,9 +329,10 @@ class _VideoGridCardState extends State<VideoGridCard> {
     super.initState();
     _askForThumbnail();
     // Arrow navigation to a card outside the cache extent: it mounts later.
-    if (KeyboardReveal.pendingFor(
-      widget.isFocusedItem,
-      widget.keyboardFocusEpoch,
+    if (KeyboardReveal.claimMount(
+      context,
+      isFocusedItem: widget.isFocusedItem,
+      epoch: widget.keyboardFocusEpoch,
     )) {
       _scheduleReveal();
     }
@@ -344,15 +345,16 @@ class _VideoGridCardState extends State<VideoGridCard> {
     if (v.id != old.id || v.thumbStatus != old.thumbStatus) {
       _askForThumbnail();
     }
-    final navigatedHere =
-        widget.isFocusedItem &&
-        (widget.keyboardFocusEpoch != oldWidget.keyboardFocusEpoch ||
-            (!oldWidget.isFocusedItem && widget.keyboardFocusEpoch > 0));
-    if (navigatedHere) _scheduleReveal();
+    if (KeyboardReveal.navigated(
+      isFocusedItem: widget.isFocusedItem,
+      epoch: widget.keyboardFocusEpoch,
+      oldEpoch: oldWidget.keyboardFocusEpoch,
+    )) {
+      _scheduleReveal();
+    }
   }
 
   void _scheduleReveal() {
-    KeyboardReveal.handled(widget.keyboardFocusEpoch);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.isFocusedItem) return;
       KeyboardReveal.reveal(
@@ -694,7 +696,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                           child: Center(
                                             child: Icon(
                                               fileTypeIcon(video.mimeType),
-                                              size: 40,
+                                              size: GlassControl.iconThumbnail,
                                               color: palette.textTertiary,
                                             ),
                                           ),
@@ -733,13 +735,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                       decoration: BoxDecoration(
                                         gradient: LinearGradient(
                                           colors: <Color>[
-                                            GlassMedia.onMedia.withValues(
-                                              alpha: 0.04,
-                                            ),
+                                            GlassMedia.edgeFade,
                                             GlassMedia.highlight,
-                                            GlassMedia.onMedia.withValues(
-                                              alpha: 0.04,
-                                            ),
+                                            GlassMedia.edgeFade,
                                           ],
                                         ),
                                       ),
@@ -955,8 +953,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                 key: Key(
                                                   'video_color_label_${video.id}',
                                                 ),
-                                                width: 7,
-                                                height: 7,
+                                                width: GlassControl.dot,
+                                                height: GlassControl.dot,
                                                 margin: const EdgeInsets.only(
                                                   right: GlassSpace.xsPlus,
                                                 ),
@@ -992,7 +990,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                 ),
                                                 child: Icon(
                                                   Icons.visibility_rounded,
-                                                  size: 11,
+                                                  size: GlassControl.iconTiny,
                                                   color: palette.accentText,
                                                 ),
                                               ),
@@ -1024,8 +1022,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                     vertical: GlassSpace.xxs,
                                                   ),
                                               decoration: BoxDecoration(
-                                                color: palette.badge4kGoldText
-                                                    .withValues(alpha: 0.14),
+                                                color: palette.badge4kGoldFill,
                                                 borderRadius:
                                                     BorderRadius.circular(
                                                       GlassRadii.badge,
@@ -1036,7 +1033,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                 children: <Widget>[
                                                   Icon(
                                                     Icons.star_rounded,
-                                                    size: 10.5,
+                                                    size: GlassControl.iconBadge,
                                                     color:
                                                         palette.badge4kGoldText,
                                                   ),
@@ -1112,8 +1109,8 @@ class _FrostedPlayPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 46,
-      height: 46,
+      width: GlassControl.playGlyph,
+      height: GlassControl.playGlyph,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         gradient: LinearGradient(
@@ -1121,14 +1118,12 @@ class _FrostedPlayPill extends StatelessWidget {
           end: Alignment.bottomRight,
           colors: <Color>[
             GlassMedia.highlight,
-            GlassMedia.onMedia.withValues(alpha: 0.14),
+            GlassMedia.glassMid,
             GlassMedia.scrimSoft,
           ],
           stops: const <double>[0.0, 0.45, 1.0],
         ),
-        border: Border.all(
-          color: GlassMedia.onMedia.withValues(alpha: 0.58),
-        ),
+        border: Border.all(color: GlassMedia.glassRim),
         boxShadow: GlassElevation.floating,
       ),
       child: DecoratedBox(
@@ -1139,7 +1134,9 @@ class _FrostedPlayPill extends StatelessWidget {
         child: Center(
           child: Icon(
             inMyDrive ? Icons.play_arrow_rounded : Icons.public_rounded,
-            size: inMyDrive ? 25 : 19,
+            size: inMyDrive
+                ? GlassControl.playGlyphIcon
+                : GlassControl.webGlyphIcon,
             color: GlassMedia.onMedia,
           ),
         ),
@@ -1173,7 +1170,7 @@ class _ResolutionBadge extends StatelessWidget {
 
     if (is4k) {
       bgColor = goldSurface;
-      borderColor = goldColor.withValues(alpha: 0.62);
+      borderColor = goldColor.withValues(alpha: GlassMedia.goldRimAlpha);
       textColor = goldColor;
     } else if (isHd) {
       bgColor = GlassMedia.scrimStrong;
@@ -1201,7 +1198,7 @@ class _ResolutionBadge extends StatelessWidget {
           weight: is4k ? FontWeight.w700 : FontWeight.w600,
           color: textColor,
           tabular: true,
-        ).copyWith(letterSpacing: 0.25),
+        ).copyWith(letterSpacing: GlassType.badgeTracking),
       ),
     );
   }
@@ -1237,7 +1234,7 @@ class _TranslucentOverlayPill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           if (icon != null) ...<Widget>[
-            Icon(icon, size: 10.5, color: GlassMedia.onMedia),
+            Icon(icon, size: GlassControl.iconBadge, color: GlassMedia.onMedia),
             const SizedBox(width: GlassSpace.xs),
           ],
           Text(
@@ -1245,7 +1242,7 @@ class _TranslucentOverlayPill extends StatelessWidget {
             style: GlassText.captionStrong(
               color: GlassMedia.onMedia,
               tabular: tabular,
-            ).copyWith(letterSpacing: 0.15),
+            ).copyWith(letterSpacing: GlassType.chipTracking),
           ),
         ],
       ),
@@ -1284,19 +1281,21 @@ class _CardQuickActionButton extends StatelessWidget {
       pressScale: 0.9,
       builder: (context, hovered, _) => AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.fast,
-        width: 28,
-        height: 28,
+        width: GlassControl.mediaButton,
+        height: GlassControl.mediaButton,
         decoration: BoxDecoration(
           color: hovered ? accentColor : GlassMedia.scrimStrong,
           borderRadius: BorderRadius.circular(borderRadius),
           border: Border.all(
-            color: hovered
-                ? GlassMedia.onMedia.withValues(alpha: 0.55)
-                : GlassMedia.highlight,
+            color: hovered ? GlassMedia.hoverRim : GlassMedia.highlight,
             width: GlassControl.hairline,
           ),
         ),
-        child: Icon(icon, size: 14, color: GlassMedia.onMedia),
+        child: Icon(
+          icon,
+          size: GlassControl.iconSmall,
+          color: GlassMedia.onMedia,
+        ),
       ),
     );
   }
@@ -1335,29 +1334,27 @@ class _CardStarButton extends StatelessWidget {
       pressScale: 0.88,
       builder: (context, hovered, _) => AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.fast,
-        width: 28,
-        height: 28,
+        width: GlassControl.mediaButton,
+        height: GlassControl.mediaButton,
         decoration: BoxDecoration(
           color: hovered
-              ? heartColor.withValues(alpha: 0.90)
+              ? heartColor.withValues(alpha: GlassMedia.statusFillAlpha)
               : GlassMedia.scrimStrong,
           borderRadius: BorderRadius.circular(borderRadius),
           border: Border.all(
             color: starred
-                ? heartColor.withValues(alpha: 0.72)
-                : (hovered
-                      ? GlassMedia.onMedia.withValues(alpha: 0.55)
-                      : GlassMedia.highlight),
+                ? heartColor.withValues(alpha: GlassMedia.statusRimAlpha)
+                : (hovered ? GlassMedia.hoverRim : GlassMedia.highlight),
             width: GlassControl.hairline,
           ),
         ),
         child: SpringScale.pop(
           trigger: starred,
           active: starred,
-          peakScale: 1.30,
+          peakScale: GlassMotion.starPopScale,
           child: Icon(
             starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-            size: 14,
+            size: GlassControl.iconSmall,
             color: starred && !hovered ? heartColor : GlassMedia.onMedia,
           ),
         ),

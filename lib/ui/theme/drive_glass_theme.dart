@@ -377,6 +377,25 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
     minRatio: 4.7,
   );
 
+  /// Fill of a selected chip on a glass surface (sidebar filters).
+  Color get accentSelectedFill => accent.withValues(alpha: 0.16);
+
+  /// Accent rims, weakest to strongest: a hovered control, a tonal badge,
+  /// the active tab.
+  Color get accentBorderHover => accentBorder.withValues(alpha: 0.45);
+  Color get accentBorderSoft => accentBorder.withValues(alpha: 0.55);
+  Color get accentBorderActive => accentBorder.withValues(alpha: 0.65);
+
+  /// Fill and rim of a starred toggle button.
+  Color get starredFill => statusRed.withValues(alpha: 0.16);
+  Color get starredBorder => statusRed.withValues(alpha: 0.55);
+
+  /// Glyph on an empty folder placeholder.
+  Color get placeholderGlyph => textTertiary.withValues(alpha: 0.65);
+
+  /// Tinted fill behind the rating badge.
+  Color get badge4kGoldFill => badge4kGoldText.withValues(alpha: 0.14);
+
   /// 4K gold highlight for dark media badges (over thumbnails / dark backing).
   Color get badge4kGoldOnMedia => p3Color(1.0, 0.87, 0.20);
 

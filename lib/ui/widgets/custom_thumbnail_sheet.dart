@@ -642,7 +642,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                         ),
                                         Text(
                                           _selectedLabel ??
-                                              'Pick any JPEG or PNG image from disk',
+                                              'Pick a JPEG, PNG or HEIC image under 20 MB',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: GlassText.caption(

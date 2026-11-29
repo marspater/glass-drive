@@ -261,7 +261,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                           ),
                                           child: Icon(
                                             Icons.add_rounded,
-                                            size: 14,
+                                            size: GlassControl.iconSmall,
                                             color: hovered
                                                 ? palette.accentText
                                                 : palette.textTertiary,
@@ -342,8 +342,15 @@ class _GlassSidebarState extends State<GlassSidebar> {
                         ),
                       ),
                               ConstrainedBox(
+                                // The folder list keeps a usable minimum,
+                                // at most half the space.
                                 constraints: BoxConstraints(
-                                  maxHeight: space.maxHeight,
+                                  maxHeight:
+                                      space.maxHeight -
+                                      math.min(
+                                        GlassControl.sidebarListMinHeight,
+                                        space.maxHeight / 2,
+                                      ),
                                 ),
                                 child: SingleChildScrollView(
                                   key: const Key('sidebar_footer_scroll'),
@@ -372,7 +379,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
                   top: GlassRadii.panel,
                   bottom: GlassRadii.panel,
                   right: 0,
-                  width: 8,
+                  width: GlassControl.resizeHandleWidth,
                   child: _SidebarResizeHandle(
                     palette: palette,
                     currentWidth: sidebarWidth,
@@ -423,11 +430,11 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
       return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      widget.onResizeDelta(12);
+      widget.onResizeDelta(GlassControl.resizeKeyStep);
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      widget.onResizeDelta(-12);
+      widget.onResizeDelta(-GlassControl.resizeKeyStep);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -438,13 +445,15 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
     final reduced = MotionScope.isReduced(context);
     final active = _hovered || _dragging || _focused;
     final currentPx = widget.currentWidth.round();
-    final increasedPx = (widget.currentWidth + 16)
+    final increasedPx =
+        (widget.currentWidth + GlassControl.resizeAccessibilityStep)
         .clamp(
           GalleryController.minSidebarWidth,
           GalleryController.maxSidebarWidth,
         )
         .round();
-    final decreasedPx = (widget.currentWidth - 16)
+    final decreasedPx =
+        (widget.currentWidth - GlassControl.resizeAccessibilityStep)
         .clamp(
           GalleryController.minSidebarWidth,
           GalleryController.maxSidebarWidth,
@@ -457,8 +466,10 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
       increasedValue: '$increasedPx pixels',
       decreasedValue: '$decreasedPx pixels',
       hint: 'Drag horizontally or press Left and Right Arrow keys to resize',
-      onIncrease: () => widget.onResizeDelta(16),
-      onDecrease: () => widget.onResizeDelta(-16),
+      onIncrease: () =>
+          widget.onResizeDelta(GlassControl.resizeAccessibilityStep),
+      onDecrease: () =>
+          widget.onResizeDelta(-GlassControl.resizeAccessibilityStep),
       child: Focus(
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
@@ -481,8 +492,10 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
               alignment: Alignment.centerRight,
               child: AnimatedContainer(
                 duration: reduced ? Duration.zero : GlassMotion.fast,
-                width: _dragging || _focused ? 3.0 : 2.0,
-                height: active ? 56.0 : 0.0,
+                width: _dragging || _focused
+                    ? GlassControl.resizeGripActive
+                    : GlassControl.resizeGrip,
+                height: active ? GlassControl.resizeGripLength : 0.0,
                 margin: const EdgeInsets.only(right: GlassSpace.xxs),
                 decoration: BoxDecoration(
                   color: _dragging || _focused
@@ -660,7 +673,7 @@ class _BrandHeader extends StatelessWidget {
               ),
               child: Icon(
                 Icons.keyboard_double_arrow_left_rounded,
-                size: 16,
+                size: GlassControl.iconLarge,
                 color: hovered ? palette.textPrimary : palette.textTertiary,
               ),
             ),
@@ -788,7 +801,7 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
                   ExcludeSemantics(
                     child: Icon(
                       Icons.auto_awesome_rounded,
-                      size: 14,
+                      size: GlassControl.iconSmall,
                       color: selected
                           ? palette.accentText
                           : palette.textSecondary,
@@ -911,7 +924,7 @@ class _ScopeTile extends StatelessWidget {
           ),
           child: Row(
             children: <Widget>[
-              Icon(icon, size: 15, color: iconColor),
+              Icon(icon, size: GlassControl.iconBody, color: iconColor),
               const SizedBox(width: GlassSpace.smPlus),
               Expanded(
                 child: Text(
@@ -934,7 +947,7 @@ class _ScopeTile extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: selected
-                        ? palette.accent.withValues(alpha: 0.16)
+                        ? palette.accentSelectedFill
                         : Colors.transparent,
                     borderRadius: BorderRadius.circular(GlassRadii.pill),
                   ),
@@ -1103,7 +1116,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                                     turns: widget.expanded ? 0.25 : 0.0,
                                     child: Icon(
                                       Icons.chevron_right_rounded,
-                                      size: 14,
+                                      size: GlassControl.iconSmall,
                                       color: palette.textTertiary,
                                     ),
                                   ),
@@ -1117,7 +1130,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                         widget.expanded
                             ? Icons.folder_open_rounded
                             : Icons.folder_outlined,
-                        size: 15,
+                        size: GlassControl.iconBody,
                         color: widget.selected
                             ? palette.accentText
                             : palette.textSecondary,
@@ -1221,8 +1234,8 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
     final controller = _controller;
     return ExcludeSemantics(
       child: SizedBox(
-        width: 12,
-        height: 12,
+        width: GlassControl.pulseDotBox,
+        height: GlassControl.pulseDotBox,
         child: Stack(
           alignment: Alignment.center,
           children: <Widget>[
@@ -1236,8 +1249,8 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
                   return Transform.scale(
                     scale: scale,
                     child: Container(
-                      width: 8,
-                      height: 8,
+                      width: GlassControl.pulseDot,
+                      height: GlassControl.pulseDot,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: widget.color.withValues(alpha: alpha),
@@ -1247,8 +1260,8 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
                 },
               ),
             Container(
-              width: 7,
-              height: 7,
+              width: GlassControl.dot,
+              height: GlassControl.dot,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: widget.color,
@@ -1415,14 +1428,14 @@ class _SidebarFooter extends StatelessWidget {
                     borderRadius: BorderRadius.circular(GlassRadii.pill),
                     border: Border.all(
                       color: hovered
-                          ? palette.accentBorder.withValues(alpha: 0.45)
+                          ? palette.accentBorderHover
                           : palette.hairlineBorder,
                       width: GlassControl.hairline,
                     ),
                   ),
                   child: Icon(
                     Icons.tune_rounded,
-                    size: 15,
+                    size: GlassControl.iconBody,
                     color: hovered ? palette.accentText : palette.textSecondary,
                   ),
                 ),
@@ -1503,7 +1516,7 @@ class _SidebarStorageMeter extends StatelessWidget {
               children: <Widget>[
                 Icon(
                   Icons.cloud_outlined,
-                  size: 13,
+                  size: GlassControl.iconCaption,
                   color: hovered ? palette.accentText : palette.textSecondary,
                 ),
                 const SizedBox(width: GlassSpace.xs),

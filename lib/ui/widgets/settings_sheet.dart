@@ -260,8 +260,13 @@ class SettingsSheetState extends State<SettingsSheet> {
   }
 
   /// Loads the defaults into the draft only; Apply persists and remounts.
+  /// The Drive identity is kept: switching accounts live is refused.
   void _handleResetDefaults() {
-    final defaults = RcloneBackendSettings.defaults();
+    final current = widget.controller.backendSettings;
+    final defaults = RcloneBackendSettings.defaults().copyWith(
+      remoteName: current.remoteName,
+      rcloneConfigPath: current.rcloneConfigPath,
+    );
     _loadDraftIntoFields(defaults);
     _updateDraft(defaults);
   }

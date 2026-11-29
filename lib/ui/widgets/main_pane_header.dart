@@ -100,7 +100,8 @@ class MainPaneHeader extends StatelessWidget {
     required T current,
     required List<(T, String)> options,
     required ValueChanged<T> onSelected,
-  }) => PopupMenuButton<T>(
+  }) => PopupTriggerFocusRing(
+    child: PopupMenuButton<T>(
     key: key,
     tooltip: label,
     borderRadius: BorderRadius.circular(GlassRadii.pill),
@@ -115,11 +116,11 @@ class MainPaneHeader extends StatelessWidget {
             child: Row(
               children: <Widget>[
                 SizedBox(
-                  width: 18,
+                  width: GlassControl.menuCheckColumn,
                   child: value == current
                       ? Icon(
                           Icons.check_rounded,
-                          size: 14,
+                          size: GlassControl.iconSmall,
                           color: palette.accentText,
                         )
                       : null,
@@ -143,6 +144,7 @@ class MainPaneHeader extends StatelessWidget {
         ],
       ),
     ),
+    ),
   );
 
   @override
@@ -162,7 +164,7 @@ class MainPaneHeader extends StatelessWidget {
                 ExcludeSemantics(
                   child: Icon(
                     Icons.chevron_right_rounded,
-                    size: 16,
+                    size: GlassControl.iconLarge,
                     color: palette.textTertiary,
                   ),
                 ),
@@ -271,6 +273,48 @@ class MainPaneHeader extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// Opaque accent ring around a pill popup trigger (filter chips, Open With)
+/// while the popup button holds keyboard focus (A11Y-18); the pill itself is
+/// not a focus stop.
+class PopupTriggerFocusRing extends StatefulWidget {
+  const PopupTriggerFocusRing({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<PopupTriggerFocusRing> createState() => _PopupTriggerFocusRingState();
+}
+
+class _PopupTriggerFocusRingState extends State<PopupTriggerFocusRing> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final keyboard =
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) => setState(() => _focused = focused),
+      child: DecoratedBox(
+        key: const Key('menu_chip_focus_ring'),
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: StadiumBorder(
+            side: _focused && keyboard
+                ? BorderSide(
+                    color: DriveGlassPalette.of(context).accent,
+                    width: GlassControl.focusRing,
+                  )
+                : BorderSide.none,
+          ),
+        ),
+        child: widget.child,
+      ),
     );
   }
 }

@@ -185,7 +185,11 @@ class _MoveToSheetState extends State<MoveToSheet> {
                 _picked = n.id;
               });
             },
-      builder: (_, hovered, _) => AnimatedContainer(
+      // Inside the pressable, so the flag merges into the row's own node;
+      // a wrapper outside it would sit on a separate, unlabelled node.
+      builder: (_, hovered, _) => Semantics(
+        expanded: n.children.isEmpty ? null : open,
+        child: AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.fast,
         curve: GlassMotion.standard,
         padding: EdgeInsets.only(
@@ -229,7 +233,11 @@ class _MoveToSheetState extends State<MoveToSheet> {
             ),
             const SizedBox(width: GlassSpace.xs),
             ExcludeSemantics(
-              child: Icon(Icons.folder_rounded, size: 18, color: color),
+              child: Icon(
+                Icons.folder_rounded,
+                size: GlassControl.iconRow,
+                color: color,
+              ),
             ),
             const SizedBox(width: GlassSpace.sm),
             Expanded(
@@ -242,6 +250,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
             ),
           ],
         ),
+      ),
       ),
     );
 
@@ -267,7 +276,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Semantics(expanded: n.children.isEmpty ? null : open, child: row),
+        row,
         AnimatedSize(
           duration: reduced ? Duration.zero : GlassMotion.base,
           curve: GlassMotion.standard,
