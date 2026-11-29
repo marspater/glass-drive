@@ -147,7 +147,10 @@ class _PreviewPanelState extends State<PreviewPanel> {
                 GlassSurface(
                   key: const Key('preview_panel_surface'),
                   hostBridge: widget.hostBridge,
-                  variant: GlassVariant.sidebar,
+                  // Floats over the grid like FileDetailsPanel (UI-02/UI-12);
+                  // only the window-edge sidebar takes the sidebar variant.
+                  variant: GlassVariant.popover,
+                  elevated: true,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
@@ -380,6 +383,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                 child: const GlassPill(
                   chip: true,
                   focusable: false,
+                  staticLabel: true,
                   icon: Icons.apps_rounded,
                   label: 'Open With',
                 ),

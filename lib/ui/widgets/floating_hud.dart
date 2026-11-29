@@ -221,8 +221,36 @@ class _FloatingHudCard extends StatelessWidget {
     final palette = DriveGlassPalette.of(context);
     final showSync = controller.showSyncInHud;
     final showTasks = rows.isNotEmpty || active.isNotEmpty;
+    final aggregate = active.isEmpty ? null : _aggregateProgress();
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (clearable.isNotEmpty)
+          GlassPill(
+            key: const Key('hud_clear_downloads_button'),
+            chip: true,
+            borderless: true,
+            action: true,
+            label: 'Clear',
+            tint: palette.accentText,
+            onTap: () => onClear(clearable),
+          ),
+        const SizedBox(width: GlassSpace.xs),
+        GlassPill(
+          key: const Key('hud_open_task_panel'),
+          chip: true,
+          action: true,
+          label: 'All tasks',
+          onTap: onOpenTaskPanel,
+        ),
+      ],
+    );
 
-    return ConstrainedBox(
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: 'Activity',
+      child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 384),
       child: GlassSurface(
         key: const Key('floating_hud_surface'),
@@ -268,42 +296,36 @@ class _FloatingHudCard extends StatelessWidget {
                     ),
                     const SizedBox(width: GlassSpace.xsPlus),
                     Expanded(
-                      child: Text(
-                        _header(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GlassText.captionStrong(
-                          color: palette.textPrimary,
-                          tabular: true,
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          _header(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GlassText.captionStrong(
+                            color: palette.textPrimary,
+                            tabular: true,
+                          ),
                         ),
                       ),
                     ),
-                    if (clearable.isNotEmpty)
-                      GlassPill(
-                        key: const Key('hud_clear_downloads_button'),
-                        chip: true,
-                        borderless: true,
-                        action: true,
-                        label: 'Clear',
-                        tint: palette.accentText,
-                        onTap: () => onClear(clearable),
-                      ),
-                    const SizedBox(width: GlassSpace.xs),
-                    GlassPill(
-                      key: const Key('hud_open_task_panel'),
-                      chip: true,
-                      action: true,
-                      label: 'All tasks',
-                      onTap: onOpenTaskPanel,
-                    ),
+                    actions,
                   ],
                 ),
                 if (active.isNotEmpty) ...<Widget>[
                   const SizedBox(height: GlassSpace.sm),
-                  SheenProgressBar(
-                    progress: _aggregateProgress(),
-                    color: palette.accent,
-                    trackColor: palette.controlHoverSurface,
+                  // The aggregate stays a bare bar: each job's strip already
+                  // shows its own percentage, so a second strip would repeat it.
+                  Semantics(
+                    label: 'Overall transfer progress',
+                    value: aggregate == null
+                        ? null
+                        : '${(aggregate * 100).round()}%',
+                    child: SheenProgressBar(
+                      progress: aggregate,
+                      color: palette.accent,
+                      trackColor: palette.controlHoverSurface,
+                    ),
                   ),
                 ],
                 for (final job in rows) ...<Widget>[
@@ -325,6 +347,7 @@ class _FloatingHudCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }
@@ -367,99 +390,103 @@ class _SyncHudSection extends StatelessWidget {
         ? status.error!
         : (status.message.isNotEmpty ? status.message : headline);
 
-    return Semantics(
-      liveRegion: isError || isDone,
-      child: Column(
+    final messageText = ExcludeSemantics(
+      child: Text(
+        message,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: GlassText.caption(color: palette.textSecondary),
+      ),
+    );
+
+    if (status.running) {
+      // The strip is the live region and carries the determinate bar.
+      return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              if (status.running)
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(),
-                )
-              else
-                ExcludeSemantics(
-                  child: Icon(
-                    isError
-                        ? Icons.warning_amber_rounded
-                        : Icons.check_circle_rounded,
-                    size: 16,
-                    color: color,
-                  ),
-                ),
-              const SizedBox(width: GlassSpace.sm),
-              Expanded(
+          GlassProgressStrip(
+            key: const Key('hud_sync_progress'),
+            visible: true,
+            label: headline,
+            detail: status.totalToFetch > 0
+                ? '${formatIntWithCommas(status.fetched + status.failed)} / ${formatIntWithCommas(status.totalToFetch)}'
+                : null,
+            progress: status.totalToFetch > 0 ? status.progress : null,
+          ),
+          const SizedBox(height: GlassSpace.xsPlus),
+          messageText,
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            ExcludeSemantics(
+              child: Icon(
+                isError
+                    ? Icons.warning_amber_rounded
+                    : Icons.check_circle_rounded,
+                size: 16,
+                color: color,
+              ),
+            ),
+            const SizedBox(width: GlassSpace.sm),
+            Expanded(
+              // The sync line: one live node reads the outcome and its detail.
+              child: Semantics(
+                key: const Key('hud_sync_line'),
+                liveRegion: true,
+                label: message == headline ? headline : '$headline. $message',
+                excludeSemantics: true,
                 child: Text(
                   headline,
                   style: GlassText.calloutStrong(color: palette.textPrimary),
                 ),
               ),
-              if (status.running && status.totalToFetch > 0)
-                Text(
-                  '${formatIntWithCommas(status.fetched + status.failed)} / ${formatIntWithCommas(status.totalToFetch)}',
-                  style: GlassText.caption(
-                    color: palette.textSecondary,
-                    tabular: true,
-                  ),
-                ),
-              if (!status.running) ...<Widget>[
-                if (isOauthExpired)
-                  Padding(
-                    padding: const EdgeInsets.only(right: GlassSpace.xs),
-                    child: GlassPill(
-                      chip: true,
-                      borderless: true,
-                      action: true,
-                      label: 'Reconnect',
-                      tint: palette.accentText,
-                      onTap: onReconnectOauth,
-                    ),
-                  )
-                else if (isError)
-                  Padding(
-                    padding: const EdgeInsets.only(right: GlassSpace.xs),
-                    child: GlassPill(
-                      chip: true,
-                      borderless: true,
-                      action: true,
-                      label: 'Retry',
-                      tint: palette.accentText,
-                      onTap: onRetry,
-                    ),
-                  ),
-                GlassPill(
-                  key: const Key('hud_dismiss_sync_button'),
-                  icon: Icons.close_rounded,
+            ),
+            if (isOauthExpired)
+              Padding(
+                padding: const EdgeInsets.only(right: GlassSpace.xs),
+                child: GlassPill(
                   chip: true,
                   borderless: true,
                   action: true,
-                  tooltip: 'Dismiss',
-                  onTap: onDismiss,
+                  label: 'Reconnect',
+                  tint: palette.accentText,
+                  onTap: onReconnectOauth,
                 ),
-              ],
-            ],
-          ),
-          const SizedBox(height: GlassSpace.xsPlus),
-          Text(
-            message,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: GlassText.caption(color: palette.textSecondary),
-          ),
-          if (status.running) ...<Widget>[
-            const SizedBox(height: GlassSpace.sm),
-            SheenProgressBar(
-              progress: status.totalToFetch > 0 ? status.progress : null,
-              color: palette.accent,
-              trackColor: palette.controlHoverSurface,
+              )
+            else if (isError)
+              Padding(
+                padding: const EdgeInsets.only(right: GlassSpace.xs),
+                child: GlassPill(
+                  chip: true,
+                  borderless: true,
+                  action: true,
+                  label: 'Retry',
+                  tint: palette.accentText,
+                  onTap: onRetry,
+                ),
+              ),
+            GlassPill(
+              key: const Key('hud_dismiss_sync_button'),
+              icon: Icons.close_rounded,
+              chip: true,
+              borderless: true,
+              action: true,
+              tooltip: 'Dismiss',
+              onTap: onDismiss,
             ),
           ],
-        ],
-      ),
+        ),
+        const SizedBox(height: GlassSpace.xsPlus),
+        messageText,
+      ],
     );
   }
 }
@@ -487,7 +514,6 @@ class _DownloadJobRow extends StatelessWidget {
     final isError = job.state == DownloadState.error;
     final isPaused = task?.state == TaskState.paused;
     final eta = formatEta(job.etaSeconds);
-    final pct = job.progress != null ? '${(job.progress! * 100).round()}%' : '';
 
     final subtitle = switch (job.state) {
       DownloadState.downloading => <String>[
@@ -502,6 +528,51 @@ class _DownloadJobRow extends StatelessWidget {
       DownloadState.cancelled => 'Cancelled',
       DownloadState.error => job.error ?? 'Download failed',
     };
+
+    final subtitleText = subtitle.isEmpty
+        ? null
+        : Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GlassText.caption(
+              color: isError ? palette.statusRed : palette.textSecondary,
+              tabular: true,
+            ),
+          );
+
+    final cancel = GlassPill(
+      key: Key('hud_cancel_download_${job.id}'),
+      icon: Icons.cancel_rounded,
+      chip: true,
+      borderless: true,
+      action: true,
+      tooltip: 'Cancel download',
+      onTap: onCancel,
+    );
+
+    if (isDownloading) {
+      // Name, percentage and bar on the shared strip; bytes, speed and ETA
+      // stay on their own line so the strip's detail never squeezes the name.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          GlassProgressStrip(
+            key: Key('hud_job_progress_${job.id}'),
+            visible: true,
+            label: job.name,
+            progress: job.progress,
+            icon: Icons.downloading_rounded,
+            trailing: cancel,
+          ),
+          if (subtitleText != null) ...<Widget>[
+            const SizedBox(height: GlassSpace.xs),
+            ExcludeSemantics(child: subtitleText),
+          ],
+        ],
+      );
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -546,61 +617,32 @@ class _DownloadJobRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: GlassSpace.sm),
-              if (isDownloading && pct.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(right: GlassSpace.xsPlus),
-                  child: Text(
-                    pct,
-                    style: GlassText.captionStrong(
-                      color: palette.accentText,
-                      tabular: true,
-                    ),
-                  ),
-                ),
-              if (!isDownloading)
-                GlassPill(
-                  key: isPaused
-                      ? Key('hud_resume_download_${job.id}')
-                      : Key('hud_retry_download_${job.id}'),
-                  chip: true,
-                  action: true,
-                  label: isPaused ? 'Resume' : 'Retry',
-                  onTap: isPaused ? onResume : onRetry,
-                ),
-              if (isDownloading || isError) ...<Widget>[
-                if (!isDownloading) const SizedBox(width: GlassSpace.xs),
-                GlassPill(
-                  key: Key('hud_cancel_download_${job.id}'),
-                  icon: Icons.cancel_rounded,
-                  chip: true,
-                  borderless: true,
-                  action: true,
-                  tooltip: 'Cancel download',
-                  onTap: onCancel,
-                ),
+              GlassPill(
+                key: isPaused
+                    ? Key('hud_resume_download_${job.id}')
+                    : Key('hud_retry_download_${job.id}'),
+                chip: true,
+                action: true,
+                label: isPaused ? 'Resume' : 'Retry',
+                onTap: isPaused ? onResume : onRetry,
+              ),
+              if (isError) ...<Widget>[
+                const SizedBox(width: GlassSpace.xs),
+                cancel,
               ],
             ],
           ),
-          if (isDownloading) ...<Widget>[
-            const SizedBox(height: GlassSpace.xsPlus),
-            SheenProgressBar(
-              progress: job.progress,
-              color: palette.accent,
-              trackColor: palette.controlHoverSurface,
-              height: 4,
-            ),
-          ],
-          if (subtitle.isNotEmpty) ...<Widget>[
+          if (subtitleText != null) ...<Widget>[
             const SizedBox(height: GlassSpace.xs),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: GlassText.caption(
-                color: isError ? palette.statusRed : palette.textSecondary,
-                tabular: true,
-              ),
-            ),
+            // A failure is announced as it lands; other states are static.
+            isError
+                ? Semantics(
+                    liveRegion: true,
+                    label: '${job.name}: $subtitle',
+                    excludeSemantics: true,
+                    child: subtitleText,
+                  )
+                : subtitleText,
           ],
         ],
       ),

@@ -8,6 +8,7 @@ import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/drive_glass_app.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
+import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/utils/formatters.dart';
 import 'package:drive_glass/ui/widgets/glass_sidebar.dart';
 import 'package:drive_glass/ui/widgets/glass_toolbar.dart';
@@ -1126,6 +1127,36 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         expect(env.host.openedInPlayerCalls, hasLength(1));
+      },
+    );
+  });
+
+  group('Phase 5 — Small glyph hit targets', () {
+    testWidgets(
+      'tab close and preview colour dots keep a 24pt hit target around a smaller glyph',
+      (tester) async {
+        await pumpGlassDrive(tester);
+
+        // A second tab shows the active tab's close glyph.
+        await sendShortcut(tester, LogicalKeyboardKey.keyT, meta: true);
+        final close = find.byKey(const Key('tab_close_tab_2'));
+        expect(close, findsOneWidget);
+        final closeSize = tester.getSize(close);
+        expect(closeSize.width, greaterThanOrEqualTo(GlassControl.minHitTarget));
+        expect(closeSize.height, greaterThanOrEqualTo(GlassControl.minHitTarget));
+
+        await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));
+        await tester.pumpAndSettle();
+        for (final key in <String>[
+          'preview_color_label_red',
+          'preview_color_label_clear',
+        ]) {
+          final size = tester.getSize(find.byKey(Key(key)));
+          expect(size.width, greaterThanOrEqualTo(GlassControl.minHitTarget));
+          expect(size.height, greaterThanOrEqualTo(GlassControl.minHitTarget));
+        }
       },
     );
   });

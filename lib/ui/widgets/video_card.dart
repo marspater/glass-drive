@@ -9,6 +9,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
+import 'file_list_view.dart' show KeyboardReveal;
 import 'glass_controls.dart';
 import 'motion_scope.dart';
 import 'thumbnail_image.dart';
@@ -327,6 +328,13 @@ class _VideoGridCardState extends State<VideoGridCard> {
   void initState() {
     super.initState();
     _askForThumbnail();
+    // Arrow navigation to a card outside the cache extent: it mounts later.
+    if (KeyboardReveal.pendingFor(
+      widget.isFocusedItem,
+      widget.keyboardFocusEpoch,
+    )) {
+      _scheduleReveal();
+    }
   }
 
   @override
@@ -340,25 +348,19 @@ class _VideoGridCardState extends State<VideoGridCard> {
         widget.isFocusedItem &&
         (widget.keyboardFocusEpoch != oldWidget.keyboardFocusEpoch ||
             (!oldWidget.isFocusedItem && widget.keyboardFocusEpoch > 0));
-    if (navigatedHere) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !widget.isFocusedItem) return;
-        if (!_focusNode.hasFocus) {
-          _focusFromNav = true;
-          _focusNode.requestFocus();
-        }
-        unawaited(
-          Scrollable.ensureVisible(
-            context,
-            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-            duration: MotionScope.isReduced(context)
-                ? Duration.zero
-                : GlassMotion.fast,
-            curve: GlassMotion.standard,
-          ),
-        );
-      });
-    }
+    if (navigatedHere) _scheduleReveal();
+  }
+
+  void _scheduleReveal() {
+    KeyboardReveal.handled(widget.keyboardFocusEpoch);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isFocusedItem) return;
+      KeyboardReveal.reveal(
+        context,
+        _focusNode,
+        beforeFocus: () => _focusFromNav = true,
+      );
+    });
   }
 
   @override
@@ -429,23 +431,6 @@ class _VideoGridCardState extends State<VideoGridCard> {
   void _handlePointerCancel(PointerCancelEvent event) {
     _pointerDownPosition = null;
     _dragTriggered = false;
-  }
-
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
-      widget.onSelect();
-      widget.onPlay();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.space) {
-      widget.onSelect();
-      widget.onQuickLook();
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
   }
 
   TextSpan _buildHighlightedSpan({
@@ -609,7 +594,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
             }
           }
         },
-        onKeyEvent: _handleKeyEvent,
+        // No own Return/Space: a click focuses the card, and the shell's
+        // workspace handler acts on the whole selection (⌘-click sets).
         child: Listener(
           onPointerDown: _handlePointerDown,
           onPointerMove: _handlePointerMove,

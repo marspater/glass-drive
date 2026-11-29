@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -262,7 +263,9 @@ class GlassToolbar extends StatelessWidget {
                             onTap: controller.togglePreviewPanel,
                           ),
                         ],
-                        if (maxWidth >= 200) ...<Widget>[
+                        // Below this the view toggle yields to the search
+                        // capsule's floor with a query (CodeRabbit D).
+                        if (maxWidth >= 210) ...<Widget>[
                           SizedBox(width: gap),
                           GlassPill(
                             key: const Key('toolbar_view_toggle'),
@@ -361,6 +364,20 @@ class _SearchPill extends StatefulWidget {
 }
 
 class _SearchPillState extends State<_SearchPill> {
+  static const double _iconSize = 15;
+
+  /// Narrowest capsule that still fits the icon, a typing area and the
+  /// Clear target (each at least the minimum hit target) inside its
+  /// padding and focused border. Narrow toolbar breakpoints go below it, so
+  /// it floors the width whenever the field is focused or holds a query.
+  static const double _minInnerWithClear =
+      _iconSize +
+      GlassSpace.xsPlus +
+      GlassControl.minHitTarget + // typing area
+      GlassControl.chipHeight; // Clear, an icon-only chip pill
+  static const double _minWithClear =
+      2 * (GlassSpace.smPlus + GlassControl.focusedField) + _minInnerWithClear;
+
   bool _hovered = false;
 
   @override
@@ -417,7 +434,10 @@ class _SearchPillState extends State<_SearchPill> {
       child: AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.base,
         curve: GlassMotion.standard,
-        width: focused ? widget.focusedWidth : widget.baseWidth,
+        width: math.max(
+          focused ? widget.focusedWidth : widget.baseWidth,
+          focused || hasText ? _minWithClear : 0,
+        ),
         constraints: const BoxConstraints(minHeight: GlassControl.height),
         padding: const EdgeInsets.symmetric(
           horizontal: GlassSpace.smPlus,
@@ -446,7 +466,7 @@ class _SearchPillState extends State<_SearchPill> {
                 ExcludeSemantics(
                   child: Icon(
                     Icons.search_rounded,
-                    size: 15,
+                    size: _iconSize,
                     color: focused ? palette.accentText : palette.textSecondary,
                   ),
                 ),
@@ -475,7 +495,8 @@ class _SearchPillState extends State<_SearchPill> {
                     ),
                   ),
                 ),
-                if (hasText)
+                // Hidden while the capsule is still widening to fit it.
+                if (hasText && innerWidth >= _minInnerWithClear)
                   GlassPill(
                     key: const Key('toolbar_search_clear'),
                     icon: Icons.cancel_rounded,
@@ -486,7 +507,8 @@ class _SearchPillState extends State<_SearchPill> {
                     tooltip: 'Clear search',
                     onTap: widget.onClear,
                   )
-                else if (!focused &&
+                else if (!hasText &&
+                    !focused &&
                     widget.onOpenCommandPalette != null &&
                     (showFullShortcut || showCompactShortcut))
                   GlassPressable(
@@ -643,6 +665,7 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
         ],
         child: GlassPill(
           focusable: false,
+          staticLabel: true,
           child: ExcludeSemantics(
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -698,7 +721,7 @@ class _ThumbnailSizeSlider extends StatelessWidget {
       child: Tooltip(
         message: 'Thumbnail size (${value.round()}px)',
         child: Container(
-          height: GlassControl.height,
+          constraints: const BoxConstraints(minHeight: GlassControl.height),
           padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
           decoration: BoxDecoration(
             color: palette.controlSurface,
@@ -835,7 +858,8 @@ class _SyncButtonState extends State<_SyncButton>
                 : 'Syncing Google Drive…')
           : 'Incremental Sync (⌘R)',
       cursor: running ? SystemMouseCursors.progress : null,
-      active: running,
+      // Busy is an accent tint, not `active`, which announces a selection.
+      tint: running ? DriveGlassPalette.of(context).accentText : null,
       action: true,
       onTap: running ? null : widget.onPressed,
       child: ExcludeSemantics(

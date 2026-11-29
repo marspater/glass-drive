@@ -5,6 +5,7 @@ import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/conflict_dialog.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
+import 'package:drive_glass/ui/widgets/glass_toolbar.dart';
 import 'package:drive_glass/ui/widgets/move_to_sheet.dart';
 import 'package:drive_glass/ui/widgets/settings_sheet.dart';
 import 'package:drive_glass/ui/widgets/share_sheet.dart';
@@ -28,38 +29,130 @@ void main() {
     home: home,
   );
 
-  testWidgets('DriveGlassShell handles narrow 480x360 and 1.5x text scale', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(480, 360);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
+  for (final scale in <double>[1.5, 2.0]) {
+    testWidgets('DriveGlassShell handles narrow 480x360 and ${scale}x text scale', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(480, 360);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
 
-    final lib = FakeDriveLibraryService();
-    final host = FakeHostPlatformBridge();
-    final centre = TaskCentre(runners: const []);
-    final c = GalleryController(
-      libraryService: lib,
-      hostBridge: host,
-      mountController: FakeMountController(),
-      taskCentre: centre,
-    );
-    addTearDown(() async {
-      c.dispose();
-      centre.dispose();
-      await lib.dispose();
-      await host.dispose();
-    });
+      final lib = FakeDriveLibraryService();
+      final host = FakeHostPlatformBridge();
+      final centre = TaskCentre(runners: const []);
+      final c = GalleryController(
+        libraryService: lib,
+        hostBridge: host,
+        mountController: FakeMountController(),
+        taskCentre: centre,
+      );
+      addTearDown(() async {
+        c.dispose();
+        centre.dispose();
+        await lib.dispose();
+        await host.dispose();
+      });
 
-    unawaited(c.initialize());
-    await tester.pumpWidget(
-      scaledApp(DriveGlassShell(controller: c, hostBridge: host)),
+      unawaited(c.initialize());
+      await tester.pumpWidget(
+        scaledApp(
+          DriveGlassShell(controller: c, hostBridge: host),
+          scale: scale,
+        ),
+      );
+      await tester.pumpAndSettle();
+      // The sidebar footer stays laid out inside the sidebar.
+      expect(find.byKey(const Key('sidebar_settings_button')), findsOneWidget);
+    });
+  }
+
+  // 238 is the toolbar at the 960pt minimum window with the widest
+  // sidebar and the preview panel open.
+  for (final contentWidth in <double>[200, 209, 210, 238, 279]) {
+    testWidgets(
+      'toolbar search with a query fits at ${contentWidth}pt of toolbar width',
+      (tester) async {
+        final lib = FakeDriveLibraryService();
+        final host = FakeHostPlatformBridge();
+        final centre = TaskCentre(runners: const []);
+        final c = GalleryController(
+          libraryService: lib,
+          hostBridge: host,
+          mountController: FakeMountController(),
+          taskCentre: centre,
+        );
+        final text = TextEditingController();
+        final focus = FocusNode();
+        addTearDown(() async {
+          text.dispose();
+          focus.dispose();
+          c.dispose();
+          centre.dispose();
+          await lib.dispose();
+          await host.dispose();
+        });
+
+        await tester.pumpWidget(
+          scaledApp(
+            Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  // The toolbar pads its content by GlassSpace.md each side.
+                  width: contentWidth + 2 * GlassSpace.md,
+                  child: GlassToolbar(
+                    controller: c,
+                    hostBridge: host,
+                    searchController: text,
+                    searchFocusNode: focus,
+                    onClearSearch: text.clear,
+                    onSubmitSearch: (_) {},
+                  ),
+                ),
+              ),
+            ),
+            scale: 1,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final field = find.byKey(const Key('toolbar_search_field'));
+        await tester.enterText(field, 'alpine');
+        await tester.pumpAndSettle();
+        expect(focus.hasFocus, isTrue);
+
+        void expectFits(String state) {
+          final clear = find.byKey(const Key('toolbar_search_clear'));
+          expect(clear, findsOneWidget, reason: state);
+          final clearRect = tester.getRect(clear);
+          expect(
+            clearRect.width,
+            greaterThanOrEqualTo(GlassControl.minHitTarget),
+            reason: state,
+          );
+          final capsule = tester.getRect(
+            find
+                .ancestor(of: field, matching: find.byType(AnimatedContainer))
+                .first,
+          );
+          expect(
+            clearRect.right,
+            lessThanOrEqualTo(capsule.right),
+            reason: state,
+          );
+          expect(tester.getSize(field).width, greaterThan(0), reason: state);
+        }
+
+        expectFits('focused');
+        focus.unfocus();
+        await tester.pumpAndSettle();
+        expectFits('unfocused');
+      },
     );
-    await tester.pumpAndSettle();
-  });
+  }
 
   testWidgets('ShareSheet handles 360x260 and 1.5x text scale', (
     tester,

@@ -134,6 +134,7 @@ class MainPaneHeader extends StatelessWidget {
       chip: true,
       active: active,
       focusable: false,
+      staticLabel: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
@@ -205,19 +206,26 @@ class MainPaneHeader extends StatelessWidget {
           ),
         ),
         const SizedBox(height: GlassSpace.xs),
-        AnimatedSwitcher(
-          duration: reduced ? Duration.zero : GlassMotion.base,
-          switchInCurve: GlassMotion.standard,
-          switchOutCurve: GlassMotion.exit,
-          child: Align(
-            key: ValueKey<String>(statusLine),
-            alignment: Alignment.centerLeft,
-            child: Text(
-              statusLine,
-              key: const Key('header_status'),
-              style: GlassText.callout(
-                color: palette.textTertiary,
-                tabular: true,
+        // One live node outside the cross-fade, so VoiceOver reads the new
+        // line once instead of both lines while they fade.
+        Semantics(
+          liveRegion: true,
+          label: statusLine,
+          excludeSemantics: true,
+          child: AnimatedSwitcher(
+            duration: reduced ? Duration.zero : GlassMotion.base,
+            switchInCurve: GlassMotion.standard,
+            switchOutCurve: GlassMotion.exit,
+            child: Align(
+              key: ValueKey<String>(statusLine),
+              alignment: Alignment.centerLeft,
+              child: Text(
+                statusLine,
+                key: const Key('header_status'),
+                style: GlassText.callout(
+                  color: palette.textTertiary,
+                  tabular: true,
+                ),
               ),
             ),
           ),

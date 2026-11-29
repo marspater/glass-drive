@@ -128,6 +128,14 @@ class _GlassSidebarState extends State<GlassSidebar> {
                         ),
                       ),
                       const SizedBox(height: GlassSpace.sm),
+                      // The footer keeps its height and stays pinned; when
+                      // large text leaves no room it scrolls in place
+                      // instead of overflowing the sidebar.
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, space) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
                       Expanded(
                         child: GlassOverlayScrollbar(
                           key: const Key('sidebar_overlay_scrollbar'),
@@ -333,14 +341,28 @@ class _GlassSidebarState extends State<GlassSidebar> {
                           ),
                         ),
                       ),
-                      _SidebarFooter(
-                        palette: palette,
-                        mountStatus: mount,
-                        stats: stats,
-                        quota: controller.driveQuota,
-                        onOpenAnalytics: () => controller
-                            .selectWorkspaceSection(WorkspaceSection.analytics),
-                        onOpenSettings: controller.openSettings,
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight: space.maxHeight,
+                                ),
+                                child: SingleChildScrollView(
+                                  key: const Key('sidebar_footer_scroll'),
+                                  child: _SidebarFooter(
+                                    palette: palette,
+                                    mountStatus: mount,
+                                    stats: stats,
+                                    quota: controller.driveQuota,
+                                    onOpenAnalytics: () =>
+                                        controller.selectWorkspaceSection(
+                                          WorkspaceSection.analytics,
+                                        ),
+                                    onOpenSettings: controller.openSettings,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -590,7 +612,12 @@ class _BrandHeader extends StatelessWidget {
                     style: GlassText.title(color: palette.textPrimary),
                   ),
                 ),
-                AnimatedSwitcher(
+                // One live node outside the cross-fade (A11Y-09).
+                Semantics(
+                  liveRegion: true,
+                  label: subtitle,
+                  excludeSemantics: true,
+                  child: AnimatedSwitcher(
                   duration: reduced ? Duration.zero : GlassMotion.base,
                   switchInCurve: GlassMotion.standard,
                   switchOutCurve: GlassMotion.exit,
@@ -607,6 +634,7 @@ class _BrandHeader extends StatelessWidget {
                       ),
                     ),
                   ),
+                ),
                 ),
               ],
             ),

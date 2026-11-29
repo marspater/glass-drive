@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,6 +34,53 @@ IconData _iconFor(DriveFile f) => switch (f) {
     Icons.audiotrack_rounded,
   _ => Icons.description_rounded,
 };
+
+/// Moves keyboard focus to the row or card arrow navigation landed on and
+/// scrolls it into view, shared by [FileListView] rows and grid cards.
+abstract final class KeyboardReveal {
+  /// Navigation epoch a mounted item already acted on. An item that mounts
+  /// later for the same epoch (scrolled back in by the user) must not take
+  /// focus or move the scroll position.
+  static int _handledEpoch = 0;
+
+  static bool pendingFor(bool isFocusedItem, int epoch) =>
+      isFocusedItem && epoch > 0 && epoch != _handledEpoch;
+
+  static void handled(int epoch) => _handledEpoch = epoch;
+
+  /// Focuses [node] and reveals [context]'s box: its leading edge when it
+  /// sits above the viewport, its trailing edge when below; a fully visible
+  /// item does not move.
+  static void reveal(
+    BuildContext context,
+    FocusNode node, {
+    required VoidCallback beforeFocus,
+  }) {
+    if (!node.hasFocus) {
+      beforeFocus();
+      node.requestFocus();
+    }
+    final box = context.findRenderObject();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (box == null || !box.attached || position == null) return;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    final above =
+        viewport != null &&
+        viewport.getOffsetToReveal(box, 0).offset < position.pixels;
+    unawaited(
+      Scrollable.ensureVisible(
+        context,
+        alignmentPolicy: above
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+            : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        duration: MotionScope.isReduced(context)
+            ? Duration.zero
+            : GlassMotion.fast,
+        curve: GlassMotion.standard,
+      ),
+    );
+  }
+}
 
 /// One row per file, scaled to fit the current text scaler.
 class FileListView extends StatelessWidget {
@@ -77,10 +126,11 @@ class FileListView extends StatelessWidget {
   /// focused item syncs keyboard focus and scrolls into view.
   final int keyboardFocusEpoch;
 
+  /// [rowExtent] plus whatever the text scaler adds to a body line, so the
+  /// density's height holds exactly at 1.0x and rows grow with larger text.
   double _scaledRowExtent(BuildContext context) {
-    final textScaler = MediaQuery.textScalerOf(context);
-    final scaledLine = textScaler.scale(GlassType.body);
-    return math.max(rowExtent, scaledLine + GlassSpace.lg);
+    final scaledLine = MediaQuery.textScalerOf(context).scale(GlassType.body);
+    return rowExtent + math.max(0.0, scaledLine - GlassType.body);
   }
 
   Widget _item(BuildContext context, int i, double effectiveExtent) {
@@ -326,31 +376,34 @@ class _RowState extends State<_Row> {
   bool _focusFromPointer = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Arrow navigation to a row outside the cache extent: it mounts later.
+    if (KeyboardReveal.pendingFor(widget.isFocusedItem, widget.keyboardFocusEpoch)) {
+      _scheduleReveal();
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant _Row oldWidget) {
     super.didUpdateWidget(oldWidget);
     final navigatedHere =
         widget.isFocusedItem &&
         (widget.keyboardFocusEpoch != oldWidget.keyboardFocusEpoch ||
             (!oldWidget.isFocusedItem && widget.keyboardFocusEpoch > 0));
-    if (navigatedHere) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !widget.isFocusedItem) return;
-        if (!_focusNode.hasFocus) {
-          _focusFromPointer = true;
-          _focusNode.requestFocus();
-        }
-        unawaited(
-          Scrollable.ensureVisible(
-            context,
-            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-            duration: MotionScope.isReduced(context)
-                ? Duration.zero
-                : GlassMotion.fast,
-            curve: GlassMotion.standard,
-          ),
-        );
-      });
-    }
+    if (navigatedHere) _scheduleReveal();
+  }
+
+  void _scheduleReveal() {
+    KeyboardReveal.handled(widget.keyboardFocusEpoch);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isFocusedItem) return;
+      KeyboardReveal.reveal(
+        context,
+        _focusNode,
+        beforeFocus: () => _focusFromPointer = true,
+      );
+    });
   }
 
   @override
@@ -409,8 +462,13 @@ class _RowState extends State<_Row> {
     return Semantics(
       button: true,
       selected: widget.selected,
+      focused: _focused,
       label: semanticSummary,
+      hint: 'Double-click or press Return to open',
       onTap: widget.onTap,
+      customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
+        const CustomSemanticsAction(label: 'Open'): widget.onOpen,
+      },
       excludeSemantics: true,
       child: Focus(
         focusNode: _focusNode,
