@@ -27,7 +27,9 @@ teardown() {
   sleep 0.5
   [[ -n "$T" && "$T" == /private/var/folders/* && -d "$T" ]] && rm -rf "$T"
 }
-trap teardown EXIT INT TERM
+trap teardown EXIT
+trap 'teardown; exit 130' INT
+trap 'teardown; exit 143' TERM
 
 chmod 700 "$T"
 cp "$LIVE_CONF" "$T/rclone.conf"

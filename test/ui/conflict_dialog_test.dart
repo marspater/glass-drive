@@ -1,5 +1,6 @@
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/conflict_dialog.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -45,6 +46,15 @@ void main() {
     expect(out, <(ConflictDialogAction, bool)>[
       (ConflictDialogAction.replace, true),
     ]);
+  });
+
+  testWidgets('Return takes the prominent Keep both action', (tester) async {
+    final out = await pump(tester);
+    await tester.tap(find.byKey(const Key('conflict_apply_all')));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(out.single, (ConflictDialogAction.keepBoth, true));
   });
 
   testWidgets('no apply-to-all when nothing remains', (tester) async {

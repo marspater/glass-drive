@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -91,6 +93,7 @@ class ThumbnailImage extends StatefulWidget {
     for (final width in decodeBuckets) {
       unawaited(ResizeImage(file, width: width).evict());
     }
+    unawaited(BlurredBackdropImage(file.file).evict());
   }
 
   @override
@@ -183,20 +186,22 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
       return ColoredBox(color: palette.wellSurface, child: image);
     }
 
-    // Editorial matte framing for vertical/portrait video clips.
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          radius: 0.95,
-          colors: <Color>[palette.overlaySurface, GlassMedia.matte],
+    // Portrait clips: the side bars show the same frame, stretched and soft.
+    // The blur is baked into the cached image, so painting costs no filter.
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        const ColoredBox(color: GlassMedia.matte),
+        Image(
+          key: ValueKey<String>('backdrop:${landed ?? 0}'),
+          image: BlurredBackdropImage(file),
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          excludeFromSemantics: true,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
         ),
-      ),
-      child: Center(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(compact ? 2 : GlassRadii.badge),
-          child: image,
-        ),
-      ),
+        image,
+      ],
     );
   }
 }
@@ -292,4 +297,71 @@ class _PlaceholderThumb extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A thumbnail decoded small, Gaussian-blurred and dimmed once, then cached:
+/// drawing it is a plain image draw, with no filter on the scroll path.
+@immutable
+class BlurredBackdropImage extends ImageProvider<BlurredBackdropImage> {
+  const BlurredBackdropImage(this.file);
+
+  final File file;
+
+  static const int _width = 96;
+  static const double _sigma = 7;
+
+  @override
+  Future<BlurredBackdropImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture<BlurredBackdropImage>(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    BlurredBackdropImage key,
+    ImageDecoderCallback decode,
+  ) => OneFrameImageStreamCompleter(_load(decode));
+
+  Future<ImageInfo> _load(ImageDecoderCallback decode) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(
+      await file.readAsBytes(),
+    );
+    final codec = await decode(
+      buffer,
+      getTargetSize: (w, h) =>
+          ui.TargetImageSize(width: w > _width ? _width : w),
+    );
+    final src = (await codec.getNextFrame()).image;
+    codec.dispose();
+    final rect = Rect.fromLTWH(
+      0,
+      0,
+      src.width.toDouble(),
+      src.height.toDouble(),
+    );
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder)
+      ..clipRect(rect)
+      ..drawImage(
+        src,
+        Offset.zero,
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: _sigma,
+            sigmaY: _sigma,
+            tileMode: TileMode.clamp,
+          ),
+      )
+      ..drawRect(rect, Paint()..color = GlassMedia.scrimSoft);
+    final picture = recorder.endRecording();
+    final out = await picture.toImage(src.width, src.height);
+    picture.dispose();
+    src.dispose();
+    return ImageInfo(image: out);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is BlurredBackdropImage && other.file.path == file.path;
+
+  @override
+  int get hashCode => Object.hash(BlurredBackdropImage, file.path);
 }

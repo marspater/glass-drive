@@ -6,8 +6,7 @@ import '../../core/models/drive_models.dart' show formatBytes;
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
-import 'duplicates_view.dart'
-    show TrashConfirmItem, TrashConfirmationDialog;
+import 'duplicates_view.dart' show TrashConfirmItem, TrashConfirmationDialog;
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_toolbar.dart';
@@ -377,6 +376,7 @@ class _CleanupViewState extends State<CleanupView> {
                   icon: Icons.refresh_rounded,
                   label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
                   active: widget.isRefreshing,
+                  action: true,
                   onTap: widget.isRefreshing ? null : widget.onRefresh,
                 ),
               if (widget.onSyncNow != null)
@@ -405,9 +405,12 @@ class _CleanupViewState extends State<CleanupView> {
       ),
       decoration: ShapeDecoration(
         color: palette.cardSurface,
-        shape: ContinuousRectangleBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(GlassRadii.control),
-          side: BorderSide(color: palette.accentBorder, width: 0.9),
+          side: BorderSide(
+            color: palette.accentBorder,
+            width: GlassControl.hairline,
+          ),
         ),
       ),
       child: Column(
@@ -577,8 +580,7 @@ class _CleanupViewState extends State<CleanupView> {
       accentColor: palette.statusGreen,
       title: 'Local Disk Caches',
       savingsLabel: formatBytes(totalLocal),
-      reason:
-          'Local caches speed up playback and browsing on this Mac and never affect your Google Drive files.',
+      reason: 'Local caches speed up playback and browsing on this Mac and never affect your Google Drive files.',
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -638,8 +640,7 @@ class _CleanupViewState extends State<CleanupView> {
       accentColor: palette.textSecondary,
       title: 'Google Drive Trash',
       savingsLabel: formatBytes(data.driveTrashBytes),
-      reason:
-          'Items in Google Drive Trash still count toward your Drive storage quota until emptied in Google Drive Web. Glass Drive never permanently deletes files.',
+      reason: 'Items in Google Drive Trash still count toward your Drive storage quota until emptied in Google Drive Web. Glass Drive never permanently deletes files.',
       actions: <Widget>[
         if (widget.onViewTrashScope != null)
           GlassPill(

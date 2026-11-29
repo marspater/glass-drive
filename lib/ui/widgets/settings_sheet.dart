@@ -378,17 +378,13 @@ class SettingsSheetState extends State<SettingsSheet> {
                         button: true,
                         label: 'Close settings',
                         hint: 'Shortcut Escape',
-                        child: Tooltip(
-                          message: 'Close (Esc)',
-                          child: IconButton(
-                            key: const Key('settings_close_button'),
-                            onPressed: requestClose,
-                            icon: Icon(
-                              Icons.cancel_rounded,
-                              size: 19,
-                              color: palette.textTertiary,
-                            ),
-                          ),
+                        child: GlassPill(
+                          key: const Key('settings_close_button'),
+                          icon: Icons.close_rounded,
+                          chip: true,
+                          borderless: true,
+                          tooltip: 'Close (Esc)',
+                          onTap: requestClose,
                         ),
                       ),
                     ],
@@ -464,26 +460,32 @@ class SettingsSheetState extends State<SettingsSheet> {
                 // Tab body
                 Flexible(
                   child: SingleChildScrollView(
+                    // Stops at the ends: no rubber-band past the last row.
+                    physics: const ClampingScrollPhysics(),
                     padding: const EdgeInsets.all(GlassSpace.lgPlus),
-                    child: switch (_activeTab) {
-                      _SettingsTab.mountAndPaths => _buildMountAndPathsTab(
-                        palette: palette,
-                        mount: mount,
-                        controller: controller,
-                      ),
-                      _SettingsTab.vfsCache => _buildVfsCacheTab(
-                        palette: palette,
-                        mount: mount,
-                        stats: stats,
-                        controller: controller,
-                      ),
-                      _SettingsTab.transfersAndSync =>
-                        _buildTransfersAndSyncTab(palette: palette),
-                      _SettingsTab.commandAndLogs => _buildCommandAndLogsTab(
-                        palette: palette,
-                        controller: controller,
-                      ),
-                    },
+                    // Its own layer: scrolling moves it instead of repainting
+                    // every field and card on each frame.
+                    child: RepaintBoundary(
+                      child: switch (_activeTab) {
+                        _SettingsTab.mountAndPaths => _buildMountAndPathsTab(
+                          palette: palette,
+                          mount: mount,
+                          controller: controller,
+                        ),
+                        _SettingsTab.vfsCache => _buildVfsCacheTab(
+                          palette: palette,
+                          mount: mount,
+                          stats: stats,
+                          controller: controller,
+                        ),
+                        _SettingsTab.transfersAndSync =>
+                          _buildTransfersAndSyncTab(palette: palette),
+                        _SettingsTab.commandAndLogs => _buildCommandAndLogsTab(
+                          palette: palette,
+                          controller: controller,
+                        ),
+                      },
+                    ),
                   ),
                 ),
                 Divider(
@@ -579,61 +581,67 @@ class SettingsSheetState extends State<SettingsSheet> {
                               label: 'Reset to Defaults',
                             ),
                           ),
-                          const Spacer(),
+                          // One flexible slot takes all the free space, so the
+                          // Apply button stays on the right edge; a Spacer
+                          // beside a second flexible child left half unused.
                           if (remount &&
                               !controller.isApplyingSettings &&
                               !_applyCompleted) ...<Widget>[
-                            Flexible(
-                              child: Container(
-                                key: const Key('settings_remount_indicator'),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: GlassSpace.smPlus,
-                                  vertical: GlassSpace.xs,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: palette.statusAmber.withValues(
-                                    alpha: 0.12,
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: Container(
+                                  key: const Key('settings_remount_indicator'),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: GlassSpace.smPlus,
+                                    vertical: GlassSpace.xs,
                                   ),
-                                  borderRadius: BorderRadius.circular(
-                                    GlassRadii.pill,
-                                  ),
-                                  border: Border.all(
+                                  decoration: BoxDecoration(
                                     color: palette.statusAmber.withValues(
-                                      alpha: 0.30,
+                                      alpha: 0.12,
                                     ),
-                                    width: GlassControl.hairline,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    Container(
-                                      width: 6,
-                                      height: 6,
-                                      decoration: BoxDecoration(
-                                        color: palette.statusAmber,
-                                        shape: BoxShape.circle,
+                                    borderRadius: BorderRadius.circular(
+                                      GlassRadii.pill,
+                                    ),
+                                    border: Border.all(
+                                      color: palette.statusAmber.withValues(
+                                        alpha: 0.30,
                                       ),
+                                      width: GlassControl.hairline,
                                     ),
-                                    const SizedBox(width: GlassSpace.xsPlus),
-                                    Flexible(
-                                      child: Text(
-                                        'Will remount Drive',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: GlassType.caption,
-                                          fontWeight: FontWeight.w500,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Container(
+                                        width: 6,
+                                        height: 6,
+                                        decoration: BoxDecoration(
                                           color: palette.statusAmber,
+                                          shape: BoxShape.circle,
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(width: GlassSpace.xsPlus),
+                                      Flexible(
+                                        child: Text(
+                                          'Will remount Drive',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: GlassType.caption,
+                                            fontWeight: FontWeight.w500,
+                                            color: palette.statusAmber,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                             const SizedBox(width: GlassSpace.smPlus),
-                          ],
+                          ] else
+                            const Spacer(),
                           _SettingsFocusableControl(
                             semanticLabel: controller.isApplyingSettings
                                 ? 'Applying and remounting'
@@ -790,13 +798,24 @@ class SettingsSheetState extends State<SettingsSheet> {
                         ? null
                         : (_remountCompleted
                               ? 'Remounted'
-                              : (isMounted
-                                    ? 'Restart / Remount'
-                                    : 'Start Mount')),
+                              : (isMounted ? 'Restart / Remount' : 'Mount')),
                     child: controller.isMountBusy
                         ? _BusyLabel(palette: palette, label: 'Working…')
                         : null,
                   ),
+                  if (isMounted) ...<Widget>[
+                    const SizedBox(width: GlassSpace.sm),
+                    GlassPill(
+                      key: const Key('settings_eject_button'),
+                      action: true,
+                      icon: Icons.eject_rounded,
+                      label: 'Eject',
+                      tooltip: 'Unmount and stay unmounted',
+                      onTap: controller.isMountBusy
+                          ? null
+                          : () => unawaited(controller.ejectMount()),
+                    ),
+                  ],
                   if (controller.rcRemountNeeded) ...<Widget>[
                     const SizedBox(width: GlassSpace.smPlus),
                     Expanded(
@@ -1312,10 +1331,7 @@ class SettingsSheetState extends State<SettingsSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              _FieldLabel(
-                'VFS Cache Mode (--vfs-cache-mode)',
-                palette,
-              ),
+              _FieldLabel('VFS Cache Mode (--vfs-cache-mode)', palette),
               const SizedBox(height: GlassSpace.xsPlus),
               Wrap(
                 spacing: GlassSpace.sm,
@@ -1542,6 +1558,7 @@ class SettingsSheetState extends State<SettingsSheet> {
           help: 'Retries of a whole failed operation.',
           onChanged: (v) => _updateDraft(_draft.copyWith(retries: v)),
         ),
+        gap,
         _IntSliderRow(
           label: 'Low-Level Retries',
           value: _draft.lowLevelRetries,
@@ -1552,6 +1569,7 @@ class SettingsSheetState extends State<SettingsSheet> {
           help: 'Retries of a single HTTP request.',
           onChanged: (v) => _updateDraft(_draft.copyWith(lowLevelRetries: v)),
         ),
+        gap,
         _IntSliderRow(
           label: 'Transactions per Second Limit',
           value: _draft.tpsLimit,
@@ -1562,6 +1580,7 @@ class SettingsSheetState extends State<SettingsSheet> {
           help: 'Drive API calls per second; 0 is unlimited.',
           onChanged: (v) => _updateDraft(_draft.copyWith(tpsLimit: v)),
         ),
+        gap,
         _SettingsSwitchRow(
           title: 'HTTP/2 to Drive',
           subtitle: 'rclone keeps HTTP/2 off for Drive by default.',
@@ -1694,7 +1713,10 @@ class SettingsSheetState extends State<SettingsSheet> {
               decoration: BoxDecoration(
                 color: palette.controlSurface,
                 borderRadius: BorderRadius.circular(GlassRadii.menu),
-                border: Border.all(color: palette.hairlineBorder, width: 0.75),
+                border: Border.all(
+                  color: palette.hairlineBorder,
+                  width: GlassControl.hairline,
+                ),
               ),
               child: Row(
                 children: <Widget>[
@@ -1759,8 +1781,8 @@ class SettingsSheetState extends State<SettingsSheet> {
                 ),
                 icon: Icon(
                   _commandPreviewExpanded
-                      ? Icons.expand_less_rounded
-                      : Icons.expand_more_rounded,
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
                   size: 18,
                   color: palette.textSecondary,
                 ),
@@ -1774,7 +1796,10 @@ class SettingsSheetState extends State<SettingsSheet> {
                   decoration: BoxDecoration(
                     color: palette.wellSurface,
                     borderRadius: BorderRadius.circular(GlassRadii.control),
-                    border: Border.all(color: palette.hairlineBorder),
+                    border: Border.all(
+                      color: palette.hairlineBorder,
+                      width: GlassControl.hairline,
+                    ),
                   ),
                   child: SelectableText(
                     preview,
@@ -1817,7 +1842,10 @@ class SettingsSheetState extends State<SettingsSheet> {
                 decoration: BoxDecoration(
                   color: palette.wellSurface,
                   borderRadius: BorderRadius.circular(GlassRadii.control),
-                  border: Border.all(color: palette.hairlineBorder),
+                  border: Border.all(
+                    color: palette.hairlineBorder,
+                    width: GlassControl.hairline,
+                  ),
                 ),
                 child: SingleChildScrollView(
                   child: SelectableText(
@@ -1850,7 +1878,7 @@ class SettingsSheetState extends State<SettingsSheet> {
     );
   }
 
-  InputDecoration _fieldDecoration(
+  static InputDecoration _fieldDecoration(
     DriveGlassPalette palette, {
     String? hintText,
   }) {
@@ -1958,46 +1986,9 @@ class _LabeledTextField extends StatelessWidget {
             fontSize: GlassType.body,
             color: palette.textPrimary,
           ),
-          decoration: InputDecoration(
-            isDense: true,
+          decoration: SettingsSheetState._fieldDecoration(
+            palette,
             hintText: hintText,
-            hintStyle: TextStyle(
-              color: palette.textTertiary,
-              fontSize: GlassType.callout,
-            ),
-            filled: true,
-            fillColor: palette.controlSurface.withValues(
-              colorSpace: ColorSpace.sRGB,
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: GlassSpace.smPlus,
-              vertical: GlassSpace.smPlus,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(GlassRadii.control),
-              borderSide: BorderSide(
-                color: palette.hairlineBorder.withValues(
-                  colorSpace: ColorSpace.sRGB,
-                ),
-              ),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(GlassRadii.control),
-              borderSide: BorderSide(
-                color: palette.hairlineBorder.withValues(
-                  colorSpace: ColorSpace.sRGB,
-                ),
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(GlassRadii.control),
-              borderSide: BorderSide(
-                color: palette.accentBorder.withValues(
-                  colorSpace: ColorSpace.sRGB,
-                ),
-                width: 1.2,
-              ),
-            ),
           ),
         ),
         if (help != null) _HelpText(help!, palette),
@@ -2130,6 +2121,8 @@ class _IntSliderRow extends StatelessWidget {
           min: min.toDouble(),
           max: max.toDouble(),
           divisions: max - min,
+          // 7: the thumb radius, so the track starts under the label.
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 10),
           value: value.clamp(min, max).toDouble(),
           onChanged: (v) => onChanged(v.round()),
         ),
@@ -2168,7 +2161,7 @@ class _SettingsSwitchRow extends StatelessWidget {
               Text(
                 title,
                 style: TextStyle(
-                  fontSize: GlassType.body,
+                  fontSize: GlassType.callout,
                   fontWeight: FontWeight.w500,
                   color: palette.textPrimary,
                 ),
@@ -2493,7 +2486,10 @@ class _StatusBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(GlassRadii.pill),
-        border: Border.all(color: color.withValues(alpha: 0.35), width: 0.65),
+        border: Border.all(
+          color: color.withValues(alpha: 0.35),
+          width: GlassControl.hairline,
+        ),
       ),
       child: Text(
         label,
@@ -2634,7 +2630,7 @@ class _SettingsFocusableControlState extends State<_SettingsFocusableControl> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(widget.borderRadius),
             border: _focused
-                ? Border.all(color: widget.palette.accent, width: 1.5)
+                ? Border.all(color: widget.palette.accent, width: 2)
                 : null,
           ),
           // This wrapper is the tab stop; the pill inside must not be another.

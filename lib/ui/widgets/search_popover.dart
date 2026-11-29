@@ -145,7 +145,7 @@ class SearchPopover extends StatelessWidget {
                                 color: palette.accentBorder.withValues(
                                   alpha: 0.45,
                                 ),
-                                width: 0.7,
+                                width: GlassControl.hairline,
                               ),
                             ),
                             child: Text(
@@ -161,16 +161,12 @@ class SearchPopover extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: GlassSpace.xsPlus),
-                  Tooltip(
-                    message: 'Close (Esc)',
-                    child: GlassPressable(
-                      onTap: onClose,
-                      builder: (context, _, _) => Icon(
-                        Icons.close_rounded,
-                        size: 15,
-                        color: palette.textTertiary,
-                      ),
-                    ),
+                  GlassPill(
+                    icon: Icons.close_rounded,
+                    chip: true,
+                    borderless: true,
+                    tooltip: 'Close (Esc)',
+                    onTap: onClose,
                   ),
                 ],
               ),
@@ -178,7 +174,7 @@ class SearchPopover extends StatelessWidget {
               Text(
                 'QUICK FILTERS',
                 style: TextStyle(
-                  fontSize: GlassType.micro,
+                  fontSize: GlassType.caption,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 0.7,
                   color: palette.textTertiary,
@@ -204,7 +200,7 @@ class SearchPopover extends StatelessWidget {
                 const SizedBox(height: GlassSpace.md),
                 Divider(
                   height: 1,
-                  thickness: 0.7,
+                  thickness: GlassControl.hairline,
                   color: palette.hairlineBorder,
                 ),
                 const SizedBox(height: GlassSpace.smPlus),
@@ -213,7 +209,7 @@ class SearchPopover extends StatelessWidget {
                     Text(
                       'RECENT SEARCHES',
                       style: TextStyle(
-                        fontSize: GlassType.micro,
+                        fontSize: GlassType.caption,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 0.7,
                         color: palette.textTertiary,
@@ -287,7 +283,10 @@ class _SearchScopeSegmented extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.controlSurface,
         borderRadius: BorderRadius.circular(GlassRadii.pill),
-        border: Border.all(color: palette.hairlineBorder, width: 0.7),
+        border: Border.all(
+          color: palette.hairlineBorder,
+          width: GlassControl.hairline,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

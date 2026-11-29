@@ -43,6 +43,7 @@ class TaskCentre extends ChangeNotifier {
   }
 
   static const scrollSettle = Duration(milliseconds: 250);
+  static const scrollHoldMax = Duration(seconds: 10);
   static final _serveOrder = [...TaskClass.values]
     ..sort((a, b) => a.rank.compareTo(b.rank));
 
@@ -264,6 +265,8 @@ class TaskCentre extends ChangeNotifier {
     _scrollTimer = null;
     if (v) {
       _scrolling = true;
+      // A scroll area closed mid-scroll never reports its end.
+      _scrollTimer = _timer(scrollHoldMax, () => setScrolling(false));
     } else if (_scrolling) {
       _scrollTimer = _timer(scrollSettle, () {
         _scrollTimer = null;

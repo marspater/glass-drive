@@ -184,8 +184,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                           child: Semantics(
                             textField: true,
                             label: 'Search commands',
-                            hint:
-                                'Type to filter commands, scopes, or smart folders',
+                            hint: 'Type to filter commands, scopes, or smart folders',
                             child: TextField(
                               key: const Key('command_palette_search_field'),
                               controller: _searchController,
@@ -446,7 +445,7 @@ class _CommandPaletteRow extends StatelessWidget {
       label: semanticParts.join(', '),
       onTap: enabled ? onTap : null,
       child: MouseRegion(
-        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        cursor: SystemMouseCursors.basic,
         onEnter: (_) => onHover(),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -547,7 +546,7 @@ class _CommandPaletteRow extends StatelessWidget {
                           color: selected
                               ? palette.accentBorder.withValues(alpha: 0.45)
                               : palette.hairlineBorder,
-                          width: 0.65,
+                          width: GlassControl.hairline,
                         ),
                       ),
                       child: Text(
@@ -596,7 +595,10 @@ class _FooterHint extends StatelessWidget {
           decoration: BoxDecoration(
             color: palette.controlSurface,
             borderRadius: BorderRadius.circular(GlassRadii.badge),
-            border: Border.all(color: palette.hairlineBorder, width: 0.65),
+            border: Border.all(
+              color: palette.hairlineBorder,
+              width: GlassControl.hairline,
+            ),
           ),
           child: Text(
             keyLabel,

@@ -315,6 +315,21 @@ void main() {
         expect(env.mount.startOrRestartCalls, 1);
         expect(find.text('Remounted'), findsOneWidget);
 
+        // Eject unmounts without remounting: the main button becomes Mount
+        // and Eject goes away until the drive is mounted again.
+        await tester.pump(const Duration(seconds: 3)); // "Remounted" feedback ends
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('settings_eject_button')));
+        await tester.pumpAndSettle();
+        expect(env.mount.unmountCalls, 1);
+        expect(env.mount.startOrRestartCalls, 1);
+        expect(find.text('Mount'), findsOneWidget);
+        expect(find.byKey(const Key('settings_eject_button')), findsNothing);
+        await tester.tap(find.byKey(const Key('settings_remount_button')));
+        await tester.pumpAndSettle();
+        expect(env.mount.startOrRestartCalls, 2);
+        expect(find.byKey(const Key('settings_eject_button')), findsOneWidget);
+
         // Switch to Tab 1 (VFS Streaming Cache): free disk space + storage bar + clear flow.
         await tester.tap(find.byKey(const Key('settings_tab_vfsCache')));
         await tester.pumpAndSettle();
@@ -438,16 +453,14 @@ void main() {
         expect(find.byKey(const Key('oauth_recovery_banner')), findsOneWidget);
         await tester.tap(find.byKey(const Key('oauth_copy_command_button')));
         await tester.pumpAndSettle();
-        expect(
-          env.host.copiedTexts,
-          contains('rclone config reconnect gdrive:'),
-        );
+        // Built from the configured binary and config path, not the bare command.
+        final reconnect = env.host.copiedTexts.single;
+        expect(reconnect, contains("config reconnect 'gdrive:'"));
+        expect(reconnect, contains(' --config '));
 
         await tester.tap(find.byKey(const Key('oauth_open_terminal_button')));
         await tester.pumpAndSettle();
-        expect(env.host.openedTerminalCommands, <String>[
-          'rclone config reconnect gdrive:',
-        ]);
+        expect(env.host.openedTerminalCommands, <String>[reconnect]);
 
         // Download runs as a task-centre transfer (legacy path on the fake
         // service): start -> progress -> cancel -> retry -> fail -> retry.
@@ -455,6 +468,10 @@ void main() {
         const cancelKey = Key('hud_cancel_download_vid_root_4k');
         const retryKey = Key('hud_retry_download_vid_root_4k');
         env.host.nextContextMenuResult = 'fast_download';
+        // The copy and terminal toasts carry the full command and cover the
+        // card: let them time out first.
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pumpAndSettle();
         // Right-click near the card's top-left: the "Copied" toast covers its centre.
         await tester.tapAt(
           tester.getTopLeft(find.byKey(cardKey)) + const Offset(24, 24),

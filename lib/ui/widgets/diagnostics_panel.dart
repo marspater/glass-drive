@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/logging/app_logger.dart';
+import '../../core/platform/host_platform_bridge.dart';
 import '../../core/platform/network_path.dart';
 import '../../data/network_watch.dart';
 import '../../data/rclone_rc_client.dart';
@@ -57,13 +59,59 @@ Future<String> readLogTail(String path) async {
   }
 }
 
+/// How a diagnostics value reads at a glance.
+enum DiagnosticTone { good, warn, bad, neutral }
+
+/// Green for a healthy value, red for a failure, amber for "not known yet"
+/// or a warning; everything else stays neutral.
+@visibleForTesting
+DiagnosticTone diagnosticTone(String key, Object? value) {
+  final v = '$value';
+  if (key == 'warning') return DiagnosticTone.warn;
+  if (key == 'failure' || v.startsWith('error:') || v == 'failed') {
+    return DiagnosticTone.bad;
+  }
+  switch (key) {
+    case 'reachable' || 'mounted' || 'rcAvailable':
+      return value == true ? DiagnosticTone.good : DiagnosticTone.bad;
+    case 'watch':
+      return switch (v) {
+        'online' => DiagnosticTone.good,
+        'offline' => DiagnosticTone.bad,
+        _ => DiagnosticTone.warn,
+      };
+    case 'rcloneError':
+      return v == 'none' ? DiagnosticTone.good : DiagnosticTone.bad;
+    case 'tokenRefresh':
+      return switch (v) {
+        'ok' => DiagnosticTone.good,
+        'skipped' => DiagnosticTone.warn,
+        _ => DiagnosticTone.bad,
+      };
+    case 'core/stats':
+      return v.startsWith('errors 0,')
+          ? DiagnosticTone.good
+          : DiagnosticTone.bad;
+    case 'rclone.conf':
+      return v.startsWith('private') ? DiagnosticTone.good : DiagnosticTone.bad;
+    case 'status':
+      return v.contains('not found') || v.contains('unreadable')
+          ? DiagnosticTone.bad
+          : DiagnosticTone.warn;
+    case 'rc':
+      return DiagnosticTone.warn;
+  }
+  return DiagnosticTone.neutral;
+}
+
 /// Stands in when there is no network watch; built once, never in build().
 final Listenable _noWatch = ValueNotifier<int>(0);
 
 String _median(List<int> ms) => '${(ms.toList()..sort())[ms.length ~/ 2]} ms';
 
 /// Network, remote, auth, mount health and config checks, plus the redacted
-/// export. Remote tests (real Drive requests) run only on button press.
+/// export. The remote test (three small Drive requests and a token refresh)
+/// runs once when the panel opens, and again on button press.
 class DiagnosticsPanel extends StatefulWidget {
   const DiagnosticsPanel({
     super.key,
@@ -87,8 +135,8 @@ class DiagnosticsPanel extends StatefulWidget {
 }
 
 class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
-  Map<String, Object?> _remote = const {'status': 'not tested'};
-  Map<String, Object?> _auth = const {'status': 'not tested'};
+  Map<String, Object?> _remote = const {'status': 'testing…'};
+  Map<String, Object?> _auth = const {'status': 'testing…'};
   Map<String, Object?> _mount = const {'status': 'checking'};
   Map<String, Object?> _config = const {'status': 'checking'};
   var _testing = false;
@@ -102,6 +150,12 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   void initState() {
     super.initState();
     unawaited(_refreshLocal());
+    if (_c.diagnostics?.rc == null) {
+      _remote = _auth = const {'status': 'not available: rc is not configured'};
+    } else {
+      // "Not tested" beside a working drive reads as a fault: just test.
+      unawaited(_testRemote());
+    }
   }
 
   @override
@@ -128,13 +182,15 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   }
 
   /// Local rc calls and a file stat: no Drive request.
-  Future<void> _refreshLocal() async {
+  Future<void> _refreshLocal({bool announce = false}) async {
     if (_refreshing) return;
-    _refreshing = true;
+    _set(() => _refreshing = true);
     try {
       await _refreshLocalOnce();
+      // The checks are local and instant, so say that they ran.
+      if (announce && !_disposed) _c.showToast('Mount health refreshed');
     } finally {
-      _refreshing = false;
+      _set(() => _refreshing = false);
     }
   }
 
@@ -168,6 +224,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
             '${s.lastError.isEmpty ? 'none' : s.lastError}';
       });
     }
+    m['checked'] = DateTime.now().toIso8601String().substring(11, 19);
     _set(() => _mount = m);
   }
 
@@ -187,9 +244,14 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
         return {'status': 'rclone.conf not found'};
       }
       final mode = st.mode & 0x1ff; // permission bits
+      final octal = mode.toRadixString(8);
       return {
-        'mode': mode.toRadixString(8),
-        'warning': ?(mode == 0x180
+        // 0x3f: any group or other permission bit.
+        'rclone.conf': mode & 0x3f == 0
+            ? 'private: only your account can read the Drive token '
+                  '(mode $octal)'
+            : 'readable by other accounts on this Mac (mode $octal)',
+        'warning': ?(mode & 0x3f == 0
             ? null
             : 'rclone.conf is not mode 600; it holds your Drive token '
                   '(run chmod 600 yourself, the app never changes it)'),
@@ -254,25 +316,11 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   Future<void> _export() async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Export diagnostics'),
-        content: const Text(
-          'Writes one text file to Downloads with the app log, the mount log '
-          'and a summary. Tokens and secrets are removed and your home folder '
-          'shows as ~. Drive file and folder names stay in, so check the file '
-          'before sharing it.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            key: const Key('diagnostics_export_confirm'),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Export'),
-          ),
-        ],
+      builder: (ctx) => _ExportConfirmDialog(
+        hostBridge: _c.hostBridge,
+        palette: widget.palette,
+        onCancel: () => Navigator.pop(ctx, false),
+        onConfirm: () => Navigator.pop(ctx, true),
       ),
     );
     if (ok != true) return;
@@ -316,7 +364,10 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
           decoration: BoxDecoration(
             color: widget.palette.wellSurface,
             borderRadius: BorderRadius.circular(GlassRadii.control),
-            border: Border.all(color: widget.palette.hairlineBorder),
+            border: Border.all(
+              color: widget.palette.hairlineBorder,
+              width: GlassControl.hairline,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -333,7 +384,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
           ),
         ),
         Wrap(
-          spacing: 8,
+          spacing: GlassSpace.sm,
           children: [
             GlassPill(
               key: const Key('diagnostics_test_remote'),
@@ -348,8 +399,10 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
               chip: true,
               borderless: true,
               icon: Icons.refresh_rounded,
-              label: 'Refresh mount',
-              onTap: () => unawaited(_refreshLocal()),
+              label: _refreshing ? 'Refreshing…' : 'Refresh mount',
+              onTap: _refreshing
+                  ? null
+                  : () => unawaited(_refreshLocal(announce: true)),
             ),
             GlassPill(
               key: const Key('diagnostics_export'),
@@ -381,15 +434,121 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
             ),
           ),
           for (final MapEntry(:key, :value) in rows.entries)
-            SelectableText(
-              '$key: $value',
+            SelectableText.rich(
+              TextSpan(
+                text: '$key: ',
+                children: <InlineSpan>[
+                  TextSpan(
+                    text: '$value',
+                    style: TextStyle(
+                      color: switch (diagnosticTone(key, value)) {
+                        DiagnosticTone.good => pal.statusGreen,
+                        DiagnosticTone.warn => pal.statusAmber,
+                        DiagnosticTone.bad => pal.statusRed,
+                        DiagnosticTone.neutral => pal.textPrimary,
+                      },
+                    ),
+                  ),
+                ],
+              ),
               style: TextStyle(
                 fontFamily: 'Menlo',
                 fontSize: GlassType.caption,
-                color: key == 'warning' ? pal.textPrimary : pal.textSecondary,
+                color: pal.textSecondary,
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// Glass confirmation for the diagnostics export; Return exports, Esc cancels.
+class _ExportConfirmDialog extends StatelessWidget {
+  const _ExportConfirmDialog({
+    required this.hostBridge,
+    required this.palette,
+    required this.onCancel,
+    required this.onConfirm,
+  });
+
+  final HostPlatformBridge hostBridge;
+  final DriveGlassPalette palette;
+  final VoidCallback onCancel;
+  final VoidCallback onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.escape): onCancel,
+        const SingleActivator(LogicalKeyboardKey.enter): onConfirm,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): onConfirm,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: GlassSurface(
+              key: const Key('diagnostics_export_dialog'),
+              hostBridge: hostBridge,
+              variant: GlassVariant.popover,
+              elevated: true,
+              child: Padding(
+                padding: const EdgeInsets.all(GlassSpace.lgPlus),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      'Export diagnostics',
+                      style: TextStyle(
+                        fontFamily: DriveGlassTheme.displayFont,
+                        fontSize: GlassType.title,
+                        fontWeight: FontWeight.w600,
+                        color: palette.textPrimary,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                    const SizedBox(height: GlassSpace.sm),
+                    Text(
+                      'Writes one text file to Downloads with the app log, the '
+                      'mount log and a summary. Tokens and secrets are removed '
+                      'and your home folder shows as ~. Drive file and folder '
+                      'names stay in, so check the file before sharing it.',
+                      style: TextStyle(
+                        fontSize: GlassType.callout,
+                        fontWeight: FontWeight.w400,
+                        color: palette.textSecondary,
+                        decoration: TextDecoration.none,
+                      ),
+                    ),
+                    const SizedBox(height: GlassSpace.lg),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
+                        GlassPill(
+                          key: const Key('diagnostics_export_cancel'),
+                          label: 'Cancel',
+                          borderless: true,
+                          onTap: onCancel,
+                        ),
+                        const SizedBox(width: GlassSpace.sm),
+                        GlassPill(
+                          key: const Key('diagnostics_export_confirm'),
+                          label: 'Export',
+                          prominent: true,
+                          onTap: onConfirm,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

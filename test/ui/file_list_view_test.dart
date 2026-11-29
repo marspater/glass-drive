@@ -2,6 +2,7 @@ import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/ui/state/file_selection.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/file_list_view.dart';
+import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:drive_glass/ui/widgets/rubber_band.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -131,6 +132,61 @@ void main() {
       VideoSort.kindAsc,
       VideoSort.sizeAsc,
     ]);
+  });
+
+  testWidgets('right-click and Ctrl-click open the row menu, not a toggle', (
+    tester,
+  ) async {
+    final sel = FileSelection()..order = <String>['a', 'b', 'c'];
+    final menus = <String>[];
+    await tester.pumpWidget(
+      host(
+        FileListView(
+          files: files,
+          selection: sel,
+          sort: VideoSort.nameAsc,
+          onSortChanged: (_) {},
+          onOpen: (_) {},
+          onContextMenu: (f, _) => menus.add(f.id),
+        ),
+      ),
+    );
+    final b = tester.getCenter(find.byKey(const Key('list_row_b')));
+    await tester.tapAt(b, buttons: kSecondaryMouseButton);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(menus, <String>['b']);
+
+    await tester.tap(find.byKey(const Key('list_row_a')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.control);
+    await tester.tap(find.byKey(const Key('list_row_c')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.control);
+    expect(menus, <String>['b', 'c']);
+    expect(sel.ids, {'a'}, reason: 'Ctrl-click must not toggle selection');
+  });
+
+  testWidgets('header cells are buttons that sort', (tester) async {
+    VideoSort? sorted;
+    await tester.pumpWidget(
+      host(
+        FileListView(
+          files: files,
+          selection: FileSelection(),
+          sort: VideoSort.nameAsc,
+          onSortChanged: (s) => sorted = s,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is GlassPressable && w.key == const Key('list_header_name'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('list_header_name')));
+    expect(sorted, VideoSort.nameDesc);
   });
 
   testWidgets('rubber band reports the built rows it touches', (tester) async {

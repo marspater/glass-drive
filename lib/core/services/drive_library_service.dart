@@ -48,10 +48,13 @@ abstract class DriveLibraryService {
     int priority = 0,
   });
 
+  /// [force] samples each video for a better frame even when its current
+  /// thumbnail scores as acceptable.
   Future<List<TaskRecord>> queueThumbnailQualityScan({
     List<String>? fileIds,
     TaskClass cls = TaskClass.maintenance,
     int priority = 0,
+    bool force = false,
   });
 
   Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId);

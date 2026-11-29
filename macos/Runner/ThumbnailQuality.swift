@@ -3,6 +3,8 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+import VideoToolbox
+import Vision
 
 struct ThumbnailScoreResult {
   let score: Double
@@ -26,7 +28,6 @@ struct VideoFrameSampleResult {
   let bestScore: Double
   let phash: Int
   let timestampMs: Int
-  let bytesRead: Int
 
   func toDictionary() -> [String: Any] {
     if !success {
@@ -40,7 +41,6 @@ struct VideoFrameSampleResult {
       "bestScore": bestScore,
       "phash": phash,
       "timestampMs": timestampMs,
-      "bytesRead": bytesRead,
     ]
   }
 }
@@ -72,8 +72,9 @@ struct ExtractFrameResult {
 
 enum ThumbnailQuality {
   static let defaultSamplePositions: [Double] = [0.1, 0.25, 0.5, 0.75, 0.9]
-  static let defaultMaxBytes: Int = 20 * 1024 * 1024
-  static let badScoreThreshold: Double = 0.35
+  static let badScoreThreshold: Double = 0.45
+  /// A sampled frame at or above this ends the search for a better one.
+  static let goodEnoughScore: Double = 0.65
   static let unsupportedExtensions: Set<String> = ["mkv", "webm", "wmv"]
 
   static func scoreThumbnail(atPath path: String) -> ThumbnailScoreResult {
@@ -84,10 +85,39 @@ enum ThumbnailQuality {
     else {
       return ThumbnailScoreResult(score: 0.0, isBad: true, phash: 0, reason: "unreadable")
     }
-    return score(cgImage: cgImage)
+    // Text is unreadable at the 256 px analysis size, so read it from a larger copy.
+    return score(cgImage: cgImage, textImage: loadCGImage(atPath: trimmed, maxPixelSize: 640))
   }
 
-  static func score(cgImage: CGImage) -> ThumbnailScoreResult {
+  /// A studio intro can be sharp and well lit, so pixels alone pass it. This
+  /// reads the frame's text and reports a title card: a centred web address
+  /// or legal notice, a large centred logotype, or a frame that is mostly text.
+  /// Corner watermarks are off-centre and small, so they do not count.
+  static func isIntroCard(cgImage: CGImage) -> Bool {
+    let request = VNRecognizeTextRequest()
+    request.recognitionLevel = .accurate
+    request.usesLanguageCorrection = false
+    guard (try? VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])) != nil
+    else { return false }
+
+    let marker = #"(https?://|www\.|\.(com|org|net|to|tv|xxx|co|io)\b|copyright|all rights reserved|©|presents\b|unauthori[sz]ed|2257)"#
+    var textArea = 0.0
+    for observation in request.results ?? [] {
+      guard let text = observation.topCandidates(1).first, text.confidence > 0.3 else { continue }
+      let box = observation.boundingBox
+      textArea += Double(box.width * box.height)
+      guard box.midX >= 0.3, box.midX <= 0.7 else { continue }
+      if box.height >= 0.18, box.width >= 0.08 { return true }
+      if box.width >= 0.15,
+         text.string.range(of: marker, options: [.regularExpression, .caseInsensitive]) != nil {
+        return true
+      }
+    }
+    return textArea >= 0.12
+  }
+
+  /// [textImage] is the copy searched for intro-card text; defaults to [cgImage].
+  static func score(cgImage: CGImage, textImage: CGImage? = nil) -> ThumbnailScoreResult {
     let phash = computeDHash(cgImage: cgImage)
 
     guard let buffer = renderGrayscaleAnalysisBuffer(cgImage: cgImage) else {
@@ -104,6 +134,9 @@ enum ThumbnailQuality {
 
     var sumLum = 0.0
     var sumLumSq = 0.0
+    var crushed = 0
+    var blown = 0
+    var histogram = [Int](repeating: 0, count: 32)
     var luminances = [Double](repeating: 0.0, count: count)
     let inv255 = 1.0 / 255.0
 
@@ -112,17 +145,26 @@ enum ThumbnailQuality {
       luminances[i] = lum
       sumLum += lum
       sumLumSq += lum * lum
+      if lum < 0.06 { crushed += 1 }
+      if lum > 0.94 { blown += 1 }
+      histogram[min(31, Int(pixels[i]) / 8)] += 1
     }
 
     let invCount = 1.0 / Double(count)
     let meanLum = sumLum * invCount
-    let variance = max(0.0, sumLumSq * invCount - meanLum * meanLum)
-    let stdDev = sqrt(variance)
+    let stdDev = sqrt(max(0.0, sumLumSq * invCount - meanLum * meanLum))
+    let clipped = Double(max(crushed, blown)) * invCount
+
+    // Bits of tonal information: near 0 for a blank frame, ~4.4 for a photo.
+    var entropy = 0.0
+    for bin in histogram where bin > 0 {
+      let p = Double(bin) * invCount
+      entropy -= p * log2(p)
+    }
 
     var sumLap = 0.0
     var sumLapSq = 0.0
     var lapCount = 0
-
     for y in 1..<(height - 1) {
       let rowOffset = y * width
       for x in 1..<(width - 1) {
@@ -137,38 +179,80 @@ enum ThumbnailQuality {
         lapCount += 1
       }
     }
+    let meanLap = sumLap / Double(max(1, lapCount))
+    let lapVariance = max(0.0, sumLapSq / Double(max(1, lapCount)) - meanLap * meanLap)
 
-    let lapVariance: Double
-    if lapCount > 0 {
-      let invLap = 1.0 / Double(lapCount)
-      let meanLap = sumLap * invLap
-      lapVariance = max(0.0, sumLapSq * invLap - meanLap * meanLap)
-    } else {
-      lapVariance = 0.0
+    // Share of a 6x6 grid that holds any content: low for a title card, a logo
+    // on black, or a letterboxed sliver.
+    let grid = 6
+    var activeCells = 0
+    for gy in 0..<grid {
+      for gx in 0..<grid {
+        var sum = 0.0
+        var sumSq = 0.0
+        var n = 0
+        for y in (gy * height / grid)..<((gy + 1) * height / grid) {
+          for x in (gx * width / grid)..<((gx + 1) * width / grid) {
+            let lum = luminances[y * width + x]
+            sum += lum
+            sumSq += lum * lum
+            n += 1
+          }
+        }
+        guard n > 0 else { continue }
+        let mean = sum / Double(n)
+        if sqrt(max(0.0, sumSq / Double(n) - mean * mean)) > 0.03 {
+          activeCells += 1
+        }
+      }
+    }
+    let coverage = Double(activeCells) / Double(grid * grid)
+
+    // Ramp ends are fitted to a real library of 4,666 thumbnails so the median
+    // lands near 0.8 instead of nearly every image scoring a flat 1.0.
+    let darkScore = ramp(meanLum, 0.03, 0.25)
+    let brightScore = ramp(1.0 - meanLum, 0.05, 0.25)
+    let exposureScore = darkScore * brightScore * (1.0 - ramp(clipped, 0.45, 0.90))
+    let contrastScore = ramp(stdDev, 0.03, 0.26)
+    let sharpnessScore = ramp(log(max(lapVariance, 1e-9)), log(0.0004), log(0.02))
+    let coverageScore = ramp(coverage, 0.15, 0.85)
+    let detailScore = ramp(entropy, 1.5, 4.5)
+
+    let weighted = 0.20 * exposureScore + 0.20 * contrastScore + 0.30 * sharpnessScore
+      + 0.15 * coverageScore + 0.15 * detailScore
+    let bottleneck = min(
+      exposureScore,
+      min(contrastScore, min(sharpnessScore, min(coverageScore, detailScore)))
+    )
+    var score = clamp(0.5 * weighted + 0.5 * bottleneck, 0.0, 1.0)
+
+    if meanLum < 0.05 || meanLum > 0.95 || stdDev < 0.02 {
+      score = min(score, 0.20)
     }
 
-    let darknessScore = clamp(meanLum / 0.16, 0.0, 1.0)
-    let flatnessScore = clamp(stdDev / 0.12, 0.0, 1.0)
-    let sharpnessScore = clamp(lapVariance / 0.0035, 0.0, 1.0)
-
-    let weighted = 0.25 * darknessScore + 0.35 * flatnessScore + 0.40 * sharpnessScore
-    let bottleneck = min(darknessScore, min(flatnessScore, sharpnessScore))
-    var score = clamp(0.45 * weighted + 0.55 * bottleneck, 0.0, 1.0)
-
-    if meanLum < 0.05 || stdDev < 0.02 {
-      score = min(score, 0.20)
+    // Checked only for frames that would otherwise pass: text reading is the
+    // slow step (~25 ms).
+    let introCard = score >= badScoreThreshold && isIntroCard(cgImage: textImage ?? cgImage)
+    if introCard {
+      score = min(score, 0.25)
     }
 
     let isBad = score < badScoreThreshold
     let reason: String
     if !isBad {
       reason = "ok"
-    } else if meanLum < 0.08 || (darknessScore <= flatnessScore && darknessScore <= sharpnessScore) {
-      reason = "dark"
-    } else if stdDev < 0.04 || flatnessScore <= sharpnessScore {
+    } else if introCard {
+      reason = "intro"
+    } else if stdDev < 0.04 && meanLum >= 0.08 && meanLum <= 0.92 {
       reason = "flat"
-    } else {
+    } else if bottleneck == exposureScore {
+      reason = darkScore <= brightScore && crushed >= blown ? "dark" : "bright"
+    } else if bottleneck == contrastScore {
+      reason = "flat"
+    } else if bottleneck == sharpnessScore {
       reason = "blurry"
+    } else {
+      reason = "empty"
     }
 
     return ThumbnailScoreResult(
@@ -239,7 +323,6 @@ enum ThumbnailQuality {
   static func sampleVideoFrames(
     videoPath: String,
     positions: [Double],
-    maxBytes: Int,
     destPath: String
   ) -> VideoFrameSampleResult {
     let trimmedVideo = videoPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -250,8 +333,7 @@ enum ThumbnailQuality {
         unsupported: true,
         bestScore: 0.0,
         phash: 0,
-        timestampMs: 0,
-        bytesRead: 0
+        timestampMs: 0
       )
     }
 
@@ -263,8 +345,7 @@ enum ThumbnailQuality {
         unsupported: true,
         bestScore: 0.0,
         phash: 0,
-        timestampMs: 0,
-        bytesRead: 0
+        timestampMs: 0
       )
     }
 
@@ -278,23 +359,20 @@ enum ThumbnailQuality {
         unsupported: true,
         bestScore: 0.0,
         phash: 0,
-        timestampMs: 0,
-        bytesRead: 0
+        timestampMs: 0
       )
     }
 
     let effectivePositions = (positions.isEmpty ? defaultSamplePositions : positions)
       .map { clamp($0, 0.0, 1.0) }
-    let byteLimit = maxBytes > 0 ? maxBytes : defaultMaxBytes
 
-    let cappedResult = sampleFramesWithAsset(
+    let sampled = sampleFramesWithAsset(
       videoURL: videoURL,
       positions: effectivePositions,
-      maxBytes: byteLimit,
       destPath: trimmedDest
     )
-    if cappedResult.success {
-      return cappedResult
+    if sampled.success {
+      return sampled
     }
 
     return VideoFrameSampleResult(
@@ -302,16 +380,14 @@ enum ThumbnailQuality {
       unsupported: true,
       bestScore: 0.0,
       phash: 0,
-      timestampMs: 0,
-      bytesRead: cappedResult.bytesRead
+      timestampMs: 0
     )
   }
 
   static func extractFrameAt(
     videoPath: String,
     timestampMs: Int,
-    destPath: String,
-    maxBytes: Int = defaultMaxBytes
+    destPath: String
   ) -> ExtractFrameResult {
     let trimmedVideo = videoPath.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedDest = destPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -354,13 +430,11 @@ enum ThumbnailQuality {
       )
     }
 
-    let byteLimit = maxBytes > 0 ? maxBytes : defaultMaxBytes
     let clampedMs = max(0, timestampMs)
 
     if let extracted = extractSingleFrame(
       videoURL: videoURL,
       timestampMs: clampedMs,
-      maxBytes: byteLimit,
       destPath: trimmedDest
     ) {
       return extracted
@@ -381,17 +455,13 @@ enum ThumbnailQuality {
   private static func sampleFramesWithAsset(
     videoURL: URL,
     positions: [Double],
-    maxBytes: Int,
     destPath: String
   ) -> VideoFrameSampleResult {
-    guard let loader = ByteCappedAssetResourceLoader(fileURL: videoURL, maxBytes: maxBytes),
-          let url = loader.customSchemeURL else {
-      return VideoFrameSampleResult(success: false, unsupported: true, bestScore: 0, phash: 0, timestampMs: 0, bytesRead: 0)
-    }
-    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
-    asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "com.marspater.driveGlass.assetLoader"))
+    // A plain file URL, not a byte-capped loader: a cap spent in file order
+    // ran out before the first seek, so no video over ~20 MB was ever fixed.
+    let asset = AVURLAsset(url: videoURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
 
-    return withExtendedLifetime(loader) {
+    do {
       let videoTracks = asset.tracks(withMediaType: .video)
       guard !videoTracks.isEmpty else {
         return VideoFrameSampleResult(
@@ -399,8 +469,7 @@ enum ThumbnailQuality {
           unsupported: true,
           bestScore: 0.0,
           phash: 0,
-          timestampMs: 0,
-          bytesRead: loader.bytesRead
+          timestampMs: 0
         )
       }
 
@@ -411,8 +480,7 @@ enum ThumbnailQuality {
           unsupported: true,
           bestScore: 0.0,
           phash: 0,
-          timestampMs: 0,
-          bytesRead: loader.bytesRead
+          timestampMs: 0
         )
       }
 
@@ -426,14 +494,18 @@ enum ThumbnailQuality {
 
       var bestFrame: (image: CGImage, score: ThumbnailScoreResult, timestampMs: Int)?
 
-      for pos in positions {
-        if loader.bytesRead >= maxBytes {
+      // Each seek on a cloud mount pulls its read-ahead (tens of MB), so try
+      // the middle of the video first and stop at the first clearly good frame.
+      for pos in positions.sorted(by: { abs($0 - 0.5) < abs($1 - 0.5) }) {
+        if let best = bestFrame, best.score.score >= goodEnoughScore {
           break
         }
         let targetSec = clamp(durationSeconds * pos, 0.0, max(0.0, durationSeconds - 0.01))
         let requestedTime = CMTime(seconds: targetSec, preferredTimescale: 600)
         var actualTime = CMTime.zero
-        guard let cgImage = try? generator.copyCGImage(at: requestedTime, actualTime: &actualTime) else {
+        guard let cgImage = (try? generator.copyCGImage(at: requestedTime, actualTime: &actualTime))
+          ?? decodeKeyframe(asset: asset, at: requestedTime, actualTime: &actualTime)
+        else {
           continue
         }
         let scored = score(cgImage: cgImage)
@@ -459,8 +531,7 @@ enum ThumbnailQuality {
           unsupported: true,
           bestScore: 0.0,
           phash: 0,
-          timestampMs: 0,
-          bytesRead: loader.bytesRead
+          timestampMs: 0
         )
       }
 
@@ -469,8 +540,7 @@ enum ThumbnailQuality {
         unsupported: false,
         bestScore: winner.score.score,
         phash: winner.score.phash,
-        timestampMs: winner.timestampMs,
-        bytesRead: loader.bytesRead
+        timestampMs: winner.timestampMs
       )
     }
   }
@@ -478,17 +548,14 @@ enum ThumbnailQuality {
   private static func extractSingleFrame(
     videoURL: URL,
     timestampMs: Int,
-    maxBytes: Int,
     destPath: String
   ) -> ExtractFrameResult? {
-    guard let loader = ByteCappedAssetResourceLoader(fileURL: videoURL, maxBytes: maxBytes),
-          let url = loader.customSchemeURL else {
-      return nil
-    }
-    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
-    asset.resourceLoader.setDelegate(loader, queue: DispatchQueue(label: "com.marspater.driveGlass.extractLoader"))
+    // No byte cap: the capped loader serves reads in file order, so its budget
+    // is spent before a seek and every frame past the first ~20 MB failed.
+    // A file URL lets AVFoundation range-read only the index and one GOP.
+    let asset = AVURLAsset(url: videoURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
 
-    return withExtendedLifetime(loader) {
+    do {
       guard !asset.tracks(withMediaType: .video).isEmpty else {
         return nil
       }
@@ -508,7 +575,8 @@ enum ThumbnailQuality {
       generator.requestedTimeToleranceAfter = tolerance
 
       var actualTime = CMTime.zero
-      guard let cgImage = try? generator.copyCGImage(at: requestedTime, actualTime: &actualTime),
+      guard let cgImage = (try? generator.copyCGImage(at: requestedTime, actualTime: &actualTime))
+              ?? decodeKeyframe(asset: asset, at: requestedTime, actualTime: &actualTime),
             writeJPEG(cgImage: cgImage, toPath: destPath)
       else {
         return nil
@@ -527,6 +595,83 @@ enum ThumbnailQuality {
         timestampMs: Int((resolvedSec * 1000.0).rounded())
       )
     }
+  }
+
+  /// Decodes one H.264 keyframe at or after [time] using the parameter sets
+  /// carried inside the stream, for files whose header describes only the
+  /// first frames (spliced recordings), which AVAssetImageGenerator rejects.
+  // shortcut: ignores track rotation and output size, and is H.264 only;
+  // extend if rotated or HEVC recordings of this kind show up.
+  private static func decodeKeyframe(
+    asset: AVAsset,
+    at time: CMTime,
+    actualTime: inout CMTime
+  ) -> CGImage? {
+    guard let track = asset.tracks(withMediaType: .video).first,
+          let reader = try? AVAssetReader(asset: asset) else { return nil }
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else { return nil }
+    reader.add(output)
+    reader.timeRange = CMTimeRange(start: time, duration: CMTime(seconds: 30, preferredTimescale: 600))
+    guard reader.startReading() else { return nil }
+    defer { reader.cancelReading() }
+
+    var lengthSize: Int32 = 4
+    if let desc = track.formatDescriptions.first {
+      let d = desc as! CMFormatDescription
+      guard CMFormatDescriptionGetMediaSubType(d) == kCMVideoCodecType_H264 else { return nil }
+      CMVideoFormatDescriptionGetH264ParameterSetAtIndex(d, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil, parameterSetCountOut: nil, nalUnitHeaderLengthOut: &lengthSize)
+    }
+    let n = Int(lengthSize)
+
+    var scanned = 0
+    while scanned < 900, let sample = output.copyNextSampleBuffer() {
+      scanned += 1
+      guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+      let total = CMBlockBufferGetDataLength(block)
+      var bytes = [UInt8](repeating: 0, count: total)
+      guard total > n, CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: total, destination: &bytes) == noErr else { continue }
+      var sps: [UInt8]?, pps: [UInt8]?, hasIDR = false
+      var i = 0
+      while i + n <= total {
+        var len = 0
+        for k in 0..<n { len = (len << 8) | Int(bytes[i + k]) }
+        i += n
+        guard len > 0, i + len <= total else { break }
+        switch bytes[i] & 0x1F {
+        case 7: sps = Array(bytes[i..<(i + len)])
+        case 8: pps = Array(bytes[i..<(i + len)])
+        case 5: hasIDR = true
+        default: break
+        }
+        i += len
+      }
+      guard hasIDR, let sps, let pps else { continue }
+
+      var format: CMFormatDescription?
+      let made = sps.withUnsafeBufferPointer { s in pps.withUnsafeBufferPointer { p in
+        CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: 2, parameterSetPointers: [s.baseAddress!, p.baseAddress!], parameterSetSizes: [sps.count, pps.count], nalUnitHeaderLength: lengthSize, formatDescriptionOut: &format)
+      } }
+      guard made == noErr, let format else { continue }
+
+      var frame: CMSampleBuffer?
+      var size = total
+      guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &frame) == noErr, let frame else { continue }
+
+      var session: VTDecompressionSession?
+      guard VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil, imageBufferAttributes: [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA] as CFDictionary, outputCallback: nil, decompressionSessionOut: &session) == noErr, let session else { continue }
+      defer { VTDecompressionSessionInvalidate(session) }
+      var image: CGImage?
+      VTDecompressionSessionDecodeFrame(session, sampleBuffer: frame, flags: [], infoFlagsOut: nil) { status, _, buffer, _, _ in
+        if status == noErr, let buffer { VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) }
+      }
+      if let image {
+        actualTime = CMSampleBufferGetPresentationTimeStamp(sample)
+        return image
+      }
+    }
+    return nil
   }
 
   private static func loadCGImage(atPath path: String, maxPixelSize: Int) -> CGImage? {
@@ -607,145 +752,12 @@ enum ThumbnailQuality {
     return CGImageDestinationFinalize(destination)
   }
 
+  /// 0 at [low], 1 at [high], linear between.
+  private static func ramp(_ value: Double, _ low: Double, _ high: Double) -> Double {
+    clamp((value - low) / (high - low), 0.0, 1.0)
+  }
+
   private static func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {
     return min(high, max(low, value))
-  }
-}
-
-/// Byte-capped local file loader for `AVURLAsset` so frame extraction never reads
-/// beyond `maxBytes` (important for remote FUSE/rclone mounts).
-final class ByteCappedAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate {
-  static let customScheme = "glassdrive-capped"
-
-  private let fileURL: URL
-  private let fileSize: Int64
-  private let contentType: String
-  private let maxBytes: Int
-  private let stateLock = NSLock()
-  private var _bytesRead: Int = 0
-  private let fileHandle: FileHandle?
-
-  var bytesRead: Int {
-    stateLock.lock()
-    defer { stateLock.unlock() }
-    return _bytesRead
-  }
-
-  var customSchemeURL: URL? {
-    var components = URLComponents()
-    components.scheme = Self.customScheme
-    components.host = "local"
-    let ext = fileURL.pathExtension
-    components.path = ext.isEmpty ? "/media" : "/media.\(ext)"
-    return components.url
-  }
-
-  init?(fileURL: URL, maxBytes: Int) {
-    guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
-          let sizeNumber = attrs[.size] as? NSNumber,
-          sizeNumber.int64Value > 0,
-          let handle = try? FileHandle(forReadingFrom: fileURL)
-    else {
-      return nil
-    }
-    self.fileURL = fileURL
-    self.fileSize = sizeNumber.int64Value
-    self.maxBytes = max(1, maxBytes)
-    self.fileHandle = handle
-    let ext = fileURL.pathExtension.lowercased()
-    self.contentType = UTType(filenameExtension: ext)?.identifier ?? UTType.mpeg4Movie.identifier
-    super.init()
-  }
-
-  deinit {
-    try? fileHandle?.close()
-  }
-
-  func resourceLoader(
-    _ resourceLoader: AVAssetResourceLoader,
-    shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest
-  ) -> Bool {
-    if let infoRequest = loadingRequest.contentInformationRequest {
-      infoRequest.contentType = contentType
-      infoRequest.contentLength = fileSize
-      infoRequest.isByteRangeAccessSupported = true
-    }
-
-    guard let dataRequest = loadingRequest.dataRequest else {
-      loadingRequest.finishLoading()
-      return true
-    }
-
-    guard let handle = fileHandle else {
-      loadingRequest.finishLoading(
-        with: NSError(domain: NSOSStatusErrorDomain, code: Int(paramErr), userInfo: nil)
-      )
-      return true
-    }
-
-    let startOffset = dataRequest.currentOffset
-    if startOffset >= fileSize {
-      loadingRequest.finishLoading()
-      return true
-    }
-
-    let totalRequested: Int64
-    if dataRequest.requestsAllDataToEndOfResource {
-      totalRequested = fileSize - startOffset
-    } else {
-      totalRequested = min(Int64(dataRequest.requestedLength), fileSize - startOffset)
-    }
-
-    var cursor = startOffset
-    var remainingToServe = totalRequested
-    let chunkSize = 256 * 1024
-
-    while remainingToServe > 0 {
-      if loadingRequest.isCancelled {
-        return true
-      }
-
-      let budgetLeft = remainingBudget()
-      if budgetLeft <= 0 {
-        loadingRequest.finishLoading(
-          with: NSError(
-            domain: "com.marspater.driveGlass.ThumbnailQuality",
-            code: -42,
-            userInfo: [NSLocalizedDescriptionKey: "Exceeded maxBytes read budget"]
-          )
-        )
-        return true
-      }
-
-      let toRead = Int(min(Int64(chunkSize), min(remainingToServe, Int64(budgetLeft))))
-      do {
-        try handle.seek(toOffset: UInt64(cursor))
-        guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else {
-          break
-        }
-        recordRead(chunk.count)
-        dataRequest.respond(with: chunk)
-        cursor += Int64(chunk.count)
-        remainingToServe -= Int64(chunk.count)
-      } catch {
-        loadingRequest.finishLoading(with: error)
-        return true
-      }
-    }
-
-    loadingRequest.finishLoading()
-    return true
-  }
-
-  private func remainingBudget() -> Int {
-    stateLock.lock()
-    defer { stateLock.unlock() }
-    return maxBytes - _bytesRead
-  }
-
-  private func recordRead(_ count: Int) {
-    stateLock.lock()
-    _bytesRead += count
-    stateLock.unlock()
   }
 }

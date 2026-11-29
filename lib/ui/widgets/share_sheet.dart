@@ -105,17 +105,38 @@ class _ShareSheetState extends State<ShareSheet> {
         tooltip: 'Role',
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         onSelected: pick,
-        itemBuilder: (_) => <PopupMenuEntry<ShareRole>>[
-          for (final r in ShareRole.values)
-            PopupMenuItem<ShareRole>(value: r, child: Text(r.label)),
-        ],
+        itemBuilder: (context) {
+          final palette = DriveGlassPalette.of(context);
+          return <PopupMenuEntry<ShareRole>>[
+            for (final r in ShareRole.values)
+              PopupMenuItem<ShareRole>(
+                value: r,
+                height: GlassControl.height,
+                child: Row(
+                  children: <Widget>[
+                    SizedBox(
+                      width: 18,
+                      child: r == value
+                          ? Icon(
+                              Icons.check_rounded,
+                              size: 14,
+                              color: palette.accent,
+                            )
+                          : null,
+                    ),
+                    Text(r.label),
+                  ],
+                ),
+              ),
+          ];
+        },
         child: GlassPill(
           chip: true,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Text(value.label),
-              const Icon(Icons.arrow_drop_down_rounded),
+              const Icon(Icons.keyboard_arrow_down_rounded),
             ],
           ),
         ),
@@ -275,27 +296,30 @@ class _ShareSheetState extends State<ShareSheet> {
                 spacing: GlassSpace.sm,
                 runSpacing: GlassSpace.sm,
                 children: <Widget>[
-                  GlassPressable(
-                    key: const Key('share_notify'),
-                    onTap: () => setState(() => _notify = !_notify),
-                    builder: (_, _, _) => Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          _notify
-                              ? Icons.check_box_rounded
-                              : Icons.check_box_outline_blank_rounded,
-                          size: 18,
-                          color: _notify
-                              ? palette.accent
-                              : palette.textTertiary,
-                        ),
-                        const SizedBox(width: GlassSpace.sm),
-                        Text(
-                          'Notify people',
-                          style: small(palette.textPrimary),
-                        ),
-                      ],
+                  Semantics(
+                    checked: _notify,
+                    child: GlassPressable(
+                      key: const Key('share_notify'),
+                      onTap: () => setState(() => _notify = !_notify),
+                      builder: (_, _, _) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            _notify
+                                ? Icons.check_box_rounded
+                                : Icons.check_box_outline_blank_rounded,
+                            size: 18,
+                            color: _notify
+                                ? palette.accent
+                                : palette.textTertiary,
+                          ),
+                          const SizedBox(width: GlassSpace.sm),
+                          Text(
+                            'Notify people',
+                            style: small(palette.textPrimary),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   Row(

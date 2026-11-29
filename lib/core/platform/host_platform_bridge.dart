@@ -53,7 +53,6 @@ abstract class HostPlatformBridge {
     required String videoPath,
     required String destPath,
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
-    int maxBytes = 20 * 1024 * 1024,
   });
 
   Future<bool> extractFrameAt({
@@ -74,6 +73,10 @@ abstract class MountController {
   Future<MountStatus> getStatus();
   Future<bool> ensureMounted();
   Future<MountStatus> startOrRestartMount();
+
+  /// Stops the backend and unmounts, and stays unmounted: [ensureMounted]
+  /// reports false until [startOrRestartMount] is called.
+  Future<MountStatus> unmount();
   Future<int> clearVfsStreamingCache();
   Future<bool> updateMountHost(String newHost);
   Future<RcloneBackendSettings> loadSettings();

@@ -1168,7 +1168,16 @@ class LibraryDatabase {
     });
   }
 
-  List<String> getUnscoredThumbnailIds({int limit = 500}) {
+  /// Forgets every stored thumbnail score so the quality scan runs again.
+  void clearThumbnailScores() {
+    withSqliteBusyRetry(
+      () => _conn.execute(
+        "UPDATE file_local SET thumb_score = NULL WHERE thumb_status = 'ok'",
+      ),
+    );
+  }
+
+  List<String> getUnscoredThumbnailIds({int limit = 5000}) {
     return withSqliteBusyRetry(() {
       final rows = _conn.select(
         '''

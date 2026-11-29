@@ -92,6 +92,35 @@ struct RunnerTests {
     return ctx.makeImage()
   }
 
+  /// A textured frame with [text] drawn across its centre on a dark band.
+  private func makeTitleCard(_ text: String, width: Int = 480, height: Int = 270) -> CGImage? {
+    guard let base = makeTexturedImage(width: width, height: height),
+          let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          )
+    else { return nil }
+    context.draw(base, in: CGRect(x: 0, y: 0, width: width, height: height))
+    context.setFillColor(CGColor(gray: 0.05, alpha: 1))
+    context.fill(CGRect(x: 0, y: height / 2 - 30, width: width, height: 60))
+    let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 28, nil)
+    let line = CTLineCreateWithAttributedString(NSAttributedString(
+      string: text,
+      attributes: [
+        NSAttributedString.Key(kCTFontAttributeName as String): font,
+        NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
+      ]
+    ))
+    let bounds = CTLineGetBoundsWithOptions(line, [])
+    context.textPosition = CGPoint(
+      x: (CGFloat(width) - bounds.width) / 2,
+      y: CGFloat(height) / 2 - bounds.height / 3
+    )
+    CTLineDraw(line, context)
+    return context.makeImage()
+  }
+
   private func writePNG(_ image: CGImage, to url: URL) -> Bool {
     guard let dest = CGImageDestinationCreateWithURL(
       url as CFURL,
@@ -215,7 +244,7 @@ struct RunnerTests {
     #expect(writePNG(blackImage, to: blackURL))
     let blackScore = ThumbnailQuality.scoreThumbnail(atPath: blackURL.path)
     #expect(blackScore.isBad)
-    #expect(blackScore.score < 0.35)
+    #expect(blackScore.score < 0.45)
     #expect(blackScore.reason == "dark")
 
     let flatImage = try #require(makeSolidImage(width: 160, height: 90, gray: 140))
@@ -223,7 +252,7 @@ struct RunnerTests {
     #expect(writePNG(flatImage, to: flatURL))
     let flatScore = ThumbnailQuality.scoreThumbnail(atPath: flatURL.path)
     #expect(flatScore.isBad)
-    #expect(flatScore.score < 0.35)
+    #expect(flatScore.score < 0.45)
     #expect(flatScore.reason == "flat")
 
     let smoothGradient = try #require(makeGradientImage(width: 160, height: 90, leftToRight: true))
@@ -231,18 +260,33 @@ struct RunnerTests {
     #expect(writePNG(smoothGradient, to: blurryURL))
     let blurryScore = ThumbnailQuality.scoreThumbnail(atPath: blurryURL.path)
     #expect(blurryScore.isBad)
-    #expect(blurryScore.score < 0.35)
+    #expect(blurryScore.score < 0.45)
 
     let texturedImage = try #require(makeTexturedImage(width: 320, height: 180))
     let goodURL = dir.appendingPathComponent("good.png")
     #expect(writePNG(texturedImage, to: goodURL))
     let goodScore = ThumbnailQuality.scoreThumbnail(atPath: goodURL.path)
     #expect(!goodScore.isBad)
-    #expect(goodScore.score >= 0.35)
+    #expect(goodScore.score >= 0.45)
     #expect(goodScore.score <= 1.0)
     #expect(goodScore.reason == "ok")
 
     let missingScore = ThumbnailQuality.scoreThumbnail(atPath: dir.appendingPathComponent("missing.png").path)
+    // A sharp, well-lit studio title card is still a poor thumbnail.
+    let cardImage = try #require(makeTitleCard("https://example-studio.com"))
+    let cardURL = dir.appendingPathComponent("card.png")
+    #expect(writePNG(cardImage, to: cardURL))
+    let cardScore = ThumbnailQuality.scoreThumbnail(atPath: cardURL.path)
+    #expect(cardScore.isBad)
+    #expect(cardScore.reason == "intro")
+
+    let whiteImage = try #require(makeSolidImage(width: 160, height: 90, gray: 255))
+    let whiteURL = dir.appendingPathComponent("white.png")
+    #expect(writePNG(whiteImage, to: whiteURL))
+    let whiteScore = ThumbnailQuality.scoreThumbnail(atPath: whiteURL.path)
+    #expect(whiteScore.isBad)
+    #expect(whiteScore.reason == "bright")
+
     #expect(missingScore.isBad)
     #expect(missingScore.score == 0.0)
     #expect(missingScore.reason == "unreadable")
@@ -305,43 +349,18 @@ struct RunnerTests {
     let result = ThumbnailQuality.sampleVideoFrames(
       videoPath: videoURL.path,
       positions: [0.1, 0.25, 0.5, 0.75, 0.9],
-      maxBytes: 20 * 1024 * 1024,
       destPath: destURL.path
     )
 
     #expect(result.success)
     #expect(!result.unsupported)
-    #expect(result.bestScore >= 0.35)
+    #expect(result.bestScore >= 0.45)
     #expect(result.timestampMs >= 400)
-    #expect(result.bytesRead > 0)
-    #expect(result.bytesRead <= 20 * 1024 * 1024)
     #expect(FileManager.default.fileExists(atPath: destURL.path))
 
     let writtenScore = ThumbnailQuality.scoreThumbnail(atPath: destURL.path)
     #expect(!writtenScore.isBad)
     #expect(ThumbnailQuality.hammingDistance(writtenScore.phash, result.phash) <= 4)
-
-    // Tiny byte cap (< file size) must not exceed maxBytes and should report failure cleanly.
-    let tinyCapDest = dir.appendingPathComponent("tiny_cap.jpg")
-    let tinyCapResult = ThumbnailQuality.sampleVideoFrames(
-      videoPath: videoURL.path,
-      positions: [0.1, 0.5, 0.9],
-      maxBytes: 128,
-      destPath: tinyCapDest.path
-    )
-    #expect(!tinyCapResult.success)
-    #expect(tinyCapResult.unsupported)
-    #expect(tinyCapResult.bytesRead <= 128)
-    #expect(!FileManager.default.fileExists(atPath: tinyCapDest.path))
-
-    let tinyExtract = ThumbnailQuality.extractFrameAt(
-      videoPath: videoURL.path,
-      timestampMs: 100,
-      destPath: tinyCapDest.path,
-      maxBytes: 128
-    )
-    #expect(!tinyExtract.success)
-    #expect(!FileManager.default.fileExists(atPath: tinyCapDest.path))
 
     // Unsupported containers return {success: false, unsupported: true}.
     for ext in ["mkv", "webm", "wmv"] {
@@ -350,7 +369,6 @@ struct RunnerTests {
       let res = ThumbnailQuality.sampleVideoFrames(
         videoPath: unsupportedURL.path,
         positions: [0.5],
-        maxBytes: 1024 * 1024,
         destPath: dir.appendingPathComponent("out_\(ext).jpg").path
       )
       #expect(!res.success)
@@ -376,7 +394,7 @@ struct RunnerTests {
     )
     #expect(goodExtract.success)
     #expect(!goodExtract.isBad)
-    #expect(goodExtract.score >= 0.35)
+    #expect(goodExtract.score >= 0.45)
     #expect(FileManager.default.fileExists(atPath: goodExtractURL.path))
   }
 

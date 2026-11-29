@@ -172,15 +172,13 @@ class _TaskPanelState extends State<TaskPanel> {
                       ),
                     ),
                   ),
-                  GlassPressable(
+                  GlassPill(
                     key: const Key('task_panel_close'),
+                    icon: Icons.close_rounded,
+                    chip: true,
+                    borderless: true,
                     tooltip: 'Close',
                     onTap: widget.onClose,
-                    builder: (context, _, _) => Icon(
-                      Icons.close_rounded,
-                      size: 16,
-                      color: palette.textTertiary,
-                    ),
                   ),
                 ],
               ),
@@ -489,7 +487,10 @@ class _TaskRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.controlSurface,
         borderRadius: BorderRadius.circular(GlassRadii.control),
-        border: Border.all(color: palette.hairlineBorder, width: 0.65),
+        border: Border.all(
+          color: palette.hairlineBorder,
+          width: GlassControl.hairline,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

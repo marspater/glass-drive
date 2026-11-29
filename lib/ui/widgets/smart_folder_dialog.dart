@@ -179,8 +179,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
       SmartRuleField.rating => '1 to 5',
       SmartRuleField.colorLabel => 'red, orange, blue…',
       SmartRuleField.tag => 'Tag name',
-      SmartRuleField.modifiedTime ||
-      SmartRuleField.createdTime => 'YYYY-MM-DD',
+      SmartRuleField.modifiedTime || SmartRuleField.createdTime => 'YYYY-MM-DD',
       SmartRuleField.starred ||
       SmartRuleField.watched ||
       SmartRuleField.inMyDrive => '',
@@ -196,7 +195,11 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
     final nextValue = operatorNeedsValue(nextOp)
         ? defaultValueForField(nextField)
         : '';
-    return SmartFolderRule(field: nextField, operator: nextOp, value: nextValue);
+    return SmartFolderRule(
+      field: nextField,
+      operator: nextOp,
+      value: nextValue,
+    );
   }
 
   /// The value a fresh rule stores, matching what its value editor shows.
@@ -262,7 +265,8 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
     }
     if (!group.isValidDepth) {
       setState(
-        () => _validationError = 'Smart Folders support at most 1 nested group level.',
+        () => _validationError =
+            'Smart Folders support at most 1 nested group level.',
       );
       return;
     }
@@ -385,14 +389,13 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                       Semantics(
                         button: true,
                         label: 'Close Smart Folder dialog',
-                        child: IconButton(
+                        child: GlassPill(
                           key: const Key('smart_folder_close_button'),
-                          onPressed: widget.onClose,
-                          icon: Icon(
-                            Icons.cancel_rounded,
-                            size: 19,
-                            color: palette.textTertiary,
-                          ),
+                          icon: Icons.close_rounded,
+                          chip: true,
+                          borderless: true,
+                          tooltip: 'Close (Esc)',
+                          onTap: widget.onClose,
                         ),
                       ),
                     ],
@@ -420,7 +423,8 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                                 isDense: true,
                                 border: InputBorder.none,
                                 contentPadding: EdgeInsets.zero,
-                                hintText: 'Smart Folder Name (e.g. 4K Favorites)',
+                                hintText:
+                                    'Smart Folder Name (e.g. 4K Favorites)',
                                 hintStyle: TextStyle(
                                   fontSize: GlassType.body,
                                   color: palette.textTertiary,
@@ -480,14 +484,19 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
-                          for (var i = 0; i < _rootRules.length; i++) ...<Widget>[
+                          for (
+                            var i = 0;
+                            i < _rootRules.length;
+                            i++
+                          ) ...<Widget>[
                             _RuleRowEditor(
                               key: Key('smart_folder_rule_$i'),
                               rule: _rootRules[i],
                               palette: palette,
                               availableTags: widget.availableTags,
                               canRemove:
-                                  _rootRules.length > 1 || _subGroups.isNotEmpty,
+                                  _rootRules.length > 1 ||
+                                  _subGroups.isNotEmpty,
                               onChanged: (next) {
                                 setState(() {
                                   _rootRules[i] = next;
@@ -501,7 +510,11 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                             ),
                             const SizedBox(height: GlassSpace.sm),
                           ],
-                          for (var g = 0; g < _subGroups.length; g++) ...<Widget>[
+                          for (
+                            var g = 0;
+                            g < _subGroups.length;
+                            g++
+                          ) ...<Widget>[
                             _NestedGroupCard(
                               key: Key('smart_folder_group_$g'),
                               groupIndex: g,
@@ -600,6 +613,8 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                       GlassPill(
                         key: const Key('smart_folder_cancel_button'),
                         label: 'Cancel',
+                        borderless: true,
+                        action: true,
                         onTap: _saving ? null : widget.onClose,
                       ),
                       const SizedBox(width: GlassSpace.sm),
@@ -609,7 +624,9 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                         icon: Icons.check_rounded,
                         label: _saving
                             ? 'Saving…'
-                            : (isEditing ? 'Save Changes' : 'Create Smart Folder'),
+                            : (isEditing
+                                  ? 'Save Changes'
+                                  : 'Create Smart Folder'),
                         onTap: _saving ? null : () => unawaited(_handleSave()),
                       ),
                     ],
@@ -671,7 +688,7 @@ class _NestedGroupCard extends StatelessWidget {
                     style: TextStyle(
                       fontSize: GlassType.caption,
                       fontWeight: FontWeight.w600,
-                      letterSpacing: 0.4,
+                      letterSpacing: 0.7,
                       color: palette.textTertiary,
                     ),
                   ),
@@ -749,7 +766,8 @@ class _NestedGroupCard extends StatelessWidget {
                 onChanged(group.copyWith(rules: updated));
               },
             ),
-            if (i < group.rules.length - 1) const SizedBox(height: GlassSpace.xsPlus),
+            if (i < group.rules.length - 1)
+              const SizedBox(height: GlassSpace.xsPlus),
           ],
         ],
       ),
@@ -1074,9 +1092,7 @@ class _CompactDropdown<T> extends StatelessWidget {
             size: 16,
             color: palette.textTertiary,
           ),
-          dropdownColor: palette.isDark
-              ? p3Color(0.12, 0.135, 0.175, 0.98)
-              : p3Color(0.99, 0.995, 1.0, 0.98),
+          dropdownColor: palette.menuSurface,
           style: TextStyle(
             fontSize: GlassType.callout,
             color: palette.textPrimary,
@@ -1108,21 +1124,6 @@ class _GlassFieldBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: GlassControl.height,
-      alignment: Alignment.centerLeft,
-      padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
-      decoration: BoxDecoration(
-        color: palette.isDark
-            ? p3Color(0.045, 0.055, 0.08, 0.72)
-            : p3Color(1.0, 1.0, 1.0, 0.85),
-        borderRadius: BorderRadius.circular(GlassRadii.control),
-        border: Border.all(
-          color: palette.strongHairline,
-          width: GlassControl.hairline,
-        ),
-      ),
-      child: child,
-    );
+    return GlassFieldBox(child: child);
   }
 }

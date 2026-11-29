@@ -128,9 +128,9 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   int windowDragCalls = 0;
 
   final List<String> scoredThumbnailPaths = <String>[];
-  final List<({String videoPath, String destPath, List<double> positions, int maxBytes})>
+  final List<({String videoPath, String destPath, List<double> positions})>
   sampledVideoFrameCalls =
-      <({String videoPath, String destPath, List<double> positions, int maxBytes})>[];
+      <({String videoPath, String destPath, List<double> positions})>[];
   final List<({String videoPath, int timestampMs, String destPath})>
   extractedFrameCalls =
       <({String videoPath, int timestampMs, String destPath})>[];
@@ -140,7 +140,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     String videoPath,
     String destPath,
     List<double> positions,
-    int maxBytes,
   )?
   onSampleVideoFrames;
   bool Function(String videoPath, int timestampMs, String destPath)?
@@ -344,24 +343,21 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     required String videoPath,
     required String destPath,
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
-    int maxBytes = 20 * 1024 * 1024,
   }) async {
     sampledVideoFrameCalls.add((
       videoPath: videoPath,
       destPath: destPath,
       positions: positions,
-      maxBytes: maxBytes,
     ));
     final custom = onSampleVideoFrames;
     if (custom != null) {
-      return custom(videoPath, destPath, positions, maxBytes);
+      return custom(videoPath, destPath, positions);
     }
     return const VideoFrameSampleResult(
       success: true,
       bestScore: 0.88,
       phash: 0x1122334455667788,
       timestampMs: 5000,
-      bytesRead: 512 * 1024,
     );
   }
 
@@ -469,6 +465,26 @@ class FakeMountController implements MountController {
 
   /// When set, [applySettingsAndRemount] waits for it.
   Completer<void>? applyGate;
+
+  int unmountCalls = 0;
+
+  @override
+  Future<MountStatus> unmount() async {
+    unmountCalls++;
+    status = MountStatus(
+      mounted: false,
+      mountDir: status.mountDir,
+      mountHost: status.mountHost,
+      vfsCacheBytes: status.vfsCacheBytes,
+      vfsCachePolicy: status.vfsCachePolicy,
+      launchAgentLoaded: false,
+      freeDiskBytes: status.freeDiskBytes,
+      availableRemotes: status.availableRemotes,
+      recentLogTail: status.recentLogTail,
+    );
+    ensureMountedResult = false;
+    return status;
+  }
 
   @override
   Future<MountStatus> startOrRestartMount() async {
@@ -1266,6 +1282,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
     List<String>? fileIds,
     TaskClass cls = TaskClass.maintenance,
     int priority = 0,
+    bool force = false,
   }) async {
     queuedThumbQualityScans.add(fileIds);
     final ids = fileIds ?? [for (final v in _videos) v.id];
@@ -2070,12 +2087,12 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
     ConflictResolver? onConflict,
   }) => _result('copy ${fileIds.join(',')} $destFolderId', fileIds.length);
   @override
-  Future<OpResult> trash(List<String> ids) =>
+  Future<OpResult> trash(List<String> ids, {bool undoable = true}) =>
       _result('trash ${ids.join(',')}', ids.length);
   @override
   Future<OpResult> trashEmptyFolders(List<String> ids) => trash(ids);
   @override
-  Future<OpResult> restore(List<String> ids) =>
+  Future<OpResult> restore(List<String> ids, {bool undoable = true}) =>
       _result('restore ${ids.join(',')}', ids.length);
   @override
   Future<OpResult> star(List<String> ids, bool starred) =>

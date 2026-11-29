@@ -76,11 +76,18 @@ teardown() {
   TORN_DOWN=1
   set +e
   stop_serve
-  [[ -n "$T" && "$T" == /private/var/folders/* && -d "$T" ]] && rm -rf "$T"
+  # Never rm -rf over a still-live mount: keep $T if $T/mnt is busy.
+  if [[ -e "$T/mnt" ]] && ! rmdir "$T/mnt" 2>/dev/null; then
+    print -u2 "bench: WARNING $T/mnt is still busy; kept $T: unmount, then remove it"
+  elif [[ -n "$T" && "$T" == /private/var/folders/* && -d "$T" ]]; then
+    rm -rf "$T"
+  fi
   set -e
 }
 # ZERR too: zsh skips the EXIT trap when errexit fires inside a function.
-trap teardown EXIT INT TERM ZERR
+trap teardown EXIT ZERR
+trap 'teardown; exit 130' INT
+trap 'teardown; exit 143' TERM
 
 free_port() {
   /usr/bin/python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'

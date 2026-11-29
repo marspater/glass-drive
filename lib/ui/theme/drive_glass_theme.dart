@@ -106,6 +106,20 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
   /// Text and icons on an [accent] or status fill.
   Color get onAccent => const Color(0xFFFFFFFF);
 
+  /// Text and icons on an arbitrary [fill]: near-black when the fill is light.
+  Color onFill(Color fill) =>
+      fill.computeLuminance() > 0.5 ? const Color(0xFF14161D) : onAccent;
+
+  /// Background of text fields and inline editors.
+  Color get fieldSurface => isDark
+      ? p3Color(0.045, 0.055, 0.08, 0.72)
+      : p3Color(1.0, 1.0, 1.0, 0.85);
+
+  /// Opaque-ish background of popup menus and dropdowns.
+  Color get menuSurface => isDark
+      ? p3Color(0.12, 0.135, 0.175, 0.97)
+      : p3Color(0.99, 0.995, 1.0, 0.98);
+
   /// Recessed well behind code and log text.
   Color get wellSurface =>
       isDark ? p3Color(0.04, 0.048, 0.068) : p3Color(0.92, 0.935, 0.96);
@@ -393,11 +407,17 @@ abstract final class DriveGlassTheme {
       ),
       tooltipTheme: TooltipThemeData(
         waitDuration: const Duration(milliseconds: 450),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(
+          horizontal: GlassSpace.smPlus,
+          vertical: GlassSpace.xsPlus,
+        ),
         decoration: BoxDecoration(
           color: palette.overlaySurface,
           borderRadius: BorderRadius.circular(GlassRadii.small),
-          border: Border.all(color: p3Color(1.0, 1.0, 1.0, 0.16), width: 0.75),
+          border: Border.all(
+            color: GlassMedia.hairline,
+            width: GlassControl.hairline,
+          ),
         ),
         textStyle: const TextStyle(
           fontFamily: textFont,
@@ -407,9 +427,7 @@ abstract final class DriveGlassTheme {
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: palette.isDark
-            ? p3Color(0.12, 0.135, 0.175, 0.97)
-            : p3Color(0.99, 0.995, 1.0, 0.98),
+        color: palette.menuSurface,
         elevation: 16,
         shadowColor: Colors.black.withValues(
           alpha: palette.isDark ? 0.55 : 0.18,
@@ -417,7 +435,10 @@ abstract final class DriveGlassTheme {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(GlassRadii.menu),
-          side: BorderSide(color: palette.strongHairline, width: 0.8),
+          side: BorderSide(
+            color: palette.strongHairline,
+            width: GlassControl.hairline,
+          ),
         ),
         textStyle: TextStyle(
           fontFamily: textFont,

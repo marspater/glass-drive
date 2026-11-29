@@ -1764,7 +1764,6 @@ class VideoFrameSampleResult {
     this.bestScore = 0.0,
     this.phash = 0,
     this.timestampMs = 0,
-    this.bytesRead,
     this.unsupported = false,
   });
 
@@ -1772,7 +1771,6 @@ class VideoFrameSampleResult {
   final double bestScore;
   final int phash;
   final int timestampMs;
-  final int? bytesRead;
   final bool unsupported;
 }
 

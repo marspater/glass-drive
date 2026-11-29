@@ -481,15 +481,27 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     List<String>? fileIds,
     TaskClass cls = TaskClass.maintenance,
     int priority = 0,
+    bool force = false,
   }) async {
     final centre = _requireTaskCentre();
+    if (fileIds == null &&
+        _db.getMeta('thumb_score_version') != thumbScoreVersion) {
+      _db.clearThumbnailScores();
+      _db.setMeta('thumb_score_version', thumbScoreVersion);
+    }
     final ids = fileIds ?? _db.getUnscoredThumbnailIds();
     if (ids.isEmpty) return const <TaskRecord>[];
     final tasks = <TaskRecord>[];
     centre.batch(() {
       for (final id in ids) {
         tasks.add(
-          enqueueThumbnailQuality(centre, id, cls: cls, priority: priority),
+          enqueueThumbnailQuality(
+            centre,
+            id,
+            cls: cls,
+            priority: priority,
+            force: force,
+          ),
         );
       }
     });
@@ -843,6 +855,16 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       modifiedTime: snap.modifiedUtc.toIso8601String(),
     );
     if (match == null) return null;
+
+    // The fallback match is loose (md5 / name+size); only repair a row that
+    // moved or whose old path is gone, never one that lives elsewhere.
+    if (relPathInMount != null &&
+        match.relPath.isNotEmpty &&
+        p.posix.dirname(match.relPath) != p.posix.dirname(relPathInMount)) {
+      // Off the UI isolate: a stalled mount must not freeze the window.
+      final oldPath = p.join(mountAbs, match.relPath);
+      if (await Isolate.run(() => File(oldPath).existsSync())) return null;
+    }
 
     _db.updateFileExternalMetadata(
       fileId: match.id,

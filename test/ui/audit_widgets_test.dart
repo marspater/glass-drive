@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
+
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/smart_folder_rules.dart';
 import 'package:drive_glass/ui/state/tab_state.dart';
@@ -223,6 +225,41 @@ void main() {
       );
       expect(find.text('xyzb.mov'), findsOneWidget);
     });
+  });
+
+  testWidgets('the thumbnail sheet samples candidate frames when it opens', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var sampled = 0;
+    await tester.pumpWidget(
+      wrap(
+        CustomThumbnailSheet(
+          hostBridge: FakeHostPlatformBridge(),
+          file: file('v', 'v.mov', durationMs: 60000),
+          thumbsDirPath: '/tmp',
+          onSampleCandidates: () async {
+            sampled++;
+            return const <ThumbnailCandidateFrame>[
+              ThumbnailCandidateFrame(
+                position: 0.5,
+                timestampMs: 30000,
+                imagePath: '/tmp/f.jpg',
+                score: 0.8,
+                isBest: true,
+              ),
+            ];
+          },
+          onApplyThumbnail: (_) async => true,
+          onClose: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(sampled, 1);
+    expect(find.text('Best'), findsOneWidget);
   });
 
   testWidgets('F-13: a slow frame extraction does not override a later pick', (
@@ -529,5 +566,79 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     expect(taps, 2);
+  });
+
+  testWidgets('the card menu offers bulk move, trash and fix for a selection', (
+    tester,
+  ) async {
+    final host = FakeHostPlatformBridge();
+    final calls = <String>[];
+    await tester.pumpWidget(
+      wrap(
+        SizedBox(
+          width: 220,
+          height: 260,
+          child: VideoGridCard(
+            video: file('v', 'v.mov'),
+            thumbsDirPath: '/tmp',
+            targetCardWidth: 220,
+            selected: true,
+            selectedCount: 3,
+            showFolderPath: false,
+            hostBridge: host,
+            onPlay: () {},
+            onDownload: () {},
+            onQuickLook: () {},
+            onRevealInFinder: () {},
+            onCopyPath: () {},
+            onOpenInDriveWeb: () {},
+            onSelect: () {},
+            onFixThumbnail: () => calls.add('fix'),
+            onMoveTo: () => calls.add('move'),
+            onTrash: () => calls.add('trash'),
+          ),
+        ),
+      ),
+    );
+    for (final id in <String>['fix_thumbnail', 'move_to', 'trash']) {
+      host.nextContextMenuResult = id;
+      await tester.tap(
+        find.byType(VideoGridCard),
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(calls, <String>['fix', 'move', 'trash']);
+    final titles = <String>[
+      for (final e in host.contextMenuCalls.last.items) e.title,
+    ];
+    expect(titles, contains('Fix Thumbnails (3 items)'));
+    expect(titles, contains('Move 3 Items…'));
+    expect(titles, contains('Move 3 Items to Trash'));
+  });
+
+  testWidgets('a prominent GlassPill without onTap is dimmed', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            const GlassPill(key: Key('off'), label: 'Apply', prominent: true),
+            GlassPill(
+              key: const Key('on'),
+              label: 'Apply',
+              prominent: true,
+              onTap: () {},
+            ),
+          ],
+        ),
+      ),
+    );
+    Finder dim(String key) => find.descendant(
+      of: find.byKey(Key(key)),
+      matching: find.byType(Opacity),
+    );
+    expect(tester.widget<Opacity>(dim('off')).opacity, 0.45);
+    expect(dim('on'), findsNothing);
   });
 }

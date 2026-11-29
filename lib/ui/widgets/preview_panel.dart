@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,11 +26,15 @@ class PreviewPanel extends StatefulWidget {
     required this.controller,
     required this.hostBridge,
     this.onOpenBulkRename,
+    this.maxWidth,
   });
 
   final GalleryController controller;
   final HostPlatformBridge hostBridge;
   final VoidCallback? onOpenBulkRename;
+
+  /// Narrow windows cap the stored width so the grid keeps a column.
+  final double? maxWidth;
 
   @override
   State<PreviewPanel> createState() => _PreviewPanelState();
@@ -118,7 +123,10 @@ class _PreviewPanelState extends State<PreviewPanel> {
     final controller = widget.controller;
     final palette = DriveGlassPalette.of(context);
     final selectedFiles = controller.selectedFiles;
-    final panelWidth = controller.previewPanelWidth;
+    final cap = widget.maxWidth;
+    final panelWidth = cap == null
+        ? controller.previewPanelWidth
+        : math.min(controller.previewPanelWidth, cap);
 
     return Semantics(
       container: true,
@@ -193,9 +201,10 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   child: _PreviewResizeHandle(
                     palette: palette,
                     currentWidth: panelWidth,
-                    onResizeDelta: (delta) => controller.setPreviewPanelWidth(
-                      controller.previewPanelWidth - delta,
-                    ),
+                    // From the width shown, not the stored one: a capped
+                    // panel would otherwise ignore the first part of a drag.
+                    onResizeDelta: (delta) =>
+                        controller.setPreviewPanelWidth(panelWidth - delta),
                     onResetWidth: () => controller.setPreviewPanelWidth(
                       GalleryController.defaultPreviewPanelWidth,
                     ),
@@ -639,20 +648,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
         Row(
           children: <Widget>[
             Expanded(
-              child: Container(
-                height: 30,
-                alignment: Alignment.centerLeft,
-                padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
-                decoration: BoxDecoration(
-                  color: palette.isDark
-                      ? p3Color(0.045, 0.055, 0.08, 0.72)
-                      : p3Color(1.0, 1.0, 1.0, 0.85),
-                  borderRadius: BorderRadius.circular(GlassRadii.control),
-                  border: Border.all(
-                    color: palette.strongHairline,
-                    width: GlassControl.hairline,
-                  ),
-                ),
+              child: GlassFieldBox(
                 child: Semantics(
                   textField: true,
                   label: 'Add tag',
@@ -661,7 +657,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     controller: _tagInputController,
                     onSubmitted: (_) => unawaited(_submitNewTag(files)),
                     style: TextStyle(
-                      fontSize: GlassType.callout,
+                      fontSize: GlassType.body,
                       color: palette.textPrimary,
                     ),
                     cursorColor: palette.accent,
@@ -671,7 +667,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                       contentPadding: EdgeInsets.zero,
                       hintText: 'Add tag…',
                       hintStyle: TextStyle(
-                        fontSize: GlassType.callout,
+                        fontSize: GlassType.body,
                         color: palette.textTertiary,
                       ),
                     ),
@@ -733,11 +729,7 @@ class _PreviewPanelHeader extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          Icon(
-            Icons.info_outline_rounded,
-            size: 16,
-            color: palette.accent,
-          ),
+          Icon(Icons.info_outline_rounded, size: 16, color: palette.accent),
           const SizedBox(width: GlassSpace.sm),
           Expanded(
             child: Text(
@@ -756,18 +748,13 @@ class _PreviewPanelHeader extends StatelessWidget {
             button: true,
             label: 'Hide Preview Panel',
             hint: 'Shortcut Option Command I',
-            child: GlassPressable(
+            child: GlassPill(
               key: const Key('preview_panel_close_button'),
+              icon: Icons.close_rounded,
+              chip: true,
+              borderless: true,
               tooltip: 'Hide Preview Panel (⌥⌘I)',
               onTap: onClose,
-              builder: (context, hovered, _) => Padding(
-                padding: const EdgeInsets.all(GlassSpace.xs),
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 15,
-                  color: hovered ? palette.textPrimary : palette.textTertiary,
-                ),
-              ),
             ),
           ),
         ],
@@ -834,7 +821,7 @@ class _SectionHeading extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: GlassType.micro,
+          fontSize: GlassType.caption,
           fontWeight: FontWeight.w600,
           letterSpacing: 0.7,
           color: palette.textTertiary,
@@ -950,9 +937,9 @@ class _RemovableTagChip extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-              fontSize: GlassType.caption,
-              fontWeight: FontWeight.w500,
-              color: palette.textPrimary,
+                fontSize: GlassType.caption,
+                fontWeight: FontWeight.w500,
+                color: palette.textPrimary,
               ),
             ),
           ),
@@ -963,10 +950,14 @@ class _RemovableTagChip extends StatelessWidget {
             child: GlassPressable(
               key: Key('preview_remove_tag_$tag'),
               onTap: onRemove,
-              builder: (context, hovered, _) => Icon(
-                Icons.close_rounded,
-                size: 13,
-                color: hovered ? palette.statusRed : palette.accent,
+              tooltip: 'Remove tag',
+              builder: (context, hovered, _) => Padding(
+                padding: const EdgeInsets.all(GlassSpace.xs),
+                child: Icon(
+                  Icons.close_rounded,
+                  size: 13,
+                  color: hovered ? palette.statusRed : palette.accent,
+                ),
               ),
             ),
           ),

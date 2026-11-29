@@ -1,0 +1,49 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:drive_glass/ui/widgets/thumbnail_image.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  testWidgets('backdrop is baked small, blurred and dimmed', (tester) async {
+    await tester.runAsync(() async {
+      // Left half white, right half black, 400x200.
+      final rec = ui.PictureRecorder();
+      Canvas(rec)
+        ..drawRect(
+          const Rect.fromLTWH(0, 0, 200, 200),
+          Paint()..color = const Color(0xFFFFFFFF),
+        )
+        ..drawRect(
+          const Rect.fromLTWH(200, 0, 200, 200),
+          Paint()..color = const Color(0xFF000000),
+        );
+      final src = await rec.endRecording().toImage(400, 200);
+      final png = await src.toByteData(format: ui.ImageByteFormat.png);
+      final dir = Directory.systemTemp.createTempSync('backdrop');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/t.png')
+        ..writeAsBytesSync(png!.buffer.asUint8List());
+
+      final done = Completer<ui.Image>();
+      BlurredBackdropImage(file)
+          .resolve(ImageConfiguration.empty)
+          .addListener(
+            ImageStreamListener(
+              (info, _) => done.complete(info.image),
+              onError: done.completeError,
+            ),
+          );
+      final out = await done.future;
+      expect(out.width, 96);
+      final px = (await out.toByteData())!;
+      int red(int x) => px.getUint8((24 * out.width + x) * 4);
+      expect(red(2), inInclusiveRange(150, 190), reason: 'white, dimmed');
+      expect(red(93), lessThan(10));
+      // The hard edge became a ramp: the middle is neither side's value.
+      expect(red(48), inInclusiveRange(40, 140));
+    });
+  });
+}

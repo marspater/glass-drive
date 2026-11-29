@@ -234,6 +234,7 @@ void main() {
             'quick_look',
             'get_info',
             'choose_thumbnail',
+            'fix_thumbnail',
             'fast_download',
             'copy_file',
             'copy_path',

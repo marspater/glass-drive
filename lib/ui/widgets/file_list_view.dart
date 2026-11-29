@@ -1,9 +1,11 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
 import '../state/file_selection.dart';
 import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart';
 import 'rubber_band.dart';
 
 /// Short kind label for the Kind column: the extension, else the mime subtype.
@@ -45,6 +47,8 @@ class FileListView extends StatelessWidget {
     required this.sort,
     required this.onSortChanged,
     required this.onOpen,
+    this.onContextMenu,
+    this.onStartDrag,
     this.controller,
     this.asSliver = false,
     this.rowExtent = rowHeight,
@@ -58,6 +62,12 @@ class FileListView extends StatelessWidget {
   final VideoSort sort;
   final ValueChanged<VideoSort> onSortChanged;
   final ValueChanged<DriveFile> onOpen;
+
+  /// Right-click, or Ctrl+click, on a row (global position).
+  final void Function(DriveFile file, Offset globalPosition)? onContextMenu;
+
+  /// A press-and-drag out of a row, to drop into Finder.
+  final ValueChanged<DriveFile>? onStartDrag;
   final ScrollController? controller;
 
   /// Row height for the display density; [rowHeight] by default.
@@ -78,6 +88,15 @@ class FileListView extends StatelessWidget {
         selected: selection.contains(f.id),
         onTap: () => _tap(f),
         onOpen: () => onOpen(f),
+        onFocusSelect: () {
+          if (!selection.contains(f.id)) selection.click(f.id);
+        },
+        onContextMenu: onContextMenu == null
+            ? null
+            : (position) => onContextMenu!(f, position),
+        onStartDrag: onStartDrag == null || !f.inMyDrive
+            ? null
+            : () => onStartDrag!(f),
       ),
     );
   }
@@ -122,7 +141,9 @@ class FileListView extends StatelessWidget {
 
   void _tap(DriveFile f) {
     final keys = HardwareKeyboard.instance;
-    final cmd = keys.isMetaPressed || keys.isControlPressed;
+    // Ctrl+click opens the context menu instead (the row's pointer handler).
+    if (keys.isControlPressed) return;
+    final cmd = keys.isMetaPressed;
     if (keys.isShiftPressed) {
       selection.extendTo(f.id, additive: cmd);
     } else if (cmd) {
@@ -153,35 +174,35 @@ class _Header extends StatelessWidget {
   }) {
     final palette = DriveGlassPalette.of(context);
     final active = sort == first || sort == second;
-    final cell = GestureDetector(
+    final cell = GlassPressable(
       key: Key('list_header_${label.toLowerCase()}'),
-      behavior: HitTestBehavior.opaque,
+      tooltip: 'Sort by $label',
+      pressScale: 1,
       onTap: () => onSortChanged(sort == first ? second : first),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: Row(
-          mainAxisAlignment: align == TextAlign.end
-              ? MainAxisAlignment.end
-              : MainAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: GlassType.caption,
-                fontWeight: FontWeight.w600,
-                color: active ? palette.textPrimary : palette.textSecondary,
-              ),
+      builder: (_, hovered, _) => Row(
+        mainAxisAlignment: align == TextAlign.end
+            ? MainAxisAlignment.end
+            : MainAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: GlassType.caption,
+              fontWeight: FontWeight.w600,
+              color: active || hovered
+                  ? palette.textPrimary
+                  : palette.textSecondary,
             ),
-            if (active)
-              Icon(
-                sort == first
-                    ? Icons.arrow_upward_rounded
-                    : Icons.arrow_downward_rounded,
-                size: 12,
-                color: palette.textPrimary,
-              ),
-          ],
-        ),
+          ),
+          if (active)
+            Icon(
+              sort == first
+                  ? Icons.arrow_upward_rounded
+                  : Icons.arrow_downward_rounded,
+              size: 12,
+              color: palette.textPrimary,
+            ),
+        ],
       ),
     );
     return width == null
@@ -196,7 +217,12 @@ class _Header extends StatelessWidget {
       height: FileListView.headerHeight,
       padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: palette.hairlineBorder)),
+        border: Border(
+          bottom: BorderSide(
+            color: palette.hairlineBorder,
+            width: GlassControl.hairline,
+          ),
+        ),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -249,6 +275,9 @@ class _Row extends StatefulWidget {
     required this.selected,
     required this.onTap,
     required this.onOpen,
+    required this.onFocusSelect,
+    this.onContextMenu,
+    this.onStartDrag,
   });
 
   final DriveFile file;
@@ -256,13 +285,57 @@ class _Row extends StatefulWidget {
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onOpen;
+  final VoidCallback onFocusSelect;
+  final ValueChanged<Offset>? onContextMenu;
+  final VoidCallback? onStartDrag;
 
   @override
   State<_Row> createState() => _RowState();
 }
 
 class _RowState extends State<_Row> {
+  static const double _dragStartDistance = 10.0;
+
   bool _hovered = false;
+  bool _focused = false;
+  Offset? _downAt;
+  bool _dragged = false;
+  final FocusNode _focusNode = FocusNode();
+  bool _focusFromPointer = false;
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _pointerDown(PointerDownEvent e) {
+    if ((e.buttons & kPrimaryButton) == 0) return;
+    // A click moves keyboard focus here, so Return acts on this row and not
+    // on a sort header focused earlier.
+    // The click's own handlers decide the selection, not the focus change.
+    _focusFromPointer = true;
+    _focusNode.requestFocus();
+    _dragged = false;
+    if (HardwareKeyboard.instance.isControlPressed) {
+      // A Ctrl+click is a secondary click on macOS.
+      _downAt = null;
+      widget.onContextMenu?.call(e.position);
+      return;
+    }
+    _downAt = e.position;
+  }
+
+  void _pointerMove(PointerMoveEvent e) {
+    final start = _downAt;
+    final drag = widget.onStartDrag;
+    if (start == null || _dragged || drag == null) return;
+    if ((e.buttons & kPrimaryButton) == 0) return;
+    if ((e.position - start).distance < _dragStartDistance) return;
+    _dragged = true;
+    if (!widget.selected) widget.onTap();
+    drag();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -274,69 +347,97 @@ class _RowState extends State<_Row> {
     );
     return Semantics(
       selected: widget.selected,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          key: Key('list_row_${f.id}'),
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => widget.onTap(),
-          onDoubleTap: widget.onOpen,
-          child: Container(
-            height: widget.height,
-            padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
-            decoration: BoxDecoration(
-              color: widget.selected
-                  ? palette.accentSoft
-                  : _hovered
-                  ? palette.controlSurface
-                  : null,
-              borderRadius: BorderRadius.circular(GlassRadii.small),
-            ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final showModified = constraints.maxWidth >= 460;
-                final showKind = constraints.maxWidth >= 340;
-                final showSize = constraints.maxWidth >= 240;
-                return Row(
-                  children: <Widget>[
-                    Icon(_iconFor(f), size: 16, color: palette.textSecondary),
-                    const SizedBox(width: GlassSpace.lg),
-                    Expanded(
-                      child: Text(
-                        f.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: GlassType.body,
-                          color: palette.textPrimary,
+      child: Focus(
+        focusNode: _focusNode,
+        onFocusChange: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+          final fromPointer = _focusFromPointer;
+          _focusFromPointer = false;
+          if (focused && !fromPointer && !widget.selected) {
+            widget.onFocusSelect();
+          }
+        },
+        child: Listener(
+          onPointerDown: _pointerDown,
+          onPointerMove: _pointerMove,
+          child: MouseRegion(
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: GestureDetector(
+              key: Key('list_row_${f.id}'),
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (_) => widget.onTap(),
+              onDoubleTap: widget.onOpen,
+              onSecondaryTapDown: widget.onContextMenu == null
+                  ? null
+                  : (d) => widget.onContextMenu!(d.globalPosition),
+              child: Container(
+                height: widget.height,
+                padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
+                decoration: BoxDecoration(
+                  color: widget.selected
+                      ? palette.accentSoft
+                      : _hovered
+                      ? palette.controlSurface
+                      : null,
+                  borderRadius: BorderRadius.circular(GlassRadii.small),
+                  border: _focused
+                      ? Border.all(color: palette.accent, width: 2)
+                      : null,
+                ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final showModified = constraints.maxWidth >= 460;
+                    final showKind = constraints.maxWidth >= 340;
+                    final showSize = constraints.maxWidth >= 240;
+                    return Row(
+                      children: <Widget>[
+                        Icon(
+                          _iconFor(f),
+                          size: 16,
+                          color: palette.textSecondary,
                         ),
-                      ),
-                    ),
-                    if (showKind)
-                      SizedBox(
-                        width: _kindWidth,
-                        child: Text(fileKindLabel(f), style: secondary),
-                      ),
-                    if (showSize)
-                      SizedBox(
-                        width: _sizeWidth,
-                        child: Text(
-                          f.size > 0 ? f.formattedSize : '—',
-                          textAlign: TextAlign.end,
-                          style: secondary,
+                        const SizedBox(width: GlassSpace.lg),
+                        Expanded(
+                          child: Text(
+                            f.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: GlassType.body,
+                              color: palette.textPrimary,
+                            ),
+                          ),
                         ),
-                      ),
-                    if (showModified) ...<Widget>[
-                      const SizedBox(width: GlassSpace.md),
-                      SizedBox(
-                        width: _modifiedWidth,
-                        child: Text(_modified(f.modifiedTime), style: secondary),
-                      ),
-                    ],
-                  ],
-                );
-              },
+                        if (showKind)
+                          SizedBox(
+                            width: _kindWidth,
+                            child: Text(fileKindLabel(f), style: secondary),
+                          ),
+                        if (showSize)
+                          SizedBox(
+                            width: _sizeWidth,
+                            child: Text(
+                              f.size > 0 ? f.formattedSize : '—',
+                              textAlign: TextAlign.end,
+                              style: secondary,
+                            ),
+                          ),
+                        if (showModified) ...<Widget>[
+                          const SizedBox(width: GlassSpace.md),
+                          SizedBox(
+                            width: _modifiedWidth,
+                            child: Text(
+                              _modified(f.modifiedTime),
+                              style: secondary,
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ),
             ),
           ),
         ),

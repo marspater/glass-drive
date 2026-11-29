@@ -47,14 +47,10 @@ import 'video_card.dart';
 /// Width of the docked details panel plus its gap to the content.
 const double _detailsInset = 300 + GlassSpace.lg * 2;
 
-/// Shift extends and Cmd (or Ctrl) toggles, as in Finder.
+/// Shift extends and Cmd toggles, as in Finder (Ctrl-click opens the menu).
 void _clickWithModifiers(GalleryController c, String id) {
   final keys = HardwareKeyboard.instance;
-  c.selectItem(
-    id,
-    extend: keys.isShiftPressed,
-    toggle: keys.isMetaPressed || keys.isControlPressed,
-  );
+  c.selectItem(id, extend: keys.isShiftPressed, toggle: keys.isMetaPressed);
 }
 
 /// Main workspace shell integrating cached native macOS `PlatformMenuBar` via
@@ -120,7 +116,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   SmartFolder? _editingSmartFolder;
   String? _lastActiveTabId;
   String? _lastSearchQuery;
-  final _settingsKey = GlobalKey<SettingsSheetState>();
+  var _settingsKey = GlobalKey<SettingsSheetState>();
+  var _settingsKeyFresh = false;
 
   /// [AppState.isInitializing] swaps the whole grid; no narrower signal has it.
   late bool _initializing;
@@ -333,6 +330,21 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     _workspaceFocusNode.requestFocus();
   }
 
+  /// Opens the Move to sheet for everything selected.
+  void _moveSelection() {
+    final c = widget.controller;
+    final ids = c.selectedIds;
+    if (ids.isEmpty) return;
+    c.closeSettings();
+    setState(() {
+      _shareId = null;
+      _customThumbFile = null;
+      _tasksOpen = false;
+      _moveIds = ids;
+      _moveFolderIds = <String>{for (final f in c.selectedFolders) f.id};
+    });
+  }
+
   void _openCustomThumbnail(DriveFile file) {
     widget.controller.closeSettings();
     setState(() {
@@ -481,6 +493,12 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     }
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.escape) {
+      // Esc in another text field (e.g. the preview tag field) is that field's.
+      if (!_modalOpen &&
+          _isEditingText() &&
+          !_searchFocusNode.hasPrimaryFocus) {
+        return KeyEventResult.ignored;
+      }
       _handleEscape();
       return KeyEventResult.handled;
     }
@@ -567,6 +585,22 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
   /// Below this window width a docked panel would leave the grid one column.
   static const double _dockDetailsMinWidth = 1200;
+
+  /// Widest the preview panel may be: the window less the sidebar, its
+  /// insets and one grid column.
+  double _previewMaxWidth(BuildContext context, GalleryController c) {
+    final sidebar = c.sidebarCollapsed
+        ? 0.0
+        : c.sidebarWidth + GlassSpace.windowInset * 2;
+    final oneColumn = c.cardMinWidth + GlassSpace.lgPlus * 2;
+    return math.max(
+      GalleryController.minPreviewPanelWidth,
+      MediaQuery.sizeOf(context).width -
+          sidebar -
+          GlassSpace.windowInset -
+          oneColumn,
+    );
+  }
 
   /// Whether the details panel keeps its own gutter beside the grid. The
   /// answer never depends on the selection, so a click cannot reflow the
@@ -691,6 +725,22 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     // A tab switch rebuilds everything; otherwise each part listens narrowly.
+    // Any scroll, in a sheet or panel as much as the grid, holds background
+    // maintenance so it cannot compete with the frames being drawn.
+    return NotificationListener<ScrollNotification>(
+      onNotification: (n) {
+        if (n is ScrollStartNotification) {
+          controller.taskCentre.setScrolling(true);
+        } else if (n is ScrollEndNotification) {
+          controller.taskCentre.setScrolling(false);
+        }
+        return false;
+      },
+      child: _buildShell(controller),
+    );
+  }
+
+  Widget _buildShell(GalleryController controller) {
     return ListenableBuilder(
       listenable: controller.app.activeBrowser,
       builder: (context, _) {
@@ -760,6 +810,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           onClearSearch: _clearSearch,
           onChooseThumbnail: _openCustomThumbnail,
           onOpenBulkRename: _openBulkRenameDialog,
+          onMoveSelection: _moveSelection,
         ),
       ),
     );
@@ -1018,7 +1069,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     if (_lastActiveTabId != activeTab.id || _lastSearchQuery != tabQuery) {
       _lastActiveTabId = activeTab.id;
       _lastSearchQuery = tabQuery;
-      if (_searchController.text != tabQuery) {
+      if (_searchController.text.trim() != tabQuery) {
         _searchController.value = TextEditingValue(
           text: tabQuery,
           selection: TextSelection.collapsed(offset: tabQuery.length),
@@ -1031,7 +1082,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     const double topChromeHeight =
         TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
     final double tabStripLeftInset = controller.sidebarCollapsed
-        ? 78.0
+        ? 92.0 // clears the traffic lights with a visible gap
         : GlassSpace.mdPlus;
 
     Widget? activeModal;
@@ -1042,6 +1093,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     final shareId = _shareId;
     final moveIds = _moveIds;
     final customThumbFile = _customThumbFile;
+    // A fresh key per open: the fading-out sheet must not share it on a quick reopen.
+    if (!controller.settingsOpen) {
+      _settingsKeyFresh = false;
+    } else if (!_settingsKeyFresh) {
+      _settingsKeyFresh = true;
+      _settingsKey = GlobalKey<SettingsSheetState>();
+    }
     if (_commandPaletteOpen) {
       modalKey = 'command_palette';
       modalDismiss = _closeCommandPalette;
@@ -1070,7 +1128,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           }
         },
         onDelete: (id) async {
-          await controller.deleteSmartFolder(id);
+          if (!await controller.deleteSmartFolder(id)) {
+            throw const _SmartFolderSaveFailed();
+          }
         },
         onClose: _closeSmartFolderDialog,
       );
@@ -1183,8 +1243,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                             ),
                             Positioned(
                               top: topChromeHeight + GlassSpace.xl,
-                              right: GlassSpace.mdPlus,
-                              bottom: GlassSpace.lg,
+                              right: GlassSpace.windowInset,
+                              bottom: GlassSpace.windowInset,
                               child: AnimatedSwitcher(
                                 duration: GlassMotion.slow,
                                 reverseDuration: GlassMotion.base,
@@ -1412,6 +1472,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                             controller: controller,
                             hostBridge: widget.hostBridge,
                             onOpenBulkRename: _openBulkRenameDialog,
+                            maxWidth: _previewMaxWidth(context, controller),
                           ),
                         ),
                     ],
@@ -1589,6 +1650,7 @@ class _GalleryContentGrid extends StatefulWidget {
     required this.onClearSearch,
     required this.onChooseThumbnail,
     required this.onOpenBulkRename,
+    required this.onMoveSelection,
   });
 
   /// `scope:folderId` this grid shows; keys its saved scroll offset.
@@ -1600,6 +1662,9 @@ class _GalleryContentGrid extends StatefulWidget {
   final VoidCallback onClearSearch;
   final ValueChanged<DriveFile> onChooseThumbnail;
   final VoidCallback onOpenBulkRename;
+
+  /// Opens the Move to sheet for the current selection.
+  final VoidCallback onMoveSelection;
 
   @override
   State<_GalleryContentGrid> createState() => _GalleryContentGridState();
@@ -1781,6 +1846,47 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         final selection = controller.selection;
         final listMode = controller.viewMode == GalleryViewMode.list;
         final inTrash = controller.query.scope == LibraryScope.trash;
+
+        // The list rows share the grid card's context menu.
+        FileMenuSpec menuSpec(DriveFile file) => FileMenuSpec(
+          video: file,
+          selected: selection.contains(file.id),
+          selectedCount: controller.browser.selectedFileCount,
+          hostBridge: hostBridge,
+          onSelect: () => selection.click(file.id),
+          onLoadOpenWithApps: () =>
+              controller.getOpenWithApps(file, wait: false),
+          onOpenWithApp: (appPath) =>
+              unawaited(controller.openWithApp(file, appPath)),
+          onGetInfo: () => controller.openInspector(file),
+          onCopyFile: () =>
+              unawaited(controller.copySelectedFilesToPasteboard()),
+          onBulkRename: widget.onOpenBulkRename,
+          onPlay: () => unawaited(controller.openFile(file)),
+          onDownload: () => unawaited(controller.startDownload(file)),
+          onQuickLook: () => unawaited(controller.quickLookVideo(file)),
+          onRevealInFinder: () =>
+              unawaited(controller.revealVideoInFinder(file)),
+          onCopyPath: () => unawaited(controller.copyVideoPath(file)),
+          onOpenInDriveWeb: () => unawaited(controller.openInDriveWeb(file)),
+          onChooseThumbnail: (file.isVideo || file.isImage)
+              ? () => widget.onChooseThumbnail(file)
+              : null,
+          onFixThumbnail: inTrash
+              ? null
+              : () => unawaited(
+                  controller.fixThumbnailsFor(<String>[
+                    for (final f in controller.selectedFiles)
+                      if (f.isVideo) f.id,
+                  ]),
+                ),
+          onMoveTo: inTrash || controller.fileOps == null
+              ? null
+              : widget.onMoveSelection,
+          onTrash: inTrash || controller.fileOps == null
+              ? null
+              : () => unawaited(controller.trashItems(controller.selectedIds)),
+        );
 
         // The grid hears its browser and card width (from the shell); app
         // state reaches only the slivers below that listen to it.
@@ -2026,7 +2132,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                           ),
                                           border: Border.all(
                                             color: palette.hairlineBorder,
-                                            width: 0.7,
+                                            width: GlassControl.hairline,
                                           ),
                                         ),
                                         child: Text(
@@ -2093,6 +2199,30 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                             sort: controller.query.sort,
                             rowExtent: density.listRowHeight,
                             onSortChanged: controller.setSort,
+                            onContextMenu: (f, position) {
+                              // Select first so the spec's count and labels
+                              // describe what the menu will act on.
+                              if (!selection.contains(f.id)) {
+                                selection.click(f.id);
+                              }
+                              // The file menu does not fit folders.
+                              if (f.isFolder) return;
+                              unawaited(
+                                showFileContextMenu(
+                                  menuSpec(f),
+                                  position,
+                                  isMounted: () => mounted,
+                                ),
+                              );
+                            },
+                            onStartDrag: (f) {
+                              final files =
+                                  selection.contains(f.id) &&
+                                      controller.selectedFiles.length > 1
+                                  ? controller.selectedFiles
+                                  : <DriveFile>[f];
+                              unawaited(controller.startFileDrag(files));
+                            },
                             onOpen: (f) {
                               if (foldersById.containsKey(f.id)) {
                                 if (!inTrash) controller.navigateToFolder(f.id);
@@ -2239,6 +2369,26 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                       (video.isVideo || video.isImage)
                                       ? () => widget.onChooseThumbnail(video)
                                       : null,
+                                  onFixThumbnail: inTrash
+                                      ? null
+                                      : () => unawaited(
+                                          controller.fixThumbnailsFor(<String>[
+                                            for (final f
+                                                in controller.selectedFiles)
+                                              if (f.isVideo) f.id,
+                                          ]),
+                                        ),
+                                  onMoveTo:
+                                      inTrash || controller.fileOps == null
+                                      ? null
+                                      : widget.onMoveSelection,
+                                  onTrash: inTrash || controller.fileOps == null
+                                      ? null
+                                      : () => unawaited(
+                                          controller.trashItems(
+                                            controller.selectedIds,
+                                          ),
+                                        ),
                                 ),
                               );
                             }, childCount: videos.length),
@@ -2278,7 +2428,10 @@ class _SkeletonCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.cardSurface,
         borderRadius: BorderRadius.circular(GlassRadii.card),
-        border: Border.all(color: palette.hairlineBorder, width: 0.8),
+        border: Border.all(
+          color: palette.hairlineBorder,
+          width: GlassControl.hairline,
+        ),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(GlassRadii.card - 1.0),
@@ -2449,10 +2602,11 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
       thumbsDirPath: c.libraryService.thumbsDirPath,
       currentScore: info?.score ?? file.thumbScore,
       currentReason: info?.reason,
-      isBadQuality: info?.isBad ?? ((file.thumbScore ?? 1.0) < 0.35),
+      isBadQuality: info?.isBad ?? ((file.thumbScore ?? 1.0) < 0.45),
       onSampleCandidates: () async {
         final raw = await c.extractThumbnailCandidates(file.id);
         _sampledPaths.addAll(raw.map((f) => f.filePath));
+        if (!mounted) _discardSampled(); // closed while sampling
         if (raw.isEmpty) return const <ThumbnailCandidateFrame>[];
         double bestScore = -1.0;
         var bestIdx = 0;
@@ -2477,6 +2631,7 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
       onExtractFrameAt: (ms) async {
         final candidate = await c.extractThumbnailAt(file.id, ms);
         if (candidate != null) _sampledPaths.add(candidate.filePath);
+        if (!mounted) _discardSampled();
         return candidate?.filePath;
       },
       onPickCustomImage: c.pickCustomThumbnailImage,
@@ -2642,7 +2797,10 @@ class _RecoveryBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(GlassRadii.card),
-        border: Border.all(color: color.withValues(alpha: 0.42), width: 0.9),
+        border: Border.all(
+          color: color.withValues(alpha: 0.42),
+          width: GlassControl.hairline,
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2713,13 +2871,12 @@ class _RecoveryBanner extends StatelessWidget {
               ],
             ),
           ),
-          IconButton(
-            onPressed: controller.dismissSyncRecoveryBanner,
-            icon: Icon(
-              Icons.close_rounded,
-              size: 15,
-              color: palette.textTertiary,
-            ),
+          GlassPill(
+            icon: Icons.close_rounded,
+            chip: true,
+            borderless: true,
+            tooltip: 'Dismiss',
+            onTap: controller.dismissSyncRecoveryBanner,
           ),
         ],
       ),
@@ -2820,7 +2977,10 @@ class _FilterChipPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.accentSoft,
         borderRadius: BorderRadius.circular(GlassRadii.pill),
-        border: Border.all(color: palette.accentBorder, width: 0.75),
+        border: Border.all(
+          color: palette.accentBorder,
+          width: GlassControl.hairline,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2834,10 +2994,12 @@ class _FilterChipPill extends StatelessWidget {
             ),
           ),
           const SizedBox(width: GlassSpace.xsPlus),
-          GlassPressable(
+          GlassPill(
+            icon: Icons.cancel_rounded,
+            chip: true,
+            borderless: true,
+            tooltip: 'Clear $label filter',
             onTap: onClear,
-            builder: (context, _, _) =>
-                Icon(Icons.cancel_rounded, size: 15, color: palette.accent),
           ),
         ],
       ),
@@ -2869,21 +3031,25 @@ class _EmptyGalleryState extends StatelessWidget {
     final String title;
     final String subtitle;
 
+    final noun = isVideoScope(scope) ? 'videos' : 'files';
+
     if (hasSearch) {
       icon = Icons.search_off_rounded;
-      title = 'No matching videos';
-      subtitle = 'No videos match "${controller.query.searchQuery}".';
+      title = 'No matching $noun';
+      subtitle = 'No $noun match "${controller.query.searchQuery}".';
     } else if (scope == LibraryScope.recentlyWatched) {
       icon = Icons.history_rounded;
       title = 'Nothing watched yet';
       subtitle = 'Videos you play in IINA will appear here automatically.';
     } else if (scope == LibraryScope.sharedWebOnly) {
       icon = Icons.people_outline_rounded;
-      title = 'No shared web-only videos';
-      subtitle = 'Shared videos outside My Drive will appear here.';
+      title = 'No shared web-only $noun';
+      subtitle = 'Shared $noun outside My Drive will appear here.';
     } else {
-      icon = Icons.movie_creation_outlined;
-      title = 'No videos in this folder';
+      icon = isVideoScope(scope)
+          ? Icons.movie_creation_outlined
+          : Icons.folder_open_rounded;
+      title = 'No $noun in this folder';
       subtitle = 'Try enabling Include Subfolders or running Incremental Sync.';
     }
 
@@ -2909,7 +3075,10 @@ class _EmptyGalleryState extends StatelessWidget {
                     ],
                   ),
                   borderRadius: BorderRadius.circular(GlassRadii.panel),
-                  border: Border.all(color: palette.strongHairline, width: 0.8),
+                  border: Border.all(
+                    color: palette.strongHairline,
+                    width: GlassControl.hairline,
+                  ),
                 ),
                 child: Icon(icon, size: 28, color: palette.textSecondary),
               ),
@@ -3147,7 +3316,7 @@ class _AnimatedToastItem extends StatelessWidget {
             ),
             decoration: ShapeDecoration(
               color: palette.overlaySurface,
-              shape: ContinuousRectangleBorder(
+              shape: RoundedSuperellipseBorder(
                 borderRadius: BorderRadius.circular(GlassRadii.control),
                 side: BorderSide(color: borderColor),
               ),

@@ -188,7 +188,8 @@ class GlassToolbar extends StatelessWidget {
                               label: 'Include Subfolders',
                               child: GlassPill(
                                 key: const Key('toolbar_recursive_toggle'),
-                                tooltip: 'Include videos from nested subfolders',
+                                tooltip:
+                                    'Include videos from nested subfolders',
                                 icon: controller.query.recursive
                                     ? Icons.layers_rounded
                                     : Icons.layers_outlined,
@@ -205,8 +206,7 @@ class GlassToolbar extends StatelessWidget {
                           SizedBox(width: gap),
                           _FocusableToolbarControl(
                             semanticLabel: 'Keep Folders First',
-                            semanticHint:
-                                'Toggle showing folders before files',
+                            semanticHint: 'Toggle showing folders before files',
                             toggled: controller.foldersFirst,
                             borderRadius: GlassRadii.pill,
                             palette: palette,
@@ -306,6 +306,7 @@ class GlassToolbar extends StatelessWidget {
                               key: const Key('toolbar_new_folder'),
                               tooltip: folderRefusal ?? 'New Folder',
                               icon: Icons.create_new_folder_rounded,
+                              action: true,
                               onTap: folderRefusal == null
                                   ? () => unawaited(controller.newFolder())
                                   : null,
@@ -318,7 +319,8 @@ class GlassToolbar extends StatelessWidget {
                             status: controller.syncStatus,
                             compact: ultraCompact,
                             palette: palette,
-                            onPressed: () => unawaited(controller.triggerSync()),
+                            onPressed: () =>
+                                unawaited(controller.triggerSync()),
                           ),
                         ],
                         SizedBox(width: gap),
@@ -334,8 +336,7 @@ class GlassToolbar extends StatelessWidget {
                           child: GlassPill(
                             key: const Key('toolbar_upload_button'),
                             prominent: true,
-                            tooltip:
-                                uploadRefusal ?? 'Upload files or folders',
+                            tooltip: uploadRefusal ?? 'Upload files or folders',
                             icon: Icons.upload_rounded,
                             label: compact ? null : 'Upload',
                             onTap: uploadRefusal == null
@@ -355,6 +356,7 @@ class GlassToolbar extends StatelessWidget {
     );
   }
 }
+
 class _HistoryNavButton extends StatefulWidget {
   const _HistoryNavButton({
     required this.buttonKey,
@@ -417,8 +419,8 @@ class _HistoryNavButtonState extends State<_HistoryNavButton> {
           pressScale: 0.94,
           builder: (context, hovered, _) => AnimatedContainer(
             duration: GlassMotion.fast,
-            width: 28,
-            height: 28,
+            width: GlassControl.height,
+            height: GlassControl.height,
             decoration: BoxDecoration(
               color: (widget.enabled && hovered)
                   ? palette.controlHoverSurface
@@ -428,14 +430,14 @@ class _HistoryNavButtonState extends State<_HistoryNavButton> {
                           palette.controlSurface.a *
                           (widget.enabled ? 1.0 : 0.45),
                     ),
-              borderRadius: BorderRadius.circular(GlassRadii.small),
+              borderRadius: BorderRadius.circular(GlassRadii.pill),
               border: Border.all(
                 color: _focused
                     ? palette.accent
                     : (widget.enabled && hovered
                           ? palette.strongHairline
                           : palette.hairlineBorder),
-                width: _focused ? 1.4 : GlassControl.hairline,
+                width: _focused ? 2 : GlassControl.hairline,
               ),
             ),
             child: Icon(
@@ -516,7 +518,7 @@ class _FocusableToolbarControlState extends State<_FocusableToolbarControl> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(widget.borderRadius),
             border: _focused
-                ? Border.all(color: widget.palette.accent, width: 1.5)
+                ? Border.all(color: widget.palette.accent, width: 2)
                 : null,
           ),
           // This wrapper is the tab stop; the pill inside must not be another.
@@ -614,14 +616,14 @@ class _SearchPillState extends State<_SearchPill> {
       duration: GlassMotion.base,
       curve: GlassMotion.standard,
       width: focused ? widget.focusedWidth : widget.baseWidth,
-      height: 33,
+      height: GlassControl.height,
       padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
       decoration: BoxDecoration(
         color: capsuleFill,
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
           color: focused ? palette.accentBorder : palette.strongHairline,
-          width: focused ? 1.2 : 0.75,
+          width: focused ? 1.2 : GlassControl.hairline,
         ),
         boxShadow: focused
             ? <BoxShadow>[
@@ -685,20 +687,13 @@ class _SearchPillState extends State<_SearchPill> {
                   button: true,
                   label: 'Clear search',
                   onTap: widget.onClear,
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      key: const Key('toolbar_search_clear'),
-                      onTap: widget.onClear,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: GlassSpace.xs),
-                        child: Icon(
-                          Icons.cancel_rounded,
-                          size: 15,
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                    ),
+                  child: GlassPill(
+                    key: const Key('toolbar_search_clear'),
+                    icon: Icons.cancel_rounded,
+                    chip: true,
+                    borderless: true,
+                    tooltip: 'Clear search',
+                    onTap: widget.onClear,
                   ),
                 )
               else if (!focused && (showFullShortcut || showCompactShortcut))
@@ -716,7 +711,7 @@ class _SearchPillState extends State<_SearchPill> {
                         borderRadius: BorderRadius.circular(GlassRadii.badge),
                         border: Border.all(
                           color: palette.hairlineBorder,
-                          width: 0.65,
+                          width: GlassControl.hairline,
                         ),
                       ),
                       child: Text(
@@ -801,15 +796,15 @@ class _ToolbarIconToggleButtonState extends State<_ToolbarIconToggleButton> {
           pressScale: 0.94,
           builder: (context, hovered, _) => AnimatedContainer(
             duration: GlassMotion.fast,
-            width: 28,
-            height: 28,
+            width: GlassControl.height,
+            height: GlassControl.height,
             decoration: BoxDecoration(
               color: widget.active
                   ? palette.accentSoft
                   : (hovered
                         ? palette.controlHoverSurface
                         : palette.controlSurface),
-              borderRadius: BorderRadius.circular(GlassRadii.small),
+              borderRadius: BorderRadius.circular(GlassRadii.pill),
               border: Border.all(
                 color: _focused
                     ? palette.accent
@@ -818,7 +813,7 @@ class _ToolbarIconToggleButtonState extends State<_ToolbarIconToggleButton> {
                           : (hovered
                                 ? palette.strongHairline
                                 : palette.hairlineBorder)),
-                width: _focused ? 1.4 : GlassControl.hairline,
+                width: _focused ? 2 : GlassControl.hairline,
               ),
             ),
             child: Icon(
@@ -942,7 +937,6 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
           ),
         ],
         child: GlassPill(
-          cursor: SystemMouseCursors.click,
           child: ExcludeSemantics(
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -1000,7 +994,7 @@ class _ThumbnailSizeSlider extends StatelessWidget {
         message: 'Thumbnail size (${value.round()}px)',
         child: Container(
           height: GlassControl.height,
-          padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
+          padding: const EdgeInsets.symmetric(horizontal: 7),
           decoration: BoxDecoration(
             color: palette.controlSurface,
             borderRadius: BorderRadius.circular(GlassRadii.pill),
@@ -1020,6 +1014,9 @@ class _ThumbnailSizeSlider extends StatelessWidget {
                 width: width,
                 child: Slider(
                   key: const Key('toolbar_size_slider'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GlassSpace.sm,
+                  ),
                   min: GalleryController.minCardWidth,
                   max: GalleryController.maxCardWidth,
                   value: value.clamp(
@@ -1137,12 +1134,22 @@ class _SyncButtonState extends State<_SyncButton>
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               syncIcon,
-              if (!widget.compact || running) ...<Widget>[
+              if (!widget.compact) ...<Widget>[
                 const SizedBox(width: GlassSpace.xsPlus),
-                Text(
-                  running
-                      ? (widget.status.totalToFetch > 0 ? '$pct%' : 'Syncing')
-                      : 'Sync',
+                Stack(
+                  alignment: Alignment.centerLeft,
+                  children: <Widget>[
+                    // Reserves the widest label so the toolbar never shifts.
+                    const Visibility.maintain(
+                      visible: false,
+                      child: Text('100%'),
+                    ),
+                    Text(
+                      running && widget.status.totalToFetch > 0
+                          ? '$pct%'
+                          : 'Sync',
+                    ),
+                  ],
                 ),
               ],
             ],

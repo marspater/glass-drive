@@ -140,7 +140,14 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     if (bestIdx >= 0) {
       _selectedCandidateIndex = bestIdx;
       _selectedImagePath = _candidates[bestIdx].imagePath;
-      _selectedLabel = 'Best frame (${_formatMs(_candidates[bestIdx].timestampMs)})';
+      _selectedLabel =
+          'Best frame (${_formatMs(_candidates[bestIdx].timestampMs)})';
+    }
+    // Empty tiles give nothing to choose from: load the frames on open.
+    if (widget.initialCandidates.isEmpty && widget.onSampleCandidates != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_sampleCandidates());
+      });
     }
   }
 
@@ -174,8 +181,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
       if (!mounted) return;
       if (sampled.isEmpty) {
         setState(() {
-          _statusMessage =
-              'Frame sampling unavailable for this container — using Drive thumbnail.';
+          _statusMessage = 'Frame sampling unavailable for this container — using Drive thumbnail.';
         });
       } else {
         final bestIdx = sampled.indexWhere(
@@ -275,6 +281,10 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     }
   }
 
+  void _applyIfReady() {
+    if (_selectedImagePath != null && !_applying) unawaited(_apply());
+  }
+
   Future<void> _apply() async {
     final path = _selectedImagePath;
     if (path == null || path.isEmpty || _applying) return;
@@ -328,13 +338,13 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
   }
 
   Color _scoreColor(DriveGlassPalette palette, double score) {
-    if (score < 0.35 || _isBad) return palette.statusRed;
+    if (score < 0.45 || _isBad) return palette.statusRed;
     if (score < 0.65) return palette.statusAmber;
     return palette.statusGreen;
   }
 
   String _scoreGrade(double score) {
-    if (score < 0.35 || _isBad) return 'Low quality';
+    if (score < 0.45 || _isBad) return 'Low quality';
     if (score < 0.65) return 'Fair';
     return 'Good';
   }
@@ -351,6 +361,8 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+        const SingleActivator(LogicalKeyboardKey.enter): _applyIfReady,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): _applyIfReady,
       },
       child: Focus(
         autofocus: true,
@@ -399,15 +411,13 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                             ],
                           ),
                         ),
-                        GlassPressable(
+                        GlassPill(
                           key: const Key('custom_thumb_close'),
+                          icon: Icons.close_rounded,
+                          chip: true,
+                          borderless: true,
                           tooltip: 'Close (Esc)',
                           onTap: widget.onClose,
-                          builder: (_, _, _) => Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: palette.textTertiary,
-                          ),
                         ),
                       ],
                     ),
@@ -484,7 +494,11 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                             const SizedBox(height: GlassSpace.sm),
                             Row(
                               children: <Widget>[
-                                for (var i = 0; i < _candidates.length; i++) ...[
+                                for (
+                                  var i = 0;
+                                  i < _candidates.length;
+                                  i++
+                                ) ...[
                                   if (i > 0)
                                     const SizedBox(width: GlassSpace.sm),
                                   Expanded(
@@ -629,8 +643,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                           ),
                                         ),
                                         Text(
-                                          _selectedLabel ??
-                                              'Pick any JPEG or PNG image from disk',
+                                          _selectedLabel ?? 'Pick any JPEG or PNG image from disk',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -938,9 +951,9 @@ class _CandidateTile extends StatelessWidget {
                             child: Text(
                               'Best',
                               style: TextStyle(
-                                fontSize: 9,
+                                fontSize: GlassType.micro,
                                 fontWeight: FontWeight.w700,
-                                color: palette.onAccent,
+                                color: palette.onFill(palette.statusGreen),
                               ),
                             ),
                           ),

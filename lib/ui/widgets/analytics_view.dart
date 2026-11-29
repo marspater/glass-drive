@@ -346,6 +346,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   icon: Icons.refresh_rounded,
                   label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
                   active: widget.isRefreshing,
+                  action: true,
                   onTap: widget.isRefreshing ? null : widget.onRefresh,
                 ),
               if (widget.onSyncNow != null)
@@ -372,9 +373,12 @@ class _AnalyticsViewState extends State<AnalyticsView> {
       ),
       decoration: ShapeDecoration(
         color: palette.cardSurface,
-        shape: ContinuousRectangleBorder(
+        shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(GlassRadii.control),
-          side: BorderSide(color: palette.accentBorder, width: 0.9),
+          side: BorderSide(
+            color: palette.accentBorder,
+            width: GlassControl.hairline,
+          ),
         ),
       ),
       child: Column(
@@ -1073,7 +1077,7 @@ class _MonthlyBarChartPainter extends CustomPainter {
         final tp = TextPainter(
           text: TextSpan(
             text: label,
-            style: TextStyle(fontSize: 9.5, color: labelColor),
+            style: TextStyle(fontSize: GlassType.micro, color: labelColor),
           ),
           textDirection: TextDirection.ltr,
         )..layout();
@@ -1114,8 +1118,14 @@ class _SnapshotTrendPainter extends CustomPainter {
     const bottomAxis = 22.0;
     const topPad = 10.0;
     final chartHeight = math.max(10.0, size.height - bottomAxis - topPad);
-    final minVal = points.fold<int>(points.first.totalBytes, (m, p) => math.min(m, p.totalBytes));
-    final maxVal = points.fold<int>(points.first.totalBytes, (m, p) => math.max(m, p.totalBytes));
+    final minVal = points.fold<int>(
+      points.first.totalBytes,
+      (m, p) => math.min(m, p.totalBytes),
+    );
+    final maxVal = points.fold<int>(
+      points.first.totalBytes,
+      (m, p) => math.max(m, p.totalBytes),
+    );
     final span = math.max(1, maxVal - minVal);
 
     final gridPaint = Paint()
@@ -1185,7 +1195,7 @@ class _SnapshotTrendPainter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: short,
-          style: TextStyle(fontSize: 9.5, color: labelColor),
+          style: TextStyle(fontSize: GlassType.micro, color: labelColor),
         ),
         textDirection: TextDirection.ltr,
       )..layout();

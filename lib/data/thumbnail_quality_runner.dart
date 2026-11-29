@@ -12,11 +12,22 @@ import 'path_utils.dart';
 import 'task_centre.dart';
 
 const String thumbQualityKind = 'thumb_quality';
-const double badThumbnailScoreThreshold = 0.35;
-const int maxFrameSampleReadBytes = 20 * 1024 * 1024;
+const double badThumbnailScoreThreshold = 0.45;
+
+/// Bumped when the native scoring formula changes: stored scores from an
+/// older formula are cleared once so every thumbnail is scored again, which
+/// also retries the poor ones.
+const String thumbScoreVersion = '2';
 const List<double> defaultSamplePositions = <double>[0.1, 0.25, 0.5, 0.75, 0.9];
 
 String thumbQualityKey(String fileId) => 'thumb_quality:$fileId';
+
+/// What a finished quality task did, left in [TaskRecord.resume] under
+/// `outcome` so the UI can report a user-requested fix.
+const String thumbFixReplaced = 'replaced';
+const String thumbFixKept = 'kept';
+const String thumbFixUnreadable = 'unreadable';
+const String thumbFixOffline = 'offline';
 
 /// Queues thumbnail quality scoring (and bad-frame replacement) on [TaskCentre].
 TaskRecord enqueueThumbnailQuality(
@@ -24,18 +35,19 @@ TaskRecord enqueueThumbnailQuality(
   String fileId, {
   TaskClass cls = TaskClass.maintenance,
   int priority = 0,
+  bool force = false,
 }) => centre.enqueue(
   thumbQualityKind,
   key: thumbQualityKey(fileId),
   cls: cls,
   priority: priority,
   persistent: false,
-  args: <String, Object?>{'fileId': fileId},
+  args: <String, Object?>{'fileId': fileId, if (force) 'force': true},
 );
 
 /// Scores cached thumbnails via [HostPlatformBridge.scoreThumbnail], persists
 /// `thumb_score` & `phash` in `file_local`, and samples up to 5 frames
-/// (`<= 20 MB`) via `sampleVideoFrames` when a thumbnail scores `< 0.35`.
+/// via `sampleVideoFrames` when a thumbnail scores below [badThumbnailScoreThreshold].
 ///
 /// Falls back to the existing Drive thumbnail if the container is unsupported
 /// or local video sampling fails.
@@ -96,8 +108,11 @@ class ThumbnailQualityRunner implements TaskRunner {
     ctx.progress(0.5);
 
     final isBad = score.isBad || score.score < badThumbnailScoreThreshold;
+    // A user-requested fix samples the video even when the score passes: the
+    // score cannot see every studio intro.
+    final force = t.args['force'] == true;
     final mimeType = (row['mime_type'] as String?) ?? '';
-    if (!isBad || !mimeType.startsWith('video/')) {
+    if ((!isBad && !force) || !mimeType.startsWith('video/')) {
       ctx.progress(1.0);
       return;
     }
@@ -107,6 +122,7 @@ class ThumbnailQualityRunner implements TaskRunner {
     final relPath = (row['rel_path'] as String?) ?? '';
     final videoPath = await _resolve(fileId, relPath);
     if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+      ctx.saveResume(const <String, Object?>{'outcome': thumbFixOffline});
       ctx.progress(1.0);
       return;
     }
@@ -127,7 +143,8 @@ class ThumbnailQualityRunner implements TaskRunner {
       if (sampled.success &&
           !sampled.unsupported &&
           tmpFile.existsSync() &&
-          sampled.bestScore > score.score) {
+          (sampled.bestScore > score.score ||
+              (force && sampled.bestScore >= badThumbnailScoreThreshold))) {
         await tmpFile.rename(thumbPath);
         _saveQuality(
           db,
@@ -138,9 +155,13 @@ class ThumbnailQualityRunner implements TaskRunner {
           modifiedTime: row['modified_time'] as String?,
         );
         onThumbnailUpdated?.call(fileId);
+        ctx.saveResume(const <String, Object?>{'outcome': thumbFixReplaced});
       } else {
         // Unsupported container or no better frame: keep the Drive thumbnail.
         _deleteIfExists(tmpFile);
+        ctx.saveResume(<String, Object?>{
+          'outcome': sampled.success ? thumbFixKept : thumbFixUnreadable,
+        });
       }
     } finally {
       _deleteIfExists(tmpFile);

@@ -500,7 +500,7 @@ class MacosHostBridge implements HostPlatformBridge {
           when raw['reason'] != 'unreadable') {
         return ThumbnailScoreResult(
           score: score.toDouble().clamp(0.0, 1.0),
-          isBad: (raw['isBad'] as bool?) ?? score < 0.35,
+          isBad: (raw['isBad'] as bool?) ?? score < 0.45,
           phash: phash.toInt(),
           reason: (raw['reason'] as String?) ?? '',
         );
@@ -518,7 +518,6 @@ class MacosHostBridge implements HostPlatformBridge {
     required String videoPath,
     required String destPath,
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
-    int maxBytes = 20 * 1024 * 1024,
   }) async {
     if (!_useNativePlatformViews || videoPath.isEmpty || destPath.isEmpty) {
       return const VideoFrameSampleResult(success: false, unsupported: true);
@@ -529,7 +528,6 @@ class MacosHostBridge implements HostPlatformBridge {
         <String, dynamic>{
           'videoPath': videoPath,
           'positions': positions,
-          'maxBytes': maxBytes,
           'destPath': destPath,
         },
       );
@@ -541,7 +539,6 @@ class MacosHostBridge implements HostPlatformBridge {
         bestScore: (raw['bestScore'] as num?)?.toDouble() ?? 0.0,
         phash: (raw['phash'] as num?)?.toInt() ?? 0,
         timestampMs: (raw['timestampMs'] as num?)?.toInt() ?? 0,
-        bytesRead: (raw['bytesRead'] as num?)?.toInt(),
         unsupported: (raw['unsupported'] as bool?) ?? false,
       );
     } on MissingPluginException {
