@@ -41,6 +41,8 @@ To skip it for a single push, use git's own bypass: `git push --no-verify`.
 - App Sandbox is disabled. This is a personal app and it needs `rclone.conf`, `~/RcloneDrive` and `~/Library/Application Support/DriveGallery/`.
 - No hosted CI. Checks run locally, through the pre-push hook.
 - File operations go to the Trash only. Nothing is permanently deleted.
+- Production and `.dev` builds share the library, journal and rclone backend. Only one may run at a time; the process lock is a safety gate, not separate dev state. Quit production before starting the dev build. Update both installed builds before relying on the gate.
+- Live changes of Drive remote or rclone configuration path are rejected once file services are attached. A different account requires an isolated library, task journal and mount configuration; editing the active rclone configuration outside the app is not a supported account-switch procedure. Reset to defaults keeps the current remote and configuration path.
 
 ## Layout
 

@@ -1,0 +1,31 @@
+# Audit remediation: verification record (2026-11-29)
+
+Branch `codebase_audit_and_remediation`, based on `856a08d`. It finishes the 2026-11-29 audit remediation and ports pull request #26 (optical edge fixes, backend ownership lock, live account-change rejection).
+
+## Run locally on this branch
+
+| Check | Result |
+|---|---|
+| `flutter analyze --no-pub` | no issues |
+| `dart format --set-exit-if-changed lib test integration_test` | clean |
+| `flutter test --no-pub` | 752 passed, 1 skipped (`GD_REAL_DB` not set), 0 failed, before the final fix wave; see the last commit for the current count |
+| `flutter build macos --debug` | builds; not launched |
+| Swift | type-checked with and without `DEBUG`; compiled by the debug build |
+
+## Not verified
+
+These need the app on screen and were not done:
+
+- Glass appearance in the running app. The single-material glass was judged on headless renders only (popover and toolbar over a striped and a file-grid backdrop). Drop shadow, pointer highlight, the native sidebar glass and Display P3 are not in those renders.
+- Frame pacing. One blur pass was removed and per-item animations were taken off list rows and grid cards at rest, but no on-screen frame timing was measured.
+- VoiceOver. Every labelled control is now its own semantics node; this is covered by widget tests, not by VoiceOver on a Mac.
+- The backend ownership lock with two installed builds, the three thumbnail queues under a stalled mount, and the 3 s drag-start timeout: compiled, not exercised.
+- `macos/RunnerTests`: not run under Xcode.
+
+## Known gaps
+
+- No accessibility guideline test file (dropped by decision).
+- Skeleton-to-content fade and the grid/list swap animation are not implemented; they need frame measurement first.
+- The shader shape is a rounded rectangle, not the app's superellipse.
+- The sidebar folder list is shorter than one row at 480x360 with 2.0x text.
+- `pickFilesForUpload` remains in the platform bridge with no callers.
