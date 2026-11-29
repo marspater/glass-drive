@@ -209,6 +209,10 @@ abstract final class GlassControl {
   static const double focusRingOuterInset = 1.0;
   static const double focusRingInnerInset = 2.5;
 
+  /// How far an outside focus ring sits beyond an accent-filled control:
+  /// the halo hugs the edge and the accent ring sits beyond it.
+  static const double focusRingOutset = 3.25;
+
   /// Opacity of a real action that is currently unavailable.
   static const double disabledOpacity = 0.45;
 
@@ -300,7 +304,7 @@ class GlassMaterialSpec {
     required this.tintColor,
     required this.tintOpacity,
     required this.blurSigma,
-    required this.preBlurSigma,
+    required this.scatterSigma,
     required this.bevel,
     required this.thickness,
     required this.ior,
@@ -318,7 +322,8 @@ class GlassMaterialSpec {
   final Color tintColor;
   final double tintOpacity;
   final double blurSigma;
-  final double preBlurSigma;
+  /// Extra scatter the shader adds at the rim, easing to none on the face.
+  final double scatterSigma;
   final double bevel;
   final double thickness;
   final double ior;
@@ -364,9 +369,9 @@ class GlassMaterialSpec {
     };
 
     final double rawTintOpacity = switch (variant) {
-      GlassVariant.toolbar => (isDark ? 0.46 : 0.34) + tintBoost,
-      GlassVariant.hud => (isDark ? 0.56 : 0.44) + tintBoost,
-      GlassVariant.popover => (isDark ? 0.66 : 0.56) + tintBoost,
+      GlassVariant.toolbar => (isDark ? 0.30 : 0.20) + tintBoost,
+      GlassVariant.hud => (isDark ? 0.38 : 0.28) + tintBoost,
+      GlassVariant.popover => (isDark ? 0.46 : 0.36) + tintBoost,
       GlassVariant.sidebar => isDark ? 0.72 : 0.76,
     };
 
@@ -375,9 +380,9 @@ class GlassMaterialSpec {
         : rawTintOpacity.clamp(0.0, 0.95);
 
     final double blurSigma = switch (variant) {
-      GlassVariant.toolbar => 18.0 + (elevated ? 2.0 : 0.0),
-      GlassVariant.hud => 18.0 + (elevated ? 2.0 : 0.0),
-      GlassVariant.popover => 22.0 + (elevated ? 2.0 : 0.0),
+      GlassVariant.toolbar => 10.0 + (elevated ? 2.0 : 0.0),
+      GlassVariant.hud => 12.0 + (elevated ? 2.0 : 0.0),
+      GlassVariant.popover => 14.0 + (elevated ? 2.0 : 0.0),
       GlassVariant.sidebar => 22.0,
     };
 
@@ -431,7 +436,7 @@ class GlassMaterialSpec {
       tintColor: tintColor,
       tintOpacity: tintOpacity,
       blurSigma: blurSigma,
-      preBlurSigma: 6.0,
+      scatterSigma: 3.0,
       bevel: bevel,
       thickness: thickness,
       ior: 1.45,

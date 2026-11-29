@@ -16,7 +16,7 @@ class LiquidGlassStyle {
     required this.tint,
     this.tintColor,
     this.blurSigma = 20,
-    this.preBlurSigma = LiquidGlass._preBlur,
+    this.scatterSigma = LiquidGlass._scatter,
     this.bevel = 9,
     this.thickness = 20,
     this.ior = 1.45,
@@ -30,17 +30,14 @@ class LiquidGlassStyle {
   /// built-in cool slate default.
   final Color? tintColor;
 
-  /// Light scattering in the flat interior, as a Gaussian sigma. The bevel
-  /// scatters much less, so what it refracts stays readable.
+  /// Frost of the whole surface, rim and face alike, as a Gaussian sigma.
+  /// One blur pass applies it before the shader, so the rim refracts the
+  /// same blurred backdrop the face shows.
   final double blurSigma;
 
-  /// Light blur applied before the shader runs, as a Gaussian sigma.
-  final double preBlurSigma;
-
-  /// [preBlurSigma] as applied: never negative and never more than the
-  /// whole [blurSigma], so a thin surface is not frosted past its token.
-  double get effectivePreBlurSigma =>
-      math.min(math.max(0.0, preBlurSigma), math.max(0.0, blurSigma));
+  /// Extra scatter the shader adds where the rim bends light, as a Gaussian
+  /// sigma at the outer edge, easing to nothing where the face goes flat.
+  final double scatterSigma;
 
   /// Width of the rounded edge that bends light.
   final double bevel;
@@ -55,22 +52,13 @@ class LiquidGlassStyle {
   /// the shaders' built-in appearance default.
   final double? specularAmbient;
 
-  /// Blur for the flat interior's own pass: with the light blur every
-  /// surface gets before the shader, it adds up to [blurSigma].
-  double get interiorSigma => math.sqrt(
-    math.max(
-      0.0,
-      blurSigma * blurSigma - effectivePreBlurSigma * effectivePreBlurSigma,
-    ),
-  );
-
   @override
   bool operator ==(Object other) =>
       other is LiquidGlassStyle &&
       other.tint == tint &&
       other.tintColor == tintColor &&
       other.blurSigma == blurSigma &&
-      other.preBlurSigma == preBlurSigma &&
+      other.scatterSigma == scatterSigma &&
       other.bevel == bevel &&
       other.thickness == thickness &&
       other.ior == ior &&
@@ -81,7 +69,7 @@ class LiquidGlassStyle {
     tint,
     tintColor,
     blurSigma,
-    preBlurSigma,
+    scatterSigma,
     bevel,
     thickness,
     ior,
@@ -104,8 +92,8 @@ abstract final class LiquidGlass {
 
   static const String asset = pathTraced ? pathTracedAsset : shadedAsset;
 
-  /// Blur the engine applies before the shader; the shader adds the rest.
-  static const double _preBlur = 6;
+  /// Default rim scatter; see [LiquidGlassStyle.scatterSigma].
+  static const double _scatter = 3;
 
   static ui.FragmentProgram? _program;
 
@@ -206,9 +194,9 @@ abstract final class LiquidGlass {
       );
 }
 
-/// Refracting glass over whatever is painted behind [child]: a light blur,
-/// then the Liquid Glass shader. Clip it to the surface's shape. Requires
-/// [LiquidGlass.ready].
+/// Refracting glass over whatever is painted behind [child]: one frost blur
+/// over the whole surface, then the Liquid Glass shader. Clip it to the
+/// surface's shape. Requires [LiquidGlass.ready].
 class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
   const LiquidGlassBackdrop({
     super.key,
@@ -254,10 +242,6 @@ class _RenderLiquidGlass extends RenderProxyBox {
   }) : _shader = program.fragmentShader();
 
   final ui.FragmentShader _shader;
-  final LayerHandle<ClipRRectLayer> _interiorClip =
-      LayerHandle<ClipRRectLayer>();
-  final LayerHandle<BackdropFilterLayer> _interiorBlur =
-      LayerHandle<BackdropFilterLayer>();
 
   double _radius;
   set radius(double v) {
@@ -296,34 +280,7 @@ class _RenderLiquidGlass extends RenderProxyBox {
       layer = null;
       return;
     }
-    // The flat interior is frosted by the engine's own blur, which costs a
-    // fraction of what shader taps do over a sheet-sized area. The shader
-    // then only scatters along the bevel, where the blur must vary.
     final box = offset & size;
-    final inner = box.deflate(_style.bevel);
-    final frost = _style.interiorSigma;
-    if (inner.shortestSide > 1 && frost > 0) {
-      final corner = math.min(_radius, size.shortestSide / 2) - _style.bevel;
-      final blur = _interiorBlur.layer ??= _FrostLayer();
-      // Not shared between surfaces through a backdrop key: tried on the tab
-      // strip and toolbar, and the second surface lost its frost.
-      blur.filter = ui.ImageFilter.blur(
-        sigmaX: frost,
-        sigmaY: frost,
-        tileMode: ui.TileMode.clamp,
-      );
-      _interiorClip.layer = context.pushClipRRect(
-        true,
-        Offset.zero,
-        inner,
-        RRect.fromRectAndRadius(inner, Radius.circular(math.max(corner, 0))),
-        (context, _) => context.pushLayer(blur, (_, _) {}, Offset.zero),
-        oldLayer: _interiorClip.layer,
-      );
-    } else {
-      _interiorClip.layer = null;
-      _interiorBlur.layer = null;
-    }
     final glass = (layer as _LiquidGlassLayer?) ?? _LiquidGlassLayer(_shader);
     glass
       ..rect = box
@@ -337,8 +294,6 @@ class _RenderLiquidGlass extends RenderProxyBox {
 
   @override
   void dispose() {
-    _interiorClip.layer = null;
-    _interiorBlur.layer = null;
     _shader.dispose();
     super.dispose();
   }
@@ -574,27 +529,15 @@ class _RenderGlassShadow extends RenderProxyBox {
   }
 }
 
-/// The interior's frost. Inside another glass surface it does nothing: the
-/// outer surface has already frosted what is behind, and a second copy and
-/// blur would only cost.
-class _FrostLayer extends BackdropFilterLayer {
-  @override
-  void addToScene(ui.SceneBuilder builder) {
-    for (ContainerLayer? p = parent; p != null; p = p.parent) {
-      if (p is BackdropFilterLayer) return;
-    }
-    super.addToScene(builder);
-  }
-}
-
 /// A backdrop filter whose shader is told where the surface sits in the
 /// window. That is only known when the scene is composited: an ancestor
 /// layer can move this one (window resize, a popover following its anchor)
 /// without it being painted again, so the rect is resolved in [addToScene].
 class _LiquidGlassLayer extends BackdropFilterLayer {
-  // Left on the default blend. `BlendMode.src` was tried: it removed a
-  // hard-edged patch where one surface's shadow overlaps another surface,
-  // but thin bars then lost their interior frost on screen.
+  // Left on the default blend, so where the filter output is see-through
+  // the backdrop shows under it. The shader keeps its lookups inside the
+  // surface, where the engine has frosted the input, so no unfrosted
+  // patch shows through at the rim.
   _LiquidGlassLayer(this._shader, {this.shadow = false});
 
   final ui.FragmentShader _shader;
@@ -764,9 +707,9 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
         shadow ? (shadowStrength ?? (dark ? 0.55 : 0.30)) : style.tint,
       )
       ..setFloat(12, shadow ? 3 : (faded ? 1 : 0))
-      // Scatter radius along the bevel: a disc of radius R spreads light like
-      // a Gaussian of sigma R / 2.
-      ..setFloat(13, 2 * style.interiorSigma * scale)
+      // Rim scatter radius: a disc of radius R spreads light like a
+      // Gaussian of sigma R / 2.
+      ..setFloat(13, 2 * style.scatterSigma * scale)
       ..setFloat(14, pointer?.dx ?? 0)
       ..setFloat(15, pointer?.dy ?? 0)
       ..setFloat(16, pointer == null ? 0 : 1)
@@ -790,17 +733,17 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
       _shader,
       filterQuality: ui.FilterQuality.low,
     );
-    final preBlur = style.effectivePreBlurSigma;
+    // One frost for the whole surface. Glass inside glass skips it: the
+    // outer surface has frosted its backdrop already.
+    final frost = style.blurSigma;
     engineLayer = builder.pushBackdropFilter(
-      // Glass inside glass skips the light blur too: the outer surface has
-      // frosted its backdrop already.
-      shadow || nested || preBlur <= 0
+      shadow || nested || frost <= 0
           ? optics
           : ui.ImageFilter.compose(
               outer: optics,
               inner: ui.ImageFilter.blur(
-                sigmaX: preBlur,
-                sigmaY: preBlur,
+                sigmaX: frost,
+                sigmaY: frost,
                 tileMode: ui.TileMode.clamp,
               ),
             ),

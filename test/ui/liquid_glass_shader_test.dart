@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:drive_glass/core/platform/host_platform_bridge.dart';
 import 'package:drive_glass/core/platform/liquid_glass.dart';
 import 'package:drive_glass/core/platform/macos_host_bridge.dart';
-import 'package:drive_glass/ui/theme/glass_tokens.dart';
+import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -62,31 +62,21 @@ Future<ui.Image> _backdrop({double blur = 0}) async {
   return soft;
 }
 
-/// What the shader is handed in the app: the flat interior frosted by its
-/// own blur pass, then a light blur over everything.
-Future<ui.Image> _filterInput(ui.Image sharp, {required double bevel}) async {
-  ui.Paint blur(double sigma) => Paint()
-    ..imageFilter = ui.ImageFilter.blur(
-      sigmaX: sigma,
-      sigmaY: sigma,
-      tileMode: TileMode.clamp,
-    );
-  final a = ui.PictureRecorder();
-  Canvas(a)
-    ..drawImage(sharp, Offset.zero, Paint())
-    ..clipRRect(
-      RRect.fromRectAndRadius(
-        _rect.deflate(bevel),
-        Radius.circular(28 - bevel),
+/// What the shader is handed in the app: one frost over the whole surface,
+/// rim and face alike.
+Future<ui.Image> _filterInput(ui.Image sharp, {double sigma = 14}) async {
+  final rec = ui.PictureRecorder();
+  Canvas(rec).drawImage(
+    sharp,
+    Offset.zero,
+    Paint()
+      ..imageFilter = ui.ImageFilter.blur(
+        sigmaX: sigma,
+        sigmaY: sigma,
+        tileMode: TileMode.clamp,
       ),
-    )
-    ..drawImage(sharp, Offset.zero, blur(19));
-  final frosted = await a.endRecording().toImage(_w, _h);
-  final b = ui.PictureRecorder();
-  Canvas(b).drawImage(frosted, Offset.zero, blur(6));
-  final out = await b.endRecording().toImage(_w, _h);
-  frosted.dispose();
-  return out;
+  );
+  return rec.endRecording().toImage(_w, _h);
 }
 
 /// Every uniform both shaders declare, in declaration order: `u_size` (0-1),
@@ -104,6 +94,7 @@ ui.FragmentShader _configure(
   double thickness = 30,
   Color? tintColor,
   double specularAmbient = -1,
+  double? tint,
 }) {
   final values = <double>[
     _w.toDouble(),
@@ -117,9 +108,9 @@ ui.FragmentShader _configure(
     shadow ? 8 : thickness, // thickness, or shadow drop
     1.45,
     dark ? 1 : 0,
-    shadow ? 0.5 : (dark ? 0.46 : 0.34),
+    shadow ? 0.5 : (tint ?? (dark ? 0.46 : 0.34)),
     shadow ? 3 : mode,
-    38,
+    6, // rim scatter radius
     pointer?.dx ?? 0,
     pointer?.dy ?? 0,
     pointer == null ? 0 : 1,
@@ -148,7 +139,7 @@ Future<ByteData> _render(
   double specularAmbient = -1,
 }) async {
   final sharp = await _backdrop();
-  final soft = await _filterInput(sharp, bevel: 18);
+  final soft = await _filterInput(sharp);
   final shader = _configure(
     program,
     dark: dark,
@@ -348,6 +339,139 @@ void main() {
       });
     });
   }
+
+  testWidgets('rim and face are one blur field with one continuous tint', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final program = await ui.FragmentProgram.fromAsset(
+        LiquidGlass.shadedAsset,
+      );
+      // Vertical bars along the top edge: the rim bends light across them,
+      // not along, so stripe contrast reads blur and the mean reads tint.
+      const period = 100;
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec)
+        ..drawRect(
+          const Rect.fromLTWH(0, 0, 720, 420),
+          Paint()..color = const Color(0xFF000000),
+        );
+      for (var x = 0.0; x < _w; x += period) {
+        c.drawRect(
+          Rect.fromLTWH(x, 0, period / 2, 420),
+          Paint()..color = const Color(0xFFFFFFFF),
+        );
+      }
+      final sharp = await rec.endRecording().toImage(_w, _h);
+      final input = await _filterInput(sharp);
+      for (final dark in <bool>[false, true]) {
+        final px = await _rawOutput(_configure(program, dark: dark), input);
+        double ch(int x, int y, int k) => px[(y * _w + x) * 4 + k] / 255;
+        // Per row of depth: stripe contrast over one period, and how far the
+        // mean has moved from the backdrop's mid grey.
+        (double, double) row(int y) {
+          var lo = 1.0, hi = 0.0;
+          final mean = <double>[0, 0, 0];
+          final cx = _rect.center.dx.round();
+          for (var x = cx - period ~/ 2; x < cx + period ~/ 2; x++) {
+            final l =
+                0.2126 * ch(x, y, 0) + 0.7152 * ch(x, y, 1) + 0.0722 * ch(x, y, 2);
+            lo = math.min(lo, l);
+            hi = math.max(hi, l);
+            for (var k = 0; k < 3; k++) {
+              mean[k] += ch(x, y, k) / period;
+            }
+          }
+          final dist = math.sqrt(
+            mean.fold<double>(0, (a, v) => a + (v - 0.5) * (v - 0.5)) / 3,
+          );
+          return (hi - lo, dist);
+        }
+
+        // From just inside the outer edge (its antialiasing and the thin
+        // specular line are left out) to three bevel widths in.
+        const bevel = 18;
+        final top = _rect.top.round();
+        var (prevC, prevT) = row(top + 2);
+        var worstC = 0.0, worstT = 0.0;
+        for (var y = top + 3; y <= top + 3 * bevel; y++) {
+          final (con, dist) = row(y);
+          worstC = math.max(worstC, (con - prevC).abs());
+          worstT = math.max(worstT, (dist - prevT).abs());
+          prevC = con;
+          prevT = dist;
+        }
+        final why = 'dark $dark';
+        expect(worstC, lessThan(0.015), reason: why);
+        expect(worstT, lessThan(0.015), reason: why);
+        // The face is clear glass: the bars still read through it.
+        expect(prevC, greaterThan(0.2), reason: why);
+      }
+      sharp.dispose();
+      input.dispose();
+    });
+  });
+
+  testWidgets('glass keeps primary text at 4.5:1 over any backdrop', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final program = await ui.FragmentProgram.fromAsset(
+        LiquidGlass.shadedAsset,
+      );
+      final backdrops = <Color>[
+        for (var v = 0.0; v <= 1.0001; v += 0.05) Color.from(alpha: 1, red: v, green: v, blue: v),
+        const Color(0xFFFF0000),
+        const Color(0xFF00FF00),
+        const Color(0xFF0000FF),
+        const Color(0xFFFFFF00),
+        const Color(0xFF00FFFF),
+        const Color(0xFFFF00FF),
+      ];
+      for (final dark in <bool>[false, true]) {
+        final text = dark
+            ? DriveGlassPalette.dark(const Color(0xFF0A84FF)).textPrimary
+            : DriveGlassPalette.light(const Color(0xFF0A84FF)).textPrimary;
+        for (final variant in <GlassVariant>[
+          GlassVariant.toolbar,
+          GlassVariant.hud,
+          GlassVariant.popover,
+        ]) {
+          final spec = GlassMaterialSpec.resolve(
+            variant: variant,
+            brightness: dark ? Brightness.dark : Brightness.light,
+          );
+          for (final backdrop in backdrops) {
+            final rec = ui.PictureRecorder();
+            Canvas(rec).drawRect(
+              const Rect.fromLTWH(0, 0, 720, 420),
+              Paint()..color = backdrop,
+            );
+            final input = await rec.endRecording().toImage(_w, _h);
+            final px = await _rawOutput(
+              _configure(
+                program,
+                dark: dark,
+                tint: spec.tintOpacity,
+                tintColor: spec.tintColor,
+                specularAmbient: spec.specularAmbient,
+              ),
+              input,
+            );
+            input.dispose();
+            final i =
+                (_rect.center.dy.round() * _w + _rect.center.dx.round()) * 4;
+            final glass = Color.fromARGB(255, px[i], px[i + 1], px[i + 2]);
+            expect(
+              wcagContrastRatio(glass, text),
+              greaterThanOrEqualTo(4.5),
+              reason: '$variant dark $dark over $backdrop',
+            );
+          }
+        }
+      }
+    });
+  });
 
   group('LiquidGlass widgets with the shader loaded', () {
     setUp(() => LiquidGlass.ready.value = false);

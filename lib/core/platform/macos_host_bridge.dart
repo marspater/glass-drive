@@ -622,7 +622,7 @@ class MacosHostBridge implements HostPlatformBridge {
       final ShapeBorder squircle = RoundedSuperellipseBorder(
         borderRadius: borderRadius,
       );
-      // The optical SDF, interior frost and shadow all use rounded
+      // The optical SDF and shadow use rounded
       // rectangles: where the shader is the glass, clip to that geometry.
       // The native fallback keeps the superellipse.
       final ShapeBorder opticalShape = RoundedRectangleBorder(
@@ -688,7 +688,7 @@ class MacosHostBridge implements HostPlatformBridge {
                           tint: spec.tintOpacity,
                           tintColor: spec.tintColor,
                           blurSigma: spec.blurSigma,
-                          preBlurSigma: spec.preBlurSigma,
+                          scatterSigma: spec.scatterSigma,
                           bevel: spec.bevel,
                           thickness: spec.thickness,
                           ior: spec.ior,
