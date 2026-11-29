@@ -30,6 +30,8 @@ jobs:
 
       - run: flutter pub get
 
+      - run: dart format --output=none --set-exit-if-changed lib test tool
+
       - run: flutter analyze
 
       # The e2e file runs only its offline guard self-check without GLASS_DRIVE_E2E.
