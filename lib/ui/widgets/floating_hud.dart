@@ -15,13 +15,19 @@ import 'task_panel.dart';
 
 export 'glass_controls.dart' show SheenProgressBar;
 
+/// Corner radius of a row card inside the HUD, concentric with its surface.
+final double _hudRowRadius = GlassRadii.inner(
+  GlassRadii.hud,
+  GlassSpace.smPlus,
+);
+
 /// Most task rows the compact view lists; the rest live in the task panel.
 const int hudMaxRows = 3;
 
 /// Floating bottom-right Liquid Glass HUD pill (`GlassVariant.hud`).
 ///
 /// Compact task view: live [SyncStatus] progress (auto-dismissed on
-/// completion), a count header with one aggregate progress bar, and at most
+/// completion), a count header with one aggregate progress strip (when it adds to the job strips), and at most
 /// [hudMaxRows] rows for running downloads and ones that need attention.
 /// Background maintenance (thumbnails) alone never raises it; "All tasks"
 /// opens the full task panel.
@@ -103,7 +109,7 @@ class _FloatingHudState extends State<FloatingHud> {
         );
         final slide =
             Tween<Offset>(
-              begin: const Offset(0, 0.22),
+              begin: const Offset(0, GlassMotion.hudSlideOffset),
               end: Offset.zero,
             ).animate(
               CurvedAnimation(
@@ -222,6 +228,16 @@ class _FloatingHudCard extends StatelessWidget {
     final showSync = controller.showSyncInHud;
     final showTasks = rows.isNotEmpty || active.isNotEmpty;
     final aggregate = active.isEmpty ? null : _aggregateProgress();
+    // One download already shows its own strip; an overall one would only
+    // repeat it.
+    final soleJobShown =
+        active.length == 1 &&
+        rows.any(
+          (j) =>
+              j.state == DownloadState.downloading &&
+              byFile[j.id]?.id == active.single.id,
+        );
+    final showAggregate = active.isNotEmpty && !soleJobShown;
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -251,7 +267,7 @@ class _FloatingHudCard extends StatelessWidget {
       explicitChildNodes: true,
       label: 'Activity',
       child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 384),
+      constraints: const BoxConstraints(maxWidth: GlassControl.hudMaxWidth),
       child: GlassSurface(
         key: const Key('floating_hud_surface'),
         hostBridge: hostBridge,
@@ -312,20 +328,17 @@ class _FloatingHudCard extends StatelessWidget {
                     actions,
                   ],
                 ),
-                if (active.isNotEmpty) ...<Widget>[
+                if (showAggregate) ...<Widget>[
                   const SizedBox(height: GlassSpace.sm),
-                  // The aggregate stays a bare bar: each job's strip already
-                  // shows its own percentage, so a second strip would repeat it.
-                  Semantics(
-                    label: 'Overall transfer progress',
-                    value: aggregate == null
-                        ? null
-                        : '${(aggregate * 100).round()}%',
-                    child: SheenProgressBar(
-                      progress: aggregate,
-                      color: palette.accent,
-                      trackColor: palette.controlHoverSurface,
-                    ),
+                  // Not live: each job announces itself.
+                  GlassProgressStrip(
+                    key: const Key('hud_aggregate_progress'),
+                    visible: true,
+                    label: 'Overall progress',
+                    progress: aggregate,
+                    icon: Icons.downloading_rounded,
+                    liveMessage: '',
+                    radius: _hudRowRadius,
                   ),
                 ],
                 for (final job in rows) ...<Widget>[
@@ -413,6 +426,7 @@ class _SyncHudSection extends StatelessWidget {
                 ? '${formatIntWithCommas(status.fetched + status.failed)} / ${formatIntWithCommas(status.totalToFetch)}'
                 : null,
             progress: status.totalToFetch > 0 ? status.progress : null,
+            radius: _hudRowRadius,
           ),
           const SizedBox(height: GlassSpace.xsPlus),
           messageText,
@@ -565,10 +579,17 @@ class _DownloadJobRow extends StatelessWidget {
             progress: job.progress,
             icon: Icons.downloading_rounded,
             trailing: cancel,
+            liveMessage: 'Downloading ${job.name}',
+            radius: _hudRowRadius,
           ),
           if (subtitleText != null) ...<Widget>[
             const SizedBox(height: GlassSpace.xs),
-            ExcludeSemantics(child: subtitleText),
+            // Bytes, speed and ETA stay readable but never live: they tick.
+            Semantics(
+              label: '${job.name}: $subtitle',
+              excludeSemantics: true,
+              child: subtitleText,
+            ),
           ],
         ],
       );
@@ -581,9 +602,7 @@ class _DownloadJobRow extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         color: palette.controlSurface,
-        borderRadius: BorderRadius.circular(
-          GlassRadii.inner(GlassRadii.hud, GlassSpace.smPlus),
-        ),
+        borderRadius: BorderRadius.circular(_hudRowRadius),
         border: Border.all(
           color: palette.hairlineBorder,
           width: GlassControl.hairline,

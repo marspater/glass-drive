@@ -83,20 +83,26 @@ class GlassToolbar extends StatelessWidget {
                     final gap = ultraCompact
                         ? GlassSpace.xs
                         : (tightDesktop ? GlassSpace.xsPlus : GlassSpace.sm);
+                    const rest = GlassControl.searchWidth;
+                    const focused = GlassControl.searchFocusedWidth;
                     final searchBaseWidth = narrow
-                        ? (maxWidth < 280
-                              ? 52.0
-                              : (maxWidth < 420 ? 72.0 : 86.0))
+                        ? (maxWidth < GlassControl.searchTinyBreakpoint
+                              ? rest.tiny
+                              : (maxWidth < GlassControl.searchNarrowBreakpoint
+                                    ? rest.narrow
+                                    : rest.small))
                         : (ultraCompact
-                              ? 112.0
-                              : (tightDesktop ? 140.0 : 172.0));
+                              ? rest.compact
+                              : (tightDesktop ? rest.tight : rest.wide));
                     final searchFocusedWidth = narrow
-                        ? (maxWidth < 280
-                              ? 60.0
-                              : (maxWidth < 420 ? 84.0 : 98.0))
+                        ? (maxWidth < GlassControl.searchTinyBreakpoint
+                              ? focused.tiny
+                              : (maxWidth < GlassControl.searchNarrowBreakpoint
+                                    ? focused.narrow
+                                    : focused.small))
                         : (ultraCompact
-                              ? 128.0
-                              : (tightDesktop ? 158.0 : 200.0));
+                              ? focused.compact
+                              : (tightDesktop ? focused.tight : focused.wide));
                     return Row(
                       children: <Widget>[
                         GlassPill(
@@ -239,8 +245,10 @@ class GlassToolbar extends StatelessWidget {
                                   value: width,
                                   palette: palette,
                                   width: ultraCompact
-                                      ? 42
-                                      : (tightDesktop ? 52 : 72),
+                                      ? GlassControl.sliderCompact
+                                      : (tightDesktop
+                                            ? GlassControl.sliderTight
+                                            : GlassControl.sliderWide),
                                   onChanged: controller.setCardMinWidth,
                                 ),
                           ),
@@ -265,7 +273,8 @@ class GlassToolbar extends StatelessWidget {
                         ],
                         // Below this the view toggle yields to the search
                         // capsule's floor with a query (CodeRabbit D).
-                        if (maxWidth >= 210) ...<Widget>[
+                        if (maxWidth >= GlassControl.viewToggleBreakpoint)
+                          ...<Widget>[
                           SizedBox(width: gap),
                           GlassPill(
                             key: const Key('toolbar_view_toggle'),
@@ -364,7 +373,7 @@ class _SearchPill extends StatefulWidget {
 }
 
 class _SearchPillState extends State<_SearchPill> {
-  static const double _iconSize = 15;
+  static const double _iconSize = GlassControl.iconBody;
 
   /// Narrowest capsule that still fits the icon, a typing area and the
   /// Clear target (each at least the minimum hit target) inside its

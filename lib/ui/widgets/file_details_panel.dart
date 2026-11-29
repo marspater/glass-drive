@@ -340,9 +340,13 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
     }
     return Focus(
       // Clicking away commits, as in Finder; Esc and Return already left
-      // editing by the time focus goes.
+      // editing by the time focus goes. Leaving the app (Cmd-Tab, another
+      // app's window) also takes focus, but must not rename: the field gets
+      // its focus back on return.
       onFocusChange: (focused) {
-        if (!focused && _editing && mounted) _commit();
+        if (focused || !_editing || !mounted) return;
+        final state = WidgetsBinding.instance.lifecycleState;
+        if (state == null || state == AppLifecycleState.resumed) _commit();
       },
       onKeyEvent: (_, event) {
         if (event is KeyDownEvent &&

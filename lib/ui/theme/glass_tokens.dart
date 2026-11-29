@@ -366,6 +366,34 @@ abstract final class GlassControl {
   static const double sliderThumbRadius = 6.5;
   static const double sliderThumbElevation = 2.0;
   static const double sliderOverlayRadius = 12.0;
+
+  /// Stroke of a small inline activity spinner.
+  static const double spinnerStroke = 1.6;
+}
+
+/// Alphas a colour takes in a role, for tints and rims built from a palette
+/// or status colour.
+abstract final class GlassAlpha {
+  /// The canvas-coloured scrim under the floating chrome, top to bottom.
+  static const ({double top, double upper, double lower}) chromeScrim = (
+    top: 0.96,
+    upper: 0.78,
+    lower: 0.30,
+  );
+
+  /// The accent wash over a drop target.
+  static const double dropTargetFill = 0.24;
+
+  /// A status banner or strip: its tint, and its rim (stronger on banners
+  /// that ask for an action).
+  static const double statusFill = 0.12;
+  static const double statusRim = 0.35;
+  static const double statusBannerRim = 0.42;
+
+  /// A toast's severity rim: error and warning, info, success.
+  static const double toastRimStrong = 0.72;
+  static const double toastRimInfo = 0.55;
+  static const double toastRimSuccess = 0.45;
 }
 
 /// Shadow tiers. Pass the palette's `cardShadow` so light and dark stay tuned.

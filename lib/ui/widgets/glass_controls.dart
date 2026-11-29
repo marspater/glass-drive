@@ -269,6 +269,9 @@ class _GlassPressableState extends State<GlassPressable>
     if (enabled) {
       child = GestureDetector(
         behavior: HitTestBehavior.opaque,
+        // The Semantics below owns the tap; a second tap action here would
+        // split the control into a nameless button and a separate label node.
+        excludeFromSemantics: true,
         onTapDown: (_) => _setPressed(true),
         onTapUp: (_) => _setPressed(false),
         onTapCancel: () => _setPressed(false),
@@ -296,7 +299,25 @@ class _GlassPressableState extends State<GlassPressable>
       );
     }
     final isButton = widget.isButton ?? interactive;
-    child = Semantics(
+    final tooltip = widget.tooltip;
+    child = MouseRegion(
+      // macOS buttons keep the arrow; only links opt in to the hand.
+      cursor: widget.cursor ?? SystemMouseCursors.basic,
+      onEnter: (_) => _setHovered(true),
+      onExit: (_) => _setHovered(false),
+      child: child,
+    );
+    if (tooltip != null) {
+      child = Tooltip(
+        message: tooltip,
+        excludeFromSemantics: widget.semanticLabel != null,
+        child: child,
+      );
+    }
+    // Outermost and a boundary: each control is one node of its own (never
+    // merged into a toolbar or strip label), keyed widgets find it directly.
+    return Semantics(
+      container: interactive || widget.semanticLabel != null,
       button: isButton,
       enabled: widget.disabled ? false : (enabled ? true : null),
       label: widget.semanticLabel,
@@ -306,22 +327,8 @@ class _GlassPressableState extends State<GlassPressable>
       checked: widget.checked,
       excludeSemantics: widget.excludeChildSemantics,
       onTap: enabled ? widget.onTap : null,
-      child: MouseRegion(
-        // macOS buttons keep the arrow; only links opt in to the hand.
-        cursor: widget.cursor ?? SystemMouseCursors.basic,
-        onEnter: (_) => _setHovered(true),
-        onExit: (_) => _setHovered(false),
-        child: child,
-      ),
+      child: child,
     );
-    final tooltip = widget.tooltip;
-    return tooltip == null
-        ? child
-        : Tooltip(
-            message: tooltip,
-            excludeFromSemantics: widget.semanticLabel != null,
-            child: child,
-          );
   }
 }
 
@@ -605,7 +612,7 @@ class GlassPill extends StatelessWidget {
     final effectiveLabel = semanticLabel ?? (iconOnly ? tooltip : null);
     final excludeChildren = semanticLabel != null || (iconOnly && tooltip != null);
 
-    final pill = GlassPressable(
+    return GlassPressable(
       onTap: onTap,
       disabled: disabled,
       prominent: prominent,
@@ -651,7 +658,7 @@ class GlassPill extends StatelessWidget {
                 borderRadius: BorderRadius.circular(radius),
                 side: BorderSide(color: border, width: GlassControl.hairline),
               );
-        return AnimatedContainer(
+        final body = AnimatedContainer(
           duration: reduced ? Duration.zero : GlassMotion.fast,
           curve: GlassMotion.standard,
           constraints: BoxConstraints(
@@ -706,11 +713,13 @@ class GlassPill extends StatelessWidget {
             ),
           ),
         );
+        // Dimmed inside the pressable so its Semantics stays the pill's
+        // outermost node.
+        return disabled
+            ? Opacity(opacity: GlassControl.disabledOpacity, child: body)
+            : body;
       },
     );
-    return disabled
-        ? Opacity(opacity: GlassControl.disabledOpacity, child: pill)
-        : pill;
   }
 }
 
@@ -1417,8 +1426,13 @@ class _SheenProgressBarState extends State<SheenProgressBar>
   }
 }
 
-/// Unified animated progress banner backed by [SheenProgressBar] with
-/// `Semantics(liveRegion: true)` for scan, refresh, trash, and upload states.
+/// Unified animated progress banner backed by [SheenProgressBar] for scan,
+/// refresh, trash, upload and transfer states.
+///
+/// Assistive technology reads one node: [label] as its label and [detail]
+/// plus the percentage as its value, neither live, so progress ticks are
+/// never re-announced. Only [liveMessage] is announced, whenever it changes,
+/// so it must change on state changes alone (started, finished, failed).
 class GlassProgressStrip extends StatelessWidget {
   const GlassProgressStrip({
     super.key,
@@ -1429,6 +1443,8 @@ class GlassProgressStrip extends StatelessWidget {
     this.icon = Icons.sync_rounded,
     this.accentColor,
     this.trailing,
+    this.liveMessage,
+    this.radius = GlassRadii.card,
     this.padding = const EdgeInsets.symmetric(
       horizontal: GlassSpace.md,
       vertical: GlassSpace.smPlus,
@@ -1442,6 +1458,11 @@ class GlassProgressStrip extends StatelessWidget {
   final IconData icon;
   final Color? accentColor;
   final Widget? trailing;
+
+  /// Announced when it changes; null uses [label], which callers keep free
+  /// of counts. An empty message announces nothing.
+  final String? liveMessage;
+  final double radius;
   final EdgeInsetsGeometry padding;
 
   @override
@@ -1452,6 +1473,8 @@ class GlassProgressStrip extends StatelessWidget {
     final pct = progress != null
         ? '${(progress!.clamp(0.0, 1.0) * 100).round()}%'
         : null;
+    final live = liveMessage ?? label;
+    final announces = live.isNotEmpty;
 
     return AnimatedSize(
       duration: reduced ? Duration.zero : GlassMotion.base,
@@ -1464,15 +1487,18 @@ class GlassProgressStrip extends StatelessWidget {
         child: !visible
             ? const SizedBox.shrink()
             : Semantics(
-                liveRegion: true,
-                label: detail != null ? '$label. $detail' : label,
+                container: true,
+                label: label,
+                value: (detail == null && pct == null)
+                    ? null
+                    : <String>[?detail, ?pct].join(', '),
                 child: Container(
                   key: const ValueKey<String>('progress_strip_visible'),
                   padding: padding,
                   decoration: ShapeDecoration(
                     color: palette.cardSurface,
                     shape: RoundedSuperellipseBorder(
-                      borderRadius: BorderRadius.circular(GlassRadii.card),
+                      borderRadius: BorderRadius.circular(radius),
                       side: BorderSide(
                         color: tint.withValues(alpha: 0.32),
                         width: GlassControl.hairline,
@@ -1485,12 +1511,20 @@ class GlassProgressStrip extends StatelessWidget {
                     children: <Widget>[
                       Row(
                         children: <Widget>[
-                          ExcludeSemantics(
-                            child: Icon(icon, size: 15, color: tint),
+                          // The live node rides on the icon: a zero-size
+                          // node can be dropped as invisible.
+                          Semantics(
+                            container: announces,
+                            liveRegion: announces,
+                            label: announces ? live : null,
+                            child: ExcludeSemantics(
+                              child: Icon(icon, size: 15, color: tint),
+                            ),
                           ),
                           const SizedBox(width: GlassSpace.sm),
                           Expanded(
-                            child: Text(
+                            child: ExcludeSemantics(
+                              child: Text(
                               label,
                               style: GlassText.calloutStrong(
                                 color: palette.textPrimary,
@@ -1499,25 +1533,30 @@ class GlassProgressStrip extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
+                            ),
                           ),
                           if (detail != null) ...<Widget>[
                             const SizedBox(width: GlassSpace.sm),
-                            Text(
+                            ExcludeSemantics(
+                              child: Text(
                               detail!,
                               style: GlassText.caption(
                                 color: palette.textSecondary,
                                 tabular: true,
                               ),
                             ),
+                            ),
                           ],
                           if (pct != null) ...<Widget>[
                             const SizedBox(width: GlassSpace.sm),
-                            Text(
+                            ExcludeSemantics(
+                              child: Text(
                               pct,
                               style: GlassText.captionStrong(
                                 color: palette.accentText,
                                 tabular: true,
                               ),
+                            ),
                             ),
                           ],
                           if (trailing != null) ...<Widget>[

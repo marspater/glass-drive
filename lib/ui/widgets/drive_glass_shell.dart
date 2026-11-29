@@ -71,8 +71,8 @@ const double _hudScrollClearance = 92;
 /// Narrowest the workspace may get between the sidebar and preview panel.
 const double _minWorkspaceWidth = 280;
 
-/// [SearchPopover]'s own minimum width; the window clamp never goes below it.
-const double _searchPopoverMinWidth = 280;
+/// How far past the viewport the gallery builds cards.
+const double _galleryCacheExtent = 600;
 
 /// Smallest folder card in the folder section grid.
 const double _folderCardMinWidth = 216;
@@ -120,8 +120,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   double _searchPopoverShift = 0;
   bool _searchClampScheduled = false;
 
-  /// The content area less its insets, measured with the shift.
+  /// The content area less its insets, measured with the shift, and the
+  /// height left below the popover's top edge.
   double _searchPopoverMaxWidth = double.infinity;
+  double _searchPopoverMaxHeight = double.infinity;
   bool _tasksOpen = false;
 
   /// The item the share sheet is open for.
@@ -517,27 +519,34 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     final box = _searchPopoverKey.currentContext?.findRenderObject();
     if (area is! RenderBox || box is! RenderBox) return;
     if (!area.hasSize || !box.hasSize || !box.attached) return;
-    final left =
-        box.localToGlobal(Offset.zero, ancestor: area).dx - _searchPopoverShift;
+    final origin = box.localToGlobal(Offset.zero, ancestor: area);
+    final left = origin.dx - _searchPopoverShift;
     final overflow =
         left + box.size.width - (area.size.width - GlassSpace.windowInset);
     final shift = -math.min(
       math.max(0.0, overflow),
       math.max(0.0, left - GlassSpace.windowInset),
     );
-    // Narrower than the popover's own width: it shrinks to the area, but not
-    // below the popover's minimum, where its rows would overflow instead.
+    // Narrower than the popover's own width: it shrinks to the area (its
+    // rows give way rather than overflow).
     final maxWidth = math.max(
-      _searchPopoverMinWidth,
+      0.0,
       area.size.width - GlassSpace.windowInset * 2,
     );
+    // A short window: the popover scrolls instead of running off its bottom.
+    final maxHeight = math.max(
+      0.0,
+      area.size.height - origin.dy - GlassSpace.windowInset,
+    );
     if ((shift - _searchPopoverShift).abs() < 0.5 &&
-        (maxWidth - _searchPopoverMaxWidth).abs() < 0.5) {
+        (maxWidth - _searchPopoverMaxWidth).abs() < 0.5 &&
+        (maxHeight - _searchPopoverMaxHeight).abs() < 0.5) {
       return;
     }
     setState(() {
       _searchPopoverShift = shift;
       _searchPopoverMaxWidth = maxWidth;
+      _searchPopoverMaxHeight = maxHeight;
     });
   }
 
@@ -1396,18 +1405,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       modalDismiss = () =>
           _answerTrashConfirm(false, request: confirm.answer);
       modalSemanticLabel = '${confirm.title} confirmation dialog';
-      // The dialog has no autofocus field of its own, and the scrim's scope
-      // autofocus yields while the workspace holds focus: claim it here.
-      activeModal = Focus(
-        autofocus: true,
-        skipTraversal: true,
-        child: TrashConfirmationDialog(
-          hostBridge: widget.hostBridge,
-          title: confirm.title,
-          items: confirm.items,
-          onCancel: () => _answerTrashConfirm(false, request: confirm.answer),
-          onConfirm: () => _answerTrashConfirm(true, request: confirm.answer),
-        ),
+      // GlassModalScrim takes focus on open and the host restores it.
+      activeModal = TrashConfirmationDialog(
+        hostBridge: widget.hostBridge,
+        title: confirm.title,
+        items: confirm.items,
+        onCancel: () => _answerTrashConfirm(false, request: confirm.answer),
+        onConfirm: () => _answerTrashConfirm(true, request: confirm.answer),
       );
     } else if (_tasksOpen) {
       modalKey = 'tasks';
@@ -1550,13 +1554,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                         end: Alignment.bottomCenter,
                                         colors: <Color>[
                                           palette.canvasBackground.withValues(
-                                            alpha: 0.96,
+                                            alpha: GlassAlpha.chromeScrim.top,
                                           ),
                                           palette.canvasBackground.withValues(
-                                            alpha: 0.78,
+                                            alpha: GlassAlpha.chromeScrim.upper,
                                           ),
                                           palette.canvasBackground.withValues(
-                                            alpha: 0.30,
+                                            alpha: GlassAlpha.chromeScrim.lower,
                                           ),
                                           palette.canvasBackground.withValues(
                                             alpha: 0.0,
@@ -1645,6 +1649,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                     child: ConstrainedBox(
                                       constraints: BoxConstraints(
                                         maxWidth: _searchPopoverMaxWidth,
+                                        maxHeight: _searchPopoverMaxHeight,
                                       ),
                                       child: KeyedSubtree(
                                       key: _searchPopoverKey,
@@ -1907,9 +1912,14 @@ class _DropTargetHighlightOverlay extends StatelessWidget {
           ),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: palette.accentSoft.withValues(alpha: 0.24),
+              color: palette.accentSoft.withValues(
+                alpha: GlassAlpha.dropTargetFill,
+              ),
               borderRadius: BorderRadius.circular(GlassRadii.panel),
-              border: Border.all(color: palette.accent, width: 2.0),
+              border: Border.all(
+                color: palette.accent,
+                width: GlassControl.focusRing,
+              ),
               boxShadow: GlassElevation.glow(palette.accent),
             ),
             child: Center(
@@ -1990,6 +2000,81 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
   /// Last offset over this view's own results, saved on dispose.
   double? _offset;
 
+  /// Keyboard reveal shared by this gallery's rows and cards.
+  final KeyboardReveal _reveal = KeyboardReveal();
+
+  /// The folder section's grid, and the grid or list of the files after it.
+  final GlobalKey _foldersSliverKey = GlobalKey();
+  final GlobalKey _itemsSliverKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.keyboardFocusEpoch.addListener(_onKeyboardNavigate);
+  }
+
+  @override
+  void didUpdateWidget(_GalleryContentGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.keyboardFocusEpoch != widget.keyboardFocusEpoch) {
+      oldWidget.keyboardFocusEpoch.removeListener(_onKeyboardNavigate);
+      widget.keyboardFocusEpoch.addListener(_onKeyboardNavigate);
+    }
+  }
+
+  /// Arrow navigation landed on an item: once the cards have rebuilt, an
+  /// item outside the cache extent is scrolled in by index so it mounts, and
+  /// only that mount takes focus.
+  void _onKeyboardNavigate() {
+    final epoch = widget.keyboardFocusEpoch.value;
+    _reveal.arm(epoch);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scrollToNavigated(epoch);
+      // The jump lays out next frame; whatever did not mount by then never
+      // takes focus.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal.disarm(epoch));
+      WidgetsBinding.instance.scheduleFrame();
+    });
+  }
+
+  void _scrollToNavigated(int epoch) {
+    if (epoch != widget.keyboardFocusEpoch.value ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    final c = widget.controller;
+    final id = c.selection.focus;
+    if (id == null) return;
+    final mixed = !c.query.foldersFirst;
+    final items = mixed ? c.browser.mixedItems : c.videos;
+    var index = items.indexWhere((f) => f.id == id);
+    var sliver = _itemsSliverKey.currentContext;
+    if (index < 0 && !mixed) {
+      index = c.subfolders.indexWhere((f) => f.id == id);
+      sliver = _foldersSliverKey.currentContext;
+    }
+    if (index < 0 || sliver == null) return;
+    final extent = KeyboardReveal.extentOf(sliver, index);
+    if (extent == null) return;
+    final (start, end) = extent;
+    final position = _scrollController.position;
+    final built =
+        end >= position.pixels - _galleryCacheExtent &&
+        start <=
+            position.pixels + position.viewportDimension + _galleryCacheExtent;
+    // A built item reveals itself (animated); only an unbuilt one needs the
+    // jump that mounts it.
+    if (built) return;
+    final to = KeyboardReveal.offsetToReveal(
+      position,
+      _reveal.insets,
+      start,
+      end,
+    );
+    if (to != null) _scrollController.jumpTo(to);
+  }
+
   bool get _ownResults =>
       widget.controller.browser.resultViewKey == widget.viewKey;
 
@@ -2066,6 +2151,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         forViewKey: widget.viewKey,
       );
     }
+    widget.keyboardFocusEpoch.removeListener(_onKeyboardNavigate);
     _scrollController.dispose();
     super.dispose();
   }
@@ -2209,16 +2295,21 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         // state reaches only the slivers below that listen to it.
         return ValueListenableBuilder<bool>(
           valueListenable: controller.app.hudVisible,
-          builder: (context, hud, scroll) => GlassOverlayScrollbar(
-            key: const Key('main_overlay_scrollbar'),
-            controller: _scrollController,
-            padding: EdgeInsets.only(
+          builder: (context, hud, scroll) {
+            // The floating chrome both the scrollbar and a keyboard reveal
+            // stay clear of.
+            final chrome = EdgeInsets.only(
               top: widget.topChromeHeight + GlassSpace.lg,
               bottom: hud ? _hudScrollClearance : GlassSpace.lgPlus,
-              right: GlassSpace.xs,
-            ),
-            child: scroll!,
-          ),
+            );
+            _reveal.insets = chrome;
+            return GlassOverlayScrollbar(
+              key: const Key('main_overlay_scrollbar'),
+              controller: _scrollController,
+              padding: chrome.copyWith(right: GlassSpace.xs),
+              child: scroll!,
+            );
+          },
           child: RubberBandArea(
             onHits: selection.rubberBand,
             onEnd: selection.endRubberBand,
@@ -2228,10 +2319,14 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
               child: GestureDetector(
                 key: const Key('gallery_background'),
                 onTap: controller.clearSelection,
-                child: CustomScrollView(
+                child: KeyboardRevealScope(
+                  reveal: _reveal,
+                  child: CustomScrollView(
                   key: const Key('gallery_scroll_view'),
                   controller: _scrollController,
-                  scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(
+                    _galleryCacheExtent,
+                  ),
                   slivers: <Widget>[
                     SliverToBoxAdapter(
                       child: SizedBox(
@@ -2307,7 +2402,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                         ),
                                         decoration: ShapeDecoration(
                                           color: palette.statusRed.withValues(
-                                            alpha: 0.12,
+                                            alpha: GlassAlpha.statusFill,
                                           ),
                                           shape: RoundedSuperellipseBorder(
                                             borderRadius: BorderRadius.circular(
@@ -2315,7 +2410,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                             ),
                                             side: BorderSide(
                                               color: palette.statusRed
-                                                  .withValues(alpha: 0.35),
+                                                  .withValues(alpha: GlassAlpha.statusRim),
                                               width: GlassControl.hairline,
                                             ),
                                           ),
@@ -2383,6 +2478,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                           ),
                         ),
                         SliverPadding(
+                          key: _foldersSliverKey,
                           padding: const EdgeInsets.fromLTRB(
                             horizontalPadding,
                             0,
@@ -2474,8 +2570,11 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                             palette: palette,
                             isLoading: controller.isLoadingVideos,
                             trailing: controller.query.searchQuery.isNotEmpty
-                                ? Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                ? Wrap(
+                                    spacing: GlassSpace.sm,
+                                    runSpacing: GlassSpace.xs,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
                                     children: <Widget>[
                                       Container(
                                         key: const Key(
@@ -2503,7 +2602,6 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(width: GlassSpace.sm),
                                       _FilterChipPill(
                                         label:
                                             'Search: "${controller.query.searchQuery}"',
@@ -2544,17 +2642,22 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       ),
                       if (videos.isNotEmpty && listMode)
                         SliverPadding(
+                          key: _itemsSliverKey,
                           padding: const EdgeInsets.symmetric(
                             horizontal: horizontalPadding,
                           ),
-                          sliver: FileListView(
+                          // Rows rebuild on selection alone, so the epoch
+                          // reaches them here, with the arrow press.
+                          sliver: ValueListenableBuilder<int>(
+                            valueListenable: widget.keyboardFocusEpoch,
+                            builder: (context, epoch, _) => FileListView(
                             key: const Key('gallery_file_list'),
                             asSliver: true,
                             files: videos,
                             selection: selection,
                             sort: controller.query.sort,
                             rowExtent: density.listRowHeight,
-                            keyboardFocusEpoch: widget.keyboardFocusEpoch.value,
+                            keyboardFocusEpoch: epoch,
                             onSortChanged: controller.setSort,
                             onContextMenu: (f, position) {
                               // Select first so the spec's count and labels
@@ -2588,9 +2691,11 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               }
                             },
                           ),
+                          ),
                         )
                       else if (videos.isNotEmpty)
                         SliverPadding(
+                          key: _itemsSliverKey,
                           padding: const EdgeInsets.symmetric(
                             horizontal: horizontalPadding,
                           ),
@@ -2761,15 +2866,32 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       else if (subfolders.isEmpty)
                         SliverFillRemaining(
                           hasScrollBody: false,
-                          child: _EmptyGalleryState(
-                            controller: controller,
-                            palette: palette,
-                            onClearSearch: widget.onClearSearch,
+                          // Fades and rises in as the last items leave;
+                          // instant under Reduce Motion.
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween<double>(begin: 0.0, end: 1.0),
+                            duration: MotionScope.isReduced(context)
+                                ? Duration.zero
+                                : GlassMotion.base,
+                            curve: GlassMotion.standard,
+                            builder: (context, t, child) => Opacity(
+                              opacity: t,
+                              child: Transform.translate(
+                                offset: Offset(0, (1.0 - t) * GlassSpace.sm),
+                                child: child,
+                              ),
+                            ),
+                            child: _EmptyGalleryState(
+                              controller: controller,
+                              palette: palette,
+                              onClearSearch: widget.onClearSearch,
+                            ),
                           ),
                         ),
                       const SliverToBoxAdapter(child: SizedBox(height: 112)),
                     ],
                   ],
+                ),
                 ),
               ),
             ),
@@ -3178,11 +3300,11 @@ class _RecoveryBanner extends StatelessWidget {
       key: Key(isOauth ? 'oauth_recovery_banner' : 'sync_recovery_banner'),
       padding: const EdgeInsets.all(GlassSpace.mdPlus),
       decoration: ShapeDecoration(
-        color: color.withValues(alpha: 0.12),
+        color: color.withValues(alpha: GlassAlpha.statusFill),
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
-            color: color.withValues(alpha: 0.42),
+            color: color.withValues(alpha: GlassAlpha.statusBannerRim),
             width: GlassControl.hairline,
           ),
         ),
@@ -3298,11 +3420,24 @@ class _GridSectionHeader extends StatelessWidget {
         GlassSpace.lgPlus,
         GlassSpace.md,
       ),
-      child: Row(
+      // The trailing chips sit at the right edge, or wrap under the title
+      // on a narrow window instead of overflowing it.
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: GlassSpace.sm,
+        runSpacing: GlassSpace.xs,
         children: <Widget>[
-          Text(
-            title.toUpperCase(),
-            style: GlassText.overline(color: palette.textTertiary),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+          Flexible(
+            child: Text(
+              title.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GlassText.overline(color: palette.textTertiary),
+            ),
           ),
           const SizedBox(width: GlassSpace.sm),
           Container(
@@ -3328,10 +3463,13 @@ class _GridSectionHeader extends StatelessWidget {
             const SizedBox(
               width: 11,
               height: 11,
-              child: CircularProgressIndicator(strokeWidth: 1.6),
+              child: CircularProgressIndicator(
+                strokeWidth: GlassControl.spinnerStroke,
+              ),
             ),
           ],
-          const Spacer(),
+            ],
+          ),
           ?trailing,
         ],
       ),
@@ -3370,11 +3508,15 @@ class _FilterChipPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Text(
-            label,
-            style: GlassText.caption(
-              color: palette.textPrimary,
-              weight: FontWeight.w500,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GlassText.caption(
+                color: palette.textPrimary,
+                weight: FontWeight.w500,
+              ),
             ),
           ),
           const SizedBox(width: GlassSpace.xsPlus),
@@ -3522,7 +3664,7 @@ class _EmptyGalleryState extends StatelessWidget {
   }
 }
 
-class _ToastStack extends StatelessWidget {
+class _ToastStack extends StatefulWidget {
   const _ToastStack({
     required this.toasts,
     required this.palette,
@@ -3536,20 +3678,84 @@ class _ToastStack extends StatelessWidget {
   final ValueChanged<int> onAction;
 
   @override
+  State<_ToastStack> createState() => _ToastStackState();
+}
+
+class _ToastStackState extends State<_ToastStack> {
+  /// What the stack draws: the live toasts, plus dismissed ones still
+  /// fading out where they stood.
+  late List<GalleryToast> _shown = widget.toasts;
+  final Set<int> _leaving = <int>{};
+
+  @override
+  void didUpdateWidget(_ToastStack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(widget.toasts, oldWidget.toasts)) return;
+    final live = {for (final t in widget.toasts) t.id: t};
+    final reduced = MotionScope.isReduced(context);
+    final next = <GalleryToast>[];
+    for (final t in _shown) {
+      final now = live.remove(t.id);
+      if (now != null) {
+        next.add(now);
+      } else if (!reduced) {
+        next.add(t);
+        _leaving.add(t.id);
+      }
+    }
+    next.addAll(live.values);
+    _shown = next;
+    if (reduced) _leaving.clear();
+  }
+
+  void _gone(int id) => setState(() {
+    _leaving.remove(id);
+    _shown = <GalleryToast>[
+      for (final t in _shown)
+        if (t.id != id) t,
+    ];
+  });
+
+  @override
   Widget build(BuildContext context) {
-    if (toasts.isEmpty) return const SizedBox.shrink();
+    if (_shown.isEmpty) return const SizedBox.shrink();
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        for (final toast in toasts)
-          _AnimatedToastItem(
-            key: ValueKey<int>(toast.id),
-            toast: toast,
-            palette: palette,
-            onDismiss: onDismiss,
-            onAction: onAction,
-          ),
+        for (final toast in _shown)
+          if (_leaving.contains(toast.id))
+            // Leaving: fades out, takes no clicks, focus or announcements.
+            TweenAnimationBuilder<double>(
+              key: ValueKey<String>('leaving_${toast.id}'),
+              tween: Tween<double>(begin: 1.0, end: 0.0),
+              duration: GlassMotion.base,
+              curve: GlassMotion.exit,
+              onEnd: () => _gone(toast.id),
+              builder: (context, t, child) =>
+                  Opacity(opacity: t, child: child),
+              child: IgnorePointer(
+                child: ExcludeFocus(
+                  child: ExcludeSemantics(
+                    child: _AnimatedToastItem(
+                      toast: toast,
+                      palette: widget.palette,
+                      entered: true,
+                      onDismiss: (_) {},
+                      onAction: (_) {},
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            _AnimatedToastItem(
+              key: ValueKey<int>(toast.id),
+              toast: toast,
+              palette: widget.palette,
+              onDismiss: widget.onDismiss,
+              onAction: widget.onAction,
+            ),
       ],
     );
   }
@@ -3562,8 +3768,11 @@ class _AnimatedToastItem extends StatelessWidget {
     required this.palette,
     required this.onDismiss,
     required this.onAction,
+    this.entered = false,
   });
 
+  /// Already on screen (leaving): skips the entrance.
+  final bool entered;
   final GalleryToast toast;
   final DriveGlassPalette palette;
   final ValueChanged<int> onDismiss;
@@ -3579,22 +3788,22 @@ class _AnimatedToastItem extends StatelessWidget {
       ToastSeverity.error => (
         Icons.error_rounded,
         palette.statusRed,
-        palette.statusRed.withValues(alpha: 0.72),
+        palette.statusRed.withValues(alpha: GlassAlpha.toastRimStrong),
       ),
       ToastSeverity.warning => (
         Icons.warning_amber_rounded,
         palette.statusAmber,
-        palette.statusAmber.withValues(alpha: 0.72),
+        palette.statusAmber.withValues(alpha: GlassAlpha.toastRimStrong),
       ),
       ToastSeverity.info => (
         Icons.info_rounded,
         palette.accent,
-        palette.accent.withValues(alpha: 0.55),
+        palette.accent.withValues(alpha: GlassAlpha.toastRimInfo),
       ),
       ToastSeverity.success => (
         Icons.check_circle_rounded,
         palette.statusGreen,
-        palette.statusGreen.withValues(alpha: 0.45),
+        palette.statusGreen.withValues(alpha: GlassAlpha.toastRimSuccess),
       ),
     };
 
@@ -3679,7 +3888,7 @@ class _AnimatedToastItem extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.only(top: GlassSpace.xsPlus),
-      child: reduced
+      child: reduced || entered
           ? card
           : TweenAnimationBuilder<double>(
               tween: Tween<double>(begin: 0.0, end: 1.0),

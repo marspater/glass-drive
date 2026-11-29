@@ -6,6 +6,7 @@ import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
+import 'package:drive_glass/ui/widgets/file_details_panel.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:drive_glass/ui/widgets/motion_scope.dart';
 import 'package:flutter/gestures.dart';
@@ -503,4 +504,79 @@ void main() {
       },
     );
   }
+
+  testWidgets('leaving the app mid-rename sends nothing to Drive; Esc '
+      'cancels; a click elsewhere in the app still commits', (tester) async {
+    final names = <String>[];
+    final elsewhere = FocusNode();
+    addTearDown(elsewhere.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF007AFF),
+        ),
+        home: Scaffold(
+          body: Column(
+            children: <Widget>[
+              Focus(
+                focusNode: elsewhere,
+                child: const SizedBox(width: 10, height: 10),
+              ),
+              Expanded(
+                child: FileDetailsPanel(
+                  hostBridge: FakeHostPlatformBridge(),
+                  preview: const SizedBox(),
+                  item: const FileDetailsData(
+                    id: 'a',
+                    name: 'Beach.mov',
+                    location: 'My Drive',
+                    modified: 'Nov 26, 2026',
+                    sizeBytes: 2048,
+                  ),
+                  totalBytes: 2048,
+                  onRename: names.add,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final field = find.byKey(const Key('details_name_field'));
+    await tester.tap(find.byKey(const Key('details_rename')));
+    await tester.pump();
+    await tester.enterText(field, 'Bea');
+
+    // Cmd-Tab away. On macOS FocusManager takes focus off the field (to the
+    // root scope) when the app goes inactive and gives it back on resume;
+    // the test platform (Android) skips that, so move it here.
+    final suspended = FocusManager.instance.primaryFocus!;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    suspended.unfocus();
+    await tester.pump();
+    expect(suspended.hasFocus, isFalse);
+    expect(names, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    suspended.requestFocus();
+    await tester.pump();
+    expect(names, isEmpty);
+    expect(field, findsOneWidget);
+
+    // Esc cancels without renaming.
+    await tester.tap(field);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(field, findsNothing);
+    expect(names, isEmpty);
+
+    // Focus moving to another control in the app commits, as in Finder.
+    await tester.tap(find.byKey(const Key('details_rename')));
+    await tester.pump();
+    await tester.enterText(field, 'Beach 2.mov');
+    elsewhere.requestFocus();
+    await tester.pump();
+    expect(names, <String>['Beach 2.mov']);
+  });
 }

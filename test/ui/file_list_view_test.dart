@@ -229,17 +229,24 @@ void main() {
     FileSelection sel() =>
         FileSelection()..order = <String>[for (final f in many) f.id];
 
+    // The gallery's scope, as the shell provides it.
+    late KeyboardReveal reveal;
+    setUp(() => reveal = KeyboardReveal());
+
     Widget list(FileSelection s, ScrollController c, int epoch) => host(
-      SizedBox(
-        height: 200,
-        child: FileListView(
-          files: many,
-          selection: s,
-          sort: VideoSort.nameAsc,
-          onSortChanged: (_) {},
-          onOpen: (_) {},
-          controller: c,
-          keyboardFocusEpoch: epoch,
+      KeyboardRevealScope(
+        reveal: reveal,
+        child: SizedBox(
+          height: 200,
+          child: FileListView(
+            files: many,
+            selection: s,
+            sort: VideoSort.nameAsc,
+            onSortChanged: (_) {},
+            onOpen: (_) {},
+            controller: c,
+            keyboardFocusEpoch: epoch,
+          ),
         ),
       ),
     );
@@ -259,6 +266,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('list_row_f50')), findsNothing);
       // The shell scrolls the target in; the row mounts and takes focus.
+      reveal.arm(101);
       c.jumpTo(48 * FileListView.rowHeight);
       await tester.pumpAndSettle();
       expect(rowFocused(tester, 'f50'), isTrue);
@@ -271,6 +279,62 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.offset, 48 * FileListView.rowHeight);
       expect(rowFocused(tester, 'f50'), isFalse);
+    });
+
+    testWidgets('a row the user scrolls in by hand never takes focus', (
+      tester,
+    ) async {
+      final s = sel()..click('f50');
+      final c = ScrollController();
+      addTearDown(c.dispose);
+      await tester.pumpWidget(list(s, c, 1));
+      await tester.pumpAndSettle();
+      // Navigation epoch 1 is pending, but no keyboard scroll is under way.
+      c.jumpTo(48 * FileListView.rowHeight);
+      await tester.pumpAndSettle();
+      expect(c.offset, 48 * FileListView.rowHeight);
+      expect(rowFocused(tester, 'f50'), isFalse);
+    });
+
+    testWidgets('a reveal lands the row clear of the scope insets', (
+      tester,
+    ) async {
+      reveal.insets = const EdgeInsets.only(top: 50, bottom: 30);
+      final s = sel()..click('f11');
+      final c = ScrollController();
+      addTearDown(c.dispose);
+      await tester.pumpWidget(list(s, c, 1));
+      await tester.pumpAndSettle();
+      c.jumpTo(10 * FileListView.rowHeight);
+      await tester.pumpAndSettle();
+      // f10 sits at the viewport top, under the 50pt of chrome.
+      s.click('f10');
+      await tester.pumpWidget(list(s, c, 2));
+      await tester.pumpAndSettle();
+      expect(c.offset, 10 * FileListView.rowHeight - 50);
+      // f20's bottom edge would end under the 30pt bottom chrome.
+      s.click('f20');
+      await tester.pumpWidget(list(s, c, 3));
+      await tester.pumpAndSettle();
+      final viewport = tester.getSize(find.byType(Scrollable).last).height;
+      expect(c.offset, 21 * FileListView.rowHeight + 30 - viewport);
+    });
+
+    testWidgets('a click after arrow navigation does not scroll', (
+      tester,
+    ) async {
+      final s = sel()..click('f11');
+      final c = ScrollController();
+      addTearDown(c.dispose);
+      await tester.pumpWidget(list(s, c, 1));
+      await tester.pumpAndSettle();
+      c.jumpTo(10.5 * FileListView.rowHeight);
+      await tester.pumpAndSettle();
+      // f10, half hidden, becomes the focus by a click: same epoch.
+      s.click('f10');
+      await tester.pumpWidget(list(s, c, 1));
+      await tester.pumpAndSettle();
+      expect(c.offset, 10.5 * FileListView.rowHeight);
     });
 
     testWidgets('moving up to a row clipped at the top reveals its top edge', (
@@ -301,9 +365,12 @@ void main() {
   testWidgets('a grid card first built as the navigated item takes focus', (
     tester,
   ) async {
+    // The gallery is scrolling navigation 300's target in.
     await tester.pumpWidget(
       host(
-        SizedBox(
+        KeyboardRevealScope(
+          reveal: KeyboardReveal()..arm(300),
+          child: SizedBox(
           width: 240,
           height: 260,
           child: VideoGridCard(
@@ -322,6 +389,7 @@ void main() {
             onOpenInDriveWeb: () {},
             onSelect: () {},
           ),
+        ),
         ),
       ),
     );

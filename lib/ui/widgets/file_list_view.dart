@@ -2,7 +2,12 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/rendering.dart'
+    show
+        RenderAbstractViewport,
+        RenderSliver,
+        RenderSliverFixedExtentList,
+        RenderSliverGrid;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,22 +40,108 @@ IconData _iconFor(DriveFile f) => switch (f) {
   _ => Icons.description_rounded,
 };
 
-/// Moves keyboard focus to the row or card arrow navigation landed on and
-/// scrolls it into view, shared by [FileListView] rows and grid cards.
-abstract final class KeyboardReveal {
-  /// Navigation epoch a mounted item already acted on. An item that mounts
-  /// later for the same epoch (scrolled back in by the user) must not take
-  /// focus or move the scroll position.
-  static int _handledEpoch = 0;
+/// Keyboard-navigation state of one gallery, shared by its rows and cards
+/// through [KeyboardRevealScope]: moves focus to the item arrow navigation
+/// landed on and scrolls it clear of the chrome floating over the viewport.
+class KeyboardReveal {
+  KeyboardReveal({this.insets = EdgeInsets.zero});
 
-  static bool pendingFor(bool isFocusedItem, int epoch) =>
-      isFocusedItem && epoch > 0 && epoch != _handledEpoch;
+  /// Chrome floating over the viewport's top and bottom edges (toolbar, tab
+  /// strip, HUD); a revealed item lands between them.
+  EdgeInsets insets;
 
-  static void handled(int epoch) => _handledEpoch = epoch;
+  /// Navigation epoch whose target the gallery is scrolling in, or 0.
+  int _armed = 0;
 
-  /// Focuses [node] and reveals [context]'s box: its leading edge when it
-  /// sits above the viewport, its trailing edge when below; a fully visible
-  /// item does not move.
+  /// The gallery is scrolling navigation [epoch]'s target into the cache
+  /// extent: the item that mounts for it takes focus.
+  void arm(int epoch) => _armed = epoch;
+
+  /// Ends [arm] once the scroll it covered has laid out.
+  void disarm(int epoch) {
+    if (_armed == epoch) _armed = 0;
+  }
+
+  static KeyboardReveal? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<KeyboardRevealScope>()?.reveal;
+
+  /// Whether an item mounting now is the target the gallery is scrolling in
+  /// for [epoch]. One item claims it once; an item scrolled in by hand, or
+  /// back in later, never takes focus mid-gesture.
+  static bool claimMount(
+    BuildContext context, {
+    required bool isFocusedItem,
+    required int epoch,
+  }) {
+    final reveal = maybeOf(context);
+    if (reveal == null || !isFocusedItem || epoch <= 0) return false;
+    if (reveal._armed != epoch) return false;
+    reveal._armed = 0;
+    return true;
+  }
+
+  /// Whether a mounted item just became the target of a new navigation. A
+  /// click that moves the selection focus bumps no epoch, so it never scrolls.
+  static bool navigated({
+    required bool isFocusedItem,
+    required int epoch,
+    required int oldEpoch,
+  }) => isFocusedItem && epoch > 0 && epoch != oldEpoch;
+
+  /// Scroll offsets of child [index]'s leading and trailing edges in the
+  /// sliver grid or fixed-extent list under [sliverContext], built or not.
+  static (double, double)? extentOf(BuildContext sliverContext, int index) {
+    RenderSliver? found;
+    void visit(RenderObject o) {
+      if (found != null) return;
+      if (o is RenderSliverGrid || o is RenderSliverFixedExtentList) {
+        found = o as RenderSliver;
+      } else if (o is RenderSliver) {
+        o.visitChildren(visit);
+      }
+    }
+
+    final root = sliverContext.findRenderObject();
+    if (root == null || !root.attached) return null;
+    visit(root);
+    final sliver = found;
+    if (sliver == null) return null;
+    final c = sliver.constraints;
+    if (sliver is RenderSliverGrid) {
+      final g = sliver.gridDelegate.getLayout(c).getGeometryForChildIndex(
+        index,
+      );
+      final start = c.precedingScrollExtent + g.scrollOffset;
+      return (start, start + g.mainAxisExtent);
+    }
+    final extent = (sliver as RenderSliverFixedExtentList).itemExtent;
+    final start = c.precedingScrollExtent + extent * index;
+    return (start, start + extent);
+  }
+
+  /// The scroll offset that brings `[start, end]` clear of [insets] in
+  /// [position]: leading edge first when it sits above, trailing edge when
+  /// below, null when it is already fully clear.
+  static double? offsetToReveal(
+    ScrollPosition position,
+    EdgeInsets insets,
+    double start,
+    double end,
+  ) {
+    final pixels = position.pixels;
+    final double target;
+    if (start - insets.top < pixels) {
+      target = start - insets.top;
+    } else if (end + insets.bottom > pixels + position.viewportDimension) {
+      target = end + insets.bottom - position.viewportDimension;
+    } else {
+      return null;
+    }
+    return target.clamp(position.minScrollExtent, position.maxScrollExtent);
+  }
+
+  /// Focuses [node] and reveals [context]'s box clear of the scope's insets;
+  /// a fully visible item does not move.
   static void reveal(
     BuildContext context,
     FocusNode node, {
@@ -64,22 +155,43 @@ abstract final class KeyboardReveal {
     final position = Scrollable.maybeOf(context)?.position;
     if (box == null || !box.attached || position == null) return;
     final viewport = RenderAbstractViewport.maybeOf(box);
-    final above =
-        viewport != null &&
-        viewport.getOffsetToReveal(box, 0).offset < position.pixels;
-    unawaited(
-      Scrollable.ensureVisible(
-        context,
-        alignmentPolicy: above
-            ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
-            : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-        duration: MotionScope.isReduced(context)
-            ? Duration.zero
-            : GlassMotion.fast,
-        curve: GlassMotion.standard,
-      ),
+    if (viewport == null) return;
+    // The offsets that align the box's leading edge with the viewport's top
+    // and its trailing edge with the bottom give its own scroll extent.
+    final to = offsetToReveal(
+      position,
+      maybeOf(context)?.insets ?? EdgeInsets.zero,
+      viewport.getOffsetToReveal(box, 0).offset,
+      viewport.getOffsetToReveal(box, 1).offset + position.viewportDimension,
     );
+    if (to == null) return;
+    if (MotionScope.isReduced(context)) {
+      position.jumpTo(to);
+    } else {
+      unawaited(
+        position.animateTo(
+          to,
+          duration: GlassMotion.fast,
+          curve: GlassMotion.standard,
+        ),
+      );
+    }
   }
+}
+
+/// Gives a gallery's rows and cards their shared [KeyboardReveal].
+class KeyboardRevealScope extends InheritedWidget {
+  const KeyboardRevealScope({
+    super.key,
+    required this.reveal,
+    required super.child,
+  });
+
+  final KeyboardReveal reveal;
+
+  @override
+  bool updateShouldNotify(KeyboardRevealScope oldWidget) =>
+      reveal != oldWidget.reveal;
 }
 
 /// One row per file, scaled to fit the current text scaler.
@@ -213,9 +325,9 @@ class FileListView extends StatelessWidget {
   }
 }
 
-const double _kindWidth = 72;
-const double _sizeWidth = 88;
-const double _modifiedWidth = 120;
+const double _kindWidth = GlassControl.listKindColumn;
+const double _sizeWidth = GlassControl.listSizeColumn;
+const double _modifiedWidth = GlassControl.listModifiedColumn;
 
 class _Header extends StatelessWidget {
   const _Header({required this.sort, required this.onSortChanged});
@@ -299,7 +411,7 @@ class _Header extends StatelessWidget {
           final showSize = constraints.maxWidth >= 240;
           return Row(
             children: <Widget>[
-              const SizedBox(width: 16 + GlassSpace.lg),
+              const SizedBox(width: GlassControl.iconLarge + GlassSpace.lg),
               _cell(context, 'Name', VideoSort.nameAsc, VideoSort.nameDesc),
               if (showKind)
                 _cell(
@@ -379,7 +491,11 @@ class _RowState extends State<_Row> {
   void initState() {
     super.initState();
     // Arrow navigation to a row outside the cache extent: it mounts later.
-    if (KeyboardReveal.pendingFor(widget.isFocusedItem, widget.keyboardFocusEpoch)) {
+    if (KeyboardReveal.claimMount(
+      context,
+      isFocusedItem: widget.isFocusedItem,
+      epoch: widget.keyboardFocusEpoch,
+    )) {
       _scheduleReveal();
     }
   }
@@ -387,15 +503,16 @@ class _RowState extends State<_Row> {
   @override
   void didUpdateWidget(covariant _Row oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final navigatedHere =
-        widget.isFocusedItem &&
-        (widget.keyboardFocusEpoch != oldWidget.keyboardFocusEpoch ||
-            (!oldWidget.isFocusedItem && widget.keyboardFocusEpoch > 0));
-    if (navigatedHere) _scheduleReveal();
+    if (KeyboardReveal.navigated(
+      isFocusedItem: widget.isFocusedItem,
+      epoch: widget.keyboardFocusEpoch,
+      oldEpoch: oldWidget.keyboardFocusEpoch,
+    )) {
+      _scheduleReveal();
+    }
   }
 
   void _scheduleReveal() {
-    KeyboardReveal.handled(widget.keyboardFocusEpoch);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.isFocusedItem) return;
       KeyboardReveal.reveal(
@@ -522,7 +639,7 @@ class _RowState extends State<_Row> {
                       children: <Widget>[
                         Icon(
                           _iconFor(f),
-                          size: 16,
+                          size: GlassControl.iconLarge,
                           color: palette.textSecondary,
                         ),
                         const SizedBox(width: GlassSpace.lg),

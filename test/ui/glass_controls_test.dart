@@ -3,6 +3,7 @@ import 'dart:ui' show ColorSpace;
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:drive_glass/ui/widgets/motion_scope.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -738,5 +739,118 @@ void main() {
     final p = DriveGlassPalette.dark(const Color(0xFF007AFF));
     expect(p.onFill(p.statusAmber), isNot(p.onAccent));
     expect(p.onFill(const Color(0xFF0A3D91)), p.onAccent);
+  });
+
+  group('semantics boundaries', () {
+    testWidgets('every labelled pill is one node of its own, never merged '
+        'into its container', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(
+        host(
+          Semantics(
+            container: true,
+            label: 'Toolbar',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const GlassPill(
+                  key: Key('back'),
+                  icon: Icons.chevron_left_rounded,
+                  semanticLabel: 'Back',
+                  tooltip: 'Back',
+                ),
+                GlassPill(
+                  key: const Key('clear'),
+                  chip: true,
+                  label: 'Clear',
+                  onTap: () {},
+                ),
+                const Text('Search library'),
+              ],
+            ),
+          ),
+        ),
+      );
+      // A disabled pill (dimmed) still owns the node its key finds.
+      final back = tester.getSemantics(find.byKey(const Key('back')));
+      expect(back.label, 'Back');
+      expect(back.flagsCollection.isButton, isTrue);
+      // A text pill is one button node carrying its own label, not a
+      // nameless button plus a separate label node.
+      final clear = tester.getSemantics(find.byKey(const Key('clear')));
+      expect(clear.label, 'Clear');
+      expect(clear.flagsCollection.isButton, isTrue);
+      expect(clear.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      expect(clear.childrenCount, 0);
+      final toolbar = tester.getSemantics(find.text('Search library'));
+      expect(toolbar.label, isNot(contains('Back')));
+      expect(toolbar.label, isNot(contains('Clear')));
+      handle.dispose();
+    });
+
+    testWidgets('a progress strip reads its progress as a value, announces '
+        'only its live message and keeps its trailing pill apart', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      Widget strip(double progress, String message) => host(
+        GlassProgressStrip(
+          key: const Key('strip'),
+          visible: true,
+          label: 'Syncing',
+          detail: '${(progress * 10).round()} / 10',
+          progress: progress,
+          liveMessage: message,
+          trailing: GlassPill(
+            key: const Key('cancel'),
+            icon: Icons.close_rounded,
+            tooltip: 'Cancel',
+            onTap: () {},
+          ),
+        ),
+      );
+      await tester.pumpWidget(strip(0.3, 'Sync started'));
+      await tester.pumpAndSettle();
+      final node = tester.getSemantics(
+        find.byKey(const ValueKey<String>('progress_strip_visible')),
+      );
+      expect(node.label, 'Syncing');
+      expect(node.value, '3 / 10, 30%');
+      expect(node.flagsCollection.isLiveRegion, isFalse);
+      expect(node.label, isNot(contains('Cancel')));
+      expect(
+        tester.getSemantics(find.byKey(const Key('cancel'))).label,
+        'Cancel',
+      );
+      final live = find.bySemanticsLabel('Sync started');
+      expect(live, findsOneWidget);
+      expect(tester.getSemantics(live).flagsCollection.isLiveRegion, isTrue);
+
+      // A tick changes the value only; the live message stays the same.
+      await tester.pumpWidget(strip(0.6, 'Sync started'));
+      await tester.pumpAndSettle();
+      expect(node.value, '6 / 10, 60%');
+      expect(find.bySemanticsLabel('Sync started'), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets('a progress strip takes a corner radius', (tester) async {
+      await tester.pumpWidget(
+        host(
+          const GlassProgressStrip(
+            visible: true,
+            label: 'Upload',
+            radius: 7,
+          ),
+        ),
+      );
+      final box = tester.widget<Container>(
+        find.byKey(const ValueKey<String>('progress_strip_visible')),
+      );
+      final shape =
+          (box.decoration! as ShapeDecoration).shape
+              as RoundedSuperellipseBorder;
+      expect(shape.borderRadius, BorderRadius.circular(7));
+    });
   });
 }

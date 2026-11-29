@@ -69,11 +69,82 @@ void main() {
     });
   }
 
+  for (final scale in <double>[1.0, 1.5, 2.0]) {
+    testWidgets('DriveGlassShell with a typed search query fits a 480pt '
+        'window at ${scale}x text', (tester) async {
+      tester.view.physicalSize = const Size(480, 360);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final lib = FakeDriveLibraryService();
+      final host = FakeHostPlatformBridge();
+      final centre = TaskCentre(runners: const []);
+      final c = GalleryController(
+        libraryService: lib,
+        hostBridge: host,
+        mountController: FakeMountController(),
+        taskCentre: centre,
+      );
+      addTearDown(() async {
+        c.dispose();
+        centre.dispose();
+        await lib.dispose();
+        await host.dispose();
+      });
+
+      unawaited(c.initialize());
+      await tester.pumpWidget(
+        scaledApp(
+          DriveGlassShell(controller: c, hostBridge: host),
+          scale: scale,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('toolbar_search_field')),
+        'alpine',
+      );
+      await tester.pumpAndSettle();
+      // Typing opens the popover and filters the grid: nothing overflows
+      // (an overflow fails the test through the framework's error report).
+      final error = tester.takeException();
+      expect(
+        error,
+        isNull,
+        reason: error is FlutterError ? error.toStringDeep() : '$error',
+      );
+      final window = Offset.zero & const Size(480, 360);
+      for (final key in const <Key>[
+        Key('toolbar_search_field'),
+        Key('search_popover_surface'),
+      ]) {
+        final f = find.byKey(key);
+        if (f.evaluate().isEmpty) continue;
+        final r = tester.getRect(f);
+        expect(
+          window.inflate(0.5).contains(r.topLeft),
+          isTrue,
+          reason: '$key $r',
+        );
+        expect(
+          window.inflate(0.5).contains(r.bottomRight),
+          isTrue,
+          reason: '$key $r',
+        );
+      }
+    });
+  }
+
   // 238 is the toolbar at the 960pt minimum window with the widest
   // sidebar and the preview panel open.
+  for (final scale in <double>[1.0, 1.5, 2.0]) {
   for (final contentWidth in <double>[200, 209, 210, 238, 279]) {
     testWidgets(
-      'toolbar search with a query fits at ${contentWidth}pt of toolbar width',
+      'toolbar search with a query fits at ${contentWidth}pt of toolbar width '
+      'and ${scale}x text',
       (tester) async {
         final lib = FakeDriveLibraryService();
         final host = FakeHostPlatformBridge();
@@ -114,7 +185,7 @@ void main() {
                 ),
               ),
             ),
-            scale: 1,
+            scale: scale,
           ),
         );
         await tester.pumpAndSettle();
@@ -152,6 +223,7 @@ void main() {
         expectFits('unfocused');
       },
     );
+  }
   }
 
   testWidgets('ShareSheet handles 360x260 and 1.5x text scale', (

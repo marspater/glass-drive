@@ -23,6 +23,13 @@ class _HangingOpenWithBridge extends FakeHostPlatformBridge {
   }
 }
 
+/// A pill's fill from its [ShapeDecoration]: the flat colour, or for a lit
+/// [GlassPill] the middle, unlit stop of its gradient.
+Color pillFill(AnimatedContainer body) {
+  final shape = body.decoration! as ShapeDecoration;
+  return shape.color ?? (shape.gradient! as LinearGradient).colors[1];
+}
+
 void main() {
   late FakeDriveLibraryService lib;
   late FakeHostPlatformBridge host;
@@ -249,7 +256,7 @@ void main() {
         find.descendant(of: pill(1), matching: find.byType(AnimatedContainer))
             .first,
       );
-      final color = (body.decoration! as BoxDecoration).color!;
+      final color = pillFill(body);
       expect(color.a, lessThan(palette.controlSurface.a));
     });
   });
@@ -266,12 +273,26 @@ void main() {
     ]) {
       final button = find.byKey(key);
       final palette = DriveGlassPalette.of(tester.element(button));
-      final box = tester.widget<AnimatedContainer>(
-        find.descendant(of: button, matching: find.byType(AnimatedContainer))
-            .first,
+      final boxFinder = find
+          .descendant(of: button, matching: find.byType(AnimatedContainer))
+          .first;
+      final box = tester.widget<AnimatedContainer>(boxFinder);
+      // The pill's fill as composited: its own alpha times any dimming
+      // between the button and the body.
+      final dims = find.descendant(
+        of: button,
+        matching: find.ancestor(of: boxFinder, matching: find.byType(Opacity)),
       );
-      final color = (box.decoration! as BoxDecoration).color!;
-      expect(color.a, lessThan(palette.controlSurface.a), reason: '$key');
+      final opacity = dims
+          .evaluate()
+          .map((e) => (e.widget as Opacity).opacity)
+          .fold(1.0, (a, b) => a * b);
+      final color = pillFill(box);
+      expect(
+        color.a * opacity,
+        lessThan(palette.controlSurface.a),
+        reason: '$key',
+      );
     }
   });
 

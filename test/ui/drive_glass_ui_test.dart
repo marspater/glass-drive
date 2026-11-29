@@ -482,6 +482,37 @@ void main() {
         expect(env.library.startedDownloadVideoIds, <String>['vid_root_4k']);
         expect(find.byKey(const Key('floating_hud_surface')), findsOneWidget);
         expect(find.text('50%'), findsOneWidget);
+        // A lone download carries its own strip; no overall strip repeats it.
+        expect(find.byKey(const Key('hud_aggregate_progress')), findsNothing);
+        final sem = tester.ensureSemantics();
+        await tester.pump();
+        final strip = tester.getSemantics(
+          find.descendant(
+            of: find.byKey(const Key('hud_job_progress_vid_root_4k')),
+            matching: find.byKey(
+              const ValueKey<String>('progress_strip_visible'),
+            ),
+          ),
+        );
+        // Progress is a value, never live; only the start is announced.
+        expect(strip.value, contains('50%'));
+        expect(strip.flagsCollection.isLiveRegion, isFalse);
+        final announced = find.bySemanticsLabel(RegExp(r'^Downloading '));
+        expect(announced, findsOneWidget);
+        expect(
+          tester.getSemantics(announced).flagsCollection.isLiveRegion,
+          isTrue,
+        );
+        // Bytes, speed and ETA are readable, and not live.
+        final detail = find.bySemanticsLabel(
+          RegExp(r'^Alpine Sunrise 4K.mov: .*ETA'),
+        );
+        expect(detail, findsOneWidget);
+        expect(
+          tester.getSemantics(detail).flagsCollection.isLiveRegion,
+          isFalse,
+        );
+        sem.dispose();
 
         await tester.tap(find.byKey(cancelKey));
         await tester.pumpAndSettle();

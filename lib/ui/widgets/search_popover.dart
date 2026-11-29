@@ -109,7 +109,8 @@ class SearchPopover extends StatelessWidget {
         hostBridge: hostBridge,
         variant: GlassVariant.popover,
         elevated: true,
-        child: Padding(
+        // Scrolls only when a short window caps its height.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(GlassSpace.mdPlus),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -223,14 +224,19 @@ class SearchPopover extends StatelessWidget {
                 const SizedBox(height: GlassSpace.smPlus),
                 Row(
                   children: <Widget>[
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        'RECENT SEARCHES',
-                        style: GlassText.overline(color: palette.textTertiary),
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          'RECENT SEARCHES',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GlassText.overline(
+                            color: palette.textTertiary,
+                          ),
+                        ),
                       ),
                     ),
-                    const Spacer(),
                     GlassPill(
                       key: const Key('search_clear_history_button'),
                       chip: true,
