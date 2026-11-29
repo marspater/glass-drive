@@ -17,7 +17,7 @@ Branch `codebase_audit_and_remediation`, based on `856a08d`. It finishes the 202
 These need the app on screen and were not done:
 
 - Glass appearance in the running app. The single-material glass was judged on headless renders only (popover and toolbar over a striped and a file-grid backdrop). Drop shadow, pointer highlight, the native sidebar glass and Display P3 are not in those renders.
-- Frame pacing. One blur pass was removed and per-item animations were taken off list rows and grid cards at rest, but no on-screen frame timing was measured.
+- Frame pacing. One blur pass was removed from the glass, and list rows and grid cards gained per-item animation (see Known gaps); no on-screen frame timing was measured for either.
 - VoiceOver. Every labelled control is now its own semantics node; this is covered by widget tests, not by VoiceOver on a Mac.
 - The backend ownership lock with two installed builds, the three thumbnail queues under a stalled mount, and the 3 s drag-start timeout: compiled, not exercised.
 - `macos/RunnerTests`: not run under Xcode.
