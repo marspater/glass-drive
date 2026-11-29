@@ -1785,11 +1785,32 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  // File services and their recovery journal are bound to the identity
+  // selected at startup. Remounting a different remote while they are live
+  // can send a queued mutation to the wrong account.
+  bool _allowsBackendIdentity(RcloneBackendSettings next) {
+    if (_files == null) return true;
+    return next.remoteName.trim() == _backendSettings.remoteName.trim() &&
+        next.rcloneConfigPath == _backendSettings.rcloneConfigPath;
+  }
+
+  void _reportBackendIdentityChange() {
+    showToast(
+      'Changing Drive accounts requires an isolated library and task journal. '
+      'Live account changes are not supported.',
+      isError: true,
+    );
+  }
+
   Future<void> loadBackendSettings() async {
     final token = ++_settingsToken;
     try {
       final loaded = await mountController.loadSettings();
       if (_disposed || token != _settingsToken) return;
+      if (!_allowsBackendIdentity(loaded)) {
+        _reportBackendIdentityChange();
+        return;
+      }
       _backendSettings = loaded;
       libraryService.updateBackendSettings(loaded);
       taskCentre.setTransferCap(loaded.maxConcurrentDownloads);
@@ -3093,6 +3114,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       showToast(validationError, isError: true);
       return null;
     }
+    if (!_allowsBackendIdentity(settings)) {
+      _reportBackendIdentityChange();
+      return null;
+    }
     if (_isApplyingSettings) return null;
     _isApplyingSettings = true;
     _lastApplyResult = null;
@@ -3157,6 +3182,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<RcloneBackendSettings?> resetBackendSettingsToDefaults() async {
+    if (!_allowsBackendIdentity(RcloneBackendSettings.defaults())) {
+      _reportBackendIdentityChange();
+      return null;
+    }
     if (_isResettingSettings) return null;
     _isResettingSettings = true;
     _notify();
@@ -3203,6 +3232,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       // Same path as Apply: pause running transfers if rclone restarts.
       final current = await mountController.loadSettings();
+      if (!_allowsBackendIdentity(current)) {
+        _reportBackendIdentityChange();
+        return false;
+      }
       final result = await mountController.applySettingsAndRemount(
         current.copyWith(mountHost: trimmed),
         beforeRemount: () => paused.addAll(_pauseRunningTransfers()),

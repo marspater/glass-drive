@@ -1,4 +1,5 @@
 import Cocoa
+import Darwin
 import FlutterMacOS
 import Quartz
 
@@ -17,6 +18,15 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   private let trafficLightButtonPitch: CGFloat = 20.0
 
   override func awakeFromNib() {
+    guard AppDelegate.acquireBackendOwnership() else {
+      let alert = NSAlert()
+      alert.messageText = "Glass Drive backend is unavailable"
+      alert.informativeText = "Quit the other Glass Drive build before opening this one. If no other build is running, check access to the DriveGallery application support directory."
+      alert.addButton(withTitle: "Quit")
+      alert.runModal()
+      // Do not invoke applicationWillTerminate: this process owns no backend.
+      Darwin.exit(EXIT_FAILURE)
+    }
     let flutterViewController = FlutterViewController()
 
     self.isOpaque = false
