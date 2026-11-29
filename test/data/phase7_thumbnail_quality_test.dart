@@ -279,6 +279,39 @@ void main() {
     },
   );
 
+  test(
+    'cancelled candidate sampling stops after the in-flight frame',
+    () async {
+      upsertFiles(db, [
+        {
+          'id': 'cancel',
+          'name': 'cancel.mp4',
+          'rel_path': 'cancel.mp4',
+          'mime_type': 'video/mp4',
+          'duration_ms': 10000,
+        },
+      ]);
+      File(p.join(mountDir, 'cancel.mp4')).writeAsStringSync('video');
+      var cancelled = false;
+      bridge.onExtractFrameAt = (videoPath, timestampMs, destPath) {
+        File(destPath).writeAsStringSync('frame');
+        cancelled = true;
+        return true;
+      };
+      final result = await svc.extractThumbnailCandidates(
+        'cancel',
+        isCancelled: () => cancelled,
+      );
+      expect(result, isEmpty);
+      expect(bridge.extractedFrameCalls, hasLength(1));
+      expect(bridge.scoredThumbnailPaths, isEmpty);
+      expect(
+        File(bridge.extractedFrameCalls.single.destPath).existsSync(),
+        isFalse,
+      );
+    },
+  );
+
   test('extractThumbnailCandidates & setCustomThumbnail update thumb and evict cache', () async {
     upsertFiles(db, [
       {

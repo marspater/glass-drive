@@ -48,6 +48,26 @@ void main() {
     ]);
   });
 
+  testWidgets('apply to all announces and updates its checked state', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pump(tester);
+    final control = find.byKey(const Key('conflict_apply_all'));
+    expect(tester.getSemantics(control).label, 'Apply to all (2 more)');
+    expect(
+      tester.getSemantics(control),
+      isSemantics(hasCheckedState: true, isChecked: false),
+    );
+    await tester.tap(control);
+    await tester.pump();
+    expect(
+      tester.getSemantics(control),
+      isSemantics(hasCheckedState: true, isChecked: true),
+    );
+    semantics.dispose();
+  });
+
   testWidgets('Return takes the prominent Keep both action', (tester) async {
     final out = await pump(tester);
     await tester.tap(find.byKey(const Key('conflict_apply_all')));

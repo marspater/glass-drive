@@ -32,6 +32,7 @@ class SubfolderMosaicCard extends StatefulWidget {
     this.isFocusedItem = false,
     this.keyboardFocusEpoch = 0,
     this.onSelect,
+    this.onFocusSelect,
     this.density = GlassDensity.comfortable,
     this.useGenericArt = false,
     this.onToggleGenericArt,
@@ -51,6 +52,7 @@ class SubfolderMosaicCard extends StatefulWidget {
   final bool isFocusedItem;
   final int keyboardFocusEpoch;
   final VoidCallback? onSelect;
+  final VoidCallback? onFocusSelect;
   final GlassDensity density;
 
   /// When true, renders on-theme Liquid Glass folder artwork instead of the
@@ -80,6 +82,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
   /// Focus that came from Tab or arrows; a click's focus draws no ring.
   bool _keyboardFocused = false;
   bool _focusFromClick = false;
+  bool _focusFromNav = false;
 
   @override
   void initState() {
@@ -109,7 +112,11 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
   void _scheduleReveal() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.isFocusedItem) return;
-      KeyboardReveal.reveal(context, _focusNode, beforeFocus: () {});
+      KeyboardReveal.reveal(
+        context,
+        _focusNode,
+        beforeFocus: () => _focusFromNav = true,
+      );
     });
   }
 
@@ -236,6 +243,9 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
               _keyboardFocused = keyboard;
             });
           }
+          final fromNav = _focusFromNav;
+          _focusFromNav = false;
+          if (keyboard && !fromNav) widget.onFocusSelect?.call();
         },
         onKeyEvent: _handleKeyEvent,
         child: MouseRegion(

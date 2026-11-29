@@ -3088,41 +3088,43 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   });
 
-  Future<void> startOrRestartMount() =>
-      _runMountSettingsOp<void>(null, () async {
-        if (_isMountBusy) return;
-        _isMountBusy = true;
-        _notify();
-        final paused = _pauseRunningTransfers();
-        try {
-          final status = await mountController.startOrRestartMount();
-          if (_disposed) return;
-          _mountToken++; // a refresh already in flight must not overwrite this
-          _mountStatus = status;
-          _resumeEjectedTransfers(status);
-          showToast(
-            status.mounted
-                ? 'RcloneDrive mount is active'
-                : (status.error ?? 'Mount restart did not connect'),
-            isError: !status.mounted,
-          );
-        } catch (e, st) {
-          AppLogger.instance.error(
-            'GalleryController',
-            'Mount restart error',
-            e,
-            st,
-          );
-          showToast('Mount error: $e', isError: true);
-        } finally {
-          paused.forEach(taskCentre.resume);
-          if (!_disposed) {
-            _isMountBusy = false;
-            _notify();
-            unawaited(refreshRcRemountNotice());
-          }
+  Future<void> startOrRestartMount() async {
+    // A click from the previous frame must not queue another restart.
+    if (_mountSettingsLocked) return;
+    await _runMountSettingsOp<void>(null, () async {
+      _isMountBusy = true;
+      _notify();
+      final paused = _pauseRunningTransfers();
+      try {
+        final status = await mountController.startOrRestartMount();
+        if (_disposed) return;
+        _mountToken++; // a refresh already in flight must not overwrite this
+        _mountStatus = status;
+        _resumeEjectedTransfers(status);
+        showToast(
+          status.mounted
+              ? 'RcloneDrive mount is active'
+              : (status.error ?? 'Mount restart did not connect'),
+          isError: !status.mounted,
+        );
+      } catch (e, st) {
+        AppLogger.instance.error(
+          'GalleryController',
+          'Mount restart error',
+          e,
+          st,
+        );
+        showToast('Mount error: $e', isError: true);
+      } finally {
+        paused.forEach(taskCentre.resume);
+        if (!_disposed) {
+          _isMountBusy = false;
+          _notify();
+          unawaited(refreshRcRemountNotice());
         }
-      });
+      }
+    });
+  }
 
   /// Whether the clear succeeded; failures are already toasted.
   Future<bool> clearVfsStreamingCache() async {
@@ -4065,10 +4067,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
-    String fileId,
-  ) async {
+    String fileId, {
+    bool Function()? isCancelled,
+  }) async {
     try {
-      return await libraryService.extractThumbnailCandidates(fileId);
+      return await libraryService.extractThumbnailCandidates(
+        fileId,
+        isCancelled: isCancelled,
+      );
     } catch (e) {
       AppLogger.instance.warn(
         'GalleryController',

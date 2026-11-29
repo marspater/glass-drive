@@ -408,35 +408,31 @@ class _ShareSheetState extends State<ShareSheet> {
                 spacing: GlassSpace.sm,
                 runSpacing: GlassSpace.sm,
                 children: <Widget>[
-                  Semantics(
+                  GlassPill(
                     checked: _notify,
-                    child: GlassPill(
-                      key: const Key('share_notify'),
-                      chip: true,
-                      borderless: true,
-                      action: true,
-                      onTap: () => setState(() => _notify = !_notify),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          IgnorePointer(
-                            child: ExcludeSemantics(
-                              child: GlassCheckbox(
-                                value: _notify,
-                                onChanged: (_) {},
-                                focusable: false,
-                              ),
+                    key: const Key('share_notify'),
+                    chip: true,
+                    borderless: true,
+                    action: true,
+                    onTap: () => setState(() => _notify = !_notify),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        IgnorePointer(
+                          child: ExcludeSemantics(
+                            child: GlassCheckbox(
+                              value: _notify,
+                              onChanged: (_) {},
+                              focusable: false,
                             ),
                           ),
-                          const SizedBox(width: GlassSpace.sm),
-                          Text(
-                            'Notify people',
-                            style: GlassText.callout(
-                              color: palette.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: GlassSpace.sm),
+                        Text(
+                          'Notify people',
+                          style: GlassText.callout(color: palette.textPrimary),
+                        ),
+                      ],
                     ),
                   ),
                   Row(

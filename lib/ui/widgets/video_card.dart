@@ -599,12 +599,13 @@ class _VideoGridCardState extends State<VideoGridCard> {
           }
           final fromNav = _focusFromNav;
           _focusFromNav = false;
-          if (focused && !fromNav && !widget.selected) {
+          if (keyboard && !fromNav) {
             final focusSelect = widget.onFocusSelect;
             final keys = HardwareKeyboard.instance;
             if (focusSelect != null) {
               focusSelect();
-            } else if (!keys.isShiftPressed &&
+            } else if (!widget.selected &&
+                !keys.isShiftPressed &&
                 !keys.isMetaPressed &&
                 !keys.isControlPressed) {
               // onSelect reads live modifiers; Shift-Tab must not range-select.

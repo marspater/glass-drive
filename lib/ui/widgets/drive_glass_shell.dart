@@ -137,6 +137,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
   /// The file the custom thumbnail picker sheet is open for.
   DriveFile? _customThumbFile;
+  int _customThumbGeneration = 0;
 
   /// Conflict prompts waiting for an answer; the first one is shown.
   final List<({NameConflict conflict, Completer<ConflictPromptAnswer?> answer})>
@@ -418,6 +419,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   }
 
   void _closeSheets() {
+    _customThumbGeneration++;
     setState(() {
       _shareId = null;
       _moveIds = null;
@@ -442,6 +444,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   }
 
   void _openCustomThumbnail(DriveFile file) {
+    _customThumbGeneration++;
     widget.controller.closeSettings();
     setState(() {
       _shareId = null;
@@ -1386,13 +1389,17 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         onCancel: _closeSheets,
       );
     } else if (customThumbFile != null) {
-      modalKey = 'custom_thumb_${customThumbFile.id}';
+      final generation = _customThumbGeneration;
+      modalKey = 'custom_thumb_${customThumbFile.id}_$generation';
       modalDismiss = _closeSheets;
       modalSemanticLabel = 'Choose Thumbnail dialog';
       activeModal = _CustomThumbnailSheetHost(
         controller: controller,
         hostBridge: widget.hostBridge,
         file: customThumbFile,
+        isCancelled: () =>
+            _customThumbGeneration != generation ||
+            !identical(_customThumbFile, customThumbFile),
         onClose: _closeSheets,
       );
     } else if (_trashConfirm != null) {
@@ -2574,6 +2581,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                         controller,
                                         folder.id,
                                       ),
+                                      onFocusSelect: () =>
+                                          selection.focusItem(folder.id),
                                       // A trashed folder is selected, never opened.
                                       onTap: inTrash
                                           ? () {}
@@ -2795,6 +2804,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                           controller,
                                           folder.id,
                                         ),
+                                        onFocusSelect: () =>
+                                            selection.focusItem(folder.id),
                                         // A trashed folder is selected, never opened.
                                         onTap: inTrash
                                             ? () {}
@@ -2866,7 +2877,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                       video.id,
                                     ),
                                     onFocusSelect: () =>
-                                        controller.selectItem(video.id),
+                                        selection.focusItem(video.id),
                                     onToggleStar: () =>
                                         unawaited(controller.toggleStar(video)),
                                     onBulkRename: widget.onOpenBulkRename,
@@ -3109,12 +3120,14 @@ class _CustomThumbnailSheetHost extends StatefulWidget {
     required this.controller,
     required this.hostBridge,
     required this.file,
+    required this.isCancelled,
     required this.onClose,
   });
 
   final GalleryController controller;
   final HostPlatformBridge hostBridge;
   final DriveFile file;
+  final bool Function() isCancelled;
   final VoidCallback onClose;
 
   @override
@@ -3154,6 +3167,9 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
     final c = widget.controller;
     final file = widget.file;
     final info = _scoreInfo;
+    final isSheetCancelled = widget.isCancelled;
+    bool isCancelled() => !mounted || isSheetCancelled();
+
     return CustomThumbnailSheet(
       hostBridge: widget.hostBridge,
       file: file,
@@ -3162,9 +3178,15 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
       currentReason: info?.reason,
       isBadQuality: info?.isBad ?? ((file.thumbScore ?? 1.0) < 0.45),
       onSampleCandidates: () async {
-        final raw = await c.extractThumbnailCandidates(file.id);
+        final raw = await c.extractThumbnailCandidates(
+          file.id,
+          isCancelled: isCancelled,
+        );
         _sampledPaths.addAll(raw.map((f) => f.filePath));
-        if (!mounted) _discardSampled(); // closed while sampling
+        if (isCancelled()) {
+          _discardSampled();
+          return const <ThumbnailCandidateFrame>[];
+        }
         if (raw.isEmpty) return const <ThumbnailCandidateFrame>[];
         double bestScore = -1.0;
         var bestIdx = 0;
@@ -3189,7 +3211,10 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
       onExtractFrameAt: (ms) async {
         final candidate = await c.extractThumbnailAt(file.id, ms);
         if (candidate != null) _sampledPaths.add(candidate.filePath);
-        if (!mounted) _discardSampled();
+        if (isCancelled()) {
+          _discardSampled();
+          return null;
+        }
         return candidate?.filePath;
       },
       onPickCustomImage: c.pickCustomThumbnailImage,

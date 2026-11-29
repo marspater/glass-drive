@@ -341,8 +341,10 @@ class GalleryController extends ChangeNotifier {
   Future<void> fixThumbnailsFor(List<String> ids) => app.fixThumbnailsFor(ids);
   Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) =>
       app.getThumbnailScore(fileId);
-  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(String fileId) =>
-      app.extractThumbnailCandidates(fileId);
+  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
+    String fileId, {
+    bool Function()? isCancelled,
+  }) => app.extractThumbnailCandidates(fileId, isCancelled: isCancelled);
   Future<ThumbnailCandidate?> extractThumbnailAt(
     String fileId,
     int timestampMs,

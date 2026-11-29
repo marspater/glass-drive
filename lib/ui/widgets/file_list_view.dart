@@ -259,7 +259,7 @@ class FileListView extends StatelessWidget {
         onTap: () => _tap(f),
         onOpen: () => onOpen(f),
         onFocusSelect: () {
-          if (!selection.contains(f.id)) selection.click(f.id);
+          selection.focusItem(f.id);
         },
         onContextMenu: onContextMenu == null
             ? null
@@ -560,7 +560,6 @@ class _RowState extends State<_Row> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
     final f = widget.file;
     final kind = fileKindLabel(f);
     final sizeText = f.size > 0 ? f.formattedSize : '—';
@@ -593,7 +592,7 @@ class _RowState extends State<_Row> {
           if (_focused != focused) setState(() => _focused = focused);
           final fromPointer = _focusFromPointer;
           _focusFromPointer = false;
-          if (focused && !fromPointer && !widget.selected) {
+          if (focused && !fromPointer) {
             widget.onFocusSelect();
           }
         },
@@ -611,9 +610,7 @@ class _RowState extends State<_Row> {
               onSecondaryTapDown: widget.onContextMenu == null
                   ? null
                   : (d) => widget.onContextMenu!(d.globalPosition),
-              child: AnimatedContainer(
-                duration: reduced ? Duration.zero : GlassMotion.fast,
-                curve: GlassMotion.standard,
+              child: Container(
                 height: widget.height,
                 padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
                 decoration: BoxDecoration(

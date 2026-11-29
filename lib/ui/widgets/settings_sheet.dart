@@ -204,7 +204,16 @@ class SettingsSheetState extends State<SettingsSheet> {
     _updateDraft(next);
   }
 
+  bool get _canRemount {
+    final controller = widget.controller;
+    return !controller.isMountBusy &&
+        !controller.isApplyingSettings &&
+        !controller.isResettingSettings &&
+        !controller.isUpdatingHost;
+  }
+
   Future<void> _handleRemount() async {
+    if (!_canRemount) return;
     await widget.controller.startOrRestartMount();
     if (!mounted) return;
     if (widget.controller.mountStatus?.mounted ?? false) {
@@ -807,9 +816,9 @@ class SettingsSheetState extends State<SettingsSheet> {
                     key: const Key('settings_remount_button'),
                     prominent: true,
                     tint: _remountCompleted ? palette.statusGreen : null,
-                    onTap: controller.isMountBusy
-                        ? null
-                        : () => unawaited(_handleRemount()),
+                    onTap: _canRemount
+                        ? () => unawaited(_handleRemount())
+                        : null,
                     icon: controller.isMountBusy
                         ? null
                         : (_remountCompleted

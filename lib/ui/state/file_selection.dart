@@ -29,6 +29,16 @@ class FileSelection extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Aligns keyboard focus with an item while preserving an existing selection.
+  void focusItem(String id) {
+    if (!_ids.contains(id)) {
+      click(id);
+    } else if (_focus != id) {
+      _focus = id;
+      notifyListeners();
+    }
+  }
+
   void toggle(String id) {
     if (!_ids.remove(id)) _ids.add(id);
     _anchor = _focus = id;

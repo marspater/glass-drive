@@ -67,6 +67,27 @@ void main() {
     matching: find.text(label),
   );
 
+  testWidgets('remount is disabled while settings are being applied', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    final button = find.byKey(const Key('settings_remount_button'));
+    final restart = tester.widget<GlassPill>(button).onTap!;
+    final gate = mount.applyGate = Completer<void>();
+    final apply = c.applyBackendSettingsAndRemount(c.backendSettings);
+    restart(); // A click before the disabled button has rebuilt.
+    final overlappingRestart = c.startOrRestartMount();
+    await tester.pump();
+    expect(tester.widget<GlassPill>(button).onTap, isNull);
+    gate.complete();
+    await apply;
+    await overlappingRestart;
+    await tester.pumpAndSettle();
+    expect(mount.startOrRestartCalls, 0);
+    expect(tester.widget<GlassPill>(button).onTap, isNotNull);
+    c.dispose();
+  });
+
   testWidgets('picker copies a preset; any edit flips it to Custom', (
     tester,
   ) async {

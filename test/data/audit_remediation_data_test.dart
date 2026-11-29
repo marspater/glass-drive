@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/macos_mount_controller.dart';
@@ -9,7 +10,7 @@ import 'package:drive_glass/data/drive_api_client.dart';
 import 'package:drive_glass/data/drive_library_service_impl.dart';
 import 'package:drive_glass/data/drive_rate_gate.dart';
 import 'package:drive_glass/data/duplicate_finder.dart'
-    show localHashMetaPrefix;
+    show localHashMetaPrefix, ContentHashRunner, enqueueContentHashVerification;
 import 'package:drive_glass/data/drive_write_client.dart';
 import 'package:drive_glass/data/index_writer.dart';
 import 'package:drive_glass/data/library_database.dart';
@@ -26,6 +27,20 @@ import 'package:sqlite3/sqlite3.dart';
 import '../tasks/fakes.dart';
 import '../ui/fakes.dart' show FakeHostPlatformBridge;
 import 'fake_drive.dart';
+
+void _exitingHashWorker(SendPort port) {}
+
+void _exitingStartedHashWorker(SendPort port) {
+  final requests = ReceivePort();
+  port.send(requests.sendPort);
+  requests.listen((_) => requests.close());
+}
+
+void _crashingHashWorker(SendPort port) {
+  final requests = ReceivePort();
+  port.send(requests.sendPort);
+  requests.listen((_) => throw StateError('worker crashed'));
+}
 
 class _RecordingGate extends DriveRateGate {
   final acquired = <bool>[];
@@ -351,6 +366,53 @@ void main() {
       'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
     );
   });
+
+  for (final entry in <String, void Function(SendPort)>{
+    'exit before startup': _exitingHashWorker,
+    'crash while hashing': _crashingHashWorker,
+    'exit while hashing': _exitingStartedHashWorker,
+  }.entries) {
+    test('hash worker ${entry.key} makes the task retry promptly', () async {
+      final dbPath = p.join(tmp.path, 'worker.db');
+      final db = openLibraryDatabase(dbPath);
+      ensureLibrarySchema(db);
+      upsertFiles(db, [
+        {
+          'id': 'h1',
+          'name': 'abc.bin',
+          'rel_path': 'abc.bin',
+          'size': 3,
+          'modified_time': '2026-01-01T00:00:00Z',
+        },
+      ]);
+      final fake = FakeDrive()
+        ..items['h1'] = FakeItem(name: 'abc.bin', content: 'abc'.codeUnits);
+      final runner = ContentHashRunner(
+        dbPath: dbPath,
+        mountDir: () => tmp.path,
+        driveClient: () => DriveApiClient(
+          tokens: fake.tokens(tmp),
+          gate: DriveRateGate(),
+          client: fake.client,
+        ),
+        hashWorkerEntry: entry.value,
+      );
+      final centre = TaskCentre(runners: [runner]);
+      addTearDown(() {
+        centre.dispose();
+        runner.close();
+        db.close();
+      });
+      final task = enqueueContentHashVerification(centre, ['h1']);
+      await Future<void>(() async {
+        while (task.state != TaskState.retrying && !task.state.isTerminal) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }).timeout(const Duration(seconds: 3));
+      expect(task.state, TaskState.retrying);
+      expect(task.error, contains('Hash worker'));
+    });
+  }
 
   test('Reset to defaults keeps the Drive identity on disk', () async {
     final ctl = MacosMountController(homeDir: tmp.path);

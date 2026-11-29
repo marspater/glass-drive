@@ -636,8 +636,10 @@ class ContentHashRunner implements TaskRunner {
     this.resolveLocalPath,
     this.driveClient,
     this.onCompleted,
+    this.hashWorkerEntry,
   });
 
+  final void Function(SendPort)? hashWorkerEntry;
   final String dbPath;
   final String Function() mountDir;
   final DriveApiClient? Function()? driveClient;
@@ -801,9 +803,15 @@ class ContentHashRunner implements TaskRunner {
     TaskContext ctx,
   ) async {
     final replyPort = ReceivePort();
-    final isolate = await Isolate.spawn(_hashWorkerEntry, replyPort.sendPort);
+    Isolate? isolate;
     final events = StreamIterator<Object?>(replyPort);
     try {
+      isolate = await Isolate.spawn(
+        hashWorkerEntry ?? _hashWorkerEntry,
+        replyPort.sendPort,
+        onError: replyPort.sendPort,
+        onExit: replyPort.sendPort,
+      );
       if (!await events.moveNext() || events.current is! SendPort) {
         throw const TaskError('Hash worker failed to start', retryable: true);
       }
@@ -834,7 +842,7 @@ class ContentHashRunner implements TaskRunner {
     } finally {
       await events.cancel();
       replyPort.close();
-      isolate.kill(priority: Isolate.immediate);
+      isolate?.kill(priority: Isolate.immediate);
     }
   }
 

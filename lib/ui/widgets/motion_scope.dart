@@ -405,31 +405,31 @@ class _SpringPop extends StatefulWidget {
   State<_SpringPop> createState() => _SpringPopState();
 }
 
-class _SpringPopState extends State<_SpringPop>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController.unbounded(
-    value: 1.0,
-    vsync: this,
-  );
+class _SpringPopState extends State<_SpringPop> with TickerProviderStateMixin {
+  AnimationController? _controller;
   bool _reduced = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduced = MotionScope.isReduced(context);
-    if (reduced != _reduced) {
-      _reduced = reduced;
-      if (_reduced) _controller.value = 1.0;
-    }
+    _reduced = MotionScope.isReduced(context);
+    if (_reduced) _disposeController();
   }
 
   @override
   void didUpdateWidget(_SpringPop oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.trigger != widget.trigger && widget.active && !_reduced) {
-      _controller.value = widget.peakScale;
+    if (!widget.active) {
+      _disposeController();
+    } else if (oldWidget.trigger != widget.trigger &&
+        !_reduced &&
+        !GlassMotion.reduced) {
+      final controller = _controller ??= AnimationController.unbounded(
+        vsync: this,
+      )..addStatusListener(_handleStatus);
+      controller.value = widget.peakScale;
       springTo(
-        _controller,
+        controller,
         1.0,
         widget.spring ?? GlassSprings.snappy,
         kick: 2.0,
@@ -437,18 +437,33 @@ class _SpringPopState extends State<_SpringPop>
     }
   }
 
+  void _handleStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      setState(_disposeController);
+    }
+  }
+
+  void _disposeController() {
+    _controller?.dispose();
+    _controller = null;
+  }
+
   @override
   void dispose() {
-    _controller.dispose();
+    _disposeController();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => ScaleTransition(
-    scale: _controller,
-    alignment: widget.alignment,
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (controller == null) return widget.child;
+    return ScaleTransition(
+      scale: controller,
+      alignment: widget.alignment,
+      child: widget.child,
+    );
+  }
 }
 
 /// Drives [controller] to [target] on [spring], keeping its current velocity

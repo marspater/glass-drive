@@ -7,6 +7,7 @@ import 'fakes.dart';
 
 void main() {
   testWidgets('owner has no remove, add sends role and notify', (tester) async {
+    final semantics = tester.ensureSemantics();
     final added = <(String, ShareRole, bool)>[];
     final removed = <String>[];
     var copied = 0;
@@ -43,7 +44,18 @@ void main() {
       find.byKey(const Key('share_email_field')),
       'bob@x.io',
     );
-    await tester.tap(find.byKey(const Key('share_notify')));
+    final notify = find.byKey(const Key('share_notify'));
+    expect(tester.getSemantics(notify).label, 'Notify people');
+    expect(
+      tester.getSemantics(notify),
+      isSemantics(hasCheckedState: true, isChecked: true),
+    );
+    await tester.tap(notify);
+    await tester.pump();
+    expect(
+      tester.getSemantics(notify),
+      isSemantics(hasCheckedState: true, isChecked: false),
+    );
     await tester.tap(find.byKey(const Key('share_role_picker')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Editor').last);
@@ -52,6 +64,7 @@ void main() {
     expect(added, <(String, ShareRole, bool)>[
       ('bob@x.io', ShareRole.editor, false),
     ]);
+    semantics.dispose();
   });
 
   testWidgets('F-12: busy blocks remove, raw roles show, email kept on fail', (

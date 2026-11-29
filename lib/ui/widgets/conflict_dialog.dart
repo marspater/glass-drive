@@ -109,36 +109,34 @@ class _ConflictDialogState extends State<ConflictDialog> {
                   const SizedBox(height: GlassSpace.md),
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Semantics(
+                    child: GlassPill(
                       checked: _all,
-                      child: GlassPill(
-                        key: const Key('conflict_apply_all'),
-                        chip: true,
-                        borderless: true,
-                        action: true,
-                        onTap: () => setState(() => _all = !_all),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            IgnorePointer(
-                              child: ExcludeSemantics(
-                                child: GlassCheckbox(
-                                  value: _all,
-                                  onChanged: (_) {},
-                                  focusable: false,
-                                ),
+                      key: const Key('conflict_apply_all'),
+                      chip: true,
+                      borderless: true,
+                      action: true,
+                      onTap: () => setState(() => _all = !_all),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          IgnorePointer(
+                            child: ExcludeSemantics(
+                              child: GlassCheckbox(
+                                value: _all,
+                                onChanged: (_) {},
+                                focusable: false,
                               ),
                             ),
-                            const SizedBox(width: GlassSpace.sm),
-                            Flexible(
-                              child: line(
-                                'Apply to all (${widget.remaining} more)',
-                                palette.textPrimary,
-                                tabular: true,
-                              ),
+                          ),
+                          const SizedBox(width: GlassSpace.sm),
+                          Flexible(
+                            child: line(
+                              'Apply to all (${widget.remaining} more)',
+                              palette.textPrimary,
+                              tabular: true,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),

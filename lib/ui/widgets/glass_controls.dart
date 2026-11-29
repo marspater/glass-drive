@@ -504,6 +504,7 @@ class GlassPill extends StatelessWidget {
     this.semanticHint,
     this.selected,
     this.toggled,
+    this.checked,
     this.focusable = true,
     this.focusNode,
     this.skipTraversal = false,
@@ -557,6 +558,7 @@ class GlassPill extends StatelessWidget {
   final String? semanticHint;
   final bool? selected;
   final bool? toggled;
+  final bool? checked;
   final bool focusable;
   final FocusNode? focusNode;
 
@@ -627,6 +629,7 @@ class GlassPill extends StatelessWidget {
       // way) makes the pill selectable.
       selected: selected ?? (toggled == null ? active : null),
       toggled: toggled,
+      checked: checked,
       excludeChildSemantics: excludeChildren,
       // Icons can lift toward the cursor; text would blur.
       hoverScale: iconOnly ? GlassMotion.iconHoverScale : 1.0,

@@ -11,6 +11,7 @@ import 'package:drive_glass/ui/widgets/bulk_rename_dialog.dart';
 import 'package:drive_glass/ui/widgets/conflict_dialog.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/settings_sheet.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -781,6 +782,29 @@ void main() {
     for (final list in <bool>[false, true]) {
       final mode = list ? 'list' : 'grid';
 
+      testWidgets('$mode: Return opens the selected file that Tab focuses', (
+        tester,
+      ) async {
+        await pumpShell(tester);
+        if (list) c.setViewMode(GalleryViewMode.list);
+        await tester.pumpAndSettle();
+        const first = 'vid_root_4k';
+        const second = 'vid_root_portrait';
+        await tester.tap(card(first, list: list));
+        await tester.pump(kDoubleTapTimeout);
+        c.selection.restore([first, second], focus: first);
+        await tester.pumpAndSettle();
+
+        await key(tester, LogicalKeyboardKey.tab);
+        expect(hasFocus(tester, card(second, list: list), list: list), isTrue);
+        expect(c.selection.ids, {first, second});
+        await key(tester, LogicalKeyboardKey.enter);
+        expect(
+          host.openedInPlayerCalls.single.$1,
+          endsWith('Vertical Espresso Pour.mp4'),
+        );
+      });
+
       testWidgets('$mode: an item far outside the cache is scrolled in by '
           'index, takes focus and lands below the chrome', (tester) async {
         await pumpShell(tester, videos: manyVideos);
@@ -869,6 +893,8 @@ void main() {
         final r = rectOf(partly)!;
         expect(r.bottom, greaterThan(bottom));
         await tester.tapAt(Offset(r.left + 20, r.top + 8));
+        // A list row's single tap is delivered after the double-tap deadline.
+        await tester.pump(kDoubleTapTimeout);
         await tester.pumpAndSettle();
         expect(c.selection.focus, partly);
         expect(position.pixels, offset);

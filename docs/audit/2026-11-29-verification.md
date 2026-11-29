@@ -1,6 +1,6 @@
 # Audit remediation: verification record (2026-11-29)
 
-Branch `codebase_audit_and_remediation`, based on `856a08d`. It finishes the 2026-11-29 audit remediation and ports pull request #26 (optical edge fixes, backend ownership lock, live account-change rejection).
+Branch `codebase_audit_and_remediation` incorporates both SonarQube commits through `main` at `8c45b05`. It also ports pull request #26 (optical edge fixes, backend ownership lock, live account-change rejection).
 
 ## Run locally on this branch
 
@@ -8,8 +8,8 @@ Branch `codebase_audit_and_remediation`, based on `856a08d`. It finishes the 202
 |---|---|
 | `flutter analyze --no-pub` | no issues |
 | `dart format --set-exit-if-changed lib test integration_test` | clean |
-| `flutter test --no-pub` | 759 passed, 1 skipped (`GD_REAL_DB` not set), 0 failed |
-| `flutter build macos --debug` | builds; not launched |
+| `flutter test --no-pub` | 771 passed, 1 skipped (`GD_REAL_DB` not set), 0 failed |
+| `flutter build macos --debug --no-pub` | debug app built successfully |
 | Swift | type-checked with and without `DEBUG`; compiled by the debug build |
 
 ## Not verified
@@ -17,24 +17,22 @@ Branch `codebase_audit_and_remediation`, based on `856a08d`. It finishes the 202
 These need the app on screen and were not done:
 
 - Glass appearance in the running app. The single-material glass was judged on headless renders only (popover and toolbar over a striped and a file-grid backdrop). Drop shadow, pointer highlight, the native sidebar glass and Display P3 are not in those renders.
-- Frame pacing. One blur pass was removed from the glass, and list rows and grid cards gained per-item animation (see Known gaps); no on-screen frame timing was measured for either.
-- VoiceOver. Every labelled control is now its own semantics node; this is covered by widget tests, not by VoiceOver on a Mac.
+- On-screen frame pacing. Widget tests cover static list rows and the favorite pop's animation lifecycle.
+- Live VoiceOver. Widget tests verify checked state and labels on the actionable nodes for “Apply to all” and “Notify people”.
 - The backend ownership lock with two installed builds, the three thumbnail queues under a stalled mount, and the 3 s drag-start timeout: compiled, not exercised.
 - `macos/RunnerTests`: not run under Xcode.
 
-## Known gaps
+## Final-review fixes
 
-Open findings from the final review, not yet fixed:
+- Keyboard focus updates the browser's selection focus in folder cards, grid cards and list rows. Tabbing within an existing selection keeps its members selected.
+- Arrow keys, Home and End move keyboard focus with the active browser tab.
+- List rows use static hover and selection styling. The grid favorite pop creates its spring controller when triggered and disposes it after the animation or cancellation.
+- “Apply to all” and “Notify people” expose checked state on their existing actionable semantics nodes.
+- Settings disables Restart / Remount during mount and settings operations. An overlapping restart request is ignored before it can enter the mount queue.
+- A hash worker that crashes or exits unexpectedly makes the verification task retryable. Tests also cover successful digest calculation.
+- Dismissing the thumbnail sheet cancels candidate sampling immediately. Any native frame request already in flight can finish, and its unused result is discarded.
 
-- Tab onto a folder card, or onto a card that is already selected, does not move the selection focus, so Return can open a different item than the one with keyboard focus.
-- Tab strip: Left/Right selects the next tab but keyboard focus stays on the old pill.
-- List rows use `AnimatedContainer` and grid cards hold a spring controller at rest; frame cost on the scroll path is unmeasured.
-- "Apply to all" (conflict dialog) and "Notify people" (share sheet) do not report their checked state to VoiceOver.
-- Restart/Remount stays enabled during Apply & Remount.
-- The content-hash worker isolate has no error or exit handling.
-- The thumbnail candidate loop keeps extracting frames after the sheet closes.
-
-Other gaps:
+## Other known gaps
 
 - No accessibility guideline test file (dropped by decision).
 - Skeleton-to-content fade and the grid/list swap animation are not implemented; they need frame measurement first.

@@ -241,6 +241,12 @@ class ThumbnailQualityService {
   resolveLocalPath;
 
   String get _candidatesDir => p.join(thumbsDirPath, '.candidates');
+  static int _candidateSequence = 0;
+
+  String _candidatePath(String fileId, int timestampMs) => p.join(
+    _candidatesDir,
+    '${fileId}_${timestampMs}_${pid}_${_candidateSequence++}.jpg',
+  );
 
   /// Frames left by sheets that closed or crashed long ago. Age, not a
   /// once-flag: the app builds a new service for each call.
@@ -308,7 +314,9 @@ class ThumbnailQualityService {
   Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
     String fileId, {
     List<double> positions = defaultSamplePositions,
+    bool Function()? isCancelled,
   }) async {
+    if (isCancelled?.call() ?? false) return const <ThumbnailCandidate>[];
     _pruneStaleCandidates();
     final row = withSqliteBusyRetry(
       () => db.database.select(
@@ -336,16 +344,25 @@ class ThumbnailQualityService {
 
     final out = <ThumbnailCandidate>[];
     for (final pos in positions) {
+      if (isCancelled?.call() ?? false) break;
       final clamped = pos.clamp(0.0, 1.0);
       final tsMs = (durationMs * clamped).round();
-      final dest = p.join(_candidatesDir, '${fileId}_$tsMs.jpg');
+      final dest = _candidatePath(fileId, tsMs);
       final ok = await hostBridge.extractFrameAt(
         videoPath: videoPath,
         timestampMs: tsMs,
         destPath: dest,
       );
+      if (isCancelled?.call() ?? false) {
+        if (File(dest).existsSync()) await File(dest).delete();
+        break;
+      }
       if (!ok || !File(dest).existsSync()) continue;
       final scored = await hostBridge.scoreThumbnail(dest);
+      if (isCancelled?.call() ?? false) {
+        if (File(dest).existsSync()) await File(dest).delete();
+        break;
+      }
       out.add(
         ThumbnailCandidate(
           timestampMs: tsMs,
@@ -385,7 +402,7 @@ class ThumbnailQualityService {
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);
     }
-    final dest = p.join(_candidatesDir, '${fileId}_$timestampMs.jpg');
+    final dest = _candidatePath(fileId, timestampMs);
     final ok = await hostBridge.extractFrameAt(
       videoPath: videoPath,
       timestampMs: timestampMs,

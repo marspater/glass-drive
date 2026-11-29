@@ -68,8 +68,13 @@ void main() {
     await tester.tap(find.byKey(const Key('list_row_b')));
     await tester.pump(const Duration(milliseconds: 400));
     expect(sel.ids, {'b'});
-    // The selection tint animates in from the frame the tap lands on.
-    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('list_row_b')),
+        matching: find.byType(AnimatedContainer),
+      ),
+      findsNothing,
+    );
     final deco =
         tester
                 .widget<Container>(

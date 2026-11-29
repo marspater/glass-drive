@@ -17,7 +17,7 @@ import 'motion_scope.dart';
 /// Supports new tab (`+` / `⌘T`), close (`×` / `⌘W`), native right-click
 /// context menu (Duplicate / Close / Reopen Closed Tab), drag-and-drop tab
 /// reordering, arrow-key tab navigation, keyboard focus, and VoiceOver semantics.
-class TabStrip extends StatelessWidget {
+class TabStrip extends StatefulWidget {
   const TabStrip({
     super.key,
     required this.tabs,
@@ -44,6 +44,46 @@ class TabStrip extends StatelessWidget {
   final VoidCallback onReopenClosedTab;
 
   static const double height = 36.0;
+
+  @override
+  State<TabStrip> createState() => _TabStripState();
+}
+
+class _TabStripState extends State<TabStrip> {
+  final Map<String, FocusNode> _tabFocusNodes = <String, FocusNode>{};
+
+  @override
+  void didUpdateWidget(covariant TabStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final ids = widget.tabs.map((tab) => tab.id).toSet();
+    for (final id in _tabFocusNodes.keys.toList()) {
+      if (!ids.contains(id)) _tabFocusNodes.remove(id)?.dispose();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final node in _tabFocusNodes.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  void _selectAndFocus(int index) {
+    _tabFocusNodes[widget.tabs[index].id]?.requestFocus();
+    widget.onSelectTab(index);
+  }
+
+  List<BrowserTabState> get tabs => widget.tabs;
+  int get activeTabIndex => widget.activeTabIndex;
+  bool get canReopenClosedTab => widget.canReopenClosedTab;
+  HostPlatformBridge get hostBridge => widget.hostBridge;
+  ValueChanged<int> get onSelectTab => widget.onSelectTab;
+  VoidCallback get onNewTab => widget.onNewTab;
+  ValueChanged<int> get onCloseTab => widget.onCloseTab;
+  ValueChanged<int> get onDuplicateTab => widget.onDuplicateTab;
+  void Function(int, int) get onReorderTab => widget.onReorderTab;
+  VoidCallback get onReopenClosedTab => widget.onReopenClosedTab;
 
   Future<void> _showTabContextMenu(Offset globalPosition, int index) async {
     final items = <NativeMenuEntry>[
@@ -96,7 +136,7 @@ class TabStrip extends StatelessWidget {
             behavior: HitTestBehavior.translucent,
             onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: height),
+              constraints: const BoxConstraints(minHeight: TabStrip.height),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: GlassSpace.xsPlus,
@@ -113,6 +153,10 @@ class TabStrip extends StatelessWidget {
                             for (var i = 0; i < tabs.length; i++) ...<Widget>[
                               _DraggableTabPill(
                                 key: Key('tab_item_${tabs[i].id}'),
+                                focusNode: _tabFocusNodes.putIfAbsent(
+                                  tabs[i].id,
+                                  FocusNode.new,
+                                ),
                                 tab: tabs[i],
                                 index: i,
                                 totalTabs: tabs.length,
@@ -124,11 +168,11 @@ class TabStrip extends StatelessWidget {
                                   if (tabs.isEmpty) return;
                                   final next =
                                       (i + delta + tabs.length) % tabs.length;
-                                  onSelectTab(next);
+                                  _selectAndFocus(next);
                                 },
                                 onSelectBoundary: (end) {
                                   if (tabs.isEmpty) return;
-                                  onSelectTab(end ? tabs.length - 1 : 0);
+                                  _selectAndFocus(end ? tabs.length - 1 : 0);
                                 },
                                 onClose: () => onCloseTab(i),
                                 onReorderFrom: (fromIndex) {
@@ -198,6 +242,7 @@ class _DraggableTabPill extends StatefulWidget {
   const _DraggableTabPill({
     super.key,
     required this.tab,
+    required this.focusNode,
     required this.index,
     required this.totalTabs,
     required this.isActive,
@@ -212,6 +257,7 @@ class _DraggableTabPill extends StatefulWidget {
   });
 
   final BrowserTabState tab;
+  final FocusNode focusNode;
   final int index;
   final int totalTabs;
   final bool isActive;
@@ -482,6 +528,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
       hint: 'Click to switch tab, right-click for tab options, drag to reorder',
       onTap: widget.onSelect,
       child: Focus(
+        focusNode: widget.focusNode,
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
         },

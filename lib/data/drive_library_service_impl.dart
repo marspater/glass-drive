@@ -527,9 +527,11 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
     String fileId, {
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+    bool Function()? isCancelled,
   }) => _thumbQualityService().extractThumbnailCandidates(
     fileId,
     positions: positions,
+    isCancelled: isCancelled,
   );
 
   @override

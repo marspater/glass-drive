@@ -56,6 +56,32 @@ void main() {
     expect(_scaleOf(tester, find.byType(SpringScale)), closeTo(1, 0.002));
   });
 
+  testWidgets('spring pop only has a scale transition while animating', (
+    tester,
+  ) async {
+    Widget at(bool starred) => MaterialApp(
+      home: SpringScale.pop(
+        trigger: starred,
+        active: starred,
+        child: const Icon(Icons.favorite_rounded),
+      ),
+    );
+
+    await tester.pumpWidget(at(false));
+    expect(find.byType(ScaleTransition), findsNothing);
+    await tester.pumpWidget(at(true));
+    expect(find.byType(ScaleTransition), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byType(ScaleTransition), findsNothing);
+
+    await tester.pumpWidget(at(false));
+    await tester.pumpWidget(at(true));
+    expect(find.byType(ScaleTransition), findsOneWidget);
+    await tester.pumpWidget(at(false));
+    expect(find.byType(ScaleTransition), findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
   testWidgets('a quick click still dips and bounces back', (tester) async {
     var taps = 0;
     await tester.pumpWidget(
