@@ -27,13 +27,13 @@ jobs:
         with:
           fetch-depth: 0 # full history: SonarCloud blames lines for new code
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: 3.50.1
           channel: stable
           cache: true
 
-      - run: flutter pub get
+      - run: flutter pub get --enforce-lockfile
 
       - run: dart format --output=none --set-exit-if-changed lib test tool
 
@@ -44,4 +44,4 @@ jobs:
 
       # Settings come from sonar-project.properties.
       - if: env.SONAR_TOKEN != ''
-        uses: SonarSource/sonarqube-scan-action@v8
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1

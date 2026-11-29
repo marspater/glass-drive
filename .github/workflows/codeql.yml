@@ -38,24 +38,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: github/codeql-action/init@v4
-        with:
-          languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
-
-      # Swift is analyzed by tracing a real build of the macOS app.
+      # Flutter writes the Xcode config before CodeQL starts tracing; tracing
+      # flutter itself hangs. Only xcodebuild runs under the tracer.
       - if: matrix.language == 'swift'
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: 3.50.1
           channel: stable
           cache: true
 
-      # Flutter writes the Xcode config; xcodebuild then compiles with explicit
-      # modules and compilation caching off, which CodeQL's Swift tracer needs.
+      - if: matrix.language == 'swift'
+        run: flutter build macos --debug --config-only
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      # Explicit modules and compilation caching off: CodeQL's Swift tracer
+      # cannot follow either.
       - if: matrix.language == 'swift'
         run: |
-          flutter build macos --debug --config-only
           xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner \
             -configuration Debug build CODE_SIGNING_ALLOWED=NO \
             SWIFT_ENABLE_EXPLICIT_MODULES=NO COMPILATION_CACHE_ENABLE_CACHING=NO
