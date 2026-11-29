@@ -317,7 +317,6 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
     final reduced = MotionScope.isReduced(context);
     final ok = await showGeneralDialog<bool>(
       context: context,
-      barrierDismissible: false,
       barrierColor: Colors.transparent,
       transitionDuration: reduced ? Duration.zero : GlassMotion.surface,
       pageBuilder: (ctx, _, _) => GlassModalScrim(
@@ -519,7 +518,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
                             children: <InlineSpan>[
                               TextSpan(
                                 text: '$value',
-                                style: TextStyle(
+                                style: GlassText.mono(
                                   color: switch (tone) {
                                     DiagnosticTone.good => pal.statusGreen,
                                     DiagnosticTone.warn => pal.statusAmber,
@@ -530,10 +529,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
                               ),
                             ],
                           ),
-                          style: GlassText.mono(
-                            color: pal.textSecondary,
-                            tabular: true,
-                          ),
+                          style: GlassText.mono(color: pal.textSecondary),
                         ),
                       ),
                     ],

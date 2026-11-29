@@ -271,7 +271,12 @@ void main() {
     double x() => tester
         .getTopLeft(
           find.descendant(
-            of: find.byKey(const Key('settings_tab_highlight')),
+            of: find
+                .descendant(
+                  of: find.byKey(const Key('settings_tab_bar')),
+                  matching: find.byType(AnimatedAlign),
+                )
+                .first,
             matching: find.byType(DecoratedBox),
           ),
         )

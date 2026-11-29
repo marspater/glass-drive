@@ -532,8 +532,6 @@ class GalleryController extends ChangeNotifier {
   Future<bool> pasteFilesFromPasteboard() => app.pasteFilesFromPasteboard();
   Future<void> handleDroppedFiles(List<String> paths) =>
       app.handleDroppedFiles(paths);
-  Future<void> pickAndUploadFiles({bool allowDirectories = false}) =>
-      app.pickAndUploadFiles(allowDirectories: allowDirectories);
   Future<String?> pickDownloadDirectory() => app.pickDownloadDirectory();
   Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) =>
       app.checkExternalEdit(file);

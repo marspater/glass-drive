@@ -543,21 +543,19 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                         ),
                                       ),
                                       Expanded(
-                                        child: Semantics(
-                                          label: 'Video timestamp scrubber',
-                                          value: _formatMs(
-                                            clampedScrub.round(),
+                                        child: GlassSlider(
+                                          key: const Key(
+                                            'thumb_timestamp_slider',
                                           ),
-                                          child: Slider(
-                                            key: const Key(
-                                              'thumb_timestamp_slider',
-                                            ),
-                                            min: 0,
-                                            max: maxDuration,
-                                            value: clampedScrub,
-                                            onChanged: (v) =>
-                                                setState(() => _scrubMs = v),
-                                          ),
+                                          semanticLabel:
+                                              'Video timestamp scrubber',
+                                          semanticFormatterCallback: (v) =>
+                                              _formatMs(v.round()),
+                                          min: 0,
+                                          max: maxDuration,
+                                          value: clampedScrub,
+                                          onChanged: (v) =>
+                                              setState(() => _scrubMs = v),
                                         ),
                                       ),
                                       Text(

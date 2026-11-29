@@ -42,7 +42,7 @@ void main() {
       ),
     );
     await tester.tap(find.byKey(const Key('move_to_toggle_a')));
-    await tester.pump();
+    await tester.pumpAndSettle(); // AnimatedSize must finish before rows are tapped.
 
     Future<void> tapNode(String id) async {
       await tester.tap(find.byKey(Key('move_to_node_$id')));

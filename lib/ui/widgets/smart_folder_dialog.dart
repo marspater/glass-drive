@@ -1051,37 +1051,22 @@ class _CompactDropdown<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      label: semanticLabel,
-      child: GlassFieldBox(
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<T>(
-            value: value,
-            isExpanded: true,
-            isDense: true,
-            icon: Icon(
-              Icons.keyboard_arrow_down_rounded,
-              size: 16,
-              color: palette.textTertiary,
+    return GlassDropdown<T>(
+      semanticLabel: semanticLabel,
+      value: value,
+      items: values
+          .map(
+            (v) => DropdownMenuItem<T>(
+              value: v,
+              child: Text(
+                labelOf(v),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-            dropdownColor: palette.menuSurface,
-            style: GlassText.callout(color: palette.textPrimary),
-            items: values
-                .map(
-                  (v) => DropdownMenuItem<T>(
-                    value: v,
-                    child: Text(
-                      labelOf(v),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                )
-                .toList(growable: false),
-            onChanged: onChanged,
-          ),
-        ),
-      ),
+          )
+          .toList(growable: false),
+      onChanged: onChanged,
     );
   }
 }

@@ -420,7 +420,6 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                 key: const Key('analytics_refresh'),
                 icon: Icons.refresh_rounded,
                 label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
-                active: widget.isRefreshing,
                 action: true,
                 onTap: widget.isRefreshing ? null : widget.onRefresh,
               ),

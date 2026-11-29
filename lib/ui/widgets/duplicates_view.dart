@@ -747,7 +747,6 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                 key: const Key('duplicates_rescan'),
                 icon: Icons.refresh_rounded,
                 label: widget.isRescanning ? 'Rescanning…' : 'Rescan Index',
-                active: widget.isRescanning,
                 action: true,
                 onTap: widget.isRescanning ? null : widget.onRescan,
               ),

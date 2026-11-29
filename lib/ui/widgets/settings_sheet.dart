@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
@@ -276,12 +275,6 @@ class SettingsSheetState extends State<SettingsSheet> {
     }
   }
 
-  void _stepTab(int delta) {
-    final values = _SettingsTab.values;
-    final next = (_activeTab.index + delta + values.length) % values.length;
-    _selectTab(values[next]);
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
@@ -293,7 +286,6 @@ class SettingsSheetState extends State<SettingsSheet> {
     final applyResult = controller.lastApplyResult;
     final remount = controller.settingsNeedRemount(_draft);
     final warnings = settingsWarnings(_draft);
-    final tabInnerRadius = GlassRadii.inner(GlassRadii.menu, GlassSpace.xs);
 
     return Semantics(
       container: true,
@@ -395,7 +387,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                     ],
                   ),
                 ),
-                // Segmented Tab Bar (concentric r = 8, sliding spring highlight, arrow-key nav)
+                // Segmented tab bar: canonical control (spring highlight, arrow keys)
                 Semantics(
                   container: true,
                   label: 'Settings sections',
@@ -406,94 +398,20 @@ class SettingsSheetState extends State<SettingsSheet> {
                       GlassSpace.lgPlus,
                       GlassSpace.md,
                     ),
-                    child: CallbackShortcuts(
-                      bindings: <ShortcutActivator, VoidCallback>{
-                        const SingleActivator(LogicalKeyboardKey.arrowLeft):
-                            () => _stepTab(-1),
-                        const SingleActivator(LogicalKeyboardKey.arrowRight):
-                            () => _stepTab(1),
-                        const SingleActivator(LogicalKeyboardKey.home): () =>
-                            _selectTab(_SettingsTab.values.first),
-                        const SingleActivator(LogicalKeyboardKey.end): () =>
-                            _selectTab(_SettingsTab.values.last),
-                      },
-                      child: Container(
-                        key: const Key('settings_tab_bar'),
-                        padding: const EdgeInsets.all(GlassSpace.xs),
-                        clipBehavior: Clip.antiAlias,
-                        decoration: ShapeDecoration(
-                          color: palette.controlSurface,
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: BorderRadius.circular(
-                              GlassRadii.menu,
-                            ),
-                            side: BorderSide(
-                              color: palette.hairlineBorder,
-                              width: GlassControl.hairline,
-                            ),
+                    child: GlassSegmentedControl<_SettingsTab>(
+                      key: const Key('settings_tab_bar'),
+                      selected: _activeTab,
+                      onChanged: _selectTab,
+                      options: <GlassSegmentOption<_SettingsTab>>[
+                        for (final tab in _SettingsTab.values)
+                          GlassSegmentOption<_SettingsTab>(
+                            key: Key('settings_tab_${tab.name}'),
+                            value: tab,
+                            icon: tab.icon,
+                            label: tab.label,
+                            semanticLabel: tab.label,
                           ),
-                        ),
-                        child: Stack(
-                          children: <Widget>[
-                            // One highlight that slides between the tabs on a
-                            // spring, rather than each tab fading its own.
-                            Positioned.fill(
-                              child: AnimatedAlign(
-                                key: const Key('settings_tab_highlight'),
-                                duration: reduced
-                                    ? Duration.zero
-                                    : GlassMotion.surface,
-                                curve: GlassMotion.springSoft,
-                                alignment: Alignment(
-                                  -1 +
-                                      2 *
-                                          _activeTab.index /
-                                          (_SettingsTab.values.length - 1),
-                                  0,
-                                ),
-                                child: FractionallySizedBox(
-                                  widthFactor: 1 / _SettingsTab.values.length,
-                                  heightFactor: 1,
-                                  child: DecoratedBox(
-                                    decoration: ShapeDecoration(
-                                      color: palette.accentSoft,
-                                      shape: RoundedSuperellipseBorder(
-                                        borderRadius: BorderRadius.circular(
-                                          tabInnerRadius,
-                                        ),
-                                        side: BorderSide(
-                                          color: palette.accentBorder,
-                                          width: GlassControl.hairline,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            Row(
-                              children: <Widget>[
-                                for (final tab in _SettingsTab.values)
-                                  Expanded(
-                                    child: GlassPill(
-                                      key: Key('settings_tab_${tab.name}'),
-                                      borderless: true,
-                                      action: true,
-                                      radius: tabInnerRadius,
-                                      icon: tab.icon,
-                                      label: tab.label,
-                                      semanticLabel: tab.label,
-                                      selected: _activeTab == tab,
-                                      active: _activeTab == tab,
-                                      activeFill: false,
-                                      onTap: () => _selectTab(tab),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
+                      ],
                     ),
                   ),
                 ),
@@ -1033,39 +951,22 @@ class SettingsSheetState extends State<SettingsSheet> {
                     children: <Widget>[
                       _FieldLabel('rclone Remote', palette),
                       const SizedBox(height: GlassSpace.xsPlus),
-                      Semantics(
-                        label: 'rclone Remote',
-                        child: GlassFieldBox(
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
-                              key: const Key('settings_remote_dropdown'),
-                              value: _draft.remoteName,
-                              isExpanded: true,
-                              isDense: true,
-                              icon: Icon(
-                                Icons.keyboard_arrow_down_rounded,
-                                size: 16,
-                                color: palette.textTertiary,
+                      GlassDropdown<String>(
+                        key: const Key('settings_remote_dropdown'),
+                        semanticLabel: 'rclone Remote',
+                        value: _draft.remoteName,
+                        items: remotes
+                            .map(
+                              (r) => DropdownMenuItem<String>(
+                                value: r,
+                                child: Text('$r:'),
                               ),
-                              dropdownColor: palette.menuSurface,
-                              style: GlassText.body(color: palette.textPrimary),
-                              items: remotes
-                                  .map(
-                                    (r) => DropdownMenuItem<String>(
-                                      value: r,
-                                      child: Text('$r:'),
-                                    ),
-                                  )
-                                  .toList(growable: false),
-                              onChanged: (value) {
-                                if (value == null) return;
-                                _updateDraft(
-                                  _draft.copyWith(remoteName: value),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
+                            )
+                            .toList(growable: false),
+                        onChanged: (value) {
+                          if (value == null) return;
+                          _updateDraft(_draft.copyWith(remoteName: value));
+                        },
                       ),
                     ],
                   ),
@@ -2111,20 +2012,14 @@ class _IntSliderRow extends StatelessWidget {
             ),
           ],
         ),
-        Semantics(
-          label: label,
-          value: '$value $suffix',
-          child: Slider(
-            min: min.toDouble(),
-            max: max.toDouble(),
-            divisions: max - min,
-            padding: const EdgeInsets.symmetric(
-              horizontal: GlassSpace.sm,
-              vertical: GlassSpace.smPlus,
-            ),
-            value: value.clamp(min, max).toDouble(),
-            onChanged: (v) => onChanged(v.round()),
-          ),
+        GlassSlider(
+          semanticLabel: label,
+          min: min.toDouble(),
+          max: max.toDouble(),
+          divisions: max - min,
+          value: value.clamp(min, max).toDouble(),
+          semanticFormatterCallback: (v) => '${v.round()} $suffix',
+          onChanged: (v) => onChanged(v.round()),
         ),
         if (help != null) _HelpText(help!, palette),
       ],
@@ -2175,15 +2070,10 @@ class _SettingsSwitchRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: GlassSpace.sm),
-        Semantics(
-          label: title,
-          toggled: value,
-          child: Switch(
-            value: value,
-            activeThumbColor: palette.onFill(palette.accent),
-            activeTrackColor: palette.accent,
-            onChanged: onChanged,
-          ),
+        GlassSwitch(
+          semanticLabel: title,
+          value: value,
+          onChanged: onChanged,
         ),
       ],
     );

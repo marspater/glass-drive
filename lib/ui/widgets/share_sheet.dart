@@ -139,10 +139,18 @@ class _ShareSheetState extends State<ShareSheet> {
           },
           child: GlassPill(
             chip: true,
+            staticLabel: true,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Text(value.label),
+                Builder(
+                  builder: (context) => Text(
+                    value.label,
+                    style: GlassText.body(
+                      color: DriveGlassPalette.of(context).textPrimary,
+                    ),
+                  ),
+                ),
                 const Icon(Icons.keyboard_arrow_down_rounded),
               ],
             ),

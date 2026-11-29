@@ -465,7 +465,6 @@ class _CleanupViewState extends State<CleanupView> {
                 key: const Key('cleanup_refresh'),
                 icon: Icons.refresh_rounded,
                 label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
-                active: widget.isRefreshing,
                 action: true,
                 onTap: widget.isRefreshing ? null : widget.onRefresh,
               ),

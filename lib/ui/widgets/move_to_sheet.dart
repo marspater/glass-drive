@@ -267,7 +267,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        row,
+        Semantics(expanded: n.children.isEmpty ? null : open, child: row),
         AnimatedSize(
           duration: reduced ? Duration.zero : GlassMotion.base,
           curve: GlassMotion.standard,
