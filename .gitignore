@@ -53,6 +53,20 @@ rclone.conf
 .env
 .env.*
 .claude/settings.local.json
+.netrc
+*.pem
+*.p12
+*.p8
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.keychain-db
+*.sqlite
+*.db
+GoogleService-Info.plist
+client_secret*.json
+service-account*.json
 
 # Bug Hunter scan output and probe tests
 .bug-hunter/
