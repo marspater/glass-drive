@@ -602,7 +602,7 @@ enum ThumbnailQuality {
   /// first frames (spliced recordings), which AVAssetImageGenerator rejects.
   // shortcut: ignores track rotation and output size, and is H.264 only;
   // extend if rotated or HEVC recordings of this kind show up.
-  private static func decodeKeyframe(
+  static func decodeKeyframe(
     asset: AVAsset,
     at time: CMTime,
     actualTime: inout CMTime
@@ -618,12 +618,40 @@ enum ThumbnailQuality {
     defer { reader.cancelReading() }
 
     var lengthSize: Int32 = 4
+    var sps: [UInt8]?
+    var pps: [UInt8]?
     if let desc = track.formatDescriptions.first {
       let d = desc as! CMFormatDescription
       guard CMFormatDescriptionGetMediaSubType(d) == kCMVideoCodecType_H264 else { return nil }
-      CMVideoFormatDescriptionGetH264ParameterSetAtIndex(d, parameterSetIndex: 0, parameterSetPointerOut: nil, parameterSetSizeOut: nil, parameterSetCountOut: nil, nalUnitHeaderLengthOut: &lengthSize)
+      var paramCount = 0
+      CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+        d,
+        parameterSetIndex: 0,
+        parameterSetPointerOut: nil,
+        parameterSetSizeOut: nil,
+        parameterSetCountOut: &paramCount,
+        nalUnitHeaderLengthOut: &lengthSize
+      )
+      for idx in 0..<paramCount {
+        var ptr: UnsafePointer<UInt8>?
+        var size = 0
+        guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+          d,
+          parameterSetIndex: idx,
+          parameterSetPointerOut: &ptr,
+          parameterSetSizeOut: &size,
+          parameterSetCountOut: nil,
+          nalUnitHeaderLengthOut: nil
+        ) == noErr, let ptr, size > 0 else { continue }
+        switch ptr.pointee & 0x1F {
+        case 7: sps = Array(UnsafeBufferPointer(start: ptr, count: size))
+        case 8: pps = Array(UnsafeBufferPointer(start: ptr, count: size))
+        default: break
+        }
+      }
     }
     let n = Int(lengthSize)
+    guard n >= 1 && n <= 4 else { return nil }
 
     var scanned = 0
     while scanned < 900, let sample = output.copyNextSampleBuffer() {
@@ -632,26 +660,19 @@ enum ThumbnailQuality {
       let total = CMBlockBufferGetDataLength(block)
       var bytes = [UInt8](repeating: 0, count: total)
       guard total > n, CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: total, destination: &bytes) == noErr else { continue }
-      var sps: [UInt8]?, pps: [UInt8]?, hasIDR = false
-      var i = 0
-      while i + n <= total {
-        var len = 0
-        for k in 0..<n { len = (len << 8) | Int(bytes[i + k]) }
-        i += n
-        guard len > 0, i + len <= total else { break }
-        switch bytes[i] & 0x1F {
-        case 7: sps = Array(bytes[i..<(i + len)])
-        case 8: pps = Array(bytes[i..<(i + len)])
-        case 5: hasIDR = true
-        default: break
-        }
-        i += len
-      }
-      guard hasIDR, let sps, let pps else { continue }
+      let hasIDR = scanNALUnits(bytes, lengthSize: n, sps: &sps, pps: &pps)
+      guard hasIDR, let currentSps = sps, let currentPps = pps else { continue }
 
       var format: CMFormatDescription?
-      let made = sps.withUnsafeBufferPointer { s in pps.withUnsafeBufferPointer { p in
-        CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: 2, parameterSetPointers: [s.baseAddress!, p.baseAddress!], parameterSetSizes: [sps.count, pps.count], nalUnitHeaderLength: lengthSize, formatDescriptionOut: &format)
+      let made = currentSps.withUnsafeBufferPointer { s in currentPps.withUnsafeBufferPointer { p in
+        CMVideoFormatDescriptionCreateFromH264ParameterSets(
+          allocator: nil,
+          parameterSetCount: 2,
+          parameterSetPointers: [s.baseAddress!, p.baseAddress!],
+          parameterSetSizes: [currentSps.count, currentPps.count],
+          nalUnitHeaderLength: lengthSize,
+          formatDescriptionOut: &format
+        )
       } }
       guard made == noErr, let format else { continue }
 
@@ -672,6 +693,55 @@ enum ThumbnailQuality {
       }
     }
     return nil
+  }
+
+  /// Walks one length-prefixed H.264 sample: replaces [sps] and [pps] with
+  /// any parameter sets it carries and leaves them alone otherwise, so sets
+  /// seen in an earlier sample still decode a later keyframe. True when the
+  /// sample holds an IDR slice.
+  static func scanNALUnits(
+    _ bytes: [UInt8],
+    lengthSize n: Int,
+    sps: inout [UInt8]?,
+    pps: inout [UInt8]?
+  ) -> Bool {
+    let total = bytes.count
+    var hasIDR = false
+    var i = 0
+    while i + n <= total {
+      var len = 0
+      for k in 0..<n { len = (len << 8) | Int(bytes[i + k]) }
+      i += n
+      guard len > 0, i + len <= total else { break }
+      switch bytes[i] & 0x1F {
+      case 7: sps = Array(bytes[i..<(i + len)])
+      case 8: pps = Array(bytes[i..<(i + len)])
+      case 5: hasIDR = true
+      default: break
+      }
+      i += len
+    }
+    return hasIDR
+  }
+
+  /// Transcodes an image (e.g. PNG or HEIC) to a normalized JPEG file using ImageIO,
+  /// applying EXIF orientation transforms so custom thumbnails never store raw PNG/HEIC
+  /// bytes under a `.jpg` extension.
+  static func transcodeToJPEG(
+    fromPath sourcePath: String,
+    toPath destPath: String,
+    maxPixelSize: Int = 2560
+  ) -> Bool {
+    let trimmedSource = sourcePath.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedDest = destPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedSource.isEmpty,
+          !trimmedDest.isEmpty,
+          FileManager.default.isReadableFile(atPath: trimmedSource),
+          let cgImage = loadCGImage(atPath: trimmedSource, maxPixelSize: maxPixelSize)
+    else {
+      return false
+    }
+    return writeJPEG(cgImage: cgImage, toPath: trimmedDest)
   }
 
   private static func loadCGImage(atPath path: String, maxPixelSize: Int) -> CGImage? {

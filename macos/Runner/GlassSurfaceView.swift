@@ -46,19 +46,51 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
     }
 
     if #available(macOS 26.0, *) {
-      configureLiquidGlass(in: root, variant: variant, cornerRadius: clampedRadius)
+      configureLiquidGlass(
+        in: root,
+        variant: variant,
+        cornerRadius: clampedRadius,
+        params: params
+      )
     } else {
-      configureVisualEffectFallback(in: root, variant: variant, cornerRadius: clampedRadius)
+      configureVisualEffectFallback(
+        in: root,
+        variant: variant,
+        cornerRadius: clampedRadius
+      )
     }
 
     return root
+  }
+
+  private static func parseTokenizedTintColor(from params: [String: Any]?) -> (color: NSColor?, hasAlphaZero: Bool) {
+    guard
+      let r = (params?["tintR"] as? NSNumber)?.doubleValue,
+      let g = (params?["tintG"] as? NSNumber)?.doubleValue,
+      let b = (params?["tintB"] as? NSNumber)?.doubleValue,
+      let a = (params?["tintA"] as? NSNumber)?.doubleValue
+    else {
+      return (nil, false)
+    }
+    if a <= 0.0 {
+      return (nil, true)
+    }
+    let clampedA = min(1.0, max(0.0, a))
+    let color = NSColor(
+      displayP3Red: CGFloat(min(1.0, max(0.0, r))),
+      green: CGFloat(min(1.0, max(0.0, g))),
+      blue: CGFloat(min(1.0, max(0.0, b))),
+      alpha: CGFloat(clampedA)
+    )
+    return (color, false)
   }
 
   @available(macOS 26.0, *)
   private func configureLiquidGlass(
     in root: PassthroughGlassContainerView,
     variant: DriveGlassVariant,
-    cornerRadius: CGFloat
+    cornerRadius: CGFloat,
+    params: [String: Any]?
   ) {
     let container = NSGlassEffectContainerView(frame: root.bounds)
     container.autoresizingMask = [.width, .height]
@@ -84,33 +116,52 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
     innerContent.autoresizingMask = [.width, .height]
     glassView.contentView = innerContent
 
+    let highContrast = (params?["highContrast"] as? Bool) ?? false
+    let elevated = (params?["elevated"] as? Bool) ?? false
+    let parsedTint = Self.parseTokenizedTintColor(from: params)
+
     switch variant {
     case .sidebar:
       glassView.style = .regular
-      glassView.tintColor = nil
+      glassView.tintColor = parsedTint.hasAlphaZero ? nil : parsedTint.color
     case .toolbar:
       glassView.style = .regular
-      glassView.tintColor = NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark
-          ? NSColor(white: 0.14, alpha: 0.14)
-          : NSColor(white: 1.0, alpha: 0.16)
+      if let tokenized = parsedTint.color {
+        glassView.tintColor = tokenized
+      } else {
+        glassView.tintColor = NSColor(name: nil) { appearance in
+          let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+          let alpha: CGFloat = highContrast ? 0.90 : (isDark ? 0.19 : 0.15) + (elevated ? 0.03 : 0.0)
+          return isDark
+            ? NSColor(displayP3Red: 0.085, green: 0.095, blue: 0.122, alpha: alpha)
+            : NSColor(displayP3Red: 0.985, green: 0.990, blue: 1.0, alpha: alpha)
+        }
       }
     case .hud:
-      glassView.style = .clear
-      glassView.tintColor = NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark
-          ? NSColor(white: 0.10, alpha: 0.24)
-          : NSColor(white: 0.98, alpha: 0.24)
+      glassView.style = highContrast ? .regular : .clear
+      if let tokenized = parsedTint.color {
+        glassView.tintColor = tokenized
+      } else {
+        glassView.tintColor = NSColor(name: nil) { appearance in
+          let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+          let alpha: CGFloat = highContrast ? 0.90 : (isDark ? 0.24 : 0.19) + (elevated ? 0.03 : 0.0)
+          return isDark
+            ? NSColor(displayP3Red: 0.078, green: 0.088, blue: 0.115, alpha: alpha)
+            : NSColor(displayP3Red: 0.985, green: 0.990, blue: 1.0, alpha: alpha)
+        }
       }
     case .popover:
       glassView.style = .regular
-      glassView.tintColor = NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark
-          ? NSColor(white: 0.12, alpha: 0.20)
-          : NSColor(white: 1.0, alpha: 0.22)
+      if let tokenized = parsedTint.color {
+        glassView.tintColor = tokenized
+      } else {
+        glassView.tintColor = NSColor(name: nil) { appearance in
+          let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+          let alpha: CGFloat = highContrast ? 0.90 : (isDark ? 0.28 : 0.24) + (elevated ? 0.03 : 0.0)
+          return isDark
+            ? NSColor(displayP3Red: 0.092, green: 0.104, blue: 0.134, alpha: alpha)
+            : NSColor(displayP3Red: 0.990, green: 0.994, blue: 1.0, alpha: alpha)
+        }
       }
     }
 

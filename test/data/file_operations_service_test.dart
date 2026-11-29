@@ -296,7 +296,10 @@ void main() {
     });
 
     test('sibling preview includes hidden files and folders by ID', () {
-      expect(svc.siblingNamesExcluding({'a'})['p1'], containsAll(['b.mp4', 'Sub']));
+      expect(
+        svc.siblingNamesExcluding({'a'})['p1'],
+        containsAll(['b.mp4', 'Sub']),
+      );
       expect(svc.siblingNamesExcluding({'a'})['p1'], isNot(contains('a.mp4')));
       expect(svc.siblingNamesExcluding({'a', 'b'})['p1'], contains('Sub'));
     });
@@ -779,37 +782,34 @@ void main() {
       expect(drive.log.where((r) => r.method == 'GET'), hasLength(3));
     });
 
-    test(
-      'move replace recovers completed trash op and restores item if placement fails after restart',
-      () async {
-        // Batch where Op 1 (trash existing 'a' replacedBy 'b') finished before
-        // crash, while Op 2 (move 'b' into p2) was still pending.
-        final [trashId, moveId] = j.recordBatch('rep_batch', [
-          (
-            kind: OpKind.trash,
-            fileId: 'a',
-            before: const {'trashed': 0},
-            after: const {'trashed': 1, 'replacedBy': 'b'},
-          ),
-          (
-            kind: OpKind.move,
-            fileId: 'b',
-            before: const {'parent_id': 'p1'},
-            after: const {'parent_id': 'p2'},
-          ),
-        ]);
-        j.complete(trashId);
-        drive.items['a']!.trashed = true;
-        // 'b' disappeared on Drive before restart, so recovery fails Op 2 as gone.
-        drive.items.remove('b');
-        expect(moveId, greaterThan(trashId));
+    test('move replace recovers completed trash op and restores item if placement fails after restart', () async {
+      // Batch where Op 1 (trash existing 'a' replacedBy 'b') finished before
+      // crash, while Op 2 (move 'b' into p2) was still pending.
+      final [trashId, moveId] = j.recordBatch('rep_batch', [
+        (
+          kind: OpKind.trash,
+          fileId: 'a',
+          before: const {'trashed': 0},
+          after: const {'trashed': 1, 'replacedBy': 'b'},
+        ),
+        (
+          kind: OpKind.move,
+          fileId: 'b',
+          before: const {'parent_id': 'p1'},
+          after: const {'parent_id': 'p2'},
+        ),
+      ]);
+      j.complete(trashId);
+      drive.items['a']!.trashed = true;
+      // 'b' disappeared on Drive before restart, so recovery fails Op 2 as gone.
+      drive.items.remove('b');
+      expect(moveId, greaterThan(trashId));
 
-        build();
-        await svc.recoverAtLaunch();
-        await until(() => drive.items['a']!.trashed == false);
-        expect(drive.items['a']!.trashed, isFalse);
-      },
-    );
+      build();
+      await svc.recoverAtLaunch();
+      await until(() => drive.items['a']!.trashed == false);
+      expect(drive.items['a']!.trashed, isFalse);
+    });
 
     test(
       'replace rollback does not treat missing placement ops as landed',

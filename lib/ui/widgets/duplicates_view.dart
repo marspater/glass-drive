@@ -10,6 +10,7 @@ import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_toolbar.dart';
+import 'motion_scope.dart';
 
 /// Confidence tier for a duplicate group shown in [DuplicatesView].
 enum DuplicateTier {
@@ -88,6 +89,9 @@ class TrashConfirmItem {
   final bool isFolder;
 }
 
+/// Canonical alias for [TrashConfirmItem] used by shell modal hoisting.
+typedef TrashConfirmationItem = TrashConfirmItem;
+
 /// Explicit Liquid Glass confirmation dialog naming every file or folder
 /// before moving them to Google Drive Trash (never permanent delete).
 class TrashConfirmationDialog extends StatelessWidget {
@@ -119,11 +123,9 @@ class TrashConfirmationDialog extends StatelessWidget {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): onCancel,
-        const SingleActivator(LogicalKeyboardKey.enter): onConfirm,
-        const SingleActivator(LogicalKeyboardKey.numpadEnter): onConfirm,
       },
-      child: Focus(
-        autofocus: true,
+      child: Material(
+        type: MaterialType.transparency,
         child: Semantics(
           scopesRoute: true,
           explicitChildNodes: true,
@@ -152,21 +154,23 @@ class TrashConfirmationDialog extends StatelessWidget {
                               GlassRadii.control,
                             ),
                           ),
-                          child: Icon(
-                            Icons.delete_outline_rounded,
-                            size: 18,
-                            color: palette.statusAmber,
+                          child: ExcludeSemantics(
+                            child: Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                              color: palette.statusAmber,
+                            ),
                           ),
                         ),
                         const SizedBox(width: GlassSpace.md),
                         Expanded(
-                          child: Text(
-                            title,
-                            style: TextStyle(
-                              fontFamily: DriveGlassTheme.displayFont,
-                              fontSize: GlassType.title,
-                              fontWeight: FontWeight.w600,
-                              color: palette.textPrimary,
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              title,
+                              style: GlassText.title(
+                                color: palette.textPrimary,
+                              ),
                             ),
                           ),
                         ),
@@ -175,8 +179,7 @@ class TrashConfirmationDialog extends StatelessWidget {
                     const SizedBox(height: GlassSpace.smPlus),
                     Text(
                       summary,
-                      style: TextStyle(
-                        fontSize: GlassType.callout,
+                      style: GlassText.callout(
                         height: 1.4,
                         color: palette.textSecondary,
                       ),
@@ -213,12 +216,14 @@ class TrashConfirmationDialog extends StatelessWidget {
                               ),
                               child: Row(
                                 children: <Widget>[
-                                  Icon(
-                                    item.isFolder
-                                        ? Icons.folder_outlined
-                                        : Icons.insert_drive_file_outlined,
-                                    size: 15,
-                                    color: palette.textSecondary,
+                                  ExcludeSemantics(
+                                    child: Icon(
+                                      item.isFolder
+                                          ? Icons.folder_outlined
+                                          : Icons.insert_drive_file_outlined,
+                                      size: 15,
+                                      color: palette.textSecondary,
+                                    ),
                                   ),
                                   const SizedBox(width: GlassSpace.sm),
                                   Expanded(
@@ -230,9 +235,8 @@ class TrashConfirmationDialog extends StatelessWidget {
                                           item.name,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: GlassType.callout,
-                                            fontWeight: FontWeight.w500,
+                                          style: GlassText.callout(
+                                            weight: FontWeight.w500,
                                             color: palette.textPrimary,
                                           ),
                                         ),
@@ -241,8 +245,8 @@ class TrashConfirmationDialog extends StatelessWidget {
                                             item.path,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: GlassType.micro,
+                                            style: GlassText.micro(
+                                              weight: FontWeight.w400,
                                               color: palette.textTertiary,
                                             ),
                                           ),
@@ -253,11 +257,10 @@ class TrashConfirmationDialog extends StatelessWidget {
                                     const SizedBox(width: GlassSpace.sm),
                                     Text(
                                       formatBytes(item.sizeBytes),
-                                      style: DriveGlassTheme.tabularStyle
-                                          .copyWith(
-                                            fontSize: GlassType.caption,
-                                            color: palette.textSecondary,
-                                          ),
+                                      style: GlassText.caption(
+                                        color: palette.textSecondary,
+                                        tabular: true,
+                                      ),
                                     ),
                                   ],
                                 ],
@@ -271,10 +274,9 @@ class TrashConfirmationDialog extends StatelessWidget {
                       const SizedBox(height: GlassSpace.sm),
                       Text(
                         'Total space moved to Trash: ${formatBytes(totalBytes)}',
-                        style: DriveGlassTheme.tabularStyle.copyWith(
-                          fontSize: GlassType.caption,
-                          fontWeight: FontWeight.w600,
+                        style: GlassText.captionStrong(
                           color: palette.textSecondary,
+                          tabular: true,
                         ),
                       ),
                     ],
@@ -288,6 +290,7 @@ class TrashConfirmationDialog extends StatelessWidget {
                           key: const Key('trash_confirm_cancel'),
                           label: 'Cancel',
                           borderless: true,
+                          action: true,
                           onTap: onCancel,
                         ),
                         GlassPill(
@@ -321,6 +324,7 @@ class DuplicatesView extends StatefulWidget {
     required this.hostBridge,
     required this.groups,
     required this.onMoveToTrash,
+    this.onRequestTrashConfirmation,
     this.isLoading = false,
     this.isRescanning = false,
     this.trashProgress,
@@ -336,6 +340,11 @@ class DuplicatesView extends StatefulWidget {
   final HostPlatformBridge hostBridge;
   final List<DuplicateGroupItem> groups;
   final Future<void> Function(List<String> fileIds) onMoveToTrash;
+  final Future<bool> Function({
+    required String title,
+    required List<TrashConfirmationItem> items,
+  })?
+  onRequestTrashConfirmation;
   final bool isLoading;
   final bool isRescanning;
   final ({int done, int total, String label})? trashProgress;
@@ -345,7 +354,7 @@ class DuplicatesView extends StatefulWidget {
   final VoidCallback? onSyncNow;
   final void Function(DuplicateGroupItem group)? onVerifyHash;
 
-  /// Opens (plays) the file of a double-clicked row.
+  /// Opens (plays) the file of a double-clicked row or keyboard Open button.
   final void Function(String fileId)? onOpenFile;
   final double topInset;
 
@@ -436,17 +445,40 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     if (files.isEmpty || !files.every((f) => _eligibleIds.contains(f.id))) {
       return;
     }
+    final items = <TrashConfirmItem>[
+      for (final f in files)
+        TrashConfirmItem(
+          id: f.id,
+          name: f.name,
+          sizeBytes: f.sizeBytes,
+          path: f.relPath,
+        ),
+    ];
+    final hostConfirm = widget.onRequestTrashConfirmation;
+    if (hostConfirm != null) {
+      unawaited(_confirmViaHost(hostConfirm, items));
+      return;
+    }
     setState(() {
-      _pendingConfirmItems = <TrashConfirmItem>[
-        for (final f in files)
-          TrashConfirmItem(
-            id: f.id,
-            name: f.name,
-            sizeBytes: f.sizeBytes,
-            path: f.relPath,
-          ),
-      ];
+      _pendingConfirmItems = items;
     });
+  }
+
+  Future<void> _confirmViaHost(
+    Future<bool> Function({
+      required String title,
+      required List<TrashConfirmationItem> items,
+    })
+    hostConfirm,
+    List<TrashConfirmItem> items,
+  ) async {
+    if (_trashing) return;
+    final confirmed = await hostConfirm(
+      title: 'Move to Google Drive Trash?',
+      items: items,
+    );
+    if (!confirmed || !mounted) return;
+    await _executeTrashItems(items);
   }
 
   void _requestTrashSelected() {
@@ -464,13 +496,15 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   Future<void> _confirmTrash() async {
     final items = _pendingConfirmItems;
     if (items == null || items.isEmpty || _trashing) return;
+    setState(() => _pendingConfirmItems = null);
+    await _executeTrashItems(items);
+  }
+
+  Future<void> _executeTrashItems(List<TrashConfirmItem> items) async {
+    if (items.isEmpty || _trashing) return;
     final ids = <String>[for (final i in items) i.id];
-    if (!ids.every(_eligibleIds.contains)) {
-      setState(() => _pendingConfirmItems = null);
-      return;
-    }
+    if (!ids.every(_eligibleIds.contains)) return;
     setState(() {
-      _pendingConfirmItems = null;
       _selectedForTrash.removeAll(ids);
       _trashing = true;
     });
@@ -485,7 +519,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
       switch (tier) {
         DuplicateTier.confirmedIdentical => palette.statusGreen,
         DuplicateTier.probable => palette.statusAmber,
-        DuplicateTier.visuallySimilar => palette.accent,
+        DuplicateTier.visuallySimilar => palette.accentText,
       };
 
   @override
@@ -493,6 +527,8 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     final palette = DriveGlassPalette.of(context);
     final groups = _filteredGroups;
     final pending = _pendingConfirmItems;
+    final showProgress =
+        widget.isRescanning || widget.trashProgress != null || _trashing;
 
     return Stack(
       children: <Widget>[
@@ -517,12 +553,12 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       _buildHeader(palette),
-                      if (widget.isRescanning ||
-                          widget.trashProgress != null ||
-                          _trashing) ...<Widget>[
-                        const SizedBox(height: GlassSpace.sm),
-                        _buildProgressStrip(palette),
-                      ],
+                      Padding(
+                        padding: EdgeInsets.only(
+                          top: showProgress ? GlassSpace.sm : 0,
+                        ),
+                        child: _buildProgressStrip(palette, showProgress),
+                      ),
                       const SizedBox(height: GlassSpace.md),
                       _buildReclaimableBanner(palette, groups),
                       const SizedBox(height: GlassSpace.md),
@@ -533,12 +569,15 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                 ),
               ),
               if (widget.isLoading)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: CircularProgressIndicator(
-                      key: Key('duplicates_loading'),
-                    ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    GlassSpace.lgPlus,
+                    0,
+                    GlassSpace.lgPlus,
+                    GlassSpace.xxl * 2,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: _buildLoadingSkeleton(palette),
                   ),
                 )
               else if (groups.isEmpty)
@@ -565,18 +604,19 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             ],
           ),
         ),
-        if (pending != null)
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => setState(() => _pendingConfirmItems = null),
-              child: ColoredBox(
-                color: GlassMedia.scrimSoft,
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(GlassSpace.xl),
-                    child: GestureDetector(
-                      onTap: () {},
+        Positioned.fill(
+          child: GlassModalHost(
+            modal: pending == null
+                ? null
+                : GlassModalScrim(
+                    key: const ValueKey<String>(
+                      'duplicates_trash_confirm_modal',
+                    ),
+                    semanticLabel: 'Move to Google Drive Trash?',
+                    onDismiss: () =>
+                        setState(() => _pendingConfirmItems = null),
+                    child: Padding(
+                      padding: const EdgeInsets.all(GlassSpace.xl),
                       child: TrashConfirmationDialog(
                         hostBridge: widget.hostBridge,
                         items: pending,
@@ -586,11 +626,70 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                       ),
                     ),
                   ),
-                ),
-              ),
-            ),
           ),
+        ),
       ],
+    );
+  }
+
+  Widget _buildLoadingSkeleton(DriveGlassPalette palette) {
+    Widget groupSkeleton() => Container(
+      padding: const EdgeInsets.all(GlassSpace.lg),
+      decoration: ShapeDecoration(
+        color: palette.cardSurface,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(GlassRadii.card),
+          side: BorderSide(
+            color: palette.hairlineBorder,
+            width: GlassControl.hairline,
+          ),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              GlassShimmerBox(
+                width: 120,
+                height: 20,
+                borderRadius: BorderRadius.circular(GlassRadii.pill),
+              ),
+              const SizedBox(width: GlassSpace.sm),
+              GlassShimmerBox(
+                width: 150,
+                height: 14,
+                borderRadius: BorderRadius.circular(GlassRadii.badge),
+              ),
+            ],
+          ),
+          const SizedBox(height: GlassSpace.md),
+          GlassShimmerBox(
+            height: 52,
+            borderRadius: BorderRadius.circular(GlassRadii.control),
+          ),
+          const SizedBox(height: GlassSpace.xsPlus),
+          GlassShimmerBox(
+            height: 52,
+            borderRadius: BorderRadius.circular(GlassRadii.control),
+          ),
+        ],
+      ),
+    );
+
+    return Semantics(
+      key: const Key('duplicates_loading'),
+      label: 'Scanning for duplicate files',
+      child: ExcludeSemantics(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            groupSkeleton(),
+            const SizedBox(height: GlassSpace.md),
+            groupSkeleton(),
+          ],
+        ),
+      ),
     );
   }
 
@@ -598,78 +697,76 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     final freshness = widget.lastSynced != null && widget.lastSynced!.isNotEmpty
         ? 'Last synced ${formatIsoDateTime(widget.lastSynced)}'
         : 'Read from local index (0 bytes downloaded)';
-    return Semantics(
-      header: true,
-      child: Wrap(
-        spacing: GlassSpace.md,
-        runSpacing: GlassSpace.sm,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: <Widget>[
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
+    return Wrap(
+      spacing: GlassSpace.md,
+      runSpacing: GlassSpace.sm,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Semantics(
+              header: true,
+              child: Text(
                 'Duplicates',
                 key: const Key('duplicates_title'),
-                style: TextStyle(
-                  fontFamily: DriveGlassTheme.displayFont,
-                  fontSize: GlassType.display,
-                  fontWeight: FontWeight.w700,
-                  color: palette.textPrimary,
-                ),
+                style: GlassText.display(color: palette.textPrimary),
               ),
-              const SizedBox(height: GlassSpace.xxs),
-              Text(
-                '$freshness${widget.scanElapsedMs != null ? ' · Scanned in ${widget.scanElapsedMs}ms' : ''}',
-                key: const Key('duplicates_freshness'),
-                style: TextStyle(
-                  fontSize: GlassType.callout,
-                  color: palette.textTertiary,
-                ),
+            ),
+            const SizedBox(height: GlassSpace.xxs),
+            Text(
+              '$freshness${widget.scanElapsedMs != null ? ' · Scanned in ${widget.scanElapsedMs}ms' : ''}',
+              key: const Key('duplicates_freshness'),
+              style: GlassText.callout(
+                color: palette.textTertiary,
+                tabular: true,
               ),
-            ],
-          ),
-          Wrap(
-            spacing: GlassSpace.sm,
-            runSpacing: GlassSpace.xs,
-            children: <Widget>[
-              if (_selectedForTrash.isNotEmpty)
-                GlassPill(
-                  key: const Key('duplicates_trash_selected'),
-                  icon: Icons.delete_outline_rounded,
-                  label: (_trashing || widget.trashProgress != null)
-                      ? 'Moving to Trash…'
-                      : 'Move ${_selectedForTrash.length} to Trash…',
-                  tint: palette.statusRed,
-                  onTap: (_trashing || widget.trashProgress != null)
-                      ? null
-                      : _requestTrashSelected,
-                ),
-              if (widget.onRescan != null)
-                GlassPill(
-                  key: const Key('duplicates_rescan'),
-                  icon: Icons.refresh_rounded,
-                  label: widget.isRescanning ? 'Rescanning…' : 'Rescan Index',
-                  active: widget.isRescanning,
-                  onTap: widget.isRescanning ? null : widget.onRescan,
-                ),
-              if (widget.onSyncNow != null)
-                GlassPill(
-                  key: const Key('duplicates_sync_now'),
-                  icon: Icons.sync_rounded,
-                  label: 'Sync Now',
-                  onTap: widget.onSyncNow,
-                ),
-            ],
-          ),
-        ],
-      ),
+            ),
+          ],
+        ),
+        Wrap(
+          spacing: GlassSpace.sm,
+          runSpacing: GlassSpace.xs,
+          children: <Widget>[
+            if (_selectedForTrash.isNotEmpty)
+              GlassPill(
+                key: const Key('duplicates_trash_selected'),
+                icon: Icons.delete_outline_rounded,
+                label: (_trashing || widget.trashProgress != null)
+                    ? 'Moving to Trash…'
+                    : 'Move ${_selectedForTrash.length} to Trash…',
+                tint: palette.statusRed,
+                action: true,
+                onTap: (_trashing || widget.trashProgress != null)
+                    ? null
+                    : _requestTrashSelected,
+              ),
+            if (widget.onRescan != null)
+              GlassPill(
+                key: const Key('duplicates_rescan'),
+                icon: Icons.refresh_rounded,
+                label: widget.isRescanning ? 'Rescanning…' : 'Rescan Index',
+                action: true,
+                onTap: widget.isRescanning ? null : widget.onRescan,
+              ),
+            if (widget.onSyncNow != null)
+              GlassPill(
+                key: const Key('duplicates_sync_now'),
+                icon: Icons.sync_rounded,
+                label: 'Sync Now',
+                action: true,
+                onTap: widget.onSyncNow,
+              ),
+          ],
+        ),
+      ],
     );
   }
 
-  Widget _buildProgressStrip(DriveGlassPalette palette) {
+  Widget _buildProgressStrip(DriveGlassPalette palette, bool visible) {
     final tp = widget.trashProgress;
+    final isTrash = tp != null || _trashing;
     final label = tp != null
         ? tp.label
         : (_trashing
@@ -678,73 +775,13 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     final double? value = tp != null && tp.total > 0
         ? (tp.done / tp.total).clamp(0.0, 1.0)
         : null;
-    return Container(
+    return GlassProgressStrip(
       key: const Key('duplicates_progress_strip'),
-      padding: const EdgeInsets.symmetric(
-        horizontal: GlassSpace.md,
-        vertical: GlassSpace.sm,
-      ),
-      decoration: BoxDecoration(
-        color: palette.cardSurface,
-        borderRadius: BorderRadius.circular(GlassRadii.control),
-        border: Border.all(
-          color: palette.hairlineBorder,
-          width: GlassControl.hairline,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              SizedBox(
-                width: 13,
-                height: 13,
-                child: CircularProgressIndicator(
-                  strokeWidth: 1.8,
-                  color: tp != null || _trashing
-                      ? palette.statusRed
-                      : palette.accent,
-                ),
-              ),
-              const SizedBox(width: GlassSpace.sm),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: GlassType.caption,
-                    fontWeight: FontWeight.w500,
-                    color: palette.textSecondary,
-                  ),
-                ),
-              ),
-              if (value != null)
-                Text(
-                  '${(value * 100).round()}%',
-                  style: DriveGlassTheme.tabularStyle.copyWith(
-                    fontSize: GlassType.caption,
-                    fontWeight: FontWeight.w600,
-                    color: palette.textPrimary,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: GlassSpace.xsPlus),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(GlassRadii.pill),
-            child: LinearProgressIndicator(
-              value: value,
-              minHeight: 4,
-              backgroundColor: palette.controlSurface,
-              color: tp != null || _trashing
-                  ? palette.statusRed
-                  : palette.accent,
-            ),
-          ),
-        ],
-      ),
+      visible: visible,
+      label: label,
+      progress: value,
+      icon: isTrash ? Icons.delete_outline_rounded : Icons.sync_rounded,
+      accentColor: isTrash ? palette.statusRed : palette.accent,
     );
   }
 
@@ -760,12 +797,14 @@ class _DuplicatesViewState extends State<DuplicatesView> {
       child: Container(
         key: const Key('duplicates_reclaimable_banner'),
         padding: const EdgeInsets.all(GlassSpace.lg),
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: palette.cardSurface,
-          borderRadius: BorderRadius.circular(GlassRadii.card),
-          border: Border.all(
-            color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(GlassRadii.card),
+            side: BorderSide(
+              color: palette.hairlineBorder,
+              width: GlassControl.hairline,
+            ),
           ),
         ),
         child: Column(
@@ -780,10 +819,12 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     color: palette.accentSoft,
                     borderRadius: BorderRadius.circular(GlassRadii.control),
                   ),
-                  child: Icon(
-                    Icons.copy_all_rounded,
-                    size: 20,
-                    color: palette.accent,
+                  child: ExcludeSemantics(
+                    child: Icon(
+                      Icons.copy_all_rounded,
+                      size: 20,
+                      color: palette.accentText,
+                    ),
                   ),
                 ),
                 const SizedBox(width: GlassSpace.md),
@@ -794,11 +835,10 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                       Text(
                         formatBytes(reclaimable),
                         key: const Key('duplicates_reclaimable_bytes'),
-                        style: DriveGlassTheme.tabularStyle.copyWith(
-                          fontFamily: DriveGlassTheme.displayFont,
-                          fontSize: GlassType.headline,
-                          fontWeight: FontWeight.w700,
+                        style: GlassText.headline(
+                          weight: FontWeight.w700,
                           color: palette.textPrimary,
+                          tabular: true,
                         ),
                       ),
                       Text(
@@ -806,9 +846,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                         '${groups.length == 1 ? 'group' : 'groups'} '
                         '(${formatIntWithCommas(redundantCount)} redundant '
                         '${redundantCount == 1 ? 'file' : 'files'})',
-                        style: TextStyle(
-                          fontSize: GlassType.callout,
+                        style: GlassText.callout(
                           color: palette.textSecondary,
+                          tabular: true,
                         ),
                       ),
                     ],
@@ -819,10 +859,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             const SizedBox(height: GlassSpace.sm),
             Text(
               'Files are never auto-deleted — every removal goes to Trash after confirmation.',
-              style: TextStyle(
-                fontSize: GlassType.caption,
-                color: palette.textTertiary,
-              ),
+              style: GlassText.caption(color: palette.textTertiary),
             ),
           ],
         ),
@@ -843,6 +880,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
         GlassPill(
           key: const Key('dup_filter_all'),
           chip: true,
+          action: true,
           active: _activeFilter == null,
           label: 'All (${widget.groups.length})',
           onTap: () => setState(() => _activeFilter = null),
@@ -851,6 +889,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           GlassPill(
             key: Key('dup_filter_${tier.name}'),
             chip: true,
+            action: true,
             active: _activeFilter == tier,
             label: '${tier.label} (${_countForTier(tier)})',
             onTap: () => setState(
@@ -861,7 +900,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           GlassPill(
             key: const Key('dup_select_all_redundant'),
             chip: true,
+            action: true,
             active: allSelected,
+            toggled: allSelected,
             icon: allSelected
                 ? Icons.deselect_rounded
                 : Icons.select_all_rounded,
@@ -893,12 +934,14 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     return Container(
       key: Key('dup_group_${group.id}'),
       padding: const EdgeInsets.all(GlassSpace.lg),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: palette.cardSurface,
-        borderRadius: BorderRadius.circular(GlassRadii.card),
-        border: Border.all(
-          color: palette.hairlineBorder,
-          width: GlassControl.hairline,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(GlassRadii.card),
+          side: BorderSide(
+            color: palette.hairlineBorder,
+            width: GlassControl.hairline,
+          ),
         ),
       ),
       child: Column(
@@ -930,21 +973,16 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     ),
                     child: Text(
                       group.tier.label,
-                      style: TextStyle(
-                        fontSize: GlassType.caption,
-                        fontWeight: FontWeight.w600,
-                        color: tierColor,
-                      ),
+                      style: GlassText.captionStrong(color: tierColor),
                     ),
                   ),
                   Text(
                     group.tier == DuplicateTier.confirmedIdentical
                         ? '${group.files.length} copies · Save ${formatBytes(group.reclaimableBytes)}'
                         : '${group.files.length} candidates · Verify before cleanup',
-                    style: DriveGlassTheme.tabularStyle.copyWith(
-                      fontSize: GlassType.callout,
-                      fontWeight: FontWeight.w600,
+                    style: GlassText.calloutStrong(
                       color: palette.textPrimary,
+                      tabular: true,
                     ),
                   ),
                 ],
@@ -957,6 +995,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     GlassPill(
                       key: Key('dup_verify_hash_${group.id}'),
                       chip: true,
+                      action: true,
                       icon: Icons.fingerprint_rounded,
                       label: group.hashVerificationQueued
                           ? 'Hash Check Queued'
@@ -970,6 +1009,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     GlassPill(
                       key: Key('dup_trash_group_${group.id}'),
                       chip: true,
+                      action: true,
                       icon: Icons.delete_outline_rounded,
                       label: _trashing ? 'Moving to Trash…' : 'Move to Trash…',
                       tint: palette.statusRed,
@@ -990,10 +1030,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             const SizedBox(height: GlassSpace.xsPlus),
             Text(
               'Keeper reason: $keeperReason',
-              style: TextStyle(
-                fontSize: GlassType.caption,
-                color: palette.textSecondary,
-              ),
+              style: GlassText.caption(color: palette.textSecondary),
             ),
           ],
           const SizedBox(height: GlassSpace.smPlus),
@@ -1009,6 +1046,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   Widget _buildFileRow(DriveGlassPalette palette, DuplicateFileItem file) {
     final selected = _selectedForTrash.contains(file.id);
     final isKeeper = file.isRecommendedKeeper;
+    final eligible = _eligibleIds.contains(file.id);
     return Semantics(
       label:
           '${file.name}, ${formatBytes(file.sizeBytes)}, ${isKeeper ? 'recommended keeper' : (selected ? 'selected for trash' : 'duplicate copy')}',
@@ -1032,23 +1070,18 @@ class _DuplicatesViewState extends State<DuplicatesView> {
         ),
         child: Row(
           children: <Widget>[
-            GlassPressable(
+            GlassCheckbox(
               key: Key('dup_select_${file.id}'),
-              tooltip: !_eligibleIds.contains(file.id)
+              value: selected,
+              tooltip: !eligible
                   ? 'Keeper or unverified file'
                   : selected
                   ? 'Deselect for Trash'
                   : 'Select to Move to Trash',
-              onTap: _eligibleIds.contains(file.id)
-                  ? () => _toggleFileSelection(file.id)
-                  : null,
-              builder: (_, _, _) => Icon(
-                selected
-                    ? Icons.check_box_rounded
-                    : Icons.check_box_outline_blank_rounded,
-                size: 18,
-                color: selected ? palette.accent : palette.textTertiary,
-              ),
+              semanticLabel: !eligible
+                  ? '${file.name}, keeper or unverified file, cannot select for Trash'
+                  : 'Select ${file.name} to move to Trash',
+              onChanged: eligible ? (_) => _toggleFileSelection(file.id) : null,
             ),
             const SizedBox(width: GlassSpace.smPlus),
             Expanded(
@@ -1071,9 +1104,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                           file.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: GlassType.body,
-                            fontWeight: FontWeight.w500,
+                          style: GlassText.bodyMedium(
                             color: palette.textPrimary,
                           ),
                         ),
@@ -1082,7 +1113,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                             key: Key('dup_keeper_badge_${file.id}'),
                             padding: const EdgeInsets.symmetric(
                               horizontal: GlassSpace.xsPlus,
-                              vertical: 1,
+                              vertical: GlassSpace.xxs,
                             ),
                             decoration: BoxDecoration(
                               color: palette.statusGreen.withValues(
@@ -1097,9 +1128,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                                       file.keeperReason!.isNotEmpty
                                   ? 'Keep · ${file.keeperReason}'
                                   : 'Recommended Keeper',
-                              style: TextStyle(
-                                fontSize: GlassType.micro,
-                                fontWeight: FontWeight.w600,
+                              style: GlassText.micro(
                                 color: palette.statusGreen,
                               ),
                             ),
@@ -1119,9 +1148,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                       ].join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: DriveGlassTheme.tabularStyle.copyWith(
-                        fontSize: GlassType.caption,
+                      style: GlassText.caption(
                         color: palette.textSecondary,
+                        tabular: true,
                       ),
                     ),
                   ],
@@ -1160,8 +1189,22 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                   child: Icon(
                     Icons.label_rounded,
                     size: 14,
-                    color: palette.accent,
+                    color: palette.accentText,
                   ),
+                ),
+              ),
+            if (widget.onOpenFile != null)
+              Padding(
+                padding: const EdgeInsets.only(left: GlassSpace.xs),
+                child: GlassPill(
+                  key: Key('dup_open_btn_${file.id}'),
+                  chip: true,
+                  borderless: true,
+                  action: true,
+                  icon: Icons.open_in_new_rounded,
+                  tooltip: 'Open ${file.name}',
+                  semanticLabel: 'Open ${file.name}',
+                  onTap: () => widget.onOpenFile!(file.id),
                 ),
               ),
           ],
@@ -1177,40 +1220,37 @@ class _DuplicatesViewState extends State<DuplicatesView> {
         constraints: const BoxConstraints(maxWidth: 380),
         child: Padding(
           padding: const EdgeInsets.all(GlassSpace.xxl),
-          child: Column(
-            key: const Key('duplicates_empty_state'),
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(
-                Icons.verified_rounded,
-                size: 40,
-                color: palette.statusGreen,
-              ),
-              const SizedBox(height: GlassSpace.md),
-              Text(
-                filtered
-                    ? 'No ${_activeFilter!.label.toLowerCase()} duplicates'
-                    : 'No duplicates found',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: DriveGlassTheme.displayFont,
-                  fontSize: GlassType.headline,
-                  fontWeight: FontWeight.w600,
-                  color: palette.textPrimary,
+          child: Semantics(
+            liveRegion: true,
+            child: Column(
+              key: const Key('duplicates_empty_state'),
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ExcludeSemantics(
+                  child: Icon(
+                    Icons.verified_rounded,
+                    size: 40,
+                    color: palette.statusGreen,
+                  ),
                 ),
-              ),
-              const SizedBox(height: GlassSpace.xsPlus),
-              Text(
-                filtered
-                    ? 'Switch to All to inspect other duplicate confidence tiers.'
-                    : 'Your indexed Google Drive library has no duplicate files right now.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: GlassType.body,
-                  color: palette.textSecondary,
+                const SizedBox(height: GlassSpace.md),
+                Text(
+                  filtered
+                      ? 'No ${_activeFilter!.label.toLowerCase()} duplicates'
+                      : 'No duplicates found',
+                  textAlign: TextAlign.center,
+                  style: GlassText.headline(color: palette.textPrimary),
                 ),
-              ),
-            ],
+                const SizedBox(height: GlassSpace.xsPlus),
+                Text(
+                  filtered
+                      ? 'Switch to All to inspect other duplicate confidence tiers.'
+                      : 'Your indexed Google Drive library has no duplicate files right now.',
+                  textAlign: TextAlign.center,
+                  style: GlassText.body(color: palette.textSecondary),
+                ),
+              ],
+            ),
           ),
         ),
       ),

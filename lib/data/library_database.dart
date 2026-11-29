@@ -421,46 +421,62 @@ class LibraryDatabase {
               'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 ORDER BY name COLLATE NOCASE',
               [targetFolder],
             );
-            for (final sf in subRows) {
-              final sfId = sf['id'] as String;
-              final sfName = sf['name'] as String;
-              final prefix = (sf['rel_path'] as String?) ?? '';
-              final subtreePrefix = '$prefix/';
+            if (subRows.isNotEmpty) {
+              // One query per kind instead of two per subfolder; a file counts
+              // when it is a direct child or its rel_path sits under the folder.
+              const subtreeJoin =
+                  'folders sf JOIN files f ON (f.parent_id = sf.id OR '
+                  "(f.rel_path != '' AND "
+                  "instr(f.rel_path, COALESCE(sf.rel_path, '') || '/') = 1))";
+              const subfolderWhere =
+                  'sf.parent_id = ? AND sf.in_my_drive = 1 AND sf.trashed = 0 '
+                  'AND f.in_my_drive = 1';
+              final countBySubfolder = <String, int>{};
+              for (final r in db.select(
+                'SELECT sf.id AS sf_id, COUNT(f.id) AS c FROM $subtreeJoin '
+                'WHERE $subfolderWhere AND $live GROUP BY sf.id',
+                [targetFolder],
+              )) {
+                countBySubfolder[r['sf_id'] as String] = (r['c'] as int?) ?? 0;
+              }
 
-              final cntRow = db.select(
-                'SELECT COUNT(*) AS c FROM files f '
-                "WHERE f.in_my_drive = 1 AND $live AND (f.parent_id = ? OR (f.rel_path != '' AND instr(f.rel_path, ?) = 1))",
-                [sfId, subtreePrefix],
-              ).first;
-              final cnt = (cntRow['c'] as int?) ?? 0;
-
-              {
-                final previewRows = db.select(
-                  'SELECT f.id FROM $_fileFrom '
-                  "WHERE f.in_my_drive = 1 AND $live AND $_thumbStatus = 'ok' "
-                  "AND (f.parent_id = ? OR (f.rel_path != '' AND instr(f.rel_path, ?) = 1)) "
-                  'ORDER BY f.modified_time DESC LIMIT 4',
-                  [sfId, subtreePrefix],
+              final previewsBySubfolder = <String, List<String>>{};
+              for (final r in db.select(
+                'SELECT sf_id, file_id FROM ('
+                'SELECT sf.id AS sf_id, f.id AS file_id, ROW_NUMBER() OVER '
+                '(PARTITION BY sf.id ORDER BY f.modified_time DESC) AS rn '
+                'FROM $subtreeJoin LEFT JOIN file_local l ON l.file_id = f.id '
+                "WHERE $subfolderWhere AND $live AND $_thumbStatus = 'ok'"
+                ') WHERE rn <= 4 ORDER BY sf_id, rn',
+                [targetFolder],
+              )) {
+                (previewsBySubfolder[r['sf_id'] as String] ??= <String>[]).add(
+                  r['file_id'] as String,
                 );
+              }
+
+              for (final sf in subRows) {
+                final sfId = sf['id'] as String;
+                final sfName = sf['name'] as String;
+                final prefix = (sf['rel_path'] as String?) ?? '';
                 subfolders.add(
                   SubfolderCard(
                     id: sfId,
                     name: sfName,
                     relPath: prefix,
-                    videoCount: cnt,
+                    videoCount: countBySubfolder[sfId] ?? 0,
                     modifiedTime: (sf['modified_time'] as String?) ?? '',
-                    previewVideoIds: <String>[
-                      for (final r in previewRows) r['id'] as String,
-                    ],
+                    previewVideoIds:
+                        previewsBySubfolder[sfId] ?? const <String>[],
                   ),
                 );
               }
+              subfolders.sort(
+                (a, b) => query.sort == VideoSort.nameDesc
+                    ? compareNatural(b.name, a.name)
+                    : compareNatural(a.name, b.name),
+              );
             }
-            subfolders.sort(
-              (a, b) => query.sort == VideoSort.nameDesc
-                  ? compareNatural(b.name, a.name)
-                  : compareNatural(a.name, b.name),
-            );
           }
         }
 
@@ -501,30 +517,38 @@ class LibraryDatabase {
               ];
               if (!isSearching) {
                 // Only the folder that was trashed, not the folders inside it.
-                for (final sf in db.select(
+                final trashSubRows = db.select(
                   'SELECT id, name, rel_path, modified_time FROM folders WHERE trashed = 1 '
                   'AND (parent_id IS NULL OR parent_id NOT IN '
                   '(SELECT id FROM folders WHERE trashed = 1)) '
                   'ORDER BY name COLLATE NOCASE',
-                )) {
-                  final prefix = (sf['rel_path'] as String?) ?? '';
-                  final cnt =
-                      (db.select(
-                            'SELECT COUNT(*) AS c FROM files f '
-                            "WHERE f.parent_id = ? OR (f.rel_path != '' AND instr(f.rel_path, ?) = 1)",
-                            [sf['id'], '$prefix/'],
-                          ).first['c']
-                          as int?) ??
-                      0;
-                  subfolders.add(
-                    SubfolderCard(
-                      id: sf['id'] as String,
-                      name: sf['name'] as String,
-                      relPath: prefix,
-                      videoCount: cnt,
-                      modifiedTime: (sf['modified_time'] as String?) ?? '',
-                    ),
-                  );
+                );
+                if (trashSubRows.isNotEmpty) {
+                  final trashCounts = <String, int>{};
+                  // Same predicate as the old per-folder count, in one query.
+                  for (final r in db.select(
+                    'SELECT sf.id AS sf_id, COUNT(f.id) AS c FROM folders sf '
+                    'JOIN files f ON (f.parent_id = sf.id OR '
+                    "(f.rel_path != '' AND "
+                    "instr(f.rel_path, COALESCE(sf.rel_path, '') || '/') = 1)) "
+                    'WHERE sf.trashed = 1 AND (sf.parent_id IS NULL OR '
+                    'sf.parent_id NOT IN (SELECT id FROM folders WHERE trashed = 1)) '
+                    'GROUP BY sf.id',
+                  )) {
+                    trashCounts[r['sf_id'] as String] = (r['c'] as int?) ?? 0;
+                  }
+                  for (final sf in trashSubRows) {
+                    final sfId = sf['id'] as String;
+                    subfolders.add(
+                      SubfolderCard(
+                        id: sfId,
+                        name: sf['name'] as String,
+                        relPath: (sf['rel_path'] as String?) ?? '',
+                        videoCount: trashCounts[sfId] ?? 0,
+                        modifiedTime: (sf['modified_time'] as String?) ?? '',
+                      ),
+                    );
+                  }
                 }
               }
             case LibraryScope.recentlyWatched:

@@ -11,8 +11,8 @@ import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
-import 'smart_folder_dialog.dart'
-    show colorLabelDisplayName, colorLabelSwatch, kColorLabelNames;
+import 'main_pane_header.dart' show PopupTriggerFocusRing;
+import 'motion_scope.dart';
 import 'thumbnail_image.dart';
 
 /// Collapsible, resizable right-side Liquid Glass Preview & Organize Panel.
@@ -148,7 +148,10 @@ class _PreviewPanelState extends State<PreviewPanel> {
                 GlassSurface(
                   key: const Key('preview_panel_surface'),
                   hostBridge: widget.hostBridge,
-                  variant: GlassVariant.sidebar,
+                  // Floats over the grid like FileDetailsPanel (UI-02/UI-12);
+                  // only the window-edge sidebar takes the sidebar variant.
+                  variant: GlassVariant.popover,
+                  elevated: true,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
@@ -182,6 +185,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                                   ),
                                   child: selectedFiles.length == 1
                                       ? _buildSingleFileBody(
+                                          context,
                                           selectedFiles.first,
                                           palette,
                                         )
@@ -197,7 +201,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   top: GlassRadii.panel,
                   bottom: GlassRadii.panel,
                   left: 0,
-                  width: 8,
+                  width: GlassControl.resizeHandleWidth,
                   child: _PreviewResizeHandle(
                     palette: palette,
                     currentWidth: panelWidth,
@@ -218,8 +222,13 @@ class _PreviewPanelState extends State<PreviewPanel> {
     );
   }
 
-  Widget _buildSingleFileBody(DriveFile file, DriveGlassPalette palette) {
+  Widget _buildSingleFileBody(
+    BuildContext context,
+    DriveFile file,
+    DriveGlassPalette palette,
+  ) {
     final controller = widget.controller;
+    final reduced = MotionScope.isReduced(context);
     final dimensions = (file.width > 0 && file.height > 0)
         ? '${file.width} × ${file.height}${file.resolutionLabel.isNotEmpty ? ' (${file.resolutionLabel})' : ''}'
         : null;
@@ -227,10 +236,14 @@ class _PreviewPanelState extends State<PreviewPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        ClipRRect(
-          borderRadius: BorderRadius.circular(GlassRadii.menu),
+        ClipPath(
+          clipper: ShapeBorderClipper(
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(GlassRadii.menu),
+            ),
+          ),
           child: AspectRatio(
-            aspectRatio: 16 / 9,
+            aspectRatio: 16 / 10,
             child: file.isVideo || file.isImage
                 ? ThumbnailImage(
                     thumbsDirPath: controller.libraryService.thumbsDirPath,
@@ -244,7 +257,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     child: Center(
                       child: Icon(
                         fileTypeIcon(file.mimeType),
-                        size: 44,
+                        size: GlassControl.iconPreview,
                         color: palette.textTertiary,
                       ),
                     ),
@@ -261,50 +274,49 @@ class _PreviewPanelState extends State<PreviewPanel> {
                 key: const Key('preview_panel_file_name'),
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: DriveGlassTheme.displayFont,
-                  fontSize: GlassType.title,
-                  fontWeight: FontWeight.w600,
-                  color: palette.textPrimary,
-                ),
+                style: GlassText.title(color: palette.textPrimary),
               ),
             ),
             const SizedBox(width: GlassSpace.xsPlus),
-            Semantics(
-              button: true,
-              toggled: file.starred,
-              label: file.starred
+            GlassPressable(
+              key: const Key('preview_star_button'),
+              semanticLabel: file.starred
                   ? 'Remove from Favorites'
                   : 'Add to Favorites',
-              child: GlassPressable(
-                key: const Key('preview_star_button'),
-                tooltip: file.starred
-                    ? 'Remove from Favorites (Drive Star)'
-                    : 'Add to Favorites (Drive Star)',
-                onTap: () => unawaited(controller.toggleStar(file)),
-                builder: (context, hovered, _) => AnimatedContainer(
-                  duration: GlassMotion.fast,
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
+              toggled: file.starred,
+              excludeChildSemantics: true,
+              tooltip: file.starred
+                  ? 'Remove from Favorites (Drive Star)'
+                  : 'Add to Favorites (Drive Star)',
+              borderRadius: GlassRadii.small,
+              onTap: () => unawaited(controller.toggleStar(file)),
+              builder: (context, hovered, _) => AnimatedContainer(
+                duration: reduced ? Duration.zero : GlassMotion.fast,
+                width: GlassControl.previewButton,
+                height: GlassControl.previewButton,
+                decoration: BoxDecoration(
+                  color: file.starred
+                      ? palette.starredFill
+                      : (hovered
+                            ? palette.controlHoverSurface
+                            : palette.controlSurface),
+                  borderRadius: BorderRadius.circular(GlassRadii.small),
+                  border: Border.all(
                     color: file.starred
-                        ? palette.statusRed.withValues(alpha: 0.16)
-                        : (hovered
-                              ? palette.controlHoverSurface
-                              : palette.controlSurface),
-                    borderRadius: BorderRadius.circular(GlassRadii.small),
-                    border: Border.all(
-                      color: file.starred
-                          ? palette.statusRed.withValues(alpha: 0.55)
-                          : palette.hairlineBorder,
-                      width: GlassControl.hairline,
-                    ),
+                        ? palette.starredBorder
+                        : palette.hairlineBorder,
+                    width: GlassControl.hairline,
                   ),
+                ),
+                child: SpringScale.pop(
+                  trigger: file.starred,
+                  active: file.starred,
+                  peakScale: GlassMotion.starPopScale,
                   child: Icon(
                     file.starred
                         ? Icons.favorite_rounded
                         : Icons.favorite_border_rounded,
-                    size: 15,
+                    size: GlassControl.iconBody,
                     color: file.starred
                         ? palette.statusRed
                         : palette.textSecondary,
@@ -331,6 +343,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
             GlassPill(
               key: const Key('preview_open_button'),
               chip: true,
+              action: true,
               icon: file.isVideo
                   ? Icons.play_arrow_rounded
                   : Icons.open_in_new_rounded,
@@ -338,37 +351,44 @@ class _PreviewPanelState extends State<PreviewPanel> {
               onTap: () => unawaited(controller.openFile(file)),
             ),
             if (!_loadingOpenWith && _openWithApps.isNotEmpty)
-              PopupMenuButton<OpenWithApp>(
-                key: const Key('preview_open_with_button'),
-                tooltip: 'Open With',
-                borderRadius: BorderRadius.circular(GlassRadii.pill),
-                onSelected: (app) =>
-                    unawaited(controller.openWithApp(file, app.path)),
-                itemBuilder: (context) => _openWithApps
-                    .map(
-                      (app) => PopupMenuItem<OpenWithApp>(
-                        value: app,
-                        height: 32,
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                app.isDefault
-                                    ? '${app.name} (Default)'
-                                    : app.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+              PopupTriggerFocusRing(
+                child: PopupMenuButton<OpenWithApp>(
+                  key: const Key('preview_open_with_button'),
+                  tooltip: 'Open With',
+                  borderRadius: BorderRadius.circular(GlassRadii.pill),
+                  onSelected: (app) =>
+                      unawaited(controller.openWithApp(file, app.path)),
+                  itemBuilder: (context) => _openWithApps
+                      .map(
+                        (app) => PopupMenuItem<OpenWithApp>(
+                          value: app,
+                          height: GlassControl.height,
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  app.isDefault
+                                      ? '${app.name} (Default)'
+                                      : app.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GlassText.body(
+                                    color: palette.textPrimary,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    )
-                    .toList(growable: false),
-                child: const GlassPill(
-                  chip: true,
-                  icon: Icons.apps_rounded,
-                  label: 'Open With',
+                      )
+                      .toList(growable: false),
+                  child: const GlassPill(
+                    chip: true,
+                    focusable: false,
+                    staticLabel: true,
+                    icon: Icons.apps_rounded,
+                    label: 'Open With',
+                  ),
                 ),
               ),
           ],
@@ -402,12 +422,14 @@ class _PreviewPanelState extends State<PreviewPanel> {
       children: <Widget>[
         Container(
           padding: const EdgeInsets.all(GlassSpace.md),
-          decoration: BoxDecoration(
+          decoration: ShapeDecoration(
             color: palette.controlSurface,
-            borderRadius: BorderRadius.circular(GlassRadii.menu),
-            border: Border.all(
-              color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(GlassRadii.menu),
+              side: BorderSide(
+                color: palette.hairlineBorder,
+                width: GlassControl.hairline,
+              ),
             ),
           ),
           child: Column(
@@ -416,19 +438,17 @@ class _PreviewPanelState extends State<PreviewPanel> {
               Text(
                 '${files.length} items selected',
                 key: const Key('preview_panel_bulk_count'),
-                style: TextStyle(
-                  fontFamily: DriveGlassTheme.displayFont,
-                  fontSize: GlassType.title,
-                  fontWeight: FontWeight.w600,
+                style: GlassText.title(
                   color: palette.textPrimary,
+                  tabular: true,
                 ),
               ),
               const SizedBox(height: GlassSpace.xs),
               Text(
                 '${formatBytes(totalBytes)} total · $starredCount favorited',
-                style: DriveGlassTheme.tabularStyle.copyWith(
-                  fontSize: GlassType.caption,
+                style: GlassText.caption(
                   color: palette.textSecondary,
+                  tabular: true,
                 ),
               ),
             ],
@@ -451,6 +471,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
               GlassPill(
                 key: const Key('preview_bulk_rename_button'),
                 chip: true,
+                action: true,
                 icon: Icons.drive_file_rename_outline_rounded,
                 label: 'Bulk Rename…',
                 onTap: widget.onOpenBulkRename,
@@ -498,24 +519,16 @@ class _PreviewPanelState extends State<PreviewPanel> {
             _SectionHeading(label: 'RATING', palette: palette),
             const Spacer(),
             if (mixedRating)
-              Text(
-                'Mixed',
-                style: TextStyle(
-                  fontSize: GlassType.micro,
-                  color: palette.textTertiary,
-                ),
-              )
+              Text('Mixed', style: GlassText.micro(color: palette.textTertiary))
             else if (commonRating > 0)
-              GlassPressable(
+              GlassPill(
                 key: const Key('preview_rating_clear'),
+                chip: true,
+                borderless: true,
+                action: true,
+                label: 'Clear',
+                tint: palette.accentText,
                 onTap: () => unawaited(controller.setRating(files, 0)),
-                builder: (context, hovered, _) => Text(
-                  'Clear',
-                  style: TextStyle(
-                    fontSize: GlassType.micro,
-                    color: hovered ? palette.accent : palette.textTertiary,
-                  ),
-                ),
               ),
           ],
         ),
@@ -523,33 +536,32 @@ class _PreviewPanelState extends State<PreviewPanel> {
         Row(
           children: <Widget>[
             for (var star = 1; star <= 5; star++)
-              Semantics(
-                button: true,
+              GlassPressable(
+                key: Key('preview_rating_star_$star'),
+                semanticLabel: 'Rate $star ${star == 1 ? 'star' : 'stars'}',
                 selected: commonRating >= star,
-                label: 'Rate $star ${star == 1 ? 'star' : 'stars'}',
-                child: GlassPressable(
-                  key: Key('preview_rating_star_$star'),
-                  tooltip: commonRating == star
-                      ? 'Clear rating'
-                      : 'Set $star-star rating',
-                  onTap: () {
-                    final next = commonRating == star ? 0 : star;
-                    unawaited(controller.setRating(files, next));
-                  },
-                  builder: (context, hovered, _) {
-                    final filled = commonRating >= star;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: GlassSpace.xs),
-                      child: Icon(
-                        filled ? Icons.star_rounded : Icons.star_border_rounded,
-                        size: 22,
-                        color: filled || hovered
-                            ? palette.badge4kGold
-                            : palette.textTertiary,
-                      ),
-                    );
-                  },
-                ),
+                excludeChildSemantics: true,
+                borderRadius: GlassRadii.small,
+                tooltip: commonRating == star
+                    ? 'Clear rating'
+                    : 'Set $star-star rating',
+                onTap: () {
+                  final next = commonRating == star ? 0 : star;
+                  unawaited(controller.setRating(files, next));
+                },
+                builder: (context, hovered, _) {
+                  final filled = commonRating >= star;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: GlassSpace.xs),
+                    child: Icon(
+                      filled ? Icons.star_rounded : Icons.star_border_rounded,
+                      size: GlassControl.iconStar,
+                      color: filled || hovered
+                          ? palette.badge4kGoldText
+                          : palette.textTertiary,
+                    ),
+                  );
+                },
               ),
           ],
         ),
@@ -561,25 +573,25 @@ class _PreviewPanelState extends State<PreviewPanel> {
             const Spacer(),
             if (commonLabel != null)
               Text(
-                colorLabelDisplayName(commonLabel),
-                style: TextStyle(
-                  fontSize: GlassType.caption,
-                  color: palette.textSecondary,
-                ),
+                GlassColorLabels.displayName(commonLabel),
+                style: GlassText.caption(color: palette.textSecondary),
               ),
           ],
         ),
         const SizedBox(height: GlassSpace.sm),
         Wrap(
-          spacing: GlassSpace.sm,
+          spacing: GlassSpace.xsPlus,
           runSpacing: GlassSpace.xsPlus,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
-            for (final label in kColorLabelNames)
+            for (final label in GlassColorLabels.names)
               _ColorLabelDotButton(
                 key: Key('preview_color_label_$label'),
                 label: label,
-                swatch: colorLabelSwatch(label, palette),
+                swatch: GlassColorLabels.swatchFor(
+                  label,
+                  fallback: palette.textTertiary,
+                ),
                 selected: commonLabel == label,
                 palette: palette,
                 onTap: () {
@@ -587,31 +599,30 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   unawaited(controller.setColorLabel(files, next));
                 },
               ),
-            Semantics(
-              button: true,
-              label: 'Clear color label',
-              child: GlassPressable(
-                key: const Key('preview_color_label_clear'),
-                tooltip: 'No color label',
-                onTap: () => unawaited(controller.setColorLabel(files, null)),
-                builder: (context, hovered, _) => Container(
-                  width: 20,
-                  height: 20,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: hovered
-                        ? palette.controlHoverSurface
-                        : palette.controlSurface,
-                    border: Border.all(
-                      color: palette.strongHairline,
-                      width: GlassControl.hairline,
-                    ),
+            GlassPressable(
+              key: const Key('preview_color_label_clear'),
+              semanticLabel: 'Clear color label',
+              excludeChildSemantics: true,
+              tooltip: 'No color label',
+              borderRadius: GlassRadii.pill,
+              onTap: () => unawaited(controller.setColorLabel(files, null)),
+              builder: (context, hovered, _) => Container(
+                width: GlassControl.swatch,
+                height: GlassControl.swatch,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: hovered
+                      ? palette.controlHoverSurface
+                      : palette.controlSurface,
+                  border: Border.all(
+                    color: palette.strongHairline,
+                    width: GlassControl.hairline,
                   ),
-                  child: Icon(
-                    Icons.block_rounded,
-                    size: 12,
-                    color: palette.textTertiary,
-                  ),
+                ),
+                child: Icon(
+                  Icons.block_rounded,
+                  size: GlassControl.iconMicro,
+                  color: palette.textTertiary,
                 ),
               ),
             ),
@@ -656,20 +667,14 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     key: const Key('preview_tag_input'),
                     controller: _tagInputController,
                     onSubmitted: (_) => unawaited(_submitNewTag(files)),
-                    style: TextStyle(
-                      fontSize: GlassType.body,
-                      color: palette.textPrimary,
-                    ),
+                    style: GlassText.body(color: palette.textPrimary),
                     cursorColor: palette.accent,
                     decoration: InputDecoration(
                       isDense: true,
                       border: InputBorder.none,
                       contentPadding: EdgeInsets.zero,
                       hintText: 'Add tag…',
-                      hintStyle: TextStyle(
-                        fontSize: GlassType.body,
-                        color: palette.textTertiary,
-                      ),
+                      hintStyle: GlassText.body(color: palette.textTertiary),
                     ),
                   ),
                 ),
@@ -679,6 +684,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
             GlassPill(
               key: const Key('preview_add_tag_button'),
               chip: true,
+              action: true,
               icon: Icons.add_rounded,
               label: 'Add',
               onTap: () => unawaited(_submitNewTag(files)),
@@ -695,6 +701,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                 GlassPill(
                   key: Key('preview_suggest_tag_$tag'),
                   chip: true,
+                  action: true,
                   icon: Icons.tag_rounded,
                   label: tag,
                   onTap: () => unawaited(controller.addTagToFiles(files, tag)),
@@ -729,33 +736,35 @@ class _PreviewPanelHeader extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          Icon(Icons.info_outline_rounded, size: 16, color: palette.accent),
+          ExcludeSemantics(
+            child: Icon(
+              Icons.info_outline_rounded,
+              size: GlassControl.iconLarge,
+              color: palette.accentText,
+            ),
+          ),
           const SizedBox(width: GlassSpace.sm),
           Expanded(
-            child: Text(
-              selectedCount > 1 ? 'Bulk Organize' : 'Preview & Organize',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: DriveGlassTheme.displayFont,
-                fontSize: GlassType.body,
-                fontWeight: FontWeight.w600,
-                color: palette.textPrimary,
+            child: Semantics(
+              header: true,
+              child: Text(
+                selectedCount > 1 ? 'Bulk Organize' : 'Preview & Organize',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GlassText.bodyStrong(color: palette.textPrimary),
               ),
             ),
           ),
-          Semantics(
-            button: true,
-            label: 'Hide Preview Panel',
-            hint: 'Shortcut Option Command I',
-            child: GlassPill(
-              key: const Key('preview_panel_close_button'),
-              icon: Icons.close_rounded,
-              chip: true,
-              borderless: true,
-              tooltip: 'Hide Preview Panel (⌥⌘I)',
-              onTap: onClose,
-            ),
+          GlassPill(
+            key: const Key('preview_panel_close_button'),
+            icon: Icons.close_rounded,
+            chip: true,
+            borderless: true,
+            action: true,
+            semanticLabel: 'Hide Preview Panel',
+            semanticHint: 'Shortcut Option Command I',
+            tooltip: 'Hide Preview Panel (⌥⌘I)',
+            onTap: onClose,
           ),
         ],
       ),
@@ -776,27 +785,23 @@ class _EmptyPreviewState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(
-              Icons.view_sidebar_outlined,
-              size: 30,
-              color: palette.textTertiary,
+            ExcludeSemantics(
+              child: Icon(
+                Icons.view_sidebar_outlined,
+                size: GlassControl.iconEmptyState,
+                color: palette.textTertiary,
+              ),
             ),
             const SizedBox(height: GlassSpace.smPlus),
             Text(
               'No File Selected',
-              style: TextStyle(
-                fontFamily: DriveGlassTheme.displayFont,
-                fontSize: GlassType.title,
-                fontWeight: FontWeight.w600,
-                color: palette.textPrimary,
-              ),
+              style: GlassText.title(color: palette.textPrimary),
             ),
             const SizedBox(height: GlassSpace.xs),
             Text(
               'Select one or more files to preview details, favorite, rate, label, or bulk-tag.',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: GlassType.callout,
+              style: GlassText.callout(
                 height: 1.4,
                 color: palette.textSecondary,
               ),
@@ -820,12 +825,7 @@ class _SectionHeading extends StatelessWidget {
       header: true,
       child: Text(
         label,
-        style: TextStyle(
-          fontSize: GlassType.caption,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.7,
-          color: palette.textTertiary,
-        ),
+        style: GlassText.overline(color: palette.textTertiary),
       ),
     );
   }
@@ -849,47 +849,40 @@ class _ColorLabelDotButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = colorLabelDisplayName(label);
-    return Semantics(
-      button: true,
+    final reduced = MotionScope.isReduced(context);
+    final name = GlassColorLabels.displayName(label);
+    return GlassPressable(
+      semanticLabel: '$name color label',
       selected: selected,
-      label: '$name color label',
-      child: GlassPressable(
-        tooltip: name,
-        onTap: onTap,
-        pressScale: 0.88,
-        builder: (context, hovered, _) => AnimatedContainer(
-          duration: GlassMotion.fast,
-          width: 20,
-          height: 20,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: swatch,
-            border: Border.all(
-              color: selected
-                  ? palette.textPrimary
-                  : (hovered
-                        ? GlassMedia.onMedia.withValues(alpha: 0.7)
-                        : Colors.transparent),
-              width: selected ? 2.0 : 1.2,
-            ),
-            boxShadow: selected || hovered
-                ? <BoxShadow>[
-                    BoxShadow(
-                      color: swatch.withValues(alpha: 0.48),
-                      blurRadius: 6,
-                    ),
-                  ]
-                : null,
+      excludeChildSemantics: true,
+      tooltip: name,
+      borderRadius: GlassRadii.pill,
+      onTap: onTap,
+      pressScale: 0.88,
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: reduced ? Duration.zero : GlassMotion.fast,
+        width: GlassControl.swatch,
+        height: GlassControl.swatch,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: swatch,
+          border: Border.all(
+            color: selected
+                ? palette.textPrimary
+                : (hovered ? GlassMedia.swatchHoverRim : Colors.transparent),
+            width: selected ? GlassControl.focusRing : GlassControl.borderHover,
           ),
-          child: selected
-              ? const Icon(
-                  Icons.check_rounded,
-                  size: 12,
-                  color: GlassMedia.onMedia,
-                )
+          boxShadow: selected || hovered
+              ? GlassElevation.dotGlow(swatch)
               : null,
         ),
+        child: selected
+            ? Icon(
+                Icons.check_rounded,
+                size: GlassControl.iconMicro,
+                color: palette.onFill(swatch),
+              )
+            : null,
       ),
     );
   }
@@ -916,15 +909,15 @@ class _RemovableTagChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(
         GlassSpace.sm,
-        GlassSpace.xs,
-        GlassSpace.xs,
-        GlassSpace.xs,
+        GlassSpace.xxs,
+        GlassSpace.xxs,
+        GlassSpace.xxs,
       ),
       decoration: BoxDecoration(
         color: palette.accentSoft,
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
-          color: palette.accentBorder.withValues(alpha: 0.55),
+          color: palette.accentBorderSoft,
           width: GlassControl.hairline,
         ),
       ),
@@ -936,28 +929,27 @@ class _RemovableTagChip extends StatelessWidget {
               count != null ? '$tag ($count/$total)' : tag,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: GlassType.caption,
-                fontWeight: FontWeight.w500,
+              style: GlassText.caption(
+                weight: FontWeight.w500,
                 color: palette.textPrimary,
+                tabular: true,
               ),
             ),
           ),
           const SizedBox(width: GlassSpace.xs),
-          Semantics(
-            button: true,
-            label: 'Remove tag $tag',
-            child: GlassPressable(
-              key: Key('preview_remove_tag_$tag'),
-              onTap: onRemove,
-              tooltip: 'Remove tag',
-              builder: (context, hovered, _) => Padding(
-                padding: const EdgeInsets.all(GlassSpace.xs),
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 13,
-                  color: hovered ? palette.statusRed : palette.accent,
-                ),
+          GlassPressable(
+            key: Key('preview_remove_tag_$tag'),
+            semanticLabel: 'Remove tag $tag',
+            excludeChildSemantics: true,
+            borderRadius: GlassRadii.pill,
+            onTap: onRemove,
+            tooltip: 'Remove tag',
+            builder: (context, hovered, _) => Padding(
+              padding: const EdgeInsets.all(GlassSpace.xs),
+              child: Icon(
+                Icons.close_rounded,
+                size: GlassControl.iconCaption,
+                color: hovered ? palette.statusRed : palette.accentText,
               ),
             ),
           ),
@@ -976,33 +968,32 @@ class _MetaRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          SizedBox(
-            width: 76,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: GlassType.caption,
-                color: palette.textTertiary,
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            SizedBox(
+              width: GlassControl.previewLabelColumn,
+              child: Text(
+                label,
+                style: GlassText.callout(color: palette.textTertiary),
               ),
             ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: DriveGlassTheme.tabularStyle.copyWith(
-                fontSize: GlassType.callout,
-                color: palette.textPrimary,
+            Expanded(
+              child: Text(
+                value,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: GlassText.callout(
+                  color: palette.textPrimary,
+                  tabular: true,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1040,11 +1031,11 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
       return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      widget.onResizeDelta(-12);
+      widget.onResizeDelta(-GlassControl.resizeKeyStep);
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      widget.onResizeDelta(12);
+      widget.onResizeDelta(GlassControl.resizeKeyStep);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -1052,20 +1043,23 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
 
   @override
   Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
     final active = _hovered || _dragging || _focused;
     final currentPx = widget.currentWidth.round();
-    final increasedPx = (widget.currentWidth + 16)
-        .clamp(
-          GalleryController.minPreviewPanelWidth,
-          GalleryController.maxPreviewPanelWidth,
-        )
-        .round();
-    final decreasedPx = (widget.currentWidth - 16)
-        .clamp(
-          GalleryController.minPreviewPanelWidth,
-          GalleryController.maxPreviewPanelWidth,
-        )
-        .round();
+    final increasedPx =
+        (widget.currentWidth + GlassControl.resizeAccessibilityStep)
+            .clamp(
+              GalleryController.minPreviewPanelWidth,
+              GalleryController.maxPreviewPanelWidth,
+            )
+            .round();
+    final decreasedPx =
+        (widget.currentWidth - GlassControl.resizeAccessibilityStep)
+            .clamp(
+              GalleryController.minPreviewPanelWidth,
+              GalleryController.maxPreviewPanelWidth,
+            )
+            .round();
 
     return Semantics(
       slider: true,
@@ -1074,8 +1068,10 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
       increasedValue: '$increasedPx pixels',
       decreasedValue: '$decreasedPx pixels',
       hint: 'Drag horizontally or press Left and Right Arrow keys to resize',
-      onIncrease: () => widget.onResizeDelta(-16),
-      onDecrease: () => widget.onResizeDelta(16),
+      onIncrease: () =>
+          widget.onResizeDelta(-GlassControl.resizeAccessibilityStep),
+      onDecrease: () =>
+          widget.onResizeDelta(GlassControl.resizeAccessibilityStep),
       child: Focus(
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
@@ -1097,10 +1093,12 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: AnimatedContainer(
-                duration: GlassMotion.fast,
-                width: _dragging || _focused ? 3.0 : 2.0,
-                height: active ? 56.0 : 0.0,
-                margin: const EdgeInsets.only(left: 1.5),
+                duration: reduced ? Duration.zero : GlassMotion.fast,
+                width: _dragging || _focused
+                    ? GlassControl.resizeGripActive
+                    : GlassControl.resizeGrip,
+                height: active ? GlassControl.resizeGripLength : 0.0,
+                margin: const EdgeInsets.only(left: GlassSpace.xxs),
                 decoration: BoxDecoration(
                   color: _dragging || _focused
                       ? widget.palette.accent

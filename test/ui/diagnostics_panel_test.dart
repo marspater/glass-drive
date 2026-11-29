@@ -268,7 +268,9 @@ void main() {
       await pump(tester);
       expect(find.textContaining('not mode 600'), findsOneWidget);
       expect(
-        find.textContaining('readable by other accounts on this Mac (mode 644)'),
+        find.textContaining(
+          'readable by other accounts on this Mac (mode 644)',
+        ),
         findsOneWidget,
       );
       expect(conf.statSync().mode & 0x1ff, 420); // 0644

@@ -152,21 +152,15 @@ void main() {
     expect(report.videoCount, 2);
     expect(report.videoBytes, 3000);
 
-    expect(
-      report.categories.map((c) => (c.category, c.totalBytes)),
-      [
-        (StorageCategory.videos, 3000),
-        (StorageCategory.images, 500),
-        (StorageCategory.pdfs, 300),
-      ],
-    );
-    expect(
-      report.resolutionTiers.map((r) => (r.tier, r.totalBytes)),
-      [
-        ('4K', 2000),
-        ('1080p', 1000),
-      ],
-    );
+    expect(report.categories.map((c) => (c.category, c.totalBytes)), [
+      (StorageCategory.videos, 3000),
+      (StorageCategory.images, 500),
+      (StorageCategory.pdfs, 300),
+    ]);
+    expect(report.resolutionTiers.map((r) => (r.tier, r.totalBytes)), [
+      ('4K', 2000),
+      ('1080p', 1000),
+    ]);
 
     // Top folders roll up child bytes: Trips = 1000 + 2000 = 3000, Kyoto = 2000.
     expect(report.topFolders.first.folderId, 'f_trips');
@@ -176,7 +170,9 @@ void main() {
     expect(report.topFolders[1].totalBytes, 2000);
 
     expect(
-      report.monthlyGrowth.map((m) => (m.month, m.addedBytes, m.cumulativeBytes)),
+      report.monthlyGrowth.map(
+        (m) => (m.month, m.addedBytes, m.cumulativeBytes),
+      ),
       [
         ('2026-09', 2000, 2000),
         ('2026-10', 1500, 3500),
@@ -185,37 +181,50 @@ void main() {
     );
   });
 
-  test('fetches Drive quota via about?fields=storageQuota and caches in meta', () async {
-    final quota = await svc.getDriveQuota();
-    expect(quota, isNotNull);
-    expect(quota!.limitBytes, 2199023255552);
-    expect(quota.usageBytes, 107374182400);
-    expect(quota.usageInDriveBytes, 96636764160);
-    expect(quota.usageInDriveTrashBytes, 10737418240);
-    expect(fakeDrive.log.where((r) => r.url.path.endsWith('about')), hasLength(1));
+  test(
+    'fetches Drive quota via about?fields=storageQuota and caches in meta',
+    () async {
+      final quota = await svc.getDriveQuota();
+      expect(quota, isNotNull);
+      expect(quota!.limitBytes, 2199023255552);
+      expect(quota.usageBytes, 107374182400);
+      expect(quota.usageInDriveBytes, 96636764160);
+      expect(quota.usageInDriveTrashBytes, 10737418240);
+      expect(
+        fakeDrive.log.where((r) => r.url.path.endsWith('about')),
+        hasLength(1),
+      );
 
-    // Second call uses cache (zero Drive requests).
-    final cached = await svc.getDriveQuota();
-    expect(cached!.usageBytes, 107374182400);
-    expect(fakeDrive.log.where((r) => r.url.path.endsWith('about')), hasLength(1));
+      // Second call uses cache (zero Drive requests).
+      final cached = await svc.getDriveQuota();
+      expect(cached!.usageBytes, 107374182400);
+      expect(
+        fakeDrive.log.where((r) => r.url.path.endsWith('about')),
+        hasLength(1),
+      );
 
-    // Force refresh updates cache.
-    fakeDrive.storageQuota = {
-      'limit': '2199023255552',
-      'usage': '200000000000',
-      'usageInDrive': '190000000000',
-      'usageInDriveTrash': '10000000000',
-    };
-    final refreshed = await svc.getDriveQuota(forceRefresh: true);
-    expect(refreshed!.usageBytes, 200000000000);
-    expect(fakeDrive.log.where((r) => r.url.path.endsWith('about')), hasLength(2));
-  });
+      // Force refresh updates cache.
+      fakeDrive.storageQuota = {
+        'limit': '2199023255552',
+        'usage': '200000000000',
+        'usageInDrive': '190000000000',
+        'usageInDriveTrash': '10000000000',
+      };
+      final refreshed = await svc.getDriveQuota(forceRefresh: true);
+      expect(refreshed!.usageBytes, 200000000000);
+      expect(
+        fakeDrive.log.where((r) => r.url.path.endsWith('about')),
+        hasLength(2),
+      );
+    },
+  );
 
   test('analytics and snapshots are read off the calling isolate', () async {
     upsertFiles(db, [
       {'id': 'f1', 'name': 'A.mp4', 'mime_type': 'video/mp4', 'size': 7},
     ]);
-    StorageAnalyticsService(db).recordDailySnapshot(now: DateTime.utc(2026, 1, 5));
+    StorageAnalyticsService(db)
+        .recordDailySnapshot(now: DateTime.utc(2026, 1, 5));
     // Synchronous reads complete within the next timer tick; an isolate cannot.
     var settled = 0;
     final report = svc.getStorageAnalytics();
@@ -242,36 +251,41 @@ void main() {
     expect(await svc.getDriveQuota(), isNull);
   });
 
-  test('daily snapshots run through TaskCentre and persist idempotently', () async {
-    upsertFiles(db, [
-      {'id': 'f1', 'name': 'A.mp4', 'mime_type': 'video/mp4', 'size': 4096},
-    ]);
+  test(
+    'daily snapshots run through TaskCentre and persist idempotently',
+    () async {
+      upsertFiles(db, [
+        {'id': 'f1', 'name': 'A.mp4', 'mime_type': 'video/mp4', 'size': 4096},
+      ]);
 
-    final task = await svc.queueStorageSnapshot();
-    expect(task.kind, snapshotKind);
-    expect(task.cls, TaskClass.maintenance);
-    for (var i = 0; i < 1000 && !task.state.isTerminal; i++) { // 10 s ceiling
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(task.state, TaskState.done);
+      final task = await svc.queueStorageSnapshot();
+      expect(task.kind, snapshotKind);
+      expect(task.cls, TaskClass.maintenance);
+      for (var i = 0; i < 1000 && !task.state.isTerminal; i++) {
+        // 10 s ceiling
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(task.state, TaskState.done);
 
-    final snaps = await svc.getStorageSnapshots();
-    expect(snaps, hasLength(1));
-    expect(snaps.single.label, '2026-11-27');
-    expect(snaps.single.totalBytes, 4096);
-    expect(snaps.single.totalFiles, 1);
+      final snaps = await svc.getStorageSnapshots();
+      expect(snaps, hasLength(1));
+      expect(snaps.single.label, '2026-11-27');
+      expect(snaps.single.totalBytes, 4096);
+      expect(snaps.single.totalFiles, 1);
 
-    // A second snapshot on a different day adds a second chronological point.
-    StorageAnalyticsService(db).recordDailySnapshot(
-      now: DateTime.utc(2026, 12, 2),
-    );
-    final multi = await svc.getStorageSnapshots();
-    expect(multi.map((s) => s.label), ['2026-11-27', '2026-12-02']);
-  });
+      // A second snapshot on a different day adds a second chronological point.
+      StorageAnalyticsService(db)
+          .recordDailySnapshot(now: DateTime.utc(2026, 12, 2));
+      final multi = await svc.getStorageSnapshots();
+      expect(multi.map((s) => s.label), ['2026-11-27', '2026-12-02']);
+    },
+  );
 
   test('a second snapshot on the same day updates it in place', () async {
     final analytics = StorageAnalyticsService(db);
-    final first = analytics.recordDailySnapshot(now: DateTime.utc(2026, 3, 4, 1));
+    final first = analytics.recordDailySnapshot(
+      now: DateTime.utc(2026, 3, 4, 1),
+    );
     upsertFiles(db, [
       {'id': 'f1', 'name': 'A.mp4', 'mime_type': 'video/mp4', 'size': 10},
     ]);
@@ -310,7 +324,8 @@ void main() {
             'size': 1024 * (i + 1),
             'width': 1920,
             'height': 1080,
-            'created_time': '2026-${((i % 12) + 1).toString().padLeft(2, '0')}-01T00:00:00Z',
+            'created_time':
+                '2026-${((i % 12) + 1).toString().padLeft(2, '0')}-01T00:00:00Z',
           },
       ]);
       db.execute('COMMIT;');

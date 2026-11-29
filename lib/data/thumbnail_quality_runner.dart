@@ -121,7 +121,9 @@ class ThumbnailQualityRunner implements TaskRunner {
 
     final relPath = (row['rel_path'] as String?) ?? '';
     final videoPath = await _resolve(fileId, relPath);
-    if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+    if (videoPath == null ||
+        videoPath.isEmpty ||
+        !await File(videoPath).exists()) {
       ctx.saveResume(const <String, Object?>{'outcome': thumbFixOffline});
       ctx.progress(1.0);
       return;
@@ -132,6 +134,7 @@ class ThumbnailQualityRunner implements TaskRunner {
     try {
       final sampled = await hostBridge.sampleVideoFrames(
         videoPath: videoPath,
+        mountBacked: resolveLocalPath == null,
         destPath: tmpPath,
       );
 
@@ -239,6 +242,12 @@ class ThumbnailQualityService {
   resolveLocalPath;
 
   String get _candidatesDir => p.join(thumbsDirPath, '.candidates');
+  static int _candidateSequence = 0;
+
+  String _candidatePath(String fileId, int timestampMs) => p.join(
+    _candidatesDir,
+    '${fileId}_${timestampMs}_${pid}_${_candidateSequence++}.jpg',
+  );
 
   /// Frames left by sheets that closed or crashed long ago. Age, not a
   /// once-flag: the app builds a new service for each call.
@@ -306,7 +315,9 @@ class ThumbnailQualityService {
   Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
     String fileId, {
     List<double> positions = defaultSamplePositions,
+    bool Function()? isCancelled,
   }) async {
+    if (isCancelled?.call() ?? false) return const <ThumbnailCandidate>[];
     _pruneStaleCandidates();
     final row = withSqliteBusyRetry(
       () => db.database.select(
@@ -321,7 +332,9 @@ class ThumbnailQualityService {
     if (durationMs <= 0) return const <ThumbnailCandidate>[];
 
     final videoPath = await _resolve(fileId, relPath);
-    if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+    if (videoPath == null ||
+        videoPath.isEmpty ||
+        !await File(videoPath).exists()) {
       return const <ThumbnailCandidate>[];
     }
 
@@ -332,16 +345,26 @@ class ThumbnailQualityService {
 
     final out = <ThumbnailCandidate>[];
     for (final pos in positions) {
+      if (isCancelled?.call() ?? false) break;
       final clamped = pos.clamp(0.0, 1.0);
       final tsMs = (durationMs * clamped).round();
-      final dest = p.join(_candidatesDir, '${fileId}_$tsMs.jpg');
+      final dest = _candidatePath(fileId, tsMs);
       final ok = await hostBridge.extractFrameAt(
         videoPath: videoPath,
+        mountBacked: resolveLocalPath == null,
         timestampMs: tsMs,
         destPath: dest,
       );
+      if (isCancelled?.call() ?? false) {
+        if (File(dest).existsSync()) await File(dest).delete();
+        break;
+      }
       if (!ok || !File(dest).existsSync()) continue;
       final scored = await hostBridge.scoreThumbnail(dest);
+      if (isCancelled?.call() ?? false) {
+        if (File(dest).existsSync()) await File(dest).delete();
+        break;
+      }
       out.add(
         ThumbnailCandidate(
           timestampMs: tsMs,
@@ -371,7 +394,9 @@ class ThumbnailQualityService {
     final relPath = (row['rel_path'] as String?) ?? '';
     final durationMs = (row['duration_ms'] as int?) ?? 0;
     final videoPath = await _resolve(fileId, relPath);
-    if (videoPath == null || videoPath.isEmpty || !File(videoPath).existsSync()) {
+    if (videoPath == null ||
+        videoPath.isEmpty ||
+        !await File(videoPath).exists()) {
       return null;
     }
 
@@ -379,9 +404,10 @@ class ThumbnailQualityService {
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);
     }
-    final dest = p.join(_candidatesDir, '${fileId}_$timestampMs.jpg');
+    final dest = _candidatePath(fileId, timestampMs);
     final ok = await hostBridge.extractFrameAt(
       videoPath: videoPath,
+      mountBacked: resolveLocalPath == null,
       timestampMs: timestampMs,
       destPath: dest,
     );
@@ -390,7 +416,9 @@ class ThumbnailQualityService {
     final scored = await hostBridge.scoreThumbnail(dest);
     return ThumbnailCandidate(
       timestampMs: timestampMs,
-      position: durationMs > 0 ? (timestampMs / durationMs).clamp(0.0, 1.0) : 0.0,
+      position: durationMs > 0
+          ? (timestampMs / durationMs).clamp(0.0, 1.0)
+          : 0.0,
       filePath: dest,
       score: scored?.score,
       phash: scored?.phash,
@@ -415,15 +443,22 @@ class ThumbnailQualityService {
     }
 
     final destPath = p.join(thumbsDirPath, '$fileId.jpg');
-    final tmpPath = p.join(thumbsDirPath, '.$fileId.custom.jpg.tmp');
+    // Ends in .jpg so the scorer sees an image type; the leading dot keeps
+    // the cache prune and cleanup scans away from it.
+    final tmpPath = p.join(thumbsDirPath, '.$fileId.custom.tmp.jpg');
     final tmpFile = File(tmpPath);
 
     try {
       if (sourceImagePath != null && sourceImagePath.isNotEmpty) {
         final src = File(sourceImagePath);
         if (!src.existsSync()) {
-          throw FileSystemException('Custom thumbnail not found', sourceImagePath);
+          throw FileSystemException(
+            'Custom thumbnail not found',
+            sourceImagePath,
+          );
         }
+        // The cache file is always `<id>.jpg`; the picker transcodes to JPEG.
+        if (!_isJpeg(src)) return null;
         await src.copy(tmpPath);
       } else {
         final row = withSqliteBusyRetry(
@@ -436,11 +471,12 @@ class ThumbnailQualityService {
         final videoPath = await _resolve(fileId, relPath);
         if (videoPath == null ||
             videoPath.isEmpty ||
-            !File(videoPath).existsSync()) {
+            !await File(videoPath).exists()) {
           return null;
         }
         final ok = await hostBridge.extractFrameAt(
           videoPath: videoPath,
+          mountBacked: resolveLocalPath == null,
           timestampMs: timestampMs!,
           destPath: tmpPath,
         );
@@ -450,8 +486,12 @@ class ThumbnailQualityService {
         }
       }
 
+      final scored = await hostBridge.scoreThumbnail(tmpPath);
+      if (scored == null) {
+        _deleteIfExists(tmpFile);
+        return null;
+      }
       await tmpFile.rename(destPath);
-      final scored = await hostBridge.scoreThumbnail(destPath);
       final modRow = withSqliteBusyRetry(
         () => db.database.select(
           'SELECT modified_time FROM files WHERE id = ?',
@@ -462,8 +502,8 @@ class ThumbnailQualityService {
         fileId,
         thumbStatus: 'ok',
         thumbModified: modRow?['modified_time'] as String?,
-        thumbScore: scored?.score,
-        phash: scored?.phash,
+        thumbScore: scored.score,
+        phash: scored.phash,
       );
       discardCandidates(fileId);
       onThumbnailUpdated?.call(fileId);
@@ -471,10 +511,10 @@ class ThumbnailQualityService {
       return ThumbnailScoreInfo(
         fileId: fileId,
         thumbStatus: 'ok',
-        score: scored?.score,
-        isBad: scored != null && scored.score < badThumbnailScoreThreshold,
-        phash: scored?.phash,
-        reason: scored?.reason ?? '',
+        score: scored.score,
+        isBad: scored.score < badThumbnailScoreThreshold,
+        phash: scored.phash,
+        reason: scored.reason,
         thumbPath: destPath,
       );
     } finally {
@@ -503,6 +543,20 @@ class ThumbnailQualityService {
     } on FileSystemException {
       // Ignore cleanup errors.
     }
+  }
+}
+
+/// Whether [file] starts with the JPEG SOI marker (FF D8 FF).
+bool _isJpeg(File file) {
+  final raf = file.openSync();
+  try {
+    final head = raf.readSync(3);
+    return head.length == 3 &&
+        head[0] == 0xFF &&
+        head[1] == 0xD8 &&
+        head[2] == 0xFF;
+  } finally {
+    raf.closeSync();
   }
 }
 

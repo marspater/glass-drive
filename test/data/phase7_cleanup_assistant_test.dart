@@ -41,18 +41,28 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
-  test('probable duplicate candidates are not actionable cleanup targets', () async {
-    upsertFiles(db, [
-      {'id': 'a', 'name': 'Clip.mp4', 'size': 100, 'mime_type': 'video/mp4'},
-      {'id': 'b', 'name': 'Clip (1).mp4', 'size': 100, 'mime_type': 'video/mp4'},
-    ]);
-    final report = await svc.getCleanupReport();
-    expect(report.duplicates.probableCount, 1);
-    final suggestion = report.suggestions.firstWhere((s) => s.category == CleanupCategory.duplicates);
-    expect(suggestion.canMoveToTrash, isFalse);
-    expect(suggestion.targetFileIds, isEmpty);
-    expect(suggestion.reclaimableBytes, 0);
-  });
+  test(
+    'probable duplicate candidates are not actionable cleanup targets',
+    () async {
+      upsertFiles(db, [
+        {'id': 'a', 'name': 'Clip.mp4', 'size': 100, 'mime_type': 'video/mp4'},
+        {
+          'id': 'b',
+          'name': 'Clip (1).mp4',
+          'size': 100,
+          'mime_type': 'video/mp4',
+        },
+      ]);
+      final report = await svc.getCleanupReport();
+      expect(report.duplicates.probableCount, 1);
+      final suggestion = report.suggestions.firstWhere(
+        (s) => s.category == CleanupCategory.duplicates,
+      );
+      expect(suggestion.canMoveToTrash, isFalse);
+      expect(suggestion.targetFileIds, isEmpty);
+      expect(suggestion.reclaimableBytes, 0);
+    },
+  );
 
   test('combines duplicates, empty folders, caches, trash, and informational-only largest/oldest', () async {
     upsertFolders(db, [
@@ -113,10 +123,10 @@ void main() {
       },
     ]);
 
-    File(p.join(thumbsDir, 'd1.jpg')).writeAsBytesSync(List<int>.filled(400, 1));
-    File(p.join(thumbsDir, 'orphan_gone.jpg')).writeAsBytesSync(
-      List<int>.filled(600, 2),
-    );
+    File(p.join(thumbsDir, 'd1.jpg'))
+        .writeAsBytesSync(List<int>.filled(400, 1));
+    File(p.join(thumbsDir, 'orphan_gone.jpg'))
+        .writeAsBytesSync(List<int>.filled(600, 2));
 
     final report = await svc.getCleanupReport(vfsCacheBytes: 2048);
     expect(report.lastSync, '2026-11-27T05:10:00Z');
@@ -200,70 +210,76 @@ void main() {
     expect(row['phash'], isNull);
   });
 
-  test('cleanup trash routes through FileOperationsService.trash and is undoable', () async {
-    final drive = FakeDrive()
-      ..items['d1'] = FakeItem(name: 'Clip.mp4', parents: ['root'])
-      ..items['d2'] = FakeItem(name: 'Clip Copy.mp4', parents: ['root']);
+  test(
+    'cleanup trash routes through FileOperationsService.trash and is undoable',
+    () async {
+      final drive = FakeDrive()
+        ..items['d1'] = FakeItem(name: 'Clip.mp4', parents: ['root'])
+        ..items['d2'] = FakeItem(name: 'Clip Copy.mp4', parents: ['root']);
 
-    upsertFiles(db, [
-      {
-        'id': 'd1',
-        'name': 'Clip.mp4',
-        'parent_id': 'root',
-        'size': 5000,
-        'md5': 'same',
-        'created_time': '2025-01-01T00:00:00Z',
-      },
-      {
-        'id': 'd2',
-        'name': 'Clip Copy.mp4',
-        'parent_id': 'root',
-        'size': 5000,
-        'md5': 'same',
-        'created_time': '2026-01-01T00:00:00Z',
-      },
-    ]);
+      upsertFiles(db, [
+        {
+          'id': 'd1',
+          'name': 'Clip.mp4',
+          'parent_id': 'root',
+          'size': 5000,
+          'md5': 'same',
+          'created_time': '2025-01-01T00:00:00Z',
+        },
+        {
+          'id': 'd2',
+          'name': 'Clip Copy.mp4',
+          'parent_id': 'root',
+          'size': 5000,
+          'md5': 'same',
+          'created_time': '2026-01-01T00:00:00Z',
+        },
+      ]);
 
-    final api = DriveApiClient(
-      tokens: drive.tokens(tmp),
-      gate: SpyGate(),
-      client: drive.client,
-    );
-    final runner = FileOpRunner();
-    final tasks = TaskCentre(runners: [runner]);
-    final journal = OperationJournal(db);
-    final ops = FileOperationsService(
-      db: db,
-      journal: journal,
-      drive: api,
-      tasks: tasks,
-      runner: runner,
-      onIndexChanged: () {},
-      kickSync: () async => true,
-    );
+      final api = DriveApiClient(
+        tokens: drive.tokens(tmp),
+        gate: SpyGate(),
+        client: drive.client,
+      );
+      final runner = FileOpRunner();
+      final tasks = TaskCentre(runners: [runner]);
+      final journal = OperationJournal(db);
+      final ops = FileOperationsService(
+        db: db,
+        journal: journal,
+        drive: api,
+        tasks: tasks,
+        runner: runner,
+        onIndexChanged: () {},
+        kickSync: () async => true,
+      );
 
-    final report = CleanupAssistant(db, thumbsDirPath: thumbsDir).buildReport();
-    final dupSugg = report.suggestions.firstWhere(
-      (s) => s.category == CleanupCategory.duplicates,
-    );
-    expect(dupSugg.canMoveToTrash, isTrue);
-    expect(dupSugg.targetFileIds, ['d2']);
+      final report = CleanupAssistant(
+        db,
+        thumbsDirPath: thumbsDir,
+      ).buildReport();
+      final dupSugg = report.suggestions.firstWhere(
+        (s) => s.category == CleanupCategory.duplicates,
+      );
+      expect(dupSugg.canMoveToTrash, isTrue);
+      expect(dupSugg.targetFileIds, ['d2']);
 
-    final res = await ops.trash(dupSugg.targetFileIds);
-    expect(await res.settled, isTrue);
-    expect(drive.items['d2']!.trashed, isTrue);
-    expect(drive.items['d1']!.trashed, isFalse);
-    // Never issued a DELETE on Drive files.
-    expect(drive.log.where((r) => r.method == 'DELETE'), isEmpty);
-    expect(ops.canUndo, isTrue);
+      final res = await ops.trash(dupSugg.targetFileIds);
+      expect(await res.settled, isTrue);
+      expect(drive.items['d2']!.trashed, isTrue);
+      expect(drive.items['d1']!.trashed, isFalse);
+      // Never issued a DELETE on Drive files.
+      expect(drive.log.where((r) => r.method == 'DELETE'), isEmpty);
+      expect(ops.canUndo, isTrue);
 
-    await ops.undo();
-    for (var i = 0; i < 100 && !drive.items['d2']!.trashed == false; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(drive.items['d2']!.trashed, isFalse);
+      await ops.undo();
+      for (var i = 0; i < 100 && !drive.items['d2']!.trashed == false; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(drive.items['d2']!.trashed, isFalse);
 
-    ops.dispose();
-    tasks.dispose();
-  });
+      ops.dispose();
+      tasks.dispose();
+    },
+  );
 }

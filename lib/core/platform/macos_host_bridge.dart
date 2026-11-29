@@ -7,6 +7,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../ui/theme/glass_tokens.dart';
+import '../logging/app_logger.dart';
 import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';
 import 'liquid_glass.dart';
@@ -66,10 +68,16 @@ class MacosHostBridge implements HostPlatformBridge {
       Platform.environment.containsKey('FLUTTER_TEST') ||
       WidgetsBinding.instance.runtimeType.toString().contains('Test');
 
+  /// Lets a widget test build the native views (their creation params
+  /// travel over the platform-views channel, which the test can stub).
+  @visibleForTesting
+  static bool debugForceNativePlatformViews = false;
+
   bool get _useNativePlatformViews =>
-      !kIsWeb &&
-      defaultTargetPlatform == TargetPlatform.macOS &&
-      !_isFlutterTest;
+      debugForceNativePlatformViews ||
+      (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.macOS &&
+          !_isFlutterTest);
 
   @override
   Future<int> getAccentColorArgb() async {
@@ -384,7 +392,11 @@ class MacosHostBridge implements HostPlatformBridge {
     } on MissingPluginException {
       return;
     } on PlatformException catch (e) {
-      debugPrint('sendUserNotification failed: ${e.code} ${e.message}');
+      AppLogger.instance.warn(
+        'MacosHostBridge',
+        'sendUserNotification failed (${e.code})',
+        e.message,
+      );
     }
   }
 
@@ -474,6 +486,8 @@ class MacosHostBridge implements HostPlatformBridge {
       );
     } on MissingPluginException {
       return;
+    } on PlatformException {
+      return;
     }
   }
 
@@ -518,6 +532,7 @@ class MacosHostBridge implements HostPlatformBridge {
   Future<VideoFrameSampleResult> sampleVideoFrames({
     required String videoPath,
     required String destPath,
+    bool mountBacked = false,
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
   }) async {
     if (!_useNativePlatformViews || videoPath.isEmpty || destPath.isEmpty) {
@@ -528,6 +543,7 @@ class MacosHostBridge implements HostPlatformBridge {
         'sampleVideoFrames',
         <String, dynamic>{
           'videoPath': videoPath,
+          'mountBacked': mountBacked,
           'positions': positions,
           'destPath': destPath,
         },
@@ -554,6 +570,7 @@ class MacosHostBridge implements HostPlatformBridge {
     required String videoPath,
     required int timestampMs,
     required String destPath,
+    bool mountBacked = false,
   }) async {
     if (!_useNativePlatformViews || videoPath.isEmpty || destPath.isEmpty) {
       return false;
@@ -563,6 +580,7 @@ class MacosHostBridge implements HostPlatformBridge {
         'extractFrameAt',
         <String, dynamic>{
           'videoPath': videoPath,
+          'mountBacked': mountBacked,
           'timestampMs': timestampMs,
           'destPath': destPath,
         },
@@ -582,188 +600,179 @@ class MacosHostBridge implements HostPlatformBridge {
     required GlassVariant variant,
     required BorderRadius borderRadius,
     Brightness? brightness,
+    bool elevated = false,
     Widget? child,
-  }) {
-    final isDark =
-        (brightness ?? PlatformDispatcher.instance.platformBrightness) ==
-        Brightness.dark;
-    if (!_useNativePlatformViews) {
-      return _buildFallbackGlassSurface(
+  }) => Builder(
+    builder: (context) {
+      final resolvedBrightness =
+          brightness ?? PlatformDispatcher.instance.platformBrightness;
+      final isDark = resolvedBrightness == Brightness.dark;
+      final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+      final spec = GlassMaterialSpec.resolve(
         variant: variant,
-        borderRadius: borderRadius,
-        isDark: isDark,
-        child: child,
+        brightness: resolvedBrightness,
+        elevated: elevated,
+        highContrast: highContrast,
       );
-    }
+      if (!_useNativePlatformViews) {
+        return _buildFallbackGlassSurface(
+          borderRadius: borderRadius,
+          spec: spec,
+          child: child,
+        );
+      }
 
-    final double cornerRadius = borderRadius.topLeft.x;
-    final ShapeBorder squircle = RoundedSuperellipseBorder(
-      borderRadius: borderRadius,
-    );
+      final double cornerRadius = borderRadius.topLeft.x;
+      final ShapeBorder squircle = RoundedSuperellipseBorder(
+        borderRadius: borderRadius,
+      );
+      // The optical SDF and shadow use rounded
+      // rectangles: where the shader is the glass, clip to that geometry.
+      // The native fallback keeps the superellipse.
+      final ShapeBorder opticalShape = RoundedRectangleBorder(
+        borderRadius: borderRadius,
+      );
 
-    final Widget nativeGlass = AppKitView(
-      key: ValueKey<String>(
-        'glass_${variant.name}_${isDark ? 'dark' : 'light'}_${cornerRadius.toStringAsFixed(1)}',
-      ),
-      viewType: _glassViewType,
-      hitTestBehavior: PlatformViewHitTestBehavior.transparent,
-      creationParams: <String, dynamic>{
-        'variant': variant.name,
-        'cornerRadius': cornerRadius,
-        'brightness': isDark ? 'dark' : 'light',
-      },
-      creationParamsCodec: const StandardMessageCodec(),
-    );
+      final Widget nativeGlass = AppKitView(
+        key: ValueKey<String>(
+          'glass_${variant.name}_${isDark ? 'dark' : 'light'}_${elevated ? 'elev' : 'base'}_${highContrast ? 'hc' : 'std'}_${cornerRadius.toStringAsFixed(1)}',
+        ),
+        viewType: _glassViewType,
+        hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+        creationParams: <String, dynamic>{
+          'variant': variant.name,
+          'cornerRadius': cornerRadius,
+          'brightness': isDark ? 'dark' : 'light',
+          'elevated': elevated,
+          'highContrast': highContrast,
+          'tintR': spec.tintColor.r,
+          'tintG': spec.tintColor.g,
+          'tintB': spec.tintColor.b,
+          'tintA': spec.nativeTintOpacity,
+        },
+        creationParamsCodec: const StandardMessageCodec(),
+      );
 
-    // Sidebar sits over the desktop backdrop where AppKit's NSGlassEffectView
-    // refracts behind-window content directly (in Light mode, add a clean
-    // frosted white wash so dark text remains crisp over dark wallpapers).
-    // In-window floating chrome (toolbar, HUD, popover) sits above Flutter's
-    // Impeller canvas, so layer an Impeller BackdropFilter frost underneath.
-    Widget? foreground = child;
-    if (child != null && (variant != GlassVariant.sidebar || !isDark)) {
-      final Color tintColor = switch (variant) {
-        GlassVariant.toolbar =>
-          (isDark ? const Color(0xFF17191F) : const Color(0xFFFFFFFF))
-              .withValues(alpha: isDark ? 0.58 : 0.80),
-        GlassVariant.hud =>
-          (isDark ? const Color(0xFF15171D) : const Color(0xFFFFFFFF))
-              .withValues(alpha: isDark ? 0.66 : 0.86),
-        GlassVariant.popover =>
-          (isDark ? const Color(0xFF181A20) : const Color(0xFFFFFFFF))
-              .withValues(alpha: isDark ? 0.72 : 0.92),
-        GlassVariant.sidebar => const Color(0xFFF6F7FB).withValues(alpha: 0.72),
-      };
-      final Widget frost = ClipPath(
-        clipper: ShapeBorderClipper(shape: squircle),
-        child: _frost(
-          ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+      // Sidebar sits over the desktop backdrop where AppKit's NSGlassEffectView
+      // refracts behind-window content directly (in Light or High Contrast
+      // mode, add a clean frosted wash so text remains crisp).
+      // In-window floating chrome (toolbar, HUD, popover) sits above Flutter's
+      // Impeller canvas, so layer an Impeller BackdropFilter frost underneath.
+      Widget? foreground = child;
+      if (child != null &&
+          (variant != GlassVariant.sidebar || !isDark || highContrast)) {
+        final Widget frost = _frost(
+          ImageFilter.blur(
+            sigmaX: spec.fallbackBlurSigma,
+            sigmaY: spec.fallbackBlurSigma,
+            tileMode: TileMode.clamp,
+          ),
           DecoratedBox(
-            decoration: ShapeDecoration(color: tintColor, shape: squircle),
+            decoration: ShapeDecoration(
+              color: spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
+              shape: squircle,
+            ),
             child: child,
+          ),
+        );
+        // Refracting glass where the renderer can run it; the frost otherwise.
+        // The sidebar keeps its wash: what shows through it is the desktop
+        // behind the window, which a backdrop filter cannot sample.
+        foreground = _perfNoFrost || variant == GlassVariant.sidebar
+            ? frost
+            : ValueListenableBuilder<bool>(
+                valueListenable: LiquidGlass.ready,
+                child: child,
+                builder: (context, ready, content) => !ready
+                    ? frost
+                    : LiquidGlassBackdrop(
+                        radius: cornerRadius,
+                        dark: isDark,
+                        style: LiquidGlassStyle(
+                          tint: spec.tintOpacity,
+                          tintColor: spec.tintColor,
+                          blurSigma: spec.blurSigma,
+                          scatterSigma: spec.scatterSigma,
+                          bevel: spec.bevel,
+                          thickness: spec.thickness,
+                          ior: spec.ior,
+                          specularAmbient: spec.specularAmbient,
+                        ),
+                        child: content!,
+                      ),
+              );
+      }
+
+      // A native view under Flutter content splits that content into a
+      // separate layer above it, and a backdrop filter there can only see its
+      // own layer: nothing. So where the shader is the glass, the native view
+      // must go, or the shader refracts and frosts an empty backdrop while the
+      // native material shows through. The sidebar keeps it: its glass is the
+      // desktop behind the window, which only AppKit can reach.
+      final bool shaderIsGlass =
+          child != null && variant != GlassVariant.sidebar && !_perfNoFrost;
+      final Widget surface = ValueListenableBuilder<bool>(
+        valueListenable: LiquidGlass.ready,
+        builder: (context, ready, _) => ClipPath(
+          clipper: ShapeBorderClipper(
+            shape: ready && shaderIsGlass ? opticalShape : squircle,
+          ),
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: <Widget>[
+              if (!(ready && shaderIsGlass))
+                Positioned.fill(child: nativeGlass),
+              ?foreground,
+            ],
           ),
         ),
       );
-      // Refracting glass where the renderer can run it; the frost otherwise.
-      // The sidebar keeps its wash: what shows through it is the desktop
-      // behind the window, which a backdrop filter cannot sample.
-      foreground = _perfNoFrost || variant == GlassVariant.sidebar
-          ? frost
-          : ValueListenableBuilder<bool>(
-              valueListenable: LiquidGlass.ready,
-              child: child,
-              builder: (context, ready, content) => !ready
-                  ? frost
-                  : ClipPath(
-                      clipper: ShapeBorderClipper(shape: squircle),
-                      child: LiquidGlassBackdrop(
-                        radius: cornerRadius,
-                        dark: isDark,
-                        style: _glassStyle(variant, isDark),
-                        child: content!,
-                      ),
-                    ),
-            );
-    }
-
-    // A native view under Flutter content splits that content into a
-    // separate layer above it, and a backdrop filter there can only see its
-    // own layer: nothing. So where the shader is the glass, the native view
-    // must go, or the shader refracts and frosts an empty backdrop while the
-    // native material shows through. The sidebar keeps it: its glass is the
-    // desktop behind the window, which only AppKit can reach.
-    final bool shaderIsGlass =
-        child != null && variant != GlassVariant.sidebar && !_perfNoFrost;
-    final Widget layered = ValueListenableBuilder<bool>(
-      valueListenable: LiquidGlass.ready,
-      builder: (context, ready, _) => Stack(
-        fit: StackFit.passthrough,
-        children: <Widget>[
-          if (!(ready && shaderIsGlass)) Positioned.fill(child: nativeGlass),
-          ?foreground,
-        ],
-      ),
-    );
-
-    final Widget surface = ClipPath(
-      clipper: ShapeBorderClipper(shape: squircle),
-      child: layered,
-    );
-    // The sidebar is flush with the window edge and casts nothing in it.
-    if (variant == GlassVariant.sidebar || _perfNoFrost) return surface;
-    return ValueListenableBuilder<bool>(
-      valueListenable: LiquidGlass.ready,
-      child: surface,
-      builder: (context, _, surface) => LiquidGlassShadow(
-        radius: cornerRadius,
-        dark: isDark,
-        // Sheets, popovers and the HUD rest over content: their shadow
-        // reads it. The toolbar and tabs ride over the scrolling grid and
-        // keep a plain one, which costs no second pass per frame.
-        adaptive:
-            variant == GlassVariant.popover || variant == GlassVariant.hud,
-        child: surface!,
-      ),
-    );
-  }
-
-  /// Thinner than the frost's tint: the shader adds more over busy content.
-  /// Bigger surfaces get a deeper bevel and a thicker slab.
-  static LiquidGlassStyle _glassStyle(GlassVariant variant, bool isDark) =>
-      switch (variant) {
-        GlassVariant.toolbar => LiquidGlassStyle(tint: isDark ? 0.46 : 0.30),
-        GlassVariant.hud => LiquidGlassStyle(
-          tint: isDark ? 0.56 : 0.40,
-          bevel: 11,
-          thickness: 24,
+      // The sidebar is flush with the window edge and casts nothing in it.
+      if (variant == GlassVariant.sidebar || _perfNoFrost) return surface;
+      return ValueListenableBuilder<bool>(
+        valueListenable: LiquidGlass.ready,
+        child: surface,
+        builder: (context, _, surface) => LiquidGlassShadow(
+          radius: cornerRadius,
+          dark: isDark,
+          // Sheets, popovers and the HUD rest over content: their shadow
+          // reads it. The toolbar and tabs ride over the scrolling grid and
+          // keep a plain one, which costs no second pass per frame.
+          adaptive:
+              variant == GlassVariant.popover || variant == GlassVariant.hud,
+          extent: spec.shadowExtent,
+          drop: spec.shadowDrop,
+          strength: spec.shadowStrength,
+          child: surface!,
         ),
-        // Sheets and popovers hold dense text: more scatter, more tint.
-        GlassVariant.popover => LiquidGlassStyle(
-          tint: isDark ? 0.66 : 0.52,
-          blurSigma: 22,
-          bevel: 13,
-          thickness: 26,
-        ),
-        GlassVariant.sidebar => const LiquidGlassStyle(tint: 0.72),
-      };
+      );
+    },
+  );
 
   Widget _buildFallbackGlassSurface({
-    required GlassVariant variant,
     required BorderRadius borderRadius,
-    required bool isDark,
+    required GlassMaterialSpec spec,
     Widget? child,
   }) {
-    final double sigma = switch (variant) {
-      GlassVariant.sidebar => 26,
-      GlassVariant.toolbar => 24,
-      GlassVariant.hud => 22,
-      GlassVariant.popover => 28,
-    };
-    final double opacity = switch (variant) {
-      GlassVariant.sidebar => isDark ? 0.68 : 0.82,
-      GlassVariant.toolbar => isDark ? 0.72 : 0.86,
-      GlassVariant.hud => isDark ? 0.76 : 0.88,
-      GlassVariant.popover => isDark ? 0.84 : 0.94,
-    };
-    final baseColor = isDark
-        ? const Color(0xFF1C1C1E)
-        : const Color(0xFFFFFFFF);
-    final borderColor =
-        (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF000000)).withValues(
-          alpha: isDark ? 0.12 : 0.08,
-        );
     final squircle = RoundedSuperellipseBorder(borderRadius: borderRadius);
 
     return ClipPath(
       clipper: ShapeBorderClipper(shape: squircle),
       child: _frost(
-        ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        ImageFilter.blur(
+          sigmaX: spec.fallbackBlurSigma,
+          sigmaY: spec.fallbackBlurSigma,
+          tileMode: TileMode.clamp,
+        ),
         DecoratedBox(
           decoration: ShapeDecoration(
-            color: baseColor.withValues(alpha: opacity),
+            color: spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
             shape: RoundedSuperellipseBorder(
               borderRadius: borderRadius,
-              side: BorderSide(color: borderColor, width: 0.75),
+              side: BorderSide(
+                color: spec.borderColor,
+                width: spec.borderWidth,
+              ),
             ),
           ),
           child: child,

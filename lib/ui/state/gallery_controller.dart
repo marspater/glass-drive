@@ -338,12 +338,13 @@ class GalleryController extends ChangeNotifier {
       app.loadCleanupAssistant(notifyOnComplete: notifyOnComplete);
   Future<void> clearThumbnailCache({bool orphanedOnly = false}) =>
       app.clearThumbnailCache(orphanedOnly: orphanedOnly);
-  Future<void> fixThumbnailsFor(List<String> ids) =>
-      app.fixThumbnailsFor(ids);
+  Future<void> fixThumbnailsFor(List<String> ids) => app.fixThumbnailsFor(ids);
   Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) =>
       app.getThumbnailScore(fileId);
-  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(String fileId) =>
-      app.extractThumbnailCandidates(fileId);
+  Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
+    String fileId, {
+    bool Function()? isCancelled,
+  }) => app.extractThumbnailCandidates(fileId, isCancelled: isCancelled);
   Future<ThumbnailCandidate?> extractThumbnailAt(
     String fileId,
     int timestampMs,
@@ -533,8 +534,6 @@ class GalleryController extends ChangeNotifier {
   Future<bool> pasteFilesFromPasteboard() => app.pasteFilesFromPasteboard();
   Future<void> handleDroppedFiles(List<String> paths) =>
       app.handleDroppedFiles(paths);
-  Future<void> pickAndUploadFiles({bool allowDirectories = false}) =>
-      app.pickAndUploadFiles(allowDirectories: allowDirectories);
   Future<String?> pickDownloadDirectory() => app.pickDownloadDirectory();
   Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) =>
       app.checkExternalEdit(file);

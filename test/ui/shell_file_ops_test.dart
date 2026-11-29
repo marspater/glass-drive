@@ -123,7 +123,9 @@ void main() {
     // Even empty, the docked panel fills its column, not just its content.
     expect(
       tester.getSize(find.byKey(const Key('file_details_panel'))).height,
-      greaterThan(tester.view.physicalSize.height / tester.view.devicePixelRatio / 2),
+      greaterThan(
+        tester.view.physicalSize.height / tester.view.devicePixelRatio / 2,
+      ),
     );
     expect(find.byKey(const Key('details_rename')), findsNothing);
     await select(tester, 'vid_root_4k');

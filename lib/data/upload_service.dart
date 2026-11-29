@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show Queue;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -19,6 +20,17 @@ import 'transfer_runner.dart';
 enum UploadConflictAction { keepBoth, replace, skip }
 
 typedef UploadConflictChoice = ({UploadConflictAction action, bool applyToAll});
+
+/// What `trashExisting` throws when the trash certainly never reached Drive,
+/// so a replace may drop that id from its recovery record. Any other error
+/// may follow a trash that landed, and keeps the id restorable.
+class ReplaceTrashNotStarted implements Exception {
+  const ReplaceTrashNotStarted(this.cause);
+  final Object cause;
+
+  @override
+  String toString() => 'Move to Trash not started: $cause';
+}
 
 class UploadConflict {
   const UploadConflict({
@@ -108,7 +120,30 @@ class UploadService {
   var _restoreRetryStep = 0;
   var _txSeq = 0;
   final _planningTxIds = <String>{};
+  bool _planLocked = false;
+  final Queue<Completer<void>> _planWaiters = Queue<Completer<void>>();
   var _disposed = false;
+
+  Future<T> _serializePlan<T>(
+    T disposedValue,
+    Future<T> Function() action,
+  ) async {
+    while (_planLocked && !_disposed) {
+      final waiter = Completer<void>();
+      _planWaiters.addLast(waiter);
+      await waiter.future;
+    }
+    if (_disposed) return disposedValue;
+    _planLocked = true;
+    try {
+      return await action();
+    } finally {
+      _planLocked = false;
+      if (_planWaiters.isNotEmpty) {
+        _planWaiters.removeFirst().complete();
+      }
+    }
+  }
 
   // Older releases kept the originals only in task args. Retain recovery
   // state before restore() can settle a job that finished while closed.
@@ -199,7 +234,7 @@ class UploadService {
     List<String> localPaths,
     String destFolderId,
     UploadConflictResolver resolver,
-  ) async {
+  ) => _serializePlan<List<TaskRecord>>(const <TaskRecord>[], () async {
     final refused = refusal(destFolderId);
     if (refused != null) throw StateError(refused);
     final destRel = destFolderId == _rootId
@@ -244,6 +279,12 @@ class UploadService {
     for (var i = 0; i < localPaths.length; i++) {
       final src = localPaths[i];
       final st = FileStat.statSync(src);
+      if (st.type == FileSystemEntityType.notFound) {
+        _onMessage?.call(
+          'Skipped “${p.basename(src)}” because the file was not found.',
+        );
+        continue;
+      }
       final isFolder = st.type == FileSystemEntityType.directory;
       var name = p.basename(src);
       final hit = existing[name.toLowerCase()];
@@ -259,7 +300,7 @@ class UploadService {
                 remaining: localPaths.length - i - 1,
               ),
             );
-        if (choice == null) return const [];
+        if (_disposed || choice == null) return const [];
         if (choice.applyToAll) forAll = choice;
         switch (choice.action) {
           case UploadConflictAction.skip:
@@ -278,6 +319,7 @@ class UploadService {
       claimed.add(name.toLowerCase());
       planned.add((src, name, st));
     }
+    if (planned.isEmpty || _disposed) return const [];
 
     // Persist every replacement transaction before trashing anything so a crash
     // between _trashExisting and _tasks.enqueue can still restore originals.
@@ -294,6 +336,7 @@ class UploadService {
           'name': key,
           'taskKey': 'upload:$destFolderId/$key',
           'ids': value,
+          'originalIds': value,
           'phase': 'trashing',
         });
       }
@@ -308,11 +351,44 @@ class UploadService {
           try {
             await _trashExisting(id);
             (replaced[key] ??= []).add(id);
+          } on ReplaceTrashNotStarted {
+            // Nothing reached Drive. The upload's stat check then fails it
+            // with "already exists", so it never leaves two items of one name.
           } catch (_) {
-            // The upload's stat check then fails it with "already exists", so
-            // a failed trash never leaves two items of one name.
+            // The trash may have landed (lost reply, failed settle): keep
+            // the id so a failed upload restores it. Restoring an item that
+            // is not in the Trash is a no-op.
+            (replaced[key] ??= []).add(id);
           }
         }
+      }
+
+      // Remove any replacement tx whose items were never trashed, and narrow
+      // partially trashed entries to IDs that may need restoration. Keep the
+      // complete original set separately for identifying a landed upload.
+      if (txIds.isNotEmpty) {
+        final pending = _loadPending();
+        var pendingChanged = false;
+        final untrashedKeys = <String>[];
+        for (final MapEntry(:key, value: txId) in txIds.entries) {
+          final trashedIds = replaced[key];
+          if (trashedIds == null || trashedIds.isEmpty) {
+            pending.removeWhere((e) => e['txId'] == txId);
+            untrashedKeys.add(key);
+            pendingChanged = true;
+          } else {
+            for (final entry in pending) {
+              if (entry['txId'] == txId) {
+                entry['ids'] = trashedIds;
+                pendingChanged = true;
+              }
+            }
+          }
+        }
+        for (final k in untrashedKeys) {
+          txIds.remove(k);
+        }
+        if (pendingChanged) _savePending(pending);
       }
 
       final s = _settings();
@@ -378,7 +454,7 @@ class UploadService {
     } finally {
       _planningTxIds.removeAll(txIds.values);
     }
-  }
+  });
 
   /// Queues a download of [folder] into the downloads folder.
   TaskRecord downloadFolder(SubfolderCard folder) => _tasks.enqueue(
@@ -456,6 +532,14 @@ class UploadService {
         });
         _savePending(pending);
         unawaited(retryPendingRestorations());
+      } else {
+        final txId = t.args['replacementTxId'];
+        final before = _loadPending();
+        final cleaned = [
+          for (final e in before)
+            if (e['taskId'] != t.id && (txId == null || e['txId'] != txId)) e,
+        ];
+        if (cleaned.length != before.length) _savePending(cleaned);
       }
     }
     // A failed or stopped folder upload may still have landed some files.
@@ -518,7 +602,10 @@ class UploadService {
       }
       // A same-name original still visible in the index is not proof that
       // the replacement landed. Only accept a different Drive item.
-      final originals = (entry['ids'] as List<Object?>? ?? const []).toSet();
+      // Older records may have had ids narrowed before a crash, so they cannot
+      // safely distinguish an untouched original from a new upload.
+      final originalIds = entry['originalIds'];
+      final originals = originalIds is List ? originalIds.toSet() : null;
       final alreadyIndexed = _db
           .select(
             'SELECT id FROM files WHERE parent_id = ? AND lower(name) = lower(?) '
@@ -532,7 +619,7 @@ class UploadService {
               entry['name'],
             ],
           )
-          .any((row) => !originals.contains(row['id']));
+          .any((row) => originals != null && !originals.contains(row['id']));
       if (state == null && alreadyIndexed) {
         changed = true;
         continue;
@@ -677,6 +764,9 @@ class UploadService {
 
   void dispose() {
     _disposed = true;
+    while (_planWaiters.isNotEmpty) {
+      _planWaiters.removeFirst().complete();
+    }
     _restoreRetryTimer?.cancel();
     _restoreRetryTimer = null;
     _tasks.removeListener(_onTasks);

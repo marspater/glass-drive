@@ -103,13 +103,14 @@ class SearchPopover extends StatelessWidget {
     final allDrive = controller.query.searchAllDrive;
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 480, minWidth: 320),
+      constraints: const BoxConstraints(maxWidth: 480, minWidth: 280),
       child: GlassSurface(
         key: const Key('search_popover_surface'),
         hostBridge: hostBridge,
         variant: GlassVariant.popover,
         elevated: true,
-        child: Padding(
+        // Scrolls only when a short window caps its height.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(GlassSpace.mdPlus),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -124,36 +125,51 @@ class SearchPopover extends StatelessWidget {
                       runSpacing: GlassSpace.xsPlus,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
-                        _SearchScopeSegmented(
-                          allDrive: allDrive,
-                          palette: palette,
+                        GlassSegmentedControl<bool>(
+                          compact: true,
+                          expand: false,
+                          selected: allDrive,
                           onChanged: controller.setSearchAllDrive,
+                          options: const <GlassSegmentOption<bool>>[
+                            GlassSegmentOption<bool>(
+                              key: Key('search_scope_this_folder'),
+                              value: false,
+                              label: 'This Folder',
+                            ),
+                            GlassSegmentOption<bool>(
+                              key: Key('search_scope_all_drive'),
+                              value: true,
+                              label: 'All Drive',
+                            ),
+                          ],
                         ),
                         if (hasQuery)
-                          Container(
-                            key: const Key('search_timing_pill'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: GlassSpace.sm,
-                              vertical: GlassSpace.xs,
-                            ),
-                            decoration: BoxDecoration(
-                              color: palette.accentSoft,
-                              borderRadius: BorderRadius.circular(
-                                GlassRadii.pill,
+                          Semantics(
+                            liveRegion: true,
+                            child: Container(
+                              key: const Key('search_timing_pill'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: GlassSpace.sm,
+                                vertical: GlassSpace.xs,
                               ),
-                              border: Border.all(
-                                color: palette.accentBorder.withValues(
-                                  alpha: 0.45,
+                              decoration: BoxDecoration(
+                                color: palette.accentSoft,
+                                borderRadius: BorderRadius.circular(
+                                  GlassRadii.pill,
                                 ),
-                                width: GlassControl.hairline,
+                                border: Border.all(
+                                  color: palette.accentBorder.withValues(
+                                    alpha: 0.45,
+                                  ),
+                                  width: GlassControl.hairline,
+                                ),
                               ),
-                            ),
-                            child: Text(
-                              '${formatIntWithCommas(total)} ${total == 1 ? 'hit' : 'hits'} · ${elapsedMs}ms',
-                              style: DriveGlassTheme.tabularStyle.copyWith(
-                                fontSize: GlassType.caption,
-                                fontWeight: FontWeight.w600,
-                                color: palette.accent,
+                              child: Text(
+                                '${formatIntWithCommas(total)} ${total == 1 ? 'hit' : 'hits'} · ${elapsedMs}ms',
+                                style: GlassText.captionStrong(
+                                  color: palette.accentText,
+                                  tabular: true,
+                                ),
                               ),
                             ),
                           ),
@@ -165,19 +181,19 @@ class SearchPopover extends StatelessWidget {
                     icon: Icons.close_rounded,
                     chip: true,
                     borderless: true,
+                    action: true,
                     tooltip: 'Close (Esc)',
+                    semanticLabel: 'Close search options',
                     onTap: onClose,
                   ),
                 ],
               ),
               const SizedBox(height: GlassSpace.md),
-              Text(
-                'QUICK FILTERS',
-                style: TextStyle(
-                  fontSize: GlassType.caption,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.7,
-                  color: palette.textTertiary,
+              Semantics(
+                header: true,
+                child: Text(
+                  'QUICK FILTERS',
+                  style: GlassText.overline(color: palette.textTertiary),
                 ),
               ),
               const SizedBox(height: GlassSpace.sm),
@@ -189,9 +205,11 @@ class SearchPopover extends StatelessWidget {
                     GlassPill(
                       key: Key('search_chip_${chip.label}'),
                       chip: true,
+                      action: true,
                       icon: chip.icon,
                       label: chip.label,
                       active: _hasToken(currentText, chip.token),
+                      toggled: _hasToken(currentText, chip.token),
                       onTap: () => _toggleToken(chip.token),
                     ),
                 ],
@@ -206,27 +224,28 @@ class SearchPopover extends StatelessWidget {
                 const SizedBox(height: GlassSpace.smPlus),
                 Row(
                   children: <Widget>[
-                    Text(
-                      'RECENT SEARCHES',
-                      style: TextStyle(
-                        fontSize: GlassType.caption,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.7,
-                        color: palette.textTertiary,
-                      ),
-                    ),
-                    const Spacer(),
-                    GlassPressable(
-                      key: const Key('search_clear_history_button'),
-                      onTap: () => unawaited(controller.clearRecentSearches()),
-                      builder: (context, _, _) => Text(
-                        'Clear',
-                        style: TextStyle(
-                          fontSize: GlassType.caption,
-                          fontWeight: FontWeight.w500,
-                          color: palette.accent,
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          'RECENT SEARCHES',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GlassText.overline(
+                            color: palette.textTertiary,
+                          ),
                         ),
                       ),
+                    ),
+                    GlassPill(
+                      key: const Key('search_clear_history_button'),
+                      chip: true,
+                      borderless: true,
+                      action: true,
+                      tint: palette.accentText,
+                      label: 'Clear',
+                      semanticLabel: 'Clear recent searches',
+                      onTap: () => unawaited(controller.clearRecentSearches()),
                     ),
                   ],
                 ),
@@ -240,6 +259,7 @@ class SearchPopover extends StatelessWidget {
                         constraints: const BoxConstraints(maxWidth: 200),
                         child: GlassPill(
                           chip: true,
+                          action: true,
                           radius: GlassRadii.small,
                           icon: Icons.history_rounded,
                           label: term,
@@ -252,62 +272,11 @@ class SearchPopover extends StatelessWidget {
               const SizedBox(height: GlassSpace.smPlus),
               Text(
                 'Tip: "exact phrase" · -exclude · in:folder · ext:mov · year:2026',
-                style: TextStyle(
-                  fontSize: GlassType.caption,
-                  color: palette.textTertiary,
-                ),
+                style: GlassText.caption(color: palette.textTertiary),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _SearchScopeSegmented extends StatelessWidget {
-  const _SearchScopeSegmented({
-    required this.allDrive,
-    required this.palette,
-    required this.onChanged,
-  });
-
-  final bool allDrive;
-  final DriveGlassPalette palette;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(GlassSpace.xxs),
-      decoration: BoxDecoration(
-        color: palette.controlSurface,
-        borderRadius: BorderRadius.circular(GlassRadii.pill),
-        border: Border.all(
-          color: palette.hairlineBorder,
-          width: GlassControl.hairline,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          GlassPill(
-            key: const Key('search_scope_this_folder'),
-            chip: true,
-            borderless: true,
-            label: 'This Folder',
-            prominent: !allDrive,
-            onTap: () => onChanged(false),
-          ),
-          GlassPill(
-            key: const Key('search_scope_all_drive'),
-            chip: true,
-            borderless: true,
-            label: 'All Drive',
-            prominent: allDrive,
-            onTap: () => onChanged(true),
-          ),
-        ],
       ),
     );
   }

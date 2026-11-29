@@ -56,6 +56,32 @@ void main() {
     expect(_scaleOf(tester, find.byType(SpringScale)), closeTo(1, 0.002));
   });
 
+  testWidgets('spring pop only has a scale transition while animating', (
+    tester,
+  ) async {
+    Widget at(bool starred) => MaterialApp(
+      home: SpringScale.pop(
+        trigger: starred,
+        active: starred,
+        child: const Icon(Icons.favorite_rounded),
+      ),
+    );
+
+    await tester.pumpWidget(at(false));
+    expect(find.byType(ScaleTransition), findsNothing);
+    await tester.pumpWidget(at(true));
+    expect(find.byType(ScaleTransition), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byType(ScaleTransition), findsNothing);
+
+    await tester.pumpWidget(at(false));
+    await tester.pumpWidget(at(true));
+    expect(find.byType(ScaleTransition), findsOneWidget);
+    await tester.pumpWidget(at(false));
+    expect(find.byType(ScaleTransition), findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
   testWidgets('a quick click still dips and bounces back', (tester) async {
     var taps = 0;
     await tester.pumpWidget(
@@ -103,6 +129,56 @@ void main() {
     await tester.pumpWidget(at(null));
     await tester.pumpAndSettle();
     expect(_scaleOf(tester, find.byType(GlassPressable)), closeTo(1, 0.002));
+    await gesture.up();
+  });
+
+  testWidgets('enabling reduced motion settles an active spring', (
+    tester,
+  ) async {
+    Widget at(double scale, bool reduced) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: MotionScope(
+          child: SpringScale(scale: scale, child: const SizedBox()),
+        ),
+      ),
+    );
+    await tester.pumpWidget(at(1, false));
+    await tester.pumpWidget(at(1.5, false));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(_scaleOf(tester, find.byType(SpringScale)), isNot(1.5));
+    await tester.pumpWidget(at(1.5, true));
+    expect(_scaleOf(tester, find.byType(SpringScale)), 1.5);
+    expect(tester.hasRunningAnimations, isFalse, reason: 'spring stopped');
+  });
+
+  testWidgets('enabling reduced motion settles a pressed control', (
+    tester,
+  ) async {
+    Widget at(bool reduced) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: MotionScope(
+          child: Center(
+            child: GlassPressable(
+              onTap: () {},
+              builder: (_, _, _) => const SizedBox.square(dimension: 40),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(at(false));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(GlassPressable)),
+    );
+    await tester.pump(const Duration(milliseconds: 150)); // press recognised
+    await tester.pump(const Duration(milliseconds: 40)); // mid-squeeze
+    expect(_scaleOf(tester, find.byType(GlassPressable)), lessThan(1.0));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pumpWidget(at(true));
+    expect(_scaleOf(tester, find.byType(GlassPressable)), 1.0);
+    expect(tester.hasRunningAnimations, isFalse, reason: 'spring stopped');
     await gesture.up();
   });
 

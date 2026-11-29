@@ -129,8 +129,7 @@ class AppLogger {
       if (!file.parent.existsSync()) {
         file.parent.createSync(recursive: true);
       }
-      if (file.existsSync() &&
-          file.lengthSync() + buf.length > _maxLogBytes) {
+      if (file.existsSync() && file.lengthSync() + buf.length > _maxLogBytes) {
         _rotate(file);
       }
       file.writeAsStringSync(buf.toString(), mode: FileMode.append);

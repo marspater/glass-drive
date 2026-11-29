@@ -35,8 +35,9 @@ class FileDetailsData {
   final String? thumbnailScoreReason;
 }
 
-/// Docked right panel. One item shows its details; [count] > 1 shows
-/// "N items · total size". There is deliberately no permanent-delete action.
+/// Floating inspector panel (`GlassVariant.popover`, `elevated: true`).
+/// One item shows its details; [count] > 1 shows "N items · total size".
+/// There is deliberately no permanent-delete action.
 class FileDetailsPanel extends StatefulWidget {
   const FileDetailsPanel({
     super.key,
@@ -80,6 +81,15 @@ class FileDetailsPanel extends StatefulWidget {
   final bool useGenericFolderArt;
   final VoidCallback? onToggleGenericFolderArt;
   final VoidCallback? onClose;
+
+  /// Panel width; the shell reserves it (plus gutters) when docked.
+  static const double width = 300;
+
+  /// Width of the label column in the detail rows.
+  static const double _labelWidth = 88;
+
+  /// Preview aspect: a little taller than 16:9 so portrait art reads.
+  static const double _previewAspect = 16 / 10;
 
   @override
   State<FileDetailsPanel> createState() => _FileDetailsPanelState();
@@ -129,32 +139,33 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
     final palette = DriveGlassPalette.of(context);
     final item = widget.item;
     return SizedBox(
-      width: 300,
+      width: FileDetailsPanel.width,
       child: GlassSurface(
         key: const Key('file_details_panel'),
         hostBridge: widget.hostBridge,
-        variant: GlassVariant.sidebar,
+        variant: GlassVariant.popover,
+        elevated: true,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(GlassSpace.lg),
+          padding: const EdgeInsets.all(GlassSpace.mdPlus),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Row(
                 children: <Widget>[
-                  Icon(
-                    Icons.info_outline_rounded,
-                    size: 16,
-                    color: palette.accent,
+                  ExcludeSemantics(
+                    child: Icon(
+                      Icons.info_outline_rounded,
+                      size: 16,
+                      color: palette.accentText,
+                    ),
                   ),
                   const SizedBox(width: GlassSpace.sm),
                   Expanded(
-                    child: Text(
-                      'File details',
-                      style: TextStyle(
-                        fontFamily: DriveGlassTheme.displayFont,
-                        fontSize: GlassType.body,
-                        fontWeight: FontWeight.w600,
-                        color: palette.textPrimary,
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        'File details',
+                        style: GlassText.bodyStrong(color: palette.textPrimary),
                       ),
                     ),
                   ),
@@ -164,7 +175,8 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                       icon: Icons.close_rounded,
                       chip: true,
                       borderless: true,
-                      tooltip: 'Close',
+                      action: true,
+                      tooltip: 'Close file details',
                       onTap: widget.onClose,
                     ),
                 ],
@@ -178,10 +190,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                   child: Text(
                     'Select a file or folder to see its details.',
                     key: const Key('file_details_empty'),
-                    style: TextStyle(
-                      fontSize: GlassType.body,
-                      color: palette.textTertiary,
-                    ),
+                    style: GlassText.body(color: palette.textTertiary),
                   ),
                 )
               else ...<Widget>[
@@ -192,7 +201,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                     ),
                   ),
                   child: AspectRatio(
-                    aspectRatio: 16 / 10,
+                    aspectRatio: FileDetailsPanel._previewAspect,
                     child: widget.preview,
                   ),
                 ),
@@ -222,10 +231,9 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                   Text(
                     '${widget.count} items · ${formatBytes(widget.totalBytes)}',
                     key: const Key('file_details_summary'),
-                    style: TextStyle(
-                      fontSize: GlassType.body,
-                      fontWeight: FontWeight.w600,
+                    style: GlassText.bodyStrong(
                       color: palette.textPrimary,
+                      tabular: true,
                     ),
                   ),
                 const SizedBox(height: GlassSpace.lg),
@@ -245,12 +253,14 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                         key: const Key('details_download'),
                         icon: Icons.download_rounded,
                         label: 'Download',
+                        action: true,
                         onTap: widget.onDownload,
                       ),
                       GlassPill(
                         key: const Key('details_rename'),
                         icon: Icons.edit_rounded,
                         label: 'Rename',
+                        action: true,
                         onTap: widget.onRename == null || _editing
                             ? null
                             : _startRename,
@@ -260,6 +270,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                           key: const Key('details_choose_thumbnail'),
                           icon: Icons.photo_camera_back_rounded,
                           label: 'Choose Thumbnail…',
+                          action: true,
                           onTap: widget.onChooseThumbnail,
                         ),
                       if (item!.isFolder &&
@@ -272,7 +283,8 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                           label: widget.useGenericFolderArt
                               ? 'Use Thumbnail Mosaic'
                               : 'Use Generic Artwork',
-                          active: widget.useGenericFolderArt,
+                          // An action whose label names the other mode, not a
+                          // selection: `active` would announce "not selected".
                           onTap: widget.onToggleGenericFolderArt,
                         ),
                     ],
@@ -280,12 +292,14 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                       key: const Key('details_move'),
                       icon: Icons.drive_file_move_rounded,
                       label: 'Move to…',
+                      action: true,
                       onTap: widget.onMoveTo,
                     ),
                     GlassPill(
                       key: const Key('details_copy'),
                       icon: Icons.copy_rounded,
                       label: 'Make a copy',
+                      action: true,
                       onTap: widget.onCopy,
                     ),
                     if (widget.inTrash)
@@ -293,6 +307,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                         key: const Key('details_restore'),
                         icon: Icons.restore_from_trash_rounded,
                         label: 'Restore',
+                        action: true,
                         onTap: widget.onRestore,
                       )
                     else
@@ -301,6 +316,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                         icon: Icons.delete_rounded,
                         label: 'Move to Trash',
                         tint: palette.statusRed,
+                        action: true,
                         onTap: widget.onTrash,
                       ),
                   ],
@@ -314,12 +330,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
   }
 
   Widget _nameView(DriveGlassPalette palette, FileDetailsData item) {
-    final style = TextStyle(
-      fontFamily: DriveGlassTheme.displayFont,
-      fontSize: GlassType.headline,
-      fontWeight: FontWeight.w600,
-      color: palette.textPrimary,
-    );
+    final style = GlassText.headline(color: palette.textPrimary);
     if (!_editing) {
       return SelectableText(
         item.name,
@@ -328,6 +339,15 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
       );
     }
     return Focus(
+      // Clicking away commits, as in Finder; Esc and Return already left
+      // editing by the time focus goes. Leaving the app (Cmd-Tab, another
+      // app's window) also takes focus, but must not rename: the field gets
+      // its focus back on return.
+      onFocusChange: (focused) {
+        if (focused || !_editing || !mounted) return;
+        final state = WidgetsBinding.instance.lifecycleState;
+        if (state == null || state == AppLifecycleState.resumed) _commit();
+      },
       onKeyEvent: (_, event) {
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.escape) {
@@ -336,17 +356,28 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
         }
         return KeyEventResult.ignored;
       },
-      child: TextField(
-        key: const Key('details_name_field'),
-        controller: _name,
-        autofocus: true,
-        style: style,
-        cursorColor: palette.accent,
-        decoration: const InputDecoration(
-          isDense: true,
-          border: InputBorder.none,
+      child: Semantics(
+        label: 'Rename file',
+        textField: true,
+        child: GlassFieldBox(
+          padding: const EdgeInsets.symmetric(
+            horizontal: GlassSpace.smPlus,
+            vertical: GlassSpace.xs,
+          ),
+          child: TextField(
+            key: const Key('details_name_field'),
+            controller: _name,
+            autofocus: true,
+            style: GlassText.title(color: palette.textPrimary),
+            cursorColor: palette.accent,
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'File name',
+              border: InputBorder.none,
+            ),
+            onSubmitted: (_) => _commit(),
+          ),
         ),
-        onSubmitted: (_) => _commit(),
       ),
     );
   }
@@ -359,32 +390,32 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
     FileSyncState.inTrash => 'In Trash',
   };
 
-  Widget _row(DriveGlassPalette palette, String label, String value) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        SizedBox(
-          width: 88,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: GlassType.callout,
-              color: palette.textTertiary,
-            ),
+  Widget _row(DriveGlassPalette palette, String label, String value) =>
+      MergeSemantics(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              SizedBox(
+                width: FileDetailsPanel._labelWidth,
+                child: Text(
+                  label,
+                  style: GlassText.callout(color: palette.textTertiary),
+                ),
+              ),
+              Expanded(
+                child: SelectableText(
+                  value,
+                  key: Key('details_value_$label'),
+                  style: GlassText.callout(
+                    color: palette.textPrimary,
+                    tabular: true,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        Expanded(
-          child: SelectableText(
-            value,
-            key: Key('details_value_$label'),
-            style: TextStyle(
-              fontSize: GlassType.callout,
-              color: palette.textPrimary,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
+      );
 }

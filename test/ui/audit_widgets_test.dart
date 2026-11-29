@@ -23,26 +23,22 @@ import 'package:material_ui/material_ui.dart';
 
 import 'fakes.dart';
 
-DriveFile file(
-  String id,
-  String name, {
-  int size = 2048,
-  int durationMs = 0,
-}) => DriveFile(
-  id: id,
-  name: name,
-  parentId: null,
-  relPath: name,
-  inMyDrive: true,
-  mimeType: 'video/mp4',
-  size: size,
-  modifiedTime: '2026-11-03T10:00:00Z',
-  durationMs: durationMs,
-  width: 0,
-  height: 0,
-  thumbStatus: 'none',
-  lastOpened: 0,
-);
+DriveFile file(String id, String name, {int size = 2048, int durationMs = 0}) =>
+    DriveFile(
+      id: id,
+      name: name,
+      parentId: null,
+      relPath: name,
+      inMyDrive: true,
+      mimeType: 'video/mp4',
+      size: size,
+      modifiedTime: '2026-11-03T10:00:00Z',
+      durationMs: durationMs,
+      width: 0,
+      height: 0,
+      thumbStatus: 'none',
+      lastOpened: 0,
+    );
 
 Widget wrap(Widget child) => MaterialApp(
   theme: DriveGlassTheme.build(
@@ -170,20 +166,18 @@ void main() {
       ];
     }
 
-    Widget dialog({
-      List<DriveFile>? files,
-      Future<bool> Function()? onUndo,
-    }) => wrap(
-      BulkRenameDialog(
-        files: files ?? <DriveFile>[fileA],
-        hostBridge: FakeHostPlatformBridge(),
-        onPreview: preview,
-        onExecute: (_) async => true,
-        onUndo: onUndo ?? () async => true,
-        canUndo: true,
-        onClose: () {},
-      ),
-    );
+    Widget dialog({List<DriveFile>? files, Future<bool> Function()? onUndo}) =>
+        wrap(
+          BulkRenameDialog(
+            files: files ?? <DriveFile>[fileA],
+            hostBridge: FakeHostPlatformBridge(),
+            onPreview: preview,
+            onExecute: (_) async => true,
+            onUndo: onUndo ?? () async => true,
+            canUndo: true,
+            onClose: () {},
+          ),
+        );
 
     setUp(() => previewCalls = 0);
 
@@ -200,9 +194,7 @@ void main() {
       expect(find.textContaining('Could not undo'), findsOneWidget);
     });
 
-    testWidgets('F-05: the preview is debounced out of build', (
-      tester,
-    ) async {
+    testWidgets('F-05: the preview is debounced out of build', (tester) async {
       tester.view.physicalSize = const Size(1200, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -326,9 +318,7 @@ void main() {
               onCopyPath: () {},
               onOpenInDriveWeb: () {},
               onSelect: () => calls.add('click'),
-              onFocusSelect: withFocusSelect
-                  ? () => calls.add('focus')
-                  : null,
+              onFocusSelect: withFocusSelect ? () => calls.add('focus') : null,
             ),
           ),
         ),
@@ -350,17 +340,13 @@ void main() {
     }
 
     testWidgets('uses the modifier-free select', (tester) async {
-      expect(
-        await focusCardWithShift(tester, withFocusSelect: true),
-        <String>['focus'],
-      );
+      expect(await focusCardWithShift(tester, withFocusSelect: true), <String>[
+        'focus',
+      ]);
     });
 
     testWidgets('without it, does not range-select', (tester) async {
-      expect(
-        await focusCardWithShift(tester, withFocusSelect: false),
-        isEmpty,
-      );
+      expect(await focusCardWithShift(tester, withFocusSelect: false), isEmpty);
     });
   });
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
+import 'motion_scope.dart';
 
 class BreadcrumbSegment {
   const BreadcrumbSegment(this.label, {this.onTap});
@@ -99,45 +100,51 @@ class MainPaneHeader extends StatelessWidget {
     required T current,
     required List<(T, String)> options,
     required ValueChanged<T> onSelected,
-  }) => PopupMenuButton<T>(
-    key: key,
-    tooltip: label,
-    borderRadius: BorderRadius.circular(GlassRadii.pill),
-    onSelected: onSelected,
-    itemBuilder: (context) {
-      final palette = DriveGlassPalette.of(context);
-      return <PopupMenuEntry<T>>[
-        for (final (value, text) in options)
-          PopupMenuItem<T>(
-            value: value,
-            height: GlassControl.height,
-            child: Row(
-              children: <Widget>[
-                SizedBox(
-                  width: 18,
-                  child: value == current
-                      ? Icon(
-                          Icons.check_rounded,
-                          size: 14,
-                          color: palette.accent,
-                        )
-                      : null,
-                ),
-                Text(text),
-              ],
+  }) => PopupTriggerFocusRing(
+    child: PopupMenuButton<T>(
+      key: key,
+      tooltip: label,
+      borderRadius: BorderRadius.circular(GlassRadii.pill),
+      onSelected: onSelected,
+      itemBuilder: (context) {
+        final palette = DriveGlassPalette.of(context);
+        return <PopupMenuEntry<T>>[
+          for (final (value, text) in options)
+            PopupMenuItem<T>(
+              value: value,
+              height: GlassControl.height,
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: GlassControl.menuCheckColumn,
+                    child: value == current
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: GlassControl.iconSmall,
+                            color: palette.accentText,
+                          )
+                        : null,
+                  ),
+                  Text(text, style: GlassText.body(color: palette.textPrimary)),
+                ],
+              ),
             ),
-          ),
-      ];
-    },
-    child: GlassPill(
-      chip: true,
-      active: active,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(label),
-          const Icon(Icons.keyboard_arrow_down_rounded),
-        ],
+        ];
+      },
+      child: GlassPill(
+        chip: true,
+        active: active,
+        focusable: false,
+        staticLabel: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(label),
+            const ExcludeSemantics(
+              child: Icon(Icons.keyboard_arrow_down_rounded),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -145,6 +152,7 @@ class MainPaneHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
     final filtered =
         type != HeaderTypeFilter.all || modified != HeaderModifiedFilter.any;
     return Column(
@@ -155,14 +163,19 @@ class MainPaneHeader extends StatelessWidget {
           children: <Widget>[
             for (var i = 0; i < breadcrumb.length; i++) ...<Widget>[
               if (i > 0)
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 16,
-                  color: palette.textTertiary,
+                ExcludeSemantics(
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    size: GlassControl.iconLarge,
+                    color: palette.textTertiary,
+                  ),
                 ),
               GlassPressable(
                 key: Key('breadcrumb_$i'),
                 onTap: breadcrumb[i].onTap,
+                isButton: breadcrumb[i].onTap != null,
+                semanticLabel: breadcrumb[i].label,
+                borderRadius: GlassRadii.small,
                 cursor: breadcrumb[i].onTap == null
                     ? null
                     : SystemMouseCursors.click,
@@ -172,11 +185,12 @@ class MainPaneHeader extends StatelessWidget {
                   ),
                   child: Text(
                     breadcrumb[i].label,
-                    style: TextStyle(
-                      fontSize: GlassType.callout,
+                    style: GlassText.callout(
                       color: breadcrumb[i].onTap == null
                           ? palette.textSecondary
-                          : (hovered ? palette.accent : palette.textTertiary),
+                          : (hovered
+                                ? palette.accentText
+                                : palette.textTertiary),
                     ),
                   ),
                 ),
@@ -185,25 +199,39 @@ class MainPaneHeader extends StatelessWidget {
           ],
         ),
         const SizedBox(height: GlassSpace.xs),
-        Text(
-          title,
-          key: const Key('header_title'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontFamily: DriveGlassTheme.displayFont,
-            fontSize: GlassType.display,
-            fontWeight: FontWeight.w700,
-            color: palette.textPrimary,
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            key: const Key('header_title'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GlassText.display(color: palette.textPrimary),
           ),
         ),
         const SizedBox(height: GlassSpace.xs),
-        Text(
-          statusLine,
-          key: const Key('header_status'),
-          style: TextStyle(
-            fontSize: GlassType.callout,
-            color: palette.textTertiary,
+        // One live node outside the cross-fade, so VoiceOver reads the new
+        // line once instead of both lines while they fade.
+        Semantics(
+          liveRegion: true,
+          label: statusLine,
+          excludeSemantics: true,
+          child: AnimatedSwitcher(
+            duration: reduced ? Duration.zero : GlassMotion.base,
+            switchInCurve: GlassMotion.standard,
+            switchOutCurve: GlassMotion.exit,
+            child: Align(
+              key: ValueKey<String>(statusLine),
+              alignment: Alignment.centerLeft,
+              child: Text(
+                statusLine,
+                key: const Key('header_status'),
+                style: GlassText.callout(
+                  color: palette.textTertiary,
+                  tabular: true,
+                ),
+              ),
+            ),
           ),
         ),
         const SizedBox(height: GlassSpace.md),
@@ -216,6 +244,7 @@ class MainPaneHeader extends StatelessWidget {
               chip: true,
               label: 'All files',
               active: !filtered,
+              action: true,
               onTap: () {
                 onTypeChanged(HeaderTypeFilter.all);
                 onModifiedChanged(HeaderModifiedFilter.any);
@@ -246,6 +275,48 @@ class MainPaneHeader extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// Opaque accent ring around a pill popup trigger (filter chips, Open With)
+/// while the popup button holds keyboard focus (A11Y-18); the pill itself is
+/// not a focus stop.
+class PopupTriggerFocusRing extends StatefulWidget {
+  const PopupTriggerFocusRing({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<PopupTriggerFocusRing> createState() => _PopupTriggerFocusRingState();
+}
+
+class _PopupTriggerFocusRingState extends State<PopupTriggerFocusRing> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final keyboard =
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) => setState(() => _focused = focused),
+      child: DecoratedBox(
+        key: const Key('menu_chip_focus_ring'),
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: StadiumBorder(
+            side: _focused && keyboard
+                ? BorderSide(
+                    color: DriveGlassPalette.of(context).accent,
+                    width: GlassControl.focusRing,
+                  )
+                : BorderSide.none,
+          ),
+        ),
+        child: widget.child,
+      ),
     );
   }
 }

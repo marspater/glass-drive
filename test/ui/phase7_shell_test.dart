@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
+import 'package:drive_glass/ui/widgets/file_details_panel.dart';
+import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:drive_glass/ui/widgets/motion_scope.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -281,12 +285,17 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nav_duplicates')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('workspace_duplicates_view')), findsOneWidget);
+      expect(
+        find.byKey(const Key('workspace_duplicates_view')),
+        findsOneWidget,
+      );
 
       // Queue opt-in content hash check on Probable group.
       await tester.tap(find.byKey(const Key('dup_filter_probable')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('dup_verify_hash_fake_dup_prob_a')));
+      await tester.tap(
+        find.byKey(const Key('dup_verify_hash_fake_dup_prob_a')),
+      );
       await tester.pumpAndSettle();
       expect(env.library.queuedHashVerifications, hasLength(1));
       expect(
@@ -300,7 +309,10 @@ void main() {
       expect(find.byKey(const Key('dup_select_all_redundant')), findsOneWidget);
       await tester.tap(find.byKey(const Key('dup_select_all_redundant')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('duplicates_trash_selected')), findsOneWidget);
+      expect(
+        find.byKey(const Key('duplicates_trash_selected')),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('duplicates_trash_selected')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('trash_confirm_dialog')), findsOneWidget);
@@ -344,6 +356,98 @@ void main() {
   );
 
   testWidgets(
+    'Cleanup trash confirmation dims the whole window, blocks global shortcuts, and Cancel restores focus',
+    (tester) async {
+      final library = FakeDriveLibraryService();
+      library.cleanupOverride = const CleanupReport(
+        suggestions: <CleanupSuggestion>[],
+        duplicates: DuplicateScanResult(
+          groups: <DuplicateGroup>[],
+          totalReclaimableBytes: 0,
+          scannedFiles: 0,
+          elapsedMs: 0,
+        ),
+        emptyFolders: <DriveFolder>[
+          DriveFolder(
+            id: 'folder_empty',
+            name: 'Old_Empty_Folder',
+            parentId: 'root',
+            relPath: 'Old_Empty_Folder',
+            directCount: 0,
+            totalCount: 0,
+          ),
+        ],
+        driveTrashBytes: 0,
+        driveTrashCount: 0,
+        vfsCacheBytes: 0,
+        thumbnailCacheBytes: 0,
+        thumbnailCacheFiles: 0,
+        orphanedThumbnailBytes: 0,
+        orphanedThumbnailFiles: 0,
+        largestFiles: <DriveFile>[],
+        oldestFiles: <DriveFile>[],
+        totalReclaimableBytes: 0,
+      );
+      final env = await pumpPhase7Shell(tester, library: library);
+
+      await tester.tap(find.byKey(const Key('nav_cleanup')));
+      await tester.pumpAndSettle();
+      final trashButton = find.byKey(const Key('cleanup_trash_empty_folders'));
+      await Scrollable.ensureVisible(
+        tester.element(trashButton),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
+
+      // Focus the trash button the way a keyboard user would reach it.
+      final buttonNode = Focus.of(
+        tester.element(
+          find.descendant(of: trashButton, matching: find.byType(Text)).first,
+        ),
+      );
+      buttonNode.requestFocus();
+      await tester.pump();
+      expect(buttonNode.hasPrimaryFocus, isTrue);
+
+      await tester.tap(trashButton);
+      await tester.pumpAndSettle();
+
+      // One window-wide scrim, hoisted into the shell (not the view's own).
+      expect(find.byKey(const Key('trash_confirm_dialog')), findsOneWidget);
+      final scrim = find.byKey(const Key('modal_scrim'));
+      expect(scrim, findsOneWidget);
+      expect(tester.getRect(scrim), Offset.zero & const Size(1280, 800));
+      expect(
+        find.byKey(const ValueKey<String>('cleanup_trash_confirm_modal')),
+        findsNothing,
+      );
+      // Focus is trapped in the dialog.
+      expect(buttonNode.hasFocus, isFalse);
+      expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<GlassModalScrim>(),
+        isNotNull,
+      );
+
+      // Global shortcuts do nothing behind the modal.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(env.controller.searchPopoverOpen, isFalse);
+      expect(find.byKey(const Key('command_palette_surface')), findsNothing);
+      expect(find.byKey(const Key('trash_confirm_dialog')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('trash_confirm_cancel')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('trash_confirm_dialog')), findsNothing);
+      expect(env.ops.calls, isEmpty);
+      expect(buttonNode.hasPrimaryFocus, isTrue);
+    },
+  );
+
+  testWidgets(
     'CustomThumbnailSheet opens from FileDetailsPanel and VideoGridCard context menu and applies thumbnail',
     (tester) async {
       final env = await pumpPhase7Shell(tester);
@@ -382,4 +486,108 @@ void main() {
       expect(find.byKey(const Key('custom_thumbnail_sheet')), findsOneWidget);
     },
   );
+
+  for (final width in <double>[760, 1280]) {
+    testWidgets(
+      'search popover stays inside the window and under the capsule at $width wide',
+      (tester) async {
+        await pumpPhase7Shell(tester, size: Size(width, 720));
+        final field = find.byKey(const Key('toolbar_search_field'));
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        final popover = tester.getRect(
+          find.byKey(const Key('search_popover_surface')),
+        );
+        final fieldRect = tester.getRect(field);
+        expect(
+          popover.right,
+          lessThanOrEqualTo(width - GlassSpace.windowInset + 0.5),
+        );
+        expect(popover.left, greaterThanOrEqualTo(0));
+        expect(popover.top, greaterThanOrEqualTo(fieldRect.bottom - 2));
+        // Left-aligned with the capsule whenever it fits: shifted only by
+        // what the window edge forces.
+        final forced = math.max(
+          0.0,
+          fieldRect.left + popover.width - (width - GlassSpace.windowInset),
+        );
+        expect(fieldRect.left - popover.left, lessThan(forced + 48));
+      },
+    );
+  }
+
+  testWidgets('leaving the app mid-rename sends nothing to Drive; Esc '
+      'cancels; a click elsewhere in the app still commits', (tester) async {
+    final names = <String>[];
+    final elsewhere = FocusNode();
+    addTearDown(elsewhere.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF007AFF),
+        ),
+        home: Scaffold(
+          body: Column(
+            children: <Widget>[
+              Focus(
+                focusNode: elsewhere,
+                child: const SizedBox(width: 10, height: 10),
+              ),
+              Expanded(
+                child: FileDetailsPanel(
+                  hostBridge: FakeHostPlatformBridge(),
+                  preview: const SizedBox(),
+                  item: const FileDetailsData(
+                    id: 'a',
+                    name: 'Beach.mov',
+                    location: 'My Drive',
+                    modified: 'Nov 26, 2026',
+                    sizeBytes: 2048,
+                  ),
+                  totalBytes: 2048,
+                  onRename: names.add,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final field = find.byKey(const Key('details_name_field'));
+    await tester.tap(find.byKey(const Key('details_rename')));
+    await tester.pump();
+    await tester.enterText(field, 'Bea');
+
+    // Cmd-Tab away. On macOS FocusManager takes focus off the field (to the
+    // root scope) when the app goes inactive and gives it back on resume;
+    // the test platform (Android) skips that, so move it here.
+    final suspended = FocusManager.instance.primaryFocus!;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    suspended.unfocus();
+    await tester.pump();
+    expect(suspended.hasFocus, isFalse);
+    expect(names, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    suspended.requestFocus();
+    await tester.pump();
+    expect(names, isEmpty);
+    expect(field, findsOneWidget);
+
+    // Esc cancels without renaming.
+    await tester.tap(field);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(field, findsNothing);
+    expect(names, isEmpty);
+
+    // Focus moving to another control in the app commits, as in Finder.
+    await tester.tap(find.byKey(const Key('details_rename')));
+    await tester.pump();
+    await tester.enterText(field, 'Beach 2.mov');
+    elsewhere.requestFocus();
+    await tester.pump();
+    expect(names, <String>['Beach 2.mov']);
+  });
 }

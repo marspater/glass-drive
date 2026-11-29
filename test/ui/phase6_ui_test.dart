@@ -125,7 +125,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('video_card_vid_root_4k')), findsOneWidget);
-        expect(find.textContaining('Failed to update favorite'), findsOneWidget);
+        expect(
+          find.textContaining('Failed to update favorite'),
+          findsOneWidget,
+        );
       },
     );
   });
@@ -139,12 +142,18 @@ void main() {
         // Open Preview Panel via toolbar toggle.
         await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('preview_panel_container')), findsOneWidget);
+        expect(
+          find.byKey(const Key('preview_panel_container')),
+          findsOneWidget,
+        );
 
         // Click first video card to select it under Phase 4 Finder selection.
         await tester.tap(find.byKey(const Key('video_card_vid_root_4k')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('preview_panel_file_name')), findsOneWidget);
+        expect(
+          find.byKey(const Key('preview_panel_file_name')),
+          findsOneWidget,
+        );
 
         // Rate 4 stars, pick red color label, and add tag "Hero".
         await tester.tap(find.byKey(const Key('preview_rating_star_4')));
@@ -163,7 +172,10 @@ void main() {
         expect(env.library.setFilesTagsCalls.last.addTags, <String>['Hero']);
 
         // Card badges render for rating, color label, and tag chip.
-        expect(find.byKey(const Key('video_rating_vid_root_4k')), findsOneWidget);
+        expect(
+          find.byKey(const Key('video_rating_vid_root_4k')),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const Key('video_color_label_vid_root_4k')),
           findsOneWidget,
@@ -178,7 +190,10 @@ void main() {
         await tester.tap(find.byKey(const Key('video_card_vid_root_portrait')));
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('preview_panel_bulk_count')), findsOneWidget);
+        expect(
+          find.byKey(const Key('preview_panel_bulk_count')),
+          findsOneWidget,
+        );
         expect(find.text('2 items selected'), findsOneWidget);
 
         // Bulk-add tag "Selects" to both selected items.
@@ -308,10 +323,18 @@ void main() {
         await tester.pumpAndSettle();
 
         // With foldersFirst = true: Z_Folder is leftmost, then Episode 1 < 2 < 10.
-        final xFld = tester.getTopLeft(find.byKey(const Key('video_card_fld_z'))).dx;
-        final xEp1 = tester.getTopLeft(find.byKey(const Key('video_card_ep1'))).dx;
-        final xEp2 = tester.getTopLeft(find.byKey(const Key('video_card_ep2'))).dx;
-        final xEp10 = tester.getTopLeft(find.byKey(const Key('video_card_ep10'))).dx;
+        final xFld = tester
+            .getTopLeft(find.byKey(const Key('video_card_fld_z')))
+            .dx;
+        final xEp1 = tester
+            .getTopLeft(find.byKey(const Key('video_card_ep1')))
+            .dx;
+        final xEp2 = tester
+            .getTopLeft(find.byKey(const Key('video_card_ep2')))
+            .dx;
+        final xEp10 = tester
+            .getTopLeft(find.byKey(const Key('video_card_ep10')))
+            .dx;
         expect(xFld, lessThan(xEp1));
         expect(xEp1, lessThan(xEp2));
         expect(xEp2, lessThan(xEp10));
@@ -321,10 +344,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(library.recordedQueries.last.foldersFirst, isFalse);
 
-        final xFldAfter =
-            tester.getTopLeft(find.byKey(const Key('video_card_fld_z'))).dx;
-        final xEp10After =
-            tester.getTopLeft(find.byKey(const Key('video_card_ep10'))).dx;
+        final xFldAfter = tester
+            .getTopLeft(find.byKey(const Key('video_card_fld_z')))
+            .dx;
+        final xEp10After = tester
+            .getTopLeft(find.byKey(const Key('video_card_ep10')))
+            .dx;
         expect(xFldAfter, greaterThan(xEp10After));
 
         // Switch to Highest Rated extended sort -> ep10 (5 stars) is first.
@@ -335,7 +360,9 @@ void main() {
         expect(library.recordedQueries.last.sort, VideoSort.ratingDesc);
         expect(
           tester.getTopLeft(find.byKey(const Key('video_card_ep10'))).dx,
-          lessThan(tester.getTopLeft(find.byKey(const Key('video_card_ep1'))).dx),
+          lessThan(
+            tester.getTopLeft(find.byKey(const Key('video_card_ep1'))).dx,
+          ),
         );
       },
     );
@@ -430,10 +457,7 @@ void main() {
           const SyncStatus(running: true, phase: SyncPhase.listing),
         );
         library.emitSyncStatus(
-          const SyncStatus(
-            phase: SyncPhase.done,
-            rowsWritten: 1,
-          ),
+          const SyncStatus(phase: SyncPhase.done, rowsWritten: 1),
         );
         await tester.pumpAndSettle();
 
@@ -458,7 +482,8 @@ void main() {
               inMyDrive: true,
               mimeType: 'video/mp4',
               size: 100 * 1024 * 1024,
-              modifiedTime: '2026-11-${(i % 28 + 1).toString().padLeft(2, '0')}T10:00:00Z',
+              modifiedTime:
+                  '2026-11-${(i % 28 + 1).toString().padLeft(2, '0')}T10:00:00Z',
               durationMs: 60000,
               width: 1920,
               height: 1080,
@@ -599,73 +624,88 @@ void main() {
     );
   });
 
-  group('Phase 6 UI — Bulk Rename Dialog (Preview, Validation, Execute & Undo)', () {
-    testWidgets(
-      'shows live preview, blocks invalid/clashing names, executes rename, and performs 1-step Undo',
-      (tester) async {
-        await pumpGlassDrive(tester);
+  group(
+    'Phase 6 UI — Bulk Rename Dialog (Preview, Validation, Execute & Undo)',
+    () {
+      testWidgets(
+        'shows live preview, blocks invalid/clashing names, executes rename, and performs 1-step Undo',
+        (tester) async {
+          await pumpGlassDrive(tester);
 
-        // Select all (2 files in root) and open Preview Panel -> Bulk Rename.
-        await sendShortcut(tester, LogicalKeyboardKey.keyA, meta: true);
-        await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('preview_bulk_rename_button')));
-        await tester.pumpAndSettle();
+          // Select all (2 files in root) and open Preview Panel -> Bulk Rename.
+          await sendShortcut(tester, LogicalKeyboardKey.keyA, meta: true);
+          await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('preview_bulk_rename_button')));
+          await tester.pumpAndSettle();
 
-        expect(
-          find.byKey(const Key('bulk_rename_dialog_surface')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const Key('bulk_rename_preview_row_vid_root_4k')),
-          findsOneWidget,
-        );
+          expect(
+            find.byKey(const Key('bulk_rename_dialog_surface')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('bulk_rename_preview_row_vid_root_4k')),
+            findsOneWidget,
+          );
 
-        // Enter invalid '/' in prefix -> error badge appears & Execute is disabled.
-        await tester.enterText(
-          find.byKey(const Key('bulk_rename_prefix_field')),
-          'bad/',
-        );
-        // The preview is debounced while typing.
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('bulk_rename_error_badge')), findsOneWidget);
-        final disabledExec = tester.widget<GlassPill>(
-          find.byKey(const Key('bulk_rename_execute_button')),
-        );
-        expect(disabledExec.onTap, isNull);
+          // Enter invalid '/' in prefix -> error badge appears & Execute is disabled.
+          await tester.enterText(
+            find.byKey(const Key('bulk_rename_prefix_field')),
+            'bad/',
+          );
+          // The preview is debounced while typing.
+          await tester.pump(const Duration(milliseconds: 200));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('bulk_rename_error_badge')),
+            findsOneWidget,
+          );
+          final disabledExec = tester.widget<GlassPill>(
+            find.byKey(const Key('bulk_rename_execute_button')),
+          );
+          expect(disabledExec.onTap, isNull);
 
-        // Replace with valid prefix -> live preview updates and Execute enables.
-        await tester.enterText(
-          find.byKey(const Key('bulk_rename_prefix_field')),
-          '2026_',
-        );
-        // The preview is debounced while typing.
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('bulk_rename_error_badge')), findsNothing);
-        expect(find.text('2026_Alpine Sunrise 4K.mov'), findsOneWidget);
-        expect(find.text('2026_Vertical Espresso Pour.mp4'), findsOneWidget);
+          // Replace with valid prefix -> live preview updates and Execute enables.
+          await tester.enterText(
+            find.byKey(const Key('bulk_rename_prefix_field')),
+            '2026_',
+          );
+          // The preview is debounced while typing.
+          await tester.pump(const Duration(milliseconds: 200));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('bulk_rename_error_badge')),
+            findsNothing,
+          );
+          expect(find.text('2026_Alpine Sunrise 4K.mov'), findsOneWidget);
+          expect(find.text('2026_Vertical Espresso Pour.mp4'), findsOneWidget);
 
-        await tester.tap(find.byKey(const Key('bulk_rename_execute_button')));
-        await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('bulk_rename_execute_button')));
+          await tester.pumpAndSettle();
 
-        // Undo button appears; both cards now show renamed titles.
-        expect(find.byKey(const Key('bulk_rename_undo_button')), findsOneWidget);
+          // Undo button appears; both cards now show renamed titles.
+          expect(
+            find.byKey(const Key('bulk_rename_undo_button')),
+            findsOneWidget,
+          );
 
-        // Trigger 1-step Undo.
-        await tester.tap(find.byKey(const Key('bulk_rename_undo_button')));
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('bulk_rename_undo_button')), findsNothing);
+          // Trigger 1-step Undo.
+          await tester.tap(find.byKey(const Key('bulk_rename_undo_button')));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('bulk_rename_undo_button')),
+            findsNothing,
+          );
 
-        // Close dialog and verify original names restored in grid.
-        await tester.tap(find.byKey(const Key('bulk_rename_cancel_button')));
-        await tester.pumpAndSettle();
-        expect(find.text('Alpine Sunrise 4K.mov'), findsOneWidget);
-        expect(find.text('Vertical Espresso Pour.mp4'), findsOneWidget);
-      },
-    );
-  });
+          // Close dialog and verify original names restored in grid.
+          await tester.tap(find.byKey(const Key('bulk_rename_cancel_button')));
+          await tester.pumpAndSettle();
+          expect(find.text('Alpine Sunrise 4K.mov'), findsOneWidget);
+          expect(find.text('Vertical Espresso Pour.mp4'), findsOneWidget);
+        },
+      );
+    },
+  );
 
   group('Phase 6 UI — Command Palette (⌘K)', () {
     testWidgets(
@@ -675,7 +715,10 @@ void main() {
 
         // Open Command Palette with ⌘K.
         await sendShortcut(tester, LogicalKeyboardKey.keyK, meta: true);
-        expect(find.byKey(const Key('command_palette_surface')), findsOneWidget);
+        expect(
+          find.byKey(const Key('command_palette_surface')),
+          findsOneWidget,
+        );
 
         // Filter for "Preview Panel" and press Enter to execute.
         await tester.enterText(
@@ -693,7 +736,10 @@ void main() {
 
         // Palette closes and Preview Panel is now open!
         expect(find.byKey(const Key('command_palette_surface')), findsNothing);
-        expect(find.byKey(const Key('preview_panel_container')), findsOneWidget);
+        expect(
+          find.byKey(const Key('preview_panel_container')),
+          findsOneWidget,
+        );
 
         // Open again with ⌘K, filter "New Tab", click item -> creates second tab.
         await sendShortcut(tester, LogicalKeyboardKey.keyK, meta: true);
@@ -710,7 +756,10 @@ void main() {
 
         // Open again with ⌘K and dismiss via Escape.
         await sendShortcut(tester, LogicalKeyboardKey.keyK, meta: true);
-        expect(find.byKey(const Key('command_palette_surface')), findsOneWidget);
+        expect(
+          find.byKey(const Key('command_palette_surface')),
+          findsOneWidget,
+        );
         await sendShortcut(tester, LogicalKeyboardKey.escape);
         expect(find.byKey(const Key('command_palette_surface')), findsNothing);
       },
@@ -724,11 +773,17 @@ void main() {
         final env = await pumpGlassDrive(tester);
 
         // Collapse sidebar via sidebar header collapse button, reopen via ⌥⌘S.
-        expect(find.byKey(const Key('glass_sidebar_container')), findsOneWidget);
+        expect(
+          find.byKey(const Key('glass_sidebar_container')),
+          findsOneWidget,
+        );
         await tester.tap(find.byKey(const Key('sidebar_collapse_button')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('glass_sidebar_container')), findsNothing);
-        expect(env.library.savedUiPreferencesCalls.last.sidebarCollapsed, isTrue);
+        expect(
+          env.library.savedUiPreferencesCalls.last.sidebarCollapsed,
+          isTrue,
+        );
 
         await sendShortcut(
           tester,
@@ -736,7 +791,10 @@ void main() {
           meta: true,
           alt: true,
         );
-        expect(find.byKey(const Key('glass_sidebar_container')), findsOneWidget);
+        expect(
+          find.byKey(const Key('glass_sidebar_container')),
+          findsOneWidget,
+        );
         expect(
           env.library.savedUiPreferencesCalls.last.sidebarCollapsed,
           isFalse,
@@ -763,7 +821,10 @@ void main() {
           meta: true,
           alt: true,
         );
-        expect(find.byKey(const Key('preview_panel_container')), findsOneWidget);
+        expect(
+          find.byKey(const Key('preview_panel_container')),
+          findsOneWidget,
+        );
         final initialPreviewWidth = tester
             .getSize(find.byKey(const Key('preview_panel_container')))
             .width;
@@ -791,16 +852,23 @@ void main() {
       },
     );
 
-    testWidgets('renders cleanly at 960x640 with sidebar and preview panel open', (
-      tester,
-    ) async {
-      await pumpGlassDrive(tester, viewport: const Size(960, 640));
-      await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'renders cleanly at 960x640 with sidebar and preview panel open',
+      (tester) async {
+        await pumpGlassDrive(tester, viewport: const Size(960, 640));
+        await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
+        await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('glass_sidebar_container')), findsOneWidget);
-      expect(find.byKey(const Key('preview_panel_container')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        expect(
+          find.byKey(const Key('glass_sidebar_container')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('preview_panel_container')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

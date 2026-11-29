@@ -223,7 +223,10 @@ void main() {
     await waitFor(() => rc.copies == 1);
     expect(rc.lastCopy['srcFs'], 'gdrive,trashed_only=true:');
     expect(
-      downloadArgs(file('t.mov').copyWith(trashed: true), settings())['trashed'],
+      downloadArgs(
+        file('t.mov').copyWith(trashed: true),
+        settings(),
+      )['trashed'],
       isTrue,
     );
   });

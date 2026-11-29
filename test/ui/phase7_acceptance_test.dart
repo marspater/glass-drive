@@ -28,13 +28,11 @@ const String _folderMime = 'application/vnd.google-apps.folder';
 /// Fake library service that routes Phase 7 background tasks onto the real
 /// [TaskCentre] so UI acceptance tests verify end-to-end TaskCentre queuing.
 class _TaskCentreAwareFakeLibrary extends FakeDriveLibraryService {
-  _TaskCentreAwareFakeLibrary({
-    required this.centre,
-    super.videos,
-  });
+  _TaskCentreAwareFakeLibrary({required this.centre, super.videos});
 
   final TaskCentre centre;
   bool failCandidateSampling = false;
+  void Function(bool Function()?)? onCandidateSampling;
 
   @override
   Future<TaskRecord> queueDuplicateHashVerification(
@@ -55,9 +53,15 @@ class _TaskCentreAwareFakeLibrary extends FakeDriveLibraryService {
   Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
     String fileId, {
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+    bool Function()? isCancelled,
   }) async {
+    onCandidateSampling?.call(isCancelled);
     if (failCandidateSampling) return const <ThumbnailCandidate>[];
-    return super.extractThumbnailCandidates(fileId, positions: positions);
+    return super.extractThumbnailCandidates(
+      fileId,
+      positions: positions,
+      isCancelled: isCancelled,
+    );
   }
 }
 
@@ -167,10 +171,7 @@ void main() {
         'usageInDrive': '${80 * 1024 * 1024 * 1024}',
         'usageInDriveTrash': '${5 * 1024 * 1024 * 1024}',
       }
-      ..items['folder_trips'] = FakeItem(
-        name: 'Trips',
-        mimeType: _folderMime,
-      )
+      ..items['folder_trips'] = FakeItem(name: 'Trips', mimeType: _folderMime)
       ..items['folder_empty'] = FakeItem(
         name: 'Old_Empty_Folder',
         mimeType: _folderMime,
@@ -496,8 +497,14 @@ void main() {
 
       // Confirmation explicitly names the file to trash; cancelling does nothing.
       expect(find.byKey(const Key('trash_confirm_dialog')), findsOneWidget);
-      expect(find.byKey(const Key('trash_confirm_item_dup_copy')), findsOneWidget);
-      expect(find.byKey(const Key('trash_confirm_item_dup_keep')), findsNothing);
+      expect(
+        find.byKey(const Key('trash_confirm_item_dup_copy')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('trash_confirm_item_dup_keep')),
+        findsNothing,
+      );
       expect(env.fakeDrive.log, isEmpty);
 
       await tester.tap(find.byKey(const Key('trash_confirm_cancel')));
@@ -613,6 +620,10 @@ void main() {
     (tester) async {
       final env = await pumpAcceptanceApp(tester);
       env.library.failCandidateSampling = true;
+      bool Function()? isSamplingCancelled;
+      env.library.onCandidateSampling = (isCancelled) {
+        isSamplingCancelled = isCancelled;
+      };
 
       // Select dup_keep (thumbScore = 0.14 -> Low quality) and open Choose Thumbnail….
       // The docked details panel narrows the grid, so it sits below the fold.
@@ -641,11 +652,15 @@ void main() {
       await tester.tap(find.byKey(const Key('thumb_sample_frames')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('thumb_status_message')), findsOneWidget);
-      expect(
-        find.textContaining('using Drive thumbnail'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('using Drive thumbnail'), findsOneWidget);
       expect(env.library.customThumbnailCalls, isEmpty);
+      expect(isSamplingCancelled!(), isFalse);
+
+      await tester.tap(find.byKey(const Key('custom_thumb_close')));
+      // The outgoing sheet has yet to unmount, so mounted alone is insufficient.
+      expect(isSamplingCancelled!(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('custom_thumbnail_sheet')), findsNothing);
     },
   );
 }

@@ -100,6 +100,17 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
                 brightness: Brightness.dark,
                 accentColor: accent,
               ),
+              // Picked by MaterialApp when macOS Increase Contrast is on.
+              highContrastTheme: DriveGlassTheme.build(
+                brightness: Brightness.light,
+                accentColor: accent,
+                highContrast: true,
+              ),
+              highContrastDarkTheme: DriveGlassTheme.build(
+                brightness: Brightness.dark,
+                accentColor: accent,
+                highContrast: true,
+              ),
               builder: (context, child) => MotionScope(child: child!),
               home: innerShell,
             );

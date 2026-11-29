@@ -61,7 +61,14 @@ FileServices buildFileServices({
     settings: () => c.backendSettings,
     // Replace uploads only once Drive has the old item in the Trash.
     trashExisting: (id) async {
-      if (!await (await ops.trash([id], undoable: false)).settled) {
+      final OpResult op;
+      try {
+        op = await ops.trash([id], undoable: false);
+      } on FileOpException catch (e) {
+        // Refused before anything was journaled or sent to Drive.
+        throw ReplaceTrashNotStarted(e);
+      }
+      if (!await op.settled) {
         throw StateError('Could not move the existing item to Trash');
       }
     },
@@ -163,6 +170,7 @@ class AppBootstrap {
         thumbsDirPath: lib.thumbsDirPath,
         videoId: id,
       );
+      lib.rateGate = gate;
       lib.hostBridge = bridge;
       lib.onThumbnailUpdated = onThumbUpdated;
       thumbs = lib.createThumbnailRunner(gate)..onLanded = onThumbUpdated;
@@ -215,8 +223,8 @@ class AppBootstrap {
           taskDb != null && opRunner != null && lib is DriveLibraryServiceImpl
           ? () {
               final s = controller.backendSettings;
-              // shortcut: a remote or rclone.conf change in Settings reaches
-              // the token manager only after a relaunch; rebuild on change if needed.
+              // Built once: AppState refuses a remote or rclone.conf change
+              // while these services are live, so the identity stays fixed.
               final drive = DriveApiClient(
                 tokens: tokens = GoogleTokenManager(
                   rcloneConfPath: s.rcloneConfigPath,

@@ -125,12 +125,18 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('duplicates_reclaimable_banner')), findsOneWidget);
+        expect(
+          find.byKey(const Key('duplicates_reclaimable_banner')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('dup_group_g_confirmed')), findsOneWidget);
         expect(find.byKey(const Key('dup_keeper_badge_f1')), findsOneWidget);
         await tester.tap(find.byKey(const Key('dup_select_f1')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('duplicates_trash_selected')), findsNothing);
+        expect(
+          find.byKey(const Key('duplicates_trash_selected')),
+          findsNothing,
+        );
 
         // Filter to Visually Similar to confirm all 3 tiers filter accurately.
         await tester.tap(find.byKey(const Key('dup_filter_visuallySimilar')));
@@ -143,13 +149,18 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('dup_group_g_confirmed')), findsNothing);
         expect(find.byKey(const Key('dup_group_g_probable')), findsOneWidget);
-        expect(find.byKey(const Key('dup_trash_group_g_probable')), findsNothing);
+        expect(
+          find.byKey(const Key('dup_trash_group_g_probable')),
+          findsNothing,
+        );
         await tester.tap(find.byKey(const Key('dup_verify_hash_g_probable')));
         await tester.pump();
         expect(verified, <String>['g_probable']);
 
         // Switch to Confirmed Identical and trigger Move to Trash….
-        await tester.tap(find.byKey(const Key('dup_filter_confirmedIdentical')));
+        await tester.tap(
+          find.byKey(const Key('dup_filter_confirmedIdentical')),
+        );
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('dup_trash_group_g_confirmed')));
         await tester.pumpAndSettle();
@@ -273,24 +284,30 @@ void main() {
         );
 
         await tester.pumpWidget(
-          wrap(
-            AnalyticsView(
-              data: data,
-              onSyncNow: () => syncs++,
-            ),
-          ),
+          wrap(AnalyticsView(data: data, onSyncNow: () => syncs++)),
         );
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('analytics_freshness')), findsOneWidget);
         expect(find.byKey(const Key('analytics_quota_card')), findsOneWidget);
-        expect(find.byKey(const Key('analytics_category_chart')), findsOneWidget);
-        expect(find.byKey(const Key('analytics_monthly_chart')), findsOneWidget);
         expect(
-          find.textContaining('deleted files are invisible to past creation history'),
+          find.byKey(const Key('analytics_category_chart')),
           findsOneWidget,
         );
-        expect(find.byKey(const Key('analytics_snapshot_chart')), findsOneWidget);
+        expect(
+          find.byKey(const Key('analytics_monthly_chart')),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            'deleted files are invisible to past creation history',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('analytics_snapshot_chart')),
+          findsOneWidget,
+        );
 
         await tester.tap(find.byKey(const Key('analytics_sync_now')));
         await tester.pump();
@@ -364,10 +381,22 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('cleanup_duplicates_card')), findsOneWidget);
-        expect(find.byKey(const Key('cleanup_empty_folders_card')), findsOneWidget);
-        expect(find.byKey(const Key('cleanup_local_caches_card')), findsOneWidget);
-        expect(find.byKey(const Key('cleanup_drive_trash_card')), findsOneWidget);
+        expect(
+          find.byKey(const Key('cleanup_duplicates_card')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('cleanup_empty_folders_card')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('cleanup_local_caches_card')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('cleanup_drive_trash_card')),
+          findsOneWidget,
+        );
 
         await tester.tap(find.byKey(const Key('cleanup_review_duplicates')));
         await tester.pump();
@@ -397,9 +426,14 @@ void main() {
         expect(clearedVfs, 1);
 
         // Largest & Oldest cards exist and are informational only (no Trash button inside).
-        await tester.ensureVisible(find.byKey(const Key('cleanup_largest_card')));
+        await tester.ensureVisible(
+          find.byKey(const Key('cleanup_largest_card')),
+        );
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('cleanup_info_disclaimer')), findsOneWidget);
+        expect(
+          find.byKey(const Key('cleanup_info_disclaimer')),
+          findsOneWidget,
+        );
         expect(find.text('Feature_4K_Master.mov'), findsOneWidget);
         expect(find.text('Archive_2018.mp4'), findsOneWidget);
         expect(

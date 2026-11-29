@@ -8,8 +8,10 @@ import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/bulk_rename_dialog.dart';
+import 'package:drive_glass/ui/widgets/conflict_dialog.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/settings_sheet.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,7 +27,7 @@ void main() {
   late GalleryController c;
   String clipboard = '';
 
-  Future<void> pumpShell(WidgetTester tester) async {
+  Future<void> pumpShell(WidgetTester tester, {List<DriveFile>? videos}) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -54,7 +56,7 @@ void main() {
         null,
       ),
     );
-    lib = FakeDriveLibraryService();
+    lib = FakeDriveLibraryService(videos: videos);
     host = FakeHostPlatformBridge();
     centre = TaskCentre(runners: const []);
     ops = FakeFileOps();
@@ -223,8 +225,9 @@ void main() {
     expect(c.selection.length, 4);
   });
 
-  testWidgets('U-08: held Return opens once; arrows go to a focused control',
-      (tester) async {
+  testWidgets('U-08: held Return opens once; arrows go to a focused control', (
+    tester,
+  ) async {
     await pumpShell(tester);
     c.selectItem('vid_root_4k');
     await tester.pumpAndSettle();
@@ -235,16 +238,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(host.openedInPlayerCalls, hasLength(1));
 
-    Focus.of(
-      tester.element(find.byKey(const Key('sidebar_resize_handle'))),
-    ).requestFocus();
+    Focus.of(tester.element(find.byKey(const Key('sidebar_resize_handle'))))
+        .requestFocus();
     await tester.pump();
     await key(tester, LogicalKeyboardKey.arrowDown);
     expect(c.selectedIds, <String>['vid_root_4k']);
   });
 
-  testWidgets('S-13: Cmd+A selects folders too when only files are selected',
-      (tester) async {
+  testWidgets('S-13: Cmd+A selects folders too when only files are selected', (
+    tester,
+  ) async {
     await pumpShell(tester);
     c.selectItem('vid_root_4k');
     c.selectItem('vid_root_portrait', toggle: true);
@@ -331,7 +334,11 @@ void main() {
     await tester.pumpAndSettle();
     final second = c.resolveConflict(conflictFor('b.mov'));
     await tester.pumpAndSettle();
-    expect(firstDone, isFalse, reason: 'the first prompt must not be cancelled');
+    expect(
+      firstDone,
+      isFalse,
+      reason: 'the first prompt must not be cancelled',
+    );
     expect(find.text('"a.mov" already exists'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('conflict_replace')));
@@ -343,7 +350,77 @@ void main() {
     expect(await second, (action: ConflictAction.skip, applyToAll: false));
 
     expect(find.byKey(const Key('conflict_dialog')), findsNothing);
-    expect(identical(tester.state(find.byType(SettingsSheet)), settings), isTrue);
+    expect(
+      identical(tester.state(find.byType(SettingsSheet)), settings),
+      isTrue,
+    );
+  });
+
+  testWidgets('a conflict dialog fading out cannot answer the next prompt', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    unawaited(c.resolveConflict(conflictFor('a.mov')));
+    await tester.pumpAndSettle();
+    var secondDone = false;
+    final second = c.resolveConflict(conflictFor('b.mov'));
+    unawaited(second.then((_) => secondDone = true));
+    await tester.pumpAndSettle();
+
+    final outgoing = tester.widget<ConflictDialog>(find.byType(ConflictDialog));
+    await tester.tap(find.byKey(const Key('conflict_replace')));
+    await tester.pump(const Duration(milliseconds: 16));
+    // The first dialog is still on screen fading out; a late click on it
+    // carries its own request and must be ignored.
+    outgoing.onChoose(ConflictDialogAction.replace, false);
+    outgoing.onCancel();
+    await tester.pumpAndSettle();
+    expect(secondDone, isFalse);
+    expect(find.text('"b.mov" already exists'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('conflict_skip')));
+    await tester.pumpAndSettle();
+    expect(await second, (action: ConflictAction.skip, applyToAll: false));
+  });
+
+  testWidgets('a workspace view fading out takes no pointer or focus', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.app.selectWorkspaceSection(WorkspaceSection.cleanup);
+    await tester.pumpAndSettle();
+    c.app.selectWorkspaceSection(WorkspaceSection.browser);
+    await tester.pump(const Duration(milliseconds: 16));
+    final cleanup = find.byKey(const Key('workspace_cleanup_view'));
+    expect(cleanup, findsOneWidget, reason: 'still fading out');
+    bool blocked<T extends Widget>(bool Function(T) test) => tester
+        .widgetList<T>(find.ancestor(of: cleanup, matching: find.byType(T)))
+        .any(test);
+    expect(blocked<IgnorePointer>((w) => w.ignoring), isTrue);
+    expect(blocked<ExcludeFocus>((w) => w.excluding), isTrue);
+    await tester.pumpAndSettle();
+    expect(cleanup, findsNothing);
+  });
+
+  testWidgets('closing File Details disables Trash while the panel fades', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    c.showDetails();
+    await tester.pumpAndSettle();
+
+    final trash = find.byKey(const Key('details_trash'));
+    final point = tester.getCenter(trash);
+    await tester.tap(find.byKey(const Key('file_details_close')));
+    await tester.pump();
+    expect(trash, findsOneWidget);
+
+    await tester.tapAt(point);
+    await tester.pump();
+    expect(ops.calls, isEmpty);
+    await tester.pumpAndSettle();
+    expect(trash, findsNothing);
   });
 
   testWidgets('F-08: toasts paint above the modal scrim', (tester) async {
@@ -545,24 +622,23 @@ void main() {
     expect(find.byKey(const Key('command_palette_surface')), findsNothing);
     expect(find.byKey(const Key('task_panel')), findsOneWidget);
   });
-  testWidgets(
-    'Cmd+Backspace cannot trash a selection from a hidden browser',
-    (tester) async {
-      await pumpShell(tester);
-      c.selectItem('vid_root_4k');
+  testWidgets('Cmd+Backspace cannot trash a selection from a hidden browser', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.selectItem('vid_root_4k');
+    await tester.pumpAndSettle();
+    for (final section in [
+      WorkspaceSection.duplicates,
+      WorkspaceSection.analytics,
+      WorkspaceSection.cleanup,
+    ]) {
+      c.app.selectWorkspaceSection(section);
       await tester.pumpAndSettle();
-      for (final section in [
-        WorkspaceSection.duplicates,
-        WorkspaceSection.analytics,
-        WorkspaceSection.cleanup,
-      ]) {
-        c.app.selectWorkspaceSection(section);
-        await tester.pumpAndSettle();
-        await key(tester, LogicalKeyboardKey.backspace, meta: true);
-        expect(ops.calls.where((x) => x.startsWith('trash')), isEmpty);
-      }
-    },
-  );
+      await key(tester, LogicalKeyboardKey.backspace, meta: true);
+      expect(ops.calls.where((x) => x.startsWith('trash')), isEmpty);
+    }
+  });
 
   testWidgets('deselecting the only file leaves no command target', (
     tester,
@@ -595,4 +671,255 @@ void main() {
     expect(find.byKey(const Key('settings_discard_bar')), findsOneWidget);
   });
 
+  group('toast exit', () {
+    tearDown(() => GlassMotion.reduced = false);
+
+    Finder dismiss(int id) => find.byKey(Key('toast_dismiss_$id'));
+
+    testWidgets('a dismissed toast fades out, taking no input, then goes', (
+      tester,
+    ) async {
+      await pumpShell(tester);
+      c.showToast('Copied');
+      await tester.pumpAndSettle();
+      final id = c.app.toasts.value.single.id;
+      await tester.tap(dismiss(id));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      // Still drawn while it fades, but out of focus and hit testing.
+      expect(find.text('Copied'), findsOneWidget);
+      expect(c.app.toasts.value, isEmpty);
+      expect(
+        find.ancestor(
+          of: find.text('Copied'),
+          matching: find.byType(ExcludeFocus),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.ancestor(
+          of: find.text('Copied'),
+          matching: find.byWidgetPredicate(
+            (w) => w is IgnorePointer && w.ignoring,
+          ),
+        ),
+        findsWidgets,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Copied'), findsNothing);
+    });
+
+    testWidgets('under Reduce Motion a dismissed toast goes at once', (
+      tester,
+    ) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await pumpShell(tester);
+      c.showToast('Copied');
+      await tester.pumpAndSettle();
+      await tester.tap(dismiss(c.app.toasts.value.single.id));
+      await tester.pump();
+      expect(find.text('Copied'), findsNothing);
+    });
+  });
+
+  testWidgets('the empty state fades in, and settles', (tester) async {
+    await pumpShell(tester, videos: const <DriveFile>[]);
+    c.navigateToFolder('folder_trips');
+    await tester.pumpAndSettle();
+    Finder fade() => find.descendant(
+      of: find.byType(SliverFillRemaining),
+      matching: find.byType(Opacity),
+    );
+    expect(fade(), findsNothing);
+    c.navigateToFolder('folder_kyoto');
+    var lowest = 1.0;
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (fade().evaluate().isNotEmpty) {
+        final o = tester.widget<Opacity>(fade()).opacity;
+        if (o < lowest) lowest = o;
+      }
+    }
+    await tester.pumpAndSettle();
+    expect(lowest, lessThan(1.0));
+    expect(tester.widget<Opacity>(fade()).opacity, 1.0);
+  });
+
+  group('keyboard reveal in the shell', () {
+    /// Enough root files that the first rows sit far outside the cache.
+    final manyVideos = <DriveFile>[
+      for (var i = 0; i < 240; i++)
+        DriveFile(
+          id: 'vid_many_${i.toString().padLeft(3, '0')}',
+          name: 'Many ${i.toString().padLeft(3, '0')}.mp4',
+          parentId: 'root',
+          relPath: 'Many $i.mp4',
+          inMyDrive: true,
+          mimeType: 'video/mp4',
+          size: 1000000,
+          modifiedTime: '2026-11-01T00:00:00Z',
+          durationMs: 10000,
+          width: 1920,
+          height: 1080,
+          thumbStatus: 'ok',
+          lastOpened: 0,
+        ),
+    ];
+
+    ScrollPosition grid(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byKey(const Key('gallery_scroll_view')),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+
+    /// The bottom edge of the toolbar and tab strip floating over the grid.
+    double chromeBottom(WidgetTester tester) =>
+        tester.getRect(find.byKey(const Key('toolbar_drag_region'))).bottom;
+
+    Finder card(String id, {required bool list}) =>
+        find.byKey(Key(list ? 'list_row_$id' : 'video_card_$id'));
+
+    /// A list row's Focus wraps its keyed body; a card's sits inside it.
+    bool hasFocus(WidgetTester tester, Finder f, {required bool list}) {
+      if (list) return Focus.of(tester.element(f)).hasPrimaryFocus;
+      final primary = FocusManager.instance.primaryFocus?.context;
+      return primary != null &&
+          find
+              .descendant(
+                of: f,
+                matching: find.byElementPredicate((e) => e == primary),
+              )
+              .evaluate()
+              .isNotEmpty;
+    }
+
+    for (final list in <bool>[false, true]) {
+      final mode = list ? 'list' : 'grid';
+
+      testWidgets('$mode: Return opens the selected file that Tab focuses', (
+        tester,
+      ) async {
+        await pumpShell(tester);
+        if (list) c.setViewMode(GalleryViewMode.list);
+        await tester.pumpAndSettle();
+        const first = 'vid_root_4k';
+        const second = 'vid_root_portrait';
+        await tester.tap(card(first, list: list));
+        await tester.pump(kDoubleTapTimeout);
+        c.selection.restore([first, second], focus: first);
+        await tester.pumpAndSettle();
+
+        await key(tester, LogicalKeyboardKey.tab);
+        expect(hasFocus(tester, card(second, list: list), list: list), isTrue);
+        expect(c.selection.ids, {first, second});
+        await key(tester, LogicalKeyboardKey.enter);
+        expect(
+          host.openedInPlayerCalls.single.$1,
+          endsWith('Vertical Espresso Pour.mp4'),
+        );
+      });
+
+      testWidgets('$mode: an item far outside the cache is scrolled in by '
+          'index, takes focus and lands below the chrome', (tester) async {
+        await pumpShell(tester, videos: manyVideos);
+        if (list) c.setViewMode(GalleryViewMode.list);
+        final first = c.videos.first.id;
+        c.selectItem(first);
+        await tester.pumpAndSettle();
+        final position = grid(tester);
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(card(first, list: list), findsNothing);
+
+        await key(tester, LogicalKeyboardKey.arrowDown);
+        final target = c.selection.focus!;
+        expect(target, isNot(first));
+        final found = card(target, list: list);
+        expect(found, findsOneWidget);
+        expect(hasFocus(tester, found, list: list), isTrue);
+        final rect = tester.getRect(found);
+        expect(rect.top, greaterThanOrEqualTo(chromeBottom(tester)));
+        expect(rect.bottom, lessThanOrEqualTo(900));
+      });
+
+      testWidgets('$mode: moving up reveals the item below the toolbar, not '
+          'under it', (tester) async {
+        await pumpShell(tester, videos: manyVideos);
+        if (list) c.setViewMode(GalleryViewMode.list);
+        final position = grid(tester);
+        position.jumpTo(position.maxScrollExtent / 2);
+        await tester.pumpAndSettle();
+        // The first item whose top is clear of the chrome; the row above it
+        // is (at least partly) hidden under the toolbar.
+        final chrome = chromeBottom(tester);
+        final start = c.videos.map((v) => v.id).firstWhere((id) {
+          final f = card(id, list: list);
+          return f.evaluate().isNotEmpty && tester.getRect(f).top >= chrome;
+        });
+        c.selectItem(start);
+        await tester.pumpAndSettle();
+        await key(tester, LogicalKeyboardKey.arrowUp);
+        final target = c.selection.focus!;
+        expect(target, isNot(start));
+        final found = card(target, list: list);
+        expect(hasFocus(tester, found, list: list), isTrue);
+        expect(tester.getRect(found).top, greaterThanOrEqualTo(chrome));
+      });
+
+      testWidgets('$mode: a click after arrow navigation does not scroll the '
+          'clicked item into view', (tester) async {
+        await pumpShell(tester, videos: manyVideos);
+        if (list) c.setViewMode(GalleryViewMode.list);
+        final position = grid(tester);
+        position.jumpTo(position.maxScrollExtent / 2);
+        await tester.pumpAndSettle();
+        final ids = c.videos.map((v) => v.id).toList();
+        // Built cards in the cache extent count too.
+        Rect? rectOf(String id) {
+          final f = find.byKey(
+            Key(list ? 'list_row_$id' : 'video_card_$id'),
+            skipOffstage: false,
+          );
+          return f.evaluate().isEmpty ? null : tester.getRect(f);
+        }
+
+        // Scroll so one item sits half under the viewport's bottom edge.
+        final bottom = tester
+            .getRect(find.byKey(const Key('gallery_scroll_view')))
+            .bottom;
+        final partly = ids.firstWhere((id) {
+          final r = rectOf(id);
+          return r != null && r.bottom > bottom;
+        });
+        final pr = rectOf(partly)!;
+        position.jumpTo(position.pixels + pr.bottom - bottom - pr.height / 2);
+        await tester.pumpAndSettle();
+
+        final chrome = chromeBottom(tester);
+        final visible = ids.where((id) {
+          final r = rectOf(id);
+          return r != null && r.top >= chrome && r.bottom <= bottom;
+        }).toList();
+        c.selectItem(visible.first);
+        await tester.pumpAndSettle();
+        await key(tester, LogicalKeyboardKey.arrowRight);
+        final offset = position.pixels;
+        final r = rectOf(partly)!;
+        expect(r.bottom, greaterThan(bottom));
+        await tester.tapAt(Offset(r.left + 20, r.top + 8));
+        // A list row's single tap is delivered after the double-tap deadline.
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpAndSettle();
+        expect(c.selection.focus, partly);
+        expect(position.pixels, offset);
+      });
+    }
+  });
 }

@@ -1,21 +1,293 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../theme/glass_tokens.dart';
+import '../theme/drive_glass_theme.dart';
 
-/// Mirrors the system Reduce Motion / accessible navigation settings into
-/// [GlassMotion.reduced]. Place it below the app's `MediaQuery`.
+/// Immutable motion preferences resolved from the nearest [MotionScope].
+@immutable
+class MotionData {
+  const MotionData({required this.reduced, required this.ambientEnabled});
+
+  final bool reduced;
+  final bool ambientEnabled;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MotionData &&
+      other.reduced == reduced &&
+      other.ambientEnabled == ambientEnabled;
+
+  @override
+  int get hashCode => Object.hash(reduced, ambientEnabled);
+}
+
+/// Reactive scope that subscribes to system Reduce Motion
+/// (`disableAnimations`) and `accessibleNavigation`, exposing [MotionData]
+/// via an [InheritedWidget] and mirroring into [GlassMotion.reduced] for
+/// non-context helpers.
+///
+/// Also hosts a single shared [GlassShimmerScope] ticker for all loading
+/// skeletons and thumbnail placeholders underneath it.
 class MotionScope extends StatelessWidget {
-  const MotionScope({required this.child, super.key});
+  const MotionScope({
+    required this.child,
+    this.allowAmbientInTests = false,
+    super.key,
+  });
 
   final Widget child;
 
+  /// Test-only escape hatch so widget tests can exercise live ambient
+  /// animations and verify they stop immediately when Reduce Motion toggles.
+  final bool allowAmbientInTests;
+
+  /// Subscribes [context] to the nearest [MotionScope] (or falls back to
+  /// `MediaQuery` if no [MotionScope] ancestor is mounted).
+  static MotionData of(BuildContext context) {
+    final inherited = context
+        .dependOnInheritedWidgetOfExactType<_InheritedMotionScope>();
+    if (inherited != null) return inherited.data;
+    final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final accessNav = MediaQuery.maybeAccessibleNavigationOf(context) ?? false;
+    final reduced = disableAnim || accessNav || GlassMotion.reduced;
+    final ambient =
+        !reduced && !Platform.environment.containsKey('FLUTTER_TEST');
+    return MotionData(reduced: reduced, ambientEnabled: ambient);
+  }
+
+  /// Whether animations should be reduced for [context].
+  static bool isReduced(BuildContext context) => of(context).reduced;
+
+  /// Whether continuous ambient animations (shimmer, pulse, sheen, spin)
+  /// should run for [context].
+  static bool isAmbientEnabled(BuildContext context) =>
+      of(context).ambientEnabled;
+
   @override
   Widget build(BuildContext context) {
-    GlassMotion.reduced =
+    final reduced =
         MediaQuery.disableAnimationsOf(context) ||
         MediaQuery.accessibleNavigationOf(context);
-    return child;
+    GlassMotion.reduced = reduced;
+    final inTest = Platform.environment.containsKey('FLUTTER_TEST');
+    final ambientEnabled = !reduced && (!inTest || allowAmbientInTests);
+    return _InheritedMotionScope(
+      data: MotionData(reduced: reduced, ambientEnabled: ambientEnabled),
+      child: GlassShimmerScope(child: child),
+    );
+  }
+}
+
+class _InheritedMotionScope extends InheritedWidget {
+  const _InheritedMotionScope({required this.data, required super.child});
+
+  final MotionData data;
+
+  @override
+  bool updateShouldNotify(_InheritedMotionScope oldWidget) =>
+      oldWidget.data != data;
+}
+
+/// Perf-session flag (`--dart-define=GD_PERF_NO_SHIMMER=1`): disables shared
+/// shimmer ticks during profiling runs.
+const bool _perfNoShimmer = bool.fromEnvironment('GD_PERF_NO_SHIMMER');
+
+/// Shared, reference-counted shimmer clock managed by [GlassShimmerScope].
+///
+/// The underlying ticker only runs while at least one shimmer consumer is
+/// mounted AND ambient motion is enabled, so idle CPU/GPU cost is zero and
+/// every visible skeleton sweeps in synchronized phase.
+abstract class GlassShimmerClock {
+  Listenable get listenable;
+  double get value;
+  bool get isAnimating;
+
+  /// Registers an active shimmer consumer; returns a disposer to release it.
+  VoidCallback acquire();
+}
+
+/// Provides a single shared [GlassShimmerClock] to all descendants.
+class GlassShimmerScope extends StatefulWidget {
+  const GlassShimmerScope({required this.child, super.key});
+
+  final Widget child;
+
+  static GlassShimmerClock? of(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_InheritedShimmerScope>()
+      ?.clock;
+
+  @override
+  State<GlassShimmerScope> createState() => _GlassShimmerScopeState();
+}
+
+class _GlassShimmerScopeState extends State<GlassShimmerScope>
+    with SingleTickerProviderStateMixin
+    implements GlassShimmerClock {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: GlassAmbientMotion.shimmer,
+  );
+
+  int _consumers = 0;
+  bool _ambientEnabled = false;
+
+  @override
+  Listenable get listenable => _controller;
+
+  @override
+  double get value => _controller.value;
+
+  @override
+  bool get isAnimating => _controller.isAnimating;
+
+  void _syncTicker() {
+    final shouldRun = _consumers > 0 && _ambientEnabled && !_perfNoShimmer;
+    if (shouldRun && !_controller.isAnimating) {
+      unawaited(_controller.repeat());
+    } else if (!shouldRun && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
+  @override
+  VoidCallback acquire() {
+    _consumers++;
+    _syncTicker();
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      _consumers = (_consumers - 1).clamp(0, 1 << 30);
+      _syncTicker();
+    };
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = MotionScope.isAmbientEnabled(context);
+    if (next != _ambientEnabled) {
+      _ambientEnabled = next;
+      _syncTicker();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _InheritedShimmerScope(
+      clock: this,
+      ambientEnabled: _ambientEnabled,
+      child: widget.child,
+    );
+  }
+}
+
+class _InheritedShimmerScope extends InheritedWidget {
+  const _InheritedShimmerScope({
+    required this.clock,
+    required this.ambientEnabled,
+    required super.child,
+  });
+
+  final GlassShimmerClock clock;
+  final bool ambientEnabled;
+
+  @override
+  bool updateShouldNotify(_InheritedShimmerScope oldWidget) =>
+      oldWidget.clock != clock || oldWidget.ambientEnabled != ambientEnabled;
+}
+
+/// Synchronized shimmer surface backed by the nearest [GlassShimmerScope].
+/// Falls back to a static surface when Reduce Motion is enabled or in tests.
+class GlassShimmerBox extends StatefulWidget {
+  const GlassShimmerBox({
+    super.key,
+    this.width,
+    this.height,
+    this.borderRadius,
+    this.baseColor,
+    this.highlightColor,
+  });
+
+  final double? width;
+  final double? height;
+  final BorderRadius? borderRadius;
+  final Color? baseColor;
+  final Color? highlightColor;
+
+  @override
+  State<GlassShimmerBox> createState() => _GlassShimmerBoxState();
+}
+
+class _GlassShimmerBoxState extends State<GlassShimmerBox> {
+  GlassShimmerClock? _clock;
+  VoidCallback? _release;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextClock = GlassShimmerScope.of(context);
+    if (nextClock != _clock) {
+      _release?.call();
+      _clock = nextClock;
+      _release = _clock?.acquire();
+    }
+  }
+
+  @override
+  void dispose() {
+    _release?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    final baseA = widget.baseColor ?? palette.cardInsetSurface;
+    final baseB = widget.highlightColor ?? palette.cardHoverSurface;
+    final radius = widget.borderRadius;
+    final ambient = MotionScope.isAmbientEnabled(context) && !_perfNoShimmer;
+    final clock = _clock;
+
+    Widget paintBox(double? phase) {
+      final decoration = phase == null
+          ? BoxDecoration(color: baseA, borderRadius: radius)
+          : BoxDecoration(
+              borderRadius: radius,
+              gradient: LinearGradient(
+                begin: Alignment((-1.2 + phase * 2.4) - 0.6, -0.35),
+                end: Alignment((-1.2 + phase * 2.4) + 0.6, 0.35),
+                colors: <Color>[baseA, baseB, baseA],
+                stops: const <double>[0.1, 0.5, 0.9],
+              ),
+            );
+      if (widget.width != null || widget.height != null) {
+        return Container(
+          width: widget.width,
+          height: widget.height,
+          decoration: decoration,
+        );
+      }
+      return DecoratedBox(decoration: decoration);
+    }
+
+    if (!ambient || clock == null) {
+      return paintBox(null);
+    }
+
+    return AnimatedBuilder(
+      animation: clock.listenable,
+      builder: (context, _) => paintBox(clock.value),
+    );
   }
 }
 
@@ -37,6 +309,26 @@ class SpringScale extends StatefulWidget {
   final SpringDescription? spring;
   final Alignment alignment;
 
+  /// Triggers a celebratory spring pop whenever [trigger] changes (and
+  /// optionally only when [active] is true, e.g. toggling a favorite on).
+  static Widget pop({
+    Key? key,
+    required Object? trigger,
+    required Widget child,
+    bool active = true,
+    double peakScale = 1.24,
+    SpringDescription? spring,
+    Alignment alignment = Alignment.center,
+  }) => _SpringPop(
+    key: key,
+    trigger: trigger,
+    active: active,
+    peakScale: peakScale,
+    spring: spring,
+    alignment: alignment,
+    child: child,
+  );
+
   @override
   State<SpringScale> createState() => _SpringScaleState();
 }
@@ -47,12 +339,33 @@ class _SpringScaleState extends State<SpringScale>
     value: widget.scale,
     vsync: this,
   );
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MotionScope.isReduced(context);
+    if (reduced != _reduced) {
+      _reduced = reduced;
+      if (_reduced) {
+        _controller.value = widget.scale;
+      }
+    }
+  }
 
   @override
   void didUpdateWidget(SpringScale oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scale != widget.scale) {
-      springTo(_controller, widget.scale, widget.spring ?? GlassSprings.hover);
+      if (_reduced) {
+        _controller.value = widget.scale;
+      } else {
+        springTo(
+          _controller,
+          widget.scale,
+          widget.spring ?? GlassSprings.hover,
+        );
+      }
     }
   }
 
@@ -68,6 +381,89 @@ class _SpringScaleState extends State<SpringScale>
     alignment: widget.alignment,
     child: widget.child,
   );
+}
+
+class _SpringPop extends StatefulWidget {
+  const _SpringPop({
+    super.key,
+    required this.trigger,
+    required this.active,
+    required this.peakScale,
+    required this.child,
+    this.spring,
+    this.alignment = Alignment.center,
+  });
+
+  final Object? trigger;
+  final bool active;
+  final double peakScale;
+  final SpringDescription? spring;
+  final Alignment alignment;
+  final Widget child;
+
+  @override
+  State<_SpringPop> createState() => _SpringPopState();
+}
+
+class _SpringPopState extends State<_SpringPop> with TickerProviderStateMixin {
+  AnimationController? _controller;
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = MotionScope.isReduced(context);
+    if (_reduced) _disposeController();
+  }
+
+  @override
+  void didUpdateWidget(_SpringPop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.active) {
+      _disposeController();
+    } else if (oldWidget.trigger != widget.trigger &&
+        !_reduced &&
+        !GlassMotion.reduced) {
+      final controller = _controller ??= AnimationController.unbounded(
+        vsync: this,
+      )..addStatusListener(_handleStatus);
+      controller.value = widget.peakScale;
+      springTo(
+        controller,
+        1.0,
+        widget.spring ?? GlassSprings.snappy,
+        kick: 2.0,
+      );
+    }
+  }
+
+  void _handleStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      setState(_disposeController);
+    }
+  }
+
+  void _disposeController() {
+    _controller?.dispose();
+    _controller = null;
+  }
+
+  @override
+  void dispose() {
+    _disposeController();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (controller == null) return widget.child;
+    return ScaleTransition(
+      scale: controller,
+      alignment: widget.alignment,
+      child: widget.child,
+    );
+  }
 }
 
 /// Drives [controller] to [target] on [spring], keeping its current velocity

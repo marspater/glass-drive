@@ -23,6 +23,13 @@ class _HangingOpenWithBridge extends FakeHostPlatformBridge {
   }
 }
 
+/// A pill's fill from its [ShapeDecoration]: the flat colour, or for a lit
+/// [GlassPill] the middle, unlit stop of its gradient.
+Color pillFill(AnimatedContainer body) {
+  final shape = body.decoration! as ShapeDecoration;
+  return shape.color ?? (shape.gradient! as LinearGradient).colors[1];
+}
+
 void main() {
   late FakeDriveLibraryService lib;
   late FakeHostPlatformBridge host;
@@ -79,22 +86,23 @@ void main() {
   double gridWidth(WidgetTester tester) => tester.getSize(grid).width;
 
   group('details panel never reflows the grid on selection', () {
-    testWidgets('details panel stays closed on startup and new tabs until invoked', (
-      tester,
-    ) async {
-      await pumpShell(tester);
-      expect(panel, findsNothing);
-      expect(empty, findsNothing);
+    testWidgets(
+      'details panel stays closed on startup and new tabs until invoked',
+      (tester) async {
+        await pumpShell(tester);
+        expect(panel, findsNothing);
+        expect(empty, findsNothing);
 
-      c.newTab();
-      await tester.pumpAndSettle();
-      expect(panel, findsNothing);
-      expect(empty, findsNothing);
+        c.newTab();
+        await tester.pumpAndSettle();
+        expect(panel, findsNothing);
+        expect(empty, findsNothing);
 
-      c.showDetails();
-      await tester.pumpAndSettle();
-      expect(empty, findsOneWidget);
-    });
+        c.showDetails();
+        await tester.pumpAndSettle();
+        expect(empty, findsOneWidget);
+      },
+    );
 
     testWidgets('wide window docks the panel, empty with no selection', (
       tester,
@@ -246,10 +254,11 @@ void main() {
       await pumpTwoTabs(tester);
       final palette = DriveGlassPalette.of(tester.element(pill(1)));
       final body = tester.widget<AnimatedContainer>(
-        find.descendant(of: pill(1), matching: find.byType(AnimatedContainer))
+        find
+            .descendant(of: pill(1), matching: find.byType(AnimatedContainer))
             .first,
       );
-      final color = (body.decoration! as BoxDecoration).color!;
+      final color = pillFill(body);
       expect(color.a, lessThan(palette.controlSurface.a));
     });
   });
@@ -266,70 +275,87 @@ void main() {
     ]) {
       final button = find.byKey(key);
       final palette = DriveGlassPalette.of(tester.element(button));
-      final box = tester.widget<AnimatedContainer>(
-        find.descendant(of: button, matching: find.byType(AnimatedContainer))
-            .first,
+      final boxFinder = find
+          .descendant(of: button, matching: find.byType(AnimatedContainer))
+          .first;
+      final box = tester.widget<AnimatedContainer>(boxFinder);
+      // The pill's fill as composited: its own alpha times any dimming
+      // between the button and the body.
+      final dims = find.descendant(
+        of: button,
+        matching: find.ancestor(of: boxFinder, matching: find.byType(Opacity)),
       );
-      final color = (box.decoration! as BoxDecoration).color!;
-      expect(color.a, lessThan(palette.controlSurface.a), reason: '$key');
+      final opacity = dims
+          .evaluate()
+          .map((e) => (e.widget as Opacity).opacity)
+          .fold(1.0, (a, b) => a * b);
+      final color = pillFill(box);
+      expect(
+        color.a * opacity,
+        lessThan(palette.controlSurface.a),
+        reason: '$key',
+      );
     }
   });
 
-  testWidgets('selecting a visible tab in an overflowing strip keeps scroll stationary', (
-    tester,
-  ) async {
-    await pumpShell(tester);
-    for (var i = 0; i < 13; i++) {
-      c.newTab();
-    }
-    await tester.pumpAndSettle();
+  testWidgets(
+    'selecting a visible tab in an overflowing strip keeps scroll stationary',
+    (tester) async {
+      await pumpShell(tester);
+      for (var i = 0; i < 13; i++) {
+        c.newTab();
+      }
+      await tester.pumpAndSettle();
 
-    final scrollableFinder = find.descendant(
-      of: find.byKey(const Key('tab_strip_surface')),
-      matching: find.byType(Scrollable),
-    );
-    final scrollable = tester.state<ScrollableState>(scrollableFinder);
-    final initialOffset = scrollable.position.pixels;
-    expect(initialOffset, greaterThan(0));
+      final scrollableFinder = find.descendant(
+        of: find.byKey(const Key('tab_strip_surface')),
+        matching: find.byType(Scrollable),
+      );
+      final scrollable = tester.state<ScrollableState>(scrollableFinder);
+      final initialOffset = scrollable.position.pixels;
+      expect(initialOffset, greaterThan(0));
 
-    // Select a tab that is already fully visible near the right edge.
-    final visibleIndex = c.tabs.length - 2;
-    c.selectTab(visibleIndex);
-    await tester.pumpAndSettle();
-    expect(scrollable.position.pixels, equals(initialOffset));
-  });
+      // Select a tab that is already fully visible near the right edge.
+      final visibleIndex = c.tabs.length - 2;
+      c.selectTab(visibleIndex);
+      await tester.pumpAndSettle();
+      expect(scrollable.position.pixels, equals(initialOffset));
+    },
+  );
 
-  testWidgets('narrow window with sidebar and preview panel open does not overflow', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(640, 480);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets(
+    'narrow window with sidebar and preview panel open does not overflow',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 480);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    await pumpShell(tester);
-    c.togglePreviewPanel();
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-  });
+      await pumpShell(tester);
+      c.togglePreviewPanel();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('generic folder artwork toggle renders on-theme folder art live', (
-    tester,
-  ) async {
-    await pumpShell(tester);
-    final folders = c.subfolders;
-    expect(folders, isNotEmpty);
-    final firstId = folders.first.id;
-    expect(find.byKey(Key('folder_generic_art_$firstId')), findsNothing);
+  testWidgets(
+    'generic folder artwork toggle renders on-theme folder art live',
+    (tester) async {
+      await pumpShell(tester);
+      final folders = c.subfolders;
+      expect(folders, isNotEmpty);
+      final firstId = folders.first.id;
+      expect(find.byKey(Key('folder_generic_art_$firstId')), findsNothing);
 
-    c.setUseGenericFolderArt(true);
-    await tester.pumpAndSettle();
-    expect(find.byKey(Key('folder_generic_art_$firstId')), findsOneWidget);
+      c.setUseGenericFolderArt(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(Key('folder_generic_art_$firstId')), findsOneWidget);
 
-    c.setUseGenericFolderArt(false);
-    await tester.pumpAndSettle();
-    expect(find.byKey(Key('folder_generic_art_$firstId')), findsNothing);
-  });
+      c.setUseGenericFolderArt(false);
+      await tester.pumpAndSettle();
+      expect(find.byKey(Key('folder_generic_art_$firstId')), findsNothing);
+    },
+  );
 
   testWidgets('FileListView adapts columns on narrow widths without overflow', (
     tester,

@@ -151,7 +151,7 @@ class MacosMountController implements MountController {
 
     // An eject may have started while the checks above were waiting.
     if (_ejected) return false;
-    await _startLaunchAgent(uid);
+    await _startLaunchAgent(uid, mountDir: targetMountDir);
 
     return _pollUntilMounted(mountDir: targetMountDir);
   }
@@ -242,7 +242,7 @@ class MacosMountController implements MountController {
       return 'Failed to determine current user UID';
     }
 
-    final res = await _startLaunchAgent(uid);
+    final res = await _startLaunchAgent(uid, mountDir: mountDir);
 
     if (res.exitCode != 0) {
       final stderrText = (res.stderr as String? ?? '').trim();
@@ -816,7 +816,13 @@ class MacosMountController implements MountController {
 
   @override
   Future<RcloneBackendSettings> resetSettingsToDefaults() async {
-    final defaults = RcloneBackendSettings.defaults(homeDir: _homeDir);
+    // The library and task journal belong to one Drive account: a reset
+    // keeps the remote and rclone.conf and resets everything else.
+    final current = await loadSettings();
+    final defaults = RcloneBackendSettings.defaults(homeDir: _homeDir).copyWith(
+      remoteName: current.remoteName,
+      rcloneConfigPath: current.rcloneConfigPath,
+    );
     await _writeFileAtomically(
       File(settingsFilePath),
       const JsonEncoder.withIndent('  ').convert(defaults.toJson()),
@@ -1114,7 +1120,7 @@ MOUNT_HOST=$escapedHost
 mkdir -p "\$MOUNT_DIR"
 
 # Clean up a stale mount if one was left behind
-if /sbin/mount | grep -q " on \${MOUNT_DIR} "; then
+if /sbin/mount | grep -Fq " on \${MOUNT_DIR} "; then
   /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
 fi
 
@@ -1123,7 +1129,7 @@ PORT=\$(/usr/bin/python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.
 
 ${rcSetup}RCLONE_PID=""
 cleanup() {
-  if /sbin/mount | grep -q " on \${MOUNT_DIR} "; then
+  if /sbin/mount | grep -Fq " on \${MOUNT_DIR} "; then
     /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
   fi
   if [[ -n "\${RCLONE_PID}" ]] && kill -0 "\${RCLONE_PID}" 2>/dev/null; then
@@ -1187,8 +1193,12 @@ wait "\${RCLONE_PID}"
 
   /// Loads the agent if needed, then (re)starts it: it has no RunAtLoad, so
   /// the app is what starts the backend (and AppDelegate stops it on quit).
-  Future<ProcessResult> _startLaunchAgent(String uid) async {
+  Future<ProcessResult> _startLaunchAgent(
+    String uid, {
+    required String mountDir,
+  }) async {
     final loaded = await _isLaunchAgentLoaded();
+    final wasMounted = loaded && await _isMounted(mountDir: mountDir);
     if (!loaded) {
       final boot = await Process.run(launchctlBinary, <String>[
         'bootstrap',
@@ -1202,9 +1212,13 @@ wait "\${RCLONE_PID}"
       if (loaded) '-k',
       'gui/$uid/$launchAgentLabel',
     ]);
-    if (loaded) {
-      // Give the previous process cleanup trap time to umount cleanly.
-      await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (wasMounted && res.exitCode == 0) {
+      // Wait for the previous process cleanup trap to unmount cleanly before
+      // polling for the replacement mount.
+      for (var i = 0; i < 24; i++) {
+        if (!await _isMounted(mountDir: mountDir)) break;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
     }
     return res;
   }

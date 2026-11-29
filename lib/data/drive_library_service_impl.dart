@@ -59,11 +59,13 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     this.onThumbnailUpdated,
     DriveWriteClient? writeClient,
     this._httpClient,
+    DriveRateGate? rateGate,
   }) : _dbPath = dbPath ?? _defaultDbPath(),
        _thumbsDirPath = thumbsDirPath ?? _defaultThumbsDirPath(),
        _mountDirPath = mountDirPath ?? _defaultMountDirPath(),
        _rcloneConfPath = rcloneConfPath ?? _defaultRcloneConfPath(),
        _injectedWriteClient = writeClient,
+       rateGate = rateGate ?? DriveRateGate(),
        _downloader = RcloneDownloader(
          downloadsDir: downloadsDirPath ?? _defaultDownloadsDirPath(),
          rcloneBin: rcloneBin,
@@ -93,6 +95,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   final DriveWriteClient? _injectedWriteClient;
   final http.Client? _httpClient;
   DriveWriteClient? _ownedWriteClient;
+  DriveApiClient? _ownedDriveApiClient;
 
   final _syncController = StreamController<SyncStatus>.broadcast();
   SyncStatus _currentSyncStatus = const SyncStatus();
@@ -122,14 +125,19 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   /// Called when a custom or re-sampled thumbnail lands at `<fileId>.jpg`.
   void Function(String fileId)? onThumbnailUpdated;
 
+  /// Shared rate limiter across Drive API, write mutations, and thumbnails.
+  DriveRateGate rateGate;
+
   /// The runner for the `thumbnail` tasks this service enqueues.
-  ThumbnailRunner createThumbnailRunner(DriveRateGate rateGate) =>
-      _thumbnails ??= ThumbnailRunner(
-        dbPath: _dbPath,
-        thumbsDirPath: _thumbsDirPath,
-        auth: () => (_rcloneConfPath, _remoteName),
-        rateGate: rateGate,
-      );
+  ThumbnailRunner createThumbnailRunner(DriveRateGate rateGate) {
+    this.rateGate = rateGate;
+    return _thumbnails ??= ThumbnailRunner(
+      dbPath: _dbPath,
+      thumbsDirPath: _thumbsDirPath,
+      auth: () => (_rcloneConfPath, _remoteName),
+      rateGate: rateGate,
+    );
+  }
 
   /// The runner for Stage 3 opt-in duplicate content hash verification.
   ContentHashRunner createContentHashRunner({
@@ -210,6 +218,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     if (nextConf != _rcloneConfPath || nextRemote != _remoteName) {
       _ownedWriteClient?.close();
       _ownedWriteClient = null;
+      _ownedDriveApiClient?.close();
+      _ownedDriveApiClient = null;
       // The first apply is launch-time settings, not a switch.
       if (_settingsApplied) {
         driveApiClient = null;
@@ -234,6 +244,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       rcloneConfPath: _rcloneConfPath,
       remoteName: _remoteName,
       httpClient: _httpClient,
+      rateGate: rateGate,
     );
   }
 
@@ -516,9 +527,11 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
     String fileId, {
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+    bool Function()? isCancelled,
   }) => _thumbQualityService().extractThumbnailCandidates(
     fileId,
     positions: positions,
+    isCancelled: isCancelled,
   );
 
   @override
@@ -570,12 +583,13 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
     var client = driveApiClient;
     if (client == null && File(_rcloneConfPath).existsSync()) {
-      client = driveApiClient = DriveApiClient(
+      client = _ownedDriveApiClient = driveApiClient = DriveApiClient(
         tokens: GoogleTokenManager(
           rcloneConfPath: _rcloneConfPath,
           remoteName: _remoteName,
         ),
-        gate: DriveRateGate(),
+        gate: rateGate,
+        client: _httpClient,
       );
     }
     if (client == null) return cached;
@@ -985,6 +999,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     _activeSyncIsolate = null;
     _ownedWriteClient?.close();
     _ownedWriteClient = null;
+    _ownedDriveApiClient?.close();
+    _ownedDriveApiClient = null;
     _db.close();
     _thumbnails?.close();
     _contentHashes?.close();

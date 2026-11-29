@@ -36,14 +36,31 @@ class _DrivePrismPainter extends CustomPainter {
     final rect = Offset.zero & Size.square(s);
     final rRect = RRect.fromRectAndRadius(rect, Radius.circular(s * 0.27));
 
+    final blueTone = GlassFolderArtPalette.toneFor(0);
+    final greenTone = GlassFolderArtPalette.toneFor(1);
+
     // Luminous Display P3 sapphire-cobalt / obsidian glass squircle backplate.
     final bgPaint = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: isDark
-            ? <Color>[p3Color(0.08, 0.14, 0.29), p3Color(0.03, 0.055, 0.13)]
-            : <Color>[p3Color(0.11, 0.28, 0.66), p3Color(0.05, 0.13, 0.35)],
+            ? <Color>[
+                GlassFolderArtPalette.darkBaseTop,
+                GlassFolderArtPalette.darkBaseBottom,
+              ]
+            : <Color>[
+                Color.lerp(
+                  GlassFolderArtPalette.darkBaseTop,
+                  GlassColorLabels.blue,
+                  0.42,
+                )!,
+                Color.lerp(
+                  GlassFolderArtPalette.darkBaseBottom,
+                  GlassColorLabels.blue,
+                  0.24,
+                )!,
+              ],
       ).createShader(rect);
     canvas.drawRRect(rRect, bgPaint);
 
@@ -53,7 +70,7 @@ class _DrivePrismPainter extends CustomPainter {
         center: const Alignment(0, -0.1),
         radius: 0.72,
         colors: <Color>[
-          p3Color(0.35, 0.72, 1.0, isDark ? 0.30 : 0.38),
+          blueTone.$3.withValues(alpha: isDark ? 0.30 : 0.38),
           Colors.transparent,
         ],
       ).createShader(rect);
@@ -96,7 +113,7 @@ class _DrivePrismPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomLeft,
-          colors: <Color>[p3Color(0.28, 0.66, 1.0), p3Color(0.11, 0.42, 1.0)],
+          colors: <Color>[blueTone.$3, GlassColorLabels.blue],
         ).createShader(rect),
     );
 
@@ -113,7 +130,7 @@ class _DrivePrismPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topRight,
           end: Alignment.bottomRight,
-          colors: <Color>[p3Color(0.18, 0.87, 0.52), p3Color(0.06, 0.68, 0.38)],
+          colors: <Color>[greenTone.$3, GlassColorLabels.green],
         ).createShader(rect),
     );
 
@@ -128,7 +145,7 @@ class _DrivePrismPainter extends CustomPainter {
       bottomPath,
       Paint()
         ..shader = LinearGradient(
-          colors: <Color>[p3Color(1.0, 0.82, 0.16), p3Color(1.0, 0.65, 0.06)],
+          colors: <Color>[GlassColorLabels.yellow, GlassColorLabels.orange],
         ).createShader(rect),
     );
 
@@ -139,7 +156,10 @@ class _DrivePrismPainter extends CustomPainter {
       ..lineTo(iTop.dx, iTop.dy)
       ..lineTo(Offset.lerp(top, bl, 0.28)!.dx, Offset.lerp(top, bl, 0.28)!.dy)
       ..close();
-    canvas.drawPath(topFacet, Paint()..color = p3Color(0.12, 0.76, 0.68, 0.78));
+    canvas.drawPath(
+      topFacet,
+      Paint()..color = blueTone.$2.withValues(alpha: 0.78),
+    );
 
     final blFacet = Path()
       ..moveTo(bl.dx, bl.dy)
@@ -147,7 +167,15 @@ class _DrivePrismPainter extends CustomPainter {
       ..lineTo(iBl.dx, iBl.dy)
       ..lineTo(Offset.lerp(bl, top, 0.24)!.dx, Offset.lerp(bl, top, 0.24)!.dy)
       ..close();
-    canvas.drawPath(blFacet, Paint()..color = p3Color(0.08, 0.30, 0.90, 0.82));
+    canvas.drawPath(
+      blFacet,
+      Paint()
+        ..color = Color.lerp(
+          GlassColorLabels.blue,
+          GlassFolderArtPalette.darkBaseTop,
+          0.28,
+        )!.withValues(alpha: 0.82),
+    );
 
     final brFacet = Path()
       ..moveTo(br.dx, br.dy)
@@ -155,7 +183,10 @@ class _DrivePrismPainter extends CustomPainter {
       ..lineTo(iBr.dx, iBr.dy)
       ..lineTo(Offset.lerp(br, top, 0.24)!.dx, Offset.lerp(br, top, 0.24)!.dy)
       ..close();
-    canvas.drawPath(brFacet, Paint()..color = p3Color(0.98, 0.34, 0.24, 0.82));
+    canvas.drawPath(
+      brFacet,
+      Paint()..color = GlassColorLabels.red.withValues(alpha: 0.82),
+    );
 
     // 5. Crystalline inner triangle aperture + frosted sheen.
     final innerPath = Path()
@@ -170,8 +201,8 @@ class _DrivePrismPainter extends CustomPainter {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: <Color>[
-            p3Color(1.0, 1.0, 1.0, 0.34),
-            p3Color(0.06, 0.13, 0.26, 0.74),
+            GlassMedia.onMedia.withValues(alpha: 0.34),
+            GlassFolderArtPalette.darkBaseTop.withValues(alpha: 0.74),
           ],
         ).createShader(rect),
     );
@@ -179,8 +210,8 @@ class _DrivePrismPainter extends CustomPainter {
       innerPath,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(0.75, ribbonStroke * 0.14)
-        ..color = p3Color(1.0, 1.0, 1.0, 0.52),
+        ..strokeWidth = math.max(GlassControl.hairline, ribbonStroke * 0.14)
+        ..color = GlassMedia.onMedia.withValues(alpha: 0.52),
     );
 
     // 6. Upper-left Liquid Glass specular edge ridge on the prism.
@@ -192,15 +223,15 @@ class _DrivePrismPainter extends CustomPainter {
       sheenPath,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(0.9, s * 0.032)
+        ..strokeWidth = math.max(GlassControl.borderHover, s * 0.032)
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomLeft,
           colors: <Color>[
-            p3Color(1.0, 1.0, 1.0, 0.90),
-            p3Color(1.0, 1.0, 1.0, 0.20),
+            GlassMedia.onMedia.withValues(alpha: 0.90),
+            GlassMedia.onMedia.withValues(alpha: 0.20),
           ],
         ).createShader(rect),
     );
@@ -210,17 +241,17 @@ class _DrivePrismPainter extends CustomPainter {
     // Top-lit outer Display P3 specular hairline rim on the emblem squircle.
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.9
+      ..strokeWidth = GlassControl.hairline
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[
-          p3Color(1.0, 1.0, 1.0, 0.62),
-          p3Color(1.0, 1.0, 1.0, 0.14),
-          p3Color(1.0, 1.0, 1.0, 0.26),
+          GlassMedia.onMedia.withValues(alpha: 0.62),
+          GlassMedia.onMedia.withValues(alpha: 0.14),
+          GlassMedia.onMedia.withValues(alpha: 0.26),
         ],
       ).createShader(rect);
-    canvas.drawRRect(rRect.deflate(0.45), borderPaint);
+    canvas.drawRRect(rRect.deflate(GlassControl.hairline * 0.5), borderPaint);
   }
 
   @override

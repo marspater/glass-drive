@@ -63,10 +63,12 @@ void main() {
     await tester.pumpAndSettle();
 
     final scroll = tester.state<ScrollableState>(
-      find.descendant(
-        of: find.byKey(const Key('gallery_scroll_view')),
-        matching: find.byType(Scrollable),
-      ).first,
+      find
+          .descendant(
+            of: find.byKey(const Key('gallery_scroll_view')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     scroll.position.jumpTo(scroll.position.maxScrollExtent * 0.6);
     await tester.pumpAndSettle();
@@ -74,10 +76,13 @@ void main() {
     // A card in the middle of the viewport before the panel changes.
     String midCard() {
       final cards = tester
-          .widgetList(find.byWidgetPredicate((w) {
-            final k = w.key;
-            return k is ValueKey<String> && k.value.startsWith('video_card_v');
-          }))
+          .widgetList(
+            find.byWidgetPredicate((w) {
+              final k = w.key;
+              return k is ValueKey<String> &&
+                  k.value.startsWith('video_card_v');
+            }),
+          )
           .map((w) => (w.key! as ValueKey<String>).value)
           .where((k) {
             final y = tester.getCenter(find.byKey(Key(k))).dy;
@@ -92,12 +97,18 @@ void main() {
     c.closeDetails(); // more columns
     await tester.pumpAndSettle();
     expect(find.byKey(Key(before)), findsOneWidget);
-    expect(tester.getCenter(find.byKey(Key(before))).dy, inInclusiveRange(0, 900));
+    expect(
+      tester.getCenter(find.byKey(Key(before))).dy,
+      inInclusiveRange(0, 900),
+    );
 
     final wide = midCard();
     c.showDetails(); // fewer columns
     await tester.pumpAndSettle();
     expect(find.byKey(Key(wide)), findsOneWidget);
-    expect(tester.getCenter(find.byKey(Key(wide))).dy, inInclusiveRange(0, 900));
+    expect(
+      tester.getCenter(find.byKey(Key(wide))).dy,
+      inInclusiveRange(0, 900),
+    );
   });
 }

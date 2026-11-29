@@ -69,7 +69,9 @@ void main() {
       if (req.url.path.startsWith('/drive/v3/files/')) {
         final id = req.url.pathSegments.last;
         return http.Response(
-          jsonEncode({'thumbnailLink': 'https://lh3.googleusercontent.com/$id=s220'}),
+          jsonEncode({
+            'thumbnailLink': 'https://lh3.googleusercontent.com/$id=s220',
+          }),
           200,
         );
       }

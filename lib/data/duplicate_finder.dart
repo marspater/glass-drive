@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -157,8 +159,10 @@ class DuplicateFinder {
         );
         final lh = localHashes[id];
         final validLocal =
-            lh != null && lh.size == size && lh.modifiedTime == modTime &&
-              (r['version'] == null || lh.version == r['version'].toString())
+            lh != null &&
+                lh.size == size &&
+                lh.modifiedTime == modTime &&
+                (r['version'] == null || lh.version == r['version'].toString())
             ? lh
             : null;
         final c = _Candidate(
@@ -632,8 +636,10 @@ class ContentHashRunner implements TaskRunner {
     this.resolveLocalPath,
     this.driveClient,
     this.onCompleted,
+    this.hashWorkerEntry,
   });
 
+  final void Function(SendPort)? hashWorkerEntry;
   final String dbPath;
   final String Function() mountDir;
   final DriveApiClient? Function()? driveClient;
@@ -678,31 +684,54 @@ class ContentHashRunner implements TaskRunner {
       final indexedVersion = row['version']?.toString();
       final api = driveClient?.call();
       final resolver = resolveLocalPath;
-      late final Stream<List<int>> content;
       ({String version, int size, String modifiedTime})? before;
+      final ({String sha256, String md5}) hashes;
       if (resolver != null) {
         // Explicit trusted fixture resolver, never the default mount path.
         final path = await resolver(fileId, relPath);
-        if (path == null || path.isEmpty) throw const TaskError('File unavailable');
-        content = File(path).openRead();
-      } else {
-        if (api == null) throw const TaskError('Drive content verification unavailable', retryable: true);
-        before = await api.contentRevision(fileId);
-        if (before == null || before.size != size ||
-            (indexedVersion != null && before.version != indexedVersion) ||
-            DateTime.tryParse(before.modifiedTime) != DateTime.tryParse(modTime) ||
-            DateTime.tryParse(modTime) == null) {
-          throw const TaskError('File changed; sync before verifying', retryable: true);
+        if (path == null || path.isEmpty) {
+          throw const TaskError('File unavailable');
         }
-        content = api.fileContent(fileId);
+        hashes = await _hashLocalFileInIsolate(path, size, ctx);
+      } else {
+        if (api == null) {
+          throw const TaskError(
+            'Drive content verification unavailable',
+            retryable: true,
+          );
+        }
+        before = await api.contentRevision(fileId);
+        if (before == null ||
+            before.size != size ||
+            (indexedVersion != null && before.version != indexedVersion) ||
+            DateTime.tryParse(before.modifiedTime) !=
+                DateTime.tryParse(modTime) ||
+            DateTime.tryParse(modTime) == null) {
+          throw const TaskError(
+            'File changed; sync before verifying',
+            retryable: true,
+          );
+        }
+        hashes = await _hashContent(api.fileContent(fileId), size, ctx);
       }
-      final hashes = await _hashContent(content, size, ctx);
       if (before != null && await api!.contentRevision(fileId) != before) {
-        throw const TaskError('File changed during verification', retryable: true);
+        throw const TaskError(
+          'File changed during verification',
+          retryable: true,
+        );
       }
-      final current = db.select('SELECT size, modified_time, version FROM files WHERE id = ? AND trashed = 0', [fileId]).firstOrNull;
-      if (current == null || current['size'] != size || current['modified_time'] != modTime || current['version']?.toString() != indexedVersion) {
-        throw const TaskError('Indexed file changed during verification', retryable: true);
+      final current = db.select(
+        'SELECT size, modified_time, version FROM files WHERE id = ? AND trashed = 0',
+        [fileId],
+      ).firstOrNull;
+      if (current == null ||
+          current['size'] != size ||
+          current['modified_time'] != modTime ||
+          current['version']?.toString() != indexedVersion) {
+        throw const TaskError(
+          'Indexed file changed during verification',
+          retryable: true,
+        );
       }
 
       final payload = jsonEncode(<String, Object?>{
@@ -727,22 +756,94 @@ class ContentHashRunner implements TaskRunner {
     }
   }
 
-  Future<({String sha256, String md5})> _hashContent(
-    Stream<List<int>> content, int expectedSize, TaskContext ctx,
+  Future<({String sha256, String md5})> _hashLocalFileInIsolate(
+    String path,
+    int expectedSize,
+    TaskContext ctx,
   ) async {
-    final sha = Sha256Digest();
-    final md5 = Md5Digest();
-    var bytes = 0;
-    await for (final chunk in content) {
-      if (ctx.isCancelled) throw const TaskError('Cancelled');
-      bytes += chunk.length;
-      if (bytes > expectedSize) throw const TaskError('File size changed', retryable: true);
-      sha.add(chunk);
-      md5.add(chunk);
-    }
     if (ctx.isCancelled) throw const TaskError('Cancelled');
-    if (bytes != expectedSize) throw const TaskError('Incomplete file content', retryable: true);
-    return (sha256: sha.finishHex(), md5: md5.finishHex());
+    final result = await Isolate.run(() {
+      final sha = Sha256Digest();
+      final md5 = Md5Digest();
+      var bytes = 0;
+      final raf = File(path).openSync();
+      try {
+        final buffer = Uint8List(256 * 1024);
+        while (true) {
+          final read = raf.readIntoSync(buffer);
+          if (read <= 0) break;
+          bytes += read;
+          if (bytes > expectedSize) {
+            return (status: 'oversize', sha256: '', md5: '');
+          }
+          sha.add(buffer, 0, read);
+          md5.add(buffer, 0, read);
+        }
+      } finally {
+        raf.closeSync();
+      }
+      if (bytes != expectedSize) {
+        return (status: 'incomplete', sha256: '', md5: '');
+      }
+      return (status: 'ok', sha256: sha.finishHex(), md5: md5.finishHex());
+    });
+    if (ctx.isCancelled) throw const TaskError('Cancelled');
+    if (result.status == 'oversize') {
+      throw const TaskError('File size changed', retryable: true);
+    }
+    if (result.status == 'incomplete') {
+      throw const TaskError('Incomplete file content', retryable: true);
+    }
+    return (sha256: result.sha256, md5: result.md5);
+  }
+
+  Future<({String sha256, String md5})> _hashContent(
+    Stream<List<int>> content,
+    int expectedSize,
+    TaskContext ctx,
+  ) async {
+    final replyPort = ReceivePort();
+    Isolate? isolate;
+    final events = StreamIterator<Object?>(replyPort);
+    try {
+      isolate = await Isolate.spawn(
+        hashWorkerEntry ?? _hashWorkerEntry,
+        replyPort.sendPort,
+        onError: replyPort.sendPort,
+        onExit: replyPort.sendPort,
+      );
+      if (!await events.moveNext() || events.current is! SendPort) {
+        throw const TaskError('Hash worker failed to start', retryable: true);
+      }
+      final workerSend = events.current! as SendPort;
+      var bytes = 0;
+      await for (final chunk in content) {
+        if (ctx.isCancelled) throw const TaskError('Cancelled');
+        bytes += chunk.length;
+        if (bytes > expectedSize) {
+          throw const TaskError('File size changed', retryable: true);
+        }
+        final data = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+        workerSend.send(TransferableTypedData.fromList(<Uint8List>[data]));
+        if (!await events.moveNext() || events.current != true) {
+          throw const TaskError('Hash worker aborted', retryable: true);
+        }
+      }
+      if (ctx.isCancelled) throw const TaskError('Cancelled');
+      if (bytes != expectedSize) {
+        throw const TaskError('Incomplete file content', retryable: true);
+      }
+      workerSend.send(null);
+      if (!await events.moveNext() ||
+          events.current is! ({String sha256, String md5})) {
+        throw const TaskError('Hash worker failed', retryable: true);
+      }
+      return events.current! as ({String sha256, String md5});
+    } finally {
+      await events.cancel();
+      replyPort.close();
+      isolate?.kill(priority: Isolate.immediate);
+    }
   }
 
   Database _conn() {
@@ -766,17 +867,70 @@ class ContentHashRunner implements TaskRunner {
 /// Pure-Dart streaming SHA-256 (FIPS 180-4) with zero external dependencies.
 class Sha256Digest {
   static const List<int> _k = <int>[
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-    0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    0x428a2f98,
+    0x71374491,
+    0xb5c0fbcf,
+    0xe9b5dba5,
+    0x3956c25b,
+    0x59f111f1,
+    0x923f82a4,
+    0xab1c5ed5,
+    0xd807aa98,
+    0x12835b01,
+    0x243185be,
+    0x550c7dc3,
+    0x72be5d74,
+    0x80deb1fe,
+    0x9bdc06a7,
+    0xc19bf174,
+    0xe49b69c1,
+    0xefbe4786,
+    0x0fc19dc6,
+    0x240ca1cc,
+    0x2de92c6f,
+    0x4a7484aa,
+    0x5cb0a9dc,
+    0x76f988da,
+    0x983e5152,
+    0xa831c66d,
+    0xb00327c8,
+    0xbf597fc7,
+    0xc6e00bf3,
+    0xd5a79147,
+    0x06ca6351,
+    0x14292967,
+    0x27b70a85,
+    0x2e1b2138,
+    0x4d2c6dfc,
+    0x53380d13,
+    0x650a7354,
+    0x766a0abb,
+    0x81c2c92e,
+    0x92722c85,
+    0xa2bfe8a1,
+    0xa81a664b,
+    0xc24b8b70,
+    0xc76c51a3,
+    0xd192e819,
+    0xd6990624,
+    0xf40e3585,
+    0x106aa070,
+    0x19a4c116,
+    0x1e376c08,
+    0x2748774c,
+    0x34b0bcb5,
+    0x391c0cb3,
+    0x4ed8aa4a,
+    0x5b9cca4f,
+    0x682e6ff3,
+    0x748f82ee,
+    0x78a5636f,
+    0x84c87814,
+    0x8cc70208,
+    0x90befffa,
+    0xa4506ceb,
+    0xbef9a3f7,
+    0xc67178f2,
   ];
 
   final Uint32List _h = Uint32List.fromList(<int>[
@@ -854,8 +1008,10 @@ class Sha256Digest {
       _w[i] = (b[j] << 24) | (b[j + 1] << 16) | (b[j + 2] << 8) | b[j + 3];
     }
     for (var i = 16; i < 64; i++) {
-      final s0 = _rotr(_w[i - 15], 7) ^ _rotr(_w[i - 15], 18) ^ (_w[i - 15] >>> 3);
-      final s1 = _rotr(_w[i - 2], 17) ^ _rotr(_w[i - 2], 19) ^ (_w[i - 2] >>> 10);
+      final s0 =
+          _rotr(_w[i - 15], 7) ^ _rotr(_w[i - 15], 18) ^ (_w[i - 15] >>> 3);
+      final s1 =
+          _rotr(_w[i - 2], 17) ^ _rotr(_w[i - 2], 19) ^ (_w[i - 2] >>> 10);
       _w[i] = (_w[i - 16] + s0 + _w[i - 7] + s1) & 0xFFFFFFFF;
     }
     var a = _h[0];
@@ -899,23 +1055,136 @@ class Sha256Digest {
 /// Pure-Dart streaming MD5 (RFC 1321) with zero external dependencies.
 class Md5Digest {
   static const List<int> _s = <int>[
-    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
-    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    7,
+    12,
+    17,
+    22,
+    7,
+    12,
+    17,
+    22,
+    7,
+    12,
+    17,
+    22,
+    7,
+    12,
+    17,
+    22,
+    5,
+    9,
+    14,
+    20,
+    5,
+    9,
+    14,
+    20,
+    5,
+    9,
+    14,
+    20,
+    5,
+    9,
+    14,
+    20,
+    4,
+    11,
+    16,
+    23,
+    4,
+    11,
+    16,
+    23,
+    4,
+    11,
+    16,
+    23,
+    4,
+    11,
+    16,
+    23,
+    6,
+    10,
+    15,
+    21,
+    6,
+    10,
+    15,
+    21,
+    6,
+    10,
+    15,
+    21,
+    6,
+    10,
+    15,
+    21,
   ];
   static const List<int> _k = <int>[
-    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a,
-    0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
-    0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340,
-    0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
-    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8,
-    0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
-    0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
-    0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
-    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92,
-    0xffeff47d, 0x85845dd1, 0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
-    0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+    0xd76aa478,
+    0xe8c7b756,
+    0x242070db,
+    0xc1bdceee,
+    0xf57c0faf,
+    0x4787c62a,
+    0xa8304613,
+    0xfd469501,
+    0x698098d8,
+    0x8b44f7af,
+    0xffff5bb1,
+    0x895cd7be,
+    0x6b901122,
+    0xfd987193,
+    0xa679438e,
+    0x49b40821,
+    0xf61e2562,
+    0xc040b340,
+    0x265e5a51,
+    0xe9b6c7aa,
+    0xd62f105d,
+    0x02441453,
+    0xd8a1e681,
+    0xe7d3fbc8,
+    0x21e1cde6,
+    0xc33707d6,
+    0xf4d50d87,
+    0x455a14ed,
+    0xa9e3e905,
+    0xfcefa3f8,
+    0x676f02d9,
+    0x8d2a4c8a,
+    0xfffa3942,
+    0x8771f681,
+    0x6d9d6122,
+    0xfde5380c,
+    0xa4beea44,
+    0x4bdecfa9,
+    0xf6bb4b60,
+    0xbebfbc70,
+    0x289b7ec6,
+    0xeaa127fa,
+    0xd4ef3085,
+    0x04881d05,
+    0xd9d4d039,
+    0xe6db99e5,
+    0x1fa27cf8,
+    0xc4ac5665,
+    0xf4292244,
+    0x432aff97,
+    0xab9423a7,
+    0xfc93a039,
+    0x655b59c3,
+    0x8f0ccc92,
+    0xffeff47d,
+    0x85845dd1,
+    0x6fa87e4f,
+    0xfe2ce6e0,
+    0xa3014314,
+    0x4e0811a1,
+    0xf7537e82,
+    0xbd3af235,
+    0x2ad7d2bb,
+    0xeb86d391,
   ];
 
   final Uint32List _h = Uint32List.fromList(<int>[
@@ -1019,4 +1288,26 @@ class Md5Digest {
     _h[2] = (_h[2] + c) & 0xFFFFFFFF;
     _h[3] = (_h[3] + d) & 0xFFFFFFFF;
   }
+}
+
+void _hashWorkerEntry(SendPort mainPort) {
+  final port = ReceivePort();
+  mainPort.send(port.sendPort);
+  final sha = Sha256Digest();
+  final md5 = Md5Digest();
+  late final StreamSubscription<Object?> sub;
+  sub = port.listen((msg) {
+    if (msg == null) {
+      unawaited(sub.cancel());
+      port.close();
+      mainPort.send((sha256: sha.finishHex(), md5: md5.finishHex()));
+      return;
+    }
+    if (msg is TransferableTypedData) {
+      final bytes = msg.materialize().asUint8List();
+      sha.add(bytes);
+      md5.add(bytes);
+      mainPort.send(true);
+    }
+  });
 }

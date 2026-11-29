@@ -19,7 +19,7 @@
 //   - a slightly rough top face and a frosted back face spread the paths.
 // It is not hardware ray tracing, and nothing accumulates between frames.
 //
-// Uniform slots, the tint-only mode and the shadow mode match
+// Uniform slots, the tint-only, coordinate and shadow modes match
 // liquid_glass.frag, so the same Dart code drives either shader.
 #include <flutter/runtime_effect.glsl>
 
@@ -33,9 +33,11 @@ uniform float u_thickness; // slab thickness, pixels (shadow: drop offset)
 uniform float u_ior;       // index of refraction
 uniform float u_dark;      // 1 dark appearance, 0 light
 uniform float u_tint;      // base tint opacity (shadow: strength)
-uniform float u_mode;      // 0 glass, 1 tint only, 3 shadow
+uniform float u_mode;      // 0 glass, 1 tint only, 2 coordinates, 3 shadow
 uniform float u_scatter;   // back-face scatter radius, pixels
 uniform vec3 u_pointer;    // pointer x, y in texture pixels; z = strength
+uniform vec4 u_tint_color; // tokenized tint RGB + active flag (a > 0.5)
+uniform float u_specular_ambient; // room ambient; negative uses the built-in default
 uniform sampler2D u_tex;
 
 out vec4 frag_color;
@@ -95,7 +97,8 @@ float schlick(float cosTheta, float f0) {
 // and the pointer as a low lamp. The boxes are wide, as windows are, so the
 // bevel carries a band of light and not a pinpoint.
 vec3 room(vec3 dir, vec2 toPointer, float reach, float onBevel) {
-  float ambient = mix(0.60, 0.10, u_dark) * (0.55 + 0.45 * clamp(-dir.y, 0.0, 1.0));
+  float ambientBase = u_specular_ambient >= 0.0 ? u_specular_ambient : mix(0.55, 0.14, u_dark);
+  float ambient = ambientBase * (0.55 + 0.45 * clamp(-dir.y, 0.0, 1.0));
   float key = 11.0 *
       pow(max(dot(dir, normalize(vec3(-0.45, -0.80, 0.75))), 0.0), 9.0);
   float fill = 3.0 *
@@ -115,8 +118,11 @@ vec3 room(vec3 dir, vec2 toPointer, float reach, float onBevel) {
 void main() {
   vec2 fc = FlutterFragCoord().xy;
   float d = field(fc);
+  vec4 outColor = vec4(0.0);
 
-  if (u_mode > 2.5) {
+  if (u_mode > 1.5 && u_mode < 2.5) {
+    outColor = vec4(fract(fc / 100.0), u_size.x / 4000.0, 1.0);
+  } else if (u_mode > 2.5) {
     // Shadow: only outside the slab, dropped down by u_thickness.
     vec4 bg = tap(fc);
     float dropped = field(fc - vec2(0.0, u_thickness));
@@ -125,78 +131,79 @@ void main() {
     float a = max(bg.a, 1e-4);
     float shade = fall * fall * outside * u_tint *
         mix(0.35, 1.0, smoothstep(0.05, 0.75, luma(bg.rgb / a)));
-    frag_color = vec4(bg.rgb * (1.0 - shade), bg.a + (1.0 - bg.a) * shade);
-    return;
-  }
+    outColor = vec4(bg.rgb * (1.0 - shade), bg.a + (1.0 - bg.a) * shade);
+  } else {
+    // Inside another offscreen pass (a fade) the surface's place is unknown:
+    // treat the slab as flat everywhere, so only scatter and tint remain.
+    bool tintOnly = u_mode > 0.5;
 
-  // Inside another offscreen pass (a fade) the surface's place is unknown:
-  // treat the slab as flat everywhere, so only scatter and tint remain.
-  bool tintOnly = u_mode > 0.5;
+    float safeThickness = max(u_thickness, 1e-4);
+    float bevel = max(min(u_bevel, u_thickness), 1.0);
+    float depth = max(-d, 0.0);
+    float steep = tintOnly ? 0.0 : steepness(depth, bevel);
+    vec2 outward = steep > 0.0 ? outwardAt(fc) : vec2(0.0);
+    vec3 n = normalize(vec3(outward * steep, sqrt(1.0 - steep * steep)));
+    float z0 = topHeight(steep, bevel);
+    float gap = u_thickness * kGap;
+    float onBevel = smoothstep(0.05, 0.40, steep);
+    vec2 toPointer = u_pointer.xy - fc;
+    float reach = max(u_bevel * 14.0, 1.0);
+    // Back-face scatter. The flat interior arrives already frosted (the engine blurs it
+    // in its own pass, far cheaper per pixel than taps here), so only the
+    // bevel and a short blend past it scatter in the shader: tight at the
+    // edge so the refracted image stays readable, easing out to nothing where
+    // the frosted interior takes over.
+    float across = depth / bevel;
+    float scatter = across < 1.0
+        ? u_scatter * mix(0.18, 0.45, across)
+        : u_scatter * 0.45 *
+            (1.0 - smoothstep(0.0, max(0.45 * u_scatter, 1e-3), depth - bevel));
+    // Smoky in dark mode, nearly clear in light: absorbed per thickness.
+    vec3 absorb = mix(vec3(0.050, 0.045, 0.040), vec3(0.16, 0.14, 0.11), u_dark);
 
-  vec2 outward = outwardAt(fc);
+    float noise = fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715))));
+    float spin = 6.2831853 * noise;
 
-  float bevel = max(min(u_bevel, u_thickness), 1.0);
-  float depth = max(-d, 0.0);
-  float steep = tintOnly ? 0.0 : steepness(depth, bevel);
-  vec3 n = normalize(vec3(outward * steep, sqrt(1.0 - steep * steep)));
-  float z0 = topHeight(steep, bevel);
-  float gap = u_thickness * kGap;
-  float onBevel = smoothstep(0.05, 0.40, steep);
-  vec2 toPointer = u_pointer.xy - fc;
-  float reach = max(u_bevel * 14.0, 1.0);
-  // Back-face scatter. The flat interior arrives already frosted (the engine blurs it
-  // in its own pass, far cheaper per pixel than taps here), so only the
-  // bevel and a short blend past it scatter in the shader: tight at the
-  // edge so the refracted image stays readable, easing out to nothing where
-  // the frosted interior takes over.
-  float across = depth / bevel;
-  float scatter = across < 1.0
-      ? u_scatter * mix(0.18, 0.45, across)
-      : u_scatter * 0.45 *
-          (1.0 - smoothstep(0.0, 0.45 * u_scatter, depth - bevel));
-  // Smoky in dark mode, nearly clear in light: absorbed per thickness.
-  vec3 absorb = mix(vec3(0.050, 0.045, 0.040), vec3(0.16, 0.14, 0.11), u_dark);
+    // With no known shape (a fade) the scatter has no bevel to follow.
+    if (tintOnly) scatter = 0.0;
 
-  float noise = fract(52.9829189 * fract(dot(fc, vec2(0.06711056, 0.00583715))));
-  float spin = 6.2831853 * noise;
+    vec3 defaultTint = mix(vec3(0.985, 0.990, 1.0), vec3(0.085, 0.095, 0.122), u_dark);
+    vec3 tintColor = u_tint_color.a > 0.5 ? u_tint_color.rgb : defaultTint;
 
-  // With no known shape (a fade) the scatter has no bevel to follow.
-  if (tintOnly) scatter = 0.0;
-
-  if (steep <= 0.0) {
-    // On the flat every path runs the same way: straight down, straight
-    // out, differing only in where the frosted back sends it. That has a
-    // closed form, so the path budget goes to the bevel, where paths differ.
-    float f0 = pow((u_ior - 1.0) / (u_ior + 1.0), 2.0);
-    float bounce = tintOnly ? 0.0 : f0;
-    vec4 seen = tap(fc);
-    if (scatter > 0.75) {
-      seen = vec4(0.0);
-      for (int i = 0; i < kPaths; i++) {
-        float fi = float(i);
-        float ang = fi * kGolden + spin;
-        seen += tap((fc + scatter * sqrt((fi + 0.5) / float(kPaths)) *
-            vec2(cos(ang), sin(ang))));
+    if (steep <= 0.0) {
+      // On the flat every path runs the same way: straight down, straight
+      // out, differing only in where the frosted back sends it. That has a
+      // closed form, so the path budget goes to the bevel, where paths differ.
+      float f0 = pow((u_ior - 1.0) / (u_ior + 1.0), 2.0);
+      float bounce = f0;
+      vec4 seen = tap(fc);
+      if (scatter > 0.75) {
+        seen = vec4(0.0);
+        for (int i = 0; i < kPaths; i++) {
+          float fi = float(i);
+          float ang = fi * kGolden + spin;
+          seen += tap((fc + scatter * sqrt((fi + 0.5) / float(kPaths)) *
+              vec2(cos(ang), sin(ang))));
+        }
+        seen /= float(kPaths);
       }
-      seen /= float(kPaths);
-    }
-    vec3 straight = seen.rgb * exp(-absorb) * (1.0 - bounce);
-    vec3 glint = room(vec3(0.0, 0.0, 1.0), toPointer, reach, 0.0) * bounce;
-    float keep = 1.0 - bounce;
-    // Judged on the colour itself, not on colour times coverage.
-    float cover = max(seen.a * keep, 1e-4);
-    float lum = luma(straight) / cover;
-    vec3 c = mix(vec3(lum * cover), straight, 1.25);
-    vec3 tintColor = mix(vec3(0.97, 0.975, 0.985), vec3(0.085, 0.095, 0.118), u_dark);
-    float busy = smoothstep(0.15, 0.75, lum);
-    float tint = clamp(
-        u_tint * mix(mix(1.30, 0.80, busy), mix(0.80, 1.22, busy), u_dark),
-        0.0, 0.96);
-    c = mix(c, tintColor * keep, tint) + glint;
-    float a = clamp(mix(seen.a * keep, keep, tint) + bounce, 0.0, 1.0);
-    frag_color = vec4(clamp(c, 0.0, a), a);
-    return;
-  }
+      float keep = 1.0 - bounce;
+      vec3 straight = clamp(seen.rgb * exp(-absorb) * keep, 0.0, seen.a * keep);
+      vec3 glint = room(vec3(0.0, 0.0, 1.0), toPointer, reach, 0.0) * bounce;
+      // Judged on the colour itself, not on colour times coverage.
+      float cover = max(seen.a * keep, 1e-4);
+      float lum = luma(straight) / cover;
+      vec3 c = clamp(mix(vec3(lum * cover), straight, 1.25), 0.0, seen.a * keep);
+      float busy = smoothstep(0.15, 0.75, lum);
+      float clash = mix(1.0 - busy, busy, u_dark);
+      float lowScale = mix(0.82, 1.0, smoothstep(0.70, 0.90, u_tint));
+      float baseTint = u_tint * mix(lowScale, 1.38, clash);
+      float wcagFloor = mix(0.62, 0.68, u_dark) * smoothstep(0.0, 0.15, u_tint) * clash;
+      float tint = clamp(max(baseTint, wcagFloor), 0.0, 0.96);
+      c = mix(c, tintColor * keep, tint) + glint;
+      float a = clamp(mix(seen.a * keep, keep, tint) + bounce, 0.0, 1.0);
+      outColor = vec4(clamp(c, 0.0, a), a);
+    } else {
 
   vec3 view = vec3(0.0, 0.0, -1.0);
   vec4 through = vec4(0.0); // refracted paths
@@ -283,7 +290,7 @@ void main() {
             // stipples the bevel. One path in three then follows the
             // reflected share upward on behalf of its triplet.
             vec4 lit = tap(land);
-            banded += vec4(lit.rgb * exp(-absorb * travelled / u_thickness),
+            banded += vec4(lit.rgb * exp(-absorb * travelled / safeThickness),
                            lit.a) * (1.0 - back);
             // The middle wavelength, whose index is the unshifted one.
             if (band > 0.5 && band < 1.5) {
@@ -329,7 +336,7 @@ void main() {
           }
         }
         if (out_) {
-          found = vec4(found.rgb * exp(-absorb * travelled / u_thickness), found.a) * carry;
+          found = vec4(found.rgb * exp(-absorb * travelled / safeThickness), found.a) * carry;
           if (forTriplet) {
             white += found;
           } else {
@@ -343,7 +350,7 @@ void main() {
       // Still inside after the last bounce: let it out where it stands. Left
       // as absorbed it would put opaque black specks on the steepest rim.
       vec4 last = tap(pos.xy);
-      last = vec4(last.rgb * exp(-absorb * travelled / u_thickness), last.a) * carry;
+      last = vec4(last.rgb * exp(-absorb * travelled / safeThickness), last.a) * carry;
       if (forTriplet) {
         white += last;
       } else {
@@ -359,22 +366,29 @@ void main() {
   mirror /= float(kPaths);
   kept /= float(kPaths);
 
-  vec3 col = through.rgb;
-  // The backdrop is premultiplied and may be see-through (window glass
-  // behind the view): keep its alpha so the slab never turns opaque there.
-  float alpha = through.a;
+      // The backdrop is premultiplied and may be see-through (window glass
+      // behind the view): keep its alpha so the slab never turns opaque there.
+      float alpha = through.a;
+      vec3 col = clamp(through.rgb, 0.0, alpha);
 
-  // Vibrancy, then a thin coat of tint on what came through the glass,
-  // thicker over content that would fight text. Reflections sit on top of
-  // the coat. The optics above stay physical; this keeps labels readable.
-  float lum = luma(col) / max(alpha, 1e-4);
-  col = mix(vec3(lum * alpha), col, 1.25);
-  vec3 tintColor = mix(vec3(0.97, 0.975, 0.985), vec3(0.085, 0.095, 0.118), u_dark);
-  float busy = smoothstep(0.15, 0.75, lum);
-  float tint = u_tint * mix(mix(1.30, 0.80, busy), mix(0.80, 1.22, busy), u_dark);
-  tint = clamp(tint, 0.0, 0.96);
-  col = mix(col, tintColor * kept, tint) + mirror.rgb;
-  alpha = clamp(mix(alpha, kept, tint) + mirror.a, 0.0, 1.0);
+      // Vibrancy, then a thin coat of tint on what came through the glass,
+      // thicker over content that would fight text. Reflections sit on top of
+      // the coat. The optics above stay physical; this keeps labels readable.
+      float lum = luma(col) / max(alpha, 1e-4);
+      col = clamp(mix(vec3(lum * alpha), col, 1.25), 0.0, alpha);
+      float busy = smoothstep(0.15, 0.75, lum);
+      float clash = mix(1.0 - busy, busy, u_dark);
+      float interior = smoothstep(0.25, 0.95, across);
+      float lowScale = mix(0.82, 1.0, smoothstep(0.70, 0.90, u_tint));
+      float baseTint = u_tint * mix(lowScale, 1.38, clash);
+      float wcagFloor = mix(0.62, 0.68, u_dark) * smoothstep(0.0, 0.15, u_tint) * clash * interior;
+      float tint = clamp(max(baseTint, wcagFloor), 0.0, 0.96);
+      col = mix(col, tintColor * kept, tint) + mirror.rgb;
+      alpha = clamp(mix(alpha, kept, tint) + mirror.a, 0.0, 1.0);
 
-  frag_color = vec4(clamp(col, 0.0, alpha), alpha);
+      outColor = vec4(clamp(col, 0.0, alpha), alpha);
+    }
+  }
+
+  frag_color = outColor;
 }

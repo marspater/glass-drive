@@ -317,7 +317,9 @@ void main() {
 
         // Eject unmounts without remounting: the main button becomes Mount
         // and Eject goes away until the drive is mounted again.
-        await tester.pump(const Duration(seconds: 3)); // "Remounted" feedback ends
+        await tester.pump(
+          const Duration(seconds: 3),
+        ); // "Remounted" feedback ends
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('settings_eject_button')));
         await tester.pumpAndSettle();
@@ -482,6 +484,37 @@ void main() {
         expect(env.library.startedDownloadVideoIds, <String>['vid_root_4k']);
         expect(find.byKey(const Key('floating_hud_surface')), findsOneWidget);
         expect(find.text('50%'), findsOneWidget);
+        // A lone download carries its own strip; no overall strip repeats it.
+        expect(find.byKey(const Key('hud_aggregate_progress')), findsNothing);
+        final sem = tester.ensureSemantics();
+        await tester.pump();
+        final strip = tester.getSemantics(
+          find.descendant(
+            of: find.byKey(const Key('hud_job_progress_vid_root_4k')),
+            matching: find.byKey(
+              const ValueKey<String>('progress_strip_visible'),
+            ),
+          ),
+        );
+        // Progress is a value, never live; only the start is announced.
+        expect(strip.value, contains('50%'));
+        expect(strip.flagsCollection.isLiveRegion, isFalse);
+        final announced = find.bySemanticsLabel(RegExp(r'^Downloading '));
+        expect(announced, findsOneWidget);
+        expect(
+          tester.getSemantics(announced).flagsCollection.isLiveRegion,
+          isTrue,
+        );
+        // Bytes, speed and ETA are readable, and not live.
+        final detail = find.bySemanticsLabel(
+          RegExp(r'^Alpine Sunrise 4K.mov: .*ETA'),
+        );
+        expect(detail, findsOneWidget);
+        expect(
+          tester.getSemantics(detail).flagsCollection.isLiveRegion,
+          isFalse,
+        );
+        sem.dispose();
 
         await tester.tap(find.byKey(cancelKey));
         await tester.pumpAndSettle();
@@ -644,7 +677,10 @@ void main() {
           await tester.pumpAndSettle();
           // 1440 wide: the panel stays docked, so the grid does not reflow.
           expect(find.byKey(const Key('file_details_empty')), findsOneWidget);
-          expect(find.byKey(const Key('details_value_Sync status')), findsNothing);
+          expect(
+            find.byKey(const Key('details_value_Sync status')),
+            findsNothing,
+          );
 
           // Empty state with Browse My Drive action.
           await tester.enterText(

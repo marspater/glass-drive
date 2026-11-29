@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
+import 'drive_rate_gate.dart';
 import 'drive_sync_isolate.dart';
 import 'rclone_config.dart';
 
@@ -13,15 +14,18 @@ class DriveWriteClient {
     required this.tokenManager,
     http.Client? httpClient,
     Duration Function(int attempt)? retryDelay,
+    DriveRateGate? rateGate,
   }) : _client = httpClient ?? http.Client(),
        _ownsClient = httpClient == null,
-       _retryDelay = retryDelay ?? _defaultRetryDelay;
+       _retryDelay = retryDelay ?? _defaultRetryDelay,
+       _rateGate = rateGate ?? DriveRateGate();
 
   factory DriveWriteClient.fromRcloneConfig({
     required String rcloneConfPath,
     String remoteName = 'gdrive',
     http.Client? httpClient,
     Duration Function(int attempt)? retryDelay,
+    DriveRateGate? rateGate,
   }) {
     final client = httpClient ?? http.Client();
     final tokenManager = GoogleTokenManager(
@@ -34,6 +38,7 @@ class DriveWriteClient {
       client,
       httpClient == null,
       retryDelay ?? _defaultRetryDelay,
+      rateGate ?? DriveRateGate(),
     );
   }
 
@@ -42,12 +47,17 @@ class DriveWriteClient {
     this._client,
     this._ownsClient,
     this._retryDelay,
+    this._rateGate,
   );
+
+  // Drive ids are [A-Za-z0-9_-]; reject traversal/query characters.
+  static final RegExp _validId = RegExp(r'^[A-Za-z0-9_-]+$');
 
   final GoogleTokenManager tokenManager;
   final http.Client _client;
   final bool _ownsClient;
   final Duration Function(int attempt) _retryDelay;
+  final DriveRateGate _rateGate;
 
   static Duration _defaultRetryDelay(int attempt) {
     final rng = math.Random();
@@ -60,18 +70,23 @@ class DriveWriteClient {
     String fileId,
     Map<String, dynamic> fields,
   ) async {
-    if (fileId.trim().isEmpty) {
-      throw ArgumentError.value(fileId, 'fileId', 'File ID must not be empty');
+    final trimmedId = fileId.trim();
+    if (trimmedId.isEmpty ||
+        trimmedId != fileId ||
+        !_validId.hasMatch(trimmedId)) {
+      throw ArgumentError.value(fileId, 'fileId', 'Invalid Drive file ID');
     }
+    final encodedId = Uri.encodeComponent(trimmedId);
     final uri = Uri.https(
       'www.googleapis.com',
-      '/drive/v3/files/$fileId',
+      '/drive/v3/files/$encodedId',
       const <String, String>{'supportsAllDrives': 'true'},
     );
     final payload = jsonEncode(fields);
 
     var refreshed = false;
     for (var attempt = 0; attempt < 4; attempt++) {
+      await _rateGate.acquire(write: true);
       final token = await tokenManager.getToken(forceRefresh: refreshed);
       final resp = await _client
           .patch(
@@ -96,13 +111,17 @@ class DriveWriteClient {
         continue;
       }
 
-      final isRateOrServer =
+      final rateLimited =
           resp.statusCode == 429 ||
-          resp.statusCode >= 500 ||
           (resp.statusCode == 403 && _isRateLimitReason(resp.body));
+      final isRateOrServer = rateLimited || resp.statusCode >= 500;
       if (isRateOrServer) {
         if (attempt < 3) {
-          await Future<void>.delayed(_retryDelay(attempt));
+          final delay = _retryDelay(attempt);
+          if (rateLimited) {
+            _rateGate.coolDown(delay);
+          }
+          await Future<void>.delayed(delay);
           continue;
         }
         throw DriveRateLimitException(
@@ -110,7 +129,7 @@ class DriveWriteClient {
         );
       }
 
-      throw DriveHttpException('files/$fileId', resp.statusCode, resp.body);
+      throw DriveHttpException('files/$encodedId', resp.statusCode, resp.body);
     }
 
     throw StateError('Unreachable');

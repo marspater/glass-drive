@@ -101,7 +101,10 @@ void main() {
 
     test('the OAuth recovery command quotes the remote name', () {
       expect(
-        const OAuthExpiredException('x', remoteName: 'my drive').recoveryCommand,
+        const OAuthExpiredException(
+          'x',
+          remoteName: 'my drive',
+        ).recoveryCommand,
         "rclone config reconnect 'my drive:'",
       );
     });
@@ -131,7 +134,10 @@ void main() {
     final aliasToRootLibrary = Link('${home.path}/SysAlias')
       ..createSync('/Library');
 
-    expect(RcloneBackendSettings.mountDirError(safeDir.path, home.path), isNull);
+    expect(
+      RcloneBackendSettings.mountDirError(safeDir.path, home.path),
+      isNull,
+    );
     expect(
       RcloneBackendSettings.mountDirError('${home.path}/NewMount', home.path),
       isNull,
@@ -148,7 +154,10 @@ void main() {
       isNotNull,
     );
     expect(
-      RcloneBackendSettings.mountDirError(danglingAliasToLibrary.path, home.path),
+      RcloneBackendSettings.mountDirError(
+        danglingAliasToLibrary.path,
+        home.path,
+      ),
       isNotNull,
     );
     expect(

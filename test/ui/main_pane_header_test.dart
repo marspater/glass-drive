@@ -41,14 +41,35 @@ void main() {
   testWidgets('status line variants', (tester) async {
     await tester.pumpWidget(app(header()));
     expect(line(tester), '12 items · Synced just now');
+    // The line cross-fades, so the old Text stays mounted until it settles.
     await tester.pumpWidget(
       app(header(status: HeaderSyncStatus.syncing, pending: 1, count: 1)),
     );
+    await tester.pumpAndSettle();
     expect(line(tester), '1 item · Syncing… · 1 change pending');
     await tester.pumpWidget(
       app(header(status: HeaderSyncStatus.offline, pending: 3)),
     );
+    await tester.pumpAndSettle();
     expect(line(tester), '12 items · Offline · 3 changes pending');
+  });
+
+  testWidgets('status line is one live region, also mid-fade', (tester) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(app(header()));
+    await tester.pumpWidget(
+      app(header(status: HeaderSyncStatus.offline, pending: 3)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    final live = find.semantics.byPredicate(
+      (n) => n.flagsCollection.isLiveRegion,
+    );
+    expect(live, findsOne);
+    expect(
+      live.evaluate().single.label,
+      '12 items · Offline · 3 changes pending',
+    );
+    handle.dispose();
   });
 
   testWidgets('breadcrumb tap and Modified menu', (tester) async {

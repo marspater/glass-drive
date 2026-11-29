@@ -67,6 +67,27 @@ void main() {
     matching: find.text(label),
   );
 
+  testWidgets('remount is disabled while settings are being applied', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    final button = find.byKey(const Key('settings_remount_button'));
+    final restart = tester.widget<GlassPill>(button).onTap!;
+    final gate = mount.applyGate = Completer<void>();
+    final apply = c.applyBackendSettingsAndRemount(c.backendSettings);
+    restart(); // A click before the disabled button has rebuilt.
+    final overlappingRestart = c.startOrRestartMount();
+    await tester.pump();
+    expect(tester.widget<GlassPill>(button).onTap, isNull);
+    gate.complete();
+    await apply;
+    await overlappingRestart;
+    await tester.pumpAndSettle();
+    expect(mount.startOrRestartCalls, 0);
+    expect(tester.widget<GlassPill>(button).onTap, isNotNull);
+    c.dispose();
+  });
+
   testWidgets('picker copies a preset; any edit flips it to Custom', (
     tester,
   ) async {
@@ -271,7 +292,12 @@ void main() {
     double x() => tester
         .getTopLeft(
           find.descendant(
-            of: find.byKey(const Key('settings_tab_highlight')),
+            of: find
+                .descendant(
+                  of: find.byKey(const Key('settings_tab_bar')),
+                  matching: find.byType(AnimatedAlign),
+                )
+                .first,
             matching: find.byType(DecoratedBox),
           ),
         )
@@ -425,6 +451,68 @@ void main() {
     );
     await tap(tester, 'settings_apply_remount_button');
     expect(mount.appliedSettings, hasLength(1));
+    await tester.pump(const Duration(seconds: 10)); // feedback and toast timers
+  });
+
+  testWidgets('Reset then Apply keeps a non-default Drive identity', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final lib = FakeDriveLibraryService();
+    final host = FakeHostPlatformBridge();
+    final centre = TaskCentre(runners: const []);
+    mount = FakeMountController(
+      initialSettings: RcloneBackendSettings.defaults().copyWith(
+        remoteName: 'work',
+        rcloneConfigPath: '/tmp/work-rclone.conf',
+        bwLimit: '50M',
+      ),
+    );
+    // Live file services arm the account-identity guard on Apply.
+    c = GalleryController(
+      libraryService: lib,
+      hostBridge: host,
+      mountController: mount,
+      taskCentre: centre,
+      createFileServices: () =>
+          (ops: FakeFileOps(), uploads: FakeUploads(), drive: FakeShareDrive()),
+    );
+    addTearDown(() async {
+      c.dispose();
+      centre.dispose();
+      await lib.dispose();
+      await host.dispose();
+    });
+    await c.initialize();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF007AFF),
+        ),
+        home: Scaffold(
+          body: Center(
+            child: SettingsSheet(controller: c, hostBridge: host),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tap(tester, 'settings_reset_defaults_button');
+    await tap(tester, 'settings_apply_remount_button');
+
+    expect(mount.appliedSettings, hasLength(1));
+    final applied = mount.appliedSettings.single;
+    expect(applied.remoteName, 'work');
+    expect(applied.rcloneConfigPath, '/tmp/work-rclone.conf');
+    expect(applied.bwLimit, RcloneBackendSettings.defaults().bwLimit);
+    expect(
+      c.app.toasts.value.map((t) => t.message),
+      isNot(contains(contains('Live account changes are not supported'))),
+    );
     await tester.pump(const Duration(seconds: 10)); // feedback and toast timers
   });
 

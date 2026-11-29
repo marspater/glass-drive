@@ -240,8 +240,10 @@ void main() {
       createdAt: DateTime.now(),
       state: TaskState.running,
       args: {
-        'name': 'a.mov', 'destFolderId': 'F1',
-        'destRelPath': 'Work', 'replaced': ['E1'],
+        'name': 'a.mov',
+        'destFolderId': 'F1',
+        'destRelPath': 'Work',
+        'replaced': ['E1'],
       },
     );
     old.id = store.insert(old);
@@ -368,11 +370,10 @@ void main() {
 
   test('two items of one name, or one in flight, get free names', () async {
     final first = await svc.plan([local('x.mov')], 'F1', never);
-    final out = await svc.plan(
-      [local('x.mov'), '${dir.path}/other/x.mov'],
-      'F1',
-      never,
-    );
+    final other = File('${dir.path}/other/x.mov')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(<int>[1]);
+    final out = await svc.plan([local('x.mov'), other.path], 'F1', never);
     expect(first.single.args['name'], 'x.mov');
     expect(out.map((t) => t.args['name']), ['x (2).mov', 'x (3).mov']);
   });
@@ -493,6 +494,89 @@ void main() {
     expect(recoveredSvc.pendingRestorationIds, isEmpty);
   });
 
+  test(
+    'recovery does not mistake an untouched duplicate for the upload',
+    () async {
+      db.execute(
+        "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES ('E3', 'A.mov', 'F1', 'Work/A.mov', 1, 0)",
+      );
+      svc.dispose();
+      svc = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings,
+        trashExisting: (id) async {
+          if (id == 'E3') throw const ReplaceTrashNotStarted('not started');
+          db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+        },
+        restoreExisting: (ids) async => restored.addAll(ids),
+        kickSync: () async => true,
+      );
+      await svc.plan(
+        [local('A.mov')],
+        'F1',
+        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      );
+      final entries = jsonDecode(
+        db
+                .select(
+                  "SELECT value FROM meta WHERE key = 'upload_replace_pending'",
+                )
+                .single['value']
+            as String,
+      ) as List;
+      final entry = entries.single as Map<String, dynamic>;
+      expect(entry['ids'], ['E1']);
+      expect(entry['originalIds'], containsAll(['E1', 'E3']));
+      // Simulate the crash after narrowing restoration IDs but before enqueue.
+      entry['phase'] = 'trashing';
+      entry.remove('taskId');
+      db.execute(
+        "UPDATE meta SET value = ? WHERE key = 'upload_replace_pending'",
+        [jsonEncode(entries)],
+      );
+      svc.dispose();
+      final freshTasks = TaskCentre(
+        runners: [FakeRunner(TransferRunner.uploadKind)],
+      );
+      addTearDown(freshTasks.dispose);
+      final recovered = UploadService(
+        db: db,
+        tasks: freshTasks,
+        settings: () => settings,
+        trashExisting: (id) async {},
+        restoreExisting: (ids) async => restored.addAll(ids),
+        kickSync: () async => true,
+      );
+      addTearDown(recovered.dispose);
+      await recovered.reconcilePendingReplacements();
+      expect(restored, ['E1']);
+    },
+  );
+
+  test('legacy narrowed journal restores even with a same-name item', () async {
+    db.execute("UPDATE files SET trashed = 1 WHERE id = 'E1'");
+    db.execute(
+      "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES ('E3', 'A.mov', 'F1', 'Work/A.mov', 1, 0)",
+    );
+    db.execute(
+      "INSERT OR REPLACE INTO meta(key, value) VALUES('upload_replace_pending', ?)",
+      [
+        jsonEncode([
+          {
+            'txId': 'old',
+            'destFolderId': 'F1',
+            'name': 'A.mov',
+            'ids': ['E1'],
+            'phase': 'trashing',
+          },
+        ]),
+      ],
+    );
+    await svc.reconcilePendingReplacements();
+    expect(restored, ['E1']);
+  });
+
   test('failed upload restoration notifies user, retains ids, and succeeds on retry', () async {
     svc.dispose();
     var shouldFailRestore = true;
@@ -539,50 +623,53 @@ void main() {
     expect(localSvc.pendingRestorationIds, isEmpty);
   });
 
-  test('failed upload restoration schedules automatic backoff retry timer', () async {
-    svc.dispose();
-    var shouldFailRestore = true;
-    final scheduled = <({Duration delay, void Function() fire})>[];
-    final localSvc = UploadService(
-      db: db,
-      tasks: tasks,
-      settings: () => settings,
-      trashExisting: (id) async {
-        trashed.add(id);
-        db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
-      },
-      restoreExisting: (ids) async {
-        if (shouldFailRestore) throw StateError('offline');
-        restored.addAll(ids);
-      },
-      kickSync: () async => true,
-      rc: rc,
-      now: () => now,
-      timer: (delay, cb) {
-        scheduled.add((delay: delay, fire: cb));
-        return Timer(const Duration(days: 1), () {})..cancel();
-      },
-    );
-    addTearDown(localSvc.dispose);
+  test(
+    'failed upload restoration schedules automatic backoff retry timer',
+    () async {
+      svc.dispose();
+      var shouldFailRestore = true;
+      final scheduled = <({Duration delay, void Function() fire})>[];
+      final localSvc = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings,
+        trashExisting: (id) async {
+          trashed.add(id);
+          db.execute('UPDATE files SET trashed = 1 WHERE id = ?', [id]);
+        },
+        restoreExisting: (ids) async {
+          if (shouldFailRestore) throw StateError('offline');
+          restored.addAll(ids);
+        },
+        kickSync: () async => true,
+        rc: rc,
+        now: () => now,
+        timer: (delay, cb) {
+          scheduled.add((delay: delay, fire: cb));
+          return Timer(const Duration(days: 1), () {})..cancel();
+        },
+      );
+      addTearDown(localSvc.dispose);
 
-    final out = await localSvc.plan(
-      [local('A.mov')],
-      'F1',
-      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
-    );
-    await waitFor(() => runner.started.contains(out.single.id));
-    runner.fail(out.single.id, const TaskError('upload failed'));
-    await waitFor(() => scheduled.isNotEmpty);
+      final out = await localSvc.plan(
+        [local('A.mov')],
+        'F1',
+        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      );
+      await waitFor(() => runner.started.contains(out.single.id));
+      runner.fail(out.single.id, const TaskError('upload failed'));
+      await waitFor(() => scheduled.isNotEmpty);
 
-    expect(scheduled.single.delay, const Duration(seconds: 30));
-    expect(localSvc.pendingRestorationIds, ['E1']);
+      expect(scheduled.single.delay, const Duration(seconds: 30));
+      expect(localSvc.pendingRestorationIds, ['E1']);
 
-    shouldFailRestore = false;
-    scheduled.single.fire();
-    await waitFor(() => restored.isNotEmpty);
-    expect(restored, ['E1']);
-    expect(localSvc.pendingRestorationIds, isEmpty);
-  });
+      shouldFailRestore = false;
+      scheduled.single.fire();
+      await waitFor(() => restored.isNotEmpty);
+      expect(restored, ['E1']);
+      expect(localSvc.pendingRestorationIds, isEmpty);
+    },
+  );
 
   test('new failed upload arriving while timer restoration is in flight is also restored', () async {
     svc.dispose();

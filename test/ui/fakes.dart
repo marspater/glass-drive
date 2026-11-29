@@ -52,8 +52,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
                bundleId: 'com.apple.QuickTimePlayerX',
              ),
            ],
-       openWithAppsByPath =
-           openWithAppsByPath ?? <String, List<OpenWithApp>>{},
+       openWithAppsByPath = openWithAppsByPath ?? <String, List<OpenWithApp>>{},
        pasteboardFiles = List<String>.of(
          initialPasteboardFiles ?? const <String>[],
        ),
@@ -125,6 +124,8 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   final List<String> copiedTexts = <String>[];
   final List<String> windowTitles = <String>[];
   final List<GlassVariant> builtGlassVariants = <GlassVariant>[];
+  final List<({GlassVariant variant, bool elevated})> builtGlassSurfaces =
+      <({GlassVariant variant, bool elevated})>[];
   int windowDragCalls = 0;
 
   final List<String> scoredThumbnailPaths = <String>[];
@@ -159,6 +160,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
 
   void clearRecordedGlassBuilds() {
     builtGlassVariants.clear();
+    builtGlassSurfaces.clear();
   }
 
   @override
@@ -342,6 +344,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   Future<VideoFrameSampleResult> sampleVideoFrames({
     required String videoPath,
     required String destPath,
+    bool mountBacked = false,
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
   }) async {
     sampledVideoFrameCalls.add((
@@ -366,6 +369,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     required String videoPath,
     required int timestampMs,
     required String destPath,
+    bool mountBacked = false,
   }) async {
     extractedFrameCalls.add((
       videoPath: videoPath,
@@ -382,9 +386,11 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     required GlassVariant variant,
     required BorderRadius borderRadius,
     Brightness? brightness,
+    bool elevated = false,
     Widget? child,
   }) {
     builtGlassVariants.add(variant);
+    builtGlassSurfaces.add((variant: variant, elevated: elevated));
     final isDark = (brightness ?? Brightness.dark) == Brightness.dark;
     return ClipRRect(
       key: Key('glass_surface_${variant.name}'),
@@ -585,7 +591,11 @@ class FakeMountController implements MountController {
   @override
   Future<RcloneBackendSettings> resetSettingsToDefaults() async {
     resetDefaultsCalls++;
-    settings = RcloneBackendSettings.defaults();
+    // Like MacosMountController: the Drive identity survives a reset.
+    settings = RcloneBackendSettings.defaults().copyWith(
+      remoteName: settings.remoteName,
+      rcloneConfigPath: settings.rcloneConfigPath,
+    );
     return settings;
   }
 
@@ -676,14 +686,17 @@ class FakeDriveLibraryService implements DriveLibraryService {
   final List<UiPreferences> savedUiPreferencesCalls = <UiPreferences>[];
   final List<({String fileId, bool starred})> setFileStarredCalls =
       <({String fileId, bool starred})>[];
-  final List<({List<String> fileIds, List<String> addTags, List<String> removeTags})>
+  final List<
+    ({List<String> fileIds, List<String> addTags, List<String> removeTags})
+  >
   setFilesTagsCalls =
-      <({List<String> fileIds, List<String> addTags, List<String> removeTags})>[];
+      <
+        ({List<String> fileIds, List<String> addTags, List<String> removeTags})
+      >[];
   final List<({List<String> fileIds, int rating})> setFilesRatingCalls =
       <({List<String> fileIds, int rating})>[];
   final List<({List<String> fileIds, String? colorLabel})>
-  setFilesColorLabelCalls =
-      <({List<String> fileIds, String? colorLabel})>[];
+  setFilesColorLabelCalls = <({List<String> fileIds, String? colorLabel})>[];
   final List<String> savedTabsSessionCalls = <String>[];
   final List<String> checkedExternalEditIds = <String>[];
   final List<String> relinkedLocalPaths = <String>[];
@@ -1318,6 +1331,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
   Future<List<ThumbnailCandidate>> extractThumbnailCandidates(
     String fileId, {
     List<double> positions = const <double>[0.1, 0.25, 0.5, 0.75, 0.9],
+    bool Function()? isCancelled,
   }) async {
     final file = _videos.where((v) => v.id == fileId).firstOrNull;
     final dur = file?.durationMs ?? 10000;
@@ -1326,7 +1340,8 @@ class FakeDriveLibraryService implements DriveLibraryService {
         ThumbnailCandidate(
           timestampMs: (dur * pos).round(),
           position: pos,
-          filePath: '$thumbsDirPath/.candidates/${fileId}_${(dur * pos).round()}.jpg',
+          filePath:
+              '$thumbsDirPath/.candidates/${fileId}_${(dur * pos).round()}.jpg',
           score: 0.75 + pos * 0.1,
           phash: 0x0102030405060708,
         ),
@@ -1539,10 +1554,9 @@ class FakeDriveLibraryService implements DriveLibraryService {
           title: 'Largest files',
           reason: 'Informational only — never recommended for removal.',
           reclaimableBytes: 0,
-          totalBytes: largest.take(topInformationalLimit).fold<int>(
-            0,
-            (s, f) => s + f.size,
-          ),
+          totalBytes: largest
+              .take(topInformationalLimit)
+              .fold<int>(0, (s, f) => s + f.size),
           itemCount: largest.take(topInformationalLimit).length,
           isInformationalOnly: true,
         ),
@@ -1552,10 +1566,9 @@ class FakeDriveLibraryService implements DriveLibraryService {
           title: 'Oldest files',
           reason: 'Informational only — never recommended for removal.',
           reclaimableBytes: 0,
-          totalBytes: oldest.take(topInformationalLimit).fold<int>(
-            0,
-            (s, f) => s + f.size,
-          ),
+          totalBytes: oldest
+              .take(topInformationalLimit)
+              .fold<int>(0, (s, f) => s + f.size),
           itemCount: oldest.take(topInformationalLimit).length,
           isInformationalOnly: true,
         ),
@@ -1623,8 +1636,9 @@ class FakeDriveLibraryService implements DriveLibraryService {
     if (trimmed.isEmpty) {
       throw ArgumentError.value(name, 'name', 'Tag name must not be empty.');
     }
-    final normalizedColor =
-        color != null && color.trim().isNotEmpty ? color.trim() : null;
+    final normalizedColor = color != null && color.trim().isNotEmpty
+        ? color.trim()
+        : null;
     final idx = _tags.indexWhere(
       (t) => t.name.toLowerCase() == trimmed.toLowerCase(),
     );
@@ -1723,10 +1737,9 @@ class FakeDriveLibraryService implements DriveLibraryService {
       fileIds: List<String>.of(fileIds),
       colorLabel: colorLabel,
     ));
-    final normalized =
-        colorLabel != null && colorLabel.trim().isNotEmpty
-            ? colorLabel.trim()
-            : null;
+    final normalized = colorLabel != null && colorLabel.trim().isNotEmpty
+        ? colorLabel.trim()
+        : null;
     final targetIds = fileIds.toSet();
     for (var i = 0; i < _videos.length; i++) {
       if (targetIds.contains(_videos[i].id)) {
@@ -1786,11 +1799,20 @@ class FakeDriveLibraryService implements DriveLibraryService {
 
   @override
   Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) {
-    final parents = {for (final f in _videos) if (ids.contains(f.id)) f.parentId};
-    return {for (final parent in parents) parent ?? '': {
-      for (final f in _videos) if (f.parentId == parent && !f.trashed && !ids.contains(f.id)) f.name,
-      for (final f in _folders) if (f.parentId == parent && !ids.contains(f.id)) f.name,
-    }};
+    final parents = {
+      for (final f in _videos)
+        if (ids.contains(f.id)) f.parentId,
+    };
+    return {
+      for (final parent in parents)
+        parent ?? '': {
+          for (final f in _videos)
+            if (f.parentId == parent && !f.trashed && !ids.contains(f.id))
+              f.name,
+          for (final f in _folders)
+            if (f.parentId == parent && !ids.contains(f.id)) f.name,
+        },
+    };
   }
 
   @override
@@ -1803,9 +1825,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
     if (failBulkRename) {
       throw const BulkRenameException('Simulated Drive bulk rename failure');
     }
-    final filesById = <String, DriveFile>{
-      for (final v in _videos) v.id: v,
-    };
+    final filesById = <String, DriveFile>{for (final v in _videos) v.id: v};
     final err = BulkRenameEngine.validateBatchRenames(renames, filesById);
     if (err != null) {
       throw BulkRenameException(err);
@@ -1825,10 +1845,7 @@ class FakeDriveLibraryService implements DriveLibraryService {
           : (slash >= 0
                 ? '${current.relPath.substring(0, slash)}/$sanitized'
                 : sanitized);
-      _videos[idx] = current.copyWith(
-        name: entry.newName,
-        relPath: nextRel,
-      );
+      _videos[idx] = current.copyWith(name: entry.newName, relPath: nextRel);
       inverse.add((fileId: entry.fileId, newName: current.name));
     }
     return inverse.reversed.toList();
@@ -2021,6 +2038,7 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
     await undo();
     return true;
   }
+
   Set<String> pending = <String>{};
   int recoverCalls = 0;
 
@@ -2184,21 +2202,33 @@ class FakeUploads implements UploadService {
 
 /// Sharing calls of [DriveApiClient], in memory.
 class FakeShareDrive implements DriveApiClient {
+  int closeCalls = 0;
+
+  @override
+  void close() => closeCalls++;
+
   @override
   Future<bool> isFolderEmpty(String folderId) async => true;
 
   /// Live Drive state by id; ids not listed are present and not trashed.
   final Map<String, DriveItemState?> items = <String, DriveItemState?>{};
 
+  /// When set, [get] throws it.
+  Object? getError;
+
   @override
-  Future<DriveItemState?> get(String fileId) async => items.containsKey(fileId)
-      ? items[fileId]
-      : const DriveItemState(
-          name: '',
-          parents: <String>[],
-          trashed: false,
-          starred: false,
-        );
+  Future<DriveItemState?> get(String fileId) async {
+    if (getError case final e?) throw e;
+    return items.containsKey(fileId)
+        ? items[fileId]
+        : const DriveItemState(
+            name: '',
+            parents: <String>[],
+            trashed: false,
+            starred: false,
+          );
+  }
+
   final Map<String, List<DrivePermission>> people =
       <String, List<DrivePermission>>{};
   final List<String> calls = <String>[];

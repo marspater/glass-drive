@@ -111,7 +111,8 @@ class StorageAnalyticsService {
       final categories = <StorageCategoryStat>[];
       for (final r in catRows) {
         final key = r['cat'] as String;
-        final cat = StorageCategory.values.asNameMap()[key] ?? StorageCategory.other;
+        final cat =
+            StorageCategory.values.asNameMap()[key] ?? StorageCategory.other;
         final bytes = (r['bytes'] as int?) ?? 0;
         final cnt = (r['cnt'] as int?) ?? 0;
         categories.add(
@@ -151,20 +152,24 @@ class StorageAnalyticsService {
         'SD': 4,
         'Unknown': 5,
       };
-      final resolutionTiers = <ResolutionTierStat>[
-        for (final r in resRows)
-          () {
-            final tier = r['tier'] as String;
-            final cnt = (r['cnt'] as int?) ?? 0;
-            final bytes = (r['bytes'] as int?) ?? 0;
-            return ResolutionTierStat(
-              tier: tier,
-              fileCount: cnt,
-              totalBytes: bytes,
-              fraction: videoBytes > 0 ? bytes / videoBytes : 0.0,
-            );
-          }(),
-      ]..sort((a, b) => (tierOrder[a.tier] ?? 9).compareTo(tierOrder[b.tier] ?? 9));
+      final resolutionTiers =
+          <ResolutionTierStat>[
+            for (final r in resRows)
+              () {
+                final tier = r['tier'] as String;
+                final cnt = (r['cnt'] as int?) ?? 0;
+                final bytes = (r['bytes'] as int?) ?? 0;
+                return ResolutionTierStat(
+                  tier: tier,
+                  fileCount: cnt,
+                  totalBytes: bytes,
+                  fraction: videoBytes > 0 ? bytes / videoBytes : 0.0,
+                );
+              }(),
+          ]..sort(
+            (a, b) =>
+                (tierOrder[a.tier] ?? 9).compareTo(tierOrder[b.tier] ?? 9),
+          );
 
       final topFolders = _computeTopFolders(topFoldersLimit);
 
@@ -200,9 +205,11 @@ class StorageAnalyticsService {
       sw.stop();
       return StorageAnalyticsReport(
         totalFolders:
-            _db.select(
-                  'SELECT COUNT(*) AS c FROM folders WHERE trashed = 0',
-                ).first['c']
+            _db
+                    .select(
+                      'SELECT COUNT(*) AS c FROM folders WHERE trashed = 0',
+                    )
+                    .first['c']
                 as int,
         totalBytes: totalBytes,
         totalFiles: totalFiles,
@@ -306,14 +313,15 @@ class StorageAnalyticsService {
       rollup(id);
     }
 
-    final list = rolled.values
-        .where((s) => s.totalBytes > 0 || s.totalFiles > 0)
-        .toList()
-      ..sort((a, b) {
-        final cmp = b.totalBytes.compareTo(a.totalBytes);
-        if (cmp != 0) return cmp;
-        return b.totalFiles.compareTo(a.totalFiles);
-      });
+    final list =
+        rolled.values
+            .where((s) => s.totalBytes > 0 || s.totalFiles > 0)
+            .toList()
+          ..sort((a, b) {
+            final cmp = b.totalBytes.compareTo(a.totalBytes);
+            if (cmp != 0) return cmp;
+            return b.totalFiles.compareTo(a.totalFiles);
+          });
     if (list.length > limit) {
       list.removeRange(limit, list.length);
     }
@@ -490,7 +498,8 @@ class SnapshotRunner implements TaskRunner {
   Future<void> run(TaskRecord t, TaskContext ctx) async {
     if (ctx.isCancelled) throw const TaskError('Cancelled');
     final db = _conn();
-    final snap = StorageAnalyticsService(db).recordDailySnapshot(now: now?.call());
+    final snap = StorageAnalyticsService(db)
+        .recordDailySnapshot(now: now?.call());
     ctx.progress(1.0);
     onRecorded?.call(snap);
   }

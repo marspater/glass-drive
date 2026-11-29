@@ -1,10 +1,17 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:drive_glass/core/models/drive_models.dart';
-import 'package:drive_glass/ui/state/app_state.dart';
+import 'package:drive_glass/data/task_centre.dart';
+import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/analytics_view.dart';
 import 'package:drive_glass/ui/widgets/cleanup_view.dart';
+import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/file_details_panel.dart';
+import 'package:drive_glass/ui/widgets/main_pane_header.dart';
 import 'package:drive_glass/ui/widgets/subfolder_card.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -33,7 +40,10 @@ void main() {
       expect(decoded, equals(prefs));
       expect(decoded.hashCode, equals(prefs.hashCode));
       expect(decoded.useGenericFolderArt, isFalse);
-      expect(decoded.genericArtFolderIds, containsAll(<String>['folder_a', 'folder_b']));
+      expect(
+        decoded.genericArtFolderIds,
+        containsAll(<String>['folder_a', 'folder_b']),
+      );
     });
 
     test('GalleryToast resolves explicit and fallback severities', () {
@@ -108,36 +118,35 @@ void main() {
       },
     );
 
-    testWidgets(
-      'FileDetailsPanel exposes per-folder generic artwork toggle',
-      (tester) async {
-        var toggled = 0;
-        await tester.pumpWidget(
-          wrap(
-            FileDetailsPanel(
-              hostBridge: FakeHostPlatformBridge(),
-              preview: const SizedBox.expand(),
-              item: const FileDetailsData(
-                id: 'f1',
-                name: 'Archive',
-                location: 'My Drive',
-                modified: 'Nov 27, 2026',
-                isFolder: true,
-              ),
-              onToggleGenericFolderArt: () => toggled++,
+    testWidgets('FileDetailsPanel exposes per-folder generic artwork toggle', (
+      tester,
+    ) async {
+      var toggled = 0;
+      await tester.pumpWidget(
+        wrap(
+          FileDetailsPanel(
+            hostBridge: FakeHostPlatformBridge(),
+            preview: const SizedBox.expand(),
+            item: const FileDetailsData(
+              id: 'f1',
+              name: 'Archive',
+              location: 'My Drive',
+              modified: 'Nov 27, 2026',
+              isFolder: true,
             ),
+            onToggleGenericFolderArt: () => toggled++,
           ),
-        );
-        await tester.pump();
+        ),
+      );
+      await tester.pump();
 
-        final button = find.byKey(const Key('details_toggle_generic_art'));
-        expect(button, findsOneWidget);
-        expect(find.text('Use Generic Artwork'), findsOneWidget);
-        await tester.tap(button);
-        await tester.pump();
-        expect(toggled, 1);
-      },
-    );
+      final button = find.byKey(const Key('details_toggle_generic_art'));
+      expect(button, findsOneWidget);
+      expect(find.text('Use Generic Artwork'), findsOneWidget);
+      await tester.tap(button);
+      await tester.pump();
+      expect(toggled, 1);
+    });
 
     testWidgets(
       'AnalyticsView and CleanupView show progress strips while refreshing',
@@ -157,7 +166,10 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.byKey(const Key('analytics_refresh_strip')), findsOneWidget);
+        expect(
+          find.byKey(const Key('analytics_refresh_strip')),
+          findsOneWidget,
+        );
         expect(find.text('Refreshing…'), findsOneWidget);
 
         await tester.pumpWidget(
@@ -185,6 +197,102 @@ void main() {
       },
     );
   });
+  testWidgets('a filter chip shows an opaque ring under keyboard focus', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      wrap(
+        MainPaneHeader(
+          breadcrumb: const <BreadcrumbSegment>[BreadcrumbSegment('Films')],
+          title: 'Films',
+          itemCount: 3,
+          onTypeChanged: (_) {},
+          onModifiedChanged: (_) {},
+        ),
+      ),
+    );
+    BorderSide ring() {
+      final box = tester.widget<DecoratedBox>(
+        find
+            .ancestor(
+              of: find.byKey(const Key('chip_type')),
+              matching: find.byKey(const Key('menu_chip_focus_ring')),
+            )
+            .first,
+      );
+      return ((box.decoration as ShapeDecoration).shape as StadiumBorder).side;
+    }
+
+    expect(ring(), BorderSide.none);
+    for (var i = 0; i < 6 && ring() == BorderSide.none; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    final palette = DriveGlassPalette.of(
+      tester.element(find.byKey(const Key('chip_type'))),
+    );
+    expect(ring().color, palette.accent);
+    expect(ring().color.a, 1.0);
+    expect(ring().width, GlassControl.focusRing);
+  });
+
+  for (final scale in <double>[1.5, 2.0]) {
+    testWidgets('sidebar folder list keeps a usable height at 480x360, '
+        '${scale}x text', (tester) async {
+      tester.view.physicalSize = const Size(480, 360);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final lib = FakeDriveLibraryService();
+      final host = FakeHostPlatformBridge();
+      final centre = TaskCentre(runners: const []);
+      final c = GalleryController(
+        libraryService: lib,
+        hostBridge: host,
+        mountController: FakeMountController(),
+        taskCentre: centre,
+      );
+      addTearDown(() async {
+        c.dispose();
+        centre.dispose();
+        await lib.dispose();
+        await host.dispose();
+      });
+      unawaited(c.initialize());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DriveGlassTheme.build(
+            brightness: Brightness.dark,
+            accentColor: const Color(0xFF007AFF),
+          ),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: DriveGlassShell(controller: c, hostBridge: host),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final list = tester.getSize(
+        find.byKey(const Key('sidebar_overlay_scrollbar')),
+      );
+      final footer = tester.getSize(
+        find.byKey(const Key('sidebar_footer_scroll')),
+      );
+      // Before the fix the footer took everything and the list got 0.
+      final space = list.height + footer.height;
+      expect(list.height, greaterThan(0));
+      expect(
+        list.height,
+        greaterThanOrEqualTo(
+          math.min(GlassControl.sidebarListMinHeight, space / 2) - 0.5,
+        ),
+      );
+    });
+  }
 }
 
 void _noop() {}

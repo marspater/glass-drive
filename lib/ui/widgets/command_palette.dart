@@ -5,6 +5,7 @@ import '../../core/commands/command_registry.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
+import 'motion_scope.dart';
 
 /// Liquid Glass Command Palette overlay (`⌘K`) powered by [CommandRegistry].
 ///
@@ -151,7 +152,7 @@ class _CommandPaletteState extends State<CommandPalette> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(
               maxWidth: 580,
-              minWidth: 360,
+              minWidth: 320,
               maxHeight: 460,
             ),
             child: GlassSurface(
@@ -176,7 +177,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                           child: Icon(
                             Icons.terminal_rounded,
                             size: 18,
-                            color: palette.accent,
+                            color: palette.accentText,
                           ),
                         ),
                         const SizedBox(width: GlassSpace.smPlus),
@@ -190,11 +191,9 @@ class _CommandPaletteState extends State<CommandPalette> {
                               controller: _searchController,
                               focusNode: _searchFocusNode,
                               autofocus: true,
-                              style: TextStyle(
-                                fontFamily: DriveGlassTheme.displayFont,
-                                fontSize: GlassType.title,
-                                fontWeight: FontWeight.w500,
+                              style: GlassText.title(
                                 color: palette.textPrimary,
+                                weight: FontWeight.w500,
                               ),
                               cursorColor: palette.accent,
                               decoration: InputDecoration(
@@ -203,56 +202,48 @@ class _CommandPaletteState extends State<CommandPalette> {
                                 contentPadding: EdgeInsets.zero,
                                 hintText:
                                     'Type a command, scope, or smart folder…',
-                                hintStyle: TextStyle(
-                                  fontFamily: DriveGlassTheme.displayFont,
-                                  fontSize: GlassType.title,
+                                hintStyle: GlassText.title(
                                   color: palette.textTertiary,
+                                  weight: FontWeight.w400,
                                 ),
                               ),
                             ),
                           ),
                         ),
                         if (query.isNotEmpty)
-                          Semantics(
-                            button: true,
-                            label: 'Clear command search',
-                            child: GlassPressable(
-                              key: const Key('command_palette_clear_button'),
-                              onTap: _searchController.clear,
-                              builder: (context, hovered, _) => Padding(
-                                padding: const EdgeInsets.all(GlassSpace.xs),
-                                child: Icon(
-                                  Icons.cancel_rounded,
-                                  size: 16,
-                                  color: hovered
-                                      ? palette.textPrimary
-                                      : palette.textSecondary,
-                                ),
-                              ),
-                            ),
+                          GlassPill(
+                            key: const Key('command_palette_clear_button'),
+                            icon: Icons.cancel_rounded,
+                            chip: true,
+                            borderless: true,
+                            action: true,
+                            tooltip: 'Clear search',
+                            semanticLabel: 'Clear command search',
+                            onTap: _searchController.clear,
                           )
                         else
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: GlassSpace.xsPlus,
-                              vertical: GlassSpace.xxs,
-                            ),
-                            decoration: BoxDecoration(
-                              color: palette.controlSurface,
-                              borderRadius: BorderRadius.circular(
-                                GlassRadii.badge,
+                          ExcludeSemantics(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: GlassSpace.xsPlus,
+                                vertical: GlassSpace.xxs,
                               ),
-                              border: Border.all(
-                                color: palette.hairlineBorder,
-                                width: GlassControl.hairline,
+                              decoration: BoxDecoration(
+                                color: palette.controlSurface,
+                                borderRadius: BorderRadius.circular(
+                                  GlassRadii.badge,
+                                ),
+                                border: Border.all(
+                                  color: palette.hairlineBorder,
+                                  width: GlassControl.hairline,
+                                ),
                               ),
-                            ),
-                            child: Text(
-                              '⌘K',
-                              style: TextStyle(
-                                fontSize: GlassType.micro,
-                                fontWeight: FontWeight.w600,
-                                color: palette.textTertiary,
+                              child: Text(
+                                '⌘K',
+                                style: GlassText.micro(
+                                  color: palette.textTertiary,
+                                  tabular: true,
+                                ),
                               ),
                             ),
                           ),
@@ -272,13 +263,15 @@ class _CommandPaletteState extends State<CommandPalette> {
                               vertical: GlassSpace.xl,
                             ),
                             child: Center(
-                              child: Text(
-                                query.isEmpty
-                                    ? 'No commands available'
-                                    : 'No commands match "$query"',
-                                style: TextStyle(
-                                  fontSize: GlassType.body,
-                                  color: palette.textSecondary,
+                              child: Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  query.isEmpty
+                                      ? 'No commands available'
+                                      : 'No commands match "$query"',
+                                  style: GlassText.body(
+                                    color: palette.textSecondary,
+                                  ),
                                 ),
                               ),
                             ),
@@ -341,11 +334,14 @@ class _CommandPaletteState extends State<CommandPalette> {
                           palette: palette,
                         ),
                         const Spacer(),
-                        Text(
-                          '${items.length} ${items.length == 1 ? 'command' : 'commands'}',
-                          style: DriveGlassTheme.tabularStyle.copyWith(
-                            fontSize: GlassType.caption,
-                            color: palette.textTertiary,
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            '${items.length} ${items.length == 1 ? 'command' : 'commands'}',
+                            style: GlassText.caption(
+                              color: palette.textTertiary,
+                              tabular: true,
+                            ),
                           ),
                         ),
                       ],
@@ -410,7 +406,7 @@ class _CommandPaletteRow extends StatelessWidget {
           text: command.label.substring(start, end),
           style: baseStyle.copyWith(
             fontWeight: FontWeight.w700,
-            color: palette.accent,
+            color: palette.accentText,
           ),
         ),
         if (end < command.label.length)
@@ -421,10 +417,10 @@ class _CommandPaletteRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
     final enabled = command.enabled && command.execute != null;
-    final labelStyle = TextStyle(
-      fontSize: GlassType.body,
-      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+    final labelStyle = GlassText.body(
+      weight: selected ? FontWeight.w600 : FontWeight.w500,
       color: enabled
           ? palette.textPrimary
           : palette.textTertiary.withValues(alpha: 0.65),
@@ -451,7 +447,7 @@ class _CommandPaletteRow extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? onTap : null,
           child: AnimatedContainer(
-            duration: GlassMotion.fast,
+            duration: reduced ? Duration.zero : GlassMotion.fast,
             curve: GlassMotion.standard,
             margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
             padding: const EdgeInsets.symmetric(
@@ -481,7 +477,7 @@ class _CommandPaletteRow extends StatelessWidget {
                       color: !enabled
                           ? palette.textTertiary.withValues(alpha: 0.5)
                           : (selected || command.checked
-                                ? palette.accent
+                                ? palette.accentText
                                 : palette.textSecondary),
                     ),
                   ),
@@ -502,8 +498,7 @@ class _CommandPaletteRow extends StatelessWidget {
                             command.subtitle!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: GlassType.caption,
+                            style: GlassText.caption(
                               color: palette.textTertiary,
                             ),
                           ),
@@ -522,9 +517,8 @@ class _CommandPaletteRow extends StatelessWidget {
                     ),
                     child: Text(
                       command.category.label,
-                      style: TextStyle(
-                        fontSize: GlassType.micro,
-                        fontWeight: FontWeight.w500,
+                      style: GlassText.micro(
+                        weight: FontWeight.w500,
                         color: palette.textTertiary,
                       ),
                     ),
@@ -551,12 +545,11 @@ class _CommandPaletteRow extends StatelessWidget {
                       ),
                       child: Text(
                         command.shortcutLabel!,
-                        style: DriveGlassTheme.tabularStyle.copyWith(
-                          fontSize: GlassType.micro,
-                          fontWeight: FontWeight.w600,
+                        style: GlassText.micro(
                           color: selected
-                              ? palette.accent
+                              ? palette.accentText
                               : palette.textSecondary,
+                          tabular: true,
                         ),
                       ),
                     ),
@@ -590,7 +583,7 @@ class _FooterHint extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(
             horizontal: GlassSpace.xsPlus,
-            vertical: 1,
+            vertical: GlassSpace.xxs,
           ),
           decoration: BoxDecoration(
             color: palette.controlSurface,
@@ -602,20 +595,13 @@ class _FooterHint extends StatelessWidget {
           ),
           child: Text(
             keyLabel,
-            style: TextStyle(
-              fontSize: GlassType.micro,
-              fontWeight: FontWeight.w600,
-              color: palette.textSecondary,
-            ),
+            style: GlassText.micro(color: palette.textSecondary, tabular: true),
           ),
         ),
         const SizedBox(width: GlassSpace.xs),
         Text(
           actionLabel,
-          style: TextStyle(
-            fontSize: GlassType.caption,
-            color: palette.textTertiary,
-          ),
+          style: GlassText.caption(color: palette.textTertiary),
         ),
       ],
     );

@@ -10,17 +10,19 @@ Future<List<String>> chooseUploadItems() async {
         const [];
   } on MissingPluginException {
     return const [];
+  } on PlatformException {
+    return const [];
   }
 }
 
 /// Shows a single-image open panel (JPEG, PNG or HEIC) as a sheet on the
-/// main window. The chosen path, or null on cancel or without the host.
+/// main window. The chosen path (a JPEG), or null on cancel or without the
+/// host. Throws [PlatformException] when the image cannot be read or
+/// converted, so the caller can tell the user.
 Future<String?> chooseImage() async {
   try {
     return await _channel.invokeMethod<String>('chooseImage');
   } on MissingPluginException {
-    return null;
-  } on PlatformException {
     return null;
   }
 }
