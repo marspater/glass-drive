@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
+import 'motion_scope.dart';
 import '../utils/formatters.dart';
 import 'thumbnail_image.dart';
 
@@ -195,10 +196,9 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
               onDoubleTap: widget.onTap,
               onSecondaryTapDown: (details) =>
                   unawaited(_showNativeContextMenu(details.globalPosition)),
-              child: AnimatedScale(
+              child: SpringScale(
                 scale: scale,
-                duration: GlassMotion.base,
-                curve: _pressed ? GlassMotion.standard : GlassMotion.spring,
+                spring: _pressed ? GlassSprings.press : GlassSprings.release,
                 child: AnimatedContainer(
                   duration: GlassMotion.base,
                   curve: GlassMotion.standard,
@@ -250,10 +250,8 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: <Widget>[
-                                AnimatedScale(
-                                  scale: _hovered ? 1.04 : 1.0,
-                                  duration: GlassMotion.slow,
-                                  curve: GlassMotion.spring,
+                                SpringScale(
+                                  scale: _hovered ? 1.05 : 1.0,
                                   child: widget.useGenericArt
                                       ? LiquidGlassFolderArt(
                                           key: Key(

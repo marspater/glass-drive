@@ -143,7 +143,8 @@ class TabStrip extends StatelessWidget {
                       child: GlassPressable(
                         key: const Key('tab_strip_new_tab_button'),
                         tooltip: 'New Tab (⌘T)',
-                        pressScale: 0.92,
+                        pressScale: 0.9,
+                        hoverScale: 1.1,
                         onTap: onNewTab,
                         builder: (context, hovered, _) => AnimatedContainer(
                           duration: GlassMotion.fast,

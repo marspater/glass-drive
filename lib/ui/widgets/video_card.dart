@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
+import 'motion_scope.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'smart_folder_dialog.dart' show colorLabelDisplayName, colorLabelSwatch;
@@ -479,7 +480,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
     final formattedDate = formatIsoDate(video.modifiedTime);
     final watched = video.lastOpened > 0;
 
-    final scale = _pressed ? 0.985 : (_hovered ? 1.022 : 1.0);
+    final scale = _pressed ? 0.972 : (_hovered ? 1.022 : 1.0);
     final liftY = _pressed ? 0.0 : (_hovered ? -2.0 : 0.0);
     final metadataLine = formattedDate.isNotEmpty
         ? '${video.formattedSize} · $formattedDate'
@@ -579,10 +580,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
               },
               onSecondaryTapDown: (details) =>
                   unawaited(_showNativeContextMenu(details.globalPosition)),
-              child: AnimatedScale(
+              child: SpringScale(
                 scale: scale,
-                duration: GlassMotion.base,
-                curve: _pressed ? GlassMotion.standard : GlassMotion.spring,
+                spring: _pressed ? GlassSprings.press : GlassSprings.release,
                 child: AnimatedContainer(
                   duration: GlassMotion.base,
                   curve: GlassMotion.standard,
@@ -644,10 +644,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                             fit: StackFit.expand,
                             children: <Widget>[
                               ExcludeSemantics(
-                                child: AnimatedScale(
-                                  scale: _hovered ? 1.035 : 1.0,
-                                  duration: GlassMotion.slow,
-                                  curve: GlassMotion.standard,
+                                child: SpringScale(
+                                  scale: _hovered ? 1.05 : 1.0,
                                   child: video.isVideo || video.isImage
                                       ? ThumbnailImage(
                                           thumbsDirPath: widget.thumbsDirPath,
@@ -728,10 +726,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                           color: GlassMedia.scrimFaint,
                                         ),
                                         child: Center(
-                                          child: AnimatedScale(
-                                            scale: showOverlays ? 1.0 : 0.84,
-                                            duration: GlassMotion.base,
-                                            curve: GlassMotion.spring,
+                                          child: SpringScale(
+                                            scale: showOverlays ? 1.0 : 0.7,
+                                            spring: GlassSprings.release,
                                             child: _FrostedPlayPill(
                                               inMyDrive: video.inMyDrive,
                                             ),

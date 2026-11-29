@@ -1246,24 +1246,24 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                               right: GlassSpace.windowInset,
                               bottom: GlassSpace.windowInset,
                               child: AnimatedSwitcher(
-                                duration: GlassMotion.slow,
+                                duration: GlassMotion.surface,
                                 reverseDuration: GlassMotion.base,
                                 transitionBuilder: (child, animation) =>
                                     FadeTransition(
                                       opacity: CurvedAnimation(
                                         parent: animation,
-                                        curve: GlassMotion.standard,
+                                        curve: GlassMotion.surfaceFade,
                                         reverseCurve: GlassMotion.exit,
                                       ),
                                       child: SlideTransition(
                                         position:
                                             Tween<Offset>(
-                                              begin: const Offset(0.08, 0),
+                                              begin: const Offset(0.16, 0),
                                               end: Offset.zero,
                                             ).animate(
                                               CurvedAnimation(
                                                 parent: animation,
-                                                curve: GlassMotion.spring,
+                                                curve: GlassMotion.springSoft,
                                                 reverseCurve: GlassMotion.exit,
                                               ),
                                             ),
@@ -1384,20 +1384,20 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                 targetAnchor: Alignment.bottomLeft,
                                 offset: const Offset(0, GlassSpace.sm),
                                 child: AnimatedSwitcher(
-                                  duration: GlassMotion.base,
+                                  duration: GlassMotion.surface,
                                   reverseDuration: GlassMotion.fast,
                                   transitionBuilder: (child, animation) =>
                                       FadeTransition(
                                         opacity: CurvedAnimation(
                                           parent: animation,
-                                          curve: GlassMotion.standard,
+                                          curve: GlassMotion.surfaceFade,
                                           reverseCurve: GlassMotion.exit,
                                         ),
                                         child: ScaleTransition(
                                           alignment: Alignment.topLeft,
                                           scale:
                                               Tween<double>(
-                                                begin: 0.94,
+                                                begin: GlassMotion.enterScale,
                                                 end: 1.0,
                                               ).animate(
                                                 CurvedAnimation(
@@ -3192,9 +3192,12 @@ class _ModalScrim extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.all(GlassSpace.xl),
                   child: TweenAnimationBuilder<double>(
-                    tween: Tween<double>(begin: 0.94, end: 1.0),
-                    duration: GlassMotion.slow,
-                    curve: GlassMotion.spring,
+                    tween: Tween<double>(
+                      begin: GlassMotion.enterScale,
+                      end: 1.0,
+                    ),
+                    duration: GlassMotion.surface,
+                    curve: GlassMotion.springSoft,
                     builder: (context, scale, modalChild) {
                       return Transform.scale(scale: scale, child: modalChild);
                     },
@@ -3288,16 +3291,16 @@ class _AnimatedToastItem extends StatelessWidget {
 
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0.0, end: 1.0),
-      duration: GlassMotion.base,
+      duration: GlassMotion.surface,
       curve: GlassMotion.spring,
       builder: (context, t, child) {
         final clampedOpacity = t.clamp(0.0, 1.0);
         return Opacity(
           opacity: clampedOpacity,
           child: Transform.translate(
-            offset: Offset(0, (1.0 - t) * 10.0),
+            offset: Offset(0, (1.0 - t) * 22.0),
             child: Transform.scale(
-              scale: 0.96 + 0.04 * t,
+              scale: 0.86 + 0.14 * t,
               alignment: Alignment.bottomLeft,
               child: child,
             ),

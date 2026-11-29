@@ -264,6 +264,35 @@ void main() {
     c.dispose();
   });
 
+  testWidgets('one highlight slides to the selected Settings tab', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    double x() => tester
+        .getTopLeft(
+          find.descendant(
+            of: find.byKey(const Key('settings_tab_highlight')),
+            matching: find.byType(DecoratedBox),
+          ),
+        )
+        .dx;
+    final start = x();
+    final tab = tester.getRect(
+      find.byKey(const Key('settings_tab_transfersAndSync')),
+    );
+    await tester.tap(find.byKey(const Key('settings_tab_transfersAndSync')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(
+      x(),
+      inExclusiveRange(start, tab.left - 2),
+      reason: 'on its way, not jumped',
+    );
+    await tester.pumpAndSettle();
+    expect(x(), closeTo(tab.left, 2));
+    c.dispose();
+  });
+
   testWidgets('an unmounted drive always says Apply & Remount', (tester) async {
     await pumpSheet(tester);
     mount.status = const MountStatus(
@@ -376,8 +405,10 @@ void main() {
     await tester.pumpAndSettle();
     await c.app.refreshMountStatus(); // a later notify must not reload it
     await tester.pumpAndSettle();
-    expect(mount.appliedSettings.single.preferredPlayerApp,
-        '/Applications/VLC.app');
+    expect(
+      mount.appliedSettings.single.preferredPlayerApp,
+      '/Applications/VLC.app',
+    );
     expect(playerText(tester), '/Applications/mpv.app');
     await tester.pump(const Duration(seconds: 10)); // feedback and toast timers
   });

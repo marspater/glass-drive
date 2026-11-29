@@ -404,6 +404,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                     child: Container(
                       key: const Key('settings_tab_bar'),
                       padding: const EdgeInsets.all(GlassSpace.xs),
+                      clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
                         color: palette.controlSurface,
                         borderRadius: BorderRadius.circular(GlassRadii.menu),
@@ -412,41 +413,79 @@ class SettingsSheetState extends State<SettingsSheet> {
                           width: 0.75,
                         ),
                       ),
-                      child: Row(
+                      child: Stack(
                         children: <Widget>[
-                          for (final tab in _SettingsTab.values)
-                            Expanded(
-                              child: _SettingsFocusableControl(
-                                semanticLabel: tab.label,
-                                selected: _activeTab == tab,
-                                borderRadius: GlassRadii.control,
-                                palette: palette,
-                                onActivate: () {
-                                  setState(() => _activeTab = tab);
-                                  if (tab == _SettingsTab.commandAndLogs) {
-                                    unawaited(
-                                      controller.refreshRecentMountLogs(),
-                                    );
-                                  }
-                                },
-                                child: GlassPill(
-                                  key: Key('settings_tab_${tab.name}'),
-                                  borderless: true,
-                                  radius: GlassRadii.control,
-                                  icon: tab.icon,
-                                  label: tab.label,
-                                  active: _activeTab == tab,
-                                  onTap: () {
-                                    setState(() => _activeTab = tab);
-                                    if (tab == _SettingsTab.commandAndLogs) {
-                                      unawaited(
-                                        controller.refreshRecentMountLogs(),
-                                      );
-                                    }
-                                  },
+                          // One highlight that slides between the tabs on a
+                          // spring, rather than each tab fading its own.
+                          Positioned.fill(
+                            child: AnimatedAlign(
+                              key: const Key('settings_tab_highlight'),
+                              duration: GlassMotion.surface,
+                              curve: GlassMotion.springSoft,
+                              alignment: Alignment(
+                                -1 +
+                                    2 *
+                                        _activeTab.index /
+                                        (_SettingsTab.values.length - 1),
+                                0,
+                              ),
+                              child: FractionallySizedBox(
+                                widthFactor: 1 / _SettingsTab.values.length,
+                                heightFactor: 1,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: palette.accentSoft,
+                                    borderRadius: BorderRadius.circular(
+                                      GlassRadii.control,
+                                    ),
+                                    border: Border.all(
+                                      color: palette.accentBorder,
+                                      width: GlassControl.hairline,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
+                          ),
+                          Row(
+                            children: <Widget>[
+                              for (final tab in _SettingsTab.values)
+                                Expanded(
+                                  child: _SettingsFocusableControl(
+                                    semanticLabel: tab.label,
+                                    selected: _activeTab == tab,
+                                    borderRadius: GlassRadii.control,
+                                    palette: palette,
+                                    onActivate: () {
+                                      setState(() => _activeTab = tab);
+                                      if (tab == _SettingsTab.commandAndLogs) {
+                                        unawaited(
+                                          controller.refreshRecentMountLogs(),
+                                        );
+                                      }
+                                    },
+                                    child: GlassPill(
+                                      key: Key('settings_tab_${tab.name}'),
+                                      borderless: true,
+                                      radius: GlassRadii.control,
+                                      icon: tab.icon,
+                                      label: tab.label,
+                                      active: _activeTab == tab,
+                                      activeFill: false,
+                                      onTap: () {
+                                        setState(() => _activeTab = tab);
+                                        if (tab ==
+                                            _SettingsTab.commandAndLogs) {
+                                          unawaited(
+                                            controller.refreshRecentMountLogs(),
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ],
                       ),
                     ),

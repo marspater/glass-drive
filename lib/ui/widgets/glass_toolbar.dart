@@ -416,7 +416,7 @@ class _HistoryNavButtonState extends State<_HistoryNavButton> {
           key: widget.buttonKey,
           tooltip: widget.tooltip,
           onTap: widget.onTap,
-          pressScale: 0.94,
+          hoverScale: 1.08,
           builder: (context, hovered, _) => AnimatedContainer(
             duration: GlassMotion.fast,
             width: GlassControl.height,
@@ -793,7 +793,7 @@ class _ToolbarIconToggleButtonState extends State<_ToolbarIconToggleButton> {
           key: widget.buttonKey,
           tooltip: widget.tooltip,
           onTap: widget.onTap,
-          pressScale: 0.94,
+          hoverScale: 1.08,
           builder: (context, hovered, _) => AnimatedContainer(
             duration: GlassMotion.fast,
             width: GlassControl.height,

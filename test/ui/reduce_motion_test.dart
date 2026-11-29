@@ -22,6 +22,7 @@ void main() {
     expect(GlassMotion.fast, Duration.zero);
     expect(GlassMotion.base, Duration.zero);
     expect(GlassMotion.slow, Duration.zero);
+    expect(GlassMotion.surface, Duration.zero);
     expect(isAmbientMotionEnabled, isFalse);
     await tester.pumpAndSettle();
   });
@@ -32,6 +33,6 @@ void main() {
     );
 
     expect(GlassMotion.reduced, isFalse);
-    expect(GlassMotion.base, const Duration(milliseconds: 180));
+    expect(GlassMotion.base, const Duration(milliseconds: 220));
   });
 }

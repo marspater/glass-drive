@@ -1,0 +1,118 @@
+import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
+import 'package:drive_glass/ui/widgets/glass_controls.dart';
+import 'package:drive_glass/ui/widgets/motion_scope.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+double _scaleOf(WidgetTester tester, Finder within) => tester
+    .widget<ScaleTransition>(
+      find.descendant(of: within, matching: find.byType(ScaleTransition)).first,
+    )
+    .scale
+    .value;
+
+void main() {
+  tearDown(() => GlassMotion.reduced = false);
+
+  test('SpringCurve overshoots, settles on 1 and stays ordered by bounce', () {
+    const bouncy = SpringCurve(bounce: 0.42);
+    const calm = SpringCurve(bounce: 0);
+    expect(bouncy.transform(0), 0);
+    expect(bouncy.transform(1), 1);
+    var peak = 0.0, calmPeak = 0.0;
+    for (var i = 1; i < 200; i++) {
+      final t = i / 200;
+      if (bouncy.transform(t) > peak) peak = bouncy.transform(t);
+      if (calm.transform(t) > calmPeak) calmPeak = calm.transform(t);
+    }
+    expect(peak, inInclusiveRange(1.05, 1.2), reason: 'visible overshoot');
+    expect(calmPeak, lessThanOrEqualTo(1.0), reason: 'no bounce asked for');
+    expect(bouncy.transform(0.99), closeTo(1, 0.005), reason: 'settled');
+  });
+
+  testWidgets('SpringScale retargets mid-flight without a jump', (
+    tester,
+  ) async {
+    Widget at(double s) => MaterialApp(
+      home: Center(
+        child: SpringScale(
+          scale: s,
+          child: const SizedBox.square(dimension: 40),
+        ),
+      ),
+    );
+    await tester.pumpWidget(at(1));
+    await tester.pumpWidget(at(1.5));
+    await tester.pump(const Duration(milliseconds: 60));
+    final mid = _scaleOf(tester, find.byType(SpringScale));
+    expect(mid, inExclusiveRange(1.0, 1.5));
+    await tester.pumpWidget(at(1)); // turn around before arriving
+    expect(
+      _scaleOf(tester, find.byType(SpringScale)),
+      closeTo(mid, 0.001),
+      reason: 'continues from where it was',
+    );
+    await tester.pumpAndSettle();
+    expect(_scaleOf(tester, find.byType(SpringScale)), closeTo(1, 0.002));
+  });
+
+  testWidgets('a quick click still dips and bounces back', (tester) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: GlassPressable(
+            onTap: () => taps++,
+            builder: (_, _, _) => const SizedBox.square(dimension: 40),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(GlassPressable)); // down and up, no dwell
+    expect(taps, 1);
+    var low = 1.0, high = 1.0;
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final s = _scaleOf(tester, find.byType(GlassPressable));
+      if (s < low) low = s;
+      if (s > high) high = s;
+    }
+    expect(low, lessThan(0.985), reason: 'squeeze is visible');
+    expect(high, greaterThan(1.002), reason: 'overshoots on the way back');
+    await tester.pumpAndSettle();
+    expect(_scaleOf(tester, find.byType(GlassPressable)), closeTo(1, 0.002));
+  });
+
+  testWidgets('disabling a pressed control lets it back up', (tester) async {
+    Widget at(VoidCallback? onTap) => MaterialApp(
+      home: Center(
+        child: GlassPressable(
+          onTap: onTap,
+          builder: (_, _, _) => const SizedBox.square(dimension: 40),
+        ),
+      ),
+    );
+    await tester.pumpWidget(at(() {}));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(GlassPressable)),
+    );
+    await tester.pump(const Duration(milliseconds: 150)); // press recognised
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_scaleOf(tester, find.byType(GlassPressable)), lessThan(0.97));
+    await tester.pumpWidget(at(null));
+    await tester.pumpAndSettle();
+    expect(_scaleOf(tester, find.byType(GlassPressable)), closeTo(1, 0.002));
+    await gesture.up();
+  });
+
+  testWidgets('reduced motion jumps instead of springing', (tester) async {
+    GlassMotion.reduced = true;
+    Widget at(double s) => MaterialApp(
+      home: SpringScale(scale: s, child: const SizedBox()),
+    );
+    await tester.pumpWidget(at(1));
+    await tester.pumpWidget(at(1.4));
+    expect(_scaleOf(tester, find.byType(SpringScale)), 1.4);
+  });
+}

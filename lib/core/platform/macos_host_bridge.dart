@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';
+import 'liquid_glass.dart';
 
 /// Perf-session variant (`--dart-define=GD_PERF_NO_FROST=1`): drops the
 /// Impeller BackdropFilter frost so one run can measure its cost.
@@ -633,7 +634,7 @@ class MacosHostBridge implements HostPlatformBridge {
               .withValues(alpha: isDark ? 0.72 : 0.92),
         GlassVariant.sidebar => const Color(0xFFF6F7FB).withValues(alpha: 0.72),
       };
-      foreground = ClipPath(
+      final Widget frost = ClipPath(
         clipper: ShapeBorderClipper(shape: squircle),
         child: _frost(
           ImageFilter.blur(sigmaX: 24, sigmaY: 24),
@@ -643,21 +644,88 @@ class MacosHostBridge implements HostPlatformBridge {
           ),
         ),
       );
+      // Refracting glass where the renderer can run it; the frost otherwise.
+      // The sidebar keeps its wash: what shows through it is the desktop
+      // behind the window, which a backdrop filter cannot sample.
+      foreground = _perfNoFrost || variant == GlassVariant.sidebar
+          ? frost
+          : ValueListenableBuilder<bool>(
+              valueListenable: LiquidGlass.ready,
+              child: child,
+              builder: (context, ready, content) => !ready
+                  ? frost
+                  : ClipPath(
+                      clipper: ShapeBorderClipper(shape: squircle),
+                      child: LiquidGlassBackdrop(
+                        radius: cornerRadius,
+                        dark: isDark,
+                        style: _glassStyle(variant, isDark),
+                        child: content!,
+                      ),
+                    ),
+            );
     }
 
-    final Widget layered = Stack(
-      fit: StackFit.passthrough,
-      children: <Widget>[
-        Positioned.fill(child: nativeGlass),
-        ?foreground,
-      ],
+    // A native view under Flutter content splits that content into a
+    // separate layer above it, and a backdrop filter there can only see its
+    // own layer: nothing. So where the shader is the glass, the native view
+    // must go, or the shader refracts and frosts an empty backdrop while the
+    // native material shows through. The sidebar keeps it: its glass is the
+    // desktop behind the window, which only AppKit can reach.
+    final bool shaderIsGlass =
+        child != null && variant != GlassVariant.sidebar && !_perfNoFrost;
+    final Widget layered = ValueListenableBuilder<bool>(
+      valueListenable: LiquidGlass.ready,
+      builder: (context, ready, _) => Stack(
+        fit: StackFit.passthrough,
+        children: <Widget>[
+          if (!(ready && shaderIsGlass)) Positioned.fill(child: nativeGlass),
+          ?foreground,
+        ],
+      ),
     );
 
-    return ClipPath(
+    final Widget surface = ClipPath(
       clipper: ShapeBorderClipper(shape: squircle),
       child: layered,
     );
+    // The sidebar is flush with the window edge and casts nothing in it.
+    if (variant == GlassVariant.sidebar || _perfNoFrost) return surface;
+    return ValueListenableBuilder<bool>(
+      valueListenable: LiquidGlass.ready,
+      child: surface,
+      builder: (context, _, surface) => LiquidGlassShadow(
+        radius: cornerRadius,
+        dark: isDark,
+        // Sheets, popovers and the HUD rest over content: their shadow
+        // reads it. The toolbar and tabs ride over the scrolling grid and
+        // keep a plain one, which costs no second pass per frame.
+        adaptive:
+            variant == GlassVariant.popover || variant == GlassVariant.hud,
+        child: surface!,
+      ),
+    );
   }
+
+  /// Thinner than the frost's tint: the shader adds more over busy content.
+  /// Bigger surfaces get a deeper bevel and a thicker slab.
+  static LiquidGlassStyle _glassStyle(GlassVariant variant, bool isDark) =>
+      switch (variant) {
+        GlassVariant.toolbar => LiquidGlassStyle(tint: isDark ? 0.46 : 0.30),
+        GlassVariant.hud => LiquidGlassStyle(
+          tint: isDark ? 0.56 : 0.40,
+          bevel: 11,
+          thickness: 24,
+        ),
+        // Sheets and popovers hold dense text: more scatter, more tint.
+        GlassVariant.popover => LiquidGlassStyle(
+          tint: isDark ? 0.66 : 0.52,
+          blurSigma: 22,
+          bevel: 13,
+          thickness: 26,
+        ),
+        GlassVariant.sidebar => const LiquidGlassStyle(tint: 0.72),
+      };
 
   Widget _buildFallbackGlassSurface({
     required GlassVariant variant,

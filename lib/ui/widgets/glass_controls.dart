@@ -2,7 +2,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/platform/host_platform_bridge.dart';
+import '../../core/platform/liquid_glass.dart';
 import '../theme/drive_glass_theme.dart';
+import 'motion_scope.dart';
 
 /// Native Liquid Glass material plus the specular rim, with the corner radius
 /// that belongs to its [variant]. Every floating chrome surface uses this.
@@ -35,11 +37,21 @@ class GlassSurface extends StatelessWidget {
       variant: variant,
       borderRadius: borderRadius,
       brightness: palette.brightness,
-      child: SpecularGlassFrame(
-        palette: palette,
-        borderRadius: borderRadius,
-        elevated: elevated,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: LiquidGlass.ready,
         child: child,
+        // The shader lights its own rim and sets its own tint; the painted
+        // frame on top would wash it white in light mode and double the rim.
+        // The sidebar never takes the shader, so it keeps the frame.
+        builder: (context, shaded, content) =>
+            shaded && variant != GlassVariant.sidebar
+            ? content!
+            : SpecularGlassFrame(
+                palette: palette,
+                borderRadius: borderRadius,
+                elevated: elevated,
+                child: content!,
+              ),
       ),
     );
   }
@@ -56,6 +68,7 @@ class GlassPressable extends StatefulWidget {
     this.tooltip,
     this.cursor,
     this.pressScale = GlassMotion.pressScale,
+    this.hoverScale = 1.0,
     this.focusable = true,
     this.borderRadius = GlassRadii.control,
     this.disabled = false,
@@ -67,6 +80,10 @@ class GlassPressable extends StatefulWidget {
   final String? tooltip;
   final MouseCursor? cursor;
   final double pressScale;
+
+  /// Scale while the pointer rests on it; above 1 lifts it toward the cursor.
+  /// Keep 1 for anything with text, which blurs when scaled.
+  final double hoverScale;
 
   /// False when an enclosing widget is already the keyboard stop for it.
   final bool focusable;
@@ -81,10 +98,35 @@ class GlassPressable extends StatefulWidget {
   State<GlassPressable> createState() => _GlassPressableState();
 }
 
-class _GlassPressableState extends State<GlassPressable> {
+class _GlassPressableState extends State<GlassPressable>
+    with SingleTickerProviderStateMixin {
   bool _hovered = false;
   bool _pressed = false;
   bool _focusHighlight = false;
+  late final AnimationController _scale = AnimationController.unbounded(
+    value: 1.0,
+    vsync: this,
+  );
+
+  double get _restScale =>
+      _hovered && widget.onTap != null ? widget.hoverScale : 1.0;
+
+  @override
+  void didUpdateWidget(GlassPressable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Disabled mid-press: the gesture detector goes without a cancel, so
+    // nothing else would let the scale back up.
+    if (widget.onTap == null && oldWidget.onTap != null) {
+      _pressed = false;
+      springTo(_scale, _restScale, GlassSprings.hover);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scale.dispose();
+    super.dispose();
+  }
 
   // Bound here so the shell's global Enter / Space shortcuts never see them.
   static const Map<ShortcutActivator, Intent> _activateKeys =
@@ -95,16 +137,32 @@ class _GlassPressableState extends State<GlassPressable> {
       };
 
   void _setPressed(bool value) {
-    if (_pressed != value) setState(() => _pressed = value);
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+    if (value) {
+      springTo(_scale, widget.pressScale, GlassSprings.press);
+      return;
+    }
+    // A click faster than the press spring still dips: carry the missing
+    // travel as velocity, so every click reads as a squeeze and a bounce.
+    final missing = _scale.value - widget.pressScale;
+    springTo(_scale, _restScale, GlassSprings.release, kick: -missing * 28);
+  }
+
+  void _setHovered(bool value) {
+    if (_hovered == value) return;
+    setState(() {
+      _hovered = value;
+      if (!value) _pressed = false;
+    });
+    springTo(_scale, _restScale, GlassSprings.hover);
   }
 
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
-    Widget child = AnimatedScale(
-      scale: _pressed ? widget.pressScale : 1.0,
-      duration: GlassMotion.fast,
-      curve: _pressed ? GlassMotion.standard : GlassMotion.spring,
+    Widget child = ScaleTransition(
+      scale: _scale,
       child: widget.builder(context, _hovered, _pressed),
     );
     if (enabled) {
@@ -149,11 +207,8 @@ class _GlassPressableState extends State<GlassPressable> {
       child: MouseRegion(
         // macOS buttons keep the arrow; only links opt in to the hand.
         cursor: widget.cursor ?? SystemMouseCursors.basic,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() {
-          _hovered = false;
-          _pressed = false;
-        }),
+        onEnter: (_) => _setHovered(true),
+        onExit: (_) => _setHovered(false),
         child: child,
       ),
     );
@@ -201,6 +256,18 @@ class _GlassFieldBoxState extends State<GlassFieldBox> {
   }
 }
 
+/// [c] moved toward white (positive [k]) or black (negative), keeping its
+/// alpha and colour space; a clear colour stays clear.
+Color _lit(Color c, double k) {
+  final t = k > 0 ? 1.0 : 0.0;
+  final a = k.abs();
+  return c.withValues(
+    red: c.r + (t - c.r) * a,
+    green: c.g + (t - c.g) * a,
+    blue: c.b + (t - c.b) * a,
+  );
+}
+
 /// Capsule control used for toolbar buttons, toggles, filter chips and tabs.
 ///
 /// Tonal by default; [active] tints it with the accent, [prominent] fills it.
@@ -222,6 +289,7 @@ class GlassPill extends StatelessWidget {
     this.radius = GlassRadii.pill,
     this.tint,
     this.action = false,
+    this.activeFill = true,
   }) : assert(icon != null || label != null || child != null);
 
   final IconData? icon;
@@ -244,6 +312,10 @@ class GlassPill extends StatelessWidget {
   /// On a tonal pill it colours the label, icon and border instead, which is
   /// how destructive secondary actions read.
   final Color? tint;
+
+  /// False when a shared selection highlight sits behind the pill, so
+  /// [active] only colours the content.
+  final bool activeFill;
 
   /// Marks a tonal pill as a real action, so a null [onTap] dims it like a
   /// disabled prominent pill. Tonal pills without it may be static labels.
@@ -296,6 +368,8 @@ class GlassPill extends StatelessWidget {
       tooltip: tooltip,
       cursor: cursor,
       borderRadius: radius,
+      // Icons can lift toward the cursor; text would blur.
+      hoverScale: iconOnly ? 1.08 : 1.0,
       builder: (context, hovered, _) {
         hovered = hovered && !disabled;
         final Color fill;
@@ -303,7 +377,7 @@ class GlassPill extends StatelessWidget {
         if (prominent) {
           fill = hovered ? Color.lerp(fillColor, onFill, 0.08)! : fillColor;
           border = GlassMedia.hairline;
-        } else if (active) {
+        } else if (active && activeFill) {
           fill = palette.accentSoft;
           border = palette.accentBorder;
         } else if (borderless && !hovered) {
@@ -335,7 +409,18 @@ class GlassPill extends StatelessWidget {
             vertical: GlassSpace.xxs,
           ),
           decoration: ShapeDecoration(
-            color: fill,
+            // Lit from above like the glass it sits on: a soft sheen at the
+            // top edge, a touch of shade at the bottom.
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: <Color>[
+                _lit(fill, prominent ? 0.20 : 0.07),
+                fill,
+                _lit(fill, prominent ? -0.12 : -0.05),
+              ],
+              stops: const <double>[0.0, 0.5, 1.0],
+            ),
             shape: shape,
             shadows: (prominent && hovered)
                 ? GlassElevation.glow(fillColor)

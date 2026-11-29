@@ -16,6 +16,9 @@ class AppDelegate: FlutterAppDelegate {
   // The rclone backend lives only as long as the app: unload its LaunchAgent on
   // quit; the mount script's trap unmounts, and unfinished uploads stay cached.
   override func applicationWillTerminate(_ notification: Notification) {
+    // A dev build runs beside the main app on the same rclone backend: it
+    // must not unmount the drive the main app is using.
+    if Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true { return }
     let task = Process()
     task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
     task.arguments = ["bootout", "gui/\(getuid())/com.marspater.rclone-gdrive"]

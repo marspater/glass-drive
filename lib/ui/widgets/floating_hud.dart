@@ -88,32 +88,33 @@ class _FloatingHudState extends State<FloatingHud> {
         controller.showSyncInHud || rows.isNotEmpty || active.isNotEmpty;
 
     return AnimatedSwitcher(
-      duration: GlassMotion.slow,
+      duration: GlassMotion.surface,
       reverseDuration: GlassMotion.base,
       transitionBuilder: (child, animation) {
         final opacity = CurvedAnimation(
           parent: animation,
-          curve: GlassMotion.standard,
+          curve: GlassMotion.surfaceFade,
           reverseCurve: GlassMotion.exit,
         );
         final slide =
             Tween<Offset>(
-              begin: const Offset(0, 0.16),
+              begin: const Offset(0, 0.22),
               end: Offset.zero,
             ).animate(
               CurvedAnimation(
                 parent: animation,
-                curve: GlassMotion.standard,
+                curve: GlassMotion.spring,
                 reverseCurve: GlassMotion.exit,
               ),
             );
-        final scale = Tween<double>(begin: 0.94, end: 1.0).animate(
-          CurvedAnimation(
-            parent: animation,
-            curve: GlassMotion.spring,
-            reverseCurve: GlassMotion.exit,
-          ),
-        );
+        final scale = Tween<double>(begin: GlassMotion.enterScale, end: 1.0)
+            .animate(
+              CurvedAnimation(
+                parent: animation,
+                curve: GlassMotion.spring,
+                reverseCurve: GlassMotion.exit,
+              ),
+            );
         return FadeTransition(
           opacity: opacity,
           child: SlideTransition(

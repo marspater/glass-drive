@@ -1407,7 +1407,7 @@ class _SidebarFooter extends StatelessWidget {
                 child: GlassPressable(
                   key: const Key('sidebar_settings_button'),
                   tooltip: 'Settings (⌘,)',
-                  pressScale: 0.94,
+                  hoverScale: 1.08,
                   onTap: onOpenSettings,
                   builder: (context, hovered, _) => AnimatedContainer(
                     duration: GlassMotion.fast,
