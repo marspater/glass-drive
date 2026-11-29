@@ -335,25 +335,36 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        // Title hugs the left, close button the right, at any pill width.
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          ExcludeSemantics(
-            child: Icon(
-              _tabIcon(),
-              size: 13,
-              color: active ? palette.accent : palette.textSecondary,
-            ),
-          ),
-          const SizedBox(width: GlassSpace.xsPlus),
           Flexible(
-            child: Text(
-              widget.tab.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: GlassType.callout,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                color: active ? palette.textPrimary : palette.textSecondary,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ExcludeSemantics(
+                  child: Icon(
+                    _tabIcon(),
+                    size: 13,
+                    color: active ? palette.accent : palette.textSecondary,
+                  ),
+                ),
+                const SizedBox(width: GlassSpace.xsPlus),
+                Flexible(
+                  child: Text(
+                    widget.tab.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: GlassType.callout,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      color: active
+                          ? palette.textPrimary
+                          : palette.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           if (!isFeedback && showClose) ...<Widget>[

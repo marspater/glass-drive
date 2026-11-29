@@ -24,6 +24,7 @@ import '../../data/task_centre.dart';
 import '../../data/thumbnail_fetcher.dart';
 import '../../data/thumbnail_quality_runner.dart'
     show
+        thumbFixKept,
         thumbFixOffline,
         thumbFixReplaced,
         thumbFixUnreadable,
@@ -1770,6 +1771,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final status = await mountController.getStatus();
       if (_disposed || token != _mountToken) return;
       _mountStatus = status;
+      // Not while an eject is still running: its status would be stale.
+      if (!_isMountBusy) _resumeEjectedTransfers(status);
       if (status.availableRemotes.isNotEmpty) {
         _availableRemotes = status.availableRemotes;
       }
@@ -3023,13 +3026,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (_isMountBusy) return;
     _isMountBusy = true;
     _notify();
-    final paused = <int>[..._pausedByEject, ..._pauseRunningTransfers()];
-    _pausedByEject.clear();
+    final paused = _pauseRunningTransfers();
     try {
       final status = await mountController.startOrRestartMount();
       if (_disposed) return;
       _mountToken++; // a refresh already in flight must not overwrite this
       _mountStatus = status;
+      _resumeEjectedTransfers(status);
       showToast(
         status.mounted
             ? 'RcloneDrive mount is active'
@@ -3876,6 +3879,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (!tasks.every((t) => t.state.isTerminal)) return;
       taskCentre.removeListener(check);
       var replaced = 0, kept = 0, unreadable = 0, offline = 0, failed = 0;
+      var skipped = 0;
       for (final t in tasks) {
         switch (t.state == TaskState.done ? t.resume['outcome'] : null) {
           case thumbFixReplaced:
@@ -3884,8 +3888,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
             unreadable++;
           case thumbFixOffline:
             offline++;
-          case _ when t.state == TaskState.done:
+          case thumbFixKept:
             kept++;
+          case _ when t.state == TaskState.done:
+            skipped++; // ended before sampling: no thumbnail, or not a video
           default:
             failed++;
         }
@@ -3900,6 +3906,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
               ? 'Could not read frames from this video'
               : offline == 1
               ? 'Video is not available on RcloneDrive'
+              : skipped == 1
+              ? 'Nothing to fix: no thumbnail to compare against'
               : (tasks.single.error ?? 'Thumbnail fix did not finish'),
           isError: replaced + kept == 0,
         );
@@ -3910,6 +3918,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         if (kept > 0) '$kept kept',
         if (unreadable > 0) '$unreadable unreadable',
         if (offline > 0) '$offline not on RcloneDrive',
+        if (skipped > 0) '$skipped skipped',
         if (failed > 0) '$failed failed',
       ];
       showToast(parts.join(' · '), isError: replaced == 0 && kept == 0);

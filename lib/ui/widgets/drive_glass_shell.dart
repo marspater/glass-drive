@@ -2606,6 +2606,7 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
       onSampleCandidates: () async {
         final raw = await c.extractThumbnailCandidates(file.id);
         _sampledPaths.addAll(raw.map((f) => f.filePath));
+        if (!mounted) _discardSampled(); // closed while sampling
         if (raw.isEmpty) return const <ThumbnailCandidateFrame>[];
         double bestScore = -1.0;
         var bestIdx = 0;
@@ -2630,6 +2631,7 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
       onExtractFrameAt: (ms) async {
         final candidate = await c.extractThumbnailAt(file.id, ms);
         if (candidate != null) _sampledPaths.add(candidate.filePath);
+        if (!mounted) _discardSampled();
         return candidate?.filePath;
       },
       onPickCustomImage: c.pickCustomThumbnailImage,

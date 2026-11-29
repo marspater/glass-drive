@@ -193,7 +193,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
       children: <Widget>[
         const ColoredBox(color: GlassMedia.matte),
         Image(
-          key: ValueKey<int>(landed ?? 0),
+          key: ValueKey<String>('backdrop:${landed ?? 0}'),
           image: ResizeImage(
             FileImage(file),
             width: ThumbnailImage.backdropWidth,

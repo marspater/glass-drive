@@ -339,6 +339,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
       final keys = HardwareKeyboard.instance;
       // Ctrl+click is a secondary click on macOS, not a selection toggle.
       if (keys.isControlPressed) {
+        _pointerDownPosition = null; // this press is a menu, not a drag
         _selectedOnPointerDown = true;
         unawaited(_showNativeContextMenu(event.position));
         return;
