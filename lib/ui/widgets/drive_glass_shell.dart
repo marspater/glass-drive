@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io' show File;
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -31,6 +30,7 @@ import 'glass_overlay_scrollbar.dart';
 import 'glass_sidebar.dart';
 import 'glass_toolbar.dart';
 import 'main_pane_header.dart';
+import 'motion_scope.dart';
 import 'move_to_sheet.dart';
 import 'preview_panel.dart';
 import 'rubber_band.dart';
@@ -101,6 +101,20 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   ({NameConflict conflict, Completer<ConflictPromptAnswer?> answer})?
   get _conflict => _conflicts.firstOrNull;
 
+  /// Hoisted Trash confirmation dialog (from Cleanup / Duplicates views) so it
+  /// dims the entire window with a blurred scrim, traps focus, and sets
+  /// [_modalOpen].
+  ({
+    String title,
+    List<TrashConfirmationItem> items,
+    Completer<bool> answer,
+  })?
+  _trashConfirm;
+
+  /// Incremented on arrow-key grid/list navigation so the focused card/row
+  /// syncs keyboard focus and scrolls into view.
+  final ValueNotifier<int> _keyboardFocusEpoch = ValueNotifier<int>(0);
+
   late CommandRegistry _commandRegistry;
   StreamSubscription<List<String>>? _droppedFilesSub;
   Timer? _dropOverlayTimer;
@@ -124,6 +138,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
   bool get _modalOpen =>
       _conflict != null ||
+      _trashConfirm != null ||
       _commandPaletteOpen ||
       _bulkRenameOpen ||
       _smartFolderDialogOpen ||
@@ -252,7 +267,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         _droppedFileCount = paths.length;
         _dropHighlightVisible = true;
       });
-      _dropOverlayTimer = Timer(const Duration(milliseconds: 1100), () {
+      _dropOverlayTimer = Timer(GlassAmbientMotion.scrollbarFade, () {
         if (!mounted) return;
         setState(() => _dropHighlightVisible = false);
       });
@@ -297,10 +312,41 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       c.answer.complete(null);
     }
     _conflicts.clear();
+    if (_trashConfirm != null && !_trashConfirm!.answer.isCompleted) {
+      _trashConfirm!.answer.complete(false);
+    }
+    _trashConfirm = null;
+    _keyboardFocusEpoch.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     _workspaceFocusNode.dispose();
     super.dispose();
+  }
+
+  /// Hoists a destructive Trash confirmation dialog into the shell modal layer.
+  Future<bool> _requestTrashConfirmation({
+    required String title,
+    required List<TrashConfirmationItem> items,
+  }) {
+    if (!mounted) return Future<bool>.value(false);
+    final prev = _trashConfirm;
+    if (prev != null && !prev.answer.isCompleted) {
+      prev.answer.complete(false);
+    }
+    final answer = Completer<bool>();
+    setState(() {
+      _trashConfirm = (title: title, items: items, answer: answer);
+    });
+    return answer.future;
+  }
+
+  void _answerTrashConfirm(bool confirmed) {
+    final pending = _trashConfirm;
+    if (pending == null) return;
+    setState(() => _trashConfirm = null);
+    if (!pending.answer.isCompleted) {
+      pending.answer.complete(confirmed);
+    }
   }
 
   /// Shows [ConflictDialog] over any open modal, one prompt at a time;
@@ -430,6 +476,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       _answerConflict(null);
       return;
     }
+    if (_trashConfirm != null) {
+      _answerTrashConfirm(false);
+      return;
+    }
     if (_commandPaletteOpen) {
       _closeCommandPalette();
       return;
@@ -532,22 +582,31 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         deltaCol: arrow.$2,
         extend: extend,
       );
+      _keyboardFocusEpoch.value++;
       return KeyEventResult.handled;
     }
     // Holding Return or Space must not open or preview again and again.
     if (event is KeyRepeatEvent) return KeyEventResult.ignored;
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
+      final focus = controller.selection.focus;
+      if (focus != null) {
+        final focusedVideo = controller.videos
+            .where((v) => v.id == focus)
+            .firstOrNull;
+        if (focusedVideo != null) {
+          unawaited(controller.openFile(focusedVideo));
+          return KeyEventResult.handled;
+        }
+        if (controller.subfolders.any((f) => f.id == focus) &&
+            controller.query.scope != LibraryScope.trash) {
+          controller.navigateToFolder(focus);
+          return KeyEventResult.handled;
+        }
+      }
       final selected = controller.selectedVideo;
       if (selected != null) {
         unawaited(controller.openFile(selected));
-        return KeyEventResult.handled;
-      }
-      final focus = controller.selection.focus;
-      if (focus != null &&
-          controller.subfolders.any((f) => f.id == focus) &&
-          controller.query.scope != LibraryScope.trash) {
-        controller.navigateToFolder(focus);
         return KeyEventResult.handled;
       }
     }
@@ -586,17 +645,40 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   /// Below this window width a docked panel would leave the grid one column.
   static const double _dockDetailsMinWidth = 1200;
 
-  /// Widest the preview panel may be: the window less the sidebar, its
+  /// Jointly clamps sidebar width against available window width so sidebar +
+  /// preview panel never starve the main workspace on narrow windows.
+  double _sidebarMaxWidth(BuildContext context, GalleryController c) {
+    final winW = MediaQuery.sizeOf(context).width;
+    final previewOpen =
+        c.previewPanelOpen && c.activeSection == WorkspaceSection.browser;
+    final previewReserve = previewOpen
+        ? GalleryController.minPreviewPanelWidth + GlassSpace.windowInset
+        : 0.0;
+    final minWorkspace = math.max(
+      280.0,
+      c.cardMinWidth + GlassSpace.lgPlus * 2,
+    );
+    return math.max(
+      GalleryController.minSidebarWidth,
+      math.min(
+        GalleryController.maxSidebarWidth,
+        winW - previewReserve - minWorkspace - GlassSpace.windowInset * 2,
+      ),
+    );
+  }
+
+  /// Widest the preview panel may be: the window less the clamped sidebar, its
   /// insets and one grid column.
   double _previewMaxWidth(BuildContext context, GalleryController c) {
-    final sidebar = c.sidebarCollapsed
+    final effectiveSidebar = c.sidebarCollapsed
         ? 0.0
-        : c.sidebarWidth + GlassSpace.windowInset * 2;
-    final oneColumn = c.cardMinWidth + GlassSpace.lgPlus * 2;
+        : math.min(c.sidebarWidth, _sidebarMaxWidth(context, c)) +
+              GlassSpace.windowInset * 2;
+    final oneColumn = math.max(280.0, c.cardMinWidth + GlassSpace.lgPlus * 2);
     return math.max(
       GalleryController.minPreviewPanelWidth,
       MediaQuery.sizeOf(context).width -
-          sidebar -
+          effectiveSidebar -
           GlassSpace.windowInset -
           oneColumn,
     );
@@ -778,41 +860,40 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
   Widget _buildGridLayer(GalleryController controller) {
     final section = controller.activeSection;
+    final reduced = MotionScope.isReduced(context);
+    final Widget content;
     if (section == WorkspaceSection.duplicates) {
-      return _buildDuplicatesLayer(controller);
+      content = _buildDuplicatesLayer(controller);
+    } else if (section == WorkspaceSection.analytics) {
+      content = _buildAnalyticsLayer(controller);
+    } else if (section == WorkspaceSection.cleanup) {
+      content = _buildCleanupLayer(controller);
+    } else {
+      final activeTab = controller.activeTab;
+      final viewKey = controller.browser.viewKey;
+      final switchKey =
+          'tab_${activeTab.id}:$viewKey:${controller.query.smartFolderId ?? ''}';
+      const double topChromeHeight =
+          TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
+      content = _GalleryContentGrid(
+        key: ValueKey<String>(switchKey),
+        viewKey: viewKey,
+        tabId: activeTab.id,
+        topChromeHeight: topChromeHeight,
+        controller: controller,
+        hostBridge: widget.hostBridge,
+        keyboardFocusEpoch: _keyboardFocusEpoch,
+        onClearSearch: _clearSearch,
+        onChooseThumbnail: _openCustomThumbnail,
+        onOpenBulkRename: _openBulkRenameDialog,
+        onMoveSelection: _moveSelection,
+      );
     }
-    if (section == WorkspaceSection.analytics) {
-      return _buildAnalyticsLayer(controller);
-    }
-    if (section == WorkspaceSection.cleanup) {
-      return _buildCleanupLayer(controller);
-    }
-    final activeTab = controller.activeTab;
-    final viewKey = controller.browser.viewKey;
-    final switchKey =
-        'tab_${activeTab.id}:$viewKey:${controller.query.smartFolderId ?? ''}';
-    const double topChromeHeight =
-        TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
-    // Cross-fade view transitions across scope/folder/tab switches.
-    return Padding(
-      padding: EdgeInsets.zero,
-      child: AnimatedSwitcher(
-        duration: GlassMotion.base,
-        switchInCurve: GlassMotion.standard,
-        switchOutCurve: GlassMotion.exit,
-        child: _GalleryContentGrid(
-          key: ValueKey<String>(switchKey),
-          viewKey: viewKey,
-          tabId: activeTab.id,
-          topChromeHeight: topChromeHeight,
-          controller: controller,
-          hostBridge: widget.hostBridge,
-          onClearSearch: _clearSearch,
-          onChooseThumbnail: _openCustomThumbnail,
-          onOpenBulkRename: _openBulkRenameDialog,
-          onMoveSelection: _moveSelection,
-        ),
-      ),
+    return AnimatedSwitcher(
+      duration: reduced ? Duration.zero : GlassMotion.base,
+      switchInCurve: GlassMotion.standard,
+      switchOutCurve: GlassMotion.exit,
+      child: content,
     );
   }
 
@@ -1184,11 +1265,24 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     } else if (customThumbFile != null) {
       modalKey = 'custom_thumb_${customThumbFile.id}';
       modalDismiss = _closeSheets;
+      modalSemanticLabel = 'Choose Thumbnail dialog';
       activeModal = _CustomThumbnailSheetHost(
         controller: controller,
         hostBridge: widget.hostBridge,
         file: customThumbFile,
         onClose: _closeSheets,
+      );
+    } else if (_trashConfirm != null) {
+      final confirm = _trashConfirm!;
+      modalKey = 'trash_confirm_${confirm.hashCode}';
+      modalDismiss = () => _answerTrashConfirm(false);
+      modalSemanticLabel = '${confirm.title} confirmation dialog';
+      activeModal = TrashConfirmationDialog(
+        hostBridge: widget.hostBridge,
+        title: confirm.title,
+        items: confirm.items,
+        onCancel: () => _answerTrashConfirm(false),
+        onConfirm: () => _answerTrashConfirm(true),
       );
     } else if (_tasksOpen) {
       modalKey = 'tasks';
@@ -1200,6 +1294,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         onClose: _closeTasks,
       );
     }
+
+    final reduced = MotionScope.isReduced(context);
+    final sidebarMaxW = _sidebarMaxWidth(context, controller);
+    final effectiveSidebarWidth = controller.sidebarCollapsed
+        ? 0.0
+        : math.min(controller.sidebarWidth, sidebarMaxW);
+    final windowWidth = MediaQuery.sizeOf(context).width;
 
     return PlatformMenuBar(
       menus: _commandRegistry.getPlatformMenus(),
@@ -1215,331 +1316,389 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
             backgroundColor: palette.canvasBackground,
             body: Stack(
               children: <Widget>[
-                FocusTraversalGroup(
-                  policy: OrderedTraversalPolicy(),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      if (!controller.sidebarCollapsed)
-                        FocusTraversalOrder(
-                          order: const NumericFocusOrder(1),
-                          child: GlassSidebar(
-                            controller: controller,
-                            hostBridge: widget.hostBridge,
-                            onCreateSmartFolder: _openNewSmartFolderDialog,
-                            onEditSmartFolder: _openEditSmartFolderDialog,
+                ExcludeFocus(
+                  excluding: _modalOpen,
+                  child: FocusTraversalGroup(
+                    policy: OrderedTraversalPolicy(),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        if (!controller.sidebarCollapsed)
+                          FocusTraversalOrder(
+                            order: const NumericFocusOrder(1),
+                            child: GlassSidebar(
+                              controller: controller,
+                              hostBridge: widget.hostBridge,
+                              maxWidth: sidebarMaxW,
+                              onCreateSmartFolder: _openNewSmartFolderDialog,
+                              onEditSmartFolder: _openEditSmartFolderDialog,
+                            ),
                           ),
-                        ),
-                      Expanded(
-                        child: Stack(
-                          children: <Widget>[
-                            FocusTraversalOrder(
-                              order: const NumericFocusOrder(3),
-                              child: Semantics(
-                                container: true,
-                                label: 'Library content',
-                                child: grid,
+                        Expanded(
+                          child: Stack(
+                            children: <Widget>[
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(3),
+                                child: Semantics(
+                                  container: true,
+                                  label: 'Library content',
+                                  child: grid,
+                                ),
                               ),
-                            ),
-                            Positioned(
-                              top: topChromeHeight + GlassSpace.xl,
-                              right: GlassSpace.windowInset,
-                              bottom: GlassSpace.windowInset,
-                              child: AnimatedSwitcher(
-                                duration: GlassMotion.surface,
-                                reverseDuration: GlassMotion.base,
-                                transitionBuilder: (child, animation) =>
-                                    FadeTransition(
-                                      opacity: CurvedAnimation(
-                                        parent: animation,
-                                        curve: GlassMotion.surfaceFade,
-                                        reverseCurve: GlassMotion.exit,
-                                      ),
-                                      child: SlideTransition(
-                                        position:
-                                            Tween<Offset>(
-                                              begin: const Offset(0.16, 0),
-                                              end: Offset.zero,
-                                            ).animate(
-                                              CurvedAnimation(
-                                                parent: animation,
-                                                curve: GlassMotion.springSoft,
-                                                reverseCurve: GlassMotion.exit,
-                                              ),
+                              Positioned(
+                                top: topChromeHeight + GlassSpace.xl,
+                                right: GlassSpace.windowInset,
+                                bottom: GlassSpace.windowInset,
+                                child: FocusTraversalOrder(
+                                  order: const NumericFocusOrder(4),
+                                  child: AnimatedSwitcher(
+                                    duration: reduced
+                                        ? Duration.zero
+                                        : GlassMotion.surface,
+                                    reverseDuration: reduced
+                                        ? Duration.zero
+                                        : GlassMotion.base,
+                                    transitionBuilder: (child, animation) =>
+                                        reduced
+                                        ? child
+                                        : FadeTransition(
+                                            opacity: CurvedAnimation(
+                                              parent: animation,
+                                              curve: GlassMotion.surfaceFade,
+                                              reverseCurve: GlassMotion.exit,
                                             ),
-                                        child: child,
-                                      ),
-                                    ),
-                                // The switcher's Stack is loose: without a
-                                // height the panel shrinks to its content.
-                                child: details == null
-                                    ? const SizedBox.shrink(
-                                        key: ValueKey<String>('details_closed'),
-                                      )
-                                    : SizedBox(
-                                        height: double.infinity,
-                                        child: details,
-                                      ),
+                                            child: SlideTransition(
+                                              position:
+                                                  Tween<Offset>(
+                                                    begin: const Offset(
+                                                      0.16,
+                                                      0,
+                                                    ),
+                                                    end: Offset.zero,
+                                                  ).animate(
+                                                    CurvedAnimation(
+                                                      parent: animation,
+                                                      curve: GlassMotion
+                                                          .springSoft,
+                                                      reverseCurve:
+                                                          GlassMotion.exit,
+                                                    ),
+                                                  ),
+                                              child: child,
+                                            ),
+                                          ),
+                                    // The switcher's Stack is loose: without a
+                                    // height the panel shrinks to its content.
+                                    child: details == null
+                                        ? const SizedBox.shrink(
+                                            key: ValueKey<String>(
+                                              'details_closed',
+                                            ),
+                                          )
+                                        : SizedBox(
+                                            height: double.infinity,
+                                            child: details,
+                                          ),
+                                  ),
+                                ),
                               ),
-                            ),
-                            // Progressive top fade scrim so scrolled thumbnails melt
-                            // softly behind the floating Liquid Glass tab strip & toolbar.
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              height: topChromeHeight + 28,
-                              child: IgnorePointer(
-                                child: DecoratedBox(
-                                  key: const Key('content_top_scroll_scrim'),
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: <Color>[
-                                        palette.canvasBackground.withValues(
-                                          alpha: 0.96,
-                                        ),
-                                        palette.canvasBackground.withValues(
-                                          alpha: 0.78,
-                                        ),
-                                        palette.canvasBackground.withValues(
-                                          alpha: 0.30,
-                                        ),
-                                        palette.canvasBackground.withValues(
-                                          alpha: 0.0,
-                                        ),
-                                      ],
-                                      stops: const <double>[
-                                        0.0,
-                                        0.48,
-                                        0.78,
-                                        1.0,
-                                      ],
+                              // Progressive top fade scrim so scrolled thumbnails melt
+                              // softly behind the floating Liquid Glass tab strip & toolbar.
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                height: topChromeHeight + GlassSpace.xxl,
+                                child: IgnorePointer(
+                                  child: DecoratedBox(
+                                    key: const Key('content_top_scroll_scrim'),
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: <Color>[
+                                          palette.canvasBackground.withValues(
+                                            alpha: 0.96,
+                                          ),
+                                          palette.canvasBackground.withValues(
+                                            alpha: 0.78,
+                                          ),
+                                          palette.canvasBackground.withValues(
+                                            alpha: 0.30,
+                                          ),
+                                          palette.canvasBackground.withValues(
+                                            alpha: 0.0,
+                                          ),
+                                        ],
+                                        stops: const <double>[
+                                          0.0,
+                                          0.48,
+                                          0.78,
+                                          1.0,
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                            // Tap-outside detector to close smart search popover cleanly.
-                            if (controller.searchPopoverOpen)
-                              Positioned.fill(
-                                child: GestureDetector(
-                                  key: const Key('search_popover_backdrop'),
-                                  behavior: HitTestBehavior.translucent,
-                                  onTap: _closeSearchPopover,
+                              // Tap-outside detector to close smart search popover cleanly.
+                              if (controller.searchPopoverOpen)
+                                Positioned.fill(
+                                  child: GestureDetector(
+                                    key: const Key('search_popover_backdrop'),
+                                    behavior: HitTestBehavior.translucent,
+                                    onTap: _closeSearchPopover,
+                                  ),
+                                ),
+                              // Floating Liquid Glass Tab Strip + Toolbar header stack.
+                              Positioned(
+                                top: GlassSpace.windowInset,
+                                left: tabStripLeftInset,
+                                right: GlassSpace.mdPlus,
+                                child: FocusTraversalOrder(
+                                  order: const NumericFocusOrder(1.5),
+                                  child: TabStrip(
+                                    tabs: controller.tabs,
+                                    activeTabIndex: controller.activeTabIndex,
+                                    canReopenClosedTab:
+                                        controller.canReopenClosedTab,
+                                    hostBridge: widget.hostBridge,
+                                    onSelectTab: controller.selectTab,
+                                    onNewTab: controller.newTab,
+                                    onCloseTab: controller.closeTab,
+                                    onDuplicateTab: controller.duplicateTab,
+                                    onReorderTab: controller.reorderTab,
+                                    onReopenClosedTab:
+                                        controller.reopenClosedTab,
+                                  ),
                                 ),
                               ),
-                            // Floating Liquid Glass Tab Strip + Toolbar header stack.
-                            Positioned(
-                              top: GlassSpace.windowInset,
-                              left: tabStripLeftInset,
-                              right: GlassSpace.mdPlus,
-                              child: FocusTraversalOrder(
-                                order: const NumericFocusOrder(1.5),
-                                child: TabStrip(
-                                  tabs: controller.tabs,
-                                  activeTabIndex: controller.activeTabIndex,
-                                  canReopenClosedTab:
-                                      controller.canReopenClosedTab,
-                                  hostBridge: widget.hostBridge,
-                                  onSelectTab: controller.selectTab,
-                                  onNewTab: controller.newTab,
-                                  onCloseTab: controller.closeTab,
-                                  onDuplicateTab: controller.duplicateTab,
-                                  onReorderTab: controller.reorderTab,
-                                  onReopenClosedTab: controller.reopenClosedTab,
+                              Positioned(
+                                top:
+                                    GlassSpace.windowInset +
+                                    TabStrip.height +
+                                    GlassSpace.xsPlus,
+                                left: GlassSpace.mdPlus,
+                                right: GlassSpace.mdPlus,
+                                child: FocusTraversalOrder(
+                                  order: const NumericFocusOrder(2),
+                                  child: GlassToolbar(
+                                    controller: controller,
+                                    hostBridge: widget.hostBridge,
+                                    searchController: _searchController,
+                                    searchFocusNode: _searchFocusNode,
+                                    onClearSearch: _clearSearch,
+                                    onSubmitSearch: _submitSearch,
+                                    onOpenCommandPalette: _toggleCommandPalette,
+                                    searchBarLink: _searchBarLink,
+                                  ),
                                 ),
                               ),
-                            ),
-                            Positioned(
-                              top:
-                                  GlassSpace.windowInset +
-                                  TabStrip.height +
-                                  GlassSpace.xsPlus,
-                              left: GlassSpace.mdPlus,
-                              right: GlassSpace.mdPlus,
-                              child: FocusTraversalOrder(
-                                order: const NumericFocusOrder(2),
-                                child: GlassToolbar(
-                                  controller: controller,
-                                  hostBridge: widget.hostBridge,
-                                  searchController: _searchController,
-                                  searchFocusNode: _searchFocusNode,
-                                  onClearSearch: _clearSearch,
-                                  onSubmitSearch: _submitSearch,
-                                  onOpenCommandPalette: _toggleCommandPalette,
-                                  searchBarLink: _searchBarLink,
-                                ),
-                              ),
-                            ),
-                            // Floating Liquid Glass smart search popover anchored
-                            // directly beneath the search bar.
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              child: CompositedTransformFollower(
-                                link: _searchBarLink,
-                                showWhenUnlinked: false,
-                                targetAnchor: Alignment.bottomLeft,
-                                offset: const Offset(0, GlassSpace.sm),
-                                child: AnimatedSwitcher(
-                                  duration: GlassMotion.surface,
-                                  reverseDuration: GlassMotion.fast,
-                                  transitionBuilder: (child, animation) =>
-                                      FadeTransition(
-                                        opacity: CurvedAnimation(
-                                          parent: animation,
-                                          curve: GlassMotion.surfaceFade,
-                                          reverseCurve: GlassMotion.exit,
-                                        ),
-                                        child: ScaleTransition(
-                                          alignment: Alignment.topLeft,
-                                          scale:
-                                              Tween<double>(
-                                                begin: GlassMotion.enterScale,
-                                                end: 1.0,
-                                              ).animate(
-                                                CurvedAnimation(
-                                                  parent: animation,
-                                                  curve: GlassMotion.spring,
-                                                  reverseCurve:
-                                                      GlassMotion.exit,
-                                                ),
+                              // Floating Liquid Glass smart search popover anchored
+                              // to the right edge of the search capsule so it never
+                              // clips off narrow/medium windows.
+                              Positioned(
+                                top: 0,
+                                left: 0,
+                                child: FocusTraversalOrder(
+                                  order: const NumericFocusOrder(2.5),
+                                  child: CompositedTransformFollower(
+                                    link: _searchBarLink,
+                                    showWhenUnlinked: false,
+                                    targetAnchor: Alignment.bottomRight,
+                                    followerAnchor: Alignment.topRight,
+                                    offset: const Offset(0, GlassSpace.sm),
+                                    child: AnimatedSwitcher(
+                                      duration: reduced
+                                          ? Duration.zero
+                                          : GlassMotion.surface,
+                                      reverseDuration: reduced
+                                          ? Duration.zero
+                                          : GlassMotion.fast,
+                                      transitionBuilder: (child, animation) =>
+                                          reduced
+                                          ? child
+                                          : FadeTransition(
+                                              opacity: CurvedAnimation(
+                                                parent: animation,
+                                                curve: GlassMotion.surfaceFade,
+                                                reverseCurve: GlassMotion.exit,
                                               ),
-                                          child: child,
-                                        ),
-                                      ),
-                                  child: controller.searchPopoverOpen
-                                      ? SearchPopover(
-                                          key: const ValueKey<String>(
-                                            'search_popover_open',
-                                          ),
-                                          controller: controller,
-                                          hostBridge: widget.hostBridge,
-                                          searchController: _searchController,
-                                          onApplyQuery: (q) =>
-                                              _applySearchQuery(
-                                                q,
-                                                saveHistory: q.isNotEmpty,
+                                              child: ScaleTransition(
+                                                alignment: Alignment.topRight,
+                                                scale:
+                                                    Tween<double>(
+                                                      begin: GlassMotion
+                                                          .enterScale,
+                                                      end: 1.0,
+                                                    ).animate(
+                                                      CurvedAnimation(
+                                                        parent: animation,
+                                                        curve:
+                                                            GlassMotion.spring,
+                                                        reverseCurve:
+                                                            GlassMotion.exit,
+                                                      ),
+                                                    ),
+                                                child: child,
                                               ),
-                                          onClose: _closeSearchPopover,
-                                        )
-                                      : const SizedBox.shrink(
-                                          key: ValueKey<String>(
-                                            'search_popover_closed',
-                                          ),
-                                        ),
+                                            ),
+                                      child: controller.searchPopoverOpen
+                                          ? SearchPopover(
+                                              key: const ValueKey<String>(
+                                                'search_popover_open',
+                                              ),
+                                              controller: controller,
+                                              hostBridge: widget.hostBridge,
+                                              searchController:
+                                                  _searchController,
+                                              onApplyQuery: (q) =>
+                                                  _applySearchQuery(
+                                                    q,
+                                                    saveHistory: q.isNotEmpty,
+                                                  ),
+                                              onClose: _closeSearchPopover,
+                                            )
+                                          : const SizedBox.shrink(
+                                              key: ValueKey<String>(
+                                                'search_popover_closed',
+                                              ),
+                                            ),
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                            Positioned(
-                              left: GlassSpace.lg,
-                              right: details == null
-                                  ? GlassSpace.lg
-                                  : _detailsInset + GlassSpace.xs,
-                              bottom: GlassSpace.lg,
-                              child: Align(
-                                alignment: Alignment.bottomRight,
-                                child: FloatingHud(
-                                  controller: controller,
-                                  hostBridge: widget.hostBridge,
-                                  onOpenTaskPanel: _openTasks,
+                              Positioned(
+                                left: GlassSpace.lg,
+                                right: details == null
+                                    ? GlassSpace.lg
+                                    : _detailsInset + GlassSpace.xs,
+                                bottom: GlassSpace.lg,
+                                child: FocusTraversalOrder(
+                                  order: const NumericFocusOrder(5),
+                                  child: Align(
+                                    alignment: Alignment.bottomRight,
+                                    child: FloatingHud(
+                                      controller: controller,
+                                      hostBridge: widget.hostBridge,
+                                      onOpenTaskPanel: _openTasks,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            ),
-                            // Drop-target visual highlight overlay when files
-                            // are dropped from Finder.
-                            if (_dropHighlightVisible)
+                              // Drop-target visual highlight overlay when files
+                              // are dropped from Finder.
                               Positioned.fill(
-                                child: _DropTargetHighlightOverlay(
-                                  key: const Key('drop_target_overlay'),
-                                  fileCount: _droppedFileCount,
-                                  destinationLabel: currentLocationName,
-                                  topChromeHeight: topChromeHeight,
-                                  palette: palette,
-                                  hostBridge: widget.hostBridge,
+                                child: IgnorePointer(
+                                  ignoring: !_dropHighlightVisible,
+                                  child: AnimatedSwitcher(
+                                    duration: reduced
+                                        ? Duration.zero
+                                        : GlassMotion.base,
+                                    child: _dropHighlightVisible
+                                        ? _DropTargetHighlightOverlay(
+                                            key: const Key(
+                                              'drop_target_overlay',
+                                            ),
+                                            fileCount: _droppedFileCount,
+                                            destinationLabel:
+                                                currentLocationName,
+                                            topChromeHeight: topChromeHeight,
+                                            palette: palette,
+                                            hostBridge: widget.hostBridge,
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
                                 ),
                               ),
-                          ],
-                        ),
-                      ),
-                      if (controller.previewPanelOpen &&
-                          controller.activeSection == WorkspaceSection.browser)
-                        FocusTraversalOrder(
-                          order: const NumericFocusOrder(4),
-                          child: PreviewPanel(
-                            controller: controller,
-                            hostBridge: widget.hostBridge,
-                            onOpenBulkRename: _openBulkRenameDialog,
-                            maxWidth: _previewMaxWidth(context, controller),
+                            ],
                           ),
                         ),
-                    ],
+                        if (controller.previewPanelOpen &&
+                            controller.activeSection ==
+                                WorkspaceSection.browser)
+                          FocusTraversalOrder(
+                            order: const NumericFocusOrder(4),
+                            child: PreviewPanel(
+                              controller: controller,
+                              hostBridge: widget.hostBridge,
+                              onOpenBulkRename: _openBulkRenameDialog,
+                              maxWidth: _previewMaxWidth(context, controller),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-                // Spring-animated modal overlay with blurred scrim for Settings / Sheets.
+                // Spring-animated modal overlay with blurred scrim, BlockSemantics,
+                // closed-loop focus trapping, and focus restoration.
                 Positioned.fill(
-                  child: AnimatedSwitcher(
-                    duration: GlassMotion.slow,
-                    reverseDuration: GlassMotion.base,
-                    transitionBuilder: (child, animation) {
-                      return FadeTransition(
-                        opacity: CurvedAnimation(
-                          parent: animation,
-                          curve: GlassMotion.standard,
-                          reverseCurve: GlassMotion.exit,
-                        ),
-                        child: child,
-                      );
-                    },
-                    child: activeModal != null
-                        ? _ModalScrim(
+                  child: GlassModalHost(
+                    modal: activeModal != null
+                        ? GlassModalScrim(
                             key: ValueKey<String>(modalKey),
                             semanticLabel: modalSemanticLabel,
                             onDismiss: modalDismiss!,
                             child: activeModal,
                           )
-                        : const SizedBox.shrink(
-                            key: ValueKey<String>('modal_none'),
-                          ),
+                        : null,
                   ),
                 ),
                 // Above the modal so the modal's State and draft survive.
-                if (pendingConflict != null)
-                  Positioned.fill(
-                    child: _ModalScrim(
-                      key: ObjectKey(pendingConflict.answer),
-                      semanticLabel: 'Name conflict dialog',
-                      onDismiss: () => _answerConflict(null),
-                      child: ConflictDialog(
-                        hostBridge: widget.hostBridge,
-                        name: pendingConflict.conflict.name,
-                        existingIsFolder:
-                            pendingConflict.conflict.existingIsFolder,
-                        remaining: pendingConflict.conflict.remaining,
-                        onChoose: (action, all) =>
-                            _answerConflict((action: action, applyToAll: all)),
-                        onCancel: () => _answerConflict(null),
-                      ),
-                    ),
+                Positioned.fill(
+                  child: GlassModalHost(
+                    modal: pendingConflict != null
+                        ? GlassModalScrim(
+                            key: ObjectKey(pendingConflict.answer),
+                            semanticLabel: 'Name conflict dialog',
+                            onDismiss: () => _answerConflict(null),
+                            child: ConflictDialog(
+                              hostBridge: widget.hostBridge,
+                              name: pendingConflict.conflict.name,
+                              existingIsFolder:
+                                  pendingConflict.conflict.existingIsFolder,
+                              remaining: pendingConflict.conflict.remaining,
+                              onChoose: (action, all) => _answerConflict((
+                                action: action,
+                                applyToAll: all,
+                              )),
+                              onCancel: () => _answerConflict(null),
+                            ),
+                          )
+                        : null,
                   ),
-                // Toasts paint over every modal so errors stay readable, but
-                // let clicks through to the modal's own controls.
-                Positioned(
-                  left: controller.sidebarCollapsed
-                      ? GlassSpace.lg
-                      : controller.sidebarWidth + GlassSpace.lg,
-                  bottom: GlassSpace.lg,
-                  child: IgnorePointer(
-                    ignoring: activeModal != null || pendingConflict != null,
-                    child: ValueListenableBuilder<List<GalleryToast>>(
-                      valueListenable: controller.app.toasts,
-                      builder: (context, toasts, _) => _ToastStack(
-                        toasts: toasts,
-                        palette: palette,
-                        onDismiss: controller.dismissToast,
-                        onAction: controller.runToastAction,
+                ),
+                // Toasts paint over every modal so errors stay readable, avoiding
+                // collision with FloatingHud on narrow/medium windows.
+                ValueListenableBuilder<bool>(
+                  valueListenable: controller.app.hudVisible,
+                  builder: (context, hudVisible, child) {
+                    final toastLeft = controller.sidebarCollapsed
+                        ? GlassSpace.lg
+                        : effectiveSidebarWidth + GlassSpace.lg;
+                    final narrowForBoth =
+                        hudVisible && (windowWidth - toastLeft) < 820;
+                    return Positioned(
+                      left: toastLeft,
+                      right: hudVisible && !narrowForBoth
+                          ? 384 + GlassSpace.xl
+                          : GlassSpace.lg,
+                      bottom: narrowForBoth ? 136.0 : GlassSpace.lg,
+                      child: child!,
+                    );
+                  },
+                  child: FocusTraversalOrder(
+                    order: const NumericFocusOrder(6),
+                    child: IgnorePointer(
+                      ignoring: activeModal != null || pendingConflict != null,
+                      child: ValueListenableBuilder<List<GalleryToast>>(
+                        valueListenable: controller.app.toasts,
+                        builder: (context, toasts, _) => _ToastStack(
+                          toasts: toasts,
+                          palette: palette,
+                          onDismiss: controller.dismissToast,
+                          onAction: controller.runToastAction,
+                        ),
                       ),
                     ),
                   ),
@@ -1620,12 +1779,7 @@ class _DropTargetHighlightOverlay extends StatelessWidget {
                       const SizedBox(width: GlassSpace.smPlus),
                       Text(
                         label,
-                        style: TextStyle(
-                          fontFamily: DriveGlassTheme.displayFont,
-                          fontSize: GlassType.title,
-                          fontWeight: FontWeight.w600,
-                          color: palette.textPrimary,
-                        ),
+                        style: GlassText.title(color: palette.textPrimary),
                       ),
                     ],
                   ),
@@ -1647,6 +1801,7 @@ class _GalleryContentGrid extends StatefulWidget {
     required this.topChromeHeight,
     required this.controller,
     required this.hostBridge,
+    required this.keyboardFocusEpoch,
     required this.onClearSearch,
     required this.onChooseThumbnail,
     required this.onOpenBulkRename,
@@ -1659,6 +1814,7 @@ class _GalleryContentGrid extends StatefulWidget {
   final double topChromeHeight;
   final GalleryController controller;
   final HostPlatformBridge hostBridge;
+  final ValueListenable<int> keyboardFocusEpoch;
   final VoidCallback onClearSearch;
   final ValueChanged<DriveFile> onChooseThumbnail;
   final VoidCallback onOpenBulkRename;
@@ -1816,16 +1972,23 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
             videoCrossAxisCount;
         final videoThumbHeight = actualVideoCardWidth * 9 / 16;
         final hasAnyTags = controller.browser.anyFileHasTags;
-        final videoMetaHeight =
+        final textScaleFactor = math.max(
+          1.0,
+          MediaQuery.textScalerOf(context).scale(GlassType.body) /
+              GlassType.body,
+        );
+        final rawVideoMetaHeight =
             (showFolderPath ? density.metaHeightWithPath : density.metaHeight) +
             (hasAnyTags ? 22.0 : 0.0);
+        final videoMetaHeight =
+            density.metaInset * 2 +
+            (rawVideoMetaHeight - density.metaInset * 2) * textScaleFactor;
+        final folderMetaHeight =
+            density.metaInset * 2 + 22.0 * textScaleFactor;
         final videoCardExtent =
             videoThumbHeight +
             (mixed && subfolders.isNotEmpty
-                ? math.max(
-                    videoMetaHeight,
-                    SubfolderMosaicCard.metaHeightFor(density),
-                  )
+                ? math.max(videoMetaHeight, folderMetaHeight)
                 : videoMetaHeight);
 
         if (controller.viewMode != GalleryViewMode.list) {
@@ -1840,8 +2003,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
             (availableWidth - gridSpacing * (folderCrossAxisCount - 1)) /
             folderCrossAxisCount;
         final folderCardExtent =
-            (actualFolderCardWidth * 9 / 16) +
-            SubfolderMosaicCard.metaHeightFor(density);
+            (actualFolderCardWidth * 9 / 16) + folderMetaHeight;
 
         final selection = controller.selection;
         final listMode = controller.viewMode == GalleryViewMode.list;
@@ -1938,61 +2100,99 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                     ),
                     ListenableBuilder(
                       listenable: controller.app,
-                      builder: (context, _) =>
-                          !controller.hasActionableRecoveryBanner
-                          ? const SliverToBoxAdapter()
-                          : SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  horizontalPadding,
-                                  0,
-                                  horizontalPadding,
-                                  GlassSpace.mdPlus,
-                                ),
-                                child: _RecoveryBanner(
-                                  controller: controller,
-                                  palette: palette,
-                                ),
-                              ),
-                            ),
+                      builder: (context, _) {
+                        final reduced = MotionScope.isReduced(context);
+                        return SliverToBoxAdapter(
+                          child: AnimatedSize(
+                            duration: reduced ? Duration.zero : GlassMotion.base,
+                            curve: GlassMotion.standard,
+                            alignment: Alignment.topCenter,
+                            child: !controller.hasActionableRecoveryBanner
+                                ? const SizedBox.shrink()
+                                : Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      horizontalPadding,
+                                      0,
+                                      horizontalPadding,
+                                      GlassSpace.mdPlus,
+                                    ),
+                                    child: _RecoveryBanner(
+                                      controller: controller,
+                                      palette: palette,
+                                    ),
+                                  ),
+                          ),
+                        );
+                      },
                     ),
                     ListenableBuilder(
                       listenable: controller.app,
-                      builder: (context, _) => controller.loadError == null
-                          ? const SliverToBoxAdapter()
-                          : SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  horizontalPadding,
-                                  0,
-                                  horizontalPadding,
-                                  GlassSpace.mdPlus,
-                                ),
-                                child: Container(
-                                  padding: const EdgeInsets.all(GlassSpace.md),
-                                  decoration: BoxDecoration(
-                                    color: palette.statusRed.withValues(
-                                      alpha: 0.12,
-                                    ),
-                                    borderRadius: BorderRadius.circular(
-                                      GlassRadii.menu,
-                                    ),
-                                    border: Border.all(
-                                      color: palette.statusRed.withValues(
-                                        alpha: 0.35,
+                      builder: (context, _) {
+                        final reduced = MotionScope.isReduced(context);
+                        final err = controller.loadError;
+                        return SliverToBoxAdapter(
+                          child: AnimatedSize(
+                            duration: reduced ? Duration.zero : GlassMotion.base,
+                            curve: GlassMotion.standard,
+                            alignment: Alignment.topCenter,
+                            child: err == null
+                                ? const SizedBox.shrink()
+                                : Semantics(
+                                    liveRegion: true,
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        horizontalPadding,
+                                        0,
+                                        horizontalPadding,
+                                        GlassSpace.mdPlus,
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(
+                                          GlassSpace.md,
+                                        ),
+                                        decoration: ShapeDecoration(
+                                          color: palette.statusRed.withValues(
+                                            alpha: 0.12,
+                                          ),
+                                          shape: RoundedSuperellipseBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              GlassRadii.menu,
+                                            ),
+                                            side: BorderSide(
+                                              color: palette.statusRed
+                                                  .withValues(alpha: 0.35),
+                                              width: GlassControl.hairline,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: <Widget>[
+                                            ExcludeSemantics(
+                                              child: Icon(
+                                                Icons.error_outline_rounded,
+                                                size: 16,
+                                                color: palette.statusRed,
+                                              ),
+                                            ),
+                                            const SizedBox(
+                                              width: GlassSpace.sm,
+                                            ),
+                                            Expanded(
+                                              child: Text(
+                                                err,
+                                                style: GlassText.body(
+                                                  color: palette.statusRed,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
-                                  child: Text(
-                                    controller.loadError!,
-                                    style: TextStyle(
-                                      fontSize: GlassType.body,
-                                      color: palette.statusRed,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
+                          ),
+                        );
+                      },
                     ),
                     if (showSkeleton)
                       SliverPadding(
@@ -2053,6 +2253,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                   listenable: Listenable.merge(<Listenable>[
                                     controller.app.genericFolderArt,
                                     controller.app.genericArtFolderIds,
+                                    widget.keyboardFocusEpoch,
                                   ]),
                                   builder: (context, _) => SubfolderMosaicCard(
                                     key: Key('subfolder_card_${folder.id}'),
@@ -2070,6 +2271,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                     targetCardWidth: actualFolderCardWidth,
                                     hostBridge: hostBridge,
                                     selected: selection.contains(folder.id),
+                                    isFocusedItem: selection.focus == folder.id,
+                                    keyboardFocusEpoch:
+                                        widget.keyboardFocusEpoch.value,
                                     onSelect: () => _clickWithModifiers(
                                       controller,
                                       folder.id,

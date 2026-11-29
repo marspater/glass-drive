@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,7 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/drive_models.dart';
 import '../state/file_selection.dart';
 import '../theme/drive_glass_theme.dart';
+import '../utils/formatters.dart';
 import 'glass_controls.dart';
+import 'motion_scope.dart';
 import 'rubber_band.dart';
 
 /// Short kind label for the Kind column: the extension, else the mime subtype.
@@ -19,16 +24,6 @@ String fileKindLabel(DriveFile f) {
   return sub.substring(sub.lastIndexOf('.') + 1).toUpperCase();
 }
 
-const _months = <String>[
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', //
-];
-
-String _modified(String iso) {
-  final t = DateTime.tryParse(iso)?.toLocal();
-  return t == null ? '' : '${_months[t.month - 1]} ${t.day}, ${t.year}';
-}
-
 IconData _iconFor(DriveFile f) => switch (f) {
   DriveFile(isFolder: true) => Icons.folder_rounded,
   DriveFile(isVideo: true) => Icons.movie_rounded,
@@ -38,7 +33,7 @@ IconData _iconFor(DriveFile f) => switch (f) {
   _ => Icons.description_rounded,
 };
 
-/// One row per file, fixed [rowHeight]. Takes plain data and callbacks.
+/// One row per file, scaled to fit the current text scaler.
 class FileListView extends StatelessWidget {
   const FileListView({
     super.key,
@@ -52,6 +47,7 @@ class FileListView extends StatelessWidget {
     this.controller,
     this.asSliver = false,
     this.rowExtent = rowHeight,
+    this.keyboardFocusEpoch = 0,
   });
 
   static const double rowHeight = 36;
@@ -77,15 +73,27 @@ class FileListView extends StatelessWidget {
   /// folder cards above them too ([controller] is then unused).
   final bool asSliver;
 
-  Widget _item(BuildContext context, int i) {
+  /// Incremented by the shell on keyboard arrow navigation so the newly
+  /// focused item syncs keyboard focus and scrolls into view.
+  final int keyboardFocusEpoch;
+
+  double _scaledRowExtent(BuildContext context) {
+    final textScaler = MediaQuery.textScalerOf(context);
+    final scaledLine = textScaler.scale(GlassType.body);
+    return math.max(rowExtent, scaledLine + GlassSpace.lg);
+  }
+
+  Widget _item(BuildContext context, int i, double effectiveExtent) {
     final f = files[i];
     return RubberBandItem(
       key: ValueKey<String>(f.id),
       id: f.id,
       child: _Row(
         file: f,
-        height: rowExtent,
+        height: effectiveExtent,
         selected: selection.contains(f.id),
+        isFocusedItem: selection.focus == f.id,
+        keyboardFocusEpoch: keyboardFocusEpoch,
         onTap: () => _tap(f),
         onOpen: () => onOpen(f),
         onFocusSelect: () {
@@ -103,6 +111,7 @@ class FileListView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final effectiveExtent = _scaledRowExtent(context);
     final header = _Header(sort: sort, onSortChanged: onSortChanged);
     if (asSliver) {
       return SliverMainAxisGroup(
@@ -111,9 +120,9 @@ class FileListView extends StatelessWidget {
           ListenableBuilder(
             listenable: selection,
             builder: (context, _) => SliverFixedExtentList(
-              itemExtent: rowExtent,
+              itemExtent: effectiveExtent,
               delegate: SliverChildBuilderDelegate(
-                _item,
+                (context, i) => _item(context, i, effectiveExtent),
                 childCount: files.length,
               ),
             ),
@@ -129,9 +138,9 @@ class FileListView extends StatelessWidget {
             listenable: selection,
             builder: (context, _) => ListView.builder(
               controller: controller,
-              itemExtent: rowExtent,
+              itemExtent: effectiveExtent,
               itemCount: files.length,
-              itemBuilder: _item,
+              itemBuilder: (context, i) => _item(context, i, effectiveExtent),
             ),
           ),
         ),
@@ -177,6 +186,10 @@ class _Header extends StatelessWidget {
     final cell = GlassPressable(
       key: Key('list_header_${label.toLowerCase()}'),
       tooltip: 'Sort by $label',
+      semanticLabel: active
+          ? 'Sort by $label, ${sort == first ? 'ascending' : 'descending'}'
+          : 'Sort by $label',
+      excludeChildSemantics: true,
       pressScale: 1,
       onTap: () => onSortChanged(sort == first ? second : first),
       builder: (_, hovered, _) => Row(
@@ -184,14 +197,16 @@ class _Header extends StatelessWidget {
             ? MainAxisAlignment.end
             : MainAxisAlignment.start,
         children: <Widget>[
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: GlassType.caption,
-              fontWeight: FontWeight.w600,
-              color: active || hovered
-                  ? palette.textPrimary
-                  : palette.textSecondary,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GlassText.captionStrong(
+                color: active || hovered
+                    ? palette.textPrimary
+                    : palette.textSecondary,
+              ),
             ),
           ),
           if (active)
@@ -214,8 +229,11 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     return Container(
-      height: FileListView.headerHeight,
-      padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
+      constraints: const BoxConstraints(minHeight: FileListView.headerHeight),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.md,
+        vertical: GlassSpace.xxs,
+      ),
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
@@ -273,6 +291,8 @@ class _Row extends StatefulWidget {
     required this.file,
     required this.height,
     required this.selected,
+    required this.isFocusedItem,
+    required this.keyboardFocusEpoch,
     required this.onTap,
     required this.onOpen,
     required this.onFocusSelect,
@@ -283,6 +303,8 @@ class _Row extends StatefulWidget {
   final DriveFile file;
   final double height;
   final bool selected;
+  final bool isFocusedItem;
+  final int keyboardFocusEpoch;
   final VoidCallback onTap;
   final VoidCallback onOpen;
   final VoidCallback onFocusSelect;
@@ -302,6 +324,34 @@ class _RowState extends State<_Row> {
   bool _dragged = false;
   final FocusNode _focusNode = FocusNode();
   bool _focusFromPointer = false;
+
+  @override
+  void didUpdateWidget(covariant _Row oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final navigatedHere =
+        widget.isFocusedItem &&
+        (widget.keyboardFocusEpoch != oldWidget.keyboardFocusEpoch ||
+            (!oldWidget.isFocusedItem && widget.keyboardFocusEpoch > 0));
+    if (navigatedHere) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.isFocusedItem) return;
+        if (!_focusNode.hasFocus) {
+          _focusFromPointer = true;
+          _focusNode.requestFocus();
+        }
+        unawaited(
+          Scrollable.ensureVisible(
+            context,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            duration: MotionScope.isReduced(context)
+                ? Duration.zero
+                : GlassMotion.fast,
+            curve: GlassMotion.standard,
+          ),
+        );
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -340,13 +390,28 @@ class _RowState extends State<_Row> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
     final f = widget.file;
-    final secondary = TextStyle(
-      fontSize: GlassType.callout,
+    final kind = fileKindLabel(f);
+    final sizeText = f.size > 0 ? f.formattedSize : '—';
+    final modifiedText = formatIsoDate(f.modifiedTime);
+    final secondary = GlassText.callout(
       color: palette.textSecondary,
+      tabular: true,
     );
+    final semanticSummary = <String>[
+      f.name,
+      kind,
+      if (f.size > 0) f.formattedSize,
+      if (modifiedText.isNotEmpty) 'Modified $modifiedText',
+    ].join(', ');
+
     return Semantics(
+      button: true,
       selected: widget.selected,
+      label: semanticSummary,
+      onTap: widget.onTap,
+      excludeSemantics: true,
       child: Focus(
         focusNode: _focusNode,
         onFocusChange: (focused) {
@@ -371,7 +436,9 @@ class _RowState extends State<_Row> {
               onSecondaryTapDown: widget.onContextMenu == null
                   ? null
                   : (d) => widget.onContextMenu!(d.globalPosition),
-              child: Container(
+              child: AnimatedContainer(
+                duration: reduced ? Duration.zero : GlassMotion.fast,
+                curve: GlassMotion.standard,
                 height: widget.height,
                 padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
                 decoration: BoxDecoration(
@@ -382,7 +449,10 @@ class _RowState extends State<_Row> {
                       : null,
                   borderRadius: BorderRadius.circular(GlassRadii.small),
                   border: _focused
-                      ? Border.all(color: palette.accent, width: 2)
+                      ? Border.all(
+                          color: palette.accent,
+                          width: GlassControl.focusRing,
+                        )
                       : null,
                 ),
                 child: LayoutBuilder(
@@ -403,22 +473,26 @@ class _RowState extends State<_Row> {
                             f.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: GlassType.body,
-                              color: palette.textPrimary,
-                            ),
+                            style: GlassText.body(color: palette.textPrimary),
                           ),
                         ),
                         if (showKind)
                           SizedBox(
                             width: _kindWidth,
-                            child: Text(fileKindLabel(f), style: secondary),
+                            child: Text(
+                              kind,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: secondary,
+                            ),
                           ),
                         if (showSize)
                           SizedBox(
                             width: _sizeWidth,
                             child: Text(
-                              f.size > 0 ? f.formattedSize : '—',
+                              sizeText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               textAlign: TextAlign.end,
                               style: secondary,
                             ),
@@ -428,7 +502,9 @@ class _RowState extends State<_Row> {
                           SizedBox(
                             width: _modifiedWidth,
                             child: Text(
-                              _modified(f.modifiedTime),
+                              modifiedText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: secondary,
                             ),
                           ),

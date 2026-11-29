@@ -65,6 +65,7 @@ abstract class HostPlatformBridge {
     required GlassVariant variant,
     required BorderRadius borderRadius,
     Brightness? brightness,
+    bool elevated = false,
     Widget? child,
   });
 }

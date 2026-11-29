@@ -8,6 +8,7 @@ import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
+import 'motion_scope.dart';
 import 'thumbnail_image.dart';
 
 /// One candidate frame shown in the 5-frame strip of [CustomThumbnailSheet].
@@ -281,10 +282,6 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     }
   }
 
-  void _applyIfReady() {
-    if (_selectedImagePath != null && !_applying) unawaited(_apply());
-  }
-
   Future<void> _apply() async {
     final path = _selectedImagePath;
     if (path == null || path.isEmpty || _applying) return;
@@ -352,6 +349,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
     final file = widget.file;
     final score = _score;
     final hasDuration = file.isVideo && file.durationMs > 0;
@@ -361,8 +359,6 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
-        const SingleActivator(LogicalKeyboardKey.enter): _applyIfReady,
-        const SingleActivator(LogicalKeyboardKey.numpadEnter): _applyIfReady,
       },
       child: Focus(
         autofocus: true,
@@ -389,13 +385,13 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              Text(
-                                'Choose Thumbnail',
-                                style: TextStyle(
-                                  fontFamily: DriveGlassTheme.displayFont,
-                                  fontSize: GlassType.title,
-                                  fontWeight: FontWeight.w600,
-                                  color: palette.textPrimary,
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  'Choose Thumbnail',
+                                  style: GlassText.title(
+                                    color: palette.textPrimary,
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: GlassSpace.xxs),
@@ -403,8 +399,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                 file.name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: GlassType.callout,
+                                style: GlassText.callout(
                                   color: palette.textSecondary,
                                 ),
                               ),
@@ -416,6 +411,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                           icon: Icons.close_rounded,
                           chip: true,
                           borderless: true,
+                          action: true,
                           tooltip: 'Close (Esc)',
                           onTap: widget.onClose,
                         ),
@@ -430,18 +426,28 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                             // Preview + quality summary (stacks vertically on narrow widths)
                             LayoutBuilder(
                               builder: (context, constraints) {
-                                final preview = ClipRRect(
-                                  borderRadius: BorderRadius.circular(
-                                    GlassRadii.menu,
+                                final preview = ClipPath(
+                                  clipper: ShapeBorderClipper(
+                                    shape: RoundedSuperellipseBorder(
+                                      borderRadius: BorderRadius.circular(
+                                        GlassRadii.menu,
+                                      ),
+                                    ),
                                   ),
                                   child: AspectRatio(
                                     aspectRatio: 16 / 9,
-                                    child: _buildPreviewImage(palette),
+                                    child: AnimatedSwitcher(
+                                      duration: reduced
+                                          ? Duration.zero
+                                          : GlassMotion.fast,
+                                      child: _buildPreviewImage(palette),
+                                    ),
                                   ),
                                 );
                                 final qualityCard = _buildQualityCard(
                                   palette,
                                   score,
+                                  reduced,
                                 );
                                 if (constraints.maxWidth < 440) {
                                   return Column(
@@ -471,10 +477,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                 Expanded(
                                   child: Text(
                                     'CANDIDATE FRAMES',
-                                    style: TextStyle(
-                                      fontSize: GlassType.caption,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: 0.7,
+                                    style: GlassText.overline(
                                       color: palette.textTertiary,
                                     ),
                                   ),
@@ -483,6 +486,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                   GlassPill(
                                     key: const Key('thumb_sample_frames'),
                                     chip: true,
+                                    action: true,
                                     icon: Icons.auto_awesome_rounded,
                                     label: _sampling
                                         ? 'Sampling…'
@@ -506,6 +510,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                       key: Key('thumb_candidate_$i'),
                                       candidate: _candidates[i],
                                       selected: _selectedCandidateIndex == i,
+                                      sampling: _sampling,
                                       palette: palette,
                                       timeLabel: _formatMs(
                                         _candidates[i].timestampMs,
@@ -520,10 +525,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                               const SizedBox(height: GlassSpace.lg),
                               Text(
                                 'TIMESTAMP SCRUBBER',
-                                style: TextStyle(
-                                  fontSize: GlassType.caption,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.7,
+                                style: GlassText.overline(
                                   color: palette.textTertiary,
                                 ),
                               ),
@@ -535,12 +537,10 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                       Text(
                                         _formatMs(clampedScrub.round()),
                                         key: const Key('thumb_scrub_time'),
-                                        style: DriveGlassTheme.tabularStyle
-                                            .copyWith(
-                                              fontSize: GlassType.callout,
-                                              fontWeight: FontWeight.w600,
-                                              color: palette.textPrimary,
-                                            ),
+                                        style: GlassText.calloutStrong(
+                                          color: palette.textPrimary,
+                                          tabular: true,
+                                        ),
                                       ),
                                       Expanded(
                                         child: Semantics(
@@ -562,17 +562,17 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                       ),
                                       Text(
                                         _formatMs(file.durationMs),
-                                        style: DriveGlassTheme.tabularStyle
-                                            .copyWith(
-                                              fontSize: GlassType.caption,
-                                              color: palette.textTertiary,
-                                            ),
+                                        style: GlassText.caption(
+                                          color: palette.textTertiary,
+                                          tabular: true,
+                                        ),
                                       ),
                                     ],
                                   );
                                   final extractButton = GlassPill(
                                     key: const Key('thumb_extract_frame'),
                                     chip: true,
+                                    action: true,
                                     icon: Icons.camera_alt_outlined,
                                     label: _extracting
                                         ? 'Extracting…'
@@ -623,10 +623,12 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                               ),
                               child: Row(
                                 children: <Widget>[
-                                  Icon(
-                                    Icons.image_outlined,
-                                    size: 18,
-                                    color: palette.textSecondary,
+                                  ExcludeSemantics(
+                                    child: Icon(
+                                      Icons.image_outlined,
+                                      size: 18,
+                                      color: palette.textSecondary,
+                                    ),
                                   ),
                                   const SizedBox(width: GlassSpace.smPlus),
                                   Expanded(
@@ -636,18 +638,16 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                       children: <Widget>[
                                         Text(
                                           'Custom Image',
-                                          style: TextStyle(
-                                            fontSize: GlassType.callout,
-                                            fontWeight: FontWeight.w600,
+                                          style: GlassText.calloutStrong(
                                             color: palette.textPrimary,
                                           ),
                                         ),
                                         Text(
-                                          _selectedLabel ?? 'Pick any JPEG or PNG image from disk',
+                                          _selectedLabel ??
+                                              'Pick any JPEG or PNG image from disk',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: GlassType.caption,
+                                          style: GlassText.caption(
                                             color: palette.textSecondary,
                                           ),
                                         ),
@@ -657,6 +657,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                   const SizedBox(width: GlassSpace.sm),
                                   GlassPill(
                                     key: const Key('thumb_pick_image'),
+                                    action: true,
                                     icon: Icons.folder_open_rounded,
                                     label: 'Choose Image…',
                                     onTap: widget.onPickCustomImage == null
@@ -668,12 +669,14 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                             ),
                             if (_statusMessage != null) ...<Widget>[
                               const SizedBox(height: GlassSpace.sm),
-                              Text(
-                                _statusMessage!,
-                                key: const Key('thumb_status_message'),
-                                style: TextStyle(
-                                  fontSize: GlassType.caption,
-                                  color: palette.textSecondary,
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _statusMessage!,
+                                  key: const Key('thumb_status_message'),
+                                  style: GlassText.caption(
+                                    color: palette.textSecondary,
+                                  ),
                                 ),
                               ),
                             ],
@@ -689,6 +692,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                           key: const Key('thumb_cancel'),
                           label: 'Cancel',
                           borderless: true,
+                          action: true,
                           onTap: widget.onClose,
                         ),
                         const SizedBox(width: GlassSpace.sm),
@@ -733,6 +737,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
       );
     }
     return ThumbnailImage(
+      key: const ValueKey<String>('current_thumb'),
       thumbsDirPath: widget.thumbsDirPath,
       videoId: widget.file.id,
       hasThumb: widget.file.hasThumb,
@@ -741,7 +746,11 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     );
   }
 
-  Widget _buildQualityCard(DriveGlassPalette palette, double? score) {
+  Widget _buildQualityCard(
+    DriveGlassPalette palette,
+    double? score,
+    bool reduced,
+  ) {
     final pct = score == null ? null : (score.clamp(0.0, 1.0) * 100).round();
     final color = score == null
         ? palette.textTertiary
@@ -770,12 +779,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
               children: <Widget>[
                 Text(
                   'QUALITY SCORE',
-                  style: TextStyle(
-                    fontSize: GlassType.micro,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.6,
-                    color: palette.textTertiary,
-                  ),
+                  style: GlassText.overline(color: palette.textTertiary),
                 ),
                 const Spacer(),
                 Container(
@@ -787,14 +791,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                     color: color.withValues(alpha: 0.16),
                     borderRadius: BorderRadius.circular(GlassRadii.pill),
                   ),
-                  child: Text(
-                    grade,
-                    style: TextStyle(
-                      fontSize: GlassType.micro,
-                      fontWeight: FontWeight.w600,
-                      color: color,
-                    ),
-                  ),
+                  child: Text(grade, style: GlassText.micro(color: color)),
                 ),
               ],
             ),
@@ -802,11 +799,10 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
             Text(
               pct == null ? '—' : '$pct / 100',
               key: const Key('thumb_quality_score_text'),
-              style: DriveGlassTheme.tabularStyle.copyWith(
-                fontFamily: DriveGlassTheme.displayFont,
-                fontSize: GlassType.headline,
-                fontWeight: FontWeight.w700,
+              style: GlassText.headline(
                 color: palette.textPrimary,
+                weight: FontWeight.w700,
+                tabular: true,
               ),
             ),
             if (score != null) ...<Widget>[
@@ -819,10 +815,20 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                     fit: StackFit.expand,
                     children: <Widget>[
                       ColoredBox(color: palette.controlHoverSurface),
-                      FractionallySizedBox(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: score.clamp(0.0, 1.0),
-                        child: ColoredBox(color: color),
+                      TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: score.clamp(0.0, 1.0)),
+                        duration: reduced ? Duration.zero : GlassMotion.slow,
+                        curve: GlassMotion.standard,
+                        builder: (context, value, _) => FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: value,
+                          child: AnimatedContainer(
+                            duration: reduced
+                                ? Duration.zero
+                                : GlassMotion.base,
+                            color: color,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -835,10 +841,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                 _reason!,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: GlassType.caption,
-                  color: palette.textSecondary,
-                ),
+                style: GlassText.caption(color: palette.textSecondary),
               ),
             ],
             if (score == null && widget.onScoreCurrent != null) ...<Widget>[
@@ -846,6 +849,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
               GlassPill(
                 key: const Key('thumb_score_now'),
                 chip: true,
+                action: true,
                 icon: Icons.analytics_outlined,
                 label: _scoring ? 'Scoring…' : 'Score Current',
                 onTap: _scoring ? null : _scoreCurrent,
@@ -863,6 +867,7 @@ class _CandidateTile extends StatelessWidget {
     super.key,
     required this.candidate,
     required this.selected,
+    required this.sampling,
     required this.palette,
     required this.timeLabel,
     required this.onTap,
@@ -870,129 +875,145 @@ class _CandidateTile extends StatelessWidget {
 
   final ThumbnailCandidateFrame candidate;
   final bool selected;
+  final bool sampling;
   final DriveGlassPalette palette;
   final String timeLabel;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
     final pct = (candidate.position * 100).round();
     final scorePct = candidate.score == null
         ? null
         : (candidate.score!.clamp(0.0, 1.0) * 100).round();
-    return Semantics(
-      button: true,
+    return GlassPressable(
+      onTap: onTap,
+      pressScale: 0.97,
+      borderRadius: GlassRadii.small,
       selected: selected,
-      label:
+      excludeChildSemantics: true,
+      semanticLabel:
           'Candidate frame at $pct percent ($timeLabel)'
           '${scorePct != null ? ', quality $scorePct percent' : ''}'
           '${candidate.isBest ? ', recommended' : ''}',
-      child: GlassPressable(
-        onTap: onTap,
-        pressScale: 0.97,
-        builder: (context, hovered, _) => AnimatedContainer(
-          duration: GlassMotion.fast,
-          decoration: BoxDecoration(
-            color: palette.cardInsetSurface,
-            borderRadius: BorderRadius.circular(GlassRadii.small),
-            border: Border.all(
-              color: selected
-                  ? palette.accent
-                  : (hovered ? palette.strongHairline : palette.hairlineBorder),
-              width: selected ? 1.8 : 0.75,
-            ),
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: reduced ? Duration.zero : GlassMotion.fast,
+        decoration: BoxDecoration(
+          color: palette.cardInsetSurface,
+          borderRadius: BorderRadius.circular(GlassRadii.small),
+          border: Border.all(
+            color: selected
+                ? palette.accent
+                : (hovered ? palette.strongHairline : palette.hairlineBorder),
+            width: selected ? GlassControl.focusedField : GlassControl.hairline,
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(GlassRadii.small - 1),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                AspectRatio(
-                  aspectRatio: 16 / 9,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      if (candidate.imagePath != null)
-                        Image.file(
-                          File(candidate.imagePath!),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Center(
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(
+            GlassRadii.inner(GlassRadii.small, GlassSpace.xxs),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              AspectRatio(
+                aspectRatio: 16 / 9,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    if (candidate.imagePath != null) ...<Widget>[
+                      const GlassShimmerBox(),
+                      Image.file(
+                        File(candidate.imagePath!),
+                        fit: BoxFit.cover,
+                        frameBuilder: (context, child, frame, syncLoaded) {
+                          if (syncLoaded || reduced) return child;
+                          return AnimatedOpacity(
+                            opacity: frame == null ? 0.0 : 1.0,
+                            duration: GlassMotion.fast,
+                            curve: GlassMotion.standard,
+                            child: child,
+                          );
+                        },
+                        errorBuilder: (_, _, _) => ColoredBox(
+                          color: palette.cardInsetSurface,
+                          child: Center(
                             child: Icon(
                               Icons.movie_outlined,
                               size: 16,
                               color: palette.textTertiary,
                             ),
                           ),
-                        )
-                      else
-                        Center(
-                          child: Text(
-                            '$pct%',
-                            style: DriveGlassTheme.tabularStyle.copyWith(
-                              fontSize: GlassType.caption,
-                              fontWeight: FontWeight.w600,
-                              color: palette.textTertiary,
-                            ),
-                          ),
                         ),
-                      if (candidate.isBest)
-                        Positioned(
-                          top: 3,
-                          left: 3,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: palette.statusGreen.withValues(alpha: 0.9),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              'Best',
-                              style: TextStyle(
-                                fontSize: GlassType.micro,
-                                fontWeight: FontWeight.w700,
-                                color: palette.onFill(palette.statusGreen),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: GlassSpace.xs,
-                    vertical: GlassSpace.xxs,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
+                      ),
+                    ] else ...<Widget>[
+                      if (sampling) const GlassShimmerBox(),
+                      Center(
                         child: Text(
-                          timeLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DriveGlassTheme.tabularStyle.copyWith(
-                            fontSize: GlassType.micro,
-                            color: palette.textSecondary,
+                          '$pct%',
+                          style: GlassText.captionStrong(
+                            color: palette.textTertiary,
+                            tabular: true,
                           ),
                         ),
                       ),
-                      if (scorePct != null)
-                        Text(
-                          '$scorePct',
-                          style: DriveGlassTheme.tabularStyle.copyWith(
-                            fontSize: GlassType.micro,
-                            fontWeight: FontWeight.w600,
-                            color: palette.textPrimary,
+                    ],
+                    if (candidate.isBest)
+                      Positioned(
+                        top: GlassSpace.xs,
+                        left: GlassSpace.xs,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: GlassSpace.xs,
+                            vertical: GlassSpace.xxs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: palette.statusGreen.withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(GlassRadii.badge),
+                          ),
+                          child: Text(
+                            'Best',
+                            style: GlassText.micro(
+                              color: palette.onFill(palette.statusGreen),
+                              weight: FontWeight.w700,
+                            ),
                           ),
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.xs,
+                  vertical: GlassSpace.xxs,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        timeLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GlassText.micro(
+                          color: palette.textSecondary,
+                          weight: FontWeight.w500,
+                          tabular: true,
+                        ),
+                      ),
+                    ),
+                    if (scorePct != null)
+                      Text(
+                        '$scorePct',
+                        style: GlassText.micro(
+                          color: palette.textPrimary,
+                          tabular: true,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),

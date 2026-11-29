@@ -6,23 +6,36 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../ui/theme/glass_tokens.dart';
+import '../logging/app_logger.dart';
+
 /// Optical make-up of one glass surface, in logical pixels.
 @immutable
 class LiquidGlassStyle {
   const LiquidGlassStyle({
     required this.tint,
+    this.tintColor,
     this.blurSigma = 20,
+    this.preBlurSigma = LiquidGlass._preBlur,
     this.bevel = 9,
     this.thickness = 20,
     this.ior = 1.45,
+    this.specularAmbient,
   });
 
   /// Base tint opacity; the shader thickens it over busy content.
   final double tint;
 
+  /// Optional tokenized surface tint color; when null, the shaders use their
+  /// built-in cool slate default.
+  final Color? tintColor;
+
   /// Light scattering in the flat interior, as a Gaussian sigma. The bevel
   /// scatters much less, so what it refracts stays readable.
   final double blurSigma;
+
+  /// Light blur applied before the shader runs, as a Gaussian sigma.
+  final double preBlurSigma;
 
   /// Width of the rounded edge that bends light.
   final double bevel;
@@ -33,26 +46,38 @@ class LiquidGlassStyle {
   /// Index of refraction. Window glass is about 1.5.
   final double ior;
 
+  /// Optional ambient specular reflectance override matching token specs.
+  final double? specularAmbient;
+
   /// Blur for the flat interior's own pass: with the light blur every
   /// surface gets before the shader, it adds up to [blurSigma].
   double get interiorSigma => math.sqrt(
-    math.max(
-      0.0,
-      blurSigma * blurSigma - LiquidGlass._preBlur * LiquidGlass._preBlur,
-    ),
+    math.max(0.0, blurSigma * blurSigma - preBlurSigma * preBlurSigma),
   );
 
   @override
   bool operator ==(Object other) =>
       other is LiquidGlassStyle &&
       other.tint == tint &&
+      other.tintColor == tintColor &&
       other.blurSigma == blurSigma &&
+      other.preBlurSigma == preBlurSigma &&
       other.bevel == bevel &&
       other.thickness == thickness &&
-      other.ior == ior;
+      other.ior == ior &&
+      other.specularAmbient == specularAmbient;
 
   @override
-  int get hashCode => Object.hash(tint, blurSigma, bevel, thickness, ior);
+  int get hashCode => Object.hash(
+    tint,
+    tintColor,
+    blurSigma,
+    preBlurSigma,
+    bevel,
+    thickness,
+    ior,
+    specularAmbient,
+  );
 }
 
 /// The Liquid Glass fragment program: loaded once, used by every in-window
@@ -78,9 +103,9 @@ abstract final class LiquidGlass {
   /// Turns true once the shader can be used; surfaces listen and upgrade.
   static final ValueNotifier<bool> ready = ValueNotifier<bool>(false);
 
-  /// Where the pointer is in its window, in physical pixels, or null when
-  /// it has left: the glass's moving light.
-  static Offset? _pointer;
+  /// Where the pointer is in each window, in physical pixels: the glass's
+  /// moving light.
+  static final Map<int, Offset> _pointers = <int, Offset>{};
 
   /// Glass layers in the scene, each with where it last sat in the window.
   static final Set<_LiquidGlassLayer> _surfaces = <_LiquidGlassLayer>{};
@@ -97,7 +122,7 @@ abstract final class LiquidGlass {
       ready.value = true;
     } on Object catch (e) {
       // A missing or uncompilable shader must not take the chrome down.
-      debugPrint('Liquid Glass shader unavailable: $e');
+      AppLogger.instance.warn('LiquidGlass', 'Liquid Glass shader unavailable', e);
     }
   }
 
@@ -113,7 +138,27 @@ abstract final class LiquidGlass {
     ready.value = true;
   }
 
+  @visibleForTesting
+  static void handlePointerForTest(PointerEvent event) => _onPointer(event);
+
+  @visibleForTesting
+  static bool hasPointerForView(int viewId) => _pointers.containsKey(viewId);
+
+  @visibleForTesting
+  static void clearPointersForTest() => _pointers.clear();
+
   static void _onPointer(PointerEvent event) {
+    if (GlassMotion.reduced) {
+      if (_pointers.isEmpty) return;
+      final hadLit = _pointers.entries.any(
+        (entry) => _lightsForView(entry.key, entry.value),
+      );
+      _pointers.clear();
+      if (hadLit) {
+        SchedulerBinding.instance.scheduleFrame();
+      }
+      return;
+    }
     // In the pixels of the view the event came from: a window on a second
     // display can have a different scale.
     final scale =
@@ -121,27 +166,34 @@ abstract final class LiquidGlass {
             .view(id: event.viewId)
             ?.devicePixelRatio ??
         1.0;
+    final prev = _pointers[event.viewId];
     final next = switch (event) {
       PointerHoverEvent() ||
       PointerMoveEvent() ||
       PointerDownEvent() => event.position * scale,
       PointerRemovedEvent() => null,
-      _ => _pointer,
+      _ => prev,
     };
-    final was = _pointer;
-    if (next == was) return;
-    _pointer = next;
+    if (next == prev) return;
+    if (next == null) {
+      _pointers.remove(event.viewId);
+    } else {
+      _pointers[event.viewId] = next;
+    }
     // Nothing is dirty, but the highlights depend on the pointer: composite
     // again, though only while it is close enough to light something.
-    if (_lights(was) || _lights(next)) {
+    if (_lightsForView(event.viewId, prev) ||
+        _lightsForView(event.viewId, next)) {
       SchedulerBinding.instance.scheduleFrame();
     }
   }
 
-  static bool _lights(Offset? pointer) =>
+  static bool _lightsForView(int viewId, Offset? pointer) =>
       pointer != null &&
       _surfaces.any(
-        (s) => s._window.inflate(s._reach * _lightRange).contains(pointer),
+        (s) =>
+            s.viewId == viewId &&
+            s._window.inflate(s._reach * _lightRange).contains(pointer),
       );
 }
 
@@ -167,6 +219,7 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
     radius: radius,
     dark: dark,
     style: style,
+    viewId: View.maybeOf(context)?.viewId ?? 0,
   );
 
   @override
@@ -177,7 +230,8 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
     (renderObject as _RenderLiquidGlass)
       ..radius = radius
       ..dark = dark
-      ..style = style;
+      ..style = style
+      ..viewId = View.maybeOf(context)?.viewId ?? 0;
   }
 }
 
@@ -187,6 +241,7 @@ class _RenderLiquidGlass extends RenderProxyBox {
     required this._radius,
     required this._dark,
     required this._style,
+    required this._viewId,
   }) : _shader = program.fragmentShader();
 
   final ui.FragmentShader _shader;
@@ -216,6 +271,13 @@ class _RenderLiquidGlass extends RenderProxyBox {
     markNeedsPaint();
   }
 
+  int _viewId;
+  set viewId(int v) {
+    if (v == _viewId) return;
+    _viewId = v;
+    markNeedsPaint();
+  }
+
   @override
   bool get alwaysNeedsCompositing => child != null;
 
@@ -236,7 +298,11 @@ class _RenderLiquidGlass extends RenderProxyBox {
       final blur = _interiorBlur.layer ??= _FrostLayer();
       // Not shared between surfaces through a backdrop key: tried on the tab
       // strip and toolbar, and the second surface lost its frost.
-      blur.filter = ui.ImageFilter.blur(sigmaX: frost, sigmaY: frost);
+      blur.filter = ui.ImageFilter.blur(
+        sigmaX: frost,
+        sigmaY: frost,
+        tileMode: ui.TileMode.clamp,
+      );
       _interiorClip.layer = context.pushClipRRect(
         true,
         Offset.zero,
@@ -254,7 +320,8 @@ class _RenderLiquidGlass extends RenderProxyBox {
       ..rect = box
       ..radius = _radius
       ..dark = _dark
-      ..style = _style;
+      ..style = _style
+      ..viewId = _viewId;
     layer = glass;
     context.pushLayer(glass, super.paint, offset);
   }
@@ -268,6 +335,41 @@ class _RenderLiquidGlass extends RenderProxyBox {
   }
 }
 
+Path _buildShadowCutoutPath(
+  Rect box,
+  RRect shape,
+  double extent,
+  double drop,
+) => Path()
+  ..fillType = PathFillType.evenOdd
+  ..addRect(box.inflate(extent + drop))
+  ..addRRect(shape);
+
+void _drawFallbackGlassShadow(
+  Canvas canvas,
+  Path cutout,
+  RRect shape, {
+  required bool dark,
+  required double extent,
+  required double drop,
+  double? strength,
+}) {
+  final alpha = strength != null
+      ? (strength * (dark ? 0.62 : 0.54)).clamp(0.12, 0.52)
+      : (dark ? 0.34 : 0.16);
+  canvas
+    ..save()
+    // Only around the slab: under it, the shadow would grey the glass.
+    ..clipPath(cutout)
+    ..drawRRect(
+      shape.shift(Offset(0, drop * 0.6)),
+      Paint()
+        ..color = Color.fromRGBO(0, 0, 0, alpha)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, extent / 3),
+    )
+    ..restore();
+}
+
 /// The shadow a glass surface casts on what lies around it. With
 /// [adaptive] it is drawn by the shader from the content itself: stronger
 /// over bright content, close to nothing over dark. Otherwise, and wherever
@@ -279,18 +381,28 @@ class LiquidGlassShadow extends SingleChildRenderObjectWidget {
     required this.radius,
     required this.dark,
     required this.adaptive,
+    this.extent = _RenderGlassShadow.defaultExtent,
+    this.drop = _RenderGlassShadow.defaultDrop,
+    this.strength,
     required Widget super.child,
   });
 
   final double radius;
   final bool dark;
   final bool adaptive;
+  final double extent;
+  final double drop;
+  final double? strength;
 
   @override
   RenderObject createRenderObject(BuildContext context) => _RenderGlassShadow(
     radius: radius,
     dark: dark,
     adaptive: adaptive && LiquidGlass.ready.value,
+    extent: extent,
+    drop: drop,
+    strength: strength,
+    viewId: View.maybeOf(context)?.viewId ?? 0,
   );
 
   @override
@@ -301,7 +413,11 @@ class LiquidGlassShadow extends SingleChildRenderObjectWidget {
     (renderObject as _RenderGlassShadow)
       ..radius = radius
       ..dark = dark
-      ..adaptive = adaptive && LiquidGlass.ready.value;
+      ..adaptive = adaptive && LiquidGlass.ready.value
+      ..extent = extent
+      ..drop = drop
+      ..strength = strength
+      ..viewId = View.maybeOf(context)?.viewId ?? 0;
   }
 }
 
@@ -310,16 +426,26 @@ class _RenderGlassShadow extends RenderProxyBox {
     required this._radius,
     required this._dark,
     required this._adaptive,
+    required this._extent,
+    required this._drop,
+    required this._strength,
+    required this._viewId,
   });
 
-  /// How far the shadow reaches and how far it drops, logical pixels.
-  static const double extent = 26;
-  static const double drop = 8;
+  /// Default reach and drop offset in logical pixels.
+  static const double defaultExtent = 26;
+  static const double defaultDrop = 8;
 
   final LayerHandle<ClipRectLayer> _clip = LayerHandle<ClipRectLayer>();
   final LayerHandle<_LiquidGlassLayer> _shade =
       LayerHandle<_LiquidGlassLayer>();
   ui.FragmentShader? _shader;
+
+  Path? _cachedCutout;
+  Rect _cachedBox = Rect.zero;
+  double _cachedRadius = -1;
+  double _cachedExtent = -1;
+  double _cachedDrop = -1;
 
   double _radius;
   set radius(double v) {
@@ -343,6 +469,34 @@ class _RenderGlassShadow extends RenderProxyBox {
     markNeedsPaint();
   }
 
+  double _extent;
+  set extent(double v) {
+    if (v == _extent) return;
+    _extent = v;
+    markNeedsPaint();
+  }
+
+  double _drop;
+  set drop(double v) {
+    if (v == _drop) return;
+    _drop = v;
+    markNeedsPaint();
+  }
+
+  double? _strength;
+  set strength(double? v) {
+    if (v == _strength) return;
+    _strength = v;
+    markNeedsPaint();
+  }
+
+  int _viewId;
+  set viewId(int v) {
+    if (v == _viewId) return;
+    _viewId = v;
+    markNeedsPaint();
+  }
+
   @override
   bool get alwaysNeedsCompositing => _adaptive;
 
@@ -354,11 +508,15 @@ class _RenderGlassShadow extends RenderProxyBox {
       final shade = (_shade.layer ??= _LiquidGlassLayer(shader, shadow: true))
         ..rect = box
         ..radius = _radius
-        ..dark = _dark;
+        ..dark = _dark
+        ..viewId = _viewId
+        ..shadowExtent = _extent
+        ..shadowDrop = _drop
+        ..shadowStrength = _strength;
       _clip.layer = context.pushClipRect(
         true,
         Offset.zero,
-        box.inflate(extent + drop),
+        box.inflate(_extent + _drop),
         (context, _) => context.pushLayer(shade, (_, _) {}, Offset.zero),
         oldLayer: _clip.layer,
       );
@@ -368,27 +526,31 @@ class _RenderGlassShadow extends RenderProxyBox {
       // Built again when needed, from whichever program is current then.
       _shader?.dispose();
       _shader = null;
+      final effectiveRadius = math.min(_radius, size.shortestSide / 2);
       final shape = RRect.fromRectAndRadius(
         box,
-        Radius.circular(math.min(_radius, size.shortestSide / 2)),
+        Radius.circular(effectiveRadius),
       );
-      context.canvas
-        ..save()
-        // Only around the slab: under it, the shadow would grey the glass.
-        ..clipPath(
-          Path.combine(
-            PathOperation.difference,
-            Path()..addRect(box.inflate(extent + drop)),
-            Path()..addRRect(shape),
-          ),
-        )
-        ..drawRRect(
-          shape.shift(const Offset(0, drop * 0.6)),
-          Paint()
-            ..color = Color.fromRGBO(0, 0, 0, _dark ? 0.34 : 0.16)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, extent / 3),
-        )
-        ..restore();
+      if (_cachedCutout == null ||
+          _cachedBox != box ||
+          _cachedRadius != effectiveRadius ||
+          _cachedExtent != _extent ||
+          _cachedDrop != _drop) {
+        _cachedCutout = _buildShadowCutoutPath(box, shape, _extent, _drop);
+        _cachedBox = box;
+        _cachedRadius = effectiveRadius;
+        _cachedExtent = _extent;
+        _cachedDrop = _drop;
+      }
+      _drawFallbackGlassShadow(
+        context.canvas,
+        _cachedCutout!,
+        shape,
+        dark: _dark,
+        extent: _extent,
+        drop: _drop,
+        strength: _strength,
+      );
     }
     super.paint(context, offset);
   }
@@ -398,6 +560,7 @@ class _RenderGlassShadow extends RenderProxyBox {
     _clip.layer = null;
     _shade.layer = null;
     _shader?.dispose();
+    _cachedCutout = null;
     super.dispose();
   }
 }
@@ -434,7 +597,19 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
   Rect rect = Rect.zero;
   double radius = 0;
   bool dark = true;
+  int viewId = 0;
   LiquidGlassStyle style = const LiquidGlassStyle(tint: 0.5);
+  double shadowExtent = _RenderGlassShadow.defaultExtent;
+  double shadowDrop = _RenderGlassShadow.defaultDrop;
+  double? shadowStrength;
+
+  ui.Picture? _fallbackPicture;
+  Rect _fbRect = Rect.zero;
+  double _fbRadius = -1;
+  bool _fbDark = false;
+  double _fbExtent = -1;
+  double _fbDrop = -1;
+  double? _fbStrength;
 
   /// Where the surface last sat in the window, and how far its pointer
   /// light reaches, both in physical pixels.
@@ -454,6 +629,53 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
   void detach() {
     LiquidGlass._surfaces.remove(this);
     super.detach();
+  }
+
+  void _clearFallbackPicture() {
+    _fallbackPicture?.dispose();
+    _fallbackPicture = null;
+  }
+
+  ui.Picture _resolveFallbackShadowPicture() {
+    if (_fallbackPicture != null &&
+        _fbRect == rect &&
+        _fbRadius == radius &&
+        _fbDark == dark &&
+        _fbExtent == shadowExtent &&
+        _fbDrop == shadowDrop &&
+        _fbStrength == shadowStrength) {
+      return _fallbackPicture!;
+    }
+    _clearFallbackPicture();
+    final effectiveRadius = math.min(radius, rect.shortestSide / 2);
+    final shape = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(effectiveRadius),
+    );
+    final cutout = _buildShadowCutoutPath(rect, shape, shadowExtent, shadowDrop);
+    final recorder = ui.PictureRecorder();
+    _drawFallbackGlassShadow(
+      Canvas(recorder),
+      cutout,
+      shape,
+      dark: dark,
+      extent: shadowExtent,
+      drop: shadowDrop,
+      strength: shadowStrength,
+    );
+    _fbRect = rect;
+    _fbRadius = radius;
+    _fbDark = dark;
+    _fbExtent = shadowExtent;
+    _fbDrop = shadowDrop;
+    _fbStrength = shadowStrength;
+    return _fallbackPicture = recorder.endRecording();
+  }
+
+  @override
+  void dispose() {
+    _clearFallbackPicture();
+    super.dispose();
   }
 
   /// Whether [layer] draws its children into a pass of its own, where
@@ -492,51 +714,83 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
       if (layer is BackdropFilterLayer) nested = true;
     }
     if (shadow && faded) {
+      engineLayer = null;
+      if (!rect.isEmpty) {
+        builder.addPicture(Offset.zero, _resolveFallbackShadowPicture());
+      }
       addChildrenToScene(builder);
       return;
     }
+    _clearFallbackPicture();
     final r = MatrixUtils.transformRect(toWindow, rect);
-    final scale = rect.width > 0 ? r.width / rect.width : 1.0;
-    final pointer = LiquidGlass._pointer;
+    final double rawScale;
+    if (rect.width > 0) {
+      rawScale = r.width / rect.width;
+    } else if (rect.height > 0) {
+      rawScale = r.height / rect.height;
+    } else {
+      rawScale =
+          (ui.PlatformDispatcher.instance.view(id: viewId) ??
+                  ui.PlatformDispatcher.instance.implicitView)
+              ?.devicePixelRatio ??
+          1.0;
+    }
+    final scale = rawScale.isFinite && rawScale > 0 ? rawScale : 1.0;
+    final pointer = GlassMotion.reduced ? null : LiquidGlass._pointers[viewId];
     _window = r;
     _reach = style.bevel * 14 * scale; // matches `reach` in the shaders
+    final tintColor = style.tintColor;
     _shader
       ..setFloat(2, r.left)
       ..setFloat(3, r.top)
       ..setFloat(4, r.width)
       ..setFloat(5, r.height)
       ..setFloat(6, radius * scale)
-      ..setFloat(7, (shadow ? _RenderGlassShadow.extent : style.bevel) * scale)
-      ..setFloat(
-        8,
-        (shadow ? _RenderGlassShadow.drop : style.thickness) * scale,
-      )
+      ..setFloat(7, (shadow ? shadowExtent : style.bevel) * scale)
+      ..setFloat(8, (shadow ? shadowDrop : style.thickness) * scale)
       ..setFloat(9, style.ior)
       ..setFloat(10, dark ? 1 : 0)
-      ..setFloat(11, shadow ? (dark ? 0.55 : 0.30) : style.tint)
+      ..setFloat(
+        11,
+        shadow ? (shadowStrength ?? (dark ? 0.55 : 0.30)) : style.tint,
+      )
       ..setFloat(12, shadow ? 3 : (faded ? 1 : 0))
       // Scatter radius along the bevel: a disc of radius R spreads light like
       // a Gaussian of sigma R / 2.
       ..setFloat(13, 2 * style.interiorSigma * scale)
       ..setFloat(14, pointer?.dx ?? 0)
       ..setFloat(15, pointer?.dy ?? 0)
-      ..setFloat(16, pointer == null ? 0 : 1);
+      ..setFloat(16, pointer == null ? 0 : 1)
+      ..setFloat(17, tintColor?.r ?? 0.0)
+      ..setFloat(18, tintColor?.g ?? 0.0)
+      ..setFloat(19, tintColor?.b ?? 0.0)
+      ..setFloat(20, tintColor == null ? 0.0 : 1.0);
+    if (!ui.ImageFilter.isShaderFilterSupported) {
+      engineLayer = null;
+      if (shadow && !rect.isEmpty) {
+        builder.addPicture(Offset.zero, _resolveFallbackShadowPicture());
+      }
+      addChildrenToScene(builder);
+      return;
+    }
     // Bilinear: the default is nearest-neighbour, and refracted lookups land
     // between pixels, which would shimmer along the bevel.
     final optics = ui.ImageFilter.shader(
       _shader,
       filterQuality: ui.FilterQuality.low,
     );
+    final preBlur = style.preBlurSigma;
     engineLayer = builder.pushBackdropFilter(
       // Glass inside glass skips the light blur too: the outer surface has
       // frosted its backdrop already.
-      shadow || nested
+      shadow || nested || preBlur <= 0
           ? optics
           : ui.ImageFilter.compose(
               outer: optics,
               inner: ui.ImageFilter.blur(
-                sigmaX: LiquidGlass._preBlur,
-                sigmaY: LiquidGlass._preBlur,
+                sigmaX: preBlur,
+                sigmaY: preBlur,
+                tileMode: ui.TileMode.clamp,
               ),
             ),
       blendMode: blendMode,

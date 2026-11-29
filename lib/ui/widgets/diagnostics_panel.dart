@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -14,6 +13,7 @@ import '../../data/rclone_rc_client.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
+import 'motion_scope.dart';
 
 /// One redacted text file: summary JSON, app log, mount log. Secrets become
 /// `[redacted]` and the home directory becomes `~`.
@@ -314,14 +314,44 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   };
 
   Future<void> _export() async {
-    final ok = await showDialog<bool>(
+    final reduced = MotionScope.isReduced(context);
+    final ok = await showGeneralDialog<bool>(
       context: context,
-      builder: (ctx) => _ExportConfirmDialog(
-        hostBridge: _c.hostBridge,
-        palette: widget.palette,
-        onCancel: () => Navigator.pop(ctx, false),
-        onConfirm: () => Navigator.pop(ctx, true),
+      barrierDismissible: false,
+      barrierColor: Colors.transparent,
+      transitionDuration: reduced ? Duration.zero : GlassMotion.surface,
+      pageBuilder: (ctx, _, _) => GlassModalScrim(
+        semanticLabel: 'Export diagnostics confirmation',
+        onDismiss: () => Navigator.of(ctx).pop(false),
+        child: _ExportConfirmDialog(
+          hostBridge: _c.hostBridge,
+          palette: widget.palette,
+          onCancel: () => Navigator.of(ctx).pop(false),
+          onConfirm: () => Navigator.of(ctx).pop(true),
+        ),
       ),
+      transitionBuilder: (ctx, animation, _, child) {
+        if (MotionScope.isReduced(ctx)) return child;
+        final isEntering = animation.status != AnimationStatus.reverse;
+        final fade = CurvedAnimation(
+          parent: animation,
+          curve: isEntering ? GlassMotion.surfaceFade : GlassMotion.exit,
+        );
+        final scale =
+            Tween<double>(
+              begin: isEntering ? GlassMotion.enterScale : 0.94,
+              end: 1.0,
+            ).animate(
+              CurvedAnimation(
+                parent: animation,
+                curve: isEntering ? GlassMotion.springSoft : GlassMotion.exit,
+              ),
+            );
+        return FadeTransition(
+          opacity: fade,
+          child: ScaleTransition(scale: scale, child: child),
+        );
+      },
     );
     if (ok != true) return;
     await _c.refreshRecentMountLogs(maxLines: 200);
@@ -385,11 +415,13 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
         ),
         Wrap(
           spacing: GlassSpace.sm,
+          runSpacing: GlassSpace.xs,
           children: [
             GlassPill(
               key: const Key('diagnostics_test_remote'),
               chip: true,
               borderless: true,
+              action: true,
               icon: Icons.network_check_rounded,
               label: _testing ? 'Testing…' : 'Test remote',
               onTap: canTest ? () => unawaited(_testRemote()) : null,
@@ -398,6 +430,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
               key: const Key('diagnostics_refresh'),
               chip: true,
               borderless: true,
+              action: true,
               icon: Icons.refresh_rounded,
               label: _refreshing ? 'Refreshing…' : 'Refresh mount',
               onTap: _refreshing
@@ -408,6 +441,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
               key: const Key('diagnostics_export'),
               chip: true,
               borderless: true,
+              action: true,
               icon: Icons.download_rounded,
               label: 'Export',
               onTap: () => unawaited(_export()),
@@ -418,44 +452,94 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
     );
   }
 
+  Widget _toneGlyph(DiagnosticTone tone, DriveGlassPalette pal) {
+    return switch (tone) {
+      DiagnosticTone.good => Icon(
+        Icons.check_circle_outline_rounded,
+        size: 12,
+        color: pal.statusGreen,
+        semanticLabel: 'OK',
+      ),
+      DiagnosticTone.warn => Icon(
+        Icons.warning_amber_rounded,
+        size: 12,
+        color: pal.statusAmber,
+        semanticLabel: 'Warning',
+      ),
+      DiagnosticTone.bad => Icon(
+        Icons.error_outline_rounded,
+        size: 12,
+        color: pal.statusRed,
+        semanticLabel: 'Error',
+      ),
+      DiagnosticTone.neutral => ExcludeSemantics(
+        child: SizedBox(
+          width: 12,
+          child: Center(
+            child: Text('·', style: GlassText.mono(color: pal.textTertiary)),
+          ),
+        ),
+      ),
+    };
+  }
+
   Widget _group(String title, Map<String, Object?> rows) {
     final pal = widget.palette;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: GlassSpace.smPlus),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: GlassType.caption,
-              fontWeight: FontWeight.w600,
-              color: pal.textPrimary,
+          Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: GlassText.captionStrong(color: pal.textPrimary),
             ),
           ),
+          const SizedBox(height: GlassSpace.xxs),
           for (final MapEntry(:key, :value) in rows.entries)
-            SelectableText.rich(
-              TextSpan(
-                text: '$key: ',
-                children: <InlineSpan>[
-                  TextSpan(
-                    text: '$value',
-                    style: TextStyle(
-                      color: switch (diagnosticTone(key, value)) {
-                        DiagnosticTone.good => pal.statusGreen,
-                        DiagnosticTone.warn => pal.statusAmber,
-                        DiagnosticTone.bad => pal.statusRed,
-                        DiagnosticTone.neutral => pal.textPrimary,
-                      },
-                    ),
+            Builder(
+              builder: (_) {
+                final tone = diagnosticTone(key, value);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: GlassSpace.xxs),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.only(top: GlassSpace.xxs),
+                        child: _toneGlyph(tone, pal),
+                      ),
+                      const SizedBox(width: GlassSpace.xsPlus),
+                      Expanded(
+                        child: SelectableText.rich(
+                          TextSpan(
+                            text: '$key: ',
+                            children: <InlineSpan>[
+                              TextSpan(
+                                text: '$value',
+                                style: TextStyle(
+                                  color: switch (tone) {
+                                    DiagnosticTone.good => pal.statusGreen,
+                                    DiagnosticTone.warn => pal.statusAmber,
+                                    DiagnosticTone.bad => pal.statusRed,
+                                    DiagnosticTone.neutral => pal.textPrimary,
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                          style: GlassText.mono(
+                            color: pal.textSecondary,
+                            tabular: true,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              style: TextStyle(
-                fontFamily: 'Menlo',
-                fontSize: GlassType.caption,
-                color: pal.textSecondary,
-              ),
+                );
+              },
             ),
         ],
       ),
@@ -463,7 +547,8 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   }
 }
 
-/// Glass confirmation for the diagnostics export; Return exports, Esc cancels.
+/// Glass confirmation for the diagnostics export; Esc cancels, explicit button
+/// activation exports.
 class _ExportConfirmDialog extends StatelessWidget {
   const _ExportConfirmDialog({
     required this.hostBridge,
@@ -479,73 +564,60 @@ class _ExportConfirmDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.escape): onCancel,
-        const SingleActivator(LogicalKeyboardKey.enter): onConfirm,
-        const SingleActivator(LogicalKeyboardKey.numpadEnter): onConfirm,
-      },
-      child: Focus(
-        autofocus: true,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: GlassSurface(
-              key: const Key('diagnostics_export_dialog'),
-              hostBridge: hostBridge,
-              variant: GlassVariant.popover,
-              elevated: true,
-              child: Padding(
-                padding: const EdgeInsets.all(GlassSpace.lgPlus),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Material(
+      type: MaterialType.transparency,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: GlassSurface(
+          key: const Key('diagnostics_export_dialog'),
+          hostBridge: hostBridge,
+          variant: GlassVariant.popover,
+          elevated: true,
+          child: Padding(
+            padding: const EdgeInsets.all(GlassSpace.lgPlus),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Export diagnostics',
+                    style: GlassText.title(color: palette.textPrimary),
+                  ),
+                ),
+                const SizedBox(height: GlassSpace.sm),
+                Text(
+                  'Writes one text file to Downloads with the app log, the '
+                  'mount log and a summary. Tokens and secrets are removed '
+                  'and your home folder shows as ~. Drive file and folder '
+                  'names stay in, so check the file before sharing it.',
+                  style: GlassText.callout(
+                    color: palette.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: GlassSpace.lg),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: <Widget>[
-                    Text(
-                      'Export diagnostics',
-                      style: TextStyle(
-                        fontFamily: DriveGlassTheme.displayFont,
-                        fontSize: GlassType.title,
-                        fontWeight: FontWeight.w600,
-                        color: palette.textPrimary,
-                        decoration: TextDecoration.none,
-                      ),
+                    GlassPill(
+                      key: const Key('diagnostics_export_cancel'),
+                      label: 'Cancel',
+                      borderless: true,
+                      action: true,
+                      onTap: onCancel,
                     ),
-                    const SizedBox(height: GlassSpace.sm),
-                    Text(
-                      'Writes one text file to Downloads with the app log, the '
-                      'mount log and a summary. Tokens and secrets are removed '
-                      'and your home folder shows as ~. Drive file and folder '
-                      'names stay in, so check the file before sharing it.',
-                      style: TextStyle(
-                        fontSize: GlassType.callout,
-                        fontWeight: FontWeight.w400,
-                        color: palette.textSecondary,
-                        decoration: TextDecoration.none,
-                      ),
-                    ),
-                    const SizedBox(height: GlassSpace.lg),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: <Widget>[
-                        GlassPill(
-                          key: const Key('diagnostics_export_cancel'),
-                          label: 'Cancel',
-                          borderless: true,
-                          onTap: onCancel,
-                        ),
-                        const SizedBox(width: GlassSpace.sm),
-                        GlassPill(
-                          key: const Key('diagnostics_export_confirm'),
-                          label: 'Export',
-                          prominent: true,
-                          onTap: onConfirm,
-                        ),
-                      ],
+                    const SizedBox(width: GlassSpace.sm),
+                    GlassPill(
+                      key: const Key('diagnostics_export_confirm'),
+                      label: 'Export',
+                      prominent: true,
+                      onTap: onConfirm,
                     ),
                   ],
                 ),
-              ),
+              ],
             ),
           ),
         ),

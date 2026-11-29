@@ -163,6 +163,7 @@ class AppBootstrap {
         thumbsDirPath: lib.thumbsDirPath,
         videoId: id,
       );
+      lib.rateGate = gate;
       lib.hostBridge = bridge;
       lib.onThumbnailUpdated = onThumbUpdated;
       thumbs = lib.createThumbnailRunner(gate)..onLanded = onThumbUpdated;
@@ -215,8 +216,6 @@ class AppBootstrap {
           taskDb != null && opRunner != null && lib is DriveLibraryServiceImpl
           ? () {
               final s = controller.backendSettings;
-              // shortcut: a remote or rclone.conf change in Settings reaches
-              // the token manager only after a relaunch; rebuild on change if needed.
               final drive = DriveApiClient(
                 tokens: tokens = GoogleTokenManager(
                   rcloneConfPath: s.rcloneConfigPath,

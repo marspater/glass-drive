@@ -9,8 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
-import 'motion_scope.dart';
 import '../utils/formatters.dart';
+import 'motion_scope.dart';
 import 'thumbnail_image.dart';
 
 /// Pure GPU-accelerated Flutter subfolder mosaic card (2x2 thumbnail preview).
@@ -27,6 +27,8 @@ class SubfolderMosaicCard extends StatefulWidget {
     required this.targetCardWidth,
     required this.onTap,
     this.selected = false,
+    this.isFocusedItem = false,
+    this.keyboardFocusEpoch = 0,
     this.onSelect,
     this.density = GlassDensity.comfortable,
     this.useGenericArt = false,
@@ -44,6 +46,8 @@ class SubfolderMosaicCard extends StatefulWidget {
   /// Double-click: opens the folder. A click goes to [onSelect].
   final VoidCallback onTap;
   final bool selected;
+  final bool isFocusedItem;
+  final int keyboardFocusEpoch;
   final VoidCallback? onSelect;
   final GlassDensity density;
 
@@ -66,9 +70,43 @@ class SubfolderMosaicCard extends StatefulWidget {
 }
 
 class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
+  final FocusNode _focusNode = FocusNode();
   bool _hovered = false;
   bool _pressed = false;
   bool _focused = false;
+
+  @override
+  void didUpdateWidget(covariant SubfolderMosaicCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final navigatedHere =
+        widget.isFocusedItem &&
+        (widget.keyboardFocusEpoch != oldWidget.keyboardFocusEpoch ||
+            (!oldWidget.isFocusedItem && widget.keyboardFocusEpoch > 0));
+    if (navigatedHere) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.isFocusedItem) return;
+        if (!_focusNode.hasFocus) {
+          _focusNode.requestFocus();
+        }
+        unawaited(
+          Scrollable.ensureVisible(
+            context,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            duration: MotionScope.isReduced(context)
+                ? Duration.zero
+                : GlassMotion.fast,
+            curve: GlassMotion.standard,
+          ),
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
 
   Future<void> _showNativeContextMenu(Offset globalPosition) async {
     final bridge = widget.hostBridge;
@@ -139,9 +177,10 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
     final previews = widget.folder.previewVideoIds;
-    final scale = _pressed ? 0.985 : (_hovered ? 1.018 : 1.0);
-    final liftY = _pressed ? 0.0 : (_hovered ? -2.0 : 0.0);
+    final scale = reduced ? 1.0 : (_pressed ? 0.985 : (_hovered ? 1.018 : 1.0));
+    final liftY = reduced ? 0.0 : (_pressed ? 0.0 : (_hovered ? -2.0 : 0.0));
     final countLabel =
         '${formatIntWithCommas(widget.folder.videoCount)} ${widget.folder.videoCount == 1 ? 'video' : 'videos'}';
 
@@ -169,10 +208,12 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
       selected: widget.selected,
       focused: _focused,
       label: 'Folder ${widget.folder.name}, $countLabel',
-      hint: 'Double-click or press Enter to open folder, or right-click for folder actions',
+      hint:
+          'Double-click or press Enter to open folder, or right-click for folder actions',
       onTap: widget.onTap,
       customSemanticsActions: customActions.isEmpty ? null : customActions,
       child: Focus(
+        focusNode: _focusNode,
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
         },
@@ -187,7 +228,10 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
           // a double-click opens.
           child: Listener(
             onPointerDown: (e) {
-              if (e.buttons == kPrimaryButton) widget.onSelect?.call();
+              if (e.buttons == kPrimaryButton) {
+                _focusNode.requestFocus();
+                widget.onSelect?.call();
+              }
             },
             child: GestureDetector(
               onTapDown: (_) => setState(() => _pressed = true),
@@ -200,7 +244,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                 scale: scale,
                 spring: _pressed ? GlassSprings.press : GlassSprings.release,
                 child: AnimatedContainer(
-                  duration: GlassMotion.base,
+                  duration: reduced ? Duration.zero : GlassMotion.base,
                   curve: GlassMotion.standard,
                   transform: Matrix4.translationValues(0, liftY, 0),
                   decoration: ShapeDecoration(
@@ -217,28 +261,29 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                         ? palette.specularEdge
                                         : palette.accentBorder)
                                   : palette.hairlineBorder),
-                        width: isHighlighted ? 2.0 : (_hovered ? 1.05 : 0.8),
+                        width: isHighlighted
+                            ? GlassControl.focusRing
+                            : (_hovered
+                                  ? GlassControl.borderHover
+                                  : GlassControl.hairline),
                       ),
                     ),
-                    shadows: <BoxShadow>[
-                      if (isHighlighted)
-                        BoxShadow(
-                          color: palette.accent.withValues(alpha: 0.30),
-                          blurRadius: 14,
-                          spreadRadius: 0.8,
-                        ),
-                      ...GlassElevation.card(
-                        palette.cardShadow,
-                        lifted: _hovered,
-                      ),
-                    ],
+                    shadows: isHighlighted
+                        ? GlassElevation.cardSelected(
+                            palette.accent,
+                            palette.cardShadow,
+                          )
+                        : GlassElevation.card(
+                            palette.cardShadow,
+                            lifted: _hovered,
+                          ),
                   ),
                   child: ExcludeSemantics(
                     child: ClipPath(
                       clipper: ShapeBorderClipper(
                         shape: RoundedSuperellipseBorder(
                           borderRadius: BorderRadius.circular(
-                            GlassRadii.card - 0.8,
+                            GlassRadii.card - GlassControl.hairline,
                           ),
                         ),
                       ),
@@ -251,7 +296,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                               fit: StackFit.expand,
                               children: <Widget>[
                                 SpringScale(
-                                  scale: _hovered ? 1.05 : 1.0,
+                                  scale: (!reduced && _hovered) ? 1.05 : 1.0,
                                   child: widget.useGenericArt
                                       ? LiquidGlassFolderArt(
                                           key: Key(
@@ -292,12 +337,10 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                     ),
                                     child: Text(
                                       countLabel,
-                                      style: DriveGlassTheme.tabularStyle
-                                          .copyWith(
-                                            fontSize: GlassType.micro,
-                                            fontWeight: FontWeight.w600,
-                                            color: GlassMedia.onMedia,
-                                          ),
+                                      style: GlassText.micro(
+                                        color: GlassMedia.onMedia,
+                                        tabular: true,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -338,24 +381,20 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                     Icons.folder_rounded,
                                     size: 15,
                                     color: _hovered || isHighlighted
-                                        ? palette.accent
+                                        ? palette.accentText
                                         : palette.textSecondary,
                                   ),
                                   const SizedBox(width: GlassSpace.sm),
                                   Expanded(
                                     child: Tooltip(
                                       message: widget.folder.name,
-                                      waitDuration: const Duration(
-                                        milliseconds: 600,
-                                      ),
+                                      waitDuration:
+                                          GlassAmbientMotion.tooltipWait,
                                       child: Text(
                                         widget.folder.name,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: GlassType.body,
-                                          fontWeight: FontWeight.w600,
-                                          letterSpacing: -0.1,
+                                        style: GlassText.bodyStrong(
                                           color: palette.textPrimary,
                                         ),
                                       ),
@@ -366,7 +405,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                     Icons.chevron_right_rounded,
                                     size: 15,
                                     color: _hovered || isHighlighted
-                                        ? palette.accent
+                                        ? palette.accentText
                                         : palette.textTertiary,
                                   ),
                                 ],
@@ -509,7 +548,7 @@ class LiquidGlassFolderArt extends StatelessWidget {
       painter: _LiquidGlassFolderPainter(
         isDark: palette.isDark,
         accent: palette.accent,
-        variantIndex: seed.abs() % 5,
+        variantIndex: seed.abs() % GlassFolderArtPalette.tones.length,
       ),
     );
   }
@@ -526,49 +565,22 @@ class _LiquidGlassFolderPainter extends CustomPainter {
   final Color accent;
   final int variantIndex;
 
-  (Color primary, Color secondary, Color glow) _tones() =>
-      switch (variantIndex) {
-        0 => (
-          p3Color(0.22, 0.56, 1.0),
-          p3Color(0.12, 0.78, 0.62),
-          p3Color(0.32, 0.72, 1.0),
-        ),
-        1 => (
-          p3Color(0.16, 0.78, 0.56),
-          p3Color(0.24, 0.60, 1.0),
-          p3Color(0.26, 0.88, 0.66),
-        ),
-        2 => (
-          p3Color(0.56, 0.42, 0.98),
-          p3Color(0.24, 0.62, 1.0),
-          p3Color(0.68, 0.54, 1.0),
-        ),
-        3 => (
-          p3Color(0.96, 0.68, 0.18),
-          p3Color(0.96, 0.38, 0.32),
-          p3Color(1.0, 0.78, 0.32),
-        ),
-        _ => (
-          p3Color(0.20, 0.66, 0.94),
-          p3Color(0.46, 0.48, 0.96),
-          p3Color(0.38, 0.76, 1.0),
-        ),
-      };
-
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    final (primary, secondary, glow) = _tones();
+    final (primary, secondary, glow) = GlassFolderArtPalette.toneFor(
+      variantIndex,
+    );
 
     // 1. Deep Display P3 Liquid Glass backdrop.
     final bgColors = isDark
         ? <Color>[
-            Color.lerp(p3Color(0.06, 0.09, 0.17), primary, 0.16)!,
-            Color.lerp(p3Color(0.03, 0.045, 0.095), secondary, 0.10)!,
+            Color.lerp(GlassFolderArtPalette.darkBaseTop, primary, 0.16)!,
+            Color.lerp(GlassFolderArtPalette.darkBaseBottom, secondary, 0.10)!,
           ]
         : <Color>[
-            Color.lerp(p3Color(0.92, 0.95, 0.99), primary, 0.14)!,
-            Color.lerp(p3Color(0.86, 0.90, 0.97), secondary, 0.12)!,
+            Color.lerp(GlassFolderArtPalette.lightBaseTop, primary, 0.14)!,
+            Color.lerp(GlassFolderArtPalette.lightBaseBottom, secondary, 0.12)!,
           ];
     canvas.drawRect(
       rect,
@@ -700,7 +712,7 @@ class _LiquidGlassFolderPainter extends CustomPainter {
       flapRRect,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0
+        ..strokeWidth = GlassControl.borderHover
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,

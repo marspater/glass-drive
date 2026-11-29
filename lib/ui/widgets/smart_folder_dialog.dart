@@ -10,35 +10,15 @@ import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 
 /// Standard macOS Finder-style color label names shared across UI widgets.
-const List<String> kColorLabelNames = <String>[
-  'red',
-  'orange',
-  'yellow',
-  'green',
-  'blue',
-  'purple',
-  'gray',
-];
+const List<String> kColorLabelNames = GlassColorLabels.names;
 
 /// Resolves a Display P3 swatch [Color] for a color label name.
-Color colorLabelSwatch(String? label, DriveGlassPalette palette) {
-  return switch (label?.trim().toLowerCase()) {
-    'red' => p3Color(1.0, 0.27, 0.23),
-    'orange' => p3Color(1.0, 0.58, 0.0),
-    'yellow' => p3Color(1.0, 0.84, 0.04),
-    'green' => p3Color(0.20, 0.84, 0.35),
-    'blue' => p3Color(0.06, 0.52, 1.0),
-    'purple' => p3Color(0.75, 0.35, 0.95),
-    'gray' || 'grey' => p3Color(0.56, 0.58, 0.63),
-    _ => palette.textTertiary,
-  };
-}
+Color colorLabelSwatch(String? label, DriveGlassPalette palette) =>
+    GlassColorLabels.swatchFor(label, fallback: palette.textTertiary);
 
 /// Human-friendly display name for a color label.
-String colorLabelDisplayName(String label) {
-  if (label.isEmpty) return '';
-  return label[0].toUpperCase() + label.substring(1).toLowerCase();
-}
+String colorLabelDisplayName(String label) =>
+    GlassColorLabels.displayName(label);
 
 /// Liquid Glass dialog for creating or editing a [SmartFolder] with AND/OR
 /// rule groups (supporting up to 1 level of nested sub-groups).
@@ -351,11 +331,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
           return KeyEventResult.ignored;
         },
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: 680,
-            minWidth: 460,
-            maxHeight: 640,
-          ),
+          constraints: const BoxConstraints(maxWidth: 680, maxHeight: 640),
           child: GlassSurface(
             key: const Key('smart_folder_dialog_surface'),
             hostBridge: widget.hostBridge,
@@ -369,112 +345,116 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                 children: <Widget>[
                   Row(
                     children: <Widget>[
-                      Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 18,
-                        color: palette.accent,
+                      ExcludeSemantics(
+                        child: Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 18,
+                          color: palette.accentText,
+                        ),
                       ),
                       const SizedBox(width: GlassSpace.sm),
                       Expanded(
-                        child: Text(
-                          isEditing ? 'Edit Smart Folder' : 'New Smart Folder',
-                          style: TextStyle(
-                            fontFamily: DriveGlassTheme.displayFont,
-                            fontSize: GlassType.headline,
-                            fontWeight: FontWeight.w600,
-                            color: palette.textPrimary,
-                          ),
-                        ),
-                      ),
-                      Semantics(
-                        button: true,
-                        label: 'Close Smart Folder dialog',
-                        child: GlassPill(
-                          key: const Key('smart_folder_close_button'),
-                          icon: Icons.close_rounded,
-                          chip: true,
-                          borderless: true,
-                          tooltip: 'Close (Esc)',
-                          onTap: widget.onClose,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: GlassSpace.md),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        flex: 3,
-                        child: _GlassFieldBox(
-                          palette: palette,
-                          child: Semantics(
-                            textField: true,
-                            label: 'Smart Folder name',
-                            child: TextField(
-                              key: const Key('smart_folder_name_field'),
-                              controller: _nameController,
-                              autofocus: !isEditing,
-                              style: TextStyle(
-                                fontSize: GlassType.body,
-                                color: palette.textPrimary,
-                              ),
-                              cursorColor: palette.accent,
-                              decoration: InputDecoration(
-                                isDense: true,
-                                border: InputBorder.none,
-                                contentPadding: EdgeInsets.zero,
-                                hintText:
-                                    'Smart Folder Name (e.g. 4K Favorites)',
-                                hintStyle: TextStyle(
-                                  fontSize: GlassType.body,
-                                  color: palette.textTertiary,
-                                ),
-                              ),
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            isEditing
+                                ? 'Edit Smart Folder'
+                                : 'New Smart Folder',
+                            style: GlassText.headline(
+                              color: palette.textPrimary,
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: GlassSpace.smPlus),
-                      Expanded(
-                        flex: 2,
-                        child: _CompactDropdown<VideoSort>(
-                          key: const Key('smart_folder_sort_dropdown'),
-                          value: _sort,
-                          palette: palette,
-                          labelOf: (s) => 'Sort: ${s.label}',
-                          values: VideoSort.values,
-                          onChanged: (next) {
-                            if (next != null) setState(() => _sort = next);
-                          },
-                        ),
+                      GlassPill(
+                        key: const Key('smart_folder_close_button'),
+                        icon: Icons.close_rounded,
+                        chip: true,
+                        borderless: true,
+                        action: true,
+                        tooltip: 'Close (Esc)',
+                        semanticLabel: 'Close Smart Folder dialog',
+                        onTap: widget.onClose,
                       ),
                     ],
                   ),
                   const SizedBox(height: GlassSpace.md),
-                  Row(
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final nameField = GlassFieldBox(
+                        child: Semantics(
+                          textField: true,
+                          label: 'Smart Folder name',
+                          child: TextField(
+                            key: const Key('smart_folder_name_field'),
+                            controller: _nameController,
+                            autofocus: !isEditing,
+                            style: GlassText.body(color: palette.textPrimary),
+                            cursorColor: palette.accent,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              border: InputBorder.none,
+                              contentPadding: EdgeInsets.zero,
+                              hintText:
+                                  'Smart Folder Name (e.g. 4K Favorites)',
+                              hintStyle: GlassText.body(
+                                color: palette.textTertiary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                      final sortField = _CompactDropdown<VideoSort>(
+                        key: const Key('smart_folder_sort_dropdown'),
+                        semanticLabel: 'Sort order',
+                        value: _sort,
+                        palette: palette,
+                        labelOf: (s) => 'Sort: ${s.label}',
+                        values: VideoSort.values,
+                        onChanged: (next) {
+                          if (next != null) setState(() => _sort = next);
+                        },
+                      );
+                      if (constraints.maxWidth < 400) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            nameField,
+                            const SizedBox(height: GlassSpace.sm),
+                            sortField,
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: <Widget>[
+                          Expanded(flex: 3, child: nameField),
+                          const SizedBox(width: GlassSpace.smPlus),
+                          Expanded(flex: 2, child: sortField),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: GlassSpace.md),
+                  Wrap(
+                    spacing: GlassSpace.sm,
+                    runSpacing: GlassSpace.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: <Widget>[
                       Text(
                         'Match',
-                        style: TextStyle(
-                          fontSize: GlassType.callout,
-                          fontWeight: FontWeight.w500,
+                        style: GlassText.callout(
                           color: palette.textSecondary,
+                          weight: FontWeight.w500,
                         ),
                       ),
-                      const SizedBox(width: GlassSpace.sm),
                       _CombinatorSegmented(
                         key: const Key('smart_folder_root_combinator'),
                         value: _rootCombinator,
-                        palette: palette,
                         onChanged: (c) => setState(() => _rootCombinator = c),
                       ),
-                      const SizedBox(width: GlassSpace.sm),
                       Text(
                         'of the following rules:',
-                        style: TextStyle(
-                          fontSize: GlassType.callout,
-                          color: palette.textSecondary,
-                        ),
+                        style: GlassText.callout(color: palette.textSecondary),
                       ),
                     ],
                   ),
@@ -534,19 +514,22 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                             ),
                             const SizedBox(height: GlassSpace.sm),
                           ],
-                          Row(
+                          Wrap(
+                            spacing: GlassSpace.sm,
+                            runSpacing: GlassSpace.xs,
                             children: <Widget>[
                               GlassPill(
                                 key: const Key('smart_folder_add_rule_button'),
                                 chip: true,
+                                action: true,
                                 icon: Icons.add_rounded,
                                 label: 'Add Rule',
                                 onTap: _addRootRule,
                               ),
-                              const SizedBox(width: GlassSpace.sm),
                               GlassPill(
                                 key: const Key('smart_folder_add_group_button'),
                                 chip: true,
+                                action: true,
                                 icon: Icons.account_tree_outlined,
                                 label: 'Add Nested Group',
                                 onTap: _addSubGroup,
@@ -559,66 +542,87 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                   ),
                   if (_validationError != null) ...<Widget>[
                     const SizedBox(height: GlassSpace.md),
-                    Container(
-                      key: const Key('smart_folder_validation_error'),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: GlassSpace.md,
-                        vertical: GlassSpace.sm,
-                      ),
-                      decoration: BoxDecoration(
-                        color: palette.statusRed.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(GlassRadii.control),
-                        border: Border.all(
-                          color: palette.statusRed.withValues(alpha: 0.45),
+                    Semantics(
+                      liveRegion: true,
+                      child: Container(
+                        key: const Key('smart_folder_validation_error'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: GlassSpace.md,
+                          vertical: GlassSpace.sm,
                         ),
-                      ),
-                      child: Text(
-                        _validationError!,
-                        style: TextStyle(
-                          fontSize: GlassType.callout,
-                          color: palette.statusRed,
+                        decoration: BoxDecoration(
+                          color: palette.statusRed.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(
+                            GlassRadii.control,
+                          ),
+                          border: Border.all(
+                            color: palette.statusRed.withValues(alpha: 0.45),
+                            width: GlassControl.hairline,
+                          ),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            ExcludeSemantics(
+                              child: Icon(
+                                Icons.error_outline_rounded,
+                                size: 15,
+                                color: palette.statusRed,
+                              ),
+                            ),
+                            const SizedBox(width: GlassSpace.sm),
+                            Expanded(
+                              child: Text(
+                                _validationError!,
+                                style: GlassText.callout(
+                                  color: palette.statusRed,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ],
                   const SizedBox(height: GlassSpace.lg),
-                  Row(
-                    children: <Widget>[
-                      if (isEditing && widget.onDelete != null)
-                        _confirmingDelete
-                            ? GlassPill(
-                                key: const Key(
-                                  'smart_folder_confirm_delete_button',
-                                ),
-                                icon: Icons.delete_forever_rounded,
-                                label: 'Delete This Smart Folder?',
-                                tint: palette.statusRed,
-                                prominent: true,
-                                onTap: _saving
-                                    ? null
-                                    : () => unawaited(_handleDelete()),
-                              )
-                            : GlassPill(
-                                key: const Key('smart_folder_delete_button'),
-                                icon: Icons.delete_outline_rounded,
-                                label: 'Delete',
-                                tint: palette.statusRed,
-                                onTap: _saving
-                                    ? null
-                                    : () => setState(
-                                        () => _confirmingDelete = true,
-                                      ),
-                              ),
-                      const Spacer(),
-                      GlassPill(
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final deleteButton = isEditing && widget.onDelete != null
+                          ? (_confirmingDelete
+                                ? GlassPill(
+                                    key: const Key(
+                                      'smart_folder_confirm_delete_button',
+                                    ),
+                                    icon: Icons.delete_forever_rounded,
+                                    label: 'Delete This Smart Folder?',
+                                    tint: palette.statusRed,
+                                    prominent: true,
+                                    onTap: _saving
+                                        ? null
+                                        : () => unawaited(_handleDelete()),
+                                  )
+                                : GlassPill(
+                                    key: const Key(
+                                      'smart_folder_delete_button',
+                                    ),
+                                    icon: Icons.delete_outline_rounded,
+                                    label: 'Delete',
+                                    tint: palette.statusRed,
+                                    action: true,
+                                    onTap: _saving
+                                        ? null
+                                        : () => setState(
+                                            () => _confirmingDelete = true,
+                                          ),
+                                  ))
+                          : null;
+                      final cancelButton = GlassPill(
                         key: const Key('smart_folder_cancel_button'),
                         label: 'Cancel',
                         borderless: true,
                         action: true,
                         onTap: _saving ? null : widget.onClose,
-                      ),
-                      const SizedBox(width: GlassSpace.sm),
-                      GlassPill(
+                      );
+                      final saveButton = GlassPill(
                         key: const Key('smart_folder_save_button'),
                         prominent: true,
                         icon: Icons.check_rounded,
@@ -628,8 +632,29 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                                   ? 'Save Changes'
                                   : 'Create Smart Folder'),
                         onTap: _saving ? null : () => unawaited(_handleSave()),
-                      ),
-                    ],
+                      );
+                      if (constraints.maxWidth < 420 && deleteButton != null) {
+                        return Wrap(
+                          alignment: WrapAlignment.end,
+                          spacing: GlassSpace.sm,
+                          runSpacing: GlassSpace.sm,
+                          children: <Widget>[
+                            deleteButton,
+                            cancelButton,
+                            saveButton,
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: <Widget>[
+                          ?deleteButton,
+                          const Spacer(),
+                          cancelButton,
+                          const SizedBox(width: GlassSpace.sm),
+                          saveButton,
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),
@@ -684,19 +709,13 @@ class _NestedGroupCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
                   Text(
-                    'Nested Group',
-                    style: TextStyle(
-                      fontSize: GlassType.caption,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.7,
-                      color: palette.textTertiary,
-                    ),
+                    'NESTED GROUP',
+                    style: GlassText.overline(color: palette.textTertiary),
                   ),
                   const SizedBox(width: GlassSpace.sm),
                   _CombinatorSegmented(
                     key: Key('smart_folder_group_combinator_$groupIndex'),
                     value: group.combinator,
-                    palette: palette,
                     onChanged: (c) => onChanged(group.copyWith(combinator: c)),
                   ),
                 ],
@@ -707,6 +726,7 @@ class _NestedGroupCard extends StatelessWidget {
                   GlassPill(
                     key: Key('smart_folder_group_add_rule_$groupIndex'),
                     chip: true,
+                    action: true,
                     icon: Icons.add_rounded,
                     label: 'Rule',
                     onTap: () {
@@ -724,24 +744,15 @@ class _NestedGroupCard extends StatelessWidget {
                     },
                   ),
                   const SizedBox(width: GlassSpace.xsPlus),
-                  Semantics(
-                    button: true,
-                    label: 'Remove nested group',
-                    child: GlassPressable(
-                      key: Key('smart_folder_group_remove_$groupIndex'),
-                      tooltip: 'Remove nested group',
-                      onTap: onRemoveGroup,
-                      builder: (context, hovered, _) => Padding(
-                        padding: const EdgeInsets.all(GlassSpace.xs),
-                        child: Icon(
-                          Icons.close_rounded,
-                          size: 15,
-                          color: hovered
-                              ? palette.statusRed
-                              : palette.textTertiary,
-                        ),
-                      ),
-                    ),
+                  GlassPill(
+                    key: Key('smart_folder_group_remove_$groupIndex'),
+                    chip: true,
+                    borderless: true,
+                    action: true,
+                    icon: Icons.close_rounded,
+                    tooltip: 'Remove nested group',
+                    semanticLabel: 'Remove nested group',
+                    onTap: onRemoveGroup,
                   ),
                 ],
               ),
@@ -834,6 +845,7 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
     final needsValue = _SmartFolderDialogState.operatorNeedsValue(activeOp);
 
     final fieldDropdown = _CompactDropdown<SmartRuleField>(
+      semanticLabel: 'Rule field',
       value: rule.field,
       palette: palette,
       values: SmartRuleField.values,
@@ -846,6 +858,7 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
       },
     );
     final operatorDropdown = _CompactDropdown<SmartRuleOperator>(
+      semanticLabel: 'Rule operator',
       value: activeOp,
       palette: palette,
       values: operators,
@@ -868,21 +881,14 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
         ? _buildValueEditor(rule, activeOp, palette)
         : const SizedBox.shrink();
     final removeButton = widget.canRemove
-        ? Semantics(
-            button: true,
-            label: 'Remove rule',
-            child: GlassPressable(
-              onTap: widget.onRemove,
-              tooltip: 'Remove rule',
-              builder: (context, hovered, _) => Padding(
-                padding: const EdgeInsets.all(GlassSpace.xs),
-                child: Icon(
-                  Icons.remove_circle_outline_rounded,
-                  size: 16,
-                  color: hovered ? palette.statusRed : palette.textTertiary,
-                ),
-              ),
-            ),
+        ? GlassPill(
+            chip: true,
+            borderless: true,
+            action: true,
+            icon: Icons.remove_circle_outline_rounded,
+            tooltip: 'Remove rule',
+            semanticLabel: 'Remove rule',
+            onTap: widget.onRemove,
           )
         : null;
 
@@ -937,6 +943,7 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
           ? rule.value.toLowerCase()
           : kColorLabelNames.first;
       return _CompactDropdown<String>(
+        semanticLabel: 'Color label value',
         value: current,
         palette: palette,
         values: kColorLabelNames,
@@ -953,6 +960,7 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
       const ratingChoices = <String>['1', '2', '3', '4', '5'];
       final current = ratingChoices.contains(rule.value) ? rule.value : '4';
       return _CompactDropdown<String>(
+        semanticLabel: 'Rating value',
         value: current,
         palette: palette,
         values: ratingChoices,
@@ -965,24 +973,24 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
       );
     }
 
-    return _GlassFieldBox(
-      palette: palette,
-      child: TextField(
-        controller: _valueController,
-        onChanged: (val) => widget.onChanged(rule.copyWith(value: val)),
-        style: TextStyle(fontSize: GlassType.body, color: palette.textPrimary),
-        cursorColor: palette.accent,
-        decoration: InputDecoration(
-          isDense: true,
-          border: InputBorder.none,
-          contentPadding: EdgeInsets.zero,
-          hintText: _SmartFolderDialogState.valueHintForField(
-            rule.field,
-            activeOp,
-          ),
-          hintStyle: TextStyle(
-            fontSize: GlassType.callout,
-            color: palette.textTertiary,
+    return GlassFieldBox(
+      child: Semantics(
+        textField: true,
+        label: '${rule.field.label} value',
+        child: TextField(
+          controller: _valueController,
+          onChanged: (val) => widget.onChanged(rule.copyWith(value: val)),
+          style: GlassText.body(color: palette.textPrimary),
+          cursorColor: palette.accent,
+          decoration: InputDecoration(
+            isDense: true,
+            border: InputBorder.none,
+            contentPadding: EdgeInsets.zero,
+            hintText: _SmartFolderDialogState.valueHintForField(
+              rule.field,
+              activeOp,
+            ),
+            hintStyle: GlassText.callout(color: palette.textTertiary),
           ),
         ),
       ),
@@ -994,58 +1002,28 @@ class _CombinatorSegmented extends StatelessWidget {
   const _CombinatorSegmented({
     super.key,
     required this.value,
-    required this.palette,
     required this.onChanged,
   });
 
   final SmartRuleCombinator value;
-  final DriveGlassPalette palette;
   final ValueChanged<SmartRuleCombinator> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: palette.controlSurface,
-        borderRadius: BorderRadius.circular(GlassRadii.pill),
-        border: Border.all(
-          color: palette.hairlineBorder,
-          width: GlassControl.hairline,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
+    final segWidth = MediaQuery.textScalerOf(
+      context,
+    ).scale(116).clamp(116.0, 200.0);
+    return SizedBox(
+      width: segWidth,
+      child: GlassSegmentedControl<SmartRuleCombinator>(
+        compact: true,
+        selected: value,
+        onChanged: onChanged,
+        options: <GlassSegmentOption<SmartRuleCombinator>>[
           for (final item in SmartRuleCombinator.values)
-            GlassPressable(
-              onTap: () => onChanged(item),
-              builder: (context, hovered, _) {
-                final selected = item == value;
-                return AnimatedContainer(
-                  duration: GlassMotion.fast,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: GlassSpace.smPlus,
-                    vertical: GlassSpace.xs,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? palette.accentSoft
-                        : (hovered
-                              ? palette.controlHoverSurface
-                              : Colors.transparent),
-                    borderRadius: BorderRadius.circular(GlassRadii.pill),
-                  ),
-                  child: Text(
-                    item.label,
-                    style: TextStyle(
-                      fontSize: GlassType.caption,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: selected ? palette.accent : palette.textSecondary,
-                    ),
-                  ),
-                );
-              },
+            GlassSegmentOption<SmartRuleCombinator>(
+              value: item,
+              label: item.label,
             ),
         ],
       ),
@@ -1056,6 +1034,7 @@ class _CombinatorSegmented extends StatelessWidget {
 class _CompactDropdown<T> extends StatelessWidget {
   const _CompactDropdown({
     super.key,
+    required this.semanticLabel,
     required this.value,
     required this.values,
     required this.labelOf,
@@ -1063,6 +1042,7 @@ class _CompactDropdown<T> extends StatelessWidget {
     required this.onChanged,
   });
 
+  final String semanticLabel;
   final T value;
   final List<T> values;
   final String Function(T) labelOf;
@@ -1071,59 +1051,37 @@ class _CompactDropdown<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: GlassControl.height,
-      padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
-      decoration: BoxDecoration(
-        color: palette.controlSurface,
-        borderRadius: BorderRadius.circular(GlassRadii.control),
-        border: Border.all(
-          color: palette.hairlineBorder,
-          width: GlassControl.hairline,
-        ),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          isExpanded: true,
-          isDense: true,
-          icon: Icon(
-            Icons.keyboard_arrow_down_rounded,
-            size: 16,
-            color: palette.textTertiary,
-          ),
-          dropdownColor: palette.menuSurface,
-          style: TextStyle(
-            fontSize: GlassType.callout,
-            color: palette.textPrimary,
-          ),
-          items: values
-              .map(
-                (v) => DropdownMenuItem<T>(
-                  value: v,
-                  child: Text(
-                    labelOf(v),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+    return Semantics(
+      label: semanticLabel,
+      child: GlassFieldBox(
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<T>(
+            value: value,
+            isExpanded: true,
+            isDense: true,
+            icon: Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 16,
+              color: palette.textTertiary,
+            ),
+            dropdownColor: palette.menuSurface,
+            style: GlassText.callout(color: palette.textPrimary),
+            items: values
+                .map(
+                  (v) => DropdownMenuItem<T>(
+                    value: v,
+                    child: Text(
+                      labelOf(v),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              )
-              .toList(growable: false),
-          onChanged: onChanged,
+                )
+                .toList(growable: false),
+            onChanged: onChanged,
+          ),
         ),
       ),
     );
-  }
-}
-
-class _GlassFieldBox extends StatelessWidget {
-  const _GlassFieldBox({required this.palette, required this.child});
-
-  final DriveGlassPalette palette;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return GlassFieldBox(child: child);
   }
 }

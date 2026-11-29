@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../theme/drive_glass_theme.dart';
+import 'motion_scope.dart';
 
 /// Lets cards ask for a thumbnail that is still pending: the request jumps
 /// the background backlog. Absent when nothing fetches thumbnails.
@@ -26,8 +27,8 @@ class ThumbnailRequests extends InheritedWidget {
   bool updateShouldNotify(ThumbnailRequests oldWidget) => false;
 }
 
-/// Memory-bounded, portrait-aware video thumbnail renderer with smooth 180ms
-/// fade-in over a subtle animated shimmer placeholder.
+/// Memory-bounded, portrait-aware video thumbnail renderer with smooth fade-in
+/// over a synchronized shimmer placeholder.
 ///
 /// Always uses [ResizeImage] over [FileImage] at a [decodeBuckets] width
 /// covering `targetLogicalWidth * dpr`, so Impeller can scroll 3,700+
@@ -68,6 +69,19 @@ class ThumbnailImage extends StatefulWidget {
 
   /// Whether [videoId]'s JPEG was fetched since launch.
   static bool hasLanded(String videoId) => _landed.containsKey(videoId);
+
+  /// Clears session landing tracking (called when clearing the thumbnail cache)
+  /// and notifies mounted thumbnail widgets to re-evaluate their state.
+  static void clearLandedCache() {
+    if (_landed.isEmpty) return;
+    final affectedIds = _landed.keys.toList(growable: false);
+    _landed.clear();
+    for (final id in affectedIds) {
+      for (final cb in [...?_landedListeners[id]]) {
+        cb();
+      }
+    }
+  }
 
   /// Call when `<videoId>.jpg` was written: evicts the old image and
   /// rebuilds only the thumbnails showing [videoId].
@@ -144,6 +158,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
       :compact,
     ) = widget;
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
     final landed = ThumbnailImage._landed[videoId];
     final hasThumb = widget.hasThumb || landed != null;
     if (!hasThumb || thumbsDirPath.isEmpty || videoId.isEmpty) {
@@ -166,11 +181,10 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
         return Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            if (!loaded)
-              _ShimmerPlaceholder(palette: palette, compact: compact),
+            if (!loaded) const GlassShimmerBox(),
             AnimatedOpacity(
               opacity: loaded ? 1.0 : 0.0,
-              duration: GlassMotion.base,
+              duration: reduced ? Duration.zero : GlassMotion.base,
               curve: GlassMotion.standard,
               child: child,
             ),
@@ -206,72 +220,6 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
   }
 }
 
-/// Perf-session variant (`--dart-define=GD_PERF_NO_SHIMMER=1`): static
-/// placeholder, no shimmer controllers.
-const bool _perfNoShimmer = bool.fromEnvironment('GD_PERF_NO_SHIMMER');
-
-class _ShimmerPlaceholder extends StatefulWidget {
-  const _ShimmerPlaceholder({required this.palette, required this.compact});
-
-  final DriveGlassPalette palette;
-  final bool compact;
-
-  @override
-  State<_ShimmerPlaceholder> createState() => _ShimmerPlaceholderState();
-}
-
-class _ShimmerPlaceholderState extends State<_ShimmerPlaceholder>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    if (isAmbientMotionEnabled && !_perfNoShimmer) {
-      _controller = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 1350),
-      );
-      unawaited(_controller!.repeat());
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = widget.palette;
-    final baseA = palette.cardInsetSurface;
-    final baseB = palette.cardHoverSurface;
-
-    final controller = _controller;
-    if (controller == null) {
-      return ColoredBox(color: baseA);
-    }
-
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, _) {
-        final slide = -1.2 + (controller.value * 2.4);
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment(slide - 0.6, -0.35),
-              end: Alignment(slide + 0.6, 0.35),
-              colors: <Color>[baseA, baseB, baseA],
-              stops: const <double>[0.1, 0.5, 0.9],
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
 class _PlaceholderThumb extends StatelessWidget {
   const _PlaceholderThumb({required this.palette, required this.compact});
 
@@ -289,10 +237,12 @@ class _PlaceholderThumb extends StatelessWidget {
         ),
       ),
       child: Center(
-        child: Icon(
-          Icons.movie_creation_outlined,
-          size: compact ? 16 : 26,
-          color: palette.textTertiary.withValues(alpha: 0.65),
+        child: ExcludeSemantics(
+          child: Icon(
+            Icons.movie_creation_outlined,
+            size: compact ? 16 : 26,
+            color: palette.textTertiary.withValues(alpha: 0.65),
+          ),
         ),
       ),
     );
@@ -321,41 +271,47 @@ class BlurredBackdropImage extends ImageProvider<BlurredBackdropImage> {
   ) => OneFrameImageStreamCompleter(_load(decode));
 
   Future<ImageInfo> _load(ImageDecoderCallback decode) async {
-    final buffer = await ui.ImmutableBuffer.fromUint8List(
-      await file.readAsBytes(),
-    );
-    final codec = await decode(
-      buffer,
-      getTargetSize: (w, h) =>
-          ui.TargetImageSize(width: w > _width ? _width : w),
-    );
-    final src = (await codec.getNextFrame()).image;
-    codec.dispose();
-    final rect = Rect.fromLTWH(
-      0,
-      0,
-      src.width.toDouble(),
-      src.height.toDouble(),
-    );
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder)
-      ..clipRect(rect)
-      ..drawImage(
-        src,
-        Offset.zero,
-        Paint()
-          ..imageFilter = ui.ImageFilter.blur(
-            sigmaX: _sigma,
-            sigmaY: _sigma,
-            tileMode: TileMode.clamp,
-          ),
-      )
-      ..drawRect(rect, Paint()..color = GlassMedia.scrimSoft);
-    final picture = recorder.endRecording();
-    final out = await picture.toImage(src.width, src.height);
-    picture.dispose();
-    src.dispose();
-    return ImageInfo(image: out);
+    ui.ImmutableBuffer? buffer;
+    ui.Codec? codec;
+    ui.Image? src;
+    ui.Picture? picture;
+    try {
+      buffer = await ui.ImmutableBuffer.fromUint8List(await file.readAsBytes());
+      codec = await decode(
+        buffer,
+        getTargetSize: (w, h) =>
+            ui.TargetImageSize(width: w > _width ? _width : w),
+      );
+      src = (await codec.getNextFrame()).image;
+      final rect = Rect.fromLTWH(
+        0,
+        0,
+        src.width.toDouble(),
+        src.height.toDouble(),
+      );
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+        ..clipRect(rect)
+        ..drawImage(
+          src,
+          Offset.zero,
+          Paint()
+            ..imageFilter = ui.ImageFilter.blur(
+              sigmaX: _sigma,
+              sigmaY: _sigma,
+              tileMode: TileMode.clamp,
+            ),
+        )
+        ..drawRect(rect, Paint()..color = GlassMedia.scrimSoft);
+      picture = recorder.endRecording();
+      final out = await picture.toImage(src.width, src.height);
+      return ImageInfo(image: out);
+    } finally {
+      picture?.dispose();
+      src?.dispose();
+      codec?.dispose();
+      buffer?.dispose();
+    }
   }
 
   @override

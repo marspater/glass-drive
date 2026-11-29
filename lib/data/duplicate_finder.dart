@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -678,25 +680,36 @@ class ContentHashRunner implements TaskRunner {
       final indexedVersion = row['version']?.toString();
       final api = driveClient?.call();
       final resolver = resolveLocalPath;
-      late final Stream<List<int>> content;
       ({String version, int size, String modifiedTime})? before;
+      final ({String sha256, String md5}) hashes;
       if (resolver != null) {
         // Explicit trusted fixture resolver, never the default mount path.
         final path = await resolver(fileId, relPath);
-        if (path == null || path.isEmpty) throw const TaskError('File unavailable');
-        content = File(path).openRead();
-      } else {
-        if (api == null) throw const TaskError('Drive content verification unavailable', retryable: true);
-        before = await api.contentRevision(fileId);
-        if (before == null || before.size != size ||
-            (indexedVersion != null && before.version != indexedVersion) ||
-            DateTime.tryParse(before.modifiedTime) != DateTime.tryParse(modTime) ||
-            DateTime.tryParse(modTime) == null) {
-          throw const TaskError('File changed; sync before verifying', retryable: true);
+        if (path == null || path.isEmpty) {
+          throw const TaskError('File unavailable');
         }
-        content = api.fileContent(fileId);
+        hashes = await _hashLocalFileInIsolate(path, size, ctx);
+      } else {
+        if (api == null) {
+          throw const TaskError(
+            'Drive content verification unavailable',
+            retryable: true,
+          );
+        }
+        before = await api.contentRevision(fileId);
+        if (before == null ||
+            before.size != size ||
+            (indexedVersion != null && before.version != indexedVersion) ||
+            DateTime.tryParse(before.modifiedTime) !=
+                DateTime.tryParse(modTime) ||
+            DateTime.tryParse(modTime) == null) {
+          throw const TaskError(
+            'File changed; sync before verifying',
+            retryable: true,
+          );
+        }
+        hashes = await _hashContent(api.fileContent(fileId), size, ctx);
       }
-      final hashes = await _hashContent(content, size, ctx);
       if (before != null && await api!.contentRevision(fileId) != before) {
         throw const TaskError('File changed during verification', retryable: true);
       }
@@ -727,22 +740,88 @@ class ContentHashRunner implements TaskRunner {
     }
   }
 
-  Future<({String sha256, String md5})> _hashContent(
-    Stream<List<int>> content, int expectedSize, TaskContext ctx,
+  Future<({String sha256, String md5})> _hashLocalFileInIsolate(
+    String path,
+    int expectedSize,
+    TaskContext ctx,
   ) async {
-    final sha = Sha256Digest();
-    final md5 = Md5Digest();
-    var bytes = 0;
-    await for (final chunk in content) {
-      if (ctx.isCancelled) throw const TaskError('Cancelled');
-      bytes += chunk.length;
-      if (bytes > expectedSize) throw const TaskError('File size changed', retryable: true);
-      sha.add(chunk);
-      md5.add(chunk);
-    }
     if (ctx.isCancelled) throw const TaskError('Cancelled');
-    if (bytes != expectedSize) throw const TaskError('Incomplete file content', retryable: true);
-    return (sha256: sha.finishHex(), md5: md5.finishHex());
+    final result = await Isolate.run(() {
+      final sha = Sha256Digest();
+      final md5 = Md5Digest();
+      var bytes = 0;
+      final raf = File(path).openSync();
+      try {
+        final buffer = Uint8List(256 * 1024);
+        while (true) {
+          final read = raf.readIntoSync(buffer);
+          if (read <= 0) break;
+          bytes += read;
+          if (bytes > expectedSize) {
+            return (status: 'oversize', sha256: '', md5: '');
+          }
+          sha.add(buffer, 0, read);
+          md5.add(buffer, 0, read);
+        }
+      } finally {
+        raf.closeSync();
+      }
+      if (bytes != expectedSize) {
+        return (status: 'incomplete', sha256: '', md5: '');
+      }
+      return (status: 'ok', sha256: sha.finishHex(), md5: md5.finishHex());
+    });
+    if (ctx.isCancelled) throw const TaskError('Cancelled');
+    if (result.status == 'oversize') {
+      throw const TaskError('File size changed', retryable: true);
+    }
+    if (result.status == 'incomplete') {
+      throw const TaskError('Incomplete file content', retryable: true);
+    }
+    return (sha256: result.sha256, md5: result.md5);
+  }
+
+  Future<({String sha256, String md5})> _hashContent(
+    Stream<List<int>> content,
+    int expectedSize,
+    TaskContext ctx,
+  ) async {
+    final replyPort = ReceivePort();
+    final isolate = await Isolate.spawn(_hashWorkerEntry, replyPort.sendPort);
+    final events = StreamIterator<Object?>(replyPort);
+    try {
+      if (!await events.moveNext() || events.current is! SendPort) {
+        throw const TaskError('Hash worker failed to start', retryable: true);
+      }
+      final workerSend = events.current! as SendPort;
+      var bytes = 0;
+      await for (final chunk in content) {
+        if (ctx.isCancelled) throw const TaskError('Cancelled');
+        bytes += chunk.length;
+        if (bytes > expectedSize) {
+          throw const TaskError('File size changed', retryable: true);
+        }
+        final data = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+        workerSend.send(TransferableTypedData.fromList(<Uint8List>[data]));
+        if (!await events.moveNext() || events.current != true) {
+          throw const TaskError('Hash worker aborted', retryable: true);
+        }
+      }
+      if (ctx.isCancelled) throw const TaskError('Cancelled');
+      if (bytes != expectedSize) {
+        throw const TaskError('Incomplete file content', retryable: true);
+      }
+      workerSend.send(null);
+      if (!await events.moveNext() ||
+          events.current is! ({String sha256, String md5})) {
+        throw const TaskError('Hash worker failed', retryable: true);
+      }
+      return events.current! as ({String sha256, String md5});
+    } finally {
+      await events.cancel();
+      replyPort.close();
+      isolate.kill(priority: Isolate.immediate);
+    }
   }
 
   Database _conn() {
@@ -1019,4 +1098,26 @@ class Md5Digest {
     _h[2] = (_h[2] + c) & 0xFFFFFFFF;
     _h[3] = (_h[3] + d) & 0xFFFFFFFF;
   }
+}
+
+void _hashWorkerEntry(SendPort mainPort) {
+  final port = ReceivePort();
+  mainPort.send(port.sendPort);
+  final sha = Sha256Digest();
+  final md5 = Md5Digest();
+  late final StreamSubscription<Object?> sub;
+  sub = port.listen((msg) {
+    if (msg == null) {
+      unawaited(sub.cancel());
+      port.close();
+      mainPort.send((sha256: sha.finishHex(), md5: md5.finishHex()));
+      return;
+    }
+    if (msg is TransferableTypedData) {
+      final bytes = msg.materialize().asUint8List();
+      sha.add(bytes);
+      md5.add(bytes);
+      mainPort.send(true);
+    }
+  });
 }

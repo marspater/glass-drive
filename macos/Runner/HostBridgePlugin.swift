@@ -143,6 +143,13 @@ final class HostBridgePlugin: NSObject {
   private let accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
   private let accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
   let quickLookController = QuickLookPreviewController()
+  let thumbnailQueue: OperationQueue = {
+    let queue = OperationQueue()
+    queue.name = "com.driveglass.thumbnail_quality"
+    queue.qualityOfService = .userInitiated
+    queue.maxConcurrentOperationCount = 4
+    return queue
+  }()
   private var isDisposed = false
 
   init(registrar: any FlutterPluginRegistrar, window: NSWindow) {
@@ -176,6 +183,7 @@ final class HostBridgePlugin: NSObject {
   func dispose() {
     guard !isDisposed else { return }
     isDisposed = true
+    thumbnailQueue.cancelAllOperations()
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
     accentP3EventChannel.setStreamHandler(nil)
@@ -455,7 +463,11 @@ final class HostBridgePlugin: NSObject {
         panel.allowedContentTypes = [.jpeg, .png, .heic]
         panel.prompt = "Choose"
         let done: (NSApplication.ModalResponse) -> Void = { response in
-          result(response == .OK ? panel.url?.path : nil)
+          guard response == .OK, let url = panel.url else {
+            result(nil)
+            return
+          }
+          self?.resolvePickedThumbnailImage(at: url, result: result)
         }
         if let window = self?.window {
           panel.beginSheetModal(for: window, completionHandler: done)
@@ -504,7 +516,7 @@ final class HostBridgePlugin: NSObject {
         result(FlutterError(code: "INVALID_ARGS", message: "Missing path", details: nil))
         return
       }
-      DispatchQueue.global(qos: .userInitiated).async {
+      thumbnailQueue.addOperation {
         let scored = ThumbnailQuality.scoreThumbnail(atPath: path).toDictionary()
         DispatchQueue.main.async {
           result(scored)
@@ -525,7 +537,7 @@ final class HostBridgePlugin: NSObject {
       let positions = (args["positions"] as? [NSNumber])?.map { $0.doubleValue }
         ?? (args["positions"] as? [Double])
         ?? ThumbnailQuality.defaultSamplePositions
-      DispatchQueue.global(qos: .userInitiated).async {
+      thumbnailQueue.addOperation {
         let sampled = ThumbnailQuality.sampleVideoFrames(
           videoPath: videoPath,
           positions: positions,
@@ -548,7 +560,7 @@ final class HostBridgePlugin: NSObject {
         return
       }
       let timestampMs = (args["timestampMs"] as? NSNumber)?.intValue ?? 0
-      DispatchQueue.global(qos: .userInitiated).async {
+      thumbnailQueue.addOperation {
         let extracted = ThumbnailQuality.extractFrameAt(
           videoPath: videoPath,
           timestampMs: timestampMs,
@@ -934,80 +946,150 @@ final class HostBridgePlugin: NSObject {
     return urls.map(\.path).filter { !$0.isEmpty }
   }
 
-  // MARK: - Drag Out
+  // MARK: - Drag Out & Image Normalization
+
+  static func filterExistingPaths(
+    _ filePaths: [String],
+    fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+  ) -> [String] {
+    return filePaths
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && fileExists($0) }
+  }
+
+  private func resolvePickedThumbnailImage(at url: URL, result: @escaping FlutterResult) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let fm = FileManager.default
+      let maxBytes = 20 * 1024 * 1024
+      if let attrs = try? fm.attributesOfItem(atPath: url.path),
+         let size = (attrs[.size] as? NSNumber)?.intValue,
+         size > maxBytes {
+        DispatchQueue.main.async { result(url.path) }
+        return
+      }
+
+      let utType = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
+        ?? UTType(filenameExtension: url.pathExtension)
+      if utType?.conforms(to: .jpeg) == true {
+        DispatchQueue.main.async { result(url.path) }
+        return
+      }
+
+      let tempDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        .appendingPathComponent("glass_drive_custom_thumbs", isDirectory: true)
+      try? fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+      let cutoff = Date().addingTimeInterval(-86400)
+      if let entries = try? fm.contentsOfDirectory(
+        at: tempDir,
+        includingPropertiesForKeys: [.contentModificationDateKey],
+        options: .skipsHiddenFiles
+      ) {
+        for entry in entries {
+          if let mdate = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+             mdate < cutoff {
+            try? fm.removeItem(at: entry)
+          }
+        }
+      }
+
+      let outURL = tempDir.appendingPathComponent("custom_\(UUID().uuidString).jpg")
+      if ThumbnailQuality.transcodeToJPEG(fromPath: url.path, toPath: outURL.path) {
+        DispatchQueue.main.async { result(outURL.path) }
+      } else {
+        // Fallback to original path so Dart/ThumbnailQualityService reports unreadable safely.
+        DispatchQueue.main.async { result(url.path) }
+      }
+    }
+  }
 
   private func beginFileDrag(filePaths: [String], result: @escaping FlutterResult) {
+    let trimmedCandidates = filePaths
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard !trimmedCandidates.isEmpty else {
+      result(false)
+      return
+    }
+
     DispatchQueue.main.async { [weak self] in
       guard let self = self,
-            let window = self.window,
-            let contentView = window.contentView else {
-        result(false)
-        return
-      }
-      let fm = FileManager.default
-      let existingPaths = filePaths
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty && fm.fileExists(atPath: $0) }
-      guard !existingPaths.isEmpty else {
+            let window = self.window else {
         result(false)
         return
       }
 
+      // Capture the active NSEvent on the main thread before hopping off main for fileExists.
       let current = NSApp.currentEvent
-      let dragEvent: NSEvent?
+      let capturedEvent: NSEvent?
       if let e = current, e.type == .leftMouseDown || e.type == .leftMouseDragged {
-        dragEvent = e
+        capturedEvent = e
       } else if let tracked = (window as? MainFlutterWindow)?.lastLeftMouseEvent,
                 tracked.type == .leftMouseDown || tracked.type == .leftMouseDragged {
-        dragEvent = tracked
+        capturedEvent = tracked
       } else {
-        dragEvent = NSEvent.mouseEvent(
-          with: .leftMouseDragged,
-          location: window.mouseLocationOutsideOfEventStream,
-          modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: window.windowNumber,
-          context: nil,
-          eventNumber: 0,
-          clickCount: 1,
-          pressure: 1.0
-        )
+        capturedEvent = nil
       }
+      let fallbackPoint = window.mouseLocationOutsideOfEventStream
+      let windowNumber = window.windowNumber
 
-      guard let event = dragEvent else {
-        result(false)
-        return
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let existingPaths = Self.filterExistingPaths(trimmedCandidates)
+        DispatchQueue.main.async {
+          guard let self = self,
+                !existingPaths.isEmpty,
+                let window = self.window,
+                let contentView = window.contentView else {
+            result(false)
+            return
+          }
+
+          let dragEvent = capturedEvent ?? NSEvent.mouseEvent(
+            with: .leftMouseDragged,
+            location: fallbackPoint,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 1.0
+          )
+          guard let event = dragEvent else {
+            result(false)
+            return
+          }
+
+          let localPoint = contentView.convert(event.locationInWindow, from: nil)
+          let draggingItems: [NSDraggingItem] = existingPaths.enumerated().map { index, path in
+            let fileURL = URL(fileURLWithPath: path) as NSURL
+            let item = NSDraggingItem(pasteboardWriter: fileURL)
+            // Type icon from the extension: icon(forFile:) stats the mount on main.
+            let fileType = UTType(filenameExtension: (path as NSString).pathExtension) ?? .data
+            let icon = NSWorkspace.shared.icon(for: fileType)
+            let iconSize = NSSize(width: 48, height: 48)
+            icon.size = iconSize
+            let offset = CGFloat(min(index, 4)) * 6.0
+            let yOffset = contentView.isFlipped ? offset : -offset
+            let dragRect = NSRect(
+              x: localPoint.x - iconSize.width / 2.0 + offset,
+              y: localPoint.y - iconSize.height / 2.0 + yOffset,
+              width: iconSize.width,
+              height: iconSize.height
+            )
+            item.setDraggingFrame(dragRect, contents: icon)
+            return item
+          }
+
+          let session = contentView.beginDraggingSession(
+            with: draggingItems,
+            event: event,
+            source: self
+          )
+          session.animatesToStartingPositionsOnCancelOrFail = true
+          session.draggingFormation = existingPaths.count > 1 ? .pile : .default
+          result(true)
+        }
       }
-
-      let localPoint = contentView.convert(event.locationInWindow, from: nil)
-      let draggingItems: [NSDraggingItem] = existingPaths.enumerated().map { index, path in
-        let fileURL = URL(fileURLWithPath: path) as NSURL
-        let item = NSDraggingItem(pasteboardWriter: fileURL)
-        // Type icon from the extension: icon(forFile:) stats the mount on main.
-        let fileType = UTType(filenameExtension: (path as NSString).pathExtension) ?? .data
-        let icon = NSWorkspace.shared.icon(for: fileType)
-        let iconSize = NSSize(width: 48, height: 48)
-        icon.size = iconSize
-        let offset = CGFloat(min(index, 4)) * 6.0
-        let yOffset = contentView.isFlipped ? offset : -offset
-        let dragRect = NSRect(
-          x: localPoint.x - iconSize.width / 2.0 + offset,
-          y: localPoint.y - iconSize.height / 2.0 + yOffset,
-          width: iconSize.width,
-          height: iconSize.height
-        )
-        item.setDraggingFrame(dragRect, contents: icon)
-        return item
-      }
-
-      let session = contentView.beginDraggingSession(
-        with: draggingItems,
-        event: event,
-        source: self
-      )
-      session.animatesToStartingPositionsOnCancelOrFail = true
-      session.draggingFormation = existingPaths.count > 1 ? .pile : .default
-      result(true)
     }
   }
 

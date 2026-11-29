@@ -8,6 +8,7 @@ import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_toolbar.dart';
+import 'motion_scope.dart';
 
 /// Quota summary shown in both [AnalyticsView] and the sidebar footer meter.
 class StorageQuotaInfo {
@@ -168,19 +169,13 @@ class _AnalyticsViewState extends State<AnalyticsView> {
     super.dispose();
   }
 
-  List<Color> _categoryColors(DriveGlassPalette palette) => <Color>[
-    palette.accent,
-    palette.statusGreen,
-    palette.statusAmber,
-    p3Color(0.68, 0.36, 0.98),
-    p3Color(0.18, 0.78, 0.86),
-    palette.textTertiary,
-  ];
-
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
+    final textScaler = MediaQuery.textScalerOf(context);
     final data = widget.data;
+    final showRefresh = widget.isRefreshing && data != null;
 
     return GlassOverlayScrollbar(
       controller: _scrollController,
@@ -206,32 +201,39 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _buildHeader(palette, data),
-                  if (widget.isRefreshing && data != null) ...<Widget>[
-                    const SizedBox(height: GlassSpace.md),
-                    _buildRefreshStrip(palette),
-                  ],
+                  Padding(
+                    padding: EdgeInsets.only(
+                      top: showRefresh ? GlassSpace.md : 0,
+                    ),
+                    child: GlassProgressStrip(
+                      key: const Key('analytics_refresh_strip'),
+                      visible: showRefresh,
+                      label: 'Refreshing storage analytics…',
+                    ),
+                  ),
                   const SizedBox(height: GlassSpace.lg),
                   if (widget.isLoading && data == null)
-                    const Padding(
-                      padding: EdgeInsets.all(GlassSpace.xxl),
-                      child: Center(
-                        child: CircularProgressIndicator(
-                          key: Key('analytics_loading'),
-                        ),
-                      ),
-                    )
+                    _buildLoadingSkeleton(palette)
                   else if (data == null)
                     _buildEmpty(palette)
                   else ...<Widget>[
-                    _buildQuotaSummaryCard(palette, data),
+                    _buildQuotaSummaryCard(palette, data, reduced),
                     const SizedBox(height: GlassSpace.md),
-                    _buildCategoryBreakdownCard(palette, data),
+                    _buildCategoryBreakdownCard(palette, data, reduced),
                     const SizedBox(height: GlassSpace.md),
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final wide = constraints.maxWidth >= 620;
-                        final monthly = _buildMonthlyGrowthCard(palette, data);
-                        final trend = _buildSnapshotTrendCard(palette, data);
+                        final monthly = _buildMonthlyGrowthCard(
+                          palette,
+                          data,
+                          textScaler,
+                        );
+                        final trend = _buildSnapshotTrendCard(
+                          palette,
+                          data,
+                          textScaler,
+                        );
                         if (wide) {
                           return Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -263,7 +265,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                               data.topFolders.isNotEmpty;
                           final resCard = data.resolutionTiers.isEmpty
                               ? null
-                              : _buildResolutionCard(palette, data);
+                              : _buildResolutionCard(palette, data, reduced);
                           final foldersCard = data.topFolders.isEmpty
                               ? null
                               : _buildTopFoldersCard(palette, data);
@@ -299,131 +301,147 @@ class _AnalyticsViewState extends State<AnalyticsView> {
     );
   }
 
-  Widget _buildHeader(DriveGlassPalette palette, StorageAnalyticsData? data) {
-    final lastSynced = data?.lastSynced;
-    final freshness = lastSynced != null && lastSynced.isNotEmpty
-        ? 'Last synced ${formatIsoDateTime(lastSynced)}'
-        : 'Last synced Never · Local index';
-    return Semantics(
-      header: true,
-      child: Wrap(
-        spacing: GlassSpace.md,
-        runSpacing: GlassSpace.sm,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: <Widget>[
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                'Storage Analytics',
-                key: const Key('analytics_title'),
-                style: TextStyle(
-                  fontFamily: DriveGlassTheme.displayFont,
-                  fontSize: GlassType.display,
-                  fontWeight: FontWeight.w700,
-                  color: palette.textPrimary,
-                ),
-              ),
-              const SizedBox(height: GlassSpace.xxs),
-              Text(
-                '$freshness${data?.loadElapsedMs != null ? ' · Loaded in ${data!.loadElapsedMs}ms' : ''}',
-                key: const Key('analytics_freshness'),
-                style: TextStyle(
-                  fontSize: GlassType.callout,
-                  color: palette.textTertiary,
-                ),
-              ),
-            ],
-          ),
-          Wrap(
-            spacing: GlassSpace.sm,
-            runSpacing: GlassSpace.xs,
-            children: <Widget>[
-              if (widget.onRefresh != null)
-                GlassPill(
-                  key: const Key('analytics_refresh'),
-                  icon: Icons.refresh_rounded,
-                  label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
-                  active: widget.isRefreshing,
-                  action: true,
-                  onTap: widget.isRefreshing ? null : widget.onRefresh,
-                ),
-              if (widget.onSyncNow != null)
-                GlassPill(
-                  key: const Key('analytics_sync_now'),
-                  prominent: true,
-                  icon: Icons.sync_rounded,
-                  label: 'Sync Now',
-                  onTap: widget.onSyncNow,
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRefreshStrip(DriveGlassPalette palette) {
-    return Container(
-      key: const Key('analytics_refresh_strip'),
-      padding: const EdgeInsets.symmetric(
-        horizontal: GlassSpace.md,
-        vertical: GlassSpace.smPlus,
-      ),
+  Widget _buildLoadingSkeleton(DriveGlassPalette palette) {
+    Widget cardSkeleton({required double height}) => Container(
+      height: height,
+      padding: const EdgeInsets.all(GlassSpace.lg),
       decoration: ShapeDecoration(
         color: palette.cardSurface,
         shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(GlassRadii.control),
+          borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
-            color: palette.accentBorder,
+            color: palette.hairlineBorder,
             width: GlassControl.hairline,
           ),
         ),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: palette.accent,
-                ),
-              ),
-              const SizedBox(width: GlassSpace.sm),
-              Expanded(
-                child: Text(
-                  'Refreshing storage analytics…',
-                  style: TextStyle(
-                    fontSize: GlassType.callout,
-                    fontWeight: FontWeight.w500,
-                    color: palette.textPrimary,
-                  ),
-                ),
-              ),
-            ],
+          GlassShimmerBox(
+            width: 140,
+            height: 12,
+            borderRadius: BorderRadius.circular(GlassRadii.badge),
           ),
-          const SizedBox(height: GlassSpace.sm),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(GlassRadii.pill),
-            child: LinearProgressIndicator(
-              minHeight: 3,
-              backgroundColor: palette.accentSoft,
-              valueColor: AlwaysStoppedAnimation<Color>(palette.accent),
+          const SizedBox(height: GlassSpace.md),
+          GlassShimmerBox(
+            width: 220,
+            height: 20,
+            borderRadius: BorderRadius.circular(GlassRadii.badge),
+          ),
+          const SizedBox(height: GlassSpace.md),
+          Expanded(
+            child: GlassShimmerBox(
+              borderRadius: BorderRadius.circular(GlassRadii.small),
             ),
           ),
         ],
       ),
+    );
+
+    return Semantics(
+      key: const Key('analytics_loading'),
+      label: 'Loading storage analytics',
+      child: ExcludeSemantics(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            cardSkeleton(height: 132),
+            const SizedBox(height: GlassSpace.md),
+            cardSkeleton(height: 176),
+            const SizedBox(height: GlassSpace.md),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 620;
+                if (wide) {
+                  return Row(
+                    children: <Widget>[
+                      Expanded(child: cardSkeleton(height: 210)),
+                      const SizedBox(width: GlassSpace.md),
+                      Expanded(child: cardSkeleton(height: 210)),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    cardSkeleton(height: 210),
+                    const SizedBox(height: GlassSpace.md),
+                    cardSkeleton(height: 210),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(DriveGlassPalette palette, StorageAnalyticsData? data) {
+    final lastSynced = data?.lastSynced;
+    final freshness = lastSynced != null && lastSynced.isNotEmpty
+        ? 'Last synced ${formatIsoDateTime(lastSynced)}'
+        : 'Last synced Never · Local index';
+    return Wrap(
+      spacing: GlassSpace.md,
+      runSpacing: GlassSpace.sm,
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Semantics(
+              header: true,
+              child: Text(
+                'Storage Analytics',
+                key: const Key('analytics_title'),
+                style: GlassText.display(color: palette.textPrimary),
+              ),
+            ),
+            const SizedBox(height: GlassSpace.xxs),
+            Text(
+              '$freshness${data?.loadElapsedMs != null ? ' · Loaded in ${data!.loadElapsedMs}ms' : ''}',
+              key: const Key('analytics_freshness'),
+              style: GlassText.callout(
+                color: palette.textTertiary,
+                tabular: true,
+              ),
+            ),
+          ],
+        ),
+        Wrap(
+          spacing: GlassSpace.sm,
+          runSpacing: GlassSpace.xs,
+          children: <Widget>[
+            if (widget.onRefresh != null)
+              GlassPill(
+                key: const Key('analytics_refresh'),
+                icon: Icons.refresh_rounded,
+                label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
+                active: widget.isRefreshing,
+                action: true,
+                onTap: widget.isRefreshing ? null : widget.onRefresh,
+              ),
+            if (widget.onSyncNow != null)
+              GlassPill(
+                key: const Key('analytics_sync_now'),
+                prominent: true,
+                icon: Icons.sync_rounded,
+                label: 'Sync Now',
+                onTap: widget.onSyncNow,
+              ),
+          ],
+        ),
+      ],
     );
   }
 
   Widget _buildQuotaSummaryCard(
     DriveGlassPalette palette,
     StorageAnalyticsData data,
+    bool reduced,
   ) {
     final quota = data.quota;
     final used = quota?.usedBytes ?? data.totalIndexedBytes;
@@ -432,6 +450,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
     final barColor = pct != null && pct >= 90
         ? palette.statusRed
         : (pct != null && pct >= 75 ? palette.statusAmber : palette.accent);
+    final pctColor = pct != null && pct >= 90
+        ? palette.statusRed
+        : (pct != null && pct >= 75 ? palette.statusAmber : palette.accentText);
 
     return Semantics(
       label: limit > 0
@@ -444,9 +465,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
         trailing: quota?.fetchedAt != null && quota!.fetchedAt!.isNotEmpty
             ? Text(
                 'Quota cached ${formatIsoDateTime(quota.fetchedAt)}',
-                style: TextStyle(
-                  fontSize: GlassType.caption,
+                style: GlassText.caption(
                   color: palette.textTertiary,
+                  tabular: true,
                 ),
               )
             : null,
@@ -467,11 +488,10 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                           ? '${formatBytes(used)} of ${formatBytes(limit)}'
                           : formatBytes(used),
                       key: const Key('analytics_quota_headline'),
-                      style: DriveGlassTheme.tabularStyle.copyWith(
-                        fontFamily: DriveGlassTheme.displayFont,
-                        fontSize: GlassType.headline,
-                        fontWeight: FontWeight.w700,
+                      style: GlassText.headline(
+                        weight: FontWeight.w700,
                         color: palette.textPrimary,
+                        tabular: true,
                       ),
                     ),
                     const SizedBox(height: GlassSpace.xxs),
@@ -479,9 +499,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                       '${formatIntWithCommas(data.totalFiles)} indexed files · '
                       '${formatIntWithCommas(data.totalFolders)} folders'
                       '${quota != null && quota.trashBytes > 0 ? ' · ${formatBytes(quota.trashBytes)} in Trash' : ''}',
-                      style: DriveGlassTheme.tabularStyle.copyWith(
-                        fontSize: GlassType.callout,
+                      style: GlassText.callout(
                         color: palette.textSecondary,
+                        tabular: true,
                       ),
                     ),
                   ],
@@ -489,10 +509,10 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                 if (pct != null)
                   Text(
                     '${pct.toStringAsFixed(1)}% used',
-                    style: DriveGlassTheme.tabularStyle.copyWith(
-                      fontSize: GlassType.title,
-                      fontWeight: FontWeight.w700,
-                      color: barColor,
+                    style: GlassText.title(
+                      weight: FontWeight.w700,
+                      color: pctColor,
+                      tabular: true,
                     ),
                   ),
               ],
@@ -507,14 +527,19 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                     fit: StackFit.expand,
                     children: <Widget>[
                       ColoredBox(color: palette.controlSurface),
-                      FractionallySizedBox(
-                        alignment: Alignment.centerLeft,
-                        widthFactor: quota!.usedFraction,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: barColor,
-                            borderRadius: BorderRadius.circular(
-                              GlassRadii.pill,
+                      TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: quota!.usedFraction),
+                        duration: reduced ? Duration.zero : GlassMotion.slow,
+                        curve: GlassMotion.standard,
+                        builder: (_, factor, _) => FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: factor,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: barColor,
+                              borderRadius: BorderRadius.circular(
+                                GlassRadii.pill,
+                              ),
                             ),
                           ),
                         ),
@@ -533,8 +558,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
   Widget _buildCategoryBreakdownCard(
     DriveGlassPalette palette,
     StorageAnalyticsData data,
+    bool reduced,
   ) {
-    final colors = _categoryColors(palette);
+    final colors = palette.chartSeries;
     final total = data.categories.fold<int>(0, (s, c) => s + c.bytes);
     return Semantics(
       label:
@@ -545,10 +571,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
         title: 'STORAGE BY CATEGORY',
         trailing: Text(
           formatBytes(total),
-          style: DriveGlassTheme.tabularStyle.copyWith(
-            fontSize: GlassType.callout,
-            fontWeight: FontWeight.w600,
+          style: GlassText.calloutStrong(
             color: palette.textSecondary,
+            tabular: true,
           ),
         ),
         child: Column(
@@ -557,11 +582,17 @@ class _AnalyticsViewState extends State<AnalyticsView> {
             SizedBox(
               key: const Key('analytics_category_chart'),
               height: 16,
-              child: CustomPaint(
-                painter: _CategoryStackedBarPainter(
-                  slices: data.categories,
-                  colors: colors,
-                  trackColor: palette.controlSurface,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: reduced ? 1.0 : 0.0, end: 1.0),
+                duration: reduced ? Duration.zero : GlassMotion.slow,
+                curve: GlassMotion.standard,
+                builder: (_, reveal, _) => CustomPaint(
+                  painter: _CategoryStackedBarPainter(
+                    slices: data.categories,
+                    colors: colors,
+                    trackColor: palette.controlSurface,
+                    reveal: reveal,
+                  ),
                 ),
               ),
             ),
@@ -584,6 +615,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
   Widget _buildMonthlyGrowthCard(
     DriveGlassPalette palette,
     StorageAnalyticsData data,
+    TextScaler textScaler,
   ) {
     final points = data.monthlyGrowth;
     return Semantics(
@@ -603,10 +635,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   ? Center(
                       child: Text(
                         'No creation history indexed yet',
-                        style: TextStyle(
-                          fontSize: GlassType.callout,
-                          color: palette.textTertiary,
-                        ),
+                        style: GlassText.callout(color: palette.textTertiary),
                       ),
                     )
                   : CustomPaint(
@@ -615,6 +644,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                         barColor: palette.accent,
                         gridColor: palette.hairlineBorder,
                         labelColor: palette.textTertiary,
+                        textScaler: textScaler,
                       ),
                     ),
             ),
@@ -622,10 +652,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
             Text(
               'Based on current indexed creation dates — deleted files are invisible to past creation history.',
               key: const Key('analytics_monthly_caveat'),
-              style: TextStyle(
-                fontSize: GlassType.caption,
-                color: palette.textTertiary,
-              ),
+              style: GlassText.caption(color: palette.textTertiary),
             ),
           ],
         ),
@@ -636,6 +663,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
   Widget _buildSnapshotTrendCard(
     DriveGlassPalette palette,
     StorageAnalyticsData data,
+    TextScaler textScaler,
   ) {
     final points = data.dailySnapshots;
     return Semantics(
@@ -647,9 +675,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
         trailing: points.isNotEmpty
             ? Text(
                 '${points.length} ${points.length == 1 ? 'day' : 'days'}',
-                style: TextStyle(
-                  fontSize: GlassType.caption,
+                style: GlassText.caption(
                   color: palette.textTertiary,
+                  tabular: true,
                 ),
               )
             : null,
@@ -664,10 +692,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                       child: Text(
                         'Daily snapshots are recorded automatically in Task Centre.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: GlassType.callout,
-                          color: palette.textTertiary,
-                        ),
+                        style: GlassText.callout(color: palette.textTertiary),
                       ),
                     )
                   : CustomPaint(
@@ -676,6 +701,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                         lineColor: palette.statusGreen,
                         gridColor: palette.hairlineBorder,
                         labelColor: palette.textTertiary,
+                        textScaler: textScaler,
                       ),
                     ),
             ),
@@ -684,9 +710,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
               points.isNotEmpty
                   ? 'Latest (${points.last.date}): ${formatBytes(points.last.totalBytes)} · ${formatIntWithCommas(points.last.fileCount)} files'
                   : 'Snapshots track total indexed bytes over time.',
-              style: DriveGlassTheme.tabularStyle.copyWith(
-                fontSize: GlassType.caption,
+              style: GlassText.caption(
                 color: palette.textTertiary,
+                tabular: true,
               ),
             ),
           ],
@@ -698,6 +724,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
   Widget _buildResolutionCard(
     DriveGlassPalette palette,
     StorageAnalyticsData data,
+    bool reduced,
   ) {
     final total = data.resolutionTiers.fold<int>(0, (s, t) => s + t.bytes);
     return _AnalyticsCard(
@@ -711,19 +738,19 @@ class _AnalyticsViewState extends State<AnalyticsView> {
             if (i > 0) const SizedBox(height: GlassSpace.sm),
             Row(
               children: <Widget>[
-                SizedBox(
-                  width: 58,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 58),
                   child: Text(
                     tier.label,
-                    style: TextStyle(
-                      fontSize: GlassType.callout,
-                      fontWeight: FontWeight.w600,
+                    style: GlassText.calloutStrong(
                       color: tier.label == '4K'
-                          ? palette.badge4kGold
+                          ? palette.badge4kGoldText
                           : palette.textPrimary,
+                      tabular: true,
                     ),
                   ),
                 ),
+                const SizedBox(width: GlassSpace.xs),
                 Expanded(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(GlassRadii.pill),
@@ -733,15 +760,24 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                         fit: StackFit.expand,
                         children: <Widget>[
                           ColoredBox(color: palette.controlSurface),
-                          FractionallySizedBox(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: total <= 0
-                                ? 0
-                                : (tier.bytes / total).clamp(0.0, 1.0),
-                            child: ColoredBox(
-                              color: tier.label == '4K'
-                                  ? palette.badge4kGold
-                                  : palette.accent,
+                          TweenAnimationBuilder<double>(
+                            tween: Tween<double>(
+                              end: total <= 0
+                                  ? 0.0
+                                  : (tier.bytes / total).clamp(0.0, 1.0),
+                            ),
+                            duration: reduced
+                                ? Duration.zero
+                                : GlassMotion.slow,
+                            curve: GlassMotion.standard,
+                            builder: (_, factor, _) => FractionallySizedBox(
+                              alignment: Alignment.centerLeft,
+                              widthFactor: factor,
+                              child: ColoredBox(
+                                color: tier.label == '4K'
+                                    ? palette.badge4kGold
+                                    : palette.accent,
+                              ),
                             ),
                           ),
                         ],
@@ -752,9 +788,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                 const SizedBox(width: GlassSpace.smPlus),
                 Text(
                   '${formatBytes(tier.bytes)} (${formatIntWithCommas(tier.fileCount)})',
-                  style: DriveGlassTheme.tabularStyle.copyWith(
-                    fontSize: GlassType.caption,
+                  style: GlassText.caption(
                     color: palette.textSecondary,
+                    tabular: true,
                   ),
                 ),
               ],
@@ -782,6 +818,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
               onTap: widget.onOpenFolder == null
                   ? null
                   : () => widget.onOpenFolder!(folder.folderId),
+              borderRadius: GlassRadii.small,
               builder: (_, hovered, _) => Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: GlassSpace.sm,
@@ -793,10 +830,12 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                 ),
                 child: Row(
                   children: <Widget>[
-                    Icon(
-                      Icons.folder_outlined,
-                      size: 15,
-                      color: palette.accent,
+                    ExcludeSemantics(
+                      child: Icon(
+                        Icons.folder_outlined,
+                        size: 15,
+                        color: palette.accentText,
+                      ),
                     ),
                     const SizedBox(width: GlassSpace.sm),
                     Expanded(
@@ -804,9 +843,8 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                         folder.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: GlassType.callout,
-                          fontWeight: FontWeight.w500,
+                        style: GlassText.callout(
+                          weight: FontWeight.w500,
                           color: palette.textPrimary,
                         ),
                       ),
@@ -814,9 +852,9 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                     const SizedBox(width: GlassSpace.sm),
                     Text(
                       '${formatBytes(folder.bytes)} · ${formatIntWithCommas(folder.fileCount)}',
-                      style: DriveGlassTheme.tabularStyle.copyWith(
-                        fontSize: GlassType.caption,
+                      style: GlassText.caption(
                         color: palette.textSecondary,
+                        tabular: true,
                       ),
                     ),
                   ],
@@ -833,11 +871,11 @@ class _AnalyticsViewState extends State<AnalyticsView> {
     return Padding(
       padding: const EdgeInsets.all(GlassSpace.xxl),
       child: Center(
-        child: Text(
-          'No analytics data available yet. Run Sync Now to index your Drive.',
-          style: TextStyle(
-            fontSize: GlassType.body,
-            color: palette.textSecondary,
+        child: Semantics(
+          liveRegion: true,
+          child: Text(
+            'No analytics data available yet. Run Sync Now to index your Drive.',
+            style: GlassText.body(color: palette.textSecondary),
           ),
         ),
       ),
@@ -863,12 +901,14 @@ class _AnalyticsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(GlassSpace.lg),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: palette.cardSurface,
-        borderRadius: BorderRadius.circular(GlassRadii.card),
-        border: Border.all(
-          color: palette.hairlineBorder,
-          width: GlassControl.hairline,
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(GlassRadii.card),
+          side: BorderSide(
+            color: palette.hairlineBorder,
+            width: GlassControl.hairline,
+          ),
         ),
       ),
       child: Column(
@@ -877,13 +917,11 @@ class _AnalyticsCard extends StatelessWidget {
           Row(
             children: <Widget>[
               Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: GlassType.caption,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.7,
-                    color: palette.textTertiary,
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: GlassText.overline(color: palette.textTertiary),
                   ),
                 ),
               ),
@@ -924,7 +962,7 @@ class _CategoryRow extends StatelessWidget {
           height: 10,
           decoration: BoxDecoration(
             color: color,
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: BorderRadius.circular(GlassSpace.xs),
           ),
         ),
         const SizedBox(width: GlassSpace.sm),
@@ -933,42 +971,37 @@ class _CategoryRow extends StatelessWidget {
             category.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: GlassType.callout,
-              fontWeight: FontWeight.w500,
+            style: GlassText.callout(
+              weight: FontWeight.w500,
               color: palette.textPrimary,
             ),
           ),
         ),
         Text(
           '${formatIntWithCommas(category.fileCount)} files',
-          style: DriveGlassTheme.tabularStyle.copyWith(
-            fontSize: GlassType.caption,
-            color: palette.textTertiary,
-          ),
+          style: GlassText.caption(color: palette.textTertiary, tabular: true),
         ),
         const SizedBox(width: GlassSpace.md),
-        SizedBox(
-          width: 82,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 74),
           child: Text(
             formatBytes(category.bytes),
             textAlign: TextAlign.right,
-            style: DriveGlassTheme.tabularStyle.copyWith(
-              fontSize: GlassType.callout,
-              fontWeight: FontWeight.w600,
+            style: GlassText.calloutStrong(
               color: palette.textPrimary,
+              tabular: true,
             ),
           ),
         ),
         const SizedBox(width: GlassSpace.sm),
-        SizedBox(
-          width: 44,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 42),
           child: Text(
             '$pct%',
             textAlign: TextAlign.right,
-            style: DriveGlassTheme.tabularStyle.copyWith(
-              fontSize: GlassType.caption,
+            style: GlassText.caption(
               color: palette.textSecondary,
+              tabular: true,
             ),
           ),
         ),
@@ -982,11 +1015,13 @@ class _CategoryStackedBarPainter extends CustomPainter {
     required this.slices,
     required this.colors,
     required this.trackColor,
+    this.reveal = 1.0,
   });
 
   final List<StorageCategorySlice> slices;
   final List<Color> colors;
   final Color trackColor;
+  final double reveal;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -996,17 +1031,21 @@ class _CategoryStackedBarPainter extends CustomPainter {
     canvas.drawRRect(trackRect, Paint()..color = trackColor);
 
     final total = slices.fold<int>(0, (s, c) => s + c.bytes);
-    if (total <= 0) return;
+    if (total <= 0 || reveal <= 0) return;
 
     canvas.save();
     canvas.clipRRect(trackRect);
+    final activeWidth = size.width * reveal.clamp(0.0, 1.0);
     var x = 0.0;
-    const gap = 2.0;
+    const gap = GlassSpace.xxs;
     for (var i = 0; i < slices.length; i++) {
       final slice = slices[i];
       if (slice.bytes <= 0) continue;
-      final w = (slice.bytes / total) * size.width;
-      final drawW = math.max(2.0, w - (i == slices.length - 1 ? 0.0 : gap));
+      final w = (slice.bytes / total) * activeWidth;
+      final drawW = math.max(
+        GlassSpace.xxs,
+        w - (i == slices.length - 1 ? 0.0 : gap),
+      );
       canvas.drawRect(
         Rect.fromLTWH(x, 0, drawW, size.height),
         Paint()..color = colors[i % colors.length],
@@ -1018,7 +1057,9 @@ class _CategoryStackedBarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CategoryStackedBarPainter old) =>
-      old.slices != slices || old.trackColor != trackColor;
+      old.slices != slices ||
+      old.trackColor != trackColor ||
+      old.reveal != reveal;
 }
 
 class _MonthlyBarChartPainter extends CustomPainter {
@@ -1027,25 +1068,30 @@ class _MonthlyBarChartPainter extends CustomPainter {
     required this.barColor,
     required this.gridColor,
     required this.labelColor,
+    required this.textScaler,
   });
 
   final List<AnalyticsMonthlyPoint> points;
   final Color barColor;
   final Color gridColor;
   final Color labelColor;
+  final TextScaler textScaler;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || points.isEmpty) return;
-    const bottomAxis = 22.0;
-    const topPad = 8.0;
+    final bottomAxis = math.max(
+      22.0,
+      textScaler.scale(GlassType.micro) + GlassSpace.md,
+    );
+    const topPad = GlassSpace.sm;
     final chartHeight = math.max(10.0, size.height - bottomAxis - topPad);
     final maxBytes = points.fold<int>(0, (m, p) => math.max(m, p.bytes));
     final safeMax = maxBytes > 0 ? maxBytes : 1;
 
     final gridPaint = Paint()
       ..color = gridColor
-      ..strokeWidth = 0.75;
+      ..strokeWidth = GlassControl.hairline;
     for (var i = 0; i <= 2; i++) {
       final y = topPad + (chartHeight * i / 2);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
@@ -1066,8 +1112,8 @@ class _MonthlyBarChartPainter extends CustomPainter {
       canvas.drawRRect(
         RRect.fromRectAndCorners(
           Rect.fromLTWH(left, top, barWidth, h),
-          topLeft: const Radius.circular(4),
-          topRight: const Radius.circular(4),
+          topLeft: const Radius.circular(GlassSpace.xs),
+          topRight: const Radius.circular(GlassSpace.xs),
         ),
         barPaint,
       );
@@ -1077,15 +1123,16 @@ class _MonthlyBarChartPainter extends CustomPainter {
         final tp = TextPainter(
           text: TextSpan(
             text: label,
-            style: TextStyle(fontSize: GlassType.micro, color: labelColor),
+            style: GlassText.micro(color: labelColor, tabular: true),
           ),
           textDirection: TextDirection.ltr,
+          textScaler: textScaler,
         )..layout();
         final dx = (left + barWidth / 2 - tp.width / 2)
             .clamp(0.0, math.max(0.0, size.width - tp.width))
             .toDouble();
         tp
-          ..paint(canvas, Offset(dx, topPad + chartHeight + 5))
+          ..paint(canvas, Offset(dx, topPad + chartHeight + GlassSpace.xs))
           ..dispose();
       }
     }
@@ -1096,7 +1143,8 @@ class _MonthlyBarChartPainter extends CustomPainter {
       old.points != points ||
       old.barColor != barColor ||
       old.gridColor != gridColor ||
-      old.labelColor != labelColor;
+      old.labelColor != labelColor ||
+      old.textScaler != textScaler;
 }
 
 class _SnapshotTrendPainter extends CustomPainter {
@@ -1105,18 +1153,23 @@ class _SnapshotTrendPainter extends CustomPainter {
     required this.lineColor,
     required this.gridColor,
     required this.labelColor,
+    required this.textScaler,
   });
 
   final List<DailySnapshotPoint> points;
   final Color lineColor;
   final Color gridColor;
   final Color labelColor;
+  final TextScaler textScaler;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || points.isEmpty) return;
-    const bottomAxis = 22.0;
-    const topPad = 10.0;
+    final bottomAxis = math.max(
+      22.0,
+      textScaler.scale(GlassType.micro) + GlassSpace.md,
+    );
+    const topPad = GlassSpace.smPlus;
     final chartHeight = math.max(10.0, size.height - bottomAxis - topPad);
     final minVal = points.fold<int>(
       points.first.totalBytes,
@@ -1130,7 +1183,7 @@ class _SnapshotTrendPainter extends CustomPainter {
 
     final gridPaint = Paint()
       ..color = gridColor
-      ..strokeWidth = 0.75;
+      ..strokeWidth = GlassControl.hairline;
     for (var i = 0; i <= 2; i++) {
       final y = topPad + (chartHeight * i / 2);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
@@ -1178,7 +1231,7 @@ class _SnapshotTrendPainter extends CustomPainter {
         Paint()
           ..color = lineColor
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.0
+          ..strokeWidth = GlassControl.focusRing
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round,
       );
@@ -1195,15 +1248,16 @@ class _SnapshotTrendPainter extends CustomPainter {
       final tp = TextPainter(
         text: TextSpan(
           text: short,
-          style: TextStyle(fontSize: GlassType.micro, color: labelColor),
+          style: GlassText.micro(color: labelColor, tabular: true),
         ),
         textDirection: TextDirection.ltr,
+        textScaler: textScaler,
       )..layout();
       final dx = (xAlign - tp.width / 2)
           .clamp(0.0, math.max(0.0, size.width - tp.width))
           .toDouble();
       tp
-        ..paint(canvas, Offset(dx, topPad + chartHeight + 5))
+        ..paint(canvas, Offset(dx, topPad + chartHeight + GlassSpace.xs))
         ..dispose();
     }
 
@@ -1218,5 +1272,6 @@ class _SnapshotTrendPainter extends CustomPainter {
       old.points != points ||
       old.lineColor != lineColor ||
       old.gridColor != gridColor ||
-      old.labelColor != labelColor;
+      old.labelColor != labelColor ||
+      old.textScaler != textScaler;
 }

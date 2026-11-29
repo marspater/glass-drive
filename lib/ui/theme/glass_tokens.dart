@@ -1,6 +1,29 @@
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
+
+import '../../core/platform/host_platform_bridge.dart';
+
+/// Constructs a Display P3 wide-gamut [Color].
+Color p3Color(double r, double g, double b, [double a = 1.0]) {
+  return Color.from(
+    alpha: a,
+    red: r,
+    green: g,
+    blue: b,
+    colorSpace: ColorSpace.displayP3,
+  );
+}
+
+/// Computes the WCAG 2.1 contrast ratio between two opaque colors (1.0 to 21.0).
+double wcagContrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final lighter = math.max(la, lb);
+  final darker = math.min(la, lb);
+  return (lighter + 0.05) / (darker + 0.05);
+}
 
 /// 2pt spacing grid for every gap and padding. `*Plus` steps sit 2pt above
 /// their base, matching AppKit's 6/10/14pt control insets.
@@ -14,6 +37,7 @@ abstract final class GlassSpace {
   static const double mdPlus = 14.0;
   static const double lg = 16.0;
   static const double lgPlus = 18.0;
+  static const double section = 20.0;
   static const double xl = 24.0;
   static const double xxl = 32.0;
 
@@ -34,6 +58,11 @@ abstract final class GlassRadii {
   static const double small = 8.0;
   static const double badge = 6.0;
   static const double pill = 999.0;
+
+  /// Concentric inner radius for a child inset by [inset] inside an [outer]
+  /// rounded surface: `max(badge, outer - inset)` (pills remain pills).
+  static double inner(double outer, double inset) =>
+      outer >= pill ? pill : math.max(badge, outer - inset);
 }
 
 /// macOS type scale (points). Body is 13, as in AppKit.
@@ -47,13 +76,13 @@ abstract final class GlassType {
   static const double display = 22.0;
 }
 
-/// Interaction motion. Ambient loops (shimmer, breathing, spin) keep their own
-/// periods next to the animation they drive.
+/// Interaction motion. Ambient loops (shimmer, breathing, spin) use
+/// [GlassAmbientMotion].
 ///
 /// Transforms (scale, slide) use springs so they overshoot and settle;
 /// colour, opacity and size use [standard], which cannot leave its range.
 abstract final class GlassMotion {
-  /// True when the system asks for reduced motion; set by `MotionScope`.
+  /// True when the system asks for reduced motion; mirrored by `MotionScope`.
   static bool reduced = false;
 
   /// Hover and press feedback.
@@ -90,6 +119,18 @@ abstract final class GlassMotion {
   static const double pressScale = 0.94;
 }
 
+/// Canonical periods and holds for ambient and timed UI motion.
+abstract final class GlassAmbientMotion {
+  static const Duration shimmer = Duration(milliseconds: 1350);
+  static const Duration sheen = Duration(milliseconds: 1450);
+  static const Duration spin = Duration(milliseconds: 1100);
+  static const Duration pulse = Duration(milliseconds: 2200);
+  static const Duration tooltipWait = Duration(milliseconds: 550);
+  static const Duration feedbackHold = Duration(milliseconds: 1800);
+  static const Duration scrollbarFade = Duration(milliseconds: 1100);
+  static const Duration toastHold = Duration(milliseconds: 4200);
+}
+
 /// Springs for velocity-carrying animations (`SpringScale`, `GlassPressable`):
 /// retargeting mid-flight keeps the motion continuous instead of restarting.
 abstract final class GlassSprings {
@@ -111,6 +152,13 @@ abstract final class GlassSprings {
       SpringDescription.withDurationAndBounce(
         duration: const Duration(milliseconds: 380),
         bounce: 0.3,
+      );
+
+  /// Toggles, favorite stars, segmented controls, and tab clicks.
+  static final SpringDescription snappy =
+      SpringDescription.withDurationAndBounce(
+        duration: const Duration(milliseconds: 300),
+        bounce: 0.35,
       );
 }
 
@@ -135,11 +183,16 @@ class SpringCurve extends Curve {
   }
 }
 
-/// Control metrics shared by toolbar pills, chips and icon buttons.
+/// Control metrics and border widths shared across all interactive controls.
 abstract final class GlassControl {
   static const double height = 32.0;
   static const double chipHeight = 26.0;
   static const double hairline = 0.75;
+  static const double borderHover = 1.0;
+  static const double focusedField = 1.8;
+  static const double focusRing = 2.0;
+  static const double minHitTarget = 24.0;
+  static const double minIconTarget = 26.0;
 }
 
 /// Shadow tiers. Pass the palette's `cardShadow` so light and dark stay tuned.
@@ -151,6 +204,21 @@ abstract final class GlassElevation {
           color: shadow.withValues(alpha: lifted ? 0.52 : 0.21),
           blurRadius: lifted ? 22 : 10,
           offset: Offset(0, lifted ? 10 : 3),
+        ),
+      ];
+
+  /// Selected grid card elevation combining depth shadow and accent halo.
+  static List<BoxShadow> cardSelected(Color accent, Color shadow) =>
+      <BoxShadow>[
+        BoxShadow(
+          color: accent.withValues(alpha: 0.24),
+          blurRadius: 16,
+          offset: const Offset(0, 4),
+        ),
+        BoxShadow(
+          color: shadow.withValues(alpha: 0.26),
+          blurRadius: 12,
+          offset: const Offset(0, 4),
         ),
       ];
 
@@ -167,28 +235,266 @@ abstract final class GlassElevation {
       offset: const Offset(0, 3),
     ),
   ];
+
+  /// Soft focus ring glow around focused search/input pills.
+  static List<BoxShadow> focusGlow(Color accent) => <BoxShadow>[
+    BoxShadow(
+      color: accent.withValues(alpha: 0.24),
+      blurRadius: 12,
+      spreadRadius: 0.5,
+    ),
+  ];
+
+  /// Subtle luminous halo behind status indicator dots.
+  static List<BoxShadow> dotGlow(Color color) => <BoxShadow>[
+    BoxShadow(color: color.withValues(alpha: 0.45), blurRadius: 6),
+  ];
+}
+
+/// Single source of truth for Liquid Glass optical, shader, native AppKit,
+/// and Impeller/test fallback material parameters.
+@immutable
+class GlassMaterialSpec {
+  const GlassMaterialSpec({
+    required this.tintColor,
+    required this.tintOpacity,
+    required this.blurSigma,
+    required this.preBlurSigma,
+    required this.bevel,
+    required this.thickness,
+    required this.ior,
+    required this.specularAmbient,
+    required this.shadowExtent,
+    required this.shadowDrop,
+    required this.shadowStrength,
+    required this.fallbackTintOpacity,
+    required this.fallbackBlurSigma,
+    required this.borderColor,
+    required this.borderWidth,
+  });
+
+  final Color tintColor;
+  final double tintOpacity;
+  final double blurSigma;
+  final double preBlurSigma;
+  final double bevel;
+  final double thickness;
+  final double ior;
+  final double specularAmbient;
+  final double shadowExtent;
+  final double shadowDrop;
+  final double shadowStrength;
+  final double fallbackTintOpacity;
+  final double fallbackBlurSigma;
+  final Color borderColor;
+  final double borderWidth;
+
+  /// Resolves the canonical material parameters for a glass surface.
+  ///
+  /// When [highContrast] is true (e.g. `MediaQuery.highContrastOf(context)`),
+  /// glass tint opacity is raised to at least `0.90` and the border is
+  /// strengthened to `strongHairline` for WCAG legibility.
+  static GlassMaterialSpec resolve({
+    required GlassVariant variant,
+    required Brightness brightness,
+    bool elevated = false,
+    bool highContrast = false,
+  }) {
+    final isDark = brightness == Brightness.dark;
+    final tintBoost = elevated ? 0.06 : 0.0;
+    final bevelBoost = elevated ? 2.0 : 0.0;
+    final thicknessBoost = elevated ? 2.0 : 0.0;
+
+    final Color tintColor = switch (variant) {
+      GlassVariant.sidebar =>
+        isDark ? p3Color(0.075, 0.085, 0.112) : p3Color(0.960, 0.968, 0.985),
+      GlassVariant.toolbar =>
+        isDark ? p3Color(0.085, 0.095, 0.122) : p3Color(0.985, 0.990, 1.0),
+      GlassVariant.hud =>
+        isDark ? p3Color(0.078, 0.088, 0.115) : p3Color(0.985, 0.990, 1.0),
+      GlassVariant.popover =>
+        isDark ? p3Color(0.092, 0.104, 0.134) : p3Color(0.990, 0.994, 1.0),
+    };
+
+    final double rawTintOpacity = switch (variant) {
+      GlassVariant.toolbar => (isDark ? 0.46 : 0.34) + tintBoost,
+      GlassVariant.hud => (isDark ? 0.56 : 0.44) + tintBoost,
+      GlassVariant.popover => (isDark ? 0.66 : 0.56) + tintBoost,
+      GlassVariant.sidebar => isDark ? 0.72 : 0.76,
+    };
+
+    final double tintOpacity = highContrast
+        ? math.max(rawTintOpacity, 0.90).clamp(0.0, 0.98)
+        : rawTintOpacity.clamp(0.0, 0.95);
+
+    final double blurSigma = switch (variant) {
+      GlassVariant.toolbar => 18.0 + (elevated ? 2.0 : 0.0),
+      GlassVariant.hud => 18.0 + (elevated ? 2.0 : 0.0),
+      GlassVariant.popover => 22.0 + (elevated ? 2.0 : 0.0),
+      GlassVariant.sidebar => 22.0,
+    };
+
+    final double bevel = switch (variant) {
+      GlassVariant.toolbar => 9.0 + bevelBoost,
+      GlassVariant.hud => 11.0 + bevelBoost,
+      GlassVariant.popover => 13.0 + bevelBoost,
+      GlassVariant.sidebar => 10.0,
+    };
+
+    final double thickness = switch (variant) {
+      GlassVariant.toolbar => 20.0 + thicknessBoost,
+      GlassVariant.hud => 24.0 + thicknessBoost,
+      GlassVariant.popover => 26.0 + thicknessBoost,
+      GlassVariant.sidebar => 22.0,
+    };
+
+    final double rawFallbackTintOpacity = switch (variant) {
+      GlassVariant.sidebar => isDark ? 0.68 : 0.82,
+      GlassVariant.toolbar => (isDark ? 0.72 : 0.86) + (elevated ? 0.04 : 0.0),
+      GlassVariant.hud => (isDark ? 0.76 : 0.88) + (elevated ? 0.04 : 0.0),
+      GlassVariant.popover => (isDark ? 0.84 : 0.94) + (elevated ? 0.03 : 0.0),
+    };
+
+    final double fallbackTintOpacity = highContrast
+        ? math.max(rawFallbackTintOpacity, 0.94).clamp(0.0, 0.98)
+        : rawFallbackTintOpacity.clamp(0.0, 0.97);
+
+    final double fallbackBlurSigma = switch (variant) {
+      GlassVariant.sidebar => 26.0,
+      GlassVariant.toolbar => 24.0,
+      GlassVariant.hud => 22.0,
+      GlassVariant.popover => 28.0,
+    };
+
+    final Color borderColor = highContrast
+        ? (isDark
+              ? p3Color(1.0, 1.0, 1.0, 0.32)
+              : p3Color(0.0, 0.0, 0.0, 0.28))
+        : (isDark
+              ? p3Color(1.0, 1.0, 1.0, elevated ? 0.175 : 0.12)
+              : p3Color(0.0, 0.0, 0.0, elevated ? 0.15 : 0.095));
+
+    return GlassMaterialSpec(
+      tintColor: tintColor,
+      tintOpacity: tintOpacity,
+      blurSigma: blurSigma,
+      preBlurSigma: 6.0,
+      bevel: bevel,
+      thickness: thickness,
+      ior: 1.45,
+      specularAmbient: isDark ? 0.14 : 0.55,
+      shadowExtent: elevated ? 30.0 : 26.0,
+      shadowDrop: elevated ? 10.0 : 8.0,
+      shadowStrength: (isDark ? 0.55 : 0.30) + (elevated ? 0.08 : 0.0),
+      fallbackTintOpacity: fallbackTintOpacity,
+      fallbackBlurSigma: fallbackBlurSigma,
+      borderColor: borderColor,
+      borderWidth: highContrast
+          ? GlassControl.borderHover
+          : GlassControl.hairline,
+    );
+  }
 }
 
 /// Colours drawn over thumbnails and video frames. Media is dark-agnostic, so
 /// these do not flip with the theme.
 abstract final class GlassMedia {
   /// Badges and labels that must read over any frame.
-  static const Color scrimStrong = Color(0xB3000000); // 70%
-  /// Duration, resolution and progress chips.
-  static const Color scrim = Color(0x8A000000); // 54%
+  static const Color scrimStrong = Color(0xBD000000); // 74%
+  /// Duration, resolution and progress chips (≥6:1 with onMediaSecondary).
+  static const Color scrim = Color(0xA6000000); // 65%
   /// Gradients and dimming behind hover controls.
   static const Color scrimSoft = Color(0x52000000); // 32%
   /// Inner shade and subtle vignettes.
   static const Color scrimFaint = Color(0x29000000); // 16%
   static const Color onMedia = Color(0xFFFFFFFF);
-  static const Color onMediaSecondary = Color(0xC7FFFFFF); // 78%
+  static const Color onMediaSecondary = Color(0xEBFFFFFF); // 92%
   /// Hairline around chips sitting on media.
-  static const Color hairline = Color(0x33FFFFFF); // 20%
+  static const Color hairline = Color(0x38FFFFFF); // 22%
   /// Opaque backdrop behind letterboxed or pillarboxed frames.
   static const Color matte = Color(0xFF0B0C0E);
 
   /// Specular highlight on media.
   static const Color highlight = Color(0x3DFFFFFF); // 24%
+}
+
+/// Canonical macOS Finder-style Display P3 color label swatches.
+abstract final class GlassColorLabels {
+  static const List<String> names = <String>[
+    'red',
+    'orange',
+    'yellow',
+    'green',
+    'blue',
+    'purple',
+    'gray',
+  ];
+
+  static final Color red = p3Color(1.0, 0.27, 0.23);
+  static final Color orange = p3Color(1.0, 0.58, 0.0);
+  static final Color yellow = p3Color(1.0, 0.84, 0.04);
+  static final Color green = p3Color(0.20, 0.84, 0.35);
+  static final Color blue = p3Color(0.06, 0.52, 1.0);
+  static final Color purple = p3Color(0.75, 0.35, 0.95);
+  static final Color gray = p3Color(0.56, 0.58, 0.63);
+
+  static Color swatchFor(String? label, {required Color fallback}) {
+    return switch (label?.trim().toLowerCase()) {
+      'red' => red,
+      'orange' => orange,
+      'yellow' => yellow,
+      'green' => green,
+      'blue' => blue,
+      'purple' => purple,
+      'gray' || 'grey' => gray,
+      _ => fallback,
+    };
+  }
+
+  static String displayName(String label) {
+    if (label.isEmpty) return '';
+    return label[0].toUpperCase() + label.substring(1).toLowerCase();
+  }
+}
+
+/// Deterministic Display P3 palette triplets for Liquid Glass folder art.
+abstract final class GlassFolderArtPalette {
+  static final List<(Color primary, Color secondary, Color glow)> tones =
+      <(Color, Color, Color)>[
+        (
+          p3Color(0.22, 0.56, 1.0),
+          p3Color(0.12, 0.78, 0.62),
+          p3Color(0.32, 0.72, 1.0),
+        ),
+        (
+          p3Color(0.16, 0.78, 0.56),
+          p3Color(0.24, 0.60, 1.0),
+          p3Color(0.26, 0.88, 0.66),
+        ),
+        (
+          p3Color(0.56, 0.42, 0.98),
+          p3Color(0.24, 0.62, 1.0),
+          p3Color(0.68, 0.54, 1.0),
+        ),
+        (
+          p3Color(0.96, 0.68, 0.18),
+          p3Color(0.96, 0.38, 0.32),
+          p3Color(1.0, 0.78, 0.32),
+        ),
+        (
+          p3Color(0.20, 0.66, 0.94),
+          p3Color(0.46, 0.48, 0.96),
+          p3Color(0.38, 0.76, 1.0),
+        ),
+      ];
+
+  static final Color darkBaseTop = p3Color(0.06, 0.09, 0.17);
+  static final Color darkBaseBottom = p3Color(0.03, 0.045, 0.095);
+  static final Color lightBaseTop = p3Color(0.92, 0.95, 0.99);
+  static final Color lightBaseBottom = p3Color(0.86, 0.90, 0.97);
+
+  static (Color primary, Color secondary, Color glow) toneFor(int index) =>
+      tones[index.abs() % tones.length];
 }
 
 /// Display density: grid card meta height, grid gaps and list rows.

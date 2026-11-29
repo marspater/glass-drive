@@ -11,19 +11,12 @@ export 'glass_tokens.dart';
 /// Enables continuous ambient motion (breathing mount pulse, loading shimmer,
 /// progress sheen) in the live app while keeping `flutter test` deterministic
 /// under `tester.pumpAndSettle()`.
+///
+/// Widgets with a [BuildContext] should prefer
+/// `MotionScope.isAmbientEnabled(context)` so live Reduce Motion toggles
+/// immediately start/stop ambient animations.
 bool get isAmbientMotionEnabled =>
     !GlassMotion.reduced && !Platform.environment.containsKey('FLUTTER_TEST');
-
-/// Constructs a Display P3 wide-gamut [Color].
-Color p3Color(double r, double g, double b, [double a = 1.0]) {
-  return Color.from(
-    alpha: a,
-    red: r,
-    green: g,
-    blue: b,
-    colorSpace: ColorSpace.displayP3,
-  );
-}
 
 /// Converts a bridged [P3ColorData] payload into a Display P3 (or sRGB) [Color].
 Color colorFromP3Data(P3ColorData data) {
@@ -49,6 +42,244 @@ class GlassDriveScrollBehavior extends MaterialScrollBehavior {
   ) {
     return child;
   }
+}
+
+/// Canonical typography scale for Glass Drive (macOS SF Pro + SF Mono).
+///
+/// Pass `tabular: true` for every dynamic number, byte size, count, date,
+/// duration, percentage, latency, transfer speed, or ETA.
+abstract final class GlassText {
+  static const List<FontFeature> _tabularFeatures = <FontFeature>[
+    FontFeature.tabularFigures(),
+  ];
+
+  static TextStyle _build({
+    required String fontFamily,
+    required List<String> fallback,
+    required double fontSize,
+    required FontWeight fontWeight,
+    double? letterSpacing,
+    double? height,
+    Color? color,
+    bool tabular = false,
+    TextDecoration? decoration,
+  }) {
+    return TextStyle(
+      fontFamily: fontFamily,
+      fontFamilyFallback: fallback,
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      letterSpacing: letterSpacing,
+      height: height,
+      color: color,
+      fontFeatures: tabular ? _tabularFeatures : null,
+      decoration: decoration,
+    );
+  }
+
+  /// 22pt w700 Display (-0.45): page titles (`MainPaneHeader`, `AnalyticsView`,
+  /// `CleanupView`, `DuplicatesView`).
+  static TextStyle display({
+    Color? color,
+    FontWeight weight = FontWeight.w700,
+    bool tabular = false,
+    double? height,
+  }) => _build(
+    fontFamily: DriveGlassTheme.displayFont,
+    fallback: DriveGlassTheme.fontFallback,
+    fontSize: GlassType.display,
+    fontWeight: weight,
+    letterSpacing: -0.45,
+    height: height,
+    color: color,
+    tabular: tabular,
+  );
+
+  /// 17pt w600 Display (-0.30): sheet/dialog titles and hero KPI numbers.
+  static TextStyle headline({
+    Color? color,
+    FontWeight weight = FontWeight.w600,
+    bool tabular = false,
+    double? height,
+  }) => _build(
+    fontFamily: DriveGlassTheme.displayFont,
+    fallback: DriveGlassTheme.fontFallback,
+    fontSize: GlassType.headline,
+    fontWeight: weight,
+    letterSpacing: -0.30,
+    height: height,
+    color: color,
+    tabular: tabular,
+  );
+
+  /// 15pt w600 Display (-0.25): modal titles, section titles, empty states.
+  static TextStyle title({
+    Color? color,
+    FontWeight weight = FontWeight.w600,
+    bool tabular = false,
+    double? height,
+  }) => _build(
+    fontFamily: DriveGlassTheme.displayFont,
+    fallback: DriveGlassTheme.fontFallback,
+    fontSize: GlassType.title,
+    fontWeight: weight,
+    letterSpacing: -0.25,
+    height: height,
+    color: color,
+    tabular: tabular,
+  );
+
+  /// 13pt w400 Text: primary UI copy, inputs, list rows.
+  static TextStyle body({
+    Color? color,
+    FontWeight weight = FontWeight.w400,
+    bool tabular = false,
+    double? height,
+    TextDecoration? decoration,
+  }) => _build(
+    fontFamily: DriveGlassTheme.textFont,
+    fallback: DriveGlassTheme.fontFallback,
+    fontSize: GlassType.body,
+    fontWeight: weight,
+    height: height,
+    color: color,
+    tabular: tabular,
+    decoration: decoration,
+  );
+
+  /// 13pt w500 Text: emphasized row titles and labels.
+  static TextStyle bodyMedium({
+    Color? color,
+    bool tabular = false,
+    double? height,
+  }) => body(
+    color: color,
+    weight: FontWeight.w500,
+    tabular: tabular,
+    height: height,
+  );
+
+  /// 13pt w600 Text: card titles and bold primary labels.
+  static TextStyle bodyStrong({
+    Color? color,
+    bool tabular = false,
+    double? height,
+  }) => _build(
+    fontFamily: DriveGlassTheme.textFont,
+    fallback: DriveGlassTheme.fontFallback,
+    fontSize: GlassType.body,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.1,
+    height: height,
+    color: color,
+    tabular: tabular,
+  );
+
+  /// 12pt w400 Text: secondary descriptions and controls.
+  static TextStyle callout({
+    Color? color,
+    FontWeight weight = FontWeight.w400,
+    bool tabular = false,
+    double? height,
+  }) => _build(
+    fontFamily: DriveGlassTheme.textFont,
+    fallback: DriveGlassTheme.fontFallback,
+    fontSize: GlassType.callout,
+    fontWeight: weight,
+    height: height,
+    color: color,
+    tabular: tabular,
+  );
+
+  /// 12pt w600 Text: active controls, pills, button labels.
+  static TextStyle calloutStrong({
+    Color? color,
+    bool tabular = false,
+    double? height,
+  }) => callout(
+    color: color,
+    weight: FontWeight.w600,
+    tabular: tabular,
+    height: height,
+  );
+
+  /// 11pt w400 Text: metadata, hints, timestamps.
+  static TextStyle caption({
+    Color? color,
+    FontWeight weight = FontWeight.w400,
+    bool tabular = false,
+    double? height,
+  }) => _build(
+    fontFamily: DriveGlassTheme.textFont,
+    fallback: DriveGlassTheme.fontFallback,
+    fontSize: GlassType.caption,
+    fontWeight: weight,
+    height: height,
+    color: color,
+    tabular: tabular,
+  );
+
+  /// 11pt w600 Text: compact badges and metadata emphasis.
+  static TextStyle captionStrong({
+    Color? color,
+    bool tabular = false,
+    double? height,
+  }) => caption(
+    color: color,
+    weight: FontWeight.w600,
+    tabular: tabular,
+    height: height,
+  );
+
+  /// 11pt w600 Text (+0.7 tracking): uppercase section labels.
+  static TextStyle overline({
+    Color? color,
+    bool tabular = false,
+    double? height,
+  }) => _build(
+    fontFamily: DriveGlassTheme.textFont,
+    fallback: DriveGlassTheme.fontFallback,
+    fontSize: GlassType.caption,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 0.7,
+    height: height,
+    color: color,
+    tabular: tabular,
+  );
+
+  /// 10pt w600 Text: compact chips, shortcut keycaps, chart axis ticks.
+  static TextStyle micro({
+    Color? color,
+    FontWeight weight = FontWeight.w600,
+    bool tabular = false,
+    double? height,
+  }) => _build(
+    fontFamily: DriveGlassTheme.textFont,
+    fallback: DriveGlassTheme.fontFallback,
+    fontSize: GlassType.micro,
+    fontWeight: weight,
+    height: height,
+    color: color,
+    tabular: tabular,
+  );
+
+  /// 11pt w400 SF Mono (`['Menlo', 'monospace']`): logs, command preview,
+  /// diagnostics.
+  static TextStyle mono({
+    Color? color,
+    double fontSize = GlassType.caption,
+    FontWeight weight = FontWeight.w400,
+    bool tabular = true,
+    double height = 1.4,
+  }) => _build(
+    fontFamily: DriveGlassTheme.monoFont,
+    fallback: DriveGlassTheme.monoFallback,
+    fontSize: fontSize,
+    fontWeight: weight,
+    height: height,
+    color: color,
+    tabular: tabular,
+  );
 }
 
 /// Semantic Display P3 color and elevation tokens for Glass Drive in Light & Dark modes.
@@ -103,17 +334,57 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
 
   bool get isDark => brightness == Brightness.dark;
 
-  /// Text and icons on an [accent] or status fill.
+  static const Color darkInk = Color(0xFF14161D);
+
+  /// Text and icons on an [accent] or dark status fill.
   Color get onAccent => const Color(0xFFFFFFFF);
 
-  /// Text and icons on an arbitrary [fill]: near-black when the fill is light.
-  Color onFill(Color fill) =>
-      fill.computeLuminance() > 0.5 ? const Color(0xFF14161D) : onAccent;
+  /// Text and icons on an arbitrary [fill], chosen by true WCAG contrast ratio
+  /// against [onAccent] vs [darkInk] so bright fills like green or amber never
+  /// receive low-contrast white text.
+  Color onFill(Color fill) {
+    final opaque = fill.a < 1.0
+        ? Color.alphaBlend(fill, cardSurface)
+        : fill;
+    return wcagContrastRatio(onAccent, opaque) >=
+            wcagContrastRatio(darkInk, opaque)
+        ? onAccent
+        : darkInk;
+  }
+
+  /// Accent color calibrated to guarantee ≥4.5:1 WCAG AA contrast for text and
+  /// icons sitting on cards, inset surfaces, and tonal pills in both modes.
+  Color get accentText => _ensureContrast(
+    accent,
+    isDark ? cardHoverSurface : cardInsetSurface,
+    minRatio: 4.7,
+  );
+
+  /// 4K gold highlight for dark media badges (over thumbnails / dark backing).
+  Color get badge4kGoldOnMedia => p3Color(1.0, 0.87, 0.20);
+
+  /// 4K gold text/icon color calibrated for ≥5.5:1 contrast in Light mode and
+  /// crisp luminance in Dark mode.
+  Color get badge4kGoldText =>
+      isDark ? p3Color(1.0, 0.86, 0.22) : p3Color(0.52, 0.35, 0.0);
+
+  /// Dark gold-tinted surface backing for over-media 4K resolution chips.
+  Color get badge4kSurface => p3Color(0.14, 0.10, 0.02, 0.88);
 
   /// Background of text fields and inline editors.
   Color get fieldSurface => isDark
-      ? p3Color(0.045, 0.055, 0.08, 0.72)
-      : p3Color(1.0, 1.0, 1.0, 0.85);
+      ? p3Color(0.055, 0.065, 0.095, 0.62)
+      : p3Color(1.0, 1.0, 1.0, 0.78);
+
+  /// Background of hovered text fields and search pills.
+  Color get fieldHoverSurface => isDark
+      ? p3Color(0.050, 0.060, 0.088, 0.72)
+      : p3Color(1.0, 1.0, 1.0, 0.88);
+
+  /// Background of focused text fields and search pills.
+  Color get fieldFocusedSurface => isDark
+      ? p3Color(0.040, 0.048, 0.072, 0.84)
+      : p3Color(1.0, 1.0, 1.0, 0.96);
 
   /// Opaque-ish background of popup menus and dropdowns.
   Color get menuSurface => isDark
@@ -127,16 +398,50 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
   /// Opaque dark chip behind toasts and tooltips, in both modes.
   Color get overlaySurface => isDark
       ? p3Color(0.12, 0.135, 0.175, 0.95)
-      : p3Color(0.10, 0.11, 0.14, 0.93);
+      : p3Color(0.10, 0.11, 0.14, 0.94);
 
-  static final Color defaultAccentP3 = p3Color(0.06, 0.49, 1.0);
+  /// Six-color Display P3 categorical palette for analytics charts.
+  List<Color> get chartSeries => <Color>[
+    accent,
+    statusGreen,
+    statusAmber,
+    isDark ? p3Color(0.72, 0.44, 1.0) : p3Color(0.56, 0.24, 0.86),
+    isDark ? p3Color(0.22, 0.80, 0.88) : p3Color(0.05, 0.50, 0.60),
+    textTertiary,
+  ];
+
+  /// Default macOS Display P3 blue accent calibrated for ≥4.5:1 with white ink.
+  static final Color defaultAccentP3 = p3Color(0.04, 0.43, 0.94);
+
+  static Color _ensureContrast(
+    Color fg,
+    Color bg, {
+    required double minRatio,
+  }) {
+    if (wcagContrastRatio(fg, bg) >= minRatio) return fg;
+    final target = bg.computeLuminance() < 0.5
+        ? const Color(0xFFFFFFFF)
+        : const Color(0xFF0A0C12);
+    var lo = 0.0;
+    var hi = 1.0;
+    for (var i = 0; i < 10; i++) {
+      final mid = (lo + hi) * 0.5;
+      final candidate = Color.lerp(fg, target, mid)!;
+      if (wcagContrastRatio(candidate, bg) >= minRatio) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    return Color.lerp(fg, target, hi)!;
+  }
 
   static DriveGlassPalette dark(Color accent) {
     return DriveGlassPalette(
       brightness: Brightness.dark,
       accent: accent,
-      accentSoft: accent.withValues(alpha: 0.21),
-      accentBorder: accent.withValues(alpha: 0.58),
+      accentSoft: accent.withValues(alpha: 0.22),
+      accentBorder: accent.withValues(alpha: 0.64),
       windowTint: p3Color(0.04, 0.045, 0.06),
       canvasBackground: p3Color(0.055, 0.063, 0.084),
       cardSurface: p3Color(0.092, 0.104, 0.134),
@@ -145,15 +450,15 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       controlSurface: p3Color(1.0, 1.0, 1.0, 0.078),
       controlHoverSurface: p3Color(1.0, 1.0, 1.0, 0.135),
       hairlineBorder: p3Color(1.0, 1.0, 1.0, 0.095),
-      strongHairline: p3Color(1.0, 1.0, 1.0, 0.175),
+      strongHairline: p3Color(1.0, 1.0, 1.0, 0.19),
       specularEdge: p3Color(1.0, 1.0, 1.0, 0.26),
       textPrimary: p3Color(0.955, 0.962, 0.978),
-      textSecondary: p3Color(0.645, 0.670, 0.728),
-      textTertiary: p3Color(0.52, 0.545, 0.61),
-      statusGreen: p3Color(0.19, 0.85, 0.36),
-      statusAmber: p3Color(1.0, 0.84, 0.08),
-      statusRed: p3Color(1.0, 0.28, 0.24),
-      badge4kGold: p3Color(1.0, 0.86, 0.18),
+      textSecondary: p3Color(0.68, 0.71, 0.77),
+      textTertiary: p3Color(0.59, 0.625, 0.695),
+      statusGreen: p3Color(0.24, 0.86, 0.42),
+      statusAmber: p3Color(1.0, 0.84, 0.12),
+      statusRed: p3Color(1.0, 0.42, 0.38),
+      badge4kGold: p3Color(1.0, 0.86, 0.22),
       cardShadow: p3Color(0.0, 0.0, 0.0, 0.46),
     );
   }
@@ -162,8 +467,8 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
     return DriveGlassPalette(
       brightness: Brightness.light,
       accent: accent,
-      accentSoft: accent.withValues(alpha: 0.13),
-      accentBorder: accent.withValues(alpha: 0.45),
+      accentSoft: accent.withValues(alpha: 0.14),
+      accentBorder: accent.withValues(alpha: 0.52),
       windowTint: p3Color(0.945, 0.952, 0.970),
       canvasBackground: p3Color(0.962, 0.968, 0.984),
       cardSurface: p3Color(1.0, 1.0, 1.0),
@@ -172,15 +477,15 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       controlSurface: p3Color(0.0, 0.0, 0.0, 0.055),
       controlHoverSurface: p3Color(0.0, 0.0, 0.0, 0.095),
       hairlineBorder: p3Color(0.0, 0.0, 0.0, 0.095),
-      strongHairline: p3Color(0.0, 0.0, 0.0, 0.17),
+      strongHairline: p3Color(0.0, 0.0, 0.0, 0.19),
       specularEdge: p3Color(1.0, 1.0, 1.0, 0.94),
       textPrimary: p3Color(0.080, 0.088, 0.116),
-      textSecondary: p3Color(0.28, 0.31, 0.38),
-      textTertiary: p3Color(0.42, 0.45, 0.52),
-      statusGreen: p3Color(0.14, 0.56, 0.24),
-      statusAmber: p3Color(0.76, 0.36, 0.0),
-      statusRed: p3Color(0.88, 0.06, 0.10),
-      badge4kGold: p3Color(1.0, 0.84, 0.12),
+      textSecondary: p3Color(0.27, 0.30, 0.37),
+      textTertiary: p3Color(0.36, 0.39, 0.46),
+      statusGreen: p3Color(0.08, 0.48, 0.19),
+      statusAmber: p3Color(0.64, 0.33, 0.0),
+      statusRed: p3Color(0.82, 0.08, 0.12),
+      badge4kGold: p3Color(0.52, 0.35, 0.0),
       cardShadow: p3Color(0.08, 0.11, 0.18, 0.09),
     );
   }
@@ -294,6 +599,7 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
 abstract final class DriveGlassTheme {
   static const String displayFont = '.SF Pro Display';
   static const String textFont = '.SF Pro Text';
+  static const String monoFont = 'SF Mono';
   static const List<String> fontFallback = <String>[
     '.SF Pro Text',
     '.SF Pro Display',
@@ -301,6 +607,7 @@ abstract final class DriveGlassTheme {
     'SF Pro',
     'Helvetica Neue',
   ];
+  static const List<String> monoFallback = <String>['Menlo', 'monospace'];
 
   static const TextStyle tabularStyle = TextStyle(
     fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
@@ -335,10 +642,9 @@ abstract final class DriveGlassTheme {
     final controlShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(GlassRadii.control),
     );
-    const buttonText = TextStyle(
-      fontFamily: textFont,
-      fontSize: GlassType.callout,
-      fontWeight: FontWeight.w600,
+    final buttonText = GlassText.calloutStrong();
+    final focusTint = palette.accent.withValues(
+      alpha: palette.isDark ? 0.28 : 0.18,
     );
 
     return ThemeData(
@@ -351,6 +657,7 @@ abstract final class DriveGlassTheme {
       fontFamilyFallback: fontFallback,
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.transparent,
+      focusColor: focusTint.withValues(colorSpace: ColorSpace.sRGB),
       hoverColor: palette.controlHoverSurface.withValues(
         colorSpace: ColorSpace.sRGB,
       ),
@@ -358,55 +665,23 @@ abstract final class DriveGlassTheme {
         colorSpace: ColorSpace.sRGB,
       ),
       textTheme: baseTextTheme.copyWith(
-        headlineSmall: TextStyle(
-          fontFamily: displayFont,
-          fontFamilyFallback: fontFallback,
-          fontSize: GlassType.display,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.45,
+        headlineMedium: GlassText.display(color: palette.textPrimary),
+        headlineSmall: GlassText.display(
           color: palette.textPrimary,
+          weight: FontWeight.w600,
         ),
-        titleMedium: TextStyle(
-          fontFamily: displayFont,
-          fontFamilyFallback: fontFallback,
-          fontSize: GlassType.title,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.25,
-          color: palette.textPrimary,
-        ),
-        titleSmall: TextStyle(
-          fontFamily: textFont,
-          fontFamilyFallback: fontFallback,
-          fontSize: GlassType.body,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.1,
-          color: palette.textPrimary,
-        ),
-        bodyMedium: TextStyle(
-          fontFamily: textFont,
-          fontFamilyFallback: fontFallback,
-          fontSize: GlassType.body,
-          fontWeight: FontWeight.w400,
-          color: palette.textPrimary,
-        ),
-        bodySmall: TextStyle(
-          fontFamily: textFont,
-          fontFamilyFallback: fontFallback,
-          fontSize: GlassType.caption,
-          fontWeight: FontWeight.w400,
-          color: palette.textSecondary,
-        ),
-        labelSmall: TextStyle(
-          fontFamily: textFont,
-          fontFamilyFallback: fontFallback,
-          fontSize: GlassType.caption,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.4,
-          color: palette.textTertiary,
-        ),
+        titleLarge: GlassText.headline(color: palette.textPrimary),
+        titleMedium: GlassText.title(color: palette.textPrimary),
+        titleSmall: GlassText.bodyStrong(color: palette.textPrimary),
+        bodyLarge: GlassText.bodyMedium(color: palette.textPrimary),
+        bodyMedium: GlassText.body(color: palette.textPrimary),
+        bodySmall: GlassText.caption(color: palette.textSecondary),
+        labelLarge: GlassText.calloutStrong(color: palette.textPrimary),
+        labelMedium: GlassText.captionStrong(color: palette.textSecondary),
+        labelSmall: GlassText.overline(color: palette.textTertiary),
       ),
       tooltipTheme: TooltipThemeData(
-        waitDuration: const Duration(milliseconds: 450),
+        waitDuration: GlassAmbientMotion.tooltipWait,
         padding: const EdgeInsets.symmetric(
           horizontal: GlassSpace.smPlus,
           vertical: GlassSpace.xsPlus,
@@ -419,11 +694,9 @@ abstract final class DriveGlassTheme {
             width: GlassControl.hairline,
           ),
         ),
-        textStyle: const TextStyle(
-          fontFamily: textFont,
-          fontSize: GlassType.caption,
-          fontWeight: FontWeight.w500,
-          color: Colors.white,
+        textStyle: GlassText.caption(
+          color: GlassMedia.onMedia,
+          weight: FontWeight.w500,
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
@@ -440,16 +713,12 @@ abstract final class DriveGlassTheme {
             width: GlassControl.hairline,
           ),
         ),
-        textStyle: TextStyle(
-          fontFamily: textFont,
-          fontSize: GlassType.body,
-          color: palette.textPrimary,
-        ),
+        textStyle: GlassText.body(color: palette.textPrimary),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: accentColor,
-          foregroundColor: Colors.white,
+          foregroundColor: palette.onFill(accentColor),
           shape: controlShape,
           textStyle: buttonText,
         ),
@@ -467,7 +736,7 @@ abstract final class DriveGlassTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: accentColor,
+          foregroundColor: palette.accentText,
           shape: controlShape,
           textStyle: buttonText,
         ),
@@ -476,6 +745,7 @@ abstract final class DriveGlassTheme {
         style: IconButton.styleFrom(
           foregroundColor: palette.textSecondary,
           hoverColor: palette.controlHoverSurface,
+          focusColor: focusTint,
           shape: controlShape,
         ),
       ),
@@ -520,11 +790,13 @@ class SpecularGlassFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shape = RoundedSuperellipseBorder(borderRadius: borderRadius);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     return CustomPaint(
       foregroundPainter: _SpecularRimPainter(
         isDark: palette.isDark,
         borderRadius: borderRadius,
         elevated: elevated,
+        highContrast: highContrast,
       ),
       child: DecoratedBox(
         decoration: ShapeDecoration(
@@ -557,11 +829,13 @@ class _SpecularRimPainter extends CustomPainter {
     required this.isDark,
     required this.borderRadius,
     required this.elevated,
+    required this.highContrast,
   });
 
   final bool isDark;
   final BorderRadius borderRadius;
   final bool elevated;
+  final bool highContrast;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -573,20 +847,37 @@ class _SpecularRimPainter extends CustomPainter {
 
     final strokePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
+      ..strokeWidth = highContrast
+          ? GlassControl.borderHover * 1.25
+          : GlassControl.borderHover
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: isDark
             ? <Color>[
-                p3Color(1.0, 1.0, 1.0, elevated ? 0.30 : 0.24),
-                p3Color(1.0, 1.0, 1.0, elevated ? 0.12 : 0.085),
-                p3Color(1.0, 1.0, 1.0, elevated ? 0.085 : 0.055),
+                p3Color(
+                  1.0,
+                  1.0,
+                  1.0,
+                  highContrast ? 0.42 : (elevated ? 0.30 : 0.24),
+                ),
+                p3Color(
+                  1.0,
+                  1.0,
+                  1.0,
+                  highContrast ? 0.26 : (elevated ? 0.12 : 0.085),
+                ),
+                p3Color(
+                  1.0,
+                  1.0,
+                  1.0,
+                  highContrast ? 0.22 : (elevated ? 0.085 : 0.055),
+                ),
               ]
             : <Color>[
                 p3Color(1.0, 1.0, 1.0, elevated ? 0.96 : 0.88),
-                p3Color(0.0, 0.0, 0.0, 0.08),
-                p3Color(0.0, 0.0, 0.0, 0.115),
+                p3Color(0.0, 0.0, 0.0, highContrast ? 0.22 : 0.08),
+                p3Color(0.0, 0.0, 0.0, highContrast ? 0.26 : 0.115),
               ],
         stops: const <double>[0.0, 0.45, 1.0],
       ).createShader(rect);
@@ -598,5 +889,6 @@ class _SpecularRimPainter extends CustomPainter {
   bool shouldRepaint(covariant _SpecularRimPainter oldDelegate) =>
       oldDelegate.isDark != isDark ||
       oldDelegate.borderRadius != borderRadius ||
-      oldDelegate.elevated != elevated;
+      oldDelegate.elevated != elevated ||
+      oldDelegate.highContrast != highContrast;
 }

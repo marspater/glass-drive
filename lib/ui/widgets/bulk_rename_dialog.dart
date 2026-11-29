@@ -227,11 +227,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
           return KeyEventResult.ignored;
         },
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: 780,
-            minWidth: 520,
-            maxHeight: 680,
-          ),
+          constraints: const BoxConstraints(maxWidth: 780, maxHeight: 680),
           child: GlassSurface(
             key: const Key('bulk_rename_dialog_surface'),
             hostBridge: widget.hostBridge,
@@ -245,61 +241,74 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                 children: <Widget>[
                   Row(
                     children: <Widget>[
-                      Icon(
-                        Icons.drive_file_rename_outline_rounded,
-                        size: 19,
-                        color: palette.accent,
+                      ExcludeSemantics(
+                        child: Icon(
+                          Icons.drive_file_rename_outline_rounded,
+                          size: 19,
+                          color: palette.accentText,
+                        ),
                       ),
                       const SizedBox(width: GlassSpace.sm),
                       Expanded(
-                        child: Text(
-                          'Bulk Rename (${widget.files.length} ${widget.files.length == 1 ? 'item' : 'items'})',
-                          style: TextStyle(
-                            fontFamily: DriveGlassTheme.displayFont,
-                            fontSize: GlassType.headline,
-                            fontWeight: FontWeight.w600,
-                            color: palette.textPrimary,
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            'Bulk Rename (${widget.files.length} ${widget.files.length == 1 ? 'item' : 'items'})',
+                            style: GlassText.headline(
+                              color: palette.textPrimary,
+                              tabular: true,
+                            ),
                           ),
                         ),
                       ),
-                      Semantics(
-                        button: true,
-                        label: 'Close Bulk Rename dialog',
-                        child: GlassPill(
-                          key: const Key('bulk_rename_close_button'),
-                          icon: Icons.close_rounded,
-                          chip: true,
-                          borderless: true,
-                          tooltip: 'Close (Esc)',
-                          onTap: widget.onClose,
-                        ),
+                      GlassPill(
+                        key: const Key('bulk_rename_close_button'),
+                        icon: Icons.close_rounded,
+                        chip: true,
+                        borderless: true,
+                        action: true,
+                        tooltip: 'Close (Esc)',
+                        semanticLabel: 'Close Bulk Rename dialog',
+                        onTap: widget.onClose,
                       ),
                     ],
                   ),
                   const SizedBox(height: GlassSpace.md),
-                  // Find & Replace row.
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: _LabeledInput(
-                          label: 'Find',
-                          fieldKey: const Key('bulk_rename_find_field'),
-                          controller: _findCtrl,
-                          hint: 'Text or regex pattern…',
-                          palette: palette,
-                        ),
-                      ),
-                      const SizedBox(width: GlassSpace.smPlus),
-                      Expanded(
-                        child: _LabeledInput(
-                          label: 'Replace',
-                          fieldKey: const Key('bulk_rename_replace_field'),
-                          controller: _replaceCtrl,
-                          hint: 'Replacement text…',
-                          palette: palette,
-                        ),
-                      ),
-                    ],
+                  // Find & Replace row (stacks vertically on narrow widths).
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final findInput = _LabeledInput(
+                        label: 'Find',
+                        fieldKey: const Key('bulk_rename_find_field'),
+                        controller: _findCtrl,
+                        hint: 'Text or regex pattern…',
+                        palette: palette,
+                      );
+                      final replaceInput = _LabeledInput(
+                        label: 'Replace',
+                        fieldKey: const Key('bulk_rename_replace_field'),
+                        controller: _replaceCtrl,
+                        hint: 'Replacement text…',
+                        palette: palette,
+                      );
+                      if (constraints.maxWidth < 400) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            findInput,
+                            const SizedBox(height: GlassSpace.sm),
+                            replaceInput,
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: <Widget>[
+                          Expanded(child: findInput),
+                          const SizedBox(width: GlassSpace.smPlus),
+                          Expanded(child: replaceInput),
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: GlassSpace.sm),
                   Wrap(
@@ -309,26 +318,32 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                       GlassPill(
                         key: const Key('bulk_rename_regex_toggle'),
                         chip: true,
+                        action: true,
                         icon: Icons.code_rounded,
                         label: 'Regex',
                         active: _useRegex,
+                        toggled: _useRegex,
                         onTap: () => _setRule(() => _useRegex = !_useRegex),
                       ),
                       GlassPill(
                         key: const Key('bulk_rename_case_sensitive_toggle'),
                         chip: true,
+                        action: true,
                         icon: Icons.text_fields_rounded,
                         label: 'Match Case',
                         active: _caseSensitive,
+                        toggled: _caseSensitive,
                         onTap: () =>
                             _setRule(() => _caseSensitive = !_caseSensitive),
                       ),
                       GlassPill(
                         key: const Key('bulk_rename_preserve_ext_toggle'),
                         chip: true,
+                        action: true,
                         icon: Icons.extension_outlined,
                         label: 'Preserve Extension',
                         active: _preserveExtension,
+                        toggled: _preserveExtension,
                         onTap: () => _setRule(
                           () => _preserveExtension = !_preserveExtension,
                         ),
@@ -336,60 +351,77 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                     ],
                   ),
                   const SizedBox(height: GlassSpace.md),
-                  // Prefix, Suffix, Case row.
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: _LabeledInput(
-                          label: 'Prefix',
-                          fieldKey: const Key('bulk_rename_prefix_field'),
-                          controller: _prefixCtrl,
-                          hint: 'Added before name',
-                          palette: palette,
-                        ),
-                      ),
-                      const SizedBox(width: GlassSpace.smPlus),
-                      Expanded(
-                        child: _LabeledInput(
-                          label: 'Suffix',
-                          fieldKey: const Key('bulk_rename_suffix_field'),
-                          controller: _suffixCtrl,
-                          hint: 'Added after name',
-                          palette: palette,
-                        ),
-                      ),
-                      const SizedBox(width: GlassSpace.smPlus),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  // Prefix, Suffix, Case row (collapses cleanly on narrow widths).
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final prefixInput = _LabeledInput(
+                        label: 'Prefix',
+                        fieldKey: const Key('bulk_rename_prefix_field'),
+                        controller: _prefixCtrl,
+                        hint: 'Added before name',
+                        palette: palette,
+                      );
+                      final suffixInput = _LabeledInput(
+                        label: 'Suffix',
+                        fieldKey: const Key('bulk_rename_suffix_field'),
+                        controller: _suffixCtrl,
+                        hint: 'Added after name',
+                        palette: palette,
+                      );
+                      final caseField = Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            'Case Transform',
+                            style: GlassText.caption(
+                              color: palette.textSecondary,
+                              weight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: GlassSpace.xs),
+                          _DropdownBox<BulkRenameCaseTransform>(
+                            dropdownKey: const Key(
+                              'bulk_rename_case_dropdown',
+                            ),
+                            semanticLabel: 'Case Transform',
+                            value: _caseTransform,
+                            values: BulkRenameCaseTransform.values,
+                            labelOf: (v) => v.label,
+                            palette: palette,
+                            onChanged: (v) {
+                              if (v != null) {
+                                _setRule(() => _caseTransform = v);
+                              }
+                            },
+                          ),
+                        ],
+                      );
+                      if (constraints.maxWidth < 460) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            Text(
-                              'Case Transform',
-                              style: TextStyle(
-                                fontSize: GlassType.caption,
-                                fontWeight: FontWeight.w500,
-                                color: palette.textSecondary,
-                              ),
+                            Row(
+                              children: <Widget>[
+                                Expanded(child: prefixInput),
+                                const SizedBox(width: GlassSpace.sm),
+                                Expanded(child: suffixInput),
+                              ],
                             ),
-                            const SizedBox(height: GlassSpace.xs),
-                            _DropdownBox<BulkRenameCaseTransform>(
-                              dropdownKey: const Key(
-                                'bulk_rename_case_dropdown',
-                              ),
-                              value: _caseTransform,
-                              values: BulkRenameCaseTransform.values,
-                              labelOf: (v) => v.label,
-                              palette: palette,
-                              onChanged: (v) {
-                                if (v != null) {
-                                  _setRule(() => _caseTransform = v);
-                                }
-                              },
-                            ),
+                            const SizedBox(height: GlassSpace.sm),
+                            caseField,
                           ],
-                        ),
-                      ),
-                    ],
+                        );
+                      }
+                      return Row(
+                        children: <Widget>[
+                          Expanded(child: prefixInput),
+                          const SizedBox(width: GlassSpace.smPlus),
+                          Expanded(child: suffixInput),
+                          const SizedBox(width: GlassSpace.smPlus),
+                          Expanded(child: caseField),
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: GlassSpace.md),
                   // Numbering row (stacks inputs below dropdown on narrow widths).
@@ -400,10 +432,9 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         children: <Widget>[
                           Text(
                             'Numbering',
-                            style: TextStyle(
-                              fontSize: GlassType.caption,
-                              fontWeight: FontWeight.w500,
+                            style: GlassText.caption(
                               color: palette.textSecondary,
+                              weight: FontWeight.w500,
                             ),
                           ),
                           const SizedBox(height: GlassSpace.xs),
@@ -411,6 +442,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                             dropdownKey: const Key(
                               'bulk_rename_numbering_dropdown',
                             ),
+                            semanticLabel: 'Numbering',
                             value: _numberPlacement,
                             values: BulkRenameNumberPlacement.values,
                             labelOf: (v) => v.label,
@@ -481,52 +513,63 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                   ),
                   const SizedBox(height: GlassSpace.md),
                   // Preview table header + summary pill.
-                  Row(
+                  Wrap(
+                    spacing: GlassSpace.sm,
+                    runSpacing: GlassSpace.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: <Widget>[
                       Text(
                         'LIVE PREVIEW',
-                        style: TextStyle(
-                          fontSize: GlassType.caption,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.7,
-                          color: palette.textTertiary,
-                        ),
+                        style: GlassText.overline(color: palette.textTertiary),
                       ),
-                      const SizedBox(width: GlassSpace.sm),
                       Text(
                         '$changedCount ${changedCount == 1 ? 'change' : 'changes'}',
-                        style: DriveGlassTheme.tabularStyle.copyWith(
-                          fontSize: GlassType.caption,
+                        style: GlassText.caption(
                           color: palette.textSecondary,
+                          tabular: true,
                         ),
                       ),
-                      if (invalidCount > 0) ...<Widget>[
-                        const SizedBox(width: GlassSpace.sm),
-                        Container(
-                          key: const Key('bulk_rename_error_badge'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: GlassSpace.sm,
-                            vertical: GlassSpace.xxs,
-                          ),
-                          decoration: BoxDecoration(
-                            color: palette.statusRed.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(
-                              GlassRadii.pill,
+                      if (invalidCount > 0)
+                        Semantics(
+                          liveRegion: true,
+                          child: Container(
+                            key: const Key('bulk_rename_error_badge'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: GlassSpace.sm,
+                              vertical: GlassSpace.xxs,
                             ),
-                            border: Border.all(
-                              color: palette.statusRed.withValues(alpha: 0.5),
+                            decoration: BoxDecoration(
+                              color: palette.statusRed.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(
+                                GlassRadii.pill,
+                              ),
+                              border: Border.all(
+                                color: palette.statusRed.withValues(alpha: 0.5),
+                                width: GlassControl.hairline,
+                              ),
                             ),
-                          ),
-                          child: Text(
-                            '$invalidCount validation ${invalidCount == 1 ? 'error' : 'errors'}',
-                            style: TextStyle(
-                              fontSize: GlassType.caption,
-                              fontWeight: FontWeight.w600,
-                              color: palette.statusRed,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                ExcludeSemantics(
+                                  child: Icon(
+                                    Icons.error_outline_rounded,
+                                    size: 12,
+                                    color: palette.statusRed,
+                                  ),
+                                ),
+                                const SizedBox(width: GlassSpace.xs),
+                                Text(
+                                  '$invalidCount validation ${invalidCount == 1 ? 'error' : 'errors'}',
+                                  style: GlassText.captionStrong(
+                                    color: palette.statusRed,
+                                    tabular: true,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                      ],
                     ],
                   ),
                   const SizedBox(height: GlassSpace.sm),
@@ -576,9 +619,9 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                                         item.oldName,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: GlassType.callout,
+                                        style: GlassText.callout(
                                           color: palette.textSecondary,
+                                          tabular: true,
                                         ),
                                       ),
                                     ),
@@ -586,14 +629,16 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: GlassSpace.sm,
                                       ),
-                                      child: Icon(
-                                        Icons.arrow_forward_rounded,
-                                        size: 13,
-                                        color: hasErr
-                                            ? palette.statusRed
-                                            : (item.hasChanged
-                                                  ? palette.accent
-                                                  : palette.textTertiary),
+                                      child: ExcludeSemantics(
+                                        child: Icon(
+                                          Icons.arrow_forward_rounded,
+                                          size: 13,
+                                          color: hasErr
+                                              ? palette.statusRed
+                                              : (item.hasChanged
+                                                    ? palette.accentText
+                                                    : palette.textTertiary),
+                                        ),
                                       ),
                                     ),
                                     Expanded(
@@ -601,9 +646,8 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                                         item.newName,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: GlassType.callout,
-                                          fontWeight: item.hasChanged || hasErr
+                                        style: GlassText.callout(
+                                          weight: item.hasChanged || hasErr
                                               ? FontWeight.w600
                                               : FontWeight.w400,
                                           color: hasErr
@@ -611,6 +655,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                                               : (item.hasChanged
                                                     ? palette.textPrimary
                                                     : palette.textTertiary),
+                                          tabular: true,
                                         ),
                                       ),
                                     ),
@@ -620,8 +665,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                                   const SizedBox(height: GlassSpace.xxs),
                                   Text(
                                     item.error!,
-                                    style: TextStyle(
-                                      fontSize: GlassType.caption,
+                                    style: GlassText.caption(
                                       color: palette.statusRed,
                                     ),
                                   ),
@@ -635,13 +679,16 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                   ),
                   if (_statusMessage != null) ...<Widget>[
                     const SizedBox(height: GlassSpace.sm),
-                    Text(
-                      _statusMessage!,
-                      style: TextStyle(
-                        fontSize: GlassType.callout,
-                        color: _statusIsError
-                            ? palette.statusRed
-                            : palette.statusGreen,
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        _statusMessage!,
+                        style: GlassText.callout(
+                          color: _statusIsError
+                              ? palette.statusRed
+                              : palette.statusGreen,
+                          tabular: true,
+                        ),
                       ),
                     ),
                   ],
@@ -732,10 +779,9 @@ class _LabeledInput extends StatelessWidget {
       children: <Widget>[
         Text(
           label,
-          style: TextStyle(
-            fontSize: GlassType.caption,
-            fontWeight: FontWeight.w500,
+          style: GlassText.caption(
             color: palette.textSecondary,
+            weight: FontWeight.w500,
           ),
         ),
         const SizedBox(height: GlassSpace.xs),
@@ -746,20 +792,14 @@ class _LabeledInput extends StatelessWidget {
             child: TextField(
               key: fieldKey,
               controller: controller,
-              style: TextStyle(
-                fontSize: GlassType.body,
-                color: palette.textPrimary,
-              ),
+              style: GlassText.body(color: palette.textPrimary),
               cursorColor: palette.accent,
               decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
                 contentPadding: EdgeInsets.zero,
                 hintText: hint,
-                hintStyle: TextStyle(
-                  fontSize: GlassType.callout,
-                  color: palette.textTertiary,
-                ),
+                hintStyle: GlassText.callout(color: palette.textTertiary),
               ),
             ),
           ),
@@ -772,6 +812,7 @@ class _LabeledInput extends StatelessWidget {
 class _DropdownBox<T> extends StatelessWidget {
   const _DropdownBox({
     required this.dropdownKey,
+    required this.semanticLabel,
     required this.value,
     required this.values,
     required this.labelOf,
@@ -780,6 +821,7 @@ class _DropdownBox<T> extends StatelessWidget {
   });
 
   final Key dropdownKey;
+  final String semanticLabel;
   final T value;
   final List<T> values;
   final String Function(T) labelOf;
@@ -788,46 +830,36 @@ class _DropdownBox<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: GlassControl.height,
-      padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
-      decoration: BoxDecoration(
-        color: palette.controlSurface,
-        borderRadius: BorderRadius.circular(GlassRadii.control),
-        border: Border.all(
-          color: palette.hairlineBorder,
-          width: GlassControl.hairline,
-        ),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          key: dropdownKey,
-          value: value,
-          isExpanded: true,
-          isDense: true,
-          icon: Icon(
-            Icons.keyboard_arrow_down_rounded,
-            size: 16,
-            color: palette.textTertiary,
-          ),
-          dropdownColor: palette.menuSurface,
-          style: TextStyle(
-            fontSize: GlassType.callout,
-            color: palette.textPrimary,
-          ),
-          items: values
-              .map(
-                (v) => DropdownMenuItem<T>(
-                  value: v,
-                  child: Text(
-                    labelOf(v),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+    return Semantics(
+      label: semanticLabel,
+      child: GlassFieldBox(
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<T>(
+            key: dropdownKey,
+            value: value,
+            isExpanded: true,
+            isDense: true,
+            icon: Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 16,
+              color: palette.textTertiary,
+            ),
+            dropdownColor: palette.menuSurface,
+            style: GlassText.callout(color: palette.textPrimary),
+            items: values
+                .map(
+                  (v) => DropdownMenuItem<T>(
+                    value: v,
+                    child: Text(
+                      labelOf(v),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              )
-              .toList(growable: false),
-          onChanged: onChanged,
+                )
+                .toList(growable: false),
+            onChanged: onChanged,
+          ),
         ),
       ),
     );

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
+import 'motion_scope.dart';
 
 class BreadcrumbSegment {
   const BreadcrumbSegment(this.label, {this.onTap});
@@ -119,11 +120,11 @@ class MainPaneHeader extends StatelessWidget {
                       ? Icon(
                           Icons.check_rounded,
                           size: 14,
-                          color: palette.accent,
+                          color: palette.accentText,
                         )
                       : null,
                 ),
-                Text(text),
+                Text(text, style: GlassText.body(color: palette.textPrimary)),
               ],
             ),
           ),
@@ -132,11 +133,12 @@ class MainPaneHeader extends StatelessWidget {
     child: GlassPill(
       chip: true,
       active: active,
+      focusable: false,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           Text(label),
-          const Icon(Icons.keyboard_arrow_down_rounded),
+          const ExcludeSemantics(child: Icon(Icons.keyboard_arrow_down_rounded)),
         ],
       ),
     ),
@@ -145,6 +147,7 @@ class MainPaneHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
     final filtered =
         type != HeaderTypeFilter.all || modified != HeaderModifiedFilter.any;
     return Column(
@@ -155,14 +158,19 @@ class MainPaneHeader extends StatelessWidget {
           children: <Widget>[
             for (var i = 0; i < breadcrumb.length; i++) ...<Widget>[
               if (i > 0)
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 16,
-                  color: palette.textTertiary,
+                ExcludeSemantics(
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    size: 16,
+                    color: palette.textTertiary,
+                  ),
                 ),
               GlassPressable(
                 key: Key('breadcrumb_$i'),
                 onTap: breadcrumb[i].onTap,
+                isButton: breadcrumb[i].onTap != null,
+                semanticLabel: breadcrumb[i].label,
+                borderRadius: GlassRadii.small,
                 cursor: breadcrumb[i].onTap == null
                     ? null
                     : SystemMouseCursors.click,
@@ -172,11 +180,12 @@ class MainPaneHeader extends StatelessWidget {
                   ),
                   child: Text(
                     breadcrumb[i].label,
-                    style: TextStyle(
-                      fontSize: GlassType.callout,
+                    style: GlassText.callout(
                       color: breadcrumb[i].onTap == null
                           ? palette.textSecondary
-                          : (hovered ? palette.accent : palette.textTertiary),
+                          : (hovered
+                                ? palette.accentText
+                                : palette.textTertiary),
                     ),
                   ),
                 ),
@@ -185,25 +194,32 @@ class MainPaneHeader extends StatelessWidget {
           ],
         ),
         const SizedBox(height: GlassSpace.xs),
-        Text(
-          title,
-          key: const Key('header_title'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontFamily: DriveGlassTheme.displayFont,
-            fontSize: GlassType.display,
-            fontWeight: FontWeight.w700,
-            color: palette.textPrimary,
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            key: const Key('header_title'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GlassText.display(color: palette.textPrimary),
           ),
         ),
         const SizedBox(height: GlassSpace.xs),
-        Text(
-          statusLine,
-          key: const Key('header_status'),
-          style: TextStyle(
-            fontSize: GlassType.callout,
-            color: palette.textTertiary,
+        AnimatedSwitcher(
+          duration: reduced ? Duration.zero : GlassMotion.base,
+          switchInCurve: GlassMotion.standard,
+          switchOutCurve: GlassMotion.exit,
+          child: Align(
+            key: ValueKey<String>(statusLine),
+            alignment: Alignment.centerLeft,
+            child: Text(
+              statusLine,
+              key: const Key('header_status'),
+              style: GlassText.callout(
+                color: palette.textTertiary,
+                tabular: true,
+              ),
+            ),
           ),
         ),
         const SizedBox(height: GlassSpace.md),
@@ -216,6 +232,7 @@ class MainPaneHeader extends StatelessWidget {
               chip: true,
               label: 'All files',
               active: !filtered,
+              action: true,
               onTap: () {
                 onTypeChanged(HeaderTypeFilter.all);
                 onModifiedChanged(HeaderModifiedFilter.any);

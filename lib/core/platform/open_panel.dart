@@ -10,6 +10,8 @@ Future<List<String>> chooseUploadItems() async {
         const [];
   } on MissingPluginException {
     return const [];
+  } on PlatformException {
+    return const [];
   }
 }
 

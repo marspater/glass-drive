@@ -338,8 +338,7 @@ class GalleryController extends ChangeNotifier {
       app.loadCleanupAssistant(notifyOnComplete: notifyOnComplete);
   Future<void> clearThumbnailCache({bool orphanedOnly = false}) =>
       app.clearThumbnailCache(orphanedOnly: orphanedOnly);
-  Future<void> fixThumbnailsFor(List<String> ids) =>
-      app.fixThumbnailsFor(ids);
+  Future<void> fixThumbnailsFor(List<String> ids) => app.fixThumbnailsFor(ids);
   Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) =>
       app.getThumbnailScore(fileId);
   Future<List<ThumbnailCandidate>> extractThumbnailCandidates(String fileId) =>

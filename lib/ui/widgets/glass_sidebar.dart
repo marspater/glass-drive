@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ import '../utils/formatters.dart';
 import 'drive_prism_emblem.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
+import 'motion_scope.dart';
 
 /// Left translucent Liquid Glass sidebar (`GlassVariant.sidebar`).
 ///
@@ -28,12 +30,17 @@ class GlassSidebar extends StatefulWidget {
     required this.hostBridge,
     this.onCreateSmartFolder,
     this.onEditSmartFolder,
+    this.maxWidth,
   });
 
   final GalleryController controller;
   final HostPlatformBridge hostBridge;
   final VoidCallback? onCreateSmartFolder;
   final ValueChanged<SmartFolder>? onEditSmartFolder;
+
+  /// Optional upper bound clamped by the shell on narrow windows so sidebar
+  /// and preview panel never starve the main workspace.
+  final double? maxWidth;
 
   static const double width = 264.0;
   static const double trafficLightTopClearance = 52.0;
@@ -56,6 +63,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
     final controller = widget.controller;
     final hostBridge = widget.hostBridge;
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
     final tree = controller.folderTree;
     final stats = controller.stats;
     final mount = controller.mountStatus;
@@ -66,7 +74,10 @@ class _GlassSidebarState extends State<GlassSidebar> {
     final totalShared = tree?.totalShared ?? stats?.sharedOnlyVideos ?? 0;
     final totalAll = stats?.totalVideos ?? (totalMyDrive + totalShared);
     final totalRecent = tree?.totalRecent ?? 0;
-    final sidebarWidth = controller.sidebarWidth;
+    final cap = widget.maxWidth;
+    final sidebarWidth = cap == null
+        ? controller.sidebarWidth
+        : math.min(controller.sidebarWidth, cap);
     final smartFolders = controller.smartFolders;
     final inBrowser = controller.activeSection == WorkspaceSection.browser;
     final dupGroupsCount = controller.duplicateScan?.groups.length;
@@ -215,39 +226,39 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                       palette: palette,
                                     ),
                                   ),
-                                  Semantics(
-                                    button: true,
-                                    label: 'New Smart Folder',
-                                    child: GlassPressable(
-                                      key: const Key(
-                                        'sidebar_add_smart_folder_button',
-                                      ),
-                                      tooltip: 'New Smart Folder',
-                                      pressScale: 0.9,
-                                      onTap: widget.onCreateSmartFolder,
-                                      builder: (context, hovered, _) =>
-                                          AnimatedContainer(
-                                            duration: GlassMotion.fast,
-                                            width: 22,
-                                            height: 22,
-                                            decoration: BoxDecoration(
-                                              color: hovered
-                                                  ? palette.controlHoverSurface
-                                                  : Colors.transparent,
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                    GlassRadii.badge,
-                                                  ),
-                                            ),
-                                            child: Icon(
-                                              Icons.add_rounded,
-                                              size: 14,
-                                              color: hovered
-                                                  ? palette.accent
-                                                  : palette.textTertiary,
+                                  GlassPressable(
+                                    key: const Key(
+                                      'sidebar_add_smart_folder_button',
+                                    ),
+                                    semanticLabel: 'New Smart Folder',
+                                    excludeChildSemantics: true,
+                                    tooltip: 'New Smart Folder',
+                                    borderRadius: GlassRadii.badge,
+                                    pressScale: 0.9,
+                                    onTap: widget.onCreateSmartFolder,
+                                    builder: (context, hovered, _) =>
+                                        AnimatedContainer(
+                                          duration: reduced
+                                              ? Duration.zero
+                                              : GlassMotion.fast,
+                                          width: GlassControl.minHitTarget,
+                                          height: GlassControl.minHitTarget,
+                                          decoration: BoxDecoration(
+                                            color: hovered
+                                                ? palette.controlHoverSurface
+                                                : Colors.transparent,
+                                            borderRadius: BorderRadius.circular(
+                                              GlassRadii.badge,
                                             ),
                                           ),
-                                    ),
+                                          child: Icon(
+                                            Icons.add_rounded,
+                                            size: 14,
+                                            color: hovered
+                                                ? palette.accentText
+                                                : palette.textTertiary,
+                                          ),
+                                        ),
                                   ),
                                 ],
                               ),
@@ -262,8 +273,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                   ),
                                   child: Text(
                                     'No smart folders yet',
-                                    style: TextStyle(
-                                      fontSize: GlassType.caption,
+                                    style: GlassText.caption(
                                       color: palette.textTertiary,
                                     ),
                                   ),
@@ -305,8 +315,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                     controller.isInitializing
                                         ? 'Loading folders…'
                                         : 'No folders indexed',
-                                    style: TextStyle(
-                                      fontSize: GlassType.callout,
+                                    style: GlassText.callout(
                                       color: palette.textTertiary,
                                     ),
                                   ),
@@ -345,9 +354,8 @@ class _GlassSidebarState extends State<GlassSidebar> {
                   child: _SidebarResizeHandle(
                     palette: palette,
                     currentWidth: sidebarWidth,
-                    onResizeDelta: (delta) => controller.setSidebarWidth(
-                      controller.sidebarWidth + delta,
-                    ),
+                    onResizeDelta: (delta) =>
+                        controller.setSidebarWidth(sidebarWidth + delta),
                     onResetWidth: () =>
                         controller.setSidebarWidth(GlassSidebar.width),
                   ),
@@ -405,6 +413,7 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
 
   @override
   Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
     final active = _hovered || _dragging || _focused;
     final currentPx = widget.currentWidth.round();
     final increasedPx = (widget.currentWidth + 16)
@@ -449,10 +458,10 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
             child: Align(
               alignment: Alignment.centerRight,
               child: AnimatedContainer(
-                duration: GlassMotion.fast,
+                duration: reduced ? Duration.zero : GlassMotion.fast,
                 width: _dragging || _focused ? 3.0 : 2.0,
                 height: active ? 56.0 : 0.0,
-                margin: const EdgeInsets.only(right: 1.5),
+                margin: const EdgeInsets.only(right: GlassSpace.xxs),
                 decoration: BoxDecoration(
                   color: _dragging || _focused
                       ? widget.palette.accent
@@ -487,6 +496,7 @@ class _FolderTreeBranch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
     final expanded = expandedIds.contains(folder.id);
     final selected =
         controller.activeSection == WorkspaceSection.browser &&
@@ -510,7 +520,7 @@ class _FolderTreeBranch extends StatelessWidget {
         if (folder.children.isNotEmpty)
           ClipRect(
             child: AnimatedSize(
-              duration: GlassMotion.base,
+              duration: reduced ? Duration.zero : GlassMotion.base,
               curve: GlassMotion.standard,
               alignment: Alignment.topCenter,
               child: expanded
@@ -551,78 +561,83 @@ class _BrandHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      header: true,
-      label:
-          'Glass Drive, ${isSyncing ? 'syncing library' : '${formatIntWithCommas(totalVideos)} videos'}',
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          GlassSpace.mdPlus,
-          0,
-          GlassSpace.smPlus,
-          GlassSpace.xsPlus,
-        ),
-        child: Row(
-          children: <Widget>[
-            const ExcludeSemantics(
-              child: DrivePrismEmblem(key: Key('sidebar_prism_emblem')),
-            ),
-            const SizedBox(width: GlassSpace.smPlus),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
+    final reduced = MotionScope.isReduced(context);
+    final subtitle = isSyncing
+        ? 'Syncing library…'
+        : '${formatIntWithCommas(totalVideos)} videos';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        GlassSpace.mdPlus,
+        0,
+        GlassSpace.smPlus,
+        GlassSpace.xsPlus,
+      ),
+      child: Row(
+        children: <Widget>[
+          const ExcludeSemantics(
+            child: DrivePrismEmblem(key: Key('sidebar_prism_emblem')),
+          ),
+          const SizedBox(width: GlassSpace.smPlus),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Semantics(
+                  header: true,
+                  child: Text(
                     'Glass Drive',
-                    style: TextStyle(
-                      fontFamily: DriveGlassTheme.displayFont,
-                      fontSize: GlassType.title,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.3,
-                      color: palette.textPrimary,
-                    ),
-                  ),
-                  Text(
-                    isSyncing
-                        ? 'Syncing library…'
-                        : '${formatIntWithCommas(totalVideos)} videos',
-                    style: DriveGlassTheme.tabularStyle.copyWith(
-                      fontSize: GlassType.caption,
-                      color: isSyncing ? palette.accent : palette.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Semantics(
-              button: true,
-              label: 'Hide Sidebar',
-              hint: 'Shortcut Option Command S',
-              child: GlassPressable(
-                key: const Key('sidebar_collapse_button'),
-                tooltip: 'Hide Sidebar (⌥⌘S)',
-                pressScale: 0.92,
-                onTap: onCollapse,
-                builder: (context, hovered, _) => AnimatedContainer(
-                  duration: GlassMotion.fast,
-                  width: 26,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: hovered
-                        ? palette.controlHoverSurface
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(GlassRadii.small),
-                  ),
-                  child: Icon(
-                    Icons.keyboard_double_arrow_left_rounded,
-                    size: 16,
-                    color: hovered ? palette.textPrimary : palette.textTertiary,
+                    style: GlassText.title(color: palette.textPrimary),
                   ),
                 ),
+                AnimatedSwitcher(
+                  duration: reduced ? Duration.zero : GlassMotion.base,
+                  switchInCurve: GlassMotion.standard,
+                  switchOutCurve: GlassMotion.exit,
+                  child: Align(
+                    key: ValueKey<String>(subtitle),
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      subtitle,
+                      style: GlassText.caption(
+                        color: isSyncing
+                            ? palette.accentText
+                            : palette.textSecondary,
+                        tabular: true,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          GlassPressable(
+            key: const Key('sidebar_collapse_button'),
+            semanticLabel: 'Hide Sidebar',
+            semanticHint: 'Shortcut Option Command S',
+            excludeChildSemantics: true,
+            tooltip: 'Hide Sidebar (⌥⌘S)',
+            borderRadius: GlassRadii.small,
+            pressScale: 0.92,
+            onTap: onCollapse,
+            builder: (context, hovered, _) => AnimatedContainer(
+              duration: reduced ? Duration.zero : GlassMotion.fast,
+              width: GlassControl.minIconTarget,
+              height: GlassControl.minIconTarget,
+              decoration: BoxDecoration(
+                color: hovered
+                    ? palette.controlHoverSurface
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(GlassRadii.small),
+              ),
+              child: Icon(
+                Icons.keyboard_double_arrow_left_rounded,
+                size: 16,
+                color: hovered ? palette.textPrimary : palette.textTertiary,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -694,6 +709,7 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
+    final reduced = MotionScope.isReduced(context);
     final selected = widget.selected;
     final bgColor = selected
         ? palette.accentSoft
@@ -719,12 +735,13 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
             onSecondaryTapDown: (d) =>
                 unawaited(_showContextMenu(d.globalPosition)),
             child: AnimatedContainer(
-              duration: GlassMotion.fast,
+              duration: reduced ? Duration.zero : GlassMotion.fast,
               curve: GlassMotion.standard,
-              height: GlassControl.height,
+              constraints: const BoxConstraints(minHeight: GlassControl.height),
               margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
               padding: const EdgeInsets.symmetric(
                 horizontal: GlassSpace.smPlus,
+                vertical: GlassSpace.xs,
               ),
               decoration: BoxDecoration(
                 color: bgColor,
@@ -733,7 +750,9 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
                   color: _focused
                       ? palette.accent
                       : (selected ? palette.accentBorder : Colors.transparent),
-                  width: _focused ? 2 : GlassControl.hairline,
+                  width: _focused
+                      ? GlassControl.focusRing
+                      : GlassControl.hairline,
                 ),
               ),
               child: Row(
@@ -742,7 +761,9 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
                     child: Icon(
                       Icons.auto_awesome_rounded,
                       size: 14,
-                      color: selected ? palette.accent : palette.textSecondary,
+                      color: selected
+                          ? palette.accentText
+                          : palette.textSecondary,
                     ),
                   ),
                   const SizedBox(width: GlassSpace.sm),
@@ -752,9 +773,8 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
                         widget.folder.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: GlassType.body,
-                          fontWeight: selected
+                        style: GlassText.body(
+                          weight: selected
                               ? FontWeight.w600
                               : FontWeight.w400,
                           color: palette.textPrimary,
@@ -770,6 +790,7 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
                       icon: Icons.edit_outlined,
                       chip: true,
                       borderless: true,
+                      action: true,
                       tooltip: 'Edit ${widget.folder.name}',
                       onTap: widget.onEdit,
                     ),
@@ -795,21 +816,13 @@ class _SectionLabel extends StatelessWidget {
       header: true,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: GlassType.caption,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 0.7,
-            color: palette.textTertiary,
-          ),
-        ),
+        child: Text(label, style: GlassText.overline(color: palette.textTertiary)),
       ),
     );
   }
 }
 
-class _ScopeTile extends StatefulWidget {
+class _ScopeTile extends StatelessWidget {
   const _ScopeTile({
     super.key,
     required this.icon,
@@ -830,131 +843,88 @@ class _ScopeTile extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_ScopeTile> createState() => _ScopeTileState();
-}
-
-class _ScopeTileState extends State<_ScopeTile> {
-  bool _focused = false;
-
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter ||
-        key == LogicalKeyboardKey.space) {
-      widget.onTap();
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final palette = widget.palette;
-    final selected = widget.selected;
-    final count = widget.count;
-
-    return Semantics(
-      button: true,
+    final reduced = MotionScope.isReduced(context);
+    return GlassPressable(
+      semanticLabel: count != null
+          ? '$label, ${formatIntWithCommas(count!)} items'
+          : label,
+      semanticHint: 'Shortcut $shortcutHint',
       selected: selected,
-      focused: _focused,
-      label: count != null
-          ? '${widget.label}, ${formatIntWithCommas(count)} items'
-          : widget.label,
-      hint: 'Shortcut ${widget.shortcutHint}',
-      onTap: widget.onTap,
-      child: Focus(
-        onFocusChange: (focused) {
-          if (_focused != focused) setState(() => _focused = focused);
-        },
-        onKeyEvent: _handleKeyEvent,
-        child: GlassPressable(
-          focusable: false, // the Focus above is the tab stop
-          tooltip: '${widget.label} (${widget.shortcutHint})',
-          pressScale: 0.98,
-          onTap: widget.onTap,
-          builder: (context, hovered, _) {
-            final bgColor = selected
-                ? palette.accentSoft
-                : (hovered ? palette.controlSurface : Colors.transparent);
-            final iconColor = selected
-                ? palette.accent
-                : (hovered ? palette.textPrimary : palette.textSecondary);
-            return AnimatedContainer(
-              duration: GlassMotion.fast,
-              curve: GlassMotion.standard,
-              height: GlassControl.height,
-              margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
-              padding: const EdgeInsets.symmetric(
-                horizontal: GlassSpace.smPlus,
-              ),
-              decoration: BoxDecoration(
-                color: bgColor,
-                borderRadius: BorderRadius.circular(GlassRadii.control),
-                border: Border.all(
-                  color: _focused
-                      ? palette.accent
-                      : (selected
-                            ? palette.accentBorder
-                            : (hovered
-                                  ? palette.hairlineBorder
-                                  : Colors.transparent)),
-                  width: _focused ? 2 : GlassControl.hairline,
+      excludeChildSemantics: true,
+      tooltip: '$label ($shortcutHint)',
+      pressScale: 0.98,
+      onTap: onTap,
+      builder: (context, hovered, _) {
+        final bgColor = selected
+            ? palette.accentSoft
+            : (hovered ? palette.controlSurface : Colors.transparent);
+        final iconColor = selected
+            ? palette.accentText
+            : (hovered ? palette.textPrimary : palette.textSecondary);
+        return AnimatedContainer(
+          duration: reduced ? Duration.zero : GlassMotion.fast,
+          curve: GlassMotion.standard,
+          constraints: const BoxConstraints(minHeight: GlassControl.height),
+          margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
+          padding: const EdgeInsets.symmetric(
+            horizontal: GlassSpace.smPlus,
+            vertical: GlassSpace.xs,
+          ),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(GlassRadii.control),
+            border: Border.all(
+              color: selected
+                  ? palette.accentBorder
+                  : (hovered ? palette.hairlineBorder : Colors.transparent),
+              width: GlassControl.hairline,
+            ),
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(icon, size: 15, color: iconColor),
+              const SizedBox(width: GlassSpace.smPlus),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GlassText.body(
+                    weight: selected ? FontWeight.w600 : FontWeight.w500,
+                    color: palette.textPrimary,
+                  ),
                 ),
               ),
-              child: ExcludeSemantics(
-                child: Row(
-                  children: <Widget>[
-                    Icon(widget.icon, size: 15, color: iconColor),
-                    const SizedBox(width: GlassSpace.smPlus),
-                    Expanded(
-                      child: Text(
-                        widget.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: GlassType.body,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: palette.textPrimary,
-                        ),
-                      ),
+              const SizedBox(width: GlassSpace.xsPlus),
+              if (count != null)
+                AnimatedContainer(
+                  duration: reduced ? Duration.zero : GlassMotion.fast,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GlassSpace.xsPlus,
+                    vertical: GlassSpace.xxs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? palette.accent.withValues(alpha: 0.16)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(GlassRadii.pill),
+                  ),
+                  child: Text(
+                    formatIntWithCommas(count!),
+                    style: GlassText.caption(
+                      weight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected
+                          ? palette.accentText
+                          : palette.textTertiary,
+                      tabular: true,
                     ),
-                    const SizedBox(width: GlassSpace.xsPlus),
-                    if (count != null)
-                      AnimatedContainer(
-                        duration: GlassMotion.fast,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: GlassSpace.xsPlus,
-                          vertical: GlassSpace.xxs,
-                        ),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? palette.accent.withValues(alpha: 0.16)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(GlassRadii.pill),
-                        ),
-                        child: Text(
-                          formatIntWithCommas(count),
-                          style: DriveGlassTheme.tabularStyle.copyWith(
-                            fontSize: GlassType.caption,
-                            fontWeight: selected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: selected
-                                ? palette.accent
-                                : palette.textTertiary,
-                          ),
-                        ),
-                      ),
-                  ],
+                  ),
                 ),
-              ),
-            );
-          },
-        ),
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -1018,6 +988,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
+    final reduced = MotionScope.isReduced(context);
     final hasChildren = widget.folder.children.isNotEmpty;
     final indent = (widget.depth * 14.0).clamp(0.0, 98.0);
     final bgColor = widget.selected
@@ -1047,7 +1018,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
           message: widget.folder.relPath.isNotEmpty
               ? widget.folder.relPath
               : widget.folder.name,
-          waitDuration: const Duration(milliseconds: 650),
+          waitDuration: GlassAmbientMotion.tooltipWait,
           child: MouseRegion(
             onEnter: (_) => setState(() => _hovered = true),
             onExit: (_) => setState(() => _hovered = false),
@@ -1055,14 +1026,16 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
               behavior: HitTestBehavior.opaque,
               onTap: widget.onSelect,
               child: AnimatedContainer(
-                duration: GlassMotion.fast,
+                duration: reduced ? Duration.zero : GlassMotion.fast,
                 curve: GlassMotion.standard,
-                height: GlassControl.height,
+                constraints: const BoxConstraints(
+                  minHeight: GlassControl.height,
+                ),
                 padding: EdgeInsets.fromLTRB(
                   GlassSpace.xs + indent,
-                  0,
+                  GlassSpace.xs,
                   GlassSpace.sm,
-                  0,
+                  GlassSpace.xs,
                 ),
                 decoration: BoxDecoration(
                   color: bgColor,
@@ -1073,14 +1046,16 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                         : (widget.selected
                               ? palette.accentBorder
                               : Colors.transparent),
-                    width: _focused ? 2 : GlassControl.hairline,
+                    width: _focused
+                        ? GlassControl.focusRing
+                        : GlassControl.hairline,
                   ),
                 ),
                 child: Row(
                   children: <Widget>[
                     SizedBox(
-                      width: 18,
-                      height: 22,
+                      width: GlassControl.minHitTarget,
+                      height: GlassControl.minHitTarget,
                       child: hasChildren
                           ? Semantics(
                               button: true,
@@ -1093,7 +1068,9 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                                 onTap: widget.onToggleExpand,
                                 child: Center(
                                   child: AnimatedRotation(
-                                    duration: GlassMotion.base,
+                                    duration: reduced
+                                        ? Duration.zero
+                                        : GlassMotion.base,
                                     curve: GlassMotion.standard,
                                     turns: widget.expanded ? 0.25 : 0.0,
                                     child: Icon(
@@ -1114,7 +1091,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                             : Icons.folder_outlined,
                         size: 15,
                         color: widget.selected
-                            ? palette.accent
+                            ? palette.accentText
                             : palette.textSecondary,
                       ),
                     ),
@@ -1125,9 +1102,8 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                           widget.folder.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: GlassType.body,
-                            fontWeight: widget.selected
+                          style: GlassText.body(
+                            weight: widget.selected
                                 ? FontWeight.w600
                                 : FontWeight.w400,
                             color: palette.textPrimary,
@@ -1139,11 +1115,11 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                     ExcludeSemantics(
                       child: Text(
                         formatIntWithCommas(widget.folder.totalCount),
-                        style: DriveGlassTheme.tabularStyle.copyWith(
-                          fontSize: GlassType.caption,
+                        style: GlassText.caption(
                           color: widget.selected
-                              ? palette.accent
+                              ? palette.accentText
                               : palette.textTertiary,
+                          tabular: true,
                         ),
                       ),
                     ),
@@ -1171,18 +1147,15 @@ class _BreathingStatusDot extends StatefulWidget {
 class _BreathingStatusDotState extends State<_BreathingStatusDot>
     with SingleTickerProviderStateMixin {
   AnimationController? _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncAnimation();
-  }
+  bool _ambientEnabled = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Subscribing to Reduce Motion restarts or stops the pulse mid-animation.
-    MediaQuery.disableAnimationsOf(context);
+    final next = MotionScope.isAmbientEnabled(context);
+    if (next != _ambientEnabled) {
+      _ambientEnabled = next;
+    }
     _syncAnimation();
   }
 
@@ -1195,10 +1168,10 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
   }
 
   void _syncAnimation() {
-    if (widget.pulsing && isAmbientMotionEnabled) {
+    if (widget.pulsing && _ambientEnabled) {
       _controller ??= AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 2200),
+        duration: GlassAmbientMotion.pulse,
       );
       if (!_controller!.isAnimating) {
         unawaited(_controller!.repeat());
@@ -1225,7 +1198,7 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
         child: Stack(
           alignment: Alignment.center,
           children: <Widget>[
-            if (widget.pulsing && controller != null && isAmbientMotionEnabled)
+            if (widget.pulsing && controller != null && _ambientEnabled)
               AnimatedBuilder(
                 animation: controller,
                 builder: (context, _) {
@@ -1251,12 +1224,7 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: widget.color,
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: widget.color.withValues(alpha: 0.55),
-                    blurRadius: 5,
-                  ),
-                ],
+                boxShadow: GlassElevation.dotGlow(widget.color),
               ),
             ),
           ],
@@ -1285,6 +1253,7 @@ class _SidebarFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
     final mounted = mountStatus?.mounted ?? false;
     final dotColor = mountStatus == null
         ? palette.textTertiary
@@ -1304,7 +1273,10 @@ class _SidebarFooter extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         border: Border(
-          top: BorderSide(color: palette.hairlineBorder, width: 0.75),
+          top: BorderSide(
+            color: palette.hairlineBorder,
+            width: GlassControl.hairline,
+          ),
         ),
       ),
       child: Column(
@@ -1329,90 +1301,32 @@ class _SidebarFooter extends StatelessWidget {
                 '${formatIntWithCommas(stats.thumbsOk)} thumbs · ${formatBytes(stats.thumbDiskBytes)} permanent',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: DriveGlassTheme.tabularStyle.copyWith(
-                  fontSize: GlassType.caption,
+                style: GlassText.caption(
                   color: palette.textTertiary,
+                  tabular: true,
                 ),
               ),
             ),
           Row(
             children: <Widget>[
               Expanded(
-                child: _KeyboardFocusableWrapper(
+                child: GlassPressable(
+                  key: const Key('sidebar_mount_status_pill'),
                   semanticLabel: 'Mount status: $statusLabel',
                   semanticHint: 'Open Glass Drive Settings',
-                  onActivate: onOpenSettings,
+                  excludeChildSemantics: true,
                   borderRadius: GlassRadii.pill,
-                  palette: palette,
-                  child: GlassPressable(
-                    key: const Key('sidebar_mount_status_pill'),
-                    pressScale: 0.97,
-                    onTap: onOpenSettings,
-                    builder: (context, hovered, _) => AnimatedContainer(
-                      duration: GlassMotion.fast,
-                      height: GlassControl.height,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: GlassSpace.smPlus,
-                      ),
-                      decoration: BoxDecoration(
-                        color: hovered
-                            ? palette.controlHoverSurface
-                            : palette.controlSurface,
-                        borderRadius: BorderRadius.circular(GlassRadii.pill),
-                        border: Border.all(
-                          color: hovered
-                              ? palette.strongHairline
-                              : palette.hairlineBorder,
-                          width: 0.75,
-                        ),
-                      ),
-                      child: ExcludeSemantics(
-                        child: Row(
-                          children: <Widget>[
-                            // Pulse only while the state is unknown; a steady
-                            // mount must not schedule a frame every vsync.
-                            RepaintBoundary(
-                              child: _BreathingStatusDot(
-                                color: dotColor,
-                                pulsing: mountStatus == null,
-                              ),
-                            ),
-                            const SizedBox(width: GlassSpace.xsPlus),
-                            Expanded(
-                              child: Text(
-                                statusLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: GlassType.caption,
-                                  fontWeight: FontWeight.w500,
-                                  color: palette.textPrimary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: GlassSpace.xsPlus),
-              _KeyboardFocusableWrapper(
-                semanticLabel: 'Settings',
-                semanticHint: 'Shortcut Command Comma',
-                onActivate: onOpenSettings,
-                borderRadius: GlassRadii.pill,
-                palette: palette,
-                child: GlassPressable(
-                  key: const Key('sidebar_settings_button'),
-                  tooltip: 'Settings (⌘,)',
-                  hoverScale: 1.08,
+                  pressScale: 0.97,
                   onTap: onOpenSettings,
                   builder: (context, hovered, _) => AnimatedContainer(
-                    duration: GlassMotion.fast,
-                    width: GlassControl.height,
-                    height: GlassControl.height,
+                    duration: reduced ? Duration.zero : GlassMotion.fast,
+                    constraints: const BoxConstraints(
+                      minHeight: GlassControl.height,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: GlassSpace.smPlus,
+                      vertical: GlassSpace.xs,
+                    ),
                     decoration: BoxDecoration(
                       color: hovered
                           ? palette.controlHoverSurface
@@ -1420,87 +1334,74 @@ class _SidebarFooter extends StatelessWidget {
                       borderRadius: BorderRadius.circular(GlassRadii.pill),
                       border: Border.all(
                         color: hovered
-                            ? palette.accentBorder.withValues(alpha: 0.45)
+                            ? palette.strongHairline
                             : palette.hairlineBorder,
-                        width: 0.75,
+                        width: GlassControl.hairline,
                       ),
                     ),
-                    child: Icon(
-                      Icons.tune_rounded,
-                      size: 15,
-                      color: hovered ? palette.accent : palette.textSecondary,
+                    child: Row(
+                      children: <Widget>[
+                        // Pulse only while the state is unknown; a steady
+                        // mount must not schedule a frame every vsync.
+                        RepaintBoundary(
+                          child: _BreathingStatusDot(
+                            color: dotColor,
+                            pulsing: mountStatus == null,
+                          ),
+                        ),
+                        const SizedBox(width: GlassSpace.xsPlus),
+                        Expanded(
+                          child: Text(
+                            statusLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GlassText.caption(
+                              weight: FontWeight.w500,
+                              color: palette.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: GlassSpace.xsPlus),
+              GlassPressable(
+                key: const Key('sidebar_settings_button'),
+                semanticLabel: 'Settings',
+                semanticHint: 'Shortcut Command Comma',
+                excludeChildSemantics: true,
+                tooltip: 'Settings (⌘,)',
+                borderRadius: GlassRadii.pill,
+                hoverScale: 1.08,
+                onTap: onOpenSettings,
+                builder: (context, hovered, _) => AnimatedContainer(
+                  duration: reduced ? Duration.zero : GlassMotion.fast,
+                  width: GlassControl.height,
+                  height: GlassControl.height,
+                  decoration: BoxDecoration(
+                    color: hovered
+                        ? palette.controlHoverSurface
+                        : palette.controlSurface,
+                    borderRadius: BorderRadius.circular(GlassRadii.pill),
+                    border: Border.all(
+                      color: hovered
+                          ? palette.accentBorder.withValues(alpha: 0.45)
+                          : palette.hairlineBorder,
+                      width: GlassControl.hairline,
+                    ),
+                  ),
+                  child: Icon(
+                    Icons.tune_rounded,
+                    size: 15,
+                    color: hovered ? palette.accentText : palette.textSecondary,
                   ),
                 ),
               ),
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _KeyboardFocusableWrapper extends StatefulWidget {
-  const _KeyboardFocusableWrapper({
-    required this.semanticLabel,
-    required this.onActivate,
-    required this.borderRadius,
-    required this.palette,
-    required this.child,
-    this.semanticHint,
-  });
-
-  final String semanticLabel;
-  final String? semanticHint;
-  final VoidCallback onActivate;
-  final double borderRadius;
-  final DriveGlassPalette palette;
-  final Widget child;
-
-  @override
-  State<_KeyboardFocusableWrapper> createState() =>
-      _KeyboardFocusableWrapperState();
-}
-
-class _KeyboardFocusableWrapperState extends State<_KeyboardFocusableWrapper> {
-  bool _focused = false;
-
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    if (event.logicalKey == LogicalKeyboardKey.enter ||
-        event.logicalKey == LogicalKeyboardKey.numpadEnter ||
-        event.logicalKey == LogicalKeyboardKey.space) {
-      widget.onActivate();
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      focused: _focused,
-      label: widget.semanticLabel,
-      hint: widget.semanticHint,
-      onTap: widget.onActivate,
-      child: Focus(
-        onFocusChange: (focused) {
-          if (_focused != focused) setState(() => _focused = focused);
-        },
-        onKeyEvent: _handleKeyEvent,
-        child: DecoratedBox(
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(widget.borderRadius),
-            border: _focused
-                ? Border.all(color: widget.palette.accent, width: 2)
-                : null,
-          ),
-          // This wrapper is the tab stop; the pill inside must not be another.
-          child: ExcludeFocus(child: widget.child),
-        ),
       ),
     );
   }
@@ -1521,9 +1422,10 @@ class _SidebarStorageMeter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
     final q = quota;
     final hasLimit = q != null && !q.isUnlimited;
-    final fraction = hasLimit ? q.usageFraction : 0.0;
+    final fraction = hasLimit ? q.usageFraction.clamp(0.0, 1.0) : 0.0;
     final barColor = fraction >= 0.90
         ? palette.statusRed
         : (fraction >= 0.75 ? palette.statusAmber : palette.accent);
@@ -1544,90 +1446,91 @@ class _SidebarStorageMeter extends StatelessWidget {
               ? 'Synced ${formatIsoDateTime(lastSync)}'
               : 'Not synced yet');
 
-    return Semantics(
-      button: true,
-      label:
+    return GlassPressable(
+      key: const Key('sidebar_storage_meter'),
+      semanticLabel:
           'Drive Storage: $usageText. $freshnessText. Open Storage Analytics.',
-      child: GlassPressable(
-        key: const Key('sidebar_storage_meter'),
-        tooltip: 'Open Storage Analytics',
-        pressScale: 0.98,
-        onTap: onTap,
-        builder: (_, hovered, _) => AnimatedContainer(
-          duration: GlassMotion.fast,
-          padding: const EdgeInsets.symmetric(
-            horizontal: GlassSpace.smPlus,
-            vertical: GlassSpace.xsPlus,
+      excludeChildSemantics: true,
+      tooltip: 'Open Storage Analytics',
+      pressScale: 0.98,
+      onTap: onTap,
+      builder: (_, hovered, _) => AnimatedContainer(
+        duration: reduced ? Duration.zero : GlassMotion.fast,
+        padding: const EdgeInsets.symmetric(
+          horizontal: GlassSpace.smPlus,
+          vertical: GlassSpace.xsPlus,
+        ),
+        decoration: BoxDecoration(
+          color: hovered ? palette.controlHoverSurface : palette.controlSurface,
+          borderRadius: BorderRadius.circular(GlassRadii.control),
+          border: Border.all(
+            color: hovered ? palette.strongHairline : palette.hairlineBorder,
+            width: GlassControl.hairline,
           ),
-          decoration: BoxDecoration(
-            color: hovered
-                ? palette.controlHoverSurface
-                : palette.controlSurface,
-            borderRadius: BorderRadius.circular(GlassRadii.control),
-            border: Border.all(
-              color: hovered ? palette.strongHairline : palette.hairlineBorder,
-              width: 0.75,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.cloud_outlined,
-                    size: 13,
-                    color: hovered ? palette.accent : palette.textSecondary,
-                  ),
-                  const SizedBox(width: GlassSpace.xs),
-                  Expanded(
-                    child: Text(
-                      usageText,
-                      key: const Key('sidebar_storage_usage_text'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DriveGlassTheme.tabularStyle.copyWith(
-                        fontSize: GlassType.caption,
-                        fontWeight: FontWeight.w600,
-                        color: palette.textPrimary,
-                      ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.cloud_outlined,
+                  size: 13,
+                  color: hovered ? palette.accentText : palette.textSecondary,
+                ),
+                const SizedBox(width: GlassSpace.xs),
+                Expanded(
+                  child: Text(
+                    usageText,
+                    key: const Key('sidebar_storage_usage_text'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GlassText.captionStrong(
+                      color: palette.textPrimary,
+                      tabular: true,
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: GlassSpace.xs),
-              ClipRRect(
-                key: const Key('sidebar_storage_meter_bar'),
-                borderRadius: BorderRadius.circular(GlassRadii.pill),
-                child: SizedBox(
-                  height: 4,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      ColoredBox(color: palette.wellSurface),
-                      if (hasLimit)
-                        FractionallySizedBox(
+                ),
+              ],
+            ),
+            const SizedBox(height: GlassSpace.xs),
+            ClipRRect(
+              key: const Key('sidebar_storage_meter_bar'),
+              borderRadius: BorderRadius.circular(GlassRadii.pill),
+              child: SizedBox(
+                height: 4,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    ColoredBox(color: palette.wellSurface),
+                    if (hasLimit)
+                      TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: fraction),
+                        duration: reduced ? Duration.zero : GlassMotion.slow,
+                        curve: GlassMotion.standard,
+                        builder: (context, value, _) => FractionallySizedBox(
                           alignment: Alignment.centerLeft,
-                          widthFactor: fraction,
+                          widthFactor: value,
                           child: ColoredBox(color: barColor),
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
               ),
-              const SizedBox(height: GlassSpace.xs),
-              Text(
-                freshnessText,
-                key: const Key('sidebar_storage_freshness'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: GlassType.micro,
-                  color: palette.textTertiary,
-                ),
+            ),
+            const SizedBox(height: GlassSpace.xs),
+            Text(
+              freshnessText,
+              key: const Key('sidebar_storage_freshness'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GlassText.micro(
+                weight: FontWeight.w400,
+                color: palette.textTertiary,
+                tabular: true,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

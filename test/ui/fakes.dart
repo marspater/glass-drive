@@ -125,6 +125,8 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   final List<String> copiedTexts = <String>[];
   final List<String> windowTitles = <String>[];
   final List<GlassVariant> builtGlassVariants = <GlassVariant>[];
+  final List<({GlassVariant variant, bool elevated})> builtGlassSurfaces =
+      <({GlassVariant variant, bool elevated})>[];
   int windowDragCalls = 0;
 
   final List<String> scoredThumbnailPaths = <String>[];
@@ -159,6 +161,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
 
   void clearRecordedGlassBuilds() {
     builtGlassVariants.clear();
+    builtGlassSurfaces.clear();
   }
 
   @override
@@ -382,9 +385,11 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     required GlassVariant variant,
     required BorderRadius borderRadius,
     Brightness? brightness,
+    bool elevated = false,
     Widget? child,
   }) {
     builtGlassVariants.add(variant);
+    builtGlassSurfaces.add((variant: variant, elevated: elevated));
     final isDark = (brightness ?? Brightness.dark) == Brightness.dark;
     return ClipRRect(
       key: Key('glass_surface_${variant.name}'),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show Queue;
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -219,6 +220,29 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool _isUpdatingHost = false;
   bool _isApplyingSettings = false;
   bool _isResettingSettings = false;
+  bool _mountSettingsLocked = false;
+  final Queue<Completer<void>> _mountSettingsWaiters = Queue<Completer<void>>();
+
+  Future<T> _runMountSettingsOp<T>(
+    T disposedValue,
+    Future<T> Function() action,
+  ) async {
+    while (_mountSettingsLocked && !_disposed) {
+      final waiter = Completer<void>();
+      _mountSettingsWaiters.addLast(waiter);
+      await waiter.future;
+    }
+    if (_disposed) return disposedValue;
+    _mountSettingsLocked = true;
+    try {
+      return await action();
+    } finally {
+      _mountSettingsLocked = false;
+      if (_mountSettingsWaiters.isNotEmpty) {
+        _mountSettingsWaiters.removeFirst().complete();
+      }
+    }
+  }
 
   bool _disposed = false;
   bool _wasSyncRunning = false;
@@ -825,6 +849,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       );
     }
     _files?.ops.addListener(_notify);
+  }
+
+  void _disposeFileServices() {
+    final files = _files;
+    if (files == null) return;
+    _files = null;
+    files.ops.removeListener(_notify);
+    files.uploads?.dispose();
+    files.ops.dispose();
+    files.drive?.close();
+  }
+
+  void _rebuildFileServices() {
+    if (_disposed || createFileServices == null) return;
+    _disposeFileServices();
+    _attachFileServices();
   }
 
   Future<void> _recoverOps() async {
@@ -1771,8 +1811,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final status = await mountController.getStatus();
       if (_disposed || token != _mountToken) return;
       _mountStatus = status;
-      // Not while an eject is still running: its status would be stale.
-      if (!_isMountBusy) _resumeEjectedTransfers(status);
+      // Not while an eject/remount is running: its status would be stale.
+      if (!_isMountBusy && !_mountSettingsLocked) _resumeEjectedTransfers(status);
       if (status.availableRemotes.isNotEmpty) {
         _availableRemotes = status.availableRemotes;
       }
@@ -1790,8 +1830,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final loaded = await mountController.loadSettings();
       if (_disposed || token != _settingsToken) return;
+      final previous = _backendSettings;
+      final accountChanged =
+          previous.remoteName.trim() != loaded.remoteName.trim() ||
+          previous.rcloneConfigPath != loaded.rcloneConfigPath;
       _backendSettings = loaded;
       libraryService.updateBackendSettings(loaded);
+      if (accountChanged && _files != null) {
+        _driveQuota = null;
+        _rebuildFileServices();
+      }
       taskCentre.setTransferCap(loaded.maxConcurrentDownloads);
       _notify();
     } catch (e) {
@@ -2324,7 +2372,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       return false;
     }
 
+    _openedExternalFiles.remove(file.id);
     _openedExternalFiles[file.id] = file;
+    while (_openedExternalFiles.length > 64) {
+      _openedExternalFiles.remove(_openedExternalFiles.keys.first);
+    }
     await libraryService.markFileOpened(file.id);
     if (_disposed) return true;
     showToast(
@@ -2342,18 +2394,25 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<bool> startFileDrag(List<DriveFile> files) async {
     if (files.isEmpty) return false;
-    final mounted = await mountController.ensureMounted();
+    final mounted = _mountStatus?.mounted == true
+        ? true
+        : await mountController.ensureMounted();
     if (_disposed || !mounted) return false;
 
-    final paths = <String>[];
-    for (final file in files) {
-      if (!file.inMyDrive || file.relPath.isEmpty) continue;
-      final localPath = await libraryService.resolveLocalFilePath(file.relPath);
-      if (_disposed) return false;
-      if (localPath != null && localPath.isNotEmpty) {
-        paths.add(localPath);
-      }
-    }
+    final eligible = <DriveFile>[
+      for (final file in files)
+        if (file.inMyDrive && file.relPath.isNotEmpty) file,
+    ];
+    if (eligible.isEmpty) return false;
+
+    final resolved = await Future.wait<String?>(
+      eligible.map((file) => libraryService.resolveLocalFilePath(file.relPath)),
+    );
+    if (_disposed) return false;
+    final paths = <String>[
+      for (final path in resolved)
+        if (path != null && path.isNotEmpty) path,
+    ];
     if (paths.isEmpty) return false;
     return hostBridge.startFileDrag(paths);
   }
@@ -2369,6 +2428,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (files.isEmpty) return false;
 
     final localPaths = <String>[];
+    final localFiles = <DriveFile>[];
     if (await mountController.ensureMounted()) {
       for (final file in files) {
         if (!file.inMyDrive || file.relPath.isEmpty) continue;
@@ -2378,6 +2438,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         if (_disposed) return false;
         if (resolved != null && resolved.isNotEmpty) {
           localPaths.add(resolved);
+          localFiles.add(file);
         }
       }
     }
@@ -2388,7 +2449,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (ok) {
         showToast(
           localPaths.length == 1
-              ? 'Copied "${files.first.name}" to clipboard'
+              ? 'Copied "${localFiles.single.name}" to clipboard'
               : 'Copied ${localPaths.length} files to clipboard',
         );
       } else {
@@ -2515,6 +2576,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       allowDirectories: allowDirectories,
     );
     if (_disposed || picked.isEmpty) return;
+    if (uploads != null) {
+      await uploadItems(paths: picked);
+      return;
+    }
     await handleDroppedFiles(picked);
   }
 
@@ -2993,7 +3058,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Unmounts and stays unmounted until the user mounts again.
-  Future<void> ejectMount() async {
+  Future<void> ejectMount() => _runMountSettingsOp<void>(null, () async {
     if (_isMountBusy) return;
     _isMountBusy = true;
     _notify();
@@ -3020,9 +3085,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _notify();
       }
     }
-  }
+  });
 
-  Future<void> startOrRestartMount() async {
+  Future<void> startOrRestartMount() => _runMountSettingsOp<void>(null, () async {
     if (_isMountBusy) return;
     _isMountBusy = true;
     _notify();
@@ -3055,7 +3120,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         unawaited(refreshRcRemountNotice());
       }
     }
-  }
+  });
 
   /// Whether the clear succeeded; failures are already toasted.
   Future<bool> clearVfsStreamingCache() async {
@@ -3093,99 +3158,117 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       showToast(validationError, isError: true);
       return null;
     }
-    if (_isApplyingSettings) return null;
-    _isApplyingSettings = true;
-    _lastApplyResult = null;
-    _notify();
-
-    // A live-only apply keeps the mount, so running rc jobs keep going. Pause
-    // only when the controller is about to restart it, at its own decision.
-    final paused = <int>[];
-    try {
-      final result = await mountController.applySettingsAndRemount(
-        settings,
-        beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
-      );
-      if (_disposed) return null;
-      _lastApplyResult = result;
-      _mountToken++; // a refresh already in flight must not overwrite this
-      _mountStatus = result.status;
-      _resumeEjectedTransfers(result.status);
-      if (result.success) {
-        final previous = _backendSettings;
-        _settingsToken++; // a slower load started earlier must not win
-        _backendSettings = settings;
-        libraryService.updateBackendSettings(settings);
-        taskCentre.setTransferCap(settings.maxConcurrentDownloads);
-        if (result.remounted) {
-          showToast('Settings applied and RcloneDrive remounted');
-        } else {
-          await _applyLiveSettings(previous, settings);
-        }
-      } else if (result.rolledBack) {
-        showToast(
-          result.error ??
-              'Remount failed — automatically rolled back to previous script',
-          isError: true,
-        );
-      } else {
-        showToast(
-          result.error ?? 'Failed to apply backend settings',
-          isError: true,
-        );
-      }
-      unawaited(refreshRecentMountLogs());
-      return result;
-    } catch (e, st) {
-      AppLogger.instance.error(
-        'GalleryController',
-        'Apply backend settings error',
-        e,
-        st,
-      );
-      showToast('Failed to apply settings: $e', isError: true);
-      return null;
-    } finally {
-      paused.forEach(taskCentre.resume);
-      if (!_disposed) {
-        _isApplyingSettings = false;
-        _notify();
-        unawaited(refreshRcRemountNotice());
-        unawaited(_refreshDeployedNeedsRemount());
-      }
-    }
-  }
-
-  Future<RcloneBackendSettings?> resetBackendSettingsToDefaults() async {
-    if (_isResettingSettings) return null;
-    _isResettingSettings = true;
-    _notify();
-    try {
-      final defaults = await mountController.resetSettingsToDefaults();
-      if (_disposed) return null;
-      _settingsToken++;
-      _backendSettings = defaults;
-      libraryService.updateBackendSettings(defaults);
-      taskCentre.setTransferCap(defaults.maxConcurrentDownloads);
+    return _runMountSettingsOp<MountApplyResult?>(null, () async {
+      if (_isApplyingSettings) return null;
+      _isApplyingSettings = true;
       _lastApplyResult = null;
-      showToast('Reset backend settings to defaults');
-      return defaults;
-    } catch (e, st) {
-      AppLogger.instance.error(
-        'GalleryController',
-        'Reset settings error',
-        e,
-        st,
-      );
-      showToast('Failed to reset settings: $e', isError: true);
-      return null;
-    } finally {
-      if (!_disposed) {
-        _isResettingSettings = false;
-        _notify();
+      _notify();
+
+      // A live-only apply keeps the mount, so running rc jobs keep going. Pause
+      // only when the controller is about to restart it, at its own decision.
+      final paused = <int>[];
+      try {
+        final result = await mountController.applySettingsAndRemount(
+          settings,
+          beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
+        );
+        if (_disposed) return null;
+        _lastApplyResult = result;
+        _mountToken++; // a refresh already in flight must not overwrite this
+        _mountStatus = result.status;
+        _resumeEjectedTransfers(result.status);
+        if (result.success) {
+          final previous = _backendSettings;
+          final accountChanged =
+              previous.remoteName.trim() != settings.remoteName.trim() ||
+              previous.rcloneConfigPath != settings.rcloneConfigPath;
+          _settingsToken++; // a slower load started earlier must not win
+          _backendSettings = settings;
+          libraryService.updateBackendSettings(settings);
+          if (accountChanged) {
+            _driveQuota = null;
+            _rebuildFileServices();
+          }
+          taskCentre.setTransferCap(settings.maxConcurrentDownloads);
+          if (result.remounted) {
+            showToast('Settings applied and RcloneDrive remounted');
+          } else {
+            await _applyLiveSettings(previous, settings);
+          }
+        } else if (result.rolledBack) {
+          showToast(
+            result.error ??
+                'Remount failed — automatically rolled back to previous script',
+            isError: true,
+          );
+        } else {
+          showToast(
+            result.error ?? 'Failed to apply backend settings',
+            isError: true,
+          );
+        }
+        unawaited(refreshRecentMountLogs());
+        return result;
+      } catch (e, st) {
+        AppLogger.instance.error(
+          'GalleryController',
+          'Apply backend settings error',
+          e,
+          st,
+        );
+        showToast('Failed to apply settings: $e', isError: true);
+        return null;
+      } finally {
+        paused.forEach(taskCentre.resume);
+        if (!_disposed) {
+          _isApplyingSettings = false;
+          _notify();
+          unawaited(refreshRcRemountNotice());
+          unawaited(_refreshDeployedNeedsRemount());
+        }
       }
-    }
+    });
   }
+
+  Future<RcloneBackendSettings?> resetBackendSettingsToDefaults() =>
+      _runMountSettingsOp<RcloneBackendSettings?>(null, () async {
+        if (_isResettingSettings) return null;
+        _isResettingSettings = true;
+        _notify();
+        try {
+          final previous = _backendSettings;
+          final defaults = await mountController.resetSettingsToDefaults();
+          if (_disposed) return null;
+          final accountChanged =
+              previous.remoteName.trim() != defaults.remoteName.trim() ||
+              previous.rcloneConfigPath != defaults.rcloneConfigPath;
+          _settingsToken++;
+          _backendSettings = defaults;
+          libraryService.updateBackendSettings(defaults);
+          if (accountChanged) {
+            _driveQuota = null;
+            _rebuildFileServices();
+          }
+          taskCentre.setTransferCap(defaults.maxConcurrentDownloads);
+          _lastApplyResult = null;
+          showToast('Reset backend settings to defaults');
+          return defaults;
+        } catch (e, st) {
+          AppLogger.instance.error(
+            'GalleryController',
+            'Reset settings error',
+            e,
+            st,
+          );
+          showToast('Failed to reset settings: $e', isError: true);
+          return null;
+        } finally {
+          if (!_disposed) {
+            _isResettingSettings = false;
+            _notify();
+          }
+        }
+      });
 
   Future<bool> updateMountHost(String newHost) async {
     final trimmed = newHost.trim();
@@ -3196,40 +3279,52 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       );
       return false;
     }
-    if (_isUpdatingHost) return false;
-    _isUpdatingHost = true;
-    _notify();
-    final paused = <int>[];
-    try {
-      // Same path as Apply: pause running transfers if rclone restarts.
-      final current = await mountController.loadSettings();
-      final result = await mountController.applySettingsAndRemount(
-        current.copyWith(mountHost: trimmed),
-        beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
-      );
-      final ok = result.success && result.status.mountHost == trimmed;
-      _resumeEjectedTransfers(result.status);
-      if (_disposed) return false;
-      if (ok) {
-        _backendSettings = _backendSettings.copyWith(mountHost: trimmed);
-        libraryService.updateBackendSettings(_backendSettings);
-        showToast('Updated MOUNT_HOST to $trimmed');
-      } else {
-        showToast('Failed to update MOUNT_HOST', isError: true);
+    return _runMountSettingsOp<bool>(false, () async {
+      if (_isUpdatingHost) return false;
+      _isUpdatingHost = true;
+      _notify();
+      final paused = <int>[];
+      try {
+        // Same path as Apply: pause running transfers if rclone restarts.
+        final current = await mountController.loadSettings();
+        final nextSettings = current.copyWith(mountHost: trimmed);
+        final result = await mountController.applySettingsAndRemount(
+          nextSettings,
+          beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
+        );
+        if (_disposed) return false;
+        _mountToken++;
+        _mountStatus = result.status;
+        final ok = result.success && result.status.mountHost == trimmed;
+        _resumeEjectedTransfers(result.status);
+        if (ok) {
+          _settingsToken++;
+          _backendSettings = nextSettings;
+          libraryService.updateBackendSettings(_backendSettings);
+          taskCentre.setTransferCap(_backendSettings.maxConcurrentDownloads);
+          showToast('Updated MOUNT_HOST to $trimmed');
+        } else {
+          showToast('Failed to update MOUNT_HOST', isError: true);
+        }
+        await refreshMountStatus();
+        return ok;
+      } catch (e, st) {
+        AppLogger.instance.error(
+          'GalleryController',
+          'Update host error',
+          e,
+          st,
+        );
+        showToast('Error updating MOUNT_HOST: $e', isError: true);
+        return false;
+      } finally {
+        paused.forEach(taskCentre.resume);
+        if (!_disposed) {
+          _isUpdatingHost = false;
+          _notify();
+        }
       }
-      await refreshMountStatus();
-      return ok;
-    } catch (e, st) {
-      AppLogger.instance.error('GalleryController', 'Update host error', e, st);
-      showToast('Error updating MOUNT_HOST: $e', isError: true);
-      return false;
-    } finally {
-      paused.forEach(taskCentre.resume);
-      if (!_disposed) {
-        _isUpdatingHost = false;
-        _notify();
-      }
-    }
+    });
   }
 
   static bool _validMountHost(String host) {
@@ -3349,24 +3444,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         // Verify keepers with bounded concurrency (DriveRateGate throttles API).
         const concurrency = 6;
         var nextIndex = 0;
+        ({Object error, StackTrace stack})? firstFailure;
         Future<void> worker() async {
-          while (!_disposed) {
+          while (!_disposed && firstFailure == null) {
             final idx = nextIndex++;
             if (idx >= groupsToCheck.length) return;
             final (g, mine) = groupsToCheck[idx];
-            final keeper = await drive.get(g.recommendedKeeperId);
-            if (_disposed) return;
-            if (keeper == null || keeper.trashed) {
-              skipped++;
-            } else {
-              toTrash.addAll(mine);
+            try {
+              final keeper = await drive.get(g.recommendedKeeperId);
+              if (_disposed) return;
+              if (keeper == null || keeper.trashed) {
+                skipped++;
+              } else {
+                toTrash.addAll(mine);
+              }
+              checked++;
+              if (firstFailure == null) {
+                duplicateTrashProgress.value = (
+                  done: checked,
+                  total: totalGroups,
+                  label: 'Verifying originals ($checked / $totalGroups)…',
+                );
+              }
+            } catch (e, st) {
+              firstFailure ??= (error: e, stack: st);
             }
-            checked++;
-            duplicateTrashProgress.value = (
-              done: checked,
-              total: totalGroups,
-              label: 'Verifying originals ($checked / $totalGroups)…',
-            );
           }
         }
 
@@ -3377,6 +3479,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           for (var i = 0; i < workerCount; i++) worker(),
         ]);
         if (_disposed) return;
+        if (firstFailure case final failure?) {
+          Error.throwWithStackTrace(failure.error, failure.stack);
+        }
         if (skipped > 0) {
           showToast(
             'Kept $skipped duplicate ${skipped == 1 ? 'group' : 'groups'}: the original is no longer on Drive. Sync and review again.',
@@ -3445,6 +3550,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       (ops) => ops.trash(ids),
       (r) => 'Moved ${_count(r.applied, '“${b.nameOf(ids.first)}”')} to Trash',
     );
+    if (result != null && result.applied > 0) {
+      for (final id in ids) {
+        _openedExternalFiles.remove(id);
+      }
+    }
     if (result != null &&
         !_disposed &&
         activeSection != WorkspaceSection.browser) {
@@ -3813,7 +3923,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         orphanedOnly: orphanedOnly,
       );
       if (_disposed) return;
-      await refreshStats();
+      if (!orphanedOnly) {
+        ThumbnailImage.clearLandedCache();
+        try {
+          PaintingBinding.instance.imageCache.clear();
+          PaintingBinding.instance.imageCache.clearLiveImages();
+        } catch (_) {
+          // Headless tests without an initialized PaintingBinding.
+        }
+      }
+      await Future.wait<void>(<Future<void>>[
+        refreshStats(),
+        if (!orphanedOnly) refreshFolderTree(),
+      ]);
       if (activeSection == WorkspaceSection.cleanup) {
         await loadCleanupAssistant();
       }
@@ -4175,12 +4297,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_droppedFilesSub?.cancel());
     taskCentre.removeListener(_onTasksChanged);
     conflictPrompt = null;
-    final files = _files;
-    if (files != null) {
-      files.ops.removeListener(_notify);
-      files.uploads?.dispose();
-      files.ops.dispose();
+    while (_mountSettingsWaiters.isNotEmpty) {
+      _mountSettingsWaiters.removeFirst().complete();
     }
+    _disposeFileServices();
     for (final b in _browsers) {
       b.dispose();
     }

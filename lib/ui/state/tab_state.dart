@@ -157,9 +157,7 @@ class TabsSessionData {
       }
       if (tabs.isEmpty) return null;
       final rawIdx = decoded['activeTabIndex'];
-      final idx = rawIdx is num
-          ? rawIdx.toInt().clamp(0, tabs.length - 1)
-          : 0;
+      final idx = rawIdx is num ? rawIdx.toInt().clamp(0, tabs.length - 1) : 0;
       return TabsSessionData(tabs: tabs, activeTabIndex: idx);
     } catch (_) {
       return null;

@@ -11,7 +11,6 @@ import '../../data/transfer_runner.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
-import 'floating_hud.dart';
 import 'glass_controls.dart';
 
 /// Thumbnail work is shown as one aggregated row, never one row per file.
@@ -162,13 +161,11 @@ class _TaskPanelState extends State<TaskPanel> {
               Row(
                 children: <Widget>[
                   Expanded(
-                    child: Text(
-                      'Tasks',
-                      style: TextStyle(
-                        fontFamily: DriveGlassTheme.displayFont,
-                        fontSize: GlassType.title,
-                        fontWeight: FontWeight.w600,
-                        color: palette.textPrimary,
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        'Tasks',
+                        style: GlassText.title(color: palette.textPrimary),
                       ),
                     ),
                   ),
@@ -177,6 +174,7 @@ class _TaskPanelState extends State<TaskPanel> {
                     icon: Icons.close_rounded,
                     chip: true,
                     borderless: true,
+                    action: true,
                     tooltip: 'Close',
                     onTap: widget.onClose,
                   ),
@@ -195,8 +193,7 @@ class _TaskPanelState extends State<TaskPanel> {
                             child: Text(
                               'No tasks',
                               key: const Key('task_panel_empty'),
-                              style: TextStyle(
-                                fontSize: GlassType.body,
+                              style: GlassText.body(
                                 color: palette.textSecondary,
                               ),
                             ),
@@ -229,6 +226,7 @@ class _TaskPanelState extends State<TaskPanel> {
                                 ? const Key('task_panel_resume_all')
                                 : const Key('task_panel_pause_all'),
                             chip: true,
+                            action: true,
                             label: _centre.queuePaused
                                 ? 'Resume all'
                                 : 'Pause all',
@@ -256,13 +254,14 @@ class _TaskPanelState extends State<TaskPanel> {
                                 key: const Key('task_thumbnails_failed_row'),
                                 title: 'Thumbnails',
                                 subtitle: '${thumbsFailed.length} failed',
-                                icon: Icons.error_rounded,
+                                icon: Icons.error_outline_rounded,
                                 iconColor: palette.statusRed,
                                 palette: palette,
                                 actions: <Widget>[
                                   GlassPill(
                                     key: const Key('task_thumbnails_retry'),
                                     chip: true,
+                                    action: true,
                                     label: 'Retry',
                                     onTap: () => thumbsFailed
                                         .map((t) => t.id)
@@ -281,6 +280,7 @@ class _TaskPanelState extends State<TaskPanel> {
                           trailing: GlassPill(
                             key: const Key('task_panel_clear_history'),
                             chip: true,
+                            action: true,
                             label: 'Clear',
                             onTap: _clearHistory,
                           ),
@@ -298,7 +298,7 @@ class _TaskPanelState extends State<TaskPanel> {
                                   TaskState.done => Icons.check_circle_rounded,
                                   TaskState.cancelled =>
                                     Icons.remove_circle_rounded,
-                                  _ => Icons.error_rounded,
+                                  _ => Icons.error_outline_rounded,
                                 },
                                 iconColor: switch (t.state) {
                                   TaskState.done => palette.statusGreen,
@@ -312,6 +312,7 @@ class _TaskPanelState extends State<TaskPanel> {
                                     GlassPill(
                                       key: Key('task_reveal_${t.id}'),
                                       chip: true,
+                                      action: true,
                                       label: 'Show in Finder',
                                       onTap: () => unawaited(
                                         widget.hostBridge.revealInFinder(
@@ -376,6 +377,7 @@ class _TaskPanelState extends State<TaskPanel> {
           GlassPill(
             key: Key(isPaused ? 'task_resume_${t.id}' : 'task_retry_${t.id}'),
             chip: true,
+            action: true,
             label: isPaused ? 'Resume' : 'Retry',
             onTap: () => isPaused ? _centre.resume(t.id) : _centre.retry(t.id),
           )
@@ -384,7 +386,6 @@ class _TaskPanelState extends State<TaskPanel> {
             key: Key('task_resume_${t.id}'),
             icon: Icons.play_arrow_rounded,
             tooltip: 'Resume',
-            palette: palette,
             onTap: () => _centre.resume(t.id),
           )
         else if (t.state == TaskState.queued || t.state == TaskState.retrying)
@@ -392,14 +393,12 @@ class _TaskPanelState extends State<TaskPanel> {
             key: Key('task_pause_${t.id}'),
             icon: Icons.pause_rounded,
             tooltip: 'Pause',
-            palette: palette,
             onTap: () => _centre.pause(t.id),
           ),
         _IconAction(
           key: Key('task_cancel_${t.id}'),
           icon: Icons.cancel_rounded,
           tooltip: 'Cancel',
-          palette: palette,
           onTap: () => _centre.cancel(t.id),
         ),
       ],
@@ -432,13 +431,14 @@ class _Section extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Text(
-                '${title.toUpperCase()} · $count',
-                style: TextStyle(
-                  fontSize: GlassType.caption,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.7,
-                  color: palette.textTertiary,
+              Semantics(
+                header: true,
+                child: Text(
+                  '${title.toUpperCase()} · $count',
+                  style: GlassText.overline(
+                    color: palette.textTertiary,
+                    tabular: true,
+                  ),
                 ),
               ),
               const Spacer(),
@@ -498,7 +498,13 @@ class _TaskRow extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Icon(icon, size: 15, color: iconColor ?? palette.accent),
+              ExcludeSemantics(
+                child: Icon(
+                  icon,
+                  size: 15,
+                  color: iconColor ?? palette.accentText,
+                ),
+              ),
               const SizedBox(width: GlassSpace.sm),
               Expanded(
                 child: Column(
@@ -508,9 +514,8 @@ class _TaskRow extends StatelessWidget {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: GlassType.callout,
-                        fontWeight: FontWeight.w500,
+                      style: GlassText.callout(
+                        weight: FontWeight.w500,
                         color: palette.textPrimary,
                       ),
                     ),
@@ -518,16 +523,16 @@ class _TaskRow extends StatelessWidget {
                       subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: DriveGlassTheme.tabularStyle.copyWith(
-                        fontSize: GlassType.caption,
+                      style: GlassText.caption(
                         color: palette.textSecondary,
+                        tabular: true,
                       ),
                     ),
                   ],
                 ),
               ),
               for (final a in actions) ...<Widget>[
-                const SizedBox(width: GlassSpace.sm),
+                const SizedBox(width: GlassSpace.xs),
                 a,
               ],
             ],
@@ -552,22 +557,22 @@ class _IconAction extends StatelessWidget {
     super.key,
     required this.icon,
     required this.tooltip,
-    required this.palette,
     required this.onTap,
   });
 
   final IconData icon;
   final String tooltip;
-  final DriveGlassPalette palette;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return GlassPressable(
+    return GlassPill(
+      icon: icon,
+      chip: true,
+      borderless: true,
+      action: true,
       tooltip: tooltip,
       onTap: onTap,
-      builder: (context, _, _) =>
-          Icon(icon, size: 16, color: palette.textTertiary),
     );
   }
 }

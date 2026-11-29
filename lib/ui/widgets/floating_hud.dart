@@ -8,9 +8,12 @@ import '../../core/tasks/task_models.dart';
 import '../../data/transfer_runner.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
-import 'glass_controls.dart';
-import 'task_panel.dart';
 import '../utils/formatters.dart';
+import 'glass_controls.dart';
+import 'motion_scope.dart';
+import 'task_panel.dart';
+
+export 'glass_controls.dart' show SheenProgressBar;
 
 /// Most task rows the compact view lists; the rest live in the task panel.
 const int hudMaxRows = 3;
@@ -46,11 +49,12 @@ class _FloatingHudState extends State<FloatingHud> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller.taskCentre,
-    builder: (context, _) => _buildHud(),
+    builder: (context, _) => _buildHud(context),
   );
 
-  Widget _buildHud() {
+  Widget _buildHud(BuildContext context) {
     final controller = widget.controller;
+    final reduced = MotionScope.isReduced(context);
     final live = controller.taskCentre.live;
     final byFile = <String, TaskRecord>{
       for (final t in live)
@@ -88,9 +92,10 @@ class _FloatingHudState extends State<FloatingHud> {
         controller.showSyncInHud || rows.isNotEmpty || active.isNotEmpty;
 
     return AnimatedSwitcher(
-      duration: GlassMotion.surface,
-      reverseDuration: GlassMotion.base,
+      duration: reduced ? Duration.zero : GlassMotion.surface,
+      reverseDuration: reduced ? Duration.zero : GlassMotion.base,
       transitionBuilder: (child, animation) {
+        if (reduced) return child;
         final opacity = CurvedAnimation(
           parent: animation,
           curve: GlassMotion.surfaceFade,
@@ -254,10 +259,12 @@ class _FloatingHudCard extends StatelessWidget {
               if (showTasks) ...<Widget>[
                 Row(
                   children: <Widget>[
-                    Icon(
-                      Icons.download_for_offline_rounded,
-                      size: 15,
-                      color: palette.accent,
+                    ExcludeSemantics(
+                      child: Icon(
+                        Icons.download_for_offline_rounded,
+                        size: 15,
+                        color: palette.accentText,
+                      ),
                     ),
                     const SizedBox(width: GlassSpace.xsPlus),
                     Expanded(
@@ -265,30 +272,27 @@ class _FloatingHudCard extends StatelessWidget {
                         _header(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: GlassType.caption,
-                          fontWeight: FontWeight.w600,
+                        style: GlassText.captionStrong(
                           color: palette.textPrimary,
+                          tabular: true,
                         ),
                       ),
                     ),
                     if (clearable.isNotEmpty)
-                      GlassPressable(
+                      GlassPill(
                         key: const Key('hud_clear_downloads_button'),
+                        chip: true,
+                        borderless: true,
+                        action: true,
+                        label: 'Clear',
+                        tint: palette.accentText,
                         onTap: () => onClear(clearable),
-                        builder: (context, _, _) => Text(
-                          'Clear',
-                          style: TextStyle(
-                            fontSize: GlassType.caption,
-                            fontWeight: FontWeight.w500,
-                            color: palette.accent,
-                          ),
-                        ),
                       ),
-                    const SizedBox(width: GlassSpace.sm),
+                    const SizedBox(width: GlassSpace.xs),
                     GlassPill(
                       key: const Key('hud_open_task_panel'),
                       chip: true,
+                      action: true,
                       label: 'All tasks',
                       onTap: onOpenTaskPanel,
                     ),
@@ -349,7 +353,7 @@ class _SyncHudSection extends StatelessWidget {
     final isDone = !status.running && status.phase == SyncPhase.done;
     final color = isError
         ? palette.statusRed
-        : (isDone ? palette.statusGreen : palette.accent);
+        : (isDone ? palette.statusGreen : palette.accentText);
 
     final headline = status.running
         ? (status.phase == SyncPhase.listing
@@ -363,106 +367,99 @@ class _SyncHudSection extends StatelessWidget {
         ? status.error!
         : (status.message.isNotEmpty ? status.message : headline);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            if (status.running)
-              const SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(),
-              )
-            else
-              Icon(
-                isError
-                    ? Icons.warning_amber_rounded
-                    : Icons.check_circle_rounded,
-                size: 16,
-                color: color,
-              ),
-            const SizedBox(width: GlassSpace.sm),
-            Expanded(
-              child: Text(
-                headline,
-                style: TextStyle(
-                  fontSize: GlassType.callout,
-                  fontWeight: FontWeight.w600,
-                  color: palette.textPrimary,
-                ),
-              ),
-            ),
-            if (status.running && status.totalToFetch > 0)
-              Text(
-                '${formatIntWithCommas(status.fetched + status.failed)} / ${formatIntWithCommas(status.totalToFetch)}',
-                style: DriveGlassTheme.tabularStyle.copyWith(
-                  fontSize: GlassType.caption,
-                  color: palette.textSecondary,
-                ),
-              ),
-            if (!status.running) ...<Widget>[
-              if (isOauthExpired)
-                Padding(
-                  padding: const EdgeInsets.only(right: GlassSpace.sm),
-                  child: GlassPressable(
-                    onTap: onReconnectOauth,
-                    builder: (context, _, _) => Text(
-                      'Reconnect',
-                      style: TextStyle(
-                        fontSize: GlassType.caption,
-                        fontWeight: FontWeight.w600,
-                        color: palette.accent,
-                      ),
-                    ),
-                  ),
+    return Semantics(
+      liveRegion: isError || isDone,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              if (status.running)
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(),
                 )
-              else if (isError)
-                Padding(
-                  padding: const EdgeInsets.only(right: GlassSpace.sm),
-                  child: GlassPressable(
-                    onTap: onRetry,
-                    builder: (context, _, _) => Text(
-                      'Retry',
-                      style: TextStyle(
-                        fontSize: GlassType.caption,
-                        fontWeight: FontWeight.w600,
-                        color: palette.accent,
-                      ),
-                    ),
+              else
+                ExcludeSemantics(
+                  child: Icon(
+                    isError
+                        ? Icons.warning_amber_rounded
+                        : Icons.check_circle_rounded,
+                    size: 16,
+                    color: color,
                   ),
                 ),
-              GlassPill(
-                key: const Key('hud_dismiss_sync_button'),
-                icon: Icons.close_rounded,
-                chip: true,
-                borderless: true,
-                tooltip: 'Dismiss',
-                onTap: onDismiss,
+              const SizedBox(width: GlassSpace.sm),
+              Expanded(
+                child: Text(
+                  headline,
+                  style: GlassText.calloutStrong(color: palette.textPrimary),
+                ),
               ),
+              if (status.running && status.totalToFetch > 0)
+                Text(
+                  '${formatIntWithCommas(status.fetched + status.failed)} / ${formatIntWithCommas(status.totalToFetch)}',
+                  style: GlassText.caption(
+                    color: palette.textSecondary,
+                    tabular: true,
+                  ),
+                ),
+              if (!status.running) ...<Widget>[
+                if (isOauthExpired)
+                  Padding(
+                    padding: const EdgeInsets.only(right: GlassSpace.xs),
+                    child: GlassPill(
+                      chip: true,
+                      borderless: true,
+                      action: true,
+                      label: 'Reconnect',
+                      tint: palette.accentText,
+                      onTap: onReconnectOauth,
+                    ),
+                  )
+                else if (isError)
+                  Padding(
+                    padding: const EdgeInsets.only(right: GlassSpace.xs),
+                    child: GlassPill(
+                      chip: true,
+                      borderless: true,
+                      action: true,
+                      label: 'Retry',
+                      tint: palette.accentText,
+                      onTap: onRetry,
+                    ),
+                  ),
+                GlassPill(
+                  key: const Key('hud_dismiss_sync_button'),
+                  icon: Icons.close_rounded,
+                  chip: true,
+                  borderless: true,
+                  action: true,
+                  tooltip: 'Dismiss',
+                  onTap: onDismiss,
+                ),
+              ],
             ],
+          ),
+          const SizedBox(height: GlassSpace.xsPlus),
+          Text(
+            message,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: GlassText.caption(color: palette.textSecondary),
+          ),
+          if (status.running) ...<Widget>[
+            const SizedBox(height: GlassSpace.sm),
+            SheenProgressBar(
+              progress: status.totalToFetch > 0 ? status.progress : null,
+              color: palette.accent,
+              trackColor: palette.controlHoverSurface,
+            ),
           ],
-        ),
-        const SizedBox(height: GlassSpace.xsPlus),
-        Text(
-          message,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: GlassType.caption,
-            color: palette.textSecondary,
-          ),
-        ),
-        if (status.running) ...<Widget>[
-          const SizedBox(height: GlassSpace.sm),
-          SheenProgressBar(
-            progress: status.totalToFetch > 0 ? status.progress : null,
-            color: palette.accent,
-            trackColor: palette.controlHoverSurface,
-          ),
         ],
-      ],
+      ),
     );
   }
 }
@@ -513,7 +510,9 @@ class _DownloadJobRow extends StatelessWidget {
       ),
       decoration: BoxDecoration(
         color: palette.controlSurface,
-        borderRadius: BorderRadius.circular(GlassRadii.control),
+        borderRadius: BorderRadius.circular(
+          GlassRadii.inner(GlassRadii.hud, GlassSpace.smPlus),
+        ),
         border: Border.all(
           color: palette.hairlineBorder,
           width: GlassControl.hairline,
@@ -525,15 +524,24 @@ class _DownloadJobRow extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
+              if (isError) ...<Widget>[
+                ExcludeSemantics(
+                  child: Icon(
+                    Icons.error_outline_rounded,
+                    size: 14,
+                    color: palette.statusRed,
+                  ),
+                ),
+                const SizedBox(width: GlassSpace.xs),
+              ],
               Expanded(
                 child: Text(
                   job.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: GlassType.callout,
-                    fontWeight: FontWeight.w500,
+                  style: GlassText.callout(
                     color: palette.textPrimary,
+                    weight: FontWeight.w500,
                   ),
                 ),
               ),
@@ -543,10 +551,9 @@ class _DownloadJobRow extends StatelessWidget {
                   padding: const EdgeInsets.only(right: GlassSpace.xsPlus),
                   child: Text(
                     pct,
-                    style: DriveGlassTheme.tabularStyle.copyWith(
-                      fontSize: GlassType.caption,
-                      fontWeight: FontWeight.w600,
-                      color: palette.accent,
+                    style: GlassText.captionStrong(
+                      color: palette.accentText,
+                      tabular: true,
                     ),
                   ),
                 ),
@@ -556,22 +563,20 @@ class _DownloadJobRow extends StatelessWidget {
                       ? Key('hud_resume_download_${job.id}')
                       : Key('hud_retry_download_${job.id}'),
                   chip: true,
+                  action: true,
                   label: isPaused ? 'Resume' : 'Retry',
                   onTap: isPaused ? onResume : onRetry,
                 ),
               if (isDownloading || isError) ...<Widget>[
-                if (!isDownloading) const SizedBox(width: GlassSpace.xsPlus),
-                Tooltip(
-                  message: 'Cancel download',
-                  child: GlassPressable(
-                    key: Key('hud_cancel_download_${job.id}'),
-                    onTap: onCancel,
-                    builder: (context, _, _) => Icon(
-                      Icons.cancel_rounded,
-                      size: 16,
-                      color: palette.textTertiary,
-                    ),
-                  ),
+                if (!isDownloading) const SizedBox(width: GlassSpace.xs),
+                GlassPill(
+                  key: Key('hud_cancel_download_${job.id}'),
+                  icon: Icons.cancel_rounded,
+                  chip: true,
+                  borderless: true,
+                  action: true,
+                  tooltip: 'Cancel download',
+                  onTap: onCancel,
                 ),
               ],
             ],
@@ -591,140 +596,13 @@ class _DownloadJobRow extends StatelessWidget {
               subtitle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: DriveGlassTheme.tabularStyle.copyWith(
-                fontSize: GlassType.caption,
+              style: GlassText.caption(
                 color: isError ? palette.statusRed : palette.textSecondary,
+                tabular: true,
               ),
             ),
           ],
         ],
-      ),
-    );
-  }
-}
-
-/// Smooth animated progress bar with a moving translucent sheen during active
-/// downloads or incremental thumbnail sync.
-class SheenProgressBar extends StatefulWidget {
-  const SheenProgressBar({
-    super.key,
-    required this.progress,
-    required this.color,
-    required this.trackColor,
-    this.height = 4.5,
-  });
-
-  final double? progress;
-  final Color color;
-  final Color trackColor;
-  final double height;
-
-  @override
-  State<SheenProgressBar> createState() => _SheenProgressBarState();
-}
-
-class _SheenProgressBarState extends State<SheenProgressBar>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _sheenController;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncSheen();
-  }
-
-  @override
-  void didUpdateWidget(covariant SheenProgressBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncSheen();
-  }
-
-  /// The sheen ticks only while a determinate bar is still filling.
-  void _syncSheen() {
-    final p = widget.progress;
-    final active = isAmbientMotionEnabled && p != null && p < 1;
-    if (active) {
-      _sheenController ??= AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 1450),
-      );
-      if (!_sheenController!.isAnimating) {
-        unawaited(_sheenController!.repeat());
-      }
-    } else {
-      _sheenController?.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    _sheenController?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final progress = widget.progress;
-    final controller = (_sheenController?.isAnimating ?? false)
-        ? _sheenController
-        : null;
-
-    return RepaintBoundary(
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(GlassRadii.pill),
-        child: SizedBox(
-          height: widget.height,
-          child: DecoratedBox(
-            decoration: BoxDecoration(color: widget.trackColor),
-            child: progress == null
-                ? LinearProgressIndicator(
-                    minHeight: widget.height,
-                    backgroundColor: Colors.transparent,
-                    valueColor: AlwaysStoppedAnimation<Color>(widget.color),
-                  )
-                : TweenAnimationBuilder<double>(
-                    tween: Tween<double>(end: progress.clamp(0.0, 1.0)),
-                    duration: GlassMotion.slow,
-                    curve: GlassMotion.standard,
-                    builder: (context, value, _) {
-                      return Align(
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: value,
-                          heightFactor: 1.0,
-                          child: controller == null
-                              ? ColoredBox(color: widget.color)
-                              : AnimatedBuilder(
-                                  animation: controller,
-                                  builder: (context, _) {
-                                    final x = -1.2 + (controller.value * 2.4);
-                                    return DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: widget.color,
-                                        gradient: LinearGradient(
-                                          begin: Alignment(x - 0.45, 0),
-                                          end: Alignment(x + 0.45, 0),
-                                          colors: <Color>[
-                                            widget.color,
-                                            Color.lerp(
-                                              widget.color,
-                                              GlassMedia.onMedia,
-                                              0.42,
-                                            )!,
-                                            widget.color,
-                                          ],
-                                          stops: const <double>[0.0, 0.5, 1.0],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ),
       ),
     );
   }

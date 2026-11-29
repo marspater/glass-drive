@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/drive_glass_theme.dart';
+import 'motion_scope.dart';
 
 /// Single sleek macOS-style overlay scrollbar with zero `Scrollbar`/`RawScrollbar`
 /// duplication.
@@ -104,7 +105,7 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
   void _scheduleAutoFade() {
     _fadeTimer?.cancel();
     if (_hovered || _dragging) return;
-    _fadeTimer = Timer(const Duration(milliseconds: 1100), () {
+    _fadeTimer = Timer(GlassAmbientMotion.scrollbarFade, () {
       if (!mounted || _hovered || _dragging) return;
       setState(() => _visible = false);
     });
@@ -176,6 +177,7 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
     final canScroll = _maxScrollExtent > 0.5 && _viewportDimension > 0.5;
     final expanded = _hovered || _dragging;
 
@@ -232,13 +234,13 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                     },
                     child: AnimatedOpacity(
                       opacity: (_visible || expanded) ? 1.0 : 0.0,
-                      duration: GlassMotion.base,
+                      duration: reduced ? Duration.zero : GlassMotion.base,
                       curve: GlassMotion.standard,
                       child: Stack(
                         children: <Widget>[
                           Positioned(
                             top: thumbTop,
-                            right: 1,
+                            right: GlassSpace.xxs,
                             height: thumbHeight,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
@@ -248,7 +250,9 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                               onVerticalDragEnd: _handleDragEnd,
                               child: Center(
                                 child: AnimatedContainer(
-                                  duration: GlassMotion.fast,
+                                  duration: reduced
+                                      ? Duration.zero
+                                      : GlassMotion.fast,
                                   curve: GlassMotion.standard,
                                   width: expanded ? 8.0 : 5.5,
                                   height: thumbHeight,

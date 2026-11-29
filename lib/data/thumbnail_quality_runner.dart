@@ -450,8 +450,12 @@ class ThumbnailQualityService {
         }
       }
 
+      final scored = await hostBridge.scoreThumbnail(tmpPath);
+      if (scored == null) {
+        _deleteIfExists(tmpFile);
+        return null;
+      }
       await tmpFile.rename(destPath);
-      final scored = await hostBridge.scoreThumbnail(destPath);
       final modRow = withSqliteBusyRetry(
         () => db.database.select(
           'SELECT modified_time FROM files WHERE id = ?',
@@ -462,8 +466,8 @@ class ThumbnailQualityService {
         fileId,
         thumbStatus: 'ok',
         thumbModified: modRow?['modified_time'] as String?,
-        thumbScore: scored?.score,
-        phash: scored?.phash,
+        thumbScore: scored.score,
+        phash: scored.phash,
       );
       discardCandidates(fileId);
       onThumbnailUpdated?.call(fileId);
@@ -471,10 +475,10 @@ class ThumbnailQualityService {
       return ThumbnailScoreInfo(
         fileId: fileId,
         thumbStatus: 'ok',
-        score: scored?.score,
-        isBad: scored != null && scored.score < badThumbnailScoreThreshold,
-        phash: scored?.phash,
-        reason: scored?.reason ?? '',
+        score: scored.score,
+        isBad: scored.score < badThumbnailScoreThreshold,
+        phash: scored.phash,
+        reason: scored.reason,
         thumbPath: destPath,
       );
     } finally {

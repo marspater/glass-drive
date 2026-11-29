@@ -100,6 +100,7 @@ class CommandMenuState {
     required this.redoLabel,
     required this.canTrash,
     required this.canNewFolder,
+    required this.canPasteFiles,
     required this.scope,
     required this.recursive,
     required this.foldersFirst,
@@ -158,6 +159,7 @@ class CommandMenuState {
           controller.fileOps != null &&
           controller.query.scope != LibraryScope.trash,
       canNewFolder: inBrowser && controller.newFolderRefusal == null,
+      canPasteFiles: inBrowser && controller.uploadRefusal == null,
       scope: controller.query.scope,
       recursive: controller.query.recursive,
       foldersFirst: controller.foldersFirst,
@@ -200,6 +202,7 @@ class CommandMenuState {
   final String? redoLabel;
   final bool canTrash;
   final bool canNewFolder;
+  final bool canPasteFiles;
   final LibraryScope scope;
   final bool recursive;
   final bool foldersFirst;
@@ -240,6 +243,7 @@ class CommandMenuState {
         other.redoLabel == redoLabel &&
         other.canTrash == canTrash &&
         other.canNewFolder == canNewFolder &&
+        other.canPasteFiles == canPasteFiles &&
         other.scope == scope &&
         other.recursive == recursive &&
         other.foldersFirst == foldersFirst &&
@@ -279,6 +283,7 @@ class CommandMenuState {
     redoLabel,
     canTrash,
     canNewFolder,
+    canPasteFiles,
     scope,
     recursive,
     foldersFirst,
@@ -488,7 +493,8 @@ class CommandRegistry {
 
   void _pasteFiles() {
     if (isEditingText() ||
-        controller.activeSection != WorkspaceSection.browser) {
+        controller.activeSection != WorkspaceSection.browser ||
+        controller.uploadRefusal != null) {
       return;
     }
     unawaited(controller.pasteFilesFromPasteboard());
@@ -773,7 +779,8 @@ void _undo() {
         keywords: const <String>['clipboard', 'upload', 'finder'],
         shortcut: const SingleActivator(LogicalKeyboardKey.keyV, meta: true),
         shortcutLabel: '⌘V',
-        execute: _pasteFiles,
+        enabled: state.canPasteFiles,
+        execute: state.canPasteFiles ? _pasteFiles : null,
       ),
       AppCommand(
         id: 'edit.bulkRename',
@@ -1357,7 +1364,7 @@ void _undo() {
                   LogicalKeyboardKey.keyV,
                   meta: true,
                 ),
-                onSelected: _m(_pasteFiles),
+                onSelected: _m(state.canPasteFiles ? _pasteFiles : null),
               ),
             ],
           ),

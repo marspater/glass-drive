@@ -56,12 +56,20 @@ class DriveApiClient implements DriveItemProbe {
     required this._tokens,
     required this._gate,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  }) : _client = client ?? http.Client(),
+       _ownsClient = client == null;
 
   final GoogleTokenManager _tokens;
   final DriveRateGate _gate;
   final http.Client _client;
+  final bool _ownsClient;
   final _rng = math.Random();
+
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
+  }
 
   // Drive ids are [A-Za-z0-9_-]; anything else (`..`, `%2F`) could re-route.
   static final _deletable = RegExp(

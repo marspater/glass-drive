@@ -96,9 +96,9 @@ int compareNatural(String a, String b) {
       }
 
       for (var k = 0; k < sigLenA; k++) {
-        final cmp = a.codeUnitAt(sigStartA + k).compareTo(
-              b.codeUnitAt(sigStartB + k),
-            );
+        final cmp = a
+            .codeUnitAt(sigStartA + k)
+            .compareTo(b.codeUnitAt(sigStartB + k));
         if (cmp != 0) return cmp;
       }
 
@@ -185,9 +185,7 @@ class UiPreferences {
       sidebarCollapsed: (json['sidebarCollapsed'] as bool?) ?? false,
       previewPanelOpen: (json['previewPanelOpen'] as bool?) ?? false,
       previewPanelWidth:
-          (rawPreview is num
-                  ? rawPreview.toDouble()
-                  : defaultPreviewPanelWidth)
+          (rawPreview is num ? rawPreview.toDouble() : defaultPreviewPanelWidth)
               .clamp(minPreviewPanelWidth, maxPreviewPanelWidth),
       foldersFirst: (json['foldersFirst'] as bool?) ?? true,
       fixThumbnails: (json['fixThumbnails'] as bool?) ?? false,
@@ -525,11 +523,7 @@ class SubfolderCard {
 
 /// Local tag stored in the SQLite `tags` table.
 class TagItem {
-  const TagItem({
-    required this.id,
-    required this.name,
-    this.color,
-  });
+  const TagItem({required this.id, required this.name, this.color});
 
   factory TagItem.fromJson(Map<String, dynamic> json) => TagItem(
     id: (json['id'] as num).toInt(),
@@ -577,15 +571,31 @@ class TagItem {
 
 /// Unified order for the mixed browser view. Folder-only metadata not indexed
 /// (size, dates, ratings) sorts as zero/empty, consistently with missing files.
-List<DriveFile> mixedBrowserFiles(List<SubfolderCard> folders, List<DriveFile> files, VideoSort sort) {
+List<DriveFile> mixedBrowserFiles(
+  List<SubfolderCard> folders,
+  List<DriveFile> files,
+  VideoSort sort,
+) {
   if (folders.isEmpty) return files;
   final fileIds = {for (final file in files) file.id};
   final items = <DriveFile>[
     for (final f in folders)
-      if (!fileIds.contains(f.id)) DriveFile(id: f.id, name: f.name, parentId: null, relPath: f.relPath,
-        inMyDrive: true, mimeType: 'application/vnd.google-apps.folder',
-        size: 0, modifiedTime: f.modifiedTime, durationMs: 0, width: 0, height: 0,
-        thumbStatus: 'pending', lastOpened: 0),
+      if (!fileIds.contains(f.id))
+        DriveFile(
+          id: f.id,
+          name: f.name,
+          parentId: null,
+          relPath: f.relPath,
+          inMyDrive: true,
+          mimeType: 'application/vnd.google-apps.folder',
+          size: 0,
+          modifiedTime: f.modifiedTime,
+          durationMs: 0,
+          width: 0,
+          height: 0,
+          thumbStatus: 'pending',
+          lastOpened: 0,
+        ),
     ...files,
   ];
   items.sort((a, b) {
@@ -594,16 +604,24 @@ List<DriveFile> mixedBrowserFiles(List<SubfolderCard> folders, List<DriveFile> f
       VideoSort.nameDesc => compareNatural(b.name, a.name),
       VideoSort.modifiedDesc => b.modifiedTime.compareTo(a.modifiedTime),
       VideoSort.modifiedAsc => a.modifiedTime.compareTo(b.modifiedTime),
-      VideoSort.createdDesc => (b.createdTime ?? b.modifiedTime).compareTo(a.createdTime ?? a.modifiedTime),
+      VideoSort.createdDesc => (b.createdTime ?? b.modifiedTime).compareTo(
+        a.createdTime ?? a.modifiedTime,
+      ),
       VideoSort.sizeDesc => b.size.compareTo(a.size),
       VideoSort.sizeAsc => a.size.compareTo(b.size),
       VideoSort.durationDesc => b.durationMs.compareTo(a.durationMs),
       VideoSort.durationAsc => a.durationMs.compareTo(b.durationMs),
-      VideoSort.resolutionDesc => (b.width * b.height).compareTo(a.width * a.height),
+      VideoSort.resolutionDesc => (b.width * b.height).compareTo(
+        a.width * a.height,
+      ),
       VideoSort.openedDesc => b.lastOpened.compareTo(a.lastOpened),
       VideoSort.ratingDesc => b.rating.compareTo(a.rating),
-      VideoSort.kindAsc => a.mimeType.toLowerCase().compareTo(b.mimeType.toLowerCase()),
-      VideoSort.kindDesc => b.mimeType.toLowerCase().compareTo(a.mimeType.toLowerCase()),
+      VideoSort.kindAsc => a.mimeType.toLowerCase().compareTo(
+        b.mimeType.toLowerCase(),
+      ),
+      VideoSort.kindDesc => b.mimeType.toLowerCase().compareTo(
+        a.mimeType.toLowerCase(),
+      ),
     };
     if (cmp != 0) return cmp;
     final name = compareNatural(a.name, b.name);
@@ -1381,7 +1399,9 @@ class RcloneBackendSettings {
   static String expandHome(String path, String homeDir) {
     final t = path.trim();
     if (t == '~') return p.normalize(homeDir);
-    return p.normalize(t.startsWith('~/') ? p.join(homeDir, t.substring(2)) : t);
+    return p.normalize(
+      t.startsWith('~/') ? p.join(homeDir, t.substring(2)) : t,
+    );
   }
 
   static const _systemRoots = <String>[
@@ -1451,7 +1471,11 @@ class RcloneBackendSettings {
     final resolvedMount = _resolveSymlinksBestEffort(expandedMount);
     final resolvedHome = _resolveSymlinksBestEffort(normHome);
 
-    String? checkPair(String rawMount, String rawHome, {required bool resolved}) {
+    String? checkPair(
+      String rawMount,
+      String rawHome, {
+      required bool resolved,
+    }) {
       // Lowercased: the Mac volume is case-insensitive.
       final m = rawMount.toLowerCase();
       final home = rawHome.toLowerCase();

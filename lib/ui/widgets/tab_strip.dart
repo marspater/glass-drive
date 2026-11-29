@@ -9,13 +9,14 @@ import '../state/tab_state.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
+import 'motion_scope.dart';
 
 /// Liquid Glass browser-style tab strip rendered in the top chrome of
 /// `DriveGlassShell`.
 ///
 /// Supports new tab (`+` / `⌘T`), close (`×` / `⌘W`), native right-click
 /// context menu (Duplicate / Close / Reopen Closed Tab), drag-and-drop tab
-/// reordering, keyboard focus, and VoiceOver semantics.
+/// reordering, arrow-key tab navigation, keyboard focus, and VoiceOver semantics.
 class TabStrip extends StatelessWidget {
   const TabStrip({
     super.key,
@@ -79,6 +80,7 @@ class TabStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
 
     return Semantics(
       container: true,
@@ -93,8 +95,8 @@ class TabStrip extends StatelessWidget {
             key: const Key('tab_strip_drag_region'),
             behavior: HitTestBehavior.translucent,
             onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
-            child: SizedBox(
-              height: height,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: height),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: GlassSpace.xsPlus,
@@ -118,6 +120,16 @@ class TabStrip extends StatelessWidget {
                                 canClose: tabs.length > 1,
                                 palette: palette,
                                 onSelect: () => onSelectTab(i),
+                                onSelectAdjacent: (delta) {
+                                  if (tabs.isEmpty) return;
+                                  final next =
+                                      (i + delta + tabs.length) % tabs.length;
+                                  onSelectTab(next);
+                                },
+                                onSelectBoundary: (end) {
+                                  if (tabs.isEmpty) return;
+                                  onSelectTab(end ? tabs.length - 1 : 0);
+                                },
                                 onClose: () => onCloseTab(i),
                                 onReorderFrom: (fromIndex) {
                                   if (fromIndex != i) {
@@ -135,43 +147,39 @@ class TabStrip extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: GlassSpace.xsPlus),
-                    Semantics(
-                      button: true,
-                      label: 'New tab',
-                      hint: 'Shortcut Command T',
+                    GlassPressable(
+                      key: const Key('tab_strip_new_tab_button'),
+                      tooltip: 'New Tab (⌘T)',
+                      semanticLabel: 'New tab',
+                      semanticHint: 'Shortcut Command T',
+                      excludeChildSemantics: true,
+                      borderRadius: GlassRadii.pill,
+                      pressScale: 0.9,
+                      hoverScale: 1.1,
                       onTap: onNewTab,
-                      child: GlassPressable(
-                        key: const Key('tab_strip_new_tab_button'),
-                        tooltip: 'New Tab (⌘T)',
-                        pressScale: 0.9,
-                        hoverScale: 1.1,
-                        onTap: onNewTab,
-                        builder: (context, hovered, _) => AnimatedContainer(
-                          duration: GlassMotion.fast,
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
+                      builder: (context, hovered, _) => AnimatedContainer(
+                        duration: reduced ? Duration.zero : GlassMotion.fast,
+                        width: GlassControl.minIconTarget,
+                        height: GlassControl.minIconTarget,
+                        decoration: BoxDecoration(
+                          color: hovered
+                              ? palette.controlHoverSurface
+                              : palette.controlSurface,
+                          // Round like the strip it sits in.
+                          borderRadius: BorderRadius.circular(GlassRadii.pill),
+                          border: Border.all(
                             color: hovered
-                                ? palette.controlHoverSurface
-                                : palette.controlSurface,
-                            // Round like the strip it sits in.
-                            borderRadius: BorderRadius.circular(
-                              GlassRadii.pill,
-                            ),
-                            border: Border.all(
-                              color: hovered
-                                  ? palette.strongHairline
-                                  : palette.hairlineBorder,
-                              width: GlassControl.hairline,
-                            ),
+                                ? palette.strongHairline
+                                : palette.hairlineBorder,
+                            width: GlassControl.hairline,
                           ),
-                          child: Icon(
-                            Icons.add_rounded,
-                            size: 15,
-                            color: hovered
-                                ? palette.textPrimary
-                                : palette.textSecondary,
-                          ),
+                        ),
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: 15,
+                          color: hovered
+                              ? palette.textPrimary
+                              : palette.textSecondary,
                         ),
                       ),
                     ),
@@ -196,6 +204,8 @@ class _DraggableTabPill extends StatefulWidget {
     required this.canClose,
     required this.palette,
     required this.onSelect,
+    required this.onSelectAdjacent,
+    required this.onSelectBoundary,
     required this.onClose,
     required this.onReorderFrom,
     required this.onSecondaryTap,
@@ -208,6 +218,8 @@ class _DraggableTabPill extends StatefulWidget {
   final bool canClose;
   final DriveGlassPalette palette;
   final VoidCallback onSelect;
+  final ValueChanged<int> onSelectAdjacent;
+  final ValueChanged<bool> onSelectBoundary;
   final VoidCallback onClose;
   final ValueChanged<int> onReorderFrom;
   final ValueChanged<Offset> onSecondaryTap;
@@ -219,6 +231,7 @@ class _DraggableTabPill extends StatefulWidget {
 class _DraggableTabPillState extends State<_DraggableTabPill> {
   bool _closePressed = false;
   bool _hovered = false;
+  bool _pressed = false;
   bool _focused = false;
   bool _dragOver = false;
 
@@ -265,7 +278,9 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         Scrollable.ensureVisible(
           context,
           alignment: alignment,
-          duration: GlassMotion.base,
+          duration: MotionScope.isReduced(context)
+              ? Duration.zero
+              : GlassMotion.base,
           curve: GlassMotion.standard,
         ),
       );
@@ -292,128 +307,164 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
       widget.onSelect();
       return KeyEventResult.handled;
     }
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+      widget.onSelectAdjacent(-1);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+      widget.onSelectAdjacent(1);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.home) {
+      widget.onSelectBoundary(false);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.end) {
+      widget.onSelectBoundary(true);
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
   }
 
-  Widget _buildPillBody({bool isFeedback = false}) {
+  Widget _buildPillBody(BuildContext context, {bool isFeedback = false}) {
     final palette = widget.palette;
+    final reduced = MotionScope.isReduced(context);
     final active = widget.isActive;
-    final showClose = widget.canClose && (active || _hovered);
+    final showClose = widget.canClose && (active || _hovered || _focused);
     final shortcutNumber = widget.index < 8
         ? '⌘${widget.index + 1}'
         : (widget.index == widget.totalTabs - 1 ? '⌘9' : null);
+    final innerRadius = GlassRadii.inner(GlassRadii.toolbar, GlassSpace.xs);
 
-    return AnimatedContainer(
-      duration: GlassMotion.fast,
-      curve: GlassMotion.standard,
-      constraints: const BoxConstraints(minWidth: 108, maxWidth: 210),
-      height: 28,
-      padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
-      decoration: BoxDecoration(
-        color: isFeedback
-            ? palette.cardHoverSurface
-            : (_dragOver
-                  ? palette.accentSoft
-                  : (active
-                        ? palette.accentSoft
-                        : (_hovered
-                              ? palette.controlHoverSurface
-                              : palette.controlSurface.withValues(
-                                  alpha: palette.controlSurface.a * 0.55,
-                                )))),
-        borderRadius: BorderRadius.circular(GlassRadii.pill),
-        border: Border.all(
-          color: _dragOver || _focused
-              ? palette.accent
-              : (active
-                    ? palette.accentBorder.withValues(alpha: 0.65)
-                    : (_hovered
-                          ? palette.strongHairline
-                          : palette.hairlineBorder)),
-          width: _dragOver || _focused ? 2 : GlassControl.hairline,
+    return SpringScale(
+      scale: (!isFeedback && _pressed && !reduced) ? 0.96 : 1.0,
+      spring: GlassSprings.snappy,
+      child: AnimatedContainer(
+        duration: reduced ? Duration.zero : GlassMotion.fast,
+        curve: GlassMotion.standard,
+        constraints: const BoxConstraints(
+          minWidth: 108,
+          maxWidth: 210,
+          minHeight: 28,
         ),
-        boxShadow: isFeedback ? GlassElevation.floating : null,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        // Title hugs the left, close button the right, at any pill width.
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: <Widget>[
-          Flexible(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                ExcludeSemantics(
-                  child: Icon(
-                    _tabIcon(),
-                    size: 13,
-                    color: active ? palette.accent : palette.textSecondary,
-                  ),
-                ),
-                const SizedBox(width: GlassSpace.xsPlus),
-                Flexible(
-                  child: Text(
-                    widget.tab.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: GlassType.callout,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+        padding: const EdgeInsets.symmetric(
+          horizontal: GlassSpace.sm,
+          vertical: GlassSpace.xxs,
+        ),
+        decoration: ShapeDecoration(
+          color: isFeedback
+              ? palette.cardHoverSurface
+              : (_dragOver
+                    ? palette.accentSoft
+                    : (active
+                          ? palette.accentSoft
+                          : (_hovered
+                                ? palette.controlHoverSurface
+                                : palette.controlSurface.withValues(
+                                    alpha: palette.controlSurface.a * 0.55,
+                                  )))),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(innerRadius),
+            side: BorderSide(
+              color: _dragOver || _focused
+                  ? palette.accent
+                  : (active
+                        ? palette.accentBorder.withValues(alpha: 0.65)
+                        : (_hovered
+                              ? palette.strongHairline
+                              : palette.hairlineBorder)),
+              width: _dragOver || _focused
+                  ? GlassControl.focusRing
+                  : GlassControl.hairline,
+            ),
+          ),
+          shadows: isFeedback ? GlassElevation.floating : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          // Title hugs the left, close button the right, at any pill width.
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: <Widget>[
+            Flexible(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  ExcludeSemantics(
+                    child: Icon(
+                      _tabIcon(),
+                      size: 13,
                       color: active
-                          ? palette.textPrimary
+                          ? palette.accentText
                           : palette.textSecondary,
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          if (!isFeedback && showClose) ...<Widget>[
-            const SizedBox(width: GlassSpace.xs),
-            Semantics(
-              button: true,
-              label: 'Close tab ${widget.tab.title}',
-              onTap: widget.onClose,
-              child: GestureDetector(
-                key: Key('tab_close_${widget.tab.id}'),
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.onClose,
-                // Fires before the pill's own Listener: a press on the
-                // close button must not switch to the tab first.
-                child: Listener(
-                  onPointerDown: (_) => _closePressed = true,
-                  child: Tooltip(
-                    message: 'Close tab',
-                    child: Padding(
-                      // 12.5 pt glyph + padding reaches a 20 pt target.
-                      padding: const EdgeInsets.all(GlassSpace.xs),
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: 12.5,
+                  const SizedBox(width: GlassSpace.xsPlus),
+                  Flexible(
+                    child: Text(
+                      widget.tab.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GlassText.callout(
+                        weight: active ? FontWeight.w600 : FontWeight.w500,
                         color: active
-                            ? palette.textPrimary.withValues(alpha: 0.8)
-                            : palette.textTertiary,
+                            ? palette.textPrimary
+                            : palette.textSecondary,
                       ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (!isFeedback && showClose) ...<Widget>[
+              const SizedBox(width: GlassSpace.xs),
+              // Fires before the pill's own Listener: a press on the
+              // close button must not switch to the tab first.
+              Listener(
+                onPointerDown: (_) => _closePressed = true,
+                child: GlassPressable(
+                  key: Key('tab_close_${widget.tab.id}'),
+                  tooltip: 'Close tab',
+                  semanticLabel: 'Close tab ${widget.tab.title}',
+                  excludeChildSemantics: true,
+                  borderRadius: GlassRadii.pill,
+                  minHitTarget: GlassControl.minHitTarget,
+                  onTap: widget.onClose,
+                  builder: (context, closeHovered, _) => AnimatedContainer(
+                    duration: reduced ? Duration.zero : GlassMotion.fast,
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: closeHovered
+                          ? palette.controlHoverSurface
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(GlassRadii.pill),
+                    ),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 12.5,
+                      color: closeHovered || active
+                          ? palette.textPrimary
+                          : palette.textTertiary,
                     ),
                   ),
                 ),
               ),
-            ),
-          ] else if (!isFeedback &&
-              shortcutNumber != null &&
-              active) ...<Widget>[
-            const SizedBox(width: GlassSpace.xsPlus),
-            ExcludeSemantics(
-              child: Text(
-                shortcutNumber,
-                style: DriveGlassTheme.tabularStyle.copyWith(
-                  fontSize: GlassType.micro,
-                  color: palette.textTertiary,
+            ] else if (!isFeedback &&
+                shortcutNumber != null &&
+                active) ...<Widget>[
+              const SizedBox(width: GlassSpace.xsPlus),
+              ExcludeSemantics(
+                child: Text(
+                  shortcutNumber,
+                  style: GlassText.micro(
+                    color: palette.textTertiary,
+                    tabular: true,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -435,7 +486,10 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         onKeyEvent: _handleKeyEvent,
         child: MouseRegion(
           onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
+          onExit: (_) => setState(() {
+            _hovered = false;
+            _pressed = false;
+          }),
           // Switch on the press, as macOS tabs do: a mouse moves a pixel
           // during most clicks, and that pixel starts the reorder drag or
           // the window drag and cancels a tap.
@@ -443,18 +497,25 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
             onPointerDown: (event) {
               final onClose = _closePressed;
               _closePressed = false;
-              if (!onClose &&
-                  event.buttons == kPrimaryMouseButton &&
-                  !widget.isActive) {
-                widget.onSelect();
+              if (!onClose && event.buttons == kPrimaryMouseButton) {
+                setState(() => _pressed = true);
+                if (!widget.isActive) {
+                  widget.onSelect();
+                }
               }
+            },
+            onPointerUp: (_) {
+              if (_pressed) setState(() => _pressed = false);
+            },
+            onPointerCancel: (_) {
+              if (_pressed) setState(() => _pressed = false);
             },
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.isActive ? null : widget.onSelect,
               onSecondaryTapDown: (details) =>
                   widget.onSecondaryTap(details.globalPosition),
-              child: _buildPillBody(),
+              child: _buildPillBody(context),
             ),
           ),
         ),
@@ -483,7 +544,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
           maxSimultaneousDrags: widget.totalTabs > 1 ? 1 : 0,
           feedback: Material(
             color: Colors.transparent,
-            child: _buildPillBody(isFeedback: true),
+            child: _buildPillBody(context, isFeedback: true),
           ),
           childWhenDragging: Opacity(opacity: 0.45, child: pill),
           child: pill,
