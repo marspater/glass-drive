@@ -165,9 +165,13 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
       }
     }
 
+    // shortcut: Swift 6.4 stands in for "macOS 27 SDK" so older Xcodes (CI
+    // runners) still compile; drop the #if once runners ship Xcode 27.
+    #if compiler(>=6.4)
     if #available(macOS 27.0, *) {
       glassView.effectIsInteractive = false
     }
+    #endif
 
     container.contentView = glassView
     root.addSubview(container)

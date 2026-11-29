@@ -1,7 +1,7 @@
 name: Flutter
 
-# Same gate as tool/hooks/pre-push, on a free Linux runner. No macOS build:
-# macOS minutes cost 10x.
+# Same gate as tool/hooks/pre-push on a Linux runner, then a SonarCloud scan
+# with the test coverage. The macOS build runs in codeql.yml.
 on:
   push:
     branches: [main]
@@ -18,9 +18,14 @@ concurrency:
 jobs:
   analyze-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    env:
+      # Empty on fork PRs, which get no secrets: the scan step then skips.
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history: SonarCloud blames lines for new code
 
       - uses: subosito/flutter-action@v2
         with:
@@ -35,4 +40,8 @@ jobs:
       - run: flutter analyze
 
       # The e2e file runs only its offline guard self-check without GLASS_DRIVE_E2E.
-      - run: flutter test test tool/drive_e2e/drive_e2e_test.dart tool/perf/frame_stats_test.dart
+      - run: flutter test --coverage test tool/drive_e2e/drive_e2e_test.dart tool/perf/frame_stats_test.dart
+
+      # Settings come from sonar-project.properties.
+      - if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v8
