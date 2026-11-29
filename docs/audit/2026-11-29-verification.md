@@ -8,7 +8,7 @@ Branch `codebase_audit_and_remediation`, based on `856a08d`. It finishes the 202
 |---|---|
 | `flutter analyze --no-pub` | no issues |
 | `dart format --set-exit-if-changed lib test integration_test` | clean |
-| `flutter test --no-pub` | 752 passed, 1 skipped (`GD_REAL_DB` not set), 0 failed, before the final fix wave; see the last commit for the current count |
+| `flutter test --no-pub` | 759 passed, 1 skipped (`GD_REAL_DB` not set), 0 failed |
 | `flutter build macos --debug` | builds; not launched |
 | Swift | type-checked with and without `DEBUG`; compiled by the debug build |
 
@@ -23,6 +23,18 @@ These need the app on screen and were not done:
 - `macos/RunnerTests`: not run under Xcode.
 
 ## Known gaps
+
+Open findings from the final review, not yet fixed:
+
+- Tab onto a folder card, or onto a card that is already selected, does not move the selection focus, so Return can open a different item than the one with keyboard focus.
+- Tab strip: Left/Right selects the next tab but keyboard focus stays on the old pill.
+- List rows use `AnimatedContainer` and grid cards hold a spring controller at rest; frame cost on the scroll path is unmeasured.
+- "Apply to all" (conflict dialog) and "Notify people" (share sheet) do not report their checked state to VoiceOver.
+- Restart/Remount stays enabled during Apply & Remount.
+- The content-hash worker isolate has no error or exit handling.
+- The thumbnail candidate loop keeps extracting frames after the sheet closes.
+
+Other gaps:
 
 - No accessibility guideline test file (dropped by decision).
 - Skeleton-to-content fade and the grid/list swap animation are not implemented; they need frame measurement first.
