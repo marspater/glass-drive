@@ -93,7 +93,9 @@ teardown() {
   fi
   set -e
 }
-trap teardown EXIT INT TERM
+trap teardown EXIT
+trap 'teardown; exit 130' INT
+trap 'teardown; exit 143' TERM
 
 free_port() {
   /usr/bin/python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'

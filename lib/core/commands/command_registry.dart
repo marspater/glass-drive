@@ -507,7 +507,12 @@ class CommandRegistry {
 
   // Like Copy and Paste: a ⌘Z or ⌘⌫ a text field let through reaches the
   // native menu, which must not then act on files.
-  void _undo() {
+  // The cached closure may hold an edited-since copy; open the current one.
+void _selectSmartFolder(SmartFolder sf) => controller.selectSmartFolder(
+  controller.smartFolders.where((x) => x.id == sf.id).firstOrNull ?? sf,
+);
+
+void _undo() {
     if (!isEditingText()) unawaited(controller.undo());
   }
 
@@ -1009,7 +1014,7 @@ class CommandRegistry {
           category: CommandCategory.library,
           keywords: <String>['smart', 'folder', sf.name],
           checked: state.selectedSmartFolderId == sf.id,
-          execute: () => controller.selectSmartFolder(sf),
+          execute: () => _selectSmartFolder(sf),
         ),
       AppCommand(
         id: 'library.duplicates',
@@ -1604,7 +1609,7 @@ class CommandRegistry {
                     sf.name,
                     state.selectedSmartFolderId == sf.id,
                   ),
-                  onSelected: _m(() => controller.selectSmartFolder(sf)),
+                  onSelected: _m(() => _selectSmartFolder(sf)),
                 ),
             ],
           ),

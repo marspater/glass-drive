@@ -58,6 +58,9 @@ class ThumbnailImage extends StatefulWidget {
   /// JPEG width, so decoding larger is wasted.
   static const List<int> decodeBuckets = <int>[160, 240, 360, 480];
 
+  /// Decode width of the soft fill behind a portrait thumbnail.
+  static const int backdropWidth = 24;
+
   /// The smallest bucket covering [logicalWidth] at [dpr] (480 at most).
   static int decodeWidthFor(double logicalWidth, double dpr) {
     final px = logicalWidth * dpr;
@@ -88,7 +91,7 @@ class ThumbnailImage extends StatefulWidget {
   }) {
     if (thumbsDirPath.isEmpty) return;
     final file = FileImage(File(p.join(thumbsDirPath, '$videoId.jpg')));
-    for (final width in decodeBuckets) {
+    for (final width in <int>[...decodeBuckets, backdropWidth]) {
       unawaited(ResizeImage(file, width: width).evict());
     }
   }
@@ -183,20 +186,27 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
       return ColoredBox(color: palette.wellSurface, child: image);
     }
 
-    // Editorial matte framing for vertical/portrait video clips.
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: RadialGradient(
-          radius: 0.95,
-          colors: <Color>[palette.overlaySurface, GlassMedia.matte],
+    // Portrait clips: the side bars show the same frame, stretched and soft.
+    // A tiny decode scaled up is the blur, so painting it costs no filter.
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        const ColoredBox(color: GlassMedia.matte),
+        Image(
+          key: ValueKey<int>(landed ?? 0),
+          image: ResizeImage(
+            FileImage(file),
+            width: ThumbnailImage.backdropWidth,
+          ),
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          excludeFromSemantics: true,
+          color: GlassMedia.scrimSoft,
+          colorBlendMode: BlendMode.srcOver,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
         ),
-      ),
-      child: Center(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(compact ? 2 : GlassRadii.badge),
-          child: image,
-        ),
-      ),
+        image,
+      ],
     );
   }
 }

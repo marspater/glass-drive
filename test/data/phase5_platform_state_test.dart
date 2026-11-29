@@ -340,6 +340,53 @@ void main() {
       expect(host.sentNotifications.last.identifier, 'download_${vid.id}');
     });
 
+    test('automatic syncs in the background notify as one digest per interval', () async {
+      var now = DateTime(2026, 11, 29, 10);
+      controller.app.clock = () => now;
+      controller.didChangeAppLifecycleState(AppLifecycleState.hidden);
+      void quietSync(int rows) {
+        library.emitSyncStatus(
+          const SyncStatus(running: true, phase: SyncPhase.listing, quiet: true),
+        );
+        library.emitSyncStatus(
+          SyncStatus(phase: SyncPhase.done, rowsWritten: rows, quiet: true),
+        );
+      }
+
+      // The digest clock starts on the first use, so nothing is due yet.
+      quietSync(2);
+      now = now.add(const Duration(minutes: 30));
+      quietSync(1);
+      await pumpEventQueue();
+      expect(host.sentNotifications, isEmpty);
+
+      now = now.add(const Duration(hours: 2));
+      quietSync(4);
+      await pumpEventQueue();
+      expect(host.sentNotifications, hasLength(1));
+      expect(host.sentNotifications.single.identifier, 'sync_digest');
+      expect(host.sentNotifications.single.body, contains('7 changes'));
+      expect(host.sentNotifications.single.body, contains('3 automatic syncs'));
+
+      // A change left pending is flushed by a later unchanged poll.
+      quietSync(5);
+      now = now.add(const Duration(hours: 3));
+      quietSync(0);
+      await pumpEventQueue();
+      expect(host.sentNotifications, hasLength(2));
+      expect(host.sentNotifications.last.body, contains('5 changes across 1 automatic sync'));
+
+      // A failure is never held back.
+      library.emitSyncStatus(
+        const SyncStatus(running: true, phase: SyncPhase.listing),
+      );
+      library.emitSyncStatus(
+        const SyncStatus(phase: SyncPhase.error, error: 'offline'),
+      );
+      await pumpEventQueue();
+      expect(host.sentNotifications.last.identifier, 'sync_error');
+    });
+
     test('re-checks external edits when app returns to foreground', () async {
       final mountedVideo = FakeDriveLibraryService.sampleVideos.first;
       library = FakeDriveLibraryService(

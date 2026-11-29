@@ -246,7 +246,7 @@ class _FloatingHudCard extends StatelessWidget {
                   ),
                   child: Divider(
                     height: 1,
-                    thickness: 0.75,
+                    thickness: GlassControl.hairline,
                     color: palette.hairlineBorder,
                   ),
                 ),
@@ -432,14 +432,13 @@ class _SyncHudSection extends StatelessWidget {
                     ),
                   ),
                 ),
-              GlassPressable(
+              GlassPill(
                 key: const Key('hud_dismiss_sync_button'),
+                icon: Icons.close_rounded,
+                chip: true,
+                borderless: true,
+                tooltip: 'Dismiss',
                 onTap: onDismiss,
-                builder: (context, _, _) => Icon(
-                  Icons.close_rounded,
-                  size: 14,
-                  color: palette.textTertiary,
-                ),
               ),
             ],
           ],
@@ -514,7 +513,10 @@ class _DownloadJobRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: palette.controlSurface,
         borderRadius: BorderRadius.circular(GlassRadii.control),
-        border: Border.all(color: palette.hairlineBorder, width: 0.65),
+        border: Border.all(
+          color: palette.hairlineBorder,
+          width: GlassControl.hairline,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -668,60 +670,60 @@ class _SheenProgressBarState extends State<SheenProgressBar>
 
     return RepaintBoundary(
       child: ClipRRect(
-      borderRadius: BorderRadius.circular(GlassRadii.pill),
-      child: SizedBox(
-        height: widget.height,
-        child: DecoratedBox(
-          decoration: BoxDecoration(color: widget.trackColor),
-          child: progress == null
-              ? LinearProgressIndicator(
-                  minHeight: widget.height,
-                  backgroundColor: Colors.transparent,
-                  valueColor: AlwaysStoppedAnimation<Color>(widget.color),
-                )
-              : TweenAnimationBuilder<double>(
-                  tween: Tween<double>(end: progress.clamp(0.0, 1.0)),
-                  duration: GlassMotion.slow,
-                  curve: GlassMotion.standard,
-                  builder: (context, value, _) {
-                    return Align(
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: value,
-                        heightFactor: 1.0,
-                        child: controller == null
-                            ? ColoredBox(color: widget.color)
-                            : AnimatedBuilder(
-                                animation: controller,
-                                builder: (context, _) {
-                                  final x = -1.2 + (controller.value * 2.4);
-                                  return DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: widget.color,
-                                      gradient: LinearGradient(
-                                        begin: Alignment(x - 0.45, 0),
-                                        end: Alignment(x + 0.45, 0),
-                                        colors: <Color>[
-                                          widget.color,
-                                          Color.lerp(
+        borderRadius: BorderRadius.circular(GlassRadii.pill),
+        child: SizedBox(
+          height: widget.height,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: widget.trackColor),
+            child: progress == null
+                ? LinearProgressIndicator(
+                    minHeight: widget.height,
+                    backgroundColor: Colors.transparent,
+                    valueColor: AlwaysStoppedAnimation<Color>(widget.color),
+                  )
+                : TweenAnimationBuilder<double>(
+                    tween: Tween<double>(end: progress.clamp(0.0, 1.0)),
+                    duration: GlassMotion.slow,
+                    curve: GlassMotion.standard,
+                    builder: (context, value, _) {
+                      return Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: value,
+                          heightFactor: 1.0,
+                          child: controller == null
+                              ? ColoredBox(color: widget.color)
+                              : AnimatedBuilder(
+                                  animation: controller,
+                                  builder: (context, _) {
+                                    final x = -1.2 + (controller.value * 2.4);
+                                    return DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: widget.color,
+                                        gradient: LinearGradient(
+                                          begin: Alignment(x - 0.45, 0),
+                                          end: Alignment(x + 0.45, 0),
+                                          colors: <Color>[
                                             widget.color,
-                                            GlassMedia.onMedia,
-                                            0.42,
-                                          )!,
-                                          widget.color,
-                                        ],
-                                        stops: const <double>[0.0, 0.5, 1.0],
+                                            Color.lerp(
+                                              widget.color,
+                                              GlassMedia.onMedia,
+                                              0.42,
+                                            )!,
+                                            widget.color,
+                                          ],
+                                          stops: const <double>[0.0, 0.5, 1.0],
+                                        ),
                                       ),
-                                    ),
-                                  );
-                                },
-                              ),
-                      ),
-                    );
-                  },
-                ),
+                                    );
+                                  },
+                                ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
         ),
-      ),
       ),
     );
   }

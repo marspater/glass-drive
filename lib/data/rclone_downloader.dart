@@ -284,8 +284,20 @@ class RcloneDownloader {
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .listen(handleLine);
+      // Taken now: a pipe that closes before the process exits would be
+      // missed by a later asFuture and cost the full timeout.
+      final pipesDone = Future.wait(<Future<void>>[
+        stdoutSub.asFuture<void>(),
+        stderrSub.asFuture<void>(),
+      ]);
 
       final exitCode = await proc.exitCode;
+      // Let both pipes drain so the last error line is not lost; bounded in
+      // case a grandchild process keeps a pipe open.
+      await pipesDone.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () => <void>[],
+      );
       await Future.wait(<Future<void>>[stdoutSub.cancel(), stderrSub.cancel()]);
       _processes.remove(video.id);
       if (!isCurrent()) return;

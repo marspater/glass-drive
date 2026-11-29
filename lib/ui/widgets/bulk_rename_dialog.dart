@@ -33,6 +33,7 @@ class BulkRenameDialog extends StatefulWidget {
   onPreview;
   final Future<bool> Function(List<({String fileId, String newName})> renames)
   onExecute;
+
   /// Resolves to whether the last batch was actually reverted.
   final Future<bool> Function() onUndo;
   final bool canUndo;
@@ -167,8 +168,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
       _statusMessage = null;
     });
     final pairs = <({String fileId, String newName})>[
-      for (final item in changed)
-        (fileId: item.file.id, newName: item.newName),
+      for (final item in changed) (fileId: item.file.id, newName: item.newName),
     ];
     final ok = await widget.onExecute(pairs);
     if (!mounted) return;
@@ -265,14 +265,13 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                       Semantics(
                         button: true,
                         label: 'Close Bulk Rename dialog',
-                        child: IconButton(
+                        child: GlassPill(
                           key: const Key('bulk_rename_close_button'),
-                          onPressed: widget.onClose,
-                          icon: Icon(
-                            Icons.cancel_rounded,
-                            size: 19,
-                            color: palette.textTertiary,
-                          ),
+                          icon: Icons.close_rounded,
+                          chip: true,
+                          borderless: true,
+                          tooltip: 'Close (Esc)',
+                          onTap: widget.onClose,
                         ),
                       ),
                     ],
@@ -511,7 +510,9 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           ),
                           decoration: BoxDecoration(
                             color: palette.statusRed.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(GlassRadii.pill),
+                            borderRadius: BorderRadius.circular(
+                              GlassRadii.pill,
+                            ),
                             border: Border.all(
                               color: palette.statusRed.withValues(alpha: 0.5),
                             ),
@@ -546,10 +547,8 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         shrinkWrap: true,
                         padding: const EdgeInsets.all(GlassSpace.sm),
                         itemCount: previewItems.length,
-                        separatorBuilder: (_, _) => Divider(
-                          height: 1,
-                          color: palette.hairlineBorder,
-                        ),
+                        separatorBuilder: (_, _) =>
+                            Divider(height: 1, color: palette.hairlineBorder),
                         itemBuilder: (context, index) {
                           final item = previewItems[index];
                           final hasErr = !item.isValid;
@@ -654,6 +653,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                               key: const Key('bulk_rename_undo_button'),
                               icon: Icons.undo_rounded,
                               label: _undoing ? 'Undoing…' : 'Undo Last Rename',
+                              action: true,
                               onTap: (_executing || _undoing)
                                   ? null
                                   : () => unawaited(_handleUndo()),
@@ -662,6 +662,8 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                       final closeButton = GlassPill(
                         key: const Key('bulk_rename_cancel_button'),
                         label: 'Close',
+                        borderless: true,
+                        action: true,
                         onTap: (_executing || _undoing) ? null : widget.onClose,
                       );
                       final renameButton = GlassPill(
@@ -737,20 +739,7 @@ class _LabeledInput extends StatelessWidget {
           ),
         ),
         const SizedBox(height: GlassSpace.xs),
-        Container(
-          height: GlassControl.height,
-          alignment: Alignment.centerLeft,
-          padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
-          decoration: BoxDecoration(
-            color: palette.isDark
-                ? p3Color(0.045, 0.055, 0.08, 0.72)
-                : p3Color(1.0, 1.0, 1.0, 0.85),
-            borderRadius: BorderRadius.circular(GlassRadii.control),
-            border: Border.all(
-              color: palette.strongHairline,
-              width: GlassControl.hairline,
-            ),
-          ),
+        GlassFieldBox(
           child: Semantics(
             textField: true,
             label: label,
@@ -821,9 +810,7 @@ class _DropdownBox<T> extends StatelessWidget {
             size: 16,
             color: palette.textTertiary,
           ),
-          dropdownColor: palette.isDark
-              ? p3Color(0.12, 0.135, 0.175, 0.98)
-              : p3Color(0.99, 0.995, 1.0, 0.98),
+          dropdownColor: palette.menuSurface,
           style: TextStyle(
             fontSize: GlassType.callout,
             color: palette.textPrimary,

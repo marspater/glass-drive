@@ -96,6 +96,7 @@ class MainPaneHeader extends StatelessWidget {
     required Key key,
     required String label,
     required bool active,
+    required T current,
     required List<(T, String)> options,
     required ValueChanged<T> onSelected,
   }) => PopupMenuButton<T>(
@@ -103,10 +104,31 @@ class MainPaneHeader extends StatelessWidget {
     tooltip: label,
     borderRadius: BorderRadius.circular(GlassRadii.pill),
     onSelected: onSelected,
-    itemBuilder: (_) => <PopupMenuEntry<T>>[
-      for (final (value, text) in options)
-        PopupMenuItem<T>(value: value, child: Text(text)),
-    ],
+    itemBuilder: (context) {
+      final palette = DriveGlassPalette.of(context);
+      return <PopupMenuEntry<T>>[
+        for (final (value, text) in options)
+          PopupMenuItem<T>(
+            value: value,
+            height: GlassControl.height,
+            child: Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 18,
+                  child: value == current
+                      ? Icon(
+                          Icons.check_rounded,
+                          size: 14,
+                          color: palette.accent,
+                        )
+                      : null,
+                ),
+                Text(text),
+              ],
+            ),
+          ),
+      ];
+    },
     child: GlassPill(
       chip: true,
       active: active,
@@ -114,7 +136,7 @@ class MainPaneHeader extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           Text(label),
-          const Icon(Icons.arrow_drop_down_rounded),
+          const Icon(Icons.keyboard_arrow_down_rounded),
         ],
       ),
     ),
@@ -141,6 +163,9 @@ class MainPaneHeader extends StatelessWidget {
               GlassPressable(
                 key: Key('breadcrumb_$i'),
                 onTap: breadcrumb[i].onTap,
+                cursor: breadcrumb[i].onTap == null
+                    ? null
+                    : SystemMouseCursors.click,
                 builder: (_, hovered, _) => Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: GlassSpace.xs,
@@ -200,6 +225,7 @@ class MainPaneHeader extends StatelessWidget {
               key: const Key('chip_type'),
               label: type == HeaderTypeFilter.all ? 'Type' : type.label,
               active: type != HeaderTypeFilter.all,
+              current: type,
               options: <(HeaderTypeFilter, String)>[
                 for (final t in HeaderTypeFilter.values) (t, t.label),
               ],
@@ -211,6 +237,7 @@ class MainPaneHeader extends StatelessWidget {
                   ? 'Modified'
                   : modified.label,
               active: modified != HeaderModifiedFilter.any,
+              current: modified,
               options: <(HeaderModifiedFilter, String)>[
                 for (final m in HeaderModifiedFilter.values) (m, m.label),
               ],

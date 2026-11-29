@@ -173,9 +173,28 @@ void main() {
       rc.callGate!.complete();
       await tester.pumpAndSettle();
       expect(versionCalls(), before + 1);
+      expect(c.toasts.last.message, 'Mount health refreshed');
+      await tester.pump(const Duration(seconds: 5)); // toast timer
     });
 
-    testWidgets('shows mount health and network; no Drive call on open', (
+    test('values are toned: healthy green, failures red, unknown amber', () {
+      expect(diagnosticTone('mounted', true), DiagnosticTone.good);
+      expect(diagnosticTone('reachable', false), DiagnosticTone.bad);
+      expect(diagnosticTone('watch', 'online'), DiagnosticTone.good);
+      expect(
+        diagnosticTone('core/stats', 'errors 0, last error none'),
+        DiagnosticTone.good,
+      );
+      expect(
+        diagnosticTone('core/stats', 'errors 3, last error boom'),
+        DiagnosticTone.bad,
+      );
+      expect(diagnosticTone('tokenRefresh', 'failed'), DiagnosticTone.bad);
+      expect(diagnosticTone('status', 'testing…'), DiagnosticTone.warn);
+      expect(diagnosticTone('interfaces', '[en0]'), DiagnosticTone.neutral);
+    });
+
+    testWidgets('shows mount health and network; remote is tested on open', (
       tester,
     ) async {
       await pump(tester);
@@ -188,7 +207,11 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('errors 3, last error boom'), findsOneWidget);
-      expect(aboutCalls(), 0);
+      expect(aboutCalls(), 3);
+      expect(find.textContaining('not tested'), findsNothing);
+      // Once under Network, once under Remote.
+      expect(find.textContaining('reachable: true'), findsNWidgets(2));
+      expect(find.textContaining('tokenRefresh: ok'), findsOneWidget);
     });
 
     testWidgets('Test remote runs 3 about calls and refreshes the token', (
@@ -197,7 +220,7 @@ void main() {
       await pump(tester);
       await tester.tap(find.byKey(const Key('diagnostics_test_remote')));
       await tester.pumpAndSettle();
-      expect(aboutCalls(), 3);
+      expect(aboutCalls(), 6); // three on open, three on the button
       expect(find.textContaining('reachable: true'), findsOneWidget);
       expect(find.textContaining('tokenRefresh: ok'), findsOneWidget);
     });
@@ -244,6 +267,10 @@ void main() {
     ) async {
       await pump(tester);
       expect(find.textContaining('not mode 600'), findsOneWidget);
+      expect(
+        find.textContaining('readable by other accounts on this Mac (mode 644)'),
+        findsOneWidget,
+      );
       expect(conf.statSync().mode & 0x1ff, 420); // 0644
     });
   });

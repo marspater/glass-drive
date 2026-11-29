@@ -141,27 +141,31 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
             children: <Widget>[
               Row(
                 children: <Widget>[
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 16,
+                    color: palette.accent,
+                  ),
+                  const SizedBox(width: GlassSpace.sm),
                   Expanded(
                     child: Text(
                       'File details',
                       style: TextStyle(
                         fontFamily: DriveGlassTheme.displayFont,
-                        fontSize: GlassType.title,
+                        fontSize: GlassType.body,
                         fontWeight: FontWeight.w600,
                         color: palette.textPrimary,
                       ),
                     ),
                   ),
                   if (widget.onClose != null)
-                    GlassPressable(
+                    GlassPill(
                       key: const Key('file_details_close'),
-                      onTap: widget.onClose,
+                      icon: Icons.close_rounded,
+                      chip: true,
+                      borderless: true,
                       tooltip: 'Close',
-                      builder: (_, _, _) => Icon(
-                        Icons.close_rounded,
-                        size: 18,
-                        color: palette.textTertiary,
-                      ),
+                      onTap: widget.onClose,
                     ),
                 ],
               ),
@@ -181,121 +185,126 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                   ),
                 )
               else ...<Widget>[
-              ClipPath(
-                clipper: ShapeBorderClipper(
-                  shape: ContinuousRectangleBorder(
-                    borderRadius: BorderRadius.circular(GlassRadii.menu),
+                ClipPath(
+                  clipper: ShapeBorderClipper(
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: BorderRadius.circular(GlassRadii.menu),
+                    ),
+                  ),
+                  child: AspectRatio(
+                    aspectRatio: 16 / 10,
+                    child: widget.preview,
                   ),
                 ),
-                child: AspectRatio(aspectRatio: 16 / 10, child: widget.preview),
-              ),
-              const SizedBox(height: GlassSpace.md),
-              if (_single) ...<Widget>[
-                _nameView(palette, item!),
-                const SizedBox(height: GlassSpace.sm),
-                if (!item.isFolder)
-                  _row(
-                    palette,
-                    'Size',
-                    // Google Docs report no byte size.
-                    (item.sizeBytes ?? 0) > 0 ? formatBytes(item.sizeBytes!) : '—',
-                  ),
-                _row(palette, 'Location', item.location),
-                _row(palette, 'Modified', item.modified),
-                _row(palette, 'Sync status', _syncLabel(item)),
-                if (!item.isFolder && item.thumbnailScore != null)
-                  _row(
-                    palette,
-                    'Thumbnail',
-                    '${(item.thumbnailScore!.clamp(0.0, 1.0) * 100).round()}%${item.thumbnailScoreReason != null && item.thumbnailScoreReason!.isNotEmpty ? ' · ${item.thumbnailScoreReason}' : ''}',
-                  ),
-              ] else
-                Text(
-                  '${widget.count} items · ${formatBytes(widget.totalBytes)}',
-                  key: const Key('file_details_summary'),
-                  style: TextStyle(
-                    fontSize: GlassType.body,
-                    fontWeight: FontWeight.w600,
-                    color: palette.textPrimary,
-                  ),
-                ),
-              const SizedBox(height: GlassSpace.lg),
-              Wrap(
-                spacing: GlassSpace.sm,
-                runSpacing: GlassSpace.sm,
-                children: <Widget>[
-                  if (_single) ...<Widget>[
-                    GlassPill(
-                      key: const Key('details_share'),
-                      icon: Icons.person_add_alt_1_rounded,
-                      label: 'Share',
-                      prominent: true,
-                      onTap: widget.onShare,
+                const SizedBox(height: GlassSpace.md),
+                if (_single) ...<Widget>[
+                  _nameView(palette, item!),
+                  const SizedBox(height: GlassSpace.sm),
+                  if (!item.isFolder)
+                    _row(
+                      palette,
+                      'Size',
+                      // Google Docs report no byte size.
+                      (item.sizeBytes ?? 0) > 0
+                          ? formatBytes(item.sizeBytes!)
+                          : '—',
                     ),
-                    GlassPill(
-                      key: const Key('details_download'),
-                      icon: Icons.download_rounded,
-                      label: 'Download',
-                      onTap: widget.onDownload,
+                  _row(palette, 'Location', item.location),
+                  _row(palette, 'Modified', item.modified),
+                  _row(palette, 'Sync status', _syncLabel(item)),
+                  if (!item.isFolder && item.thumbnailScore != null)
+                    _row(
+                      palette,
+                      'Thumbnail',
+                      '${(item.thumbnailScore!.clamp(0.0, 1.0) * 100).round()}%${item.thumbnailScoreReason != null && item.thumbnailScoreReason!.isNotEmpty ? ' · ${item.thumbnailScoreReason}' : ''}',
                     ),
-                    GlassPill(
-                      key: const Key('details_rename'),
-                      icon: Icons.edit_rounded,
-                      label: 'Rename',
-                      onTap: widget.onRename == null || _editing
-                          ? null
-                          : _startRename,
+                ] else
+                  Text(
+                    '${widget.count} items · ${formatBytes(widget.totalBytes)}',
+                    key: const Key('file_details_summary'),
+                    style: TextStyle(
+                      fontSize: GlassType.body,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textPrimary,
                     ),
-                    if (widget.onChooseThumbnail != null)
+                  ),
+                const SizedBox(height: GlassSpace.lg),
+                Wrap(
+                  spacing: GlassSpace.sm,
+                  runSpacing: GlassSpace.sm,
+                  children: <Widget>[
+                    if (_single) ...<Widget>[
                       GlassPill(
-                        key: const Key('details_choose_thumbnail'),
-                        icon: Icons.photo_camera_back_rounded,
-                        label: 'Choose Thumbnail…',
-                        onTap: widget.onChooseThumbnail,
+                        key: const Key('details_share'),
+                        icon: Icons.person_add_alt_1_rounded,
+                        label: 'Share',
+                        prominent: true,
+                        onTap: widget.onShare,
                       ),
-                    if (item!.isFolder &&
-                        widget.onToggleGenericFolderArt != null)
                       GlassPill(
-                        key: const Key('details_toggle_generic_art'),
-                        icon: widget.useGenericFolderArt
-                            ? Icons.grid_view_rounded
-                            : Icons.auto_awesome_rounded,
-                        label: widget.useGenericFolderArt
-                            ? 'Use Thumbnail Mosaic'
-                            : 'Use Generic Artwork',
-                        active: widget.useGenericFolderArt,
-                        onTap: widget.onToggleGenericFolderArt,
+                        key: const Key('details_download'),
+                        icon: Icons.download_rounded,
+                        label: 'Download',
+                        onTap: widget.onDownload,
+                      ),
+                      GlassPill(
+                        key: const Key('details_rename'),
+                        icon: Icons.edit_rounded,
+                        label: 'Rename',
+                        onTap: widget.onRename == null || _editing
+                            ? null
+                            : _startRename,
+                      ),
+                      if (widget.onChooseThumbnail != null)
+                        GlassPill(
+                          key: const Key('details_choose_thumbnail'),
+                          icon: Icons.photo_camera_back_rounded,
+                          label: 'Choose Thumbnail…',
+                          onTap: widget.onChooseThumbnail,
+                        ),
+                      if (item!.isFolder &&
+                          widget.onToggleGenericFolderArt != null)
+                        GlassPill(
+                          key: const Key('details_toggle_generic_art'),
+                          icon: widget.useGenericFolderArt
+                              ? Icons.grid_view_rounded
+                              : Icons.auto_awesome_rounded,
+                          label: widget.useGenericFolderArt
+                              ? 'Use Thumbnail Mosaic'
+                              : 'Use Generic Artwork',
+                          active: widget.useGenericFolderArt,
+                          onTap: widget.onToggleGenericFolderArt,
+                        ),
+                    ],
+                    GlassPill(
+                      key: const Key('details_move'),
+                      icon: Icons.drive_file_move_rounded,
+                      label: 'Move to…',
+                      onTap: widget.onMoveTo,
+                    ),
+                    GlassPill(
+                      key: const Key('details_copy'),
+                      icon: Icons.copy_rounded,
+                      label: 'Make a copy',
+                      onTap: widget.onCopy,
+                    ),
+                    if (widget.inTrash)
+                      GlassPill(
+                        key: const Key('details_restore'),
+                        icon: Icons.restore_from_trash_rounded,
+                        label: 'Restore',
+                        onTap: widget.onRestore,
+                      )
+                    else
+                      GlassPill(
+                        key: const Key('details_trash'),
+                        icon: Icons.delete_rounded,
+                        label: 'Move to Trash',
+                        tint: palette.statusRed,
+                        onTap: widget.onTrash,
                       ),
                   ],
-                  GlassPill(
-                    key: const Key('details_move'),
-                    icon: Icons.drive_file_move_rounded,
-                    label: 'Move to…',
-                    onTap: widget.onMoveTo,
-                  ),
-                  GlassPill(
-                    key: const Key('details_copy'),
-                    icon: Icons.copy_rounded,
-                    label: 'Make a copy',
-                    onTap: widget.onCopy,
-                  ),
-                  if (widget.inTrash)
-                    GlassPill(
-                      key: const Key('details_restore'),
-                      icon: Icons.restore_from_trash_rounded,
-                      label: 'Restore',
-                      onTap: widget.onRestore,
-                    )
-                  else
-                    GlassPill(
-                      key: const Key('details_trash'),
-                      icon: Icons.delete_rounded,
-                      label: 'Move to Trash',
-                      tint: palette.statusRed,
-                      onTap: widget.onTrash,
-                    ),
-                ],
-              ),
+                ),
               ],
             ],
           ),

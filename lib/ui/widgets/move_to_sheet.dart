@@ -91,6 +91,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
                       ? null
                       : GlassPressable(
                           key: Key('move_to_toggle_${n.id}'),
+                          tooltip: open ? 'Collapse' : 'Expand',
                           onTap: () => setState(
                             () => open ? _open.remove(n.id) : _open.add(n.id),
                           ),

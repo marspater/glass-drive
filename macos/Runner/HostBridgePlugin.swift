@@ -401,6 +401,15 @@ final class HostBridgePlugin: NSObject {
         DispatchQueue.main.async {
           if exists {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: filePath)])
+            // Selecting alone can leave the Finder window behind this app's:
+            // hand activation over explicitly.
+            if let finder = NSRunningApplication
+              .runningApplications(withBundleIdentifier: "com.apple.finder").first {
+              if #available(macOS 14.0, *) {
+                NSApp.yieldActivation(to: finder)
+              }
+              finder.activate()
+            }
           }
           result(exists)
         }
@@ -516,13 +525,10 @@ final class HostBridgePlugin: NSObject {
       let positions = (args["positions"] as? [NSNumber])?.map { $0.doubleValue }
         ?? (args["positions"] as? [Double])
         ?? ThumbnailQuality.defaultSamplePositions
-      let maxBytes = (args["maxBytes"] as? NSNumber)?.intValue
-        ?? ThumbnailQuality.defaultMaxBytes
       DispatchQueue.global(qos: .userInitiated).async {
         let sampled = ThumbnailQuality.sampleVideoFrames(
           videoPath: videoPath,
           positions: positions,
-          maxBytes: maxBytes,
           destPath: destPath
         ).toDictionary()
         DispatchQueue.main.async {
@@ -542,14 +548,11 @@ final class HostBridgePlugin: NSObject {
         return
       }
       let timestampMs = (args["timestampMs"] as? NSNumber)?.intValue ?? 0
-      let maxBytes = (args["maxBytes"] as? NSNumber)?.intValue
-        ?? ThumbnailQuality.defaultMaxBytes
       DispatchQueue.global(qos: .userInitiated).async {
         let extracted = ThumbnailQuality.extractFrameAt(
           videoPath: videoPath,
           timestampMs: timestampMs,
-          destPath: destPath,
-          maxBytes: maxBytes
+          destPath: destPath
         ).toDictionary()
         DispatchQueue.main.async {
           result(extracted)

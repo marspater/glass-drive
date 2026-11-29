@@ -153,8 +153,9 @@ class TabStrip extends StatelessWidget {
                             color: hovered
                                 ? palette.controlHoverSurface
                                 : palette.controlSurface,
+                            // Round like the strip it sits in.
                             borderRadius: BorderRadius.circular(
-                              GlassRadii.small,
+                              GlassRadii.pill,
                             ),
                             border: Border.all(
                               color: hovered
@@ -319,7 +320,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                               : palette.controlSurface.withValues(
                                   alpha: palette.controlSurface.a * 0.55,
                                 )))),
-        borderRadius: BorderRadius.circular(GlassRadii.control),
+        borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
           color: _dragOver || _focused
               ? palette.accent
@@ -328,7 +329,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                     : (_hovered
                           ? palette.strongHairline
                           : palette.hairlineBorder)),
-          width: _dragOver || _focused ? 1.4 : GlassControl.hairline,
+          width: _dragOver || _focused ? 2 : GlassControl.hairline,
         ),
         boxShadow: isFeedback ? GlassElevation.floating : null,
       ),
@@ -369,20 +370,26 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                 // close button must not switch to the tab first.
                 child: Listener(
                   onPointerDown: (_) => _closePressed = true,
-                  child: Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 12.5,
-                    color: active
-                        ? palette.textPrimary.withValues(alpha: 0.8)
-                        : palette.textTertiary,
+                  child: Tooltip(
+                    message: 'Close tab',
+                    child: Padding(
+                      // 12.5 pt glyph + padding reaches a 20 pt target.
+                      padding: const EdgeInsets.all(GlassSpace.xs),
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 12.5,
+                        color: active
+                            ? palette.textPrimary.withValues(alpha: 0.8)
+                            : palette.textTertiary,
+                      ),
+                    ),
                   ),
-                ),
                 ),
               ),
             ),
-          ] else if (!isFeedback && shortcutNumber != null && active) ...<Widget>[
+          ] else if (!isFeedback &&
+              shortcutNumber != null &&
+              active) ...<Widget>[
             const SizedBox(width: GlassSpace.xsPlus),
             ExcludeSemantics(
               child: Text(
@@ -415,7 +422,6 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         },
         onKeyEvent: _handleKeyEvent,
         child: MouseRegion(
-          cursor: SystemMouseCursors.click,
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() => _hovered = false),
           // Switch on the press, as macOS tabs do: a mouse moves a pixel

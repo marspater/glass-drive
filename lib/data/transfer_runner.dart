@@ -155,7 +155,11 @@ class TransferRunner implements TaskRunner {
       }
       final lib = legacy;
       if (lib == null || t.args['op'] != null) {
-        throw const TaskError('rclone control channel is not available');
+        // No legacy fallback for this job, so a later retry may find rc up.
+        throw const TaskError(
+          'rclone control channel is not available',
+          retryable: true,
+        );
       }
       await _runLegacy(lib, t, ctx);
     } finally {

@@ -153,7 +153,8 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                   shortcutHint: '⌃⌘${i + 1}',
                                   selected:
                                       inBrowser &&
-                                      controller.selectedSmartFolderId == null &&
+                                      controller.selectedSmartFolderId ==
+                                          null &&
                                       controller.query.scope == scope &&
                                       (scope != LibraryScope.myDrive ||
                                           controller.query.folderId.isEmpty),
@@ -710,7 +711,6 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
         },
         onKeyEvent: _handleKeyEvent,
         child: MouseRegion(
-          cursor: SystemMouseCursors.click,
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() => _hovered = false),
           child: GestureDetector(
@@ -721,19 +721,19 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
             child: AnimatedContainer(
               duration: GlassMotion.fast,
               curve: GlassMotion.standard,
-              height: 30,
-              margin: const EdgeInsets.symmetric(vertical: 1),
-              padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
+              height: GlassControl.height,
+              margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
+              padding: const EdgeInsets.symmetric(
+                horizontal: GlassSpace.smPlus,
+              ),
               decoration: BoxDecoration(
                 color: bgColor,
-                borderRadius: BorderRadius.circular(GlassRadii.small),
+                borderRadius: BorderRadius.circular(GlassRadii.control),
                 border: Border.all(
                   color: _focused
                       ? palette.accent
-                      : (selected
-                            ? palette.accentBorder.withValues(alpha: 0.45)
-                            : Colors.transparent),
-                  width: _focused ? 1.4 : 0.7,
+                      : (selected ? palette.accentBorder : Colors.transparent),
+                  width: _focused ? 2 : GlassControl.hairline,
                 ),
               ),
               child: Row(
@@ -762,23 +762,16 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
                       ),
                     ),
                   ),
-                  if (widget.onEdit != null && (_hovered || selected))
-                    Semantics(
-                      button: true,
-                      label: 'Edit ${widget.folder.name}',
-                      child: GestureDetector(
-                        key: Key('smart_folder_edit_${widget.folder.id}'),
-                        behavior: HitTestBehavior.opaque,
-                        onTap: widget.onEdit,
-                        child: Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: Icon(
-                            Icons.edit_outlined,
-                            size: 13,
-                            color: palette.textTertiary,
-                          ),
-                        ),
-                      ),
+                  // _focused covers a descendant, so Tab can reach the button.
+                  if (widget.onEdit != null &&
+                      (_hovered || selected || _focused))
+                    GlassPill(
+                      key: Key('smart_folder_edit_${widget.folder.id}'),
+                      icon: Icons.edit_outlined,
+                      chip: true,
+                      borderless: true,
+                      tooltip: 'Edit ${widget.folder.name}',
+                      onTap: widget.onEdit,
                     ),
                 ],
               ),
@@ -902,11 +895,11 @@ class _ScopeTileState extends State<_ScopeTile> {
                   color: _focused
                       ? palette.accent
                       : (selected
-                            ? palette.accentBorder.withValues(alpha: 0.52)
+                            ? palette.accentBorder
                             : (hovered
                                   ? palette.hairlineBorder
                                   : Colors.transparent)),
-                  width: _focused ? 1.5 : 0.75,
+                  width: _focused ? 2 : GlassControl.hairline,
                 ),
               ),
               child: ExcludeSemantics(
@@ -1056,7 +1049,6 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
               : widget.folder.name,
           waitDuration: const Duration(milliseconds: 650),
           child: MouseRegion(
-            cursor: SystemMouseCursors.click,
             onEnter: (_) => setState(() => _hovered = true),
             onExit: (_) => setState(() => _hovered = false),
             child: GestureDetector(
@@ -1065,7 +1057,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
               child: AnimatedContainer(
                 duration: GlassMotion.fast,
                 curve: GlassMotion.standard,
-                height: 30,
+                height: GlassControl.height,
                 padding: EdgeInsets.fromLTRB(
                   GlassSpace.xs + indent,
                   0,
@@ -1074,14 +1066,14 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                 ),
                 decoration: BoxDecoration(
                   color: bgColor,
-                  borderRadius: BorderRadius.circular(GlassRadii.small),
+                  borderRadius: BorderRadius.circular(GlassRadii.control),
                   border: Border.all(
                     color: _focused
                         ? palette.accent
                         : (widget.selected
-                              ? palette.accentBorder.withValues(alpha: 0.45)
+                              ? palette.accentBorder
                               : Colors.transparent),
-                    width: _focused ? 1.4 : 0.7,
+                    width: _focused ? 2 : GlassControl.hairline,
                   ),
                 ),
                 child: Row(
@@ -1187,6 +1179,14 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Subscribing to Reduce Motion restarts or stops the pulse mid-animation.
+    MediaQuery.disableAnimationsOf(context);
+    _syncAnimation();
+  }
+
+  @override
   void didUpdateWidget(covariant _BreathingStatusDot oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.pulsing != widget.pulsing) {
@@ -1225,7 +1225,7 @@ class _BreathingStatusDotState extends State<_BreathingStatusDot>
         child: Stack(
           alignment: Alignment.center,
           children: <Widget>[
-            if (widget.pulsing && controller != null)
+            if (widget.pulsing && controller != null && isAmbientMotionEnabled)
               AnimatedBuilder(
                 animation: controller,
                 builder: (context, _) {
@@ -1495,7 +1495,7 @@ class _KeyboardFocusableWrapperState extends State<_KeyboardFocusableWrapper> {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(widget.borderRadius),
             border: _focused
-                ? Border.all(color: widget.palette.accent, width: 1.5)
+                ? Border.all(color: widget.palette.accent, width: 2)
                 : null,
           ),
           // This wrapper is the tab stop; the pill inside must not be another.

@@ -417,8 +417,17 @@ class FileOperationsService extends ChangeNotifier {
     );
   }
 
-  Future<OpResult> trash(List<String> ids) =>
-      _flag(ids, 'Move to Trash', OpKind.trash, 'trashed', 1, (i) => i.trashed);
+  /// [undoable] false is for internal moves (upload Replace) that must not
+  /// take over the Undo of the user's last change.
+  Future<OpResult> trash(List<String> ids, {bool undoable = true}) => _flag(
+    ids,
+    'Move to Trash',
+    OpKind.trash,
+    'trashed',
+    1,
+    (i) => i.trashed,
+    undoable: undoable,
+  );
 
   /// Cleanup-only trash: the journal carries the empty-folder guard through
   /// retries, recovery, undo and redo. Ordinary intentional trash is unchanged.
@@ -436,8 +445,15 @@ class FileOperationsService extends ChangeNotifier {
       applied: intents.length, skipped: items.length - intents.length);
   }
 
-  Future<OpResult> restore(List<String> ids) =>
-      _flag(ids, 'Restore', OpKind.restore, 'trashed', 0, (i) => !i.trashed);
+  Future<OpResult> restore(List<String> ids, {bool undoable = true}) => _flag(
+    ids,
+    'Restore',
+    OpKind.restore,
+    'trashed',
+    0,
+    (i) => !i.trashed,
+    undoable: undoable,
+  );
 
   /// Folders keep no star in the index, so they are always sent.
   Future<OpResult> star(List<String> ids, bool starred) => _flag(
@@ -487,8 +503,9 @@ class FileOperationsService extends ChangeNotifier {
     OpKind kind,
     String field,
     int value,
-    bool Function(_Item i) already,
-  ) async {
+    bool Function(_Item i) already, {
+    bool undoable = true,
+  }) async {
     final items = [
       for (final id in {...ids}) _item(id),
     ];
@@ -501,6 +518,7 @@ class FileOperationsService extends ChangeNotifier {
       intents,
       applied: intents.length,
       skipped: items.length - intents.length,
+      undoable: undoable,
     );
   }
 
@@ -528,6 +546,8 @@ class FileOperationsService extends ChangeNotifier {
       opIds = _journal.undoBatch(e.batchId);
     } catch (_) {
       _settle(b, false);
+      from.add(e); // keep the entry so the user can retry
+      notifyListeners();
       rethrow;
     }
     if (opIds.isEmpty) { _settle(b, true); return true; }
@@ -739,6 +759,7 @@ class FileOperationsService extends ChangeNotifier {
     required int applied,
     int skipped = 0,
     List<String> newIds = const [],
+    bool undoable = true,
   }) async {
     if (intents.isEmpty) return _cancelled(skipped);
     final b = _Batch(_newBatchId(), {
@@ -760,6 +781,7 @@ class FileOperationsService extends ChangeNotifier {
       rethrow;
     }
     _applyAndEnqueue(b, () {
+      if (!undoable) return;
       _push(_undo, (batchId: b.id, label: label, ids: b.ids));
       _redo.clear();
     });

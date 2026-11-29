@@ -338,6 +338,8 @@ class GalleryController extends ChangeNotifier {
       app.loadCleanupAssistant(notifyOnComplete: notifyOnComplete);
   Future<void> clearThumbnailCache({bool orphanedOnly = false}) =>
       app.clearThumbnailCache(orphanedOnly: orphanedOnly);
+  Future<void> fixThumbnailsFor(List<String> ids) =>
+      app.fixThumbnailsFor(ids);
   Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) =>
       app.getThumbnailScore(fileId);
   Future<List<ThumbnailCandidate>> extractThumbnailCandidates(String fileId) =>
@@ -427,7 +429,7 @@ class GalleryController extends ChangeNotifier {
   Future<void> refreshSmartFolders() => app.refreshSmartFolders();
   Future<SmartFolder?> saveSmartFolder(SmartFolder folder) =>
       app.saveSmartFolder(folder);
-  Future<void> deleteSmartFolder(int id) => app.deleteSmartFolder(id);
+  Future<bool> deleteSmartFolder(int id) => app.deleteSmartFolder(id);
   Future<void> toggleStar(DriveFile file) => app.toggleStar(file);
   Future<void> setRating(List<DriveFile> files, int rating) =>
       app.setRating(files, rating);
@@ -558,6 +560,7 @@ class GalleryController extends ChangeNotifier {
   void openInspector(DriveFile file) => app.openInspector(file);
 
   Future<void> startOrRestartMount() => app.startOrRestartMount();
+  Future<void> ejectMount() => app.ejectMount();
   Future<bool> clearVfsStreamingCache() => app.clearVfsStreamingCache();
   Future<MountApplyResult?> applyBackendSettingsAndRemount(
     RcloneBackendSettings settings,

@@ -596,7 +596,7 @@ void main() {
   );
 
   test(
-    'black-frame thumbnail replaced with <= 20 MB read; sampling failure falls back cleanly',
+    'black-frame thumbnail replaced; sampling failure falls back cleanly',
     () async {
       upsertFiles(db, const <Map<String, Object?>>[
         {
@@ -638,8 +638,7 @@ void main() {
         phash: 42,
         reason: 'dark',
       );
-      bridge.onSampleVideoFrames = (videoPath, destPath, positions, maxBytes) {
-        expect(maxBytes, lessThanOrEqualTo(20 * 1024 * 1024));
+      bridge.onSampleVideoFrames = (videoPath, destPath, positions) {
         if (videoPath.endsWith('.mkv')) {
           return const VideoFrameSampleResult(success: false, unsupported: true);
         }
@@ -649,7 +648,6 @@ void main() {
           bestScore: 0.87,
           phash: 0x0F0F0F0F0F0F0F0F,
           timestampMs: 15000,
-          bytesRead: 6 * 1024 * 1024, // <= 20 MB
         );
       };
 
@@ -658,7 +656,7 @@ void main() {
       );
       await waitForTasks(tasks);
 
-      // Black-frame MP4 thumbnail was replaced with <= 20 MB read and cache invalidated.
+      // Black-frame MP4 thumbnail was replaced and cache invalidated.
       expect(blackThumb.readAsStringSync(), 'replacement_bright_frame_jpeg');
       expect(updatedThumbs, ['v_black']);
       final blackInfo = await svc.getThumbnailScore('v_black');

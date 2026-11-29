@@ -289,6 +289,7 @@ class BrowserState extends ChangeNotifier {
   String? get currentFolderId {
     final scope = _query.scope;
     if (_query.searchQuery.isNotEmpty ||
+        _query.smartFolderId != null ||
         (scope != LibraryScope.myDrive && scope != LibraryScope.allFiles)) {
       return null;
     }

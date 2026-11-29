@@ -121,6 +121,8 @@ class MacosMountController implements MountController {
 
   @override
   Future<bool> ensureMounted() async {
+    // The user ejected: opening a file must not quietly bring the mount back.
+    if (_ejected) return false;
     // A kickstart now would kill the mount an apply or restart is waiting for.
     while (true) {
       final busy = _applyInFlight ?? _restartInFlight;
@@ -147,6 +149,8 @@ class MacosMountController implements MountController {
       return false;
     }
 
+    // An eject may have started while the checks above were waiting.
+    if (_ejected) return false;
     await _startLaunchAgent(uid);
 
     return _pollUntilMounted(mountDir: targetMountDir);
@@ -170,7 +174,58 @@ class MacosMountController implements MountController {
     return future;
   }
 
+  var _ejected = false;
+
+  @override
+  Future<MountStatus> unmount() async {
+    final settings = await loadSettings();
+    final mountDir = settings.mountDir;
+    if (await _isMounted(mountDir: mountDir)) {
+      // Uploads live in rclone's cache until written: stopping now strands them.
+      var pending = 0;
+      try {
+        pending = await _pendingVfsUploads();
+      } on Object {
+        // No control channel: nothing to ask, eject anyway.
+      }
+      if (pending > 0) {
+        return _collectStatus(
+          settings: settings,
+          error:
+              '$pending upload${pending == 1 ? ' is' : 's are'} still being '
+              'written to Drive. Eject when ${pending == 1 ? 'it finishes' : 'they finish'}.',
+        );
+      }
+    }
+    _ejected = true; // from here a pending file open must not restart the agent
+    final uid = await _getUid();
+    if (uid != null && await _isLaunchAgentLoaded()) {
+      // The agent's exit trap unmounts; bootout also stops launchd restarting it.
+      await Process.run(launchctlBinary, <String>[
+        'bootout',
+        'gui/$uid/$launchAgentLabel',
+      ]);
+    }
+    var mounted = true;
+    for (var i = 0; i < 25 && mounted; i++) {
+      mounted = await _isMounted(mountDir: mountDir);
+      if (mounted) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
+    if (mounted) {
+      await Process.run('/sbin/umount', <String>[mountDir]);
+      mounted = await _isMounted(mountDir: mountDir);
+    }
+    _ejected = !mounted;
+    return _collectStatus(
+      settings: settings,
+      error: mounted ? 'Could not eject $mountDir: it is still in use' : null,
+    );
+  }
+
   Future<MountStatus> _performStartOrRestart() async {
+    _ejected = false;
     final settings = await loadSettings();
     final err = await _restartLaunchAgentAndWait(mountDir: settings.mountDir);
     return _collectStatus(settings: settings, error: err);
@@ -330,7 +385,7 @@ class MacosMountController implements MountController {
 
     await ensureNoPendingUploads();
 
-    final int bytesBefore = await _computeDirectoryBytes(dir);
+    final int bytesBefore = await _computeVfsCacheBytes();
 
     // Re-check live uploads after scanning cache bytes to narrow the window
     // for a Finder write that closed while scanning.
@@ -345,7 +400,7 @@ class MacosMountController implements MountController {
       guardRecentWrites: mounted && !settings.readOnly,
     );
 
-    final int bytesAfter = await _computeDirectoryBytes(dir);
+    final int bytesAfter = await _computeVfsCacheBytes();
     final int freed = bytesBefore - bytesAfter;
     return freed > 0 ? freed : 0;
   }
@@ -623,6 +678,7 @@ class MacosMountController implements MountController {
         mountErr = await _probeRc(const Duration(seconds: 3));
       }
       if (mountErr == null) {
+        _ejected = false; // an explicit remount ends an earlier eject
         await _deleteQuietly(backupFile);
         return MountApplyResult(
           success: true,
@@ -1207,6 +1263,17 @@ wait "\${RCLONE_PID}"
   Future<int> _computeVfsCacheBytes() async {
     final dir = Directory(vfsCacheDirPath);
     if (!await dir.exists()) return 0;
+    // rclone's cache files are sparse: summed lengths read ~10x the space
+    // really used, so ask for allocated blocks.
+    try {
+      final res = await Process.run('/usr/bin/du', <String>['-sk', dir.path]);
+      final kb = int.tryParse(
+        (res.stdout as String).split(RegExp(r'\s')).first,
+      );
+      if (res.exitCode == 0 && kb != null) return kb * 1024;
+    } on ProcessException {
+      // Fall through to the length walk.
+    }
     return _computeDirectoryBytes(dir);
   }
 

@@ -36,6 +36,8 @@ class ConflictDialog extends StatefulWidget {
 class _ConflictDialogState extends State<ConflictDialog> {
   bool _all = false;
 
+  void _keepBoth() => widget.onChoose(ConflictDialogAction.keepBoth, _all);
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
@@ -47,6 +49,8 @@ class _ConflictDialogState extends State<ConflictDialog> {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): widget.onCancel,
+        const SingleActivator(LogicalKeyboardKey.enter): _keepBoth,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): _keepBoth,
       },
       child: Focus(
         autofocus: true,
@@ -92,27 +96,32 @@ class _ConflictDialogState extends State<ConflictDialog> {
                   ),
                   if (widget.remaining > 0) ...<Widget>[
                     const SizedBox(height: GlassSpace.md),
-                    GlassPressable(
-                      key: const Key('conflict_apply_all'),
-                      onTap: () => setState(() => _all = !_all),
-                      builder: (_, _, _) => Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            _all
-                                ? Icons.check_box_rounded
-                                : Icons.check_box_outline_blank_rounded,
-                            size: 18,
-                            color: _all ? palette.accent : palette.textTertiary,
-                          ),
-                          const SizedBox(width: GlassSpace.sm),
-                          Flexible(
-                            child: line(
-                              'Apply to all (${widget.remaining} more)',
-                              palette.textPrimary,
+                    Semantics(
+                      checked: _all,
+                      child: GlassPressable(
+                        key: const Key('conflict_apply_all'),
+                        onTap: () => setState(() => _all = !_all),
+                        builder: (_, _, _) => Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              _all
+                                  ? Icons.check_box_rounded
+                                  : Icons.check_box_outline_blank_rounded,
+                              size: 18,
+                              color: _all
+                                  ? palette.accent
+                                  : palette.textTertiary,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: GlassSpace.sm),
+                            Flexible(
+                              child: line(
+                                'Apply to all (${widget.remaining} more)',
+                                palette.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -145,10 +154,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
                         key: const Key('conflict_keep_both'),
                         label: 'Keep both',
                         prominent: true,
-                        onTap: () => widget.onChoose(
-                          ConflictDialogAction.keepBoth,
-                          _all,
-                        ),
+                        onTap: _keepBoth,
                       ),
                     ],
                   ),

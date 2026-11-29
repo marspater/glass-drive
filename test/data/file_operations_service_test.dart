@@ -271,6 +271,15 @@ void main() {
       },
     );
 
+    test('a non-undoable trash leaves the Undo stack alone', () async {
+      final rename = await svc.renameAll({'a': 'x.mp4'});
+      expect(await rename.settled, isTrue);
+      final replaced = await svc.trash(['b'], undoable: false);
+      expect(await replaced.settled, isTrue);
+      expect(drive.items['b']!.trashed, isTrue);
+      expect(svc.latestUndoBatchId, rename.batchId);
+    });
+
     test('bulk undo refuses to unwind a newer unrelated batch', () async {
       final rename = await svc.renameAll({'a': 'x.mp4', 'b': 'y.mp4'});
       expect(await rename.settled, isTrue);

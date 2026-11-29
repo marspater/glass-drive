@@ -61,11 +61,18 @@ teardown() {
     [[ $(ps -p $pid -o comm= 2>/dev/null) == *rclone ]] && kill -9 $pid 2>/dev/null
   done
   # Remove only what this run created.
-  [[ -n "$T" && "$T" == /private/var/folders/* && -d "$T" ]] && rm -rf "$T"
+  # rm -rf over a still-live mount would walk the whole Drive: keep $T if it is busy.
+  if [[ -e "$T/mnt" ]] && ! rmdir "$T/mnt" 2>/dev/null; then
+    print -u2 "gate: WARNING $T/mnt is still busy; kept $T: unmount, then remove it"
+  elif [[ -n "$T" && "$T" == /private/var/folders/* && -d "$T" ]]; then
+    rm -rf "$T"
+  fi
   [[ "$RC_GATE_DIR" == "$HOME/Library/Application Support/DriveGallery/rc-gate" ]] && rm -rf "$RC_GATE_DIR"
   set -e
 }
-trap teardown EXIT INT TERM
+trap teardown EXIT
+trap 'teardown; exit 130' INT
+trap 'teardown; exit 143' TERM
 
 free_port() {
   /usr/bin/python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'

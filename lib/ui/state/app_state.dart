@@ -22,7 +22,12 @@ import '../../data/rclone_rc_client.dart' show RcException, RcloneRcClient;
 import '../../data/smart_folder_rules.dart';
 import '../../data/task_centre.dart';
 import '../../data/thumbnail_fetcher.dart';
-import '../../data/thumbnail_quality_runner.dart' show thumbQualityKind;
+import '../../data/thumbnail_quality_runner.dart'
+    show
+        thumbFixOffline,
+        thumbFixReplaced,
+        thumbFixUnreadable,
+        thumbQualityKind;
 import '../../data/transfer_runner.dart';
 import '../../data/upload_service.dart';
 import '../theme/drive_glass_theme.dart';
@@ -430,9 +435,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       ? 'upload_${t.id}'
       : t.args['fileId']! as String;
 
-  String get oauthReconnectCommand =>
-      _syncStatus.recoveryCommand ??
-      'rclone config reconnect ${shellQuote('${_backendSettings.remoteName}:')}';
+  // Built from the configured binary/config, not the isolate's bare command,
+  // so it works when rclone is not on PATH or the config is custom.
+  String get oauthReconnectCommand {
+    final s = _backendSettings;
+    final config = s.rcloneConfigPath.isEmpty
+        ? ''
+        : ' --config ${shellQuote(s.rcloneConfigPath)}';
+    final bin = s.rcloneBinaryPath.isEmpty ? 'rclone' : s.rcloneBinaryPath;
+    return '${shellQuote(bin)} config reconnect '
+        '${shellQuote('${s.remoteName}:')}$config';
+  }
 
   bool get hasOauthExpiredError =>
       _syncStatus.phase == SyncPhase.error &&
@@ -505,6 +518,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  // A new tab would otherwise save default card width/view mode over the user's.
+  void _inheritViewPrefs(BrowserState tab) => tab.applyViewPrefs({
+    'cardMinWidth': activeBrowser.value.cardMinWidth.value,
+    'viewMode': activeBrowser.value.viewMode.name,
+  });
+
   void newTab({FileQuery? initialQuery}) {
     final queryToUse =
         initialQuery ??
@@ -518,6 +537,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       id: _allocateTabId(),
       initialQuery: queryToUse,
     );
+    _inheritViewPrefs(created);
     _browsers.add(created);
     activeBrowser.value = created;
     notifyListeners();
@@ -600,6 +620,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       forwardStack: restored.forwardStack,
       scrollOffset: restored.scrollOffset,
     );
+    _inheritViewPrefs(created);
     _browsers.add(created);
     activeBrowser.value = created;
     notifyListeners();
@@ -1180,7 +1201,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(refreshAllAfterSync());
     }
     if (finishedNow && isAppInBackground) {
-      if (status.phase == SyncPhase.done && !nothingChanged) {
+      if (status.phase == SyncPhase.done && status.quiet) {
+        // Unchanged polls count too: they are what flushes a pending digest.
+        _noteBackgroundSync(nothingChanged ? 0 : status.rowsWritten);
+      } else if (status.phase == SyncPhase.done) {
         unawaited(
           hostBridge.sendTaskNotification(
             title: 'Glass Drive Sync Complete',
@@ -1202,6 +1226,40 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
       }
     }
+  }
+
+  /// Automatic syncs are routine: their changes are counted and reported in
+  /// one notification per [syncDigestInterval], not one per sync. Failures
+  /// and syncs or transfers the user started still notify at once.
+  static const Duration syncDigestInterval = Duration(hours: 2);
+
+  @visibleForTesting
+  DateTime Function() clock = DateTime.now;
+  late DateTime _lastSyncDigestAt = clock();
+  int _digestSyncs = 0;
+  int _digestChanges = 0;
+
+  void _noteBackgroundSync(int changes) {
+    if (changes > 0) _digestSyncs++;
+    _digestChanges += changes;
+    final now = clock();
+    if (_digestSyncs == 0 ||
+        now.difference(_lastSyncDigestAt) < syncDigestInterval) {
+      return;
+    }
+    final syncs = _digestSyncs, total = _digestChanges;
+    _lastSyncDigestAt = now;
+    _digestSyncs = 0;
+    _digestChanges = 0;
+    unawaited(
+      hostBridge.sendTaskNotification(
+        title: 'Glass Drive Synced',
+        body:
+            '${total == 1 ? '1 change' : '$total changes'} across '
+            '${syncs == 1 ? '1 automatic sync' : '$syncs automatic syncs'}.',
+        identifier: 'sync_digest',
+      ),
+    );
   }
 
   /// Refreshes the tree and stats and requeries the active browser; the
@@ -1310,11 +1368,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> deleteSmartFolder(int id) async {
+  /// False when the delete failed (a toast has been shown).
+  Future<bool> deleteSmartFolder(int id) async {
     final deleted = _smartFolders.where((sf) => sf.id == id).firstOrNull;
     try {
       await libraryService.deleteSmartFolder(id);
-      if (_disposed) return;
+      if (_disposed) return true;
       if (deleted != null) {
         showToast(
           'Deleted “${deleted.name}”',
@@ -1337,6 +1396,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _notify();
         persistTabsSessionSoon();
       }
+      return true;
     } catch (e, st) {
       AppLogger.instance.error(
         'GalleryController',
@@ -1345,6 +1405,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         st,
       );
       showToast('Failed to delete smart folder: $e', isError: true);
+      return false;
     }
   }
 
@@ -2918,14 +2979,56 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       ..showItemDetails(file.id);
   }
 
-  Future<void> startOrRestartMount() async {
+  /// Transfers paused by an eject, resumed by the next mount.
+  final List<int> _pausedByEject = <int>[];
+
+  /// Any path that brings the mount back resumes what Eject paused.
+  void _resumeEjectedTransfers(MountStatus status) {
+    if (!status.mounted) return;
+    _pausedByEject.forEach(taskCentre.resume);
+    _pausedByEject.clear();
+  }
+
+  /// Unmounts and stays unmounted until the user mounts again.
+  Future<void> ejectMount() async {
     if (_isMountBusy) return;
     _isMountBusy = true;
     _notify();
     final paused = _pauseRunningTransfers();
     try {
+      final status = await mountController.unmount();
+      if (_disposed) return;
+      _mountToken++; // a refresh already in flight must not overwrite this
+      _mountStatus = status;
+      if (status.mounted) {
+        paused.forEach(taskCentre.resume);
+        showToast(status.error ?? 'Could not eject RcloneDrive', isError: true);
+      } else {
+        _pausedByEject.addAll(paused);
+        showToast('RcloneDrive ejected');
+      }
+    } catch (e, st) {
+      paused.forEach(taskCentre.resume);
+      AppLogger.instance.error('GalleryController', 'Eject error', e, st);
+      if (!_disposed) showToast('Eject error: $e', isError: true);
+    } finally {
+      if (!_disposed) {
+        _isMountBusy = false;
+        _notify();
+      }
+    }
+  }
+
+  Future<void> startOrRestartMount() async {
+    if (_isMountBusy) return;
+    _isMountBusy = true;
+    _notify();
+    final paused = <int>[..._pausedByEject, ..._pauseRunningTransfers()];
+    _pausedByEject.clear();
+    try {
       final status = await mountController.startOrRestartMount();
       if (_disposed) return;
+      _mountToken++; // a refresh already in flight must not overwrite this
       _mountStatus = status;
       showToast(
         status.mounted
@@ -3002,7 +3105,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       );
       if (_disposed) return null;
       _lastApplyResult = result;
+      _mountToken++; // a refresh already in flight must not overwrite this
       _mountStatus = result.status;
+      _resumeEjectedTransfers(result.status);
       if (result.success) {
         final previous = _backendSettings;
         _settingsToken++; // a slower load started earlier must not win
@@ -3100,6 +3205,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
       );
       final ok = result.success && result.status.mountHost == trimmed;
+      _resumeEjectedTransfers(result.status);
       if (_disposed) return false;
       if (ok) {
         _backendSettings = _backendSettings.copyWith(mountHost: trimmed);
@@ -3726,6 +3832,91 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _bumpPhase7();
       }
     }
+  }
+
+  /// Runs the auto-fix job now on [ids] (videos), replacing each thumbnail
+  /// with a sampled frame whether or not its score is poor.
+  Future<void> fixThumbnailsFor(List<String> ids) async {
+    if (ids.isEmpty) {
+      showToast('Select at least one video to fix its thumbnail');
+      return;
+    }
+    try {
+      final tasks = await libraryService.queueThumbnailQualityScan(
+        fileIds: ids,
+        cls: TaskClass.interactive,
+        force: true,
+      );
+      if (_disposed) return;
+      showToast(
+        ids.length == 1
+            ? 'Fixing thumbnail…'
+            : 'Fixing ${ids.length} thumbnails…',
+      );
+      _reportThumbnailFix(tasks);
+    } catch (e, st) {
+      AppLogger.instance.error(
+        'GalleryController',
+        'Fix thumbnails failed',
+        e,
+        st,
+      );
+      if (!_disposed) showToast('Could not fix thumbnails: $e', isError: true);
+    }
+  }
+
+  /// Toasts what a user-requested fix did once every task has ended.
+  void _reportThumbnailFix(List<TaskRecord> tasks) {
+    if (tasks.isEmpty) return;
+    void check() {
+      if (_disposed) {
+        taskCentre.removeListener(check);
+        return;
+      }
+      if (!tasks.every((t) => t.state.isTerminal)) return;
+      taskCentre.removeListener(check);
+      var replaced = 0, kept = 0, unreadable = 0, offline = 0, failed = 0;
+      for (final t in tasks) {
+        switch (t.state == TaskState.done ? t.resume['outcome'] : null) {
+          case thumbFixReplaced:
+            replaced++;
+          case thumbFixUnreadable:
+            unreadable++;
+          case thumbFixOffline:
+            offline++;
+          case _ when t.state == TaskState.done:
+            kept++;
+          default:
+            failed++;
+        }
+      }
+      if (tasks.length == 1) {
+        showToast(
+          replaced == 1
+              ? 'Thumbnail updated'
+              : kept == 1
+              ? 'No better frame found, thumbnail kept'
+              : unreadable == 1
+              ? 'Could not read frames from this video'
+              : offline == 1
+              ? 'Video is not available on RcloneDrive'
+              : (tasks.single.error ?? 'Thumbnail fix did not finish'),
+          isError: replaced + kept == 0,
+        );
+        return;
+      }
+      final parts = <String>[
+        'Updated $replaced of ${tasks.length} thumbnails',
+        if (kept > 0) '$kept kept',
+        if (unreadable > 0) '$unreadable unreadable',
+        if (offline > 0) '$offline not on RcloneDrive',
+        if (failed > 0) '$failed failed',
+      ];
+      showToast(parts.join(' · '), isError: replaced == 0 && kept == 0);
+    }
+
+    taskCentre.addListener(check);
+    check();
   }
 
   Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) async {

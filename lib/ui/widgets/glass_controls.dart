@@ -58,6 +58,7 @@ class GlassPressable extends StatefulWidget {
     this.pressScale = GlassMotion.pressScale,
     this.focusable = true,
     this.borderRadius = GlassRadii.control,
+    this.disabled = false,
   });
 
   final Widget Function(BuildContext context, bool hovered, bool pressed)
@@ -72,6 +73,9 @@ class GlassPressable extends StatefulWidget {
 
   /// Corner radius for the keyboard focus ring.
   final double borderRadius;
+
+  /// A real action that is currently unavailable: still announced as a button.
+  final bool disabled;
 
   @override
   State<GlassPressable> createState() => _GlassPressableState();
@@ -140,11 +144,11 @@ class _GlassPressableState extends State<GlassPressable> {
       );
     }
     child = Semantics(
-      button: enabled,
+      button: enabled || widget.disabled,
+      enabled: widget.disabled ? false : null,
       child: MouseRegion(
-        cursor:
-            widget.cursor ??
-            (enabled ? SystemMouseCursors.click : SystemMouseCursors.basic),
+        // macOS buttons keep the arrow; only links opt in to the hand.
+        cursor: widget.cursor ?? SystemMouseCursors.basic,
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() {
           _hovered = false;
@@ -155,6 +159,45 @@ class _GlassPressableState extends State<GlassPressable> {
     );
     final tooltip = widget.tooltip;
     return tooltip == null ? child : Tooltip(message: tooltip, child: child);
+  }
+}
+
+/// Recessed box around an inline text field or dropdown; the border turns to
+/// the accent while anything inside holds focus, as in Settings.
+class GlassFieldBox extends StatefulWidget {
+  const GlassFieldBox({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<GlassFieldBox> createState() => _GlassFieldBoxState();
+}
+
+class _GlassFieldBoxState extends State<GlassFieldBox> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (v) => setState(() => _focused = v),
+      child: Container(
+        height: GlassControl.height,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: GlassSpace.smPlus),
+        decoration: BoxDecoration(
+          color: palette.fieldSurface,
+          borderRadius: BorderRadius.circular(GlassRadii.control),
+          border: Border.all(
+            color: _focused ? palette.accentBorder : palette.strongHairline,
+            width: _focused ? 1.2 : GlassControl.hairline,
+          ),
+        ),
+        child: widget.child,
+      ),
+    );
   }
 }
 
@@ -178,6 +221,7 @@ class GlassPill extends StatelessWidget {
     this.borderless = false,
     this.radius = GlassRadii.pill,
     this.tint,
+    this.action = false,
   }) : assert(icon != null || label != null || child != null);
 
   final IconData? icon;
@@ -201,17 +245,24 @@ class GlassPill extends StatelessWidget {
   /// how destructive secondary actions read.
   final Color? tint;
 
+  /// Marks a tonal pill as a real action, so a null [onTap] dims it like a
+  /// disabled prominent pill. Tonal pills without it may be static labels.
+  final bool action;
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final fillColor = tint ?? palette.accent;
+    final onFill = palette.onFill(fillColor);
     final foreground = prominent
-        ? palette.onAccent
+        ? onFill
         : (tint ?? (active ? palette.textPrimary : palette.textSecondary));
     final iconColor = prominent
-        ? palette.onAccent
+        ? onFill
         : (tint ?? (active ? palette.accent : palette.textSecondary));
     final iconSize = chip ? 12.5 : 14.5;
+    final iconOnly = child == null && label == null && icon != null;
+    final minSide = chip ? GlassControl.chipHeight : GlassControl.height;
 
     final content =
         child ??
@@ -236,18 +287,21 @@ class GlassPill extends StatelessWidget {
           ],
         );
 
-    return GlassPressable(
+    // A prominent pill is always an action, so one without onTap is disabled
+    // and must look it; tonal pills also serve as static labels.
+    final disabled = (prominent || action) && onTap == null;
+    final pill = GlassPressable(
       onTap: onTap,
+      disabled: disabled,
       tooltip: tooltip,
       cursor: cursor,
       borderRadius: radius,
       builder: (context, hovered, _) {
+        hovered = hovered && !disabled;
         final Color fill;
         final Color border;
         if (prominent) {
-          fill = hovered
-              ? Color.lerp(fillColor, palette.onAccent, 0.08)!
-              : fillColor;
+          fill = hovered ? Color.lerp(fillColor, onFill, 0.08)! : fillColor;
           border = GlassMedia.hairline;
         } else if (active) {
           fill = palette.accentSoft;
@@ -273,10 +327,11 @@ class GlassPill extends StatelessWidget {
           duration: GlassMotion.fast,
           curve: GlassMotion.standard,
           constraints: BoxConstraints(
-            minHeight: chip ? GlassControl.chipHeight : GlassControl.height,
+            minHeight: minSide,
+            minWidth: iconOnly ? minSide : 0,
           ),
-          padding: const EdgeInsets.symmetric(
-            horizontal: GlassSpace.smPlus,
+          padding: EdgeInsets.symmetric(
+            horizontal: iconOnly ? 0 : GlassSpace.smPlus,
             vertical: GlassSpace.xxs,
           ),
           decoration: ShapeDecoration(
@@ -306,5 +361,6 @@ class GlassPill extends StatelessWidget {
         );
       },
     );
+    return disabled ? Opacity(opacity: 0.45, child: pill) : pill;
   }
 }

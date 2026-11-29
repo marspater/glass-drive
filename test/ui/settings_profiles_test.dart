@@ -79,8 +79,12 @@ void main() {
     expect(find.text('Remount'), findsNothing);
     expect(find.byKey(const Key('settings_remount_indicator')), findsNothing);
     expect(find.text('Live'), findsNothing);
+    const applyKey = Key('settings_apply_remount_button');
+    final applyRight = tester.getTopRight(find.byKey(applyKey)).dx;
 
     await tap(tester, 'settings_profile_performance');
+    // The indicator appears beside Apply without pushing it off the edge.
+    expect(tester.getTopRight(find.byKey(applyKey)).dx, applyRight);
     expect(picked(tester, RcloneProfile.performance), isTrue);
     expect(picked(tester, RcloneProfile.balanced), isFalse);
     // Upload chunk size is a mount flag.

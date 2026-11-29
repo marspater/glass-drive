@@ -177,7 +177,6 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
         },
         onKeyEvent: _handleKeyEvent,
         child: MouseRegion(
-          cursor: SystemMouseCursors.click,
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() {
             _hovered = false;
@@ -208,7 +207,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                     color: _hovered
                         ? palette.cardHoverSurface
                         : palette.cardSurface,
-                    shape: ContinuousRectangleBorder(
+                    shape: RoundedSuperellipseBorder(
                       borderRadius: BorderRadius.circular(GlassRadii.card),
                       side: BorderSide(
                         color: isHighlighted
@@ -237,7 +236,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                   child: ExcludeSemantics(
                     child: ClipPath(
                       clipper: ShapeBorderClipper(
-                        shape: ContinuousRectangleBorder(
+                        shape: RoundedSuperellipseBorder(
                           borderRadius: BorderRadius.circular(
                             GlassRadii.card - 0.8,
                           ),
@@ -260,7 +259,8 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                           key: Key(
                                             'folder_generic_art_${widget.folder.id}',
                                           ),
-                                          seed: widget.folder.name.hashCode ^
+                                          seed:
+                                              widget.folder.name.hashCode ^
                                               widget.folder.id.hashCode,
                                           palette: palette,
                                         )
@@ -289,7 +289,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                       ),
                                       border: Border.all(
                                         color: GlassMedia.highlight,
-                                        width: 0.65,
+                                        width: GlassControl.hairline,
                                       ),
                                     ),
                                     child: Text(
@@ -528,33 +528,34 @@ class _LiquidGlassFolderPainter extends CustomPainter {
   final Color accent;
   final int variantIndex;
 
-  (Color primary, Color secondary, Color glow) _tones() => switch (variantIndex) {
-    0 => (
-      p3Color(0.22, 0.56, 1.0),
-      p3Color(0.12, 0.78, 0.62),
-      p3Color(0.32, 0.72, 1.0),
-    ),
-    1 => (
-      p3Color(0.16, 0.78, 0.56),
-      p3Color(0.24, 0.60, 1.0),
-      p3Color(0.26, 0.88, 0.66),
-    ),
-    2 => (
-      p3Color(0.56, 0.42, 0.98),
-      p3Color(0.24, 0.62, 1.0),
-      p3Color(0.68, 0.54, 1.0),
-    ),
-    3 => (
-      p3Color(0.96, 0.68, 0.18),
-      p3Color(0.96, 0.38, 0.32),
-      p3Color(1.0, 0.78, 0.32),
-    ),
-    _ => (
-      p3Color(0.20, 0.66, 0.94),
-      p3Color(0.46, 0.48, 0.96),
-      p3Color(0.38, 0.76, 1.0),
-    ),
-  };
+  (Color primary, Color secondary, Color glow) _tones() =>
+      switch (variantIndex) {
+        0 => (
+          p3Color(0.22, 0.56, 1.0),
+          p3Color(0.12, 0.78, 0.62),
+          p3Color(0.32, 0.72, 1.0),
+        ),
+        1 => (
+          p3Color(0.16, 0.78, 0.56),
+          p3Color(0.24, 0.60, 1.0),
+          p3Color(0.26, 0.88, 0.66),
+        ),
+        2 => (
+          p3Color(0.56, 0.42, 0.98),
+          p3Color(0.24, 0.62, 1.0),
+          p3Color(0.68, 0.54, 1.0),
+        ),
+        3 => (
+          p3Color(0.96, 0.68, 0.18),
+          p3Color(0.96, 0.38, 0.32),
+          p3Color(1.0, 0.78, 0.32),
+        ),
+        _ => (
+          p3Color(0.20, 0.66, 0.94),
+          p3Color(0.46, 0.48, 0.96),
+          p3Color(0.38, 0.76, 1.0),
+        ),
+      };
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -628,8 +629,18 @@ class _LiquidGlassFolderPainter extends CustomPainter {
     final backPath = Path()
       ..moveTo(left + r, top)
       ..lineTo(left + tabW - r * 0.6, top)
-      ..quadraticBezierTo(left + tabW, top, left + tabW + r * 0.45, top + tabH * 0.55)
-      ..quadraticBezierTo(left + tabW + r * 0.85, top + tabH, left + tabW + r * 1.4, top + tabH)
+      ..quadraticBezierTo(
+        left + tabW,
+        top,
+        left + tabW + r * 0.45,
+        top + tabH * 0.55,
+      )
+      ..quadraticBezierTo(
+        left + tabW + r * 0.85,
+        top + tabH,
+        left + tabW + r * 1.4,
+        top + tabH,
+      )
       ..lineTo(left + fw - r, top + tabH)
       ..quadraticBezierTo(left + fw, top + tabH, left + fw, top + tabH + r)
       ..lineTo(left + fw, top + fh - r)

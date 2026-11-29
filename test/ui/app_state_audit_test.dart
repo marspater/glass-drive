@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drive_glass/core/commands/command_registry.dart';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
+import 'package:drive_glass/data/smart_folder_rules.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
@@ -80,6 +81,29 @@ void main() {
     addTearDown(b.dispose);
     b.setModifiedFilter(HeaderModifiedFilter.any);
     expect(b.query.modifiedAfter, isNull);
+  });
+
+  testWidgets('a smart folder has no target folder for uploads and pastes', (
+    tester,
+  ) async {
+    await start(tester);
+    expect(c.currentFolderId, isNotNull);
+    final saved = await c.saveSmartFolder(
+      const SmartFolder(name: 'Clips', rules: SmartFolderGroup()),
+    );
+    c.selectSmartFolder(saved!);
+    await tester.pump();
+    expect(c.currentFolderId, isNull);
+  });
+
+  testWidgets('a new tab keeps the card width and view mode in use', (
+    tester,
+  ) async {
+    await start(tester);
+    c.setCardMinWidth(300);
+    c.newTab();
+    await tester.pump();
+    expect(c.browser.cardMinWidth.value, 300);
   });
 
   testWidgets('S-02: panel and card resizes are saved once, debounced', (

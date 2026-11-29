@@ -825,7 +825,8 @@ void main() {
         settings(),
       ),
     );
-    await waitFor(() => t.state == TaskState.failed);
+    // Retryable: a later attempt may find rc up, so it is not failed outright.
+    await waitFor(() => t.state == TaskState.retrying);
     expect(lib.startedDownloadVideoIds, isEmpty);
   });
 

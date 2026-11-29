@@ -112,12 +112,15 @@ class TrashConfirmationDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final totalBytes = items.fold<int>(0, (sum, i) => sum + i.sizeBytes);
-    final summary = explanation ??
+    final summary =
+        explanation ??
         '${items.length == 1 ? 'This item' : 'These ${items.length} items'} will be moved to Google Drive Trash (undoable and recoverable). Nothing is permanently deleted.';
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): onCancel,
+        const SingleActivator(LogicalKeyboardKey.enter): onConfirm,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): onConfirm,
       },
       child: Focus(
         autofocus: true,
@@ -198,10 +201,8 @@ class TrashConfirmationDialog extends StatelessWidget {
                             vertical: GlassSpace.xs,
                           ),
                           itemCount: items.length,
-                          separatorBuilder: (_, _) => Divider(
-                            height: 1,
-                            color: palette.hairlineBorder,
-                          ),
+                          separatorBuilder: (_, _) =>
+                              Divider(height: 1, color: palette.hairlineBorder),
                           itemBuilder: (context, index) {
                             final item = items[index];
                             return Padding(
@@ -377,12 +378,18 @@ class _DuplicatesViewState extends State<DuplicatesView> {
 
   int get _totalReclaimable => _filteredGroups.fold<int>(
     0,
-    (sum, g) => sum + (g.tier == DuplicateTier.confirmedIdentical ? g.reclaimableBytes : 0),
+    (sum, g) =>
+        sum +
+        (g.tier == DuplicateTier.confirmedIdentical ? g.reclaimableBytes : 0),
   );
 
   int get _totalRedundantFiles => _filteredGroups.fold<int>(
     0,
-    (sum, g) => sum + (g.tier == DuplicateTier.confirmedIdentical && g.files.length > 1 ? g.files.length - 1 : 0),
+    (sum, g) =>
+        sum +
+        (g.tier == DuplicateTier.confirmedIdentical && g.files.length > 1
+            ? g.files.length - 1
+            : 0),
   );
 
   /// Same rule as the controller: identical, checksum verified (the shell
@@ -426,7 +433,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   }
 
   void _requestTrashConfirmation(List<DuplicateFileItem> files) {
-    if (files.isEmpty || !files.every((f) => _eligibleIds.contains(f.id))) return;
+    if (files.isEmpty || !files.every((f) => _eligibleIds.contains(f.id))) {
+      return;
+    }
     setState(() {
       _pendingConfirmItems = <TrashConfirmItem>[
         for (final f in files)
@@ -876,9 +885,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     final nonKeepers = group.files
         .where((f) => !f.isRecommendedKeeper)
         .toList();
-    final keeper = group.files
-        .where((f) => f.isRecommendedKeeper)
-        .firstOrNull;
+    final keeper = group.files.where((f) => f.isRecommendedKeeper).firstOrNull;
     final keeperReason = group.keeperReason.isNotEmpty
         ? group.keeperReason
         : (keeper?.keeperReason ?? 'Recommended keeper');
@@ -918,7 +925,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                       borderRadius: BorderRadius.circular(GlassRadii.pill),
                       border: Border.all(
                         color: tierColor.withValues(alpha: 0.4),
-                        width: 0.7,
+                        width: GlassControl.hairline,
                       ),
                     ),
                     child: Text(
@@ -958,16 +965,23 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                           ? null
                           : () => widget.onVerifyHash!(group),
                     ),
-                  if (group.tier == DuplicateTier.confirmedIdentical && keeper != null) GlassPill(
-                    key: Key('dup_trash_group_${group.id}'),
-                    chip: true,
-                    icon: Icons.delete_outline_rounded,
-                    label: _trashing ? 'Moving to Trash…' : 'Move to Trash…',
-                    tint: palette.statusRed,
-                    onTap: _trashing || nonKeepers.isEmpty || !nonKeepers.every((f) => _eligibleIds.contains(f.id))
-                        ? null
-                        : () => _requestTrashConfirmation(nonKeepers),
-                  ),
+                  if (group.tier == DuplicateTier.confirmedIdentical &&
+                      keeper != null)
+                    GlassPill(
+                      key: Key('dup_trash_group_${group.id}'),
+                      chip: true,
+                      icon: Icons.delete_outline_rounded,
+                      label: _trashing ? 'Moving to Trash…' : 'Move to Trash…',
+                      tint: palette.statusRed,
+                      onTap:
+                          _trashing ||
+                              nonKeepers.isEmpty ||
+                              !nonKeepers.every(
+                                (f) => _eligibleIds.contains(f.id),
+                              )
+                          ? null
+                          : () => _requestTrashConfirmation(nonKeepers),
+                    ),
                 ],
               ),
             ],
@@ -1020,10 +1034,14 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           children: <Widget>[
             GlassPressable(
               key: Key('dup_select_${file.id}'),
-              tooltip: !_eligibleIds.contains(file.id) ? 'Keeper or unverified file' : selected
+              tooltip: !_eligibleIds.contains(file.id)
+                  ? 'Keeper or unverified file'
+                  : selected
                   ? 'Deselect for Trash'
                   : 'Select to Move to Trash',
-              onTap: _eligibleIds.contains(file.id) ? () => _toggleFileSelection(file.id) : null,
+              onTap: _eligibleIds.contains(file.id)
+                  ? () => _toggleFileSelection(file.id)
+                  : null,
               builder: (_, _, _) => Icon(
                 selected
                     ? Icons.check_box_rounded
@@ -1042,69 +1060,72 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     ? null
                     : () => widget.onOpenFile!(file.id),
                 child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Wrap(
-                    spacing: GlassSpace.xsPlus,
-                    runSpacing: GlassSpace.xxs,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      Text(
-                        file.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: GlassType.body,
-                          fontWeight: FontWeight.w500,
-                          color: palette.textPrimary,
-                        ),
-                      ),
-                      if (isKeeper)
-                        Container(
-                          key: Key('dup_keeper_badge_${file.id}'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: GlassSpace.xsPlus,
-                            vertical: 1,
-                          ),
-                          decoration: BoxDecoration(
-                            color: palette.statusGreen.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(
-                              GlassRadii.pill,
-                            ),
-                          ),
-                          child: Text(
-                            file.keeperReason != null &&
-                                    file.keeperReason!.isNotEmpty
-                                ? 'Keep · ${file.keeperReason}'
-                                : 'Recommended Keeper',
-                            style: TextStyle(
-                              fontSize: GlassType.micro,
-                              fontWeight: FontWeight.w600,
-                              color: palette.statusGreen,
-                            ),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: GlassSpace.xsPlus,
+                      runSpacing: GlassSpace.xxs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          file.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: GlassType.body,
+                            fontWeight: FontWeight.w500,
+                            color: palette.textPrimary,
                           ),
                         ),
-                    ],
-                  ),
-                  const SizedBox(height: GlassSpace.xxs),
-                  Text(
-                    <String>[
-                      if (file.relPath.isNotEmpty)
-                        parentFolderLabel(file.relPath),
-                      formatBytes(file.sizeBytes),
-                      if (file.modifiedTime.isNotEmpty)
-                        formatIsoDate(file.modifiedTime),
-                      if (file.resolutionLabel.isNotEmpty) file.resolutionLabel,
-                    ].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: DriveGlassTheme.tabularStyle.copyWith(
-                      fontSize: GlassType.caption,
-                      color: palette.textSecondary,
+                        if (isKeeper)
+                          Container(
+                            key: Key('dup_keeper_badge_${file.id}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: GlassSpace.xsPlus,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: palette.statusGreen.withValues(
+                                alpha: 0.18,
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                GlassRadii.pill,
+                              ),
+                            ),
+                            child: Text(
+                              file.keeperReason != null &&
+                                      file.keeperReason!.isNotEmpty
+                                  ? 'Keep · ${file.keeperReason}'
+                                  : 'Recommended Keeper',
+                              style: TextStyle(
+                                fontSize: GlassType.micro,
+                                fontWeight: FontWeight.w600,
+                                color: palette.statusGreen,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
+                    const SizedBox(height: GlassSpace.xxs),
+                    Text(
+                      <String>[
+                        if (file.relPath.isNotEmpty)
+                          parentFolderLabel(file.relPath),
+                        formatBytes(file.sizeBytes),
+                        if (file.modifiedTime.isNotEmpty)
+                          formatIsoDate(file.modifiedTime),
+                        if (file.resolutionLabel.isNotEmpty)
+                          file.resolutionLabel,
+                      ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DriveGlassTheme.tabularStyle.copyWith(
+                        fontSize: GlassType.caption,
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             if (file.shared)

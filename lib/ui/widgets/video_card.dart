@@ -1,3 +1,6 @@
+// The card implements FileMenuSpec through its own fields.
+// ignore_for_file: annotate_overrides
+
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
@@ -24,7 +27,195 @@ import 'thumbnail_image.dart';
 /// Perf-session variant (`--dart-define=GD_PERF_NO_SHADOW=1`): no card shadows.
 const bool _perfNoShadow = bool.fromEnvironment('GD_PERF_NO_SHADOW');
 
-class VideoGridCard extends StatefulWidget {
+/// What a file's context menu needs. [VideoGridCard] implements it, and the
+/// list view builds one per row, so both show the same menu.
+class FileMenuSpec {
+  const FileMenuSpec({
+    required this.video,
+    required this.selected,
+    required this.selectedCount,
+    required this.onSelect,
+    required this.onPlay,
+    required this.onDownload,
+    required this.onQuickLook,
+    required this.onRevealInFinder,
+    required this.onCopyPath,
+    required this.onOpenInDriveWeb,
+    this.hostBridge,
+    this.onLoadOpenWithApps,
+    this.onOpenWithApp,
+    this.onGetInfo,
+    this.onCopyFile,
+    this.onBulkRename,
+    this.onChooseThumbnail,
+    this.onFixThumbnail,
+    this.onMoveTo,
+    this.onTrash,
+  });
+
+  final DriveFile video;
+  final bool selected;
+  final int selectedCount;
+  final VoidCallback onSelect;
+  final VoidCallback onPlay;
+  final VoidCallback onDownload;
+  final VoidCallback onQuickLook;
+  final VoidCallback onRevealInFinder;
+  final VoidCallback onCopyPath;
+  final VoidCallback onOpenInDriveWeb;
+  final HostPlatformBridge? hostBridge;
+  final Future<List<OpenWithApp>> Function()? onLoadOpenWithApps;
+  final ValueChanged<String>? onOpenWithApp;
+  final VoidCallback? onGetInfo;
+  final VoidCallback? onCopyFile;
+  final VoidCallback? onBulkRename;
+  final VoidCallback? onChooseThumbnail;
+  final VoidCallback? onFixThumbnail;
+  final VoidCallback? onMoveTo;
+  final VoidCallback? onTrash;
+}
+
+/// Selects the item if needed, shows the native file menu and runs the pick.
+Future<void> showFileContextMenu(
+  FileMenuSpec widget,
+  Offset globalPosition, {
+  required bool Function() isMounted,
+}) async {
+  if (!widget.selected) {
+    widget.onSelect();
+  }
+  final bridge = widget.hostBridge;
+  if (bridge == null) return;
+
+  final video = widget.video;
+  var openWithApps = const <OpenWithApp>[];
+  if (widget.onLoadOpenWithApps != null) {
+    try {
+      openWithApps = await widget.onLoadOpenWithApps!();
+    } catch (_) {
+      openWithApps = const <OpenWithApp>[];
+    }
+  }
+  if (!isMounted()) return;
+
+  final openLabel = !video.isVideo
+      ? 'Open'
+      : (video.inMyDrive ? 'Open' : 'Open in Google Drive Web');
+
+  final many = widget.selectedCount > 1;
+  final items = <NativeMenuEntry>[
+    NativeMenuEntry(id: 'open', title: openLabel, shortcut: '⌘O'),
+    const NativeMenuEntry(
+      id: 'quick_look',
+      title: 'Quick Look',
+      shortcut: 'Space',
+    ),
+    const NativeMenuEntry(id: 'get_info', title: 'Get Info', shortcut: '⌘I'),
+    if (widget.onChooseThumbnail != null && (video.isVideo || video.isImage))
+      const NativeMenuEntry(id: 'choose_thumbnail', title: 'Choose Thumbnail…'),
+    if (widget.onFixThumbnail != null && (many || video.isVideo))
+      NativeMenuEntry(
+        id: 'fix_thumbnail',
+        title: many
+            ? 'Fix Thumbnails (${widget.selectedCount} items)'
+            : 'Fix Thumbnail',
+      ),
+    const NativeMenuEntry.separator(),
+    NativeMenuEntry(
+      id: 'fast_download',
+      title: 'Fast Download to ~/Downloads',
+      enabled: video.inMyDrive,
+      shortcut: '⌘D',
+    ),
+    const NativeMenuEntry.separator(),
+    NativeMenuEntry(
+      id: 'copy_file',
+      title: 'Copy File',
+      enabled: video.inMyDrive,
+      shortcut: '⌘C',
+    ),
+    const NativeMenuEntry(id: 'copy_path', title: 'Copy Path'),
+    const NativeMenuEntry.separator(),
+    NativeMenuEntry(
+      id: 'reveal_in_finder',
+      title: 'Reveal in Finder',
+      enabled: video.inMyDrive,
+    ),
+    const NativeMenuEntry(
+      id: 'open_in_drive_web',
+      title: 'Open in Google Drive Web',
+    ),
+    if (widget.onBulkRename != null &&
+        widget.selectedCount > 1) ...<NativeMenuEntry>[
+      const NativeMenuEntry.separator(),
+      NativeMenuEntry(
+        id: 'bulk_rename',
+        title: 'Bulk Rename (${widget.selectedCount} items)…',
+      ),
+    ],
+    if (widget.onMoveTo != null || widget.onTrash != null)
+      const NativeMenuEntry.separator(),
+    if (widget.onMoveTo != null)
+      NativeMenuEntry(
+        id: 'move_to',
+        title: many ? 'Move ${widget.selectedCount} Items…' : 'Move to…',
+      ),
+    if (widget.onTrash != null)
+      NativeMenuEntry(
+        id: 'trash',
+        title: many
+            ? 'Move ${widget.selectedCount} Items to Trash'
+            : 'Move to Trash',
+        shortcut: '⌘⌫',
+      ),
+  ];
+
+  final actionId = await bridge.showNativeContextMenu(
+    position: globalPosition,
+    items: items,
+    openWithApps: openWithApps,
+  );
+  if (!isMounted() || actionId == null) return;
+
+  if (actionId.startsWith('openWith:')) {
+    final appPath = actionId.substring('openWith:'.length);
+    if (appPath.isNotEmpty) {
+      widget.onOpenWithApp?.call(appPath);
+    }
+    return;
+  }
+
+  switch (actionId) {
+    case 'open':
+      widget.onPlay();
+    case 'quick_look':
+      widget.onQuickLook();
+    case 'choose_thumbnail':
+      widget.onChooseThumbnail?.call();
+    case 'get_info':
+      widget.onGetInfo?.call();
+    case 'fast_download':
+      widget.onDownload();
+    case 'copy_file':
+      widget.onCopyFile?.call();
+    case 'copy_path':
+      widget.onCopyPath();
+    case 'reveal_in_finder':
+      widget.onRevealInFinder();
+    case 'open_in_drive_web':
+      widget.onOpenInDriveWeb();
+    case 'bulk_rename':
+      widget.onBulkRename?.call();
+    case 'fix_thumbnail':
+      widget.onFixThumbnail?.call();
+    case 'move_to':
+      widget.onMoveTo?.call();
+    case 'trash':
+      widget.onTrash?.call();
+  }
+}
+
+class VideoGridCard extends StatefulWidget implements FileMenuSpec {
   const VideoGridCard({
     super.key,
     required this.video,
@@ -53,6 +244,9 @@ class VideoGridCard extends StatefulWidget {
     required this.onSelect,
     this.onFocusSelect,
     this.onChooseThumbnail,
+    this.onFixThumbnail,
+    this.onMoveTo,
+    this.onTrash,
     this.density = GlassDensity.comfortable,
   });
 
@@ -85,6 +279,12 @@ class VideoGridCard extends StatefulWidget {
   /// Selects only this card, ignoring held modifiers; used when focus lands.
   final VoidCallback? onFocusSelect;
   final VoidCallback? onChooseThumbnail;
+
+  /// These three act on the whole selection, which includes this card once
+  /// its menu is open. Null hides the entry.
+  final VoidCallback? onFixThumbnail;
+  final VoidCallback? onMoveTo;
+  final VoidCallback? onTrash;
 
   @override
   State<VideoGridCard> createState() => _VideoGridCardState();
@@ -129,121 +329,21 @@ class _VideoGridCardState extends State<VideoGridCard> {
     });
   }
 
-  Future<void> _showNativeContextMenu(Offset globalPosition) async {
-    if (!widget.selected) {
-      widget.onSelect();
-    }
-    final bridge = widget.hostBridge;
-    if (bridge == null) return;
-
-    final video = widget.video;
-    var openWithApps = const <OpenWithApp>[];
-    if (widget.onLoadOpenWithApps != null) {
-      try {
-        openWithApps = await widget.onLoadOpenWithApps!();
-      } catch (_) {
-        openWithApps = const <OpenWithApp>[];
-      }
-    }
-    if (!mounted) return;
-
-    final openLabel = !video.isVideo
-        ? 'Open'
-        : (video.inMyDrive ? 'Open' : 'Open in Google Drive Web');
-
-    final items = <NativeMenuEntry>[
-      NativeMenuEntry(id: 'open', title: openLabel, shortcut: '⌘O'),
-      const NativeMenuEntry(
-        id: 'quick_look',
-        title: 'Quick Look',
-        shortcut: 'Space',
-      ),
-      const NativeMenuEntry(id: 'get_info', title: 'Get Info', shortcut: '⌘I'),
-      if (widget.onChooseThumbnail != null && (video.isVideo || video.isImage))
-        const NativeMenuEntry(
-          id: 'choose_thumbnail',
-          title: 'Choose Thumbnail…',
-        ),
-      const NativeMenuEntry.separator(),
-      NativeMenuEntry(
-        id: 'fast_download',
-        title: 'Fast Download to ~/Downloads',
-        enabled: video.inMyDrive,
-        shortcut: '⌘D',
-      ),
-      const NativeMenuEntry.separator(),
-      NativeMenuEntry(
-        id: 'copy_file',
-        title: 'Copy File',
-        enabled: video.inMyDrive,
-        shortcut: '⌘C',
-      ),
-      const NativeMenuEntry(id: 'copy_path', title: 'Copy Path'),
-      const NativeMenuEntry.separator(),
-      NativeMenuEntry(
-        id: 'reveal_in_finder',
-        title: 'Reveal in Finder',
-        enabled: video.inMyDrive,
-      ),
-      const NativeMenuEntry(
-        id: 'open_in_drive_web',
-        title: 'Open in Google Drive Web',
-      ),
-      if (widget.onBulkRename != null && widget.selectedCount > 1) ...<NativeMenuEntry>[
-        const NativeMenuEntry.separator(),
-        NativeMenuEntry(
-          id: 'bulk_rename',
-          title: 'Bulk Rename (${widget.selectedCount} items)…',
-        ),
-      ],
-    ];
-
-    final actionId = await bridge.showNativeContextMenu(
-      position: globalPosition,
-      items: items,
-      openWithApps: openWithApps,
-    );
-    if (!mounted || actionId == null) return;
-
-    if (actionId.startsWith('openWith:')) {
-      final appPath = actionId.substring('openWith:'.length);
-      if (appPath.isNotEmpty) {
-        widget.onOpenWithApp?.call(appPath);
-      }
-      return;
-    }
-
-    switch (actionId) {
-      case 'open':
-        widget.onPlay();
-      case 'quick_look':
-        widget.onQuickLook();
-      case 'choose_thumbnail':
-        widget.onChooseThumbnail?.call();
-      case 'get_info':
-        widget.onGetInfo?.call();
-      case 'fast_download':
-        widget.onDownload();
-      case 'copy_file':
-        widget.onCopyFile?.call();
-      case 'copy_path':
-        widget.onCopyPath();
-      case 'reveal_in_finder':
-        widget.onRevealInFinder();
-      case 'open_in_drive_web':
-        widget.onOpenInDriveWeb();
-      case 'bulk_rename':
-        widget.onBulkRename?.call();
-    }
-  }
+  Future<void> _showNativeContextMenu(Offset globalPosition) =>
+      showFileContextMenu(widget, globalPosition, isMounted: () => mounted);
 
   void _handlePointerDown(PointerDownEvent event) {
     if ((event.buttons & kPrimaryButton) != 0) {
       _pointerDownPosition = event.position;
       _dragTriggered = false;
       final keys = HardwareKeyboard.instance;
-      final hasModifier =
-          keys.isShiftPressed || keys.isMetaPressed || keys.isControlPressed;
+      // Ctrl+click is a secondary click on macOS, not a selection toggle.
+      if (keys.isControlPressed) {
+        _selectedOnPointerDown = true;
+        unawaited(_showNativeContextMenu(event.position));
+        return;
+      }
+      final hasModifier = keys.isShiftPressed || keys.isMetaPressed;
       if (!widget.selected || hasModifier) {
         _selectedOnPointerDown = true;
         widget.onSelect();
@@ -429,8 +529,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
         formattedDate: formattedDate,
         watched: watched,
       ),
-      hint:
-          'Double-click or press Enter to open, Space for Quick Look, or right-click for actions',
+      hint: 'Double-click or press Enter to open, Space for Quick Look, or right-click for actions',
       onTap: () {
         widget.onSelect();
         widget.onPlay();
@@ -460,7 +559,6 @@ class _VideoGridCardState extends State<VideoGridCard> {
           onPointerMove: _handlePointerMove,
           onPointerCancel: _handlePointerCancel,
           child: MouseRegion(
-            cursor: SystemMouseCursors.click,
             onEnter: (_) => setState(() => _hovered = true),
             onExit: (_) => setState(() {
               _hovered = false;
@@ -492,7 +590,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                     color: _hovered
                         ? palette.cardHoverSurface
                         : palette.cardSurface,
-                    shape: ContinuousRectangleBorder(
+                    shape: RoundedSuperellipseBorder(
                       borderRadius: BorderRadius.circular(GlassRadii.card),
                       side: BorderSide(
                         color: isHighlighted
@@ -530,7 +628,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                   ),
                   child: ClipPath(
                     clipper: ShapeBorderClipper(
-                      shape: ContinuousRectangleBorder(
+                      shape: RoundedSuperellipseBorder(
                         borderRadius: BorderRadius.circular(
                           GlassRadii.card - 1.0,
                         ),
@@ -645,8 +743,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                               // Top-left Display P3 tiered resolution & portrait badge.
                               if (resLabel.isNotEmpty)
                                 Positioned(
-                                  top: 7,
-                                  left: 7,
+                                  top: GlassSpace.sm,
+                                  left: GlassSpace.sm,
                                   child: ExcludeSemantics(
                                     child: _ResolutionBadge(
                                       label: video.isPortrait
@@ -660,8 +758,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                               // Bottom-left Web Only pill for shared videos.
                               if (!video.inMyDrive)
                                 const Positioned(
-                                  bottom: 7,
-                                  left: 7,
+                                  bottom: GlassSpace.sm,
+                                  left: GlassSpace.sm,
                                   child: ExcludeSemantics(
                                     child: _TranslucentOverlayPill(
                                       text: 'Web Only',
@@ -672,8 +770,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                               // Bottom-right duration pill.
                               if (duration.isNotEmpty)
                                 Positioned(
-                                  bottom: 7,
-                                  right: 7,
+                                  bottom: GlassSpace.sm,
+                                  right: GlassSpace.sm,
                                   child: ExcludeSemantics(
                                     child: _TranslucentOverlayPill(
                                       text: duration,
@@ -683,8 +781,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                 ),
                               // Top-right hover quick actions + Favorites heart.
                               Positioned(
-                                top: 7,
-                                right: 7,
+                                top: GlassSpace.sm,
+                                right: GlassSpace.sm,
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: <Widget>[
@@ -703,8 +801,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                 ),
                                                 semanticLabel:
                                                     'Fast download ${video.name}',
-                                                tooltip:
-                                                    'Fast multi-stream download to ~/Downloads',
+                                                tooltip: 'Fast multi-stream download to ~/Downloads',
                                                 icon: Icons.download_rounded,
                                                 accentColor: palette.accent,
                                                 onTap: widget.onDownload,
@@ -731,15 +828,17 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                     if (widget.onToggleStar != null ||
                                         video.starred) ...<Widget>[
                                       if (showOverlays)
-                                        const SizedBox(width: GlassSpace.xsPlus),
+                                        const SizedBox(
+                                          width: GlassSpace.xsPlus,
+                                        ),
                                       AnimatedOpacity(
                                         opacity: (video.starred || showOverlays)
                                             ? 1.0
                                             : 0.0,
                                         duration: GlassMotion.fast,
                                         child: IgnorePointer(
-                                          ignoring: !(video.starred ||
-                                              showOverlays),
+                                          ignoring:
+                                              !(video.starred || showOverlays),
                                           child: _CardStarButton(
                                             key: Key('video_star_${video.id}'),
                                             starred: video.starred,
@@ -795,7 +894,8 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                       Row(
                                         children: <Widget>[
                                           if (video.colorLabel != null &&
-                                              video.colorLabel!
+                                              video
+                                                  .colorLabel!
                                                   .isNotEmpty) ...<Widget>[
                                             Tooltip(
                                               message: colorLabelDisplayName(
@@ -872,7 +972,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                             ),
                                           ),
                                           if (video.rating > 0) ...<Widget>[
-                                            const SizedBox(width: GlassSpace.xs),
+                                            const SizedBox(
+                                              width: GlassSpace.xs,
+                                            ),
                                             Container(
                                               key: Key(
                                                 'video_rating_${video.id}',
@@ -1100,7 +1202,10 @@ class _TranslucentOverlayPill extends StatelessWidget {
       decoration: BoxDecoration(
         color: GlassMedia.scrimStrong,
         borderRadius: BorderRadius.circular(GlassRadii.badge),
-        border: Border.all(color: GlassMedia.hairline, width: 0.6),
+        border: Border.all(
+          color: GlassMedia.hairline,
+          width: GlassControl.hairline,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1261,7 +1366,7 @@ class _CardTagChipsRow extends StatelessWidget {
                 borderRadius: BorderRadius.circular(GlassRadii.pill),
                 border: Border.all(
                   color: palette.hairlineBorder,
-                  width: 0.6,
+                  width: GlassControl.hairline,
                 ),
               ),
               child: Text(

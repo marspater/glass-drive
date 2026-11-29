@@ -62,7 +62,8 @@ class RubberBandArea extends StatefulWidget {
 
   final Widget child;
 
-  /// [additive] is true when Cmd, Ctrl or Shift was held at the start.
+  /// [additive] is true when Cmd or Shift was held at the start. Ctrl is not
+  /// a modifier here: Ctrl+click is a secondary click on macOS.
   final void Function(Set<String> hits, {required bool additive}) onHits;
   final VoidCallback? onEnd;
 
@@ -102,8 +103,7 @@ class _RubberBandAreaState extends State<RubberBandArea> {
     if (_itemRects().any((i) => i.rect.contains(p))) return;
     _start = p;
     final keys = HardwareKeyboard.instance;
-    _additive =
-        keys.isMetaPressed || keys.isControlPressed || keys.isShiftPressed;
+    _additive = keys.isMetaPressed || keys.isShiftPressed;
   }
 
   void _move(PointerMoveEvent e) {
