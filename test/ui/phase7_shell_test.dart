@@ -187,6 +187,24 @@ void main() {
     );
   }
 
+  testWidgets('the sidebar storage meter folds away and stays folded', (
+    tester,
+  ) async {
+    final env = await pumpPhase7Shell(tester, size: const Size(960, 640));
+    expect(find.byKey(const Key('sidebar_storage_meter')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('sidebar_storage_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sidebar_storage_meter')), findsNothing);
+    expect(find.byKey(const Key('sidebar_mount_status_pill')), findsOneWidget);
+    expect(env.controller.storageCollapsed, isTrue);
+    expect(env.library.savedUiPreferencesCalls.last.storageCollapsed, isTrue);
+
+    await tester.tap(find.byKey(const Key('sidebar_storage_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sidebar_storage_meter')), findsOneWidget);
+  });
+
   testWidgets(
     'sidebar footer quota meter & Phase 7 views render with zero overflow at 960x640',
     (tester) async {

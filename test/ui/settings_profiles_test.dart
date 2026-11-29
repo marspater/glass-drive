@@ -285,39 +285,125 @@ void main() {
     c.dispose();
   });
 
-  testWidgets('one highlight slides to the selected Settings tab', (
+  testWidgets('the mount log keeps its own scroll offset apart from the tab', (
     tester,
   ) async {
     await pumpSheet(tester);
-    double x() => tester
-        .getTopLeft(
-          find.descendant(
-            of: find
-                .descendant(
-                  of: find.byKey(const Key('settings_tab_bar')),
-                  matching: find.byType(AnimatedAlign),
-                )
-                .first,
-            matching: find.byType(DecoratedBox),
-          ),
-        )
-        .dx;
-    final start = x();
-    final tab = tester.getRect(
-      find.byKey(const Key('settings_tab_transfersAndSync')),
+    tester.view.physicalSize = const Size(1200, 600);
+    final m = mount.status;
+    mount.status = MountStatus(
+      mounted: m.mounted,
+      mountDir: m.mountDir,
+      mountHost: m.mountHost,
+      vfsCacheBytes: m.vfsCacheBytes,
+      vfsCachePolicy: m.vfsCachePolicy,
+      launchAgentLoaded: m.launchAgentLoaded,
+      freeDiskBytes: m.freeDiskBytes,
+      availableRemotes: m.availableRemotes,
+      recentLogTail: [for (var i = 0; i < 80; i++) 'NOTICE line $i'].join('\n'),
     );
-    await tester.tap(find.byKey(const Key('settings_tab_transfersAndSync')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 40));
-    expect(
-      x(),
-      inExclusiveRange(start, tab.left - 2),
-      reason: 'on its way, not jumped',
-    );
+    await c.refreshRecentMountLogs();
+    await tester.tap(find.byKey(const Key('settings_tab_commandAndLogs')));
     await tester.pumpAndSettle();
-    expect(x(), closeTo(tab.left, 2));
+    final surface = find.byKey(const Key('settings_sheet_surface'));
+    ScrollPosition position(Finder of) => tester
+        .state<ScrollableState>(
+          find.descendant(of: of, matching: find.byType(Scrollable)).first,
+        )
+        .position;
+    final logs = find.byKey(const Key('settings_mount_logs'));
+
+    position(surface).jumpTo(300);
+    await tester.pumpAndSettle();
+    position(logs).jumpTo(50);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings_tab_vfsCache')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings_tab_commandAndLogs')));
+    await tester.pumpAndSettle();
+
+    expect(position(surface).pixels, 300);
+    expect(position(logs).pixels, 50);
     c.dispose();
   });
+
+  testWidgets('Settings replaces tab bodies without moving the sheet', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    tester.view.physicalSize = const Size(480, 360);
+    await tester.pumpAndSettle();
+    final surface = find.byKey(const Key('settings_sheet_surface'));
+    ScrollPosition bodyPosition() => tester
+        .state<ScrollableState>(
+          find.descendant(of: surface, matching: find.byType(Scrollable)).first,
+        )
+        .position;
+
+    bodyPosition().jumpTo(100);
+    await tester.pumpAndSettle();
+    final initialBounds = tester.getRect(surface);
+    const tabs = [
+      ('vfsCache', 'Profile'),
+      ('transfersAndSync', 'Multi-Stream Downloads & Concurrency'),
+      ('commandAndLogs', 'Generated rclone Command Preview'),
+      ('mountAndPaths', 'RcloneDrive Mount Status'),
+    ];
+    var outgoing = 'RcloneDrive Mount Status';
+
+    for (final (id, heading) in tabs) {
+      await tester.tap(find.byKey(Key('settings_tab_$id')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.takeException(), isNull);
+      expect(find.text(outgoing), findsNothing);
+      expect(find.text(heading), findsOneWidget);
+      expect(tester.getRect(surface), initialBounds);
+      expect(bodyPosition().pixels, id == 'mountAndPaths' ? 100 : 0);
+      outgoing = heading;
+    }
+    await tester.pumpAndSettle();
+    c.dispose();
+  });
+
+  testWidgets(
+    'Settings tab highlight slides without overshooting the end tab',
+    (tester) async {
+      await pumpSheet(tester);
+      double x() => tester
+          .getTopLeft(
+            find.descendant(
+              of: find
+                  .descendant(
+                    of: find.byKey(const Key('settings_tab_bar')),
+                    matching: find.byType(AnimatedAlign),
+                  )
+                  .first,
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .dx;
+      final start = x();
+      final tab = tester.getRect(
+        find.byKey(const Key('settings_tab_commandAndLogs')),
+      );
+      await tester.tap(find.byKey(const Key('settings_tab_commandAndLogs')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(
+        x(),
+        inExclusiveRange(start, tab.left - 2),
+        reason: 'on its way, not jumped',
+      );
+      for (var elapsed = 40; elapsed < 320; elapsed += 16) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(x(), inInclusiveRange(start - 1, tab.left + 1));
+      }
+      await tester.pumpAndSettle();
+      expect(x(), closeTo(tab.left, 2));
+      c.dispose();
+    },
+  );
 
   testWidgets('an unmounted drive always says Apply & Remount', (tester) async {
     await pumpSheet(tester);

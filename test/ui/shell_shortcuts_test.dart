@@ -458,6 +458,8 @@ void main() {
     await c.pasteFilesFromPasteboard();
     await tester.pumpAndSettle();
     expect(uploads.plans.last.$1, <String>['/tmp/pasted.mov']);
+    // A drop moves its sources to Drive; a paste copies.
+    expect(uploads.planMoves, <bool>[true, false]);
 
     // Trash has no destination: refused, nothing copied into My Drive.
     c.selectScope(LibraryScope.trash);

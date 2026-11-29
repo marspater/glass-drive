@@ -3,6 +3,7 @@ import 'dart:ui' show ColorSpace;
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:drive_glass/ui/widgets/motion_scope.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -234,6 +235,61 @@ void main() {
       tester.getSize(find.byKey(const Key('a'))).width,
       tester.getSize(find.byKey(const Key('b'))).width,
     );
+  });
+
+  testWidgets('a hovered segment gets one full-slot surface, never a capsule '
+      'inside the selection', (tester) async {
+    await tester.pumpWidget(
+      host(
+        SizedBox(
+          width: 300,
+          child: GlassSegmentedControl<int>(
+            options: const <GlassSegmentOption<int>>[
+              GlassSegmentOption(value: 0, label: 'A', key: Key('s0')),
+              GlassSegmentOption(value: 1, label: 'B', key: Key('s1')),
+            ],
+            selected: 1,
+            onChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    // Every pill surface stays clear: the control owns both highlights.
+    bool pillsClear() => tester
+        .widgetList<AnimatedContainer>(
+          find.descendant(
+            of: find.byType(GlassPill),
+            matching: find.byType(AnimatedContainer),
+          ),
+        )
+        .every((c) {
+          final d = c.decoration! as ShapeDecoration;
+          final side = switch (d.shape) {
+            final RoundedSuperellipseBorder b => b.side,
+            final StadiumBorder b => b.side,
+            _ => BorderSide.none,
+          };
+          return (d.gradient! as LinearGradient).colors.every(
+                (c) => c.a == 0,
+              ) &&
+              side.color.a == 0;
+        });
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+
+    await mouse.addPointer(
+      location: tester.getCenter(find.byKey(const Key('s1'))),
+    );
+    await tester.pumpAndSettle();
+    expect(pillsClear(), isTrue, reason: 'selected + hovered');
+    expect(find.byKey(const Key('glass_segment_hover')), findsNothing);
+
+    await mouse.moveTo(tester.getCenter(find.byKey(const Key('s0'))));
+    await tester.pumpAndSettle();
+    expect(pillsClear(), isTrue, reason: 'unselected + hovered');
+    final hover = find.byKey(const Key('glass_segment_hover'));
+    expect(hover, findsOneWidget);
+    expect(tester.getSize(hover), tester.getSize(find.byKey(const Key('s0'))));
   });
 
   testWidgets('a closing modal plays the exit scale', (tester) async {

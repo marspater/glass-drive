@@ -206,7 +206,7 @@ class SmartFolder {
     this.id,
     required this.name,
     required this.rules,
-    this.sort = VideoSort.modifiedDesc,
+    this.sort = VideoSort.createdDesc,
     this.createdAt = 0,
   });
 

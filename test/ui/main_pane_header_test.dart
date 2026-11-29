@@ -1,3 +1,4 @@
+import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/main_pane_header.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -85,5 +86,51 @@ void main() {
     await tester.tap(find.text('7 days'));
     await tester.pumpAndSettle();
     expect(picked, <HeaderModifiedFilter>[HeaderModifiedFilter.last7]);
+  });
+
+  testWidgets('Added, Length and Quality chips pick; All files resets them', (
+    tester,
+  ) async {
+    final picks = <Object>[];
+    Widget build({bool filtered = false}) => app(
+      MainPaneHeader(
+        breadcrumb: const <BreadcrumbSegment>[BreadcrumbSegment('Films')],
+        title: 'Films',
+        itemCount: 1,
+        now: now,
+        quality: filtered ? QualityFilter.uhd : QualityFilter.any,
+        onTypeChanged: (_) {},
+        onModifiedChanged: (_) {},
+        onAddedChanged: picks.add,
+        onDurationChanged: picks.add,
+        onQualityChanged: picks.add,
+      ),
+    );
+    await tester.pumpWidget(build());
+    for (final (chip, option) in const [
+      ('chip_added', 'Today'),
+      ('chip_length', 'Over 1 hour'),
+      ('chip_quality', '4K'),
+    ]) {
+      await tester.tap(find.byKey(Key(chip)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+    }
+    expect(picks, <Object>[
+      HeaderModifiedFilter.today,
+      DurationFilter.feature,
+      QualityFilter.uhd,
+    ]);
+
+    await tester.pumpWidget(build(filtered: true));
+    expect(find.text('4K'), findsOneWidget); // the chip names its pick
+    picks.clear();
+    await tester.tap(find.byKey(const Key('chip_all_files')));
+    expect(picks, <Object>[
+      HeaderModifiedFilter.any,
+      DurationFilter.any,
+      QualityFilter.any,
+    ]);
   });
 }

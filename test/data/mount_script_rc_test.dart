@@ -45,6 +45,39 @@ void main() {
     await expectZshParses(script);
   });
 
+  test(
+    'rclone output reaches the log even after the log file is deleted',
+    () async {
+      final script = ctl.renderMountScript(base);
+      expect(script, contains('--log-level NOTICE > >(log_lines) 2>&1 &'));
+      final start = script.indexOf('LOG_FILE=');
+      final end = script.indexOf('\n}\n', start) + 3;
+      Directory('${home.path}/Library/Logs').createSync(recursive: true);
+      final harness = File('${home.path}/h.sh')
+        ..writeAsStringSync('''
+set -euo pipefail
+${script.substring(start, end)}
+GO="\$LOG_FILE.go"
+# Bounded waits: a broken logger fails the test instead of hanging it.
+wait_for() { for _ in {1..100}; do eval "\$1" && return 0; sleep 0.05; done; return 1; }
+{
+  echo one
+  wait_for '[[ -e \$GO ]]'
+  echo two >&2
+} > >(log_lines; touch "\$LOG_FILE.done") 2>&1 &
+PID=\$!
+wait_for 'grep -qx one "\$LOG_FILE" 2>/dev/null'
+rm -f "\$LOG_FILE"
+touch "\$GO"
+wait "\$PID"
+wait_for '[[ -e \$LOG_FILE.done ]]'
+''');
+      final r = await Process.run('/bin/zsh', [harness.path]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(File(ctl.mountLogPath).readAsStringSync(), 'two\n');
+    },
+  );
+
   test('rc on: unix socket flags, 0700 dir, cleanup, zsh -n', () async {
     final script = ctl.renderMountScript(base.copyWith(enableRc: true));
     for (final flag in [

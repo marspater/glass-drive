@@ -53,9 +53,9 @@ bool _isGoogleHttps(Uri uri) =>
     uri.scheme == 'https' &&
     _googleHosts.any((d) => uri.host == d || uri.host.endsWith('.$d'));
 
-/// One GET of [url]. A valid JPEG is written to `<fileId>.jpg` through a
-/// temp file and rename, so readers never see a partial file. Returns 200
-/// when written, 0 for a 200 that was not a JPEG, 429 for any rate-limit
+/// One GET of [url]. A whole image ([isValidThumbnailBytes]) is written to
+/// `<fileId>.jpg` through a temp file and rename, so readers never see a
+/// partial file. Returns 200 when written, 0 for a 200 that was not one, 429 for any rate-limit
 /// answer, 400 without a request for a URL off Google, else the HTTP status.
 /// Network errors are thrown.
 Future<int> fetchThumbnailOnce({
@@ -80,7 +80,7 @@ Future<int> fetchThumbnailOnce({
     return 429;
   }
   if (resp.statusCode != 200) return resp.statusCode;
-  if (!isValidJpegBytes(resp.bodyBytes)) return 0;
+  if (!isValidThumbnailBytes(resp.bodyBytes)) return 0;
   final tmp = File(p.join(thumbsDirPath, '.$fileId.jpg.tmp'));
   try {
     await tmp.writeAsBytes(resp.bodyBytes);

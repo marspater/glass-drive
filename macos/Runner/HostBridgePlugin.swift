@@ -483,6 +483,27 @@ final class HostBridgePlugin: NSObject {
         }
       }
 
+    case "moveToTrash":
+      guard
+        let args = call.arguments as? [String: Any],
+        let path = args["path"] as? String,
+        !path.isEmpty
+      else {
+        result(false)
+        return
+      }
+      // Off main: trashing a large folder or a cloud item can take a while.
+      DispatchQueue.global(qos: .utility).async {
+        var trashed = false
+        do {
+          try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+          trashed = true
+        } catch {
+          NSLog("Glass Drive: moveToTrash failed for %@: %@", path, error.localizedDescription)
+        }
+        DispatchQueue.main.async { result(trashed) }
+      }
+
     case "openUrl":
       guard
         let args = call.arguments as? [String: Any],

@@ -65,13 +65,17 @@ void main() {
     await start(tester);
     c.newTab();
     c.setModifiedFilter(HeaderModifiedFilter.today);
+    c.setAddedFilter(HeaderModifiedFilter.last7);
     await tester.pump();
     expect(c.query.modifiedAfter, isNotNull);
+    expect(c.query.addedAfter, isNotNull);
     c.closeTab(c.activeTabIndex);
     c.reopenClosedTab();
     await tester.pump();
     expect(c.modifiedFilter, HeaderModifiedFilter.any);
     expect(c.query.modifiedAfter, isNull);
+    expect(c.addedFilter, HeaderModifiedFilter.any);
+    expect(c.query.addedAfter, isNull);
 
     final b = BrowserState(
       c.app,

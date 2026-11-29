@@ -300,6 +300,14 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     return true;
   }
 
+  final List<String> trashedPaths = <String>[];
+
+  @override
+  Future<bool> moveToTrash(String path) async {
+    trashedPaths.add(path);
+    return true;
+  }
+
   @override
   Future<bool> openUrl(String url) async {
     openedUrls.add(url);
@@ -890,6 +898,15 @@ class FakeDriveLibraryService implements DriveLibraryService {
         (v) => !(DateTime.tryParse(v.modifiedTime)?.isBefore(after) ?? true),
       );
     }
+    final added = query.addedAfter;
+    if (added != null) {
+      filtered = filtered.where(
+        (v) => !(DateTime.tryParse(addedSortKey(v))?.isBefore(added) ?? true),
+      );
+    }
+    filtered = filtered.where(
+      (v) => query.duration.matches(v.durationMs) && query.quality.matches(v),
+    );
 
     final matchedTerms = <String>[];
     if (query.searchQuery.isNotEmpty) {
@@ -981,9 +998,8 @@ class FakeDriveLibraryService implements DriveLibraryService {
         ),
         VideoSort.openedDesc => b.lastOpened.compareTo(a.lastOpened),
         VideoSort.ratingDesc => b.rating.compareTo(a.rating),
-        VideoSort.createdDesc => (b.createdTime ?? b.modifiedTime).compareTo(
-          a.createdTime ?? a.modifiedTime,
-        ),
+        VideoSort.createdAsc => addedSortKey(a).compareTo(addedSortKey(b)),
+        VideoSort.createdDesc => addedSortKey(b).compareTo(addedSortKey(a)),
         VideoSort.kindAsc => a.mimeType.toLowerCase().compareTo(
           b.mimeType.toLowerCase(),
         ),
@@ -2154,6 +2170,9 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
 class FakeUploads implements UploadService {
   String? refusalText;
   final List<(List<String>, String)> plans = <(List<String>, String)>[];
+
+  /// The moveSources flag of each plan, in order.
+  final List<bool> planMoves = <bool>[];
   final List<String> folderDownloads = <String>[];
   List<UploadPlaceholder> placeholderList = const <UploadPlaceholder>[];
 
@@ -2164,9 +2183,11 @@ class FakeUploads implements UploadService {
   Future<List<TaskRecord>> plan(
     List<String> localPaths,
     String destFolderId,
-    UploadConflictResolver resolver,
-  ) async {
+    UploadConflictResolver resolver, {
+    bool moveSources = false,
+  }) async {
     plans.add((localPaths, destFolderId));
+    planMoves.add(moveSources);
     return <TaskRecord>[
       for (final path in localPaths)
         TaskRecord(

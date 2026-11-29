@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
 
 import 'core/logging/app_logger.dart';
@@ -40,6 +41,12 @@ void main() {
         );
         return true;
       };
+
+      if (kReleaseMode) {
+        // A widget that fails to build leaves a gap instead of a grey slab;
+        // FlutterError.onError above has already logged it.
+        ErrorWidget.builder = (_) => const SizedBox.shrink();
+      }
 
       configureDriveGlassImageCache();
       unawaited(LiquidGlass.load());

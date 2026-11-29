@@ -71,7 +71,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
     _subGroups = existing != null
         ? List<SmartFolderGroup>.of(existing.rules.groups)
         : <SmartFolderGroup>[];
-    _sort = existing?.sort ?? VideoSort.modifiedDesc;
+    _sort = existing?.sort ?? VideoSort.createdDesc;
   }
 
   @override

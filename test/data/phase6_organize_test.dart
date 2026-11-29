@@ -419,11 +419,7 @@ void main() {
 
       // Extended sorts: createdDesc (pdf was created 2026-11-15).
       final byCreated = await service.queryFiles(
-        const FileQuery(
-          scope: LibraryScope.allFiles,
-          sort: VideoSort.createdDesc,
-          foldersFirst: false,
-        ),
+        const FileQuery(scope: LibraryScope.allFiles, foldersFirst: false),
       );
       expect(byCreated.files.take(2).map((v) => v.id), <String>['pdf', 'v2']);
 
@@ -795,6 +791,24 @@ void main() {
         expect(decoded.tabs[0].id, 'tab_1');
         expect(decoded.tabs[1].id, 'tab_1_1');
         expect(decoded.activeTabIndex, 1);
+
+        // One unreadable tab (an id of the wrong type) costs only itself.
+        final mixed = TabsSessionData.tryDecode(
+          jsonEncode({
+            'activeTabIndex': 1,
+            'tabs': [
+              {'id': 7, 'title': 'Bad'},
+              {'id': 'tab_a', 'title': 'A'},
+              {'id': 'tab_b', 'title': 'B'},
+            ],
+          }),
+        )!;
+        expect(mixed.tabs.map((t) => t.id), ['tab_a', 'tab_b']);
+        expect(
+          mixed.activeTabIndex,
+          0,
+          reason: 'still the tab that was active',
+        );
       },
     );
   });

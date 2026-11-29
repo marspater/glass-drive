@@ -25,8 +25,8 @@ class _HangingOpenWithBridge extends FakeHostPlatformBridge {
 
 /// A pill's fill from its [ShapeDecoration]: the flat colour, or for a lit
 /// [GlassPill] the middle, unlit stop of its gradient.
-Color pillFill(AnimatedContainer body) {
-  final shape = body.decoration! as ShapeDecoration;
+Color pillFill(Decoration decoration) {
+  final shape = decoration as ShapeDecoration;
   return shape.color ?? (shape.gradient! as LinearGradient).colors[1];
 }
 
@@ -205,6 +205,14 @@ void main() {
     }
 
     Finder pill(int i) => find.byKey(Key('tab_item_${c.tabs[i].id}'));
+    Finder pillBody(int i) => find
+        .descendant(
+          of: pill(i),
+          matching: find.byWidgetPredicate(
+            (w) => w is Container && w.decoration is ShapeDecoration,
+          ),
+        )
+        .first;
 
     testWidgets('a press activates an inactive tab even if the mouse moves', (
       tester,
@@ -253,13 +261,22 @@ void main() {
     ) async {
       await pumpTwoTabs(tester);
       final palette = DriveGlassPalette.of(tester.element(pill(1)));
-      final body = tester.widget<AnimatedContainer>(
-        find
-            .descendant(of: pill(1), matching: find.byType(AnimatedContainer))
-            .first,
-      );
-      final color = pillFill(body);
+      final color = pillFill(tester.widget<Container>(pillBody(1)).decoration!);
       expect(color.a, lessThan(palette.controlSurface.a));
+    });
+
+    testWidgets('every tab has one width; hover and close never resize it', (
+      tester,
+    ) async {
+      await pumpTwoTabs(tester);
+      expect(tester.getSize(pillBody(0)).width, GlassControl.tabWidth);
+      expect(tester.getSize(pillBody(1)).width, GlassControl.tabWidth);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: tester.getCenter(pillBody(1)));
+      await tester.pump(); // no animation to settle: the size is final at once
+      expect(find.byKey(Key('tab_close_${c.tabs[1].id}')), findsOneWidget);
+      expect(tester.getSize(pillBody(1)).width, GlassControl.tabWidth);
     });
   });
 
@@ -289,7 +306,7 @@ void main() {
           .evaluate()
           .map((e) => (e.widget as Opacity).opacity)
           .fold(1.0, (a, b) => a * b);
-      final color = pillFill(box);
+      final color = pillFill(box.decoration!);
       expect(
         color.a * opacity,
         lessThan(palette.controlSurface.a),

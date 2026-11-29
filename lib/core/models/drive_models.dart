@@ -31,8 +31,12 @@ enum LibraryScope {
 }
 
 enum VideoSort {
-  modifiedDesc('modified_desc', 'Newest'),
-  modifiedAsc('modified_asc', 'Oldest'),
+  // Newest/Oldest go by when a file reached Drive (createdTime). An upload
+  // keeps the file's old Mac modification date, so modifiedTime cannot.
+  createdDesc('created_desc', 'Newest'),
+  createdAsc('created_asc', 'Oldest'),
+  modifiedDesc('mtime_desc', 'Recently Modified'),
+  modifiedAsc('mtime_asc', 'Oldest Modified'),
   nameAsc('name_asc', 'Name A–Z'),
   nameDesc('name_desc', 'Name Z–A'),
   durationDesc('duration_desc', 'Longest'),
@@ -42,7 +46,6 @@ enum VideoSort {
   resolutionDesc('res_desc', 'Highest Res'),
   openedDesc('opened_desc', 'Recently Watched'),
   ratingDesc('rating_desc', 'Highest Rated'),
-  createdDesc('created_desc', 'Date Created'),
   kindAsc('kind_asc', 'Kind A–Z'),
   kindDesc('kind_desc', 'Kind Z–A');
 
@@ -54,8 +57,19 @@ enum VideoSort {
     for (final value in VideoSort.values) {
       if (value.apiKey == key) return value;
     }
-    return VideoSort.modifiedDesc;
+    // Saved before Newest/Oldest meant date added: whoever picked them
+    // keeps them.
+    return switch (key) {
+      'modified_asc' => VideoSort.createdAsc,
+      _ => VideoSort.createdDesc,
+    };
   }
+}
+
+/// When [f] reached Drive: its createdTime, else (older rows) modifiedTime.
+String addedSortKey(DriveFile f) {
+  final c = f.createdTime;
+  return c == null || c.isEmpty ? f.modifiedTime : c;
 }
 
 /// Natural numeric, case-insensitive string comparison (e.g. `clip2` < `clip10`).
@@ -149,7 +163,7 @@ class UiPreferences {
     this.themeMode = AppThemeMode.system,
     this.sidebarWidth = defaultSidebarWidth,
     this.cardMinWidth = defaultCardMinWidth,
-    this.defaultSort = VideoSort.modifiedDesc,
+    this.defaultSort = VideoSort.createdDesc,
     this.recursiveDefault = false,
     this.sidebarCollapsed = false,
     this.previewPanelOpen = false,
@@ -157,6 +171,7 @@ class UiPreferences {
     this.foldersFirst = true,
     this.fixThumbnails = false,
     this.useGenericFolderArt = false,
+    this.storageCollapsed = false,
     this.genericArtFolderIds = const <String>{},
   });
 
@@ -190,6 +205,7 @@ class UiPreferences {
       foldersFirst: (json['foldersFirst'] as bool?) ?? true,
       fixThumbnails: (json['fixThumbnails'] as bool?) ?? false,
       useGenericFolderArt: (json['useGenericFolderArt'] as bool?) ?? false,
+      storageCollapsed: (json['storageCollapsed'] as bool?) ?? false,
       genericArtFolderIds: genericIds,
     );
   }
@@ -220,6 +236,9 @@ class UiPreferences {
   /// Render on-theme Liquid Glass artwork on all folder cards by default.
   final bool useGenericFolderArt;
 
+  /// The sidebar's storage meter is folded away.
+  final bool storageCollapsed;
+
   /// Folder ids explicitly chosen to render generic Liquid Glass artwork
   /// instead of a video thumbnail mosaic.
   final Set<String> genericArtFolderIds;
@@ -236,6 +255,7 @@ class UiPreferences {
     bool? foldersFirst,
     bool? fixThumbnails,
     bool? useGenericFolderArt,
+    bool? storageCollapsed,
     Set<String>? genericArtFolderIds,
   }) {
     return UiPreferences(
@@ -259,6 +279,7 @@ class UiPreferences {
       foldersFirst: foldersFirst ?? this.foldersFirst,
       fixThumbnails: fixThumbnails ?? this.fixThumbnails,
       useGenericFolderArt: useGenericFolderArt ?? this.useGenericFolderArt,
+      storageCollapsed: storageCollapsed ?? this.storageCollapsed,
       genericArtFolderIds: genericArtFolderIds != null
           ? Set<String>.unmodifiable(genericArtFolderIds)
           : this.genericArtFolderIds,
@@ -277,6 +298,7 @@ class UiPreferences {
     'foldersFirst': foldersFirst,
     'fixThumbnails': fixThumbnails,
     'useGenericFolderArt': useGenericFolderArt,
+    'storageCollapsed': storageCollapsed,
     'genericArtFolderIds': (genericArtFolderIds.toList()..sort()),
   };
 
@@ -295,6 +317,7 @@ class UiPreferences {
             other.foldersFirst == foldersFirst &&
             other.fixThumbnails == fixThumbnails &&
             other.useGenericFolderArt == useGenericFolderArt &&
+            other.storageCollapsed == storageCollapsed &&
             _setEquals(other.genericArtFolderIds, genericArtFolderIds));
   }
 
@@ -318,6 +341,7 @@ class UiPreferences {
     fixThumbnails,
     useGenericFolderArt,
     Object.hashAllUnordered(genericArtFolderIds),
+    storageCollapsed,
   );
 }
 
@@ -433,6 +457,47 @@ class ExternalEditStatus {
 
 /// The "Type" filter chip: which kinds of file a query returns.
 enum FileKindFilter { all, videos, images, audio, documents, pdfs }
+
+/// The header's Length chip: [minMs] inclusive, [maxMs] exclusive (none for
+/// the last). Files of unknown duration match only [any].
+enum DurationFilter {
+  any('Any length', 0, null),
+  short('Under 5 min', 1, 300000),
+  medium('5–20 min', 300000, 1200000),
+  long('20–60 min', 1200000, 3600000),
+  feature('Over 1 hour', 3600000, null);
+
+  const DurationFilter(this.label, this.minMs, this.maxMs);
+  final String label;
+  final int minMs;
+  final int? maxMs;
+
+  bool matches(int durationMs) =>
+      this == any ||
+      (durationMs >= minMs && (maxMs == null || durationMs < maxMs!));
+}
+
+/// The header's Quality chip, in [DriveFile.resolutionLabel]'s buckets.
+enum QualityFilter {
+  any('Any quality'),
+  uhd('4K'),
+  qhd('1440p'),
+  fullHd('1080p'),
+  hd('720p'),
+  sd('Below 720p');
+
+  const QualityFilter(this.label);
+  final String label;
+
+  bool matches(DriveFile f) {
+    if (this == any) return true;
+    final r = f.resolutionLabel;
+    return switch (this) {
+      sd => r.isNotEmpty && !const {'4K', '1440p', '1080p', '720p'}.contains(r),
+      _ => r == label,
+    };
+  }
+}
 
 enum SyncPhase { idle, listing, downloading, done, error }
 
@@ -604,9 +669,8 @@ List<DriveFile> mixedBrowserFiles(
       VideoSort.nameDesc => compareNatural(b.name, a.name),
       VideoSort.modifiedDesc => b.modifiedTime.compareTo(a.modifiedTime),
       VideoSort.modifiedAsc => a.modifiedTime.compareTo(b.modifiedTime),
-      VideoSort.createdDesc => (b.createdTime ?? b.modifiedTime).compareTo(
-        a.createdTime ?? a.modifiedTime,
-      ),
+      VideoSort.createdDesc => addedSortKey(b).compareTo(addedSortKey(a)),
+      VideoSort.createdAsc => addedSortKey(a).compareTo(addedSortKey(b)),
       VideoSort.sizeDesc => b.size.compareTo(a.size),
       VideoSort.sizeAsc => a.size.compareTo(b.size),
       VideoSort.durationDesc => b.durationMs.compareTo(a.durationMs),
@@ -802,13 +866,16 @@ class FileQuery {
     this.recursive = false,
     this.searchQuery = '',
     this.searchAllDrive = false,
-    this.sort = VideoSort.modifiedDesc,
+    this.sort = VideoSort.createdDesc,
     this.foldersFirst = true,
     this.smartFolderId,
     this.limit = 5000,
     this.offset = 0,
     this.kind = FileKindFilter.all,
     this.modifiedAfter,
+    this.addedAfter,
+    this.duration = DurationFilter.any,
+    this.quality = QualityFilter.any,
   });
 
   final LibraryScope scope;
@@ -826,6 +893,11 @@ class FileQuery {
   /// Only files modified at or after this instant.
   final DateTime? modifiedAfter;
 
+  /// Only files added to Drive (createdTime) at or after this instant.
+  final DateTime? addedAfter;
+  final DurationFilter duration;
+  final QualityFilter quality;
+
   FileQuery copyWith({
     LibraryScope? scope,
     String? folderId,
@@ -841,6 +913,10 @@ class FileQuery {
     FileKindFilter? kind,
     DateTime? modifiedAfter,
     bool clearModifiedAfter = false,
+    DateTime? addedAfter,
+    bool clearAddedAfter = false,
+    DurationFilter? duration,
+    QualityFilter? quality,
   }) {
     return FileQuery(
       scope: scope ?? this.scope,
@@ -859,6 +935,9 @@ class FileQuery {
       modifiedAfter: clearModifiedAfter
           ? null
           : (modifiedAfter ?? this.modifiedAfter),
+      addedAfter: clearAddedAfter ? null : (addedAfter ?? this.addedAfter),
+      duration: duration ?? this.duration,
+      quality: quality ?? this.quality,
     );
   }
 }

@@ -46,6 +46,7 @@ class SettingsSheet extends StatefulWidget {
 /// Public so the host can route Esc and scrim clicks through [requestClose].
 class SettingsSheetState extends State<SettingsSheet> {
   _SettingsTab _activeTab = _SettingsTab.mountAndPaths;
+  final PageStorageBucket _tabScrollPositions = PageStorageBucket();
   late RcloneBackendSettings _draft;
   bool _dirty = false;
   bool _confirmingDiscard = false;
@@ -401,7 +402,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                     ],
                   ),
                 ),
-                // Segmented tab bar: canonical control (spring highlight, arrow keys)
+                // Segmented tab bar with a sliding highlight and arrow keys.
                 Semantics(
                   container: true,
                   label: 'Settings sections',
@@ -434,45 +435,39 @@ class SettingsSheetState extends State<SettingsSheet> {
                   thickness: GlassControl.hairline,
                   color: palette.hairlineBorder,
                 ),
-                // Tab body
-                Flexible(
-                  child: SingleChildScrollView(
-                    // Stops at the ends: no rubber-band past the last row.
-                    physics: const ClampingScrollPhysics(),
-                    padding: const EdgeInsets.all(GlassSpace.lgPlus),
-                    // Its own layer: scrolling moves it instead of repainting
-                    // every field and card on each frame.
-                    child: RepaintBoundary(
-                      child: AnimatedSwitcher(
-                        duration: reduced ? Duration.zero : GlassMotion.fast,
-                        switchInCurve: GlassMotion.standard,
-                        switchOutCurve: GlassMotion.exit,
-                        child: KeyedSubtree(
-                          key: ValueKey<_SettingsTab>(_activeTab),
-                          child: switch (_activeTab) {
-                            _SettingsTab.mountAndPaths =>
-                              _buildMountAndPathsTab(
-                                palette: palette,
-                                mount: mount,
-                                controller: controller,
-                              ),
-                            _SettingsTab.vfsCache => _buildVfsCacheTab(
+                // Replace the body in a fixed viewport. Cross-fading panes
+                // of different heights overlaps their translucent controls.
+                Expanded(
+                  child: PageStorage(
+                    bucket: _tabScrollPositions,
+                    child: SingleChildScrollView(
+                      key: PageStorageKey<_SettingsTab>(_activeTab),
+                      primary: false,
+                      physics: const ClampingScrollPhysics(),
+                      padding: const EdgeInsets.all(GlassSpace.lgPlus),
+                      child: RepaintBoundary(
+                        child: switch (_activeTab) {
+                          _SettingsTab.mountAndPaths => _buildMountAndPathsTab(
+                            palette: palette,
+                            mount: mount,
+                            controller: controller,
+                          ),
+                          _SettingsTab.vfsCache => _buildVfsCacheTab(
+                            palette: palette,
+                            mount: mount,
+                            stats: stats,
+                            controller: controller,
+                            reduced: reduced,
+                          ),
+                          _SettingsTab.transfersAndSync =>
+                            _buildTransfersAndSyncTab(palette: palette),
+                          _SettingsTab.commandAndLogs =>
+                            _buildCommandAndLogsTab(
                               palette: palette,
-                              mount: mount,
-                              stats: stats,
                               controller: controller,
                               reduced: reduced,
                             ),
-                            _SettingsTab.transfersAndSync =>
-                              _buildTransfersAndSyncTab(palette: palette),
-                            _SettingsTab.commandAndLogs =>
-                              _buildCommandAndLogsTab(
-                                palette: palette,
-                                controller: controller,
-                                reduced: reduced,
-                              ),
-                          },
-                        ),
+                        },
                       ),
                     ),
                   ),
@@ -1807,6 +1802,9 @@ class SettingsSheetState extends State<SettingsSheet> {
                   ),
                 ),
                 child: SingleChildScrollView(
+                  // Its own storage entry: without one it shares the tab
+                  // body's and overwrites the body's saved offset.
+                  key: const PageStorageKey<String>('settings_mount_logs'),
                   child: SelectableText(
                     logs.isNotEmpty
                         ? logs

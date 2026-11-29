@@ -48,10 +48,6 @@ class FloatingHud extends StatefulWidget {
 }
 
 class _FloatingHudState extends State<FloatingHud> {
-  /// Cancelled rows the user cleared from the HUD. UI-only: it never touches
-  /// the task centre, so paused downloads are never cancelled by Clear.
-  final Set<String> _cleared = <String>{};
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller.taskCentre,
@@ -68,15 +64,10 @@ class _FloatingHudState extends State<FloatingHud> {
           GalleryController.transferKey(t): t,
     };
     final jobs = controller.downloads;
-    _cleared.retainAll(<String>{
-      for (final j in jobs)
-        if (j.state == DownloadState.cancelled) j.id,
-    });
-
     final attention = <DownloadJob>[
       for (final j in jobs)
         if (j.state == DownloadState.error ||
-            (j.state == DownloadState.cancelled && !_cleared.contains(j.id)))
+            j.state == DownloadState.cancelled)
           j,
     ];
     final running = <DownloadJob>[
@@ -94,8 +85,24 @@ class _FloatingHudState extends State<FloatingHud> {
               t.state == TaskState.retrying,
         )
         .toList();
+    bool hidden(DownloadJob j) {
+      final t = byFile[j.id];
+      return t != null && controller.isHudDismissed(t);
+    }
+
+    // What Clear removes: cancelled, failed or interrupted rows. A row the
+    // user paused stays until they resume or cancel it.
+    final clearable = attention.where((j) {
+      final t = byFile[j.id];
+      return t == null ||
+          t.state == TaskState.failed ||
+          (t.state == TaskState.paused && t.error != null);
+    });
+    // Closed transfers keep running; new work or a failure brings it back.
     final visible =
-        controller.showSyncInHud || rows.isNotEmpty || active.isNotEmpty;
+        controller.showSyncInHud ||
+        attention.any((j) => !hidden(j)) ||
+        active.any((t) => !controller.isHudDismissed(t));
 
     return AnimatedSwitcher(
       duration: reduced ? Duration.zero : GlassMotion.surface,
@@ -147,11 +154,9 @@ class _FloatingHudState extends State<FloatingHud> {
               byFile: byFile,
               live: live,
               active: active,
-              clearable: attention
-                  .where((j) => j.state == DownloadState.cancelled)
-                  .map((j) => j.id)
-                  .toList(),
-              onClear: (ids) => setState(() => _cleared.addAll(ids)),
+              canClear: clearable.isNotEmpty,
+              onClear: controller.clearFinishedTasks,
+              onClose: controller.dismissHud,
               onOpenTaskPanel: widget.onOpenTaskPanel,
             )
           : const SizedBox.shrink(key: ValueKey<String>('floating_hud_hidden')),
@@ -168,8 +173,9 @@ class _FloatingHudCard extends StatelessWidget {
     required this.byFile,
     required this.live,
     required this.active,
-    required this.clearable,
+    required this.canClear,
     required this.onClear,
+    required this.onClose,
     required this.onOpenTaskPanel,
   });
 
@@ -179,8 +185,11 @@ class _FloatingHudCard extends StatelessWidget {
   final Map<String, TaskRecord> byFile;
   final List<TaskRecord> live;
   final List<TaskRecord> active;
-  final List<String> clearable;
-  final ValueChanged<List<String>> onClear;
+
+  /// Something finished or failed is listed: Clear removes all of it.
+  final bool canClear;
+  final VoidCallback onClear;
+  final VoidCallback onClose;
   final VoidCallback onOpenTaskPanel;
 
   /// Bytes over bytes of every running or queued download, or null while no
@@ -241,7 +250,7 @@ class _FloatingHudCard extends StatelessWidget {
     final actions = Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        if (clearable.isNotEmpty)
+        if (canClear)
           GlassPill(
             key: const Key('hud_clear_downloads_button'),
             chip: true,
@@ -249,7 +258,7 @@ class _FloatingHudCard extends StatelessWidget {
             action: true,
             label: 'Clear',
             tint: palette.accentText,
-            onTap: () => onClear(clearable),
+            onTap: onClear,
           ),
         const SizedBox(width: GlassSpace.xs),
         GlassPill(
@@ -258,6 +267,16 @@ class _FloatingHudCard extends StatelessWidget {
           action: true,
           label: 'All tasks',
           onTap: onOpenTaskPanel,
+        ),
+        const SizedBox(width: GlassSpace.xs),
+        GlassPill(
+          key: const Key('hud_close_button'),
+          icon: Icons.close_rounded,
+          chip: true,
+          borderless: true,
+          action: true,
+          tooltip: 'Close and clear finished',
+          onTap: onClose,
         ),
       ],
     );

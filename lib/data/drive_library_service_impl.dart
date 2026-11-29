@@ -365,6 +365,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   void _emitSyncStatus(SyncStatus status) {
+    // The exit of an isolate killed by dispose() must not report an error.
+    if (_disposed) return;
     _currentSyncStatus = status;
     final centre = taskCentre;
     if (centre != null && !_disposed) {

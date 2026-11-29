@@ -41,6 +41,9 @@ abstract class HostPlatformBridge {
     String? identifier,
   });
   Future<bool> revealInFinder(String filePath);
+
+  /// Moves a local file or folder to the Trash; false when it could not.
+  Future<bool> moveToTrash(String path);
   Future<bool> openUrl(String url);
   Future<bool> openTerminalWithCommand(String command);
   Future<void> copyToClipboard(String text);

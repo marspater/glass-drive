@@ -1107,7 +1107,7 @@ class MacosMountController implements MountController {
     final rcCleanup = s.enableRc ? '  rm -f "\$RC_SOCK"\n' : '';
     final rcloneCmd =
         '$escapedBin serve nfs $escapedRemote \\\n'
-        '${flagsBlock.substring(0, flagsBlock.length - 2)} &';
+        '${flagsBlock.substring(0, flagsBlock.length - 2)} > >(log_lines) 2>&1 &';
 
     return '''#!/bin/zsh
 set -euo pipefail
@@ -1127,7 +1127,27 @@ fi
 # Pick a free local TCP port
 PORT=\$(/usr/bin/python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
 
-${rcSetup}RCLONE_PID=""
+${rcSetup}LOG_FILE=${shellQuote(mountLogPath)}
+# rclone's output, appended line by line: launchd keeps its own log open for
+# the job's life, so once that file is deleted every later line is lost.
+# Reopening per line recreates it. Ignores INT/TERM so rclone's last lines
+# still land, and never fails, so rclone never writes into a closed pipe. An
+# unwritable log is reported once on launchd's stderr, without the line.
+log_lines() {
+  trap '' INT TERM
+  trap - EXIT
+  local line warned=0
+  while IFS= read -r line; do
+    if ! { print -r -- "\$line" >> "\$LOG_FILE"; } 2>/dev/null; then
+      if (( ! warned )); then
+        warned=1
+        print -u2 -- "rclone-gdrive: cannot append to \$LOG_FILE" 2>/dev/null || true
+      fi
+    fi
+  done
+}
+
+RCLONE_PID=""
 cleanup() {
   if /sbin/mount | grep -Fq " on \${MOUNT_DIR} "; then
     /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true

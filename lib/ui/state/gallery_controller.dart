@@ -220,6 +220,9 @@ class GalleryController extends ChangeNotifier {
   UploadService? get uploads => app.uploads;
   GalleryViewMode get viewMode => browser.viewMode;
   FileKindFilter get kindFilter => browser.kindFilter;
+  HeaderModifiedFilter get addedFilter => browser.addedFilter;
+  DurationFilter get durationFilter => browser.durationFilter;
+  QualityFilter get qualityFilter => browser.qualityFilter;
   HeaderModifiedFilter get modifiedFilter => browser.modifiedFilter;
 
   /// The docked details panel shows while something is selected, unless the
@@ -386,6 +389,8 @@ class GalleryController extends ChangeNotifier {
   void setSidebarCollapsed(bool collapsed) =>
       app.setSidebarCollapsed(collapsed);
   void toggleSidebarCollapsed() => app.toggleSidebarCollapsed();
+  bool get storageCollapsed => app.storageCollapsed;
+  void toggleStorageCollapsed() => app.toggleStorageCollapsed();
   void setPreviewPanelOpen(bool open) => app.setPreviewPanelOpen(open);
   void togglePreviewPanel() => app.togglePreviewPanel();
   void setPreviewPanelWidth(double width) => app.setPreviewPanelWidth(width);
@@ -506,6 +511,14 @@ class GalleryController extends ChangeNotifier {
   void setModifiedFilter(HeaderModifiedFilter filter, {DateTime? now}) =>
       browser.setModifiedFilter(filter, now: now);
 
+  /// The header's Added chip; [now] is a clock override for tests.
+  void setAddedFilter(HeaderModifiedFilter filter, {DateTime? now}) =>
+      browser.setAddedFilter(filter, now: now);
+  void setDurationFilter(DurationFilter filter) =>
+      browser.setDurationFilter(filter);
+  void setQualityFilter(QualityFilter filter) =>
+      browser.setQualityFilter(filter);
+
   static DateTime? modifiedAfterFor(HeaderModifiedFilter f, DateTime now) =>
       BrowserState.modifiedAfterFor(f, now);
 
@@ -532,8 +545,8 @@ class GalleryController extends ChangeNotifier {
   Future<bool> copySelectedFilesToPasteboard() =>
       app.copySelectedFilesToPasteboard();
   Future<bool> pasteFilesFromPasteboard() => app.pasteFilesFromPasteboard();
-  Future<void> handleDroppedFiles(List<String> paths) =>
-      app.handleDroppedFiles(paths);
+  Future<void> handleDroppedFiles(List<String> paths, {bool move = false}) =>
+      app.handleDroppedFiles(paths, move: move);
   Future<String?> pickDownloadDirectory() => app.pickDownloadDirectory();
   Future<ExternalEditStatus?> checkExternalEdit(DriveFile file) =>
       app.checkExternalEdit(file);
@@ -547,6 +560,9 @@ class GalleryController extends ChangeNotifier {
   Future<void> startDownload(DriveFile video) => app.startDownload(video);
   Future<void> retryDownload(DownloadJob job) => app.retryDownload(job);
   Future<void> cancelDownload(String videoId) => app.cancelDownload(videoId);
+  void clearFinishedTasks() => app.clearFinishedTasks();
+  void dismissHud() => app.dismissHud();
+  bool isHudDismissed(TaskRecord t) => app.isHudDismissed(t);
   Future<void> refreshRcRemountNotice() => app.refreshRcRemountNotice();
   Future<void> revealDownloadInFinder(DownloadJob job) =>
       app.revealDownloadInFinder(job);

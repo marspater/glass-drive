@@ -145,20 +145,31 @@ class TabsSessionData {
       if (rawTabs is! List) return null;
       final tabs = <BrowserTabState>[];
       final seenIds = <String>{};
+      final rawIdx = decoded['activeTabIndex'];
+      final savedIdx = rawIdx is num ? rawIdx.toInt() : 0;
+      // Tabs kept before the saved one: its index once unreadable tabs drop.
+      var idx = 0;
       for (var i = 0; i < rawTabs.length; i++) {
         final item = rawTabs[i];
         if (item is! Map<String, dynamic>) continue;
-        var tab = BrowserTabState.fromJson(item);
+        BrowserTabState tab;
+        try {
+          tab = BrowserTabState.fromJson(item);
+        } catch (_) {
+          continue; // One unreadable tab must not cost the others.
+        }
         if (!seenIds.add(tab.id)) {
           tab = tab.copyWith(id: '${tab.id}_$i');
           seenIds.add(tab.id);
         }
+        if (i < savedIdx) idx++;
         tabs.add(tab);
       }
       if (tabs.isEmpty) return null;
-      final rawIdx = decoded['activeTabIndex'];
-      final idx = rawIdx is num ? rawIdx.toInt().clamp(0, tabs.length - 1) : 0;
-      return TabsSessionData(tabs: tabs, activeTabIndex: idx);
+      return TabsSessionData(
+        tabs: tabs,
+        activeTabIndex: idx.clamp(0, tabs.length - 1),
+      );
     } catch (_) {
       return null;
     }

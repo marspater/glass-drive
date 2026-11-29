@@ -71,6 +71,19 @@ void rebuildFilesFts(Database db) {
 }
 
 const _lastOpened = 'COALESCE(l.last_opened, 0)';
+// [QualityFilter] bucket of a row, as DriveFile.resolutionLabel buckets it.
+const _qualityBucket = """
+(CASE
+  WHEN COALESCE(f.width, 0) <= 0 OR COALESCE(f.height, 0) <= 0 THEN NULL
+  WHEN MAX(f.width, f.height) >= 3840 OR MIN(f.width, f.height) >= 2160 THEN 'uhd'
+  WHEN MAX(f.width, f.height) >= 2560 OR MIN(f.width, f.height) >= 1440 THEN 'qhd'
+  WHEN MAX(f.width, f.height) >= 1920 OR MIN(f.width, f.height) >= 1080 THEN 'fullHd'
+  WHEN MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720 THEN 'hd'
+  ELSE 'sd'
+END)""";
+
+// When a file reached Drive; older rows without created_time fall back.
+const _added = "COALESCE(NULLIF(f.created_time, ''), f.modified_time, '')";
 const _thumbStatus = "COALESCE(l.thumb_status, 'pending')";
 const _ratingCol = 'COALESCE(l.rating, 0)';
 const _fileFrom = 'files f LEFT JOIN file_local l ON l.file_id = f.id';
@@ -172,7 +185,31 @@ class LibraryDatabase {
     withSqliteBusyRetry(() {
       final db = _conn;
       ensureFtsSynced(db);
+      _retryNonJpegThumbnailsOnce(db);
     });
+  }
+
+  /// Until fetch version 2, a PNG, GIF or WebP thumbnail from Drive counted as
+  /// failed, and failed rows are retried only on request. Puts those image
+  /// rows back to pending once so they are fetched again.
+  static void _retryNonJpegThumbnailsOnce(Database db) {
+    const key = 'thumb_fetch_version';
+    const version = '2';
+    if (db.select('SELECT value FROM meta WHERE key = ?', [
+          key,
+        ]).firstOrNull?['value'] ==
+        version) {
+      return;
+    }
+    db.execute(
+      "UPDATE file_local SET thumb_status = 'pending' "
+      "WHERE thumb_status = 'failed' AND file_id IN "
+      "(SELECT id FROM files WHERE mime_type LIKE 'image/%')",
+    );
+    db.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [
+      key,
+      version,
+    ]);
   }
 
   /// Rebuilds `files_fts` if its row count differs from `files`.
@@ -570,13 +607,30 @@ class LibraryDatabase {
 
       final kindSql = _kindSql(query.kind);
       if (kindSql != null) where.add(kindSql);
+      // By instant, not text: Drive times may carry fractional seconds
+      // ("...T10:00:00.500Z" sorts before "...T10:00:00Z" as text).
       final after = query.modifiedAfter;
       if (after != null) {
-        where.add('f.modified_time >= ?');
-        // Drive stores whole seconds ("...T10:00:00Z").
-        args.add(
-          after.toUtc().toIso8601String().replaceFirst(RegExp(r'\.\d+'), ''),
-        );
+        where.add('julianday(f.modified_time) >= julianday(?)');
+        args.add(after.toUtc().toIso8601String());
+      }
+      final added = query.addedAfter;
+      if (added != null) {
+        where.add('julianday($_added) >= julianday(?)');
+        args.add(added.toUtc().toIso8601String());
+      }
+      final duration = query.duration;
+      if (duration != DurationFilter.any) {
+        where.add('f.duration_ms >= ?');
+        args.add(duration.minMs);
+        if (duration.maxMs != null) {
+          where.add('f.duration_ms < ?');
+          args.add(duration.maxMs);
+        }
+      }
+      if (query.quality != QualityFilter.any) {
+        where.add('$_qualityBucket = ?');
+        args.add(query.quality.name);
       }
 
       // Structured smart search filters
@@ -1756,7 +1810,8 @@ class LibraryDatabase {
       VideoSort.openedDesc => '$_lastOpened DESC, f.modified_time DESC',
       VideoSort.ratingDesc =>
         'COALESCE(l.rating, 0) DESC, f.name COLLATE NOCASE ASC',
-      VideoSort.createdDesc => "COALESCE(f.created_time, f.modified_time, '') DESC, f.name COLLATE NOCASE ASC",
+      VideoSort.createdDesc => '$_added DESC, f.name COLLATE NOCASE ASC',
+      VideoSort.createdAsc => '$_added ASC, f.name COLLATE NOCASE ASC',
       VideoSort.kindAsc =>
         "LOWER(COALESCE(f.mime_type, '')) ASC, f.name COLLATE NOCASE ASC",
       VideoSort.kindDesc =>

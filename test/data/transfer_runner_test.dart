@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/migrations.dart';
@@ -8,6 +10,7 @@ import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/task_store.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../ui/fakes.dart';
@@ -26,6 +29,7 @@ class FakeRc extends RcloneRcClient {
   Map<String, dynamic> statReply = {'item': null};
   Map<String, dynamic> listReply = {'list': <Object?>[]};
   Object? startError;
+  void Function(String method, Map<String, Object?> params)? onCall;
 
   void restart() {
     executeIdNow = 'exec-${executeIdNow.hashCode}';
@@ -96,6 +100,7 @@ class FakeRc extends RcloneRcClient {
     }
     calls.add((method, params));
     timeouts[method] = timeout;
+    onCall?.call(method, params);
     return switch (method) {
       'operations/stat' => statReply,
       'operations/list' => listReply,
@@ -528,6 +533,428 @@ void main() {
     expect(rc.copies, 0);
   });
 
+  (TaskCentre, TransferRunner) uploadCentre() {
+    final r = TransferRunner(
+      rc: rc,
+      kind: TransferRunner.uploadKind,
+      pollInterval: const Duration(milliseconds: 1),
+    );
+    final c = TaskCentre(runners: [r], store: TaskStore(db));
+    centres.add(c);
+    return (c, r);
+  }
+
+  TaskRecord moveUpload(
+    TaskCentre c,
+    String src,
+    String name, {
+    bool? folder,
+  }) => c.enqueue(
+    TransferRunner.uploadKind,
+    key: 'upload:F1/$name',
+    cls: TaskClass.transfer,
+    args: uploadArgs(
+      src: src,
+      name: name,
+      isFolder: folder ?? false,
+      destFolderId: 'F1',
+      destRelPath: 'Work',
+      settings: settings(),
+      size: 100,
+      moveSource: true,
+    ),
+  );
+
+  test('materializeLocalSource reads every file under a source', () {
+    final f = File('${dir.path}/one.mov')..writeAsBytesSync([1, 2]);
+    final d = Directory('${dir.path}/Pics/sub')..createSync(recursive: true);
+    File('${dir.path}/Pics/a.jpg').writeAsBytesSync([1]);
+    File('${d.path}/b.jpg').writeAsBytesSync(const []);
+    expect(materializeLocalSource(f.path), 1);
+    expect(materializeLocalSource('${dir.path}/Pics'), 2);
+  });
+
+  test(
+    'an upload downloads cloud placeholders before rclone reads them',
+    () async {
+      final src = File('${dir.path}/a.mov')
+        ..writeAsBytesSync(List.filled(100, 1));
+      final (c, r) = uploadCentre();
+      r.materialize = (path) async =>
+          rc.calls.add(('materialize', {'p': path}));
+      upload(c, src.path, 'a.mov');
+      await waitFor(() => rc.copies == 1);
+      final names = rc.calls.map((e) => e.$1).toList();
+      expect(rc.of('materialize').single, {'p': src.path});
+      expect(
+        names.indexOf('materialize'),
+        lessThan(names.indexOf('operations/copyfile')),
+      );
+    },
+  );
+
+  test(
+    'a source that cannot be read fails with the reason, nothing copied',
+    () async {
+      final src = File('${dir.path}/a.mov')..writeAsBytesSync([1]);
+      final (c, r) = uploadCentre();
+      r.materialize = (path) async => throw const FileSystemException(
+        'read',
+        '',
+        OSError('Resource deadlock avoided', 11),
+      );
+      final t = upload(c, src.path, 'a.mov');
+      await waitFor(() => t.error != null);
+      expect(
+        t.error,
+        'Could not read "a.mov" on this Mac: '
+        'Resource deadlock avoided',
+      );
+      expect(rc.copies, 0);
+    },
+  );
+
+  test('a missing source fails at once without retrying', () async {
+    final (c, _) = uploadCentre();
+    final t = upload(c, '${dir.path}/gone.mov', 'gone.mov');
+    await waitFor(() => t.state == TaskState.failed);
+    expect(t.error, contains('no longer exists'));
+    expect(t.attempts, 1);
+  });
+
+  String md5Hex(List<int> bytes) => md5.convert(bytes).toString();
+
+  Map<String, dynamic> statOf(File f, {String? hash}) => {
+    'item': {
+      'Name': p.basename(f.path),
+      'Size': f.lengthSync(),
+      'ModTime': f.statSync().modified.toUtc().toIso8601String(),
+      'Hashes': {'md5': ?hash},
+    },
+  };
+
+  test(
+    'a moved file goes to the Trash only once Drive has the same bytes',
+    () async {
+      final bytes = List.filled(100, 1);
+      final src = File('${dir.path}/a.mov')..writeAsBytesSync(bytes);
+      final (c, r) = uploadCentre();
+      final trashed = <String>[];
+      r.trashSource = (path) async => trashed.add(path);
+      final t = moveUpload(c, src.path, 'a.mov');
+      await waitFor(() => rc.copies == 1);
+      expect(trashed, isEmpty);
+      rc.statReply = statOf(src, hash: md5Hex(bytes).toUpperCase());
+      rc.finish(1);
+      await waitFor(() => t.state == TaskState.done);
+      expect(trashed, [src.path]);
+      expect(rc.of('operations/stat').last['opt'], {
+        'showHash': true,
+        'hashTypes': ['md5'],
+      });
+      expect(t.resume['verified'], isTrue);
+    },
+  );
+
+  test('a moved file stays when Drive has other bytes or no MD5', () async {
+    final src = File('${dir.path}/a.mov')
+      ..writeAsBytesSync(List.filled(100, 1));
+    final (c, r) = uploadCentre();
+    final trashed = <String>[];
+    r.trashSource = (path) async => trashed.add(path);
+    final kept = <String>[];
+    r.sourceKept = kept.add;
+    // Same size and time, other content (edited while rclone read it, or
+    // a file IgnoreExisting kept): still an upload, never a move.
+    final a = moveUpload(c, src.path, 'a.mov');
+    await waitFor(() => rc.copies == 1);
+    rc.statReply = statOf(src, hash: md5Hex(List.filled(100, 2)));
+    rc.finish(1);
+    await waitFor(() => a.state == TaskState.done);
+    rc.statReply = {'item': null};
+    final b = moveUpload(c, src.path, 'b.mov');
+    await waitFor(() => rc.copies == 2);
+    rc.statReply = statOf(src);
+    rc.finish(2);
+    await waitFor(() => b.state == TaskState.done);
+    expect(trashed, isEmpty);
+    expect(kept, [src.path, src.path]); // both moves said so
+    expect(src.existsSync(), isTrue);
+  });
+
+  test(
+    'a moved file that rclone skipped over another file stays put',
+    () async {
+      final src = File('${dir.path}/a.mov')
+        ..writeAsBytesSync(List.filled(100, 1));
+      final (c, r) = uploadCentre();
+      final trashed = <String>[];
+      r.trashSource = (path) async => trashed.add(path);
+      final t = moveUpload(c, src.path, 'a.mov');
+      await waitFor(() => rc.copies == 1);
+      rc.statReply = {
+        'item': {
+          'Name': 'a.mov',
+          'Size': 42,
+          'ModTime': '2020-01-01T00:00:00Z',
+        },
+      };
+      rc.finish(1);
+      await waitFor(() => t.state == TaskState.failed);
+      expect(t.error, contains('already exists'));
+      expect(trashed, isEmpty);
+    },
+  );
+
+  test('a moved folder is trashed only when every file matches by MD5 and '
+      'it has no links Drive never got', () async {
+    Directory folder(String name) {
+      final d = Directory('${dir.path}/$name')..createSync();
+      File('${d.path}/x.jpg').writeAsBytesSync(List.filled(5, 1));
+      return d;
+    }
+
+    final plain = folder('Plain');
+    final linked = folder('Linked');
+    final other = folder('Other');
+    Link('${linked.path}/l').createSync('${linked.path}/x.jpg');
+    final (c, r) = uploadCentre();
+    final trashed = <String>[];
+    r.trashSource = (path) async => trashed.add(path);
+    Future<void> run(Directory d, int job, String hash) async {
+      rc.listReply = {
+        'list': [
+          {
+            'Path': 'x.jpg',
+            'Size': 5,
+            'Hashes': {'md5': hash},
+          },
+        ],
+      };
+      final t = moveUpload(c, d.path, p.basename(d.path), folder: true);
+      await waitFor(() => rc.of('sync/copy').length == job);
+      rc.finish(job);
+      await waitFor(() => t.state == TaskState.done);
+    }
+
+    final good = md5Hex(List.filled(5, 1));
+    await run(plain, 1, good);
+    await run(linked, 2, good);
+    await run(other, 3, md5Hex(List.filled(5, 9))); // same size, other bytes
+    expect(trashed, [plain.path]);
+  });
+
+  test('a move the app quit after trashing finishes on relaunch', () async {
+    rc.jobs[1] = {'executeId': 'exec-1', 'finished': true, 'success': true};
+    rc.statReply = {
+      'item': {'Name': 'a.mov', 'Size': 100, 'ModTime': '2020-01-01T00:00:00Z'},
+    };
+    final o = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/a.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+      state: TaskState.running,
+      attempts: 1,
+      resume: {
+        'jobId': 1,
+        'executeId': 'exec-1',
+        'group': 'task/9',
+        'verified': true,
+      },
+      args: uploadArgs(
+        src: '${dir.path}/gone.mov', // already in the Trash
+        name: 'a.mov',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+        size: 100,
+        moveSource: true,
+      ),
+    );
+    o.id = TaskStore(db).insert(o);
+    final (c, r) = uploadCentre();
+    r.trashSource = (_) async => fail('trashed twice');
+    await c.restore();
+    expect(live(c, o.id), isNull); // done leaves live at once
+    expect(
+      TaskStore(db).history().singleWhere((t) => t.id == o.id).state,
+      TaskState.done,
+    );
+  });
+
+  test('a verified move whose rclone job is gone after a restart is done, '
+      'not "no longer exists"', () async {
+    final o = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/a.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+      state: TaskState.running,
+      attempts: 1,
+      resume: {
+        'jobId': 1,
+        'executeId': 'old-rclone',
+        'group': 'task/9',
+        'verified': true,
+      },
+      args: uploadArgs(
+        src: '${dir.path}/gone.mov',
+        name: 'a.mov',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+        size: 100,
+        moveSource: true,
+      ),
+    );
+    o.id = TaskStore(db).insert(o);
+    final (c, r) = uploadCentre();
+    r.trashSource = (_) async => fail('trashed twice');
+    await c.restore();
+    expect(live(c, o.id)!.state, TaskState.paused);
+    c.resume(o.id);
+    await waitFor(() => live(c, o.id) == null);
+    expect(rc.copies, 0);
+    expect(
+      TaskStore(db).history().singleWhere((t) => t.id == o.id).state,
+      TaskState.done,
+    );
+  });
+
+  test('a move whose job finished while the app was away saves the '
+      'verified checkpoint before trashing', () async {
+    final bytes = List.filled(100, 1);
+    final src = File('${dir.path}/a.mov')..writeAsBytesSync(bytes);
+    rc.jobs[1] = {'executeId': 'exec-1', 'finished': true, 'success': true};
+    rc.statReply = statOf(src, hash: md5Hex(bytes));
+    final o = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/a.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+      state: TaskState.running,
+      attempts: 1,
+      resume: {'jobId': 1, 'executeId': 'exec-1', 'group': 'task/9'},
+      args: uploadArgs(
+        src: src.path,
+        name: 'a.mov',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+        size: 100,
+        moveSource: true,
+      ),
+    );
+    o.id = TaskStore(db).insert(o);
+    final (c, r) = uploadCentre();
+    final persistedAtTrash = <Object?>[];
+    // A quit right after this call must still find the checkpoint on disk.
+    r.trashSource = (path) async => persistedAtTrash.add(
+      TaskStore(db)
+          .loadLive()
+          .singleWhere((t) => t.id == o.id)
+          .resume['verified'],
+    );
+    await c.restore();
+    await waitFor(() => live(c, o.id) == null);
+    expect(persistedAtTrash, [true]);
+    expect(rc.copies, 0);
+    expect(
+      TaskStore(db).history().singleWhere((t) => t.id == o.id).state,
+      TaskState.done,
+    );
+  });
+
+  test('Cancel during the move check keeps the source', () async {
+    final bytes = List.filled(100, 1);
+    final src = File('${dir.path}/a.mov')..writeAsBytesSync(bytes);
+    final (c, r) = uploadCentre();
+    final trashed = <String>[];
+    r.trashSource = (path) async => trashed.add(path);
+    final t = moveUpload(c, src.path, 'a.mov');
+    await waitFor(() => rc.copies == 1);
+    rc.statReply = statOf(src, hash: md5Hex(bytes));
+    rc.onCall = (method, params) {
+      if (method == 'operations/stat' && params['opt'] != null) c.cancel(t.id);
+    };
+    rc.finish(1);
+    await waitFor(() => t.state.isTerminal);
+    expect(t.state, TaskState.cancelled);
+    expect(trashed, isEmpty);
+    expect(src.existsSync(), isTrue);
+  });
+
+  test('a source swapped after hashing, mtime restored, stays put', () async {
+    final bytes = List.filled(100, 1);
+    final src = File('${dir.path}/a.mov')..writeAsBytesSync(bytes);
+    final (c, r) = uploadCentre();
+    final trashed = <String>[];
+    r.trashSource = (path) async => trashed.add(path);
+    final kept = <String>[];
+    r.sourceKept = kept.add;
+    final t = moveUpload(c, src.path, 'a.mov');
+    await waitFor(() => rc.copies == 1);
+    // Drive holds the original bytes; while their MD5 is fetched, another
+    // app swaps in same-size content and sets the old mtime back.
+    rc.statReply = statOf(src, hash: md5Hex(bytes));
+    final mtime = src.lastModifiedSync();
+    rc.onCall = (method, params) {
+      if (method != 'operations/stat' || params['opt'] == null) return;
+      final tmp = File('${dir.path}/swap')
+        ..writeAsBytesSync(List.filled(100, 2))
+        ..setLastModifiedSync(mtime);
+      tmp.renameSync(src.path);
+    };
+    rc.finish(1);
+    await waitFor(() => t.state == TaskState.done);
+    expect(trashed, isEmpty);
+    expect(kept, [src.path]);
+    expect(src.readAsBytesSync(), List.filled(100, 2));
+  });
+
+  test('Cancel while a cloud placeholder downloads stops at once', () async {
+    final src = File('${dir.path}/a.mov')..writeAsBytesSync([1]);
+    final (c, r) = uploadCentre();
+    var reading = false;
+    r.materialize = (_) {
+      reading = true;
+      return Completer<void>().future; // File Provider never answers
+    };
+    final t = upload(c, src.path, 'a.mov');
+    await waitFor(() => reading);
+    c.cancel(t.id);
+    await waitFor(() => t.state.isTerminal);
+    expect(t.state, TaskState.cancelled);
+    expect(rc.copies, 0);
+  });
+
+  test('a named pipe in a dropped folder is skipped, never opened', () {
+    final d = Directory('${dir.path}/Dev')..createSync();
+    File('${d.path}/a').writeAsBytesSync([1]);
+    final r = Process.runSync('/usr/bin/mkfifo', ['${d.path}/pipe']);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    // Opening the pipe would block this isolate forever: a regression
+    // hangs the run here.
+    expect(materializeLocalSource(d.path), 1);
+    expect(localDigests(d.path)!.keys, ['a']);
+  }, timeout: const Timeout(Duration(seconds: 10)));
+
+  test('localDigests refuses links and hashes every file', () {
+    final d = Directory('${dir.path}/D')..createSync();
+    File('${d.path}/a').writeAsBytesSync([1, 2, 3]);
+    final got = localDigests(d.path)!;
+    expect(got.keys, ['a']);
+    expect(got['a']!.md5, md5Hex([1, 2, 3]));
+    expect(got['a']!.size, 3);
+    Link('${d.path}/l').createSync('${d.path}/a');
+    expect(localDigests(d.path), isNull);
+    expect(localDigests('${dir.path}/missing'), isNull);
+  });
+
   test('an interrupted upload pauses (never "done" from the local source) '
       'and its Resume skips the stat check', () async {
     File('${dir.path}/a.mov').writeAsBytesSync(List.filled(100, 1));
@@ -642,10 +1069,9 @@ void main() {
     };
     src.deleteSync();
     c.resume(o.id);
-    await waitFor(() => rc.copies == 1);
-    rc.finish(1);
     await waitFor(() => live(c, o.id)?.state == TaskState.failed);
     expect(live(c, o.id)!.error, contains('no longer exists'));
+    expect(rc.copies, 0); // fails before rclone is asked to read it
   });
 
   test('an upload job that finished while the app was away is checked the '

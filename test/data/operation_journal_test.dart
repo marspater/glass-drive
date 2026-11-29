@@ -69,6 +69,28 @@ void main() {
     [by.inSeconds, id],
   );
 
+  test('rows this build cannot read are skipped, not fatal', () {
+    final good = j.record(
+      OpKind.rename,
+      'a',
+      before: {'name': 'a.mp4'},
+      after: {'name': 'z.mp4'},
+    );
+    // A newer build's kind, a damaged payload, and a missing file id.
+    for (final (kind, payload, fileId) in [
+      ('archive', '{"before":{},"after":{}}', 'b'),
+      ('rename', '{not json', 'b'),
+      ('rename', '{"before":{},"after":{}}', null),
+    ]) {
+      db.execute(
+        'INSERT INTO operations(created_at, kind, file_id, payload, state) '
+        "VALUES (0, ?, ?, ?, 'pending')",
+        [kind, fileId, payload],
+      );
+    }
+    expect(j.unfinished().map((o) => o.id), [good]);
+  });
+
   test('state machine: pending -> appliedLocal -> done, files row follows', () {
     final id = j.record(
       OpKind.rename,

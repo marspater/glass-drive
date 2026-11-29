@@ -84,9 +84,13 @@ class _TaskPanelState extends State<TaskPanel> {
     if (mounted) setState(() => _history = rows);
   }
 
-  void _clearHistory() {
-    _centre.clearHistory();
-    unawaited(_loadHistory());
+  /// Clears everything over or waiting on the user (all of it, not only the
+  /// rows listed) and closes the panel unless transfers are still listed.
+  /// Background thumbnail work alone does not keep it open.
+  Future<void> _clearAll() async {
+    widget.controller.clearFinishedTasks();
+    await _loadHistory();
+    if (mounted && _centre.live.every(isThumbnailTask)) widget.onClose();
   }
 
   /// Where a finished download landed.
@@ -169,6 +173,18 @@ class _TaskPanelState extends State<TaskPanel> {
                       ),
                     ),
                   ),
+                  if (attention.isNotEmpty ||
+                      thumbsFailed.isNotEmpty ||
+                      history.isNotEmpty) ...<Widget>[
+                    GlassPill(
+                      key: const Key('task_panel_clear_all'),
+                      chip: true,
+                      action: true,
+                      label: 'Clear all',
+                      onTap: () => unawaited(_clearAll()),
+                    ),
+                    const SizedBox(width: GlassSpace.xs),
+                  ],
                   GlassPill(
                     key: const Key('task_panel_close'),
                     icon: Icons.close_rounded,
@@ -277,13 +293,6 @@ class _TaskPanelState extends State<TaskPanel> {
                           title: 'History',
                           count: history.length,
                           palette: palette,
-                          trailing: GlassPill(
-                            key: const Key('task_panel_clear_history'),
-                            chip: true,
-                            action: true,
-                            label: 'Clear',
-                            onTap: _clearHistory,
-                          ),
                           children: <Widget>[
                             for (final t in history)
                               _TaskRow(

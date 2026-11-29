@@ -277,7 +277,6 @@ class _DraggableTabPill extends StatefulWidget {
 class _DraggableTabPillState extends State<_DraggableTabPill> {
   bool _closePressed = false;
   bool _hovered = false;
-  bool _pressed = false;
   bool _focused = false;
   bool _dragOver = false;
 
@@ -382,137 +381,128 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         : (widget.index == widget.totalTabs - 1 ? '⌘9' : null);
     final innerRadius = GlassRadii.inner(GlassRadii.toolbar, GlassSpace.xs);
 
-    return SpringScale(
-      scale: (!isFeedback && _pressed && !reduced) ? 0.96 : 1.0,
-      spring: GlassSprings.snappy,
-      child: AnimatedContainer(
-        duration: reduced ? Duration.zero : GlassMotion.fast,
-        curve: GlassMotion.standard,
-        constraints: const BoxConstraints(
-          minWidth: GlassControl.tabMinWidth,
-          maxWidth: GlassControl.tabMaxWidth,
-          minHeight: GlassControl.tabMinHeight,
-        ),
-        padding: const EdgeInsets.symmetric(
-          horizontal: GlassSpace.sm,
-          vertical: GlassSpace.xxs,
-        ),
-        decoration: ShapeDecoration(
-          color: isFeedback
-              ? palette.cardHoverSurface
-              : (_dragOver
-                    ? palette.accentSoft
-                    : (active
-                          ? palette.accentSoft
-                          : (_hovered
-                                ? palette.controlHoverSurface
-                                : palette.controlSurface.withValues(
-                                    alpha:
-                                        palette.controlSurface.a *
-                                        GlassControl.tabInactiveFill,
-                                  )))),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(innerRadius),
-            side: BorderSide(
-              color: _dragOver || _focused
-                  ? palette.accent
+    // One fixed size and no motion: hover, focus or the close button never
+    // resize a tab.
+    return Container(
+      width: GlassControl.tabWidth,
+      constraints: const BoxConstraints(minHeight: GlassControl.tabMinHeight),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.sm,
+        vertical: GlassSpace.xxs,
+      ),
+      decoration: ShapeDecoration(
+        color: isFeedback
+            ? palette.cardHoverSurface
+            : (_dragOver
+                  ? palette.accentSoft
                   : (active
-                        ? palette.accentBorderActive
+                        ? palette.accentSoft
                         : (_hovered
-                              ? palette.strongHairline
-                              : palette.hairlineBorder)),
-              width: _dragOver || _focused
-                  ? GlassControl.focusRing
-                  : GlassControl.hairline,
-            ),
+                              ? palette.controlHoverSurface
+                              : palette.controlSurface.withValues(
+                                  alpha:
+                                      palette.controlSurface.a *
+                                      GlassControl.tabInactiveFill,
+                                )))),
+        shape: RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(innerRadius),
+          side: BorderSide(
+            color: _dragOver || _focused
+                ? palette.accent
+                : (active
+                      ? palette.accentBorderActive
+                      : (_hovered
+                            ? palette.strongHairline
+                            : palette.hairlineBorder)),
+            width: _dragOver || _focused
+                ? GlassControl.focusRing
+                : GlassControl.hairline,
           ),
-          shadows: isFeedback ? GlassElevation.floating : null,
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          // Title hugs the left, close button the right, at any pill width.
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: <Widget>[
-            Flexible(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  ExcludeSemantics(
-                    child: Icon(
-                      _tabIcon(),
-                      size: GlassControl.iconCaption,
+        shadows: isFeedback ? GlassElevation.floating : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        // Title hugs the left, close button the right, at any pill width.
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: <Widget>[
+          Flexible(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ExcludeSemantics(
+                  child: Icon(
+                    _tabIcon(),
+                    size: GlassControl.iconCaption,
+                    color: active ? palette.accentText : palette.textSecondary,
+                  ),
+                ),
+                const SizedBox(width: GlassSpace.xsPlus),
+                Flexible(
+                  child: Text(
+                    widget.tab.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GlassText.callout(
+                      weight: active ? FontWeight.w600 : FontWeight.w500,
                       color: active
-                          ? palette.accentText
+                          ? palette.textPrimary
                           : palette.textSecondary,
                     ),
                   ),
-                  const SizedBox(width: GlassSpace.xsPlus),
-                  Flexible(
-                    child: Text(
-                      widget.tab.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GlassText.callout(
-                        weight: active ? FontWeight.w600 : FontWeight.w500,
-                        color: active
-                            ? palette.textPrimary
-                            : palette.textSecondary,
-                      ),
-                    ),
+                ),
+              ],
+            ),
+          ),
+          if (!isFeedback && showClose) ...<Widget>[
+            const SizedBox(width: GlassSpace.xs),
+            // Fires before the pill's own Listener: a press on the
+            // close button must not switch to the tab first.
+            Listener(
+              onPointerDown: (_) => _closePressed = true,
+              child: GlassPressable(
+                key: Key('tab_close_${widget.tab.id}'),
+                tooltip: 'Close tab',
+                semanticLabel: 'Close tab ${widget.tab.title}',
+                excludeChildSemantics: true,
+                borderRadius: GlassRadii.pill,
+                minHitTarget: GlassControl.minHitTarget,
+                onTap: widget.onClose,
+                builder: (context, closeHovered, _) => AnimatedContainer(
+                  duration: reduced ? Duration.zero : GlassMotion.fast,
+                  width: GlassControl.swatch,
+                  height: GlassControl.swatch,
+                  decoration: BoxDecoration(
+                    color: closeHovered
+                        ? palette.controlHoverSurface
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(GlassRadii.pill),
                   ),
-                ],
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: GlassControl.chipIcon,
+                    color: closeHovered || active
+                        ? palette.textPrimary
+                        : palette.textTertiary,
+                  ),
+                ),
               ),
             ),
-            if (!isFeedback && showClose) ...<Widget>[
-              const SizedBox(width: GlassSpace.xs),
-              // Fires before the pill's own Listener: a press on the
-              // close button must not switch to the tab first.
-              Listener(
-                onPointerDown: (_) => _closePressed = true,
-                child: GlassPressable(
-                  key: Key('tab_close_${widget.tab.id}'),
-                  tooltip: 'Close tab',
-                  semanticLabel: 'Close tab ${widget.tab.title}',
-                  excludeChildSemantics: true,
-                  borderRadius: GlassRadii.pill,
-                  minHitTarget: GlassControl.minHitTarget,
-                  onTap: widget.onClose,
-                  builder: (context, closeHovered, _) => AnimatedContainer(
-                    duration: reduced ? Duration.zero : GlassMotion.fast,
-                    width: GlassControl.swatch,
-                    height: GlassControl.swatch,
-                    decoration: BoxDecoration(
-                      color: closeHovered
-                          ? palette.controlHoverSurface
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(GlassRadii.pill),
-                    ),
-                    child: Icon(
-                      Icons.close_rounded,
-                      size: GlassControl.chipIcon,
-                      color: closeHovered || active
-                          ? palette.textPrimary
-                          : palette.textTertiary,
-                    ),
-                  ),
+          ] else if (!isFeedback &&
+              shortcutNumber != null &&
+              active) ...<Widget>[
+            const SizedBox(width: GlassSpace.xsPlus),
+            ExcludeSemantics(
+              child: Text(
+                shortcutNumber,
+                style: GlassText.micro(
+                  color: palette.textTertiary,
+                  tabular: true,
                 ),
               ),
-            ] else if (!isFeedback &&
-                shortcutNumber != null &&
-                active) ...<Widget>[
-              const SizedBox(width: GlassSpace.xsPlus),
-              ExcludeSemantics(
-                child: Text(
-                  shortcutNumber,
-                  style: GlassText.micro(
-                    color: palette.textTertiary,
-                    tabular: true,
-                  ),
-                ),
-              ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -535,10 +525,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         onKeyEvent: _handleKeyEvent,
         child: MouseRegion(
           onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() {
-            _hovered = false;
-            _pressed = false;
-          }),
+          onExit: (_) => setState(() => _hovered = false),
           // Switch on the press, as macOS tabs do: a mouse moves a pixel
           // during most clicks, and that pixel starts the reorder drag or
           // the window drag and cancels a tap.
@@ -546,18 +533,11 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
             onPointerDown: (event) {
               final onClose = _closePressed;
               _closePressed = false;
-              if (!onClose && event.buttons == kPrimaryMouseButton) {
-                setState(() => _pressed = true);
-                if (!widget.isActive) {
-                  widget.onSelect();
-                }
+              if (!onClose &&
+                  event.buttons == kPrimaryMouseButton &&
+                  !widget.isActive) {
+                widget.onSelect();
               }
-            },
-            onPointerUp: (_) {
-              if (_pressed) setState(() => _pressed = false);
-            },
-            onPointerCancel: (_) {
-              if (_pressed) setState(() => _pressed = false);
             },
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,

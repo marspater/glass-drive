@@ -190,6 +190,55 @@ void main() {
     },
   );
 
+  test(
+    'a forced fix on a video with no thumbnail yet makes one from it',
+    () async {
+      upsertFiles(db, [
+        {
+          'id': 'v_new',
+          'name': 'New.mp4',
+          'rel_path': 'New.mp4',
+          'mime_type': 'video/mp4',
+          'duration_ms': 20000,
+        },
+      ]);
+      File(p.join(mountDir, 'New.mp4')).writeAsStringSync('video');
+      bridge.onSampleVideoFrames = (videoPath, destPath, positions) {
+        File(destPath).writeAsStringSync('frame');
+        return const VideoFrameSampleResult(
+          success: true,
+          bestScore: 0.2, // even a dull frame beats a blank card
+          phash: 3,
+          timestampMs: 5000,
+        );
+      };
+
+      // Background scoring never touches a video without a thumbnail.
+      await waitForTasks(
+        await svc.queueThumbnailQualityScan(fileIds: ['v_new']),
+      );
+      expect(bridge.sampledVideoFrameCalls, isEmpty);
+
+      final forced = await svc.queueThumbnailQualityScan(
+        fileIds: ['v_new'],
+        force: true,
+      );
+      await waitForTasks(forced);
+      expect(File(p.join(thumbsDir, 'v_new.jpg')).readAsStringSync(), 'frame');
+      expect(forced.single.resume['outcome'], thumbFixReplaced);
+      expect(bridge.scoredThumbnailPaths, isEmpty);
+      expect(updatedThumbs, contains('v_new'));
+      expect(
+        db
+            .select(
+              "SELECT thumb_status FROM file_local WHERE file_id = 'v_new'",
+            )
+            .single['thumb_status'],
+        'ok',
+      );
+    },
+  );
+
   test('a forced fix replaces a thumbnail whose score passes', () async {
     upsertFiles(db, [
       {

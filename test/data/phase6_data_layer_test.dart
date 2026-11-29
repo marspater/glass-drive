@@ -342,11 +342,7 @@ void main() {
         expect(byRating.files.first.id, 'f_2');
 
         final byCreated = await service.queryFiles(
-          const FileQuery(
-            scope: LibraryScope.allFiles,
-            sort: VideoSort.createdDesc,
-            foldersFirst: false,
-          ),
+          const FileQuery(scope: LibraryScope.allFiles, foldersFirst: false),
         );
         expect(byCreated.files.first.id, 'f_img');
 

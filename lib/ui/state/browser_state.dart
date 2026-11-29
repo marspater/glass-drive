@@ -110,6 +110,7 @@ class BrowserState extends ChangeNotifier {
   String? _resultViewKey;
   GalleryViewMode _viewMode = GalleryViewMode.grid;
   HeaderModifiedFilter _modifiedFilter = HeaderModifiedFilter.any;
+  HeaderModifiedFilter _addedFilter = HeaderModifiedFilter.any;
   bool _disposed = false;
 
   final List<FileQuery> _backStack = <FileQuery>[];
@@ -179,6 +180,7 @@ class BrowserState extends ChangeNotifier {
       ..cardMinWidth.value = cardMinWidth.value
       .._viewMode = _viewMode
       .._modifiedFilter = _modifiedFilter
+      .._addedFilter = _addedFilter
       .._detailsOpen = _detailsOpen
       .._gridCrossAxisCount = _gridCrossAxisCount
       ..scrollOffsets.addAll(scrollOffsets);
@@ -195,6 +197,9 @@ class BrowserState extends ChangeNotifier {
   GalleryViewMode get viewMode => _viewMode;
   FileKindFilter get kindFilter => _query.kind;
   HeaderModifiedFilter get modifiedFilter => _modifiedFilter;
+  HeaderModifiedFilter get addedFilter => _addedFilter;
+  DurationFilter get durationFilter => _query.duration;
+  QualityFilter get qualityFilter => _query.quality;
 
   /// The docked details panel shows while something is selected, unless the
   /// user closed it ([closeDetails]); [showDetails] opens it again.
@@ -848,6 +853,34 @@ class BrowserState extends ChangeNotifier {
     _query = after == null
         ? _query.copyWith(clearModifiedAfter: true, offset: 0)
         : _query.copyWith(modifiedAfter: after, offset: 0);
+    unawaited(requery());
+  }
+
+  /// The header's Added chip: when files reached Drive.
+  void setAddedFilter(HeaderModifiedFilter filter, {DateTime? now}) {
+    if (_addedFilter == filter &&
+        (filter != HeaderModifiedFilter.any || _query.addedAfter == null)) {
+      return;
+    }
+    _addedFilter = filter;
+    final after = modifiedAfterFor(filter, now ?? DateTime.now());
+    _query = after == null
+        ? _query.copyWith(clearAddedAfter: true, offset: 0)
+        : _query.copyWith(addedAfter: after, offset: 0);
+    unawaited(requery());
+  }
+
+  /// The header's Length chip.
+  void setDurationFilter(DurationFilter filter) {
+    if (_query.duration == filter) return;
+    _query = _query.copyWith(duration: filter, offset: 0);
+    unawaited(requery());
+  }
+
+  /// The header's Quality chip.
+  void setQualityFilter(QualityFilter filter) {
+    if (_query.quality == filter) return;
+    _query = _query.copyWith(quality: filter, offset: 0);
     unawaited(requery());
   }
 

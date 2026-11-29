@@ -456,6 +456,22 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
+  Future<bool> moveToTrash(String path) async {
+    if (!_useNativePlatformViews || path.isEmpty) return false;
+    try {
+      return await _methodChannel.invokeMethod<bool>(
+            'moveToTrash',
+            <String, dynamic>{'path': path},
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
   Future<bool> openUrl(String url) async {
     if (!_useNativePlatformViews || url.isEmpty) return false;
     try {

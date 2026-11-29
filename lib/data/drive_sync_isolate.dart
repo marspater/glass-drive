@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -115,38 +117,67 @@ Future<void> runDriveSyncInIsolate({
   bool fetchThumbnails = true,
   required void Function(SyncStatus status) onStatus,
   void Function(Isolate isolate)? onIsolateSpawned,
+  @visibleForTesting void Function(SendPort statusPort)? entryForTest,
 }) async {
   final receivePort = ReceivePort();
   final doneCompleter = Completer<void>();
+  String? crash;
 
   final sub = receivePort.listen((message) {
-    if (message is Map<String, dynamic>) {
-      final status = _statusFromMap(message);
-      onStatus(status);
-      if (!status.running && !doneCompleter.isCompleted) {
+    if (doneCompleter.isCompleted) return;
+    switch (message) {
+      case final Map<String, dynamic> map:
+        final status = _statusFromMap(map);
+        onStatus(status);
+        if (!status.running) doneCompleter.complete();
+      // An uncaught error in the isolate: [error, stack] as strings.
+      case [final String error, final String? stack]:
+        crash = error;
+        AppLogger.instance.error(
+          'DriveSync',
+          'Sync isolate crashed',
+          error,
+          stack == null ? null : StackTrace.fromString(stack),
+        );
+      case null:
+        // Exited without a final status (crash, kill, OOM): end the run with
+        // an error so the UI never sits on "Syncing" forever.
+        onStatus(
+          syncErrorStatus(
+            'Sync stopped unexpectedly${crash == null ? '' : ': $crash'}',
+            remoteName: remoteName,
+            quiet: quiet,
+          ),
+        );
         doneCompleter.complete();
-      }
-    } else if (message == null && !doneCompleter.isCompleted) {
-      doneCompleter.complete();
     }
   });
 
   try {
-    final isolate = await Isolate.spawn(
-      _syncIsolateEntry,
-      _SyncIsolateArgs(
-        sendPort: receivePort.sendPort,
-        dbPath: dbPath,
-        thumbsDirPath: thumbsDirPath,
-        rcloneConfPath: rcloneConfPath,
-        remoteName: remoteName,
-        thumbSyncConcurrency: thumbSyncConcurrency.clamp(4, 24),
-        retryFailed: retryFailed,
-        quiet: quiet,
-        fetchThumbnails: fetchThumbnails,
-      ),
-      onExit: receivePort.sendPort,
+    final args = _SyncIsolateArgs(
+      sendPort: receivePort.sendPort,
+      dbPath: dbPath,
+      thumbsDirPath: thumbsDirPath,
+      rcloneConfPath: rcloneConfPath,
+      remoteName: remoteName,
+      thumbSyncConcurrency: thumbSyncConcurrency.clamp(4, 24),
+      retryFailed: retryFailed,
+      quiet: quiet,
+      fetchThumbnails: fetchThumbnails,
     );
+    final isolate = entryForTest == null
+        ? await Isolate.spawn(
+            _syncIsolateEntry,
+            args,
+            onError: receivePort.sendPort,
+            onExit: receivePort.sendPort,
+          )
+        : await Isolate.spawn(
+            entryForTest,
+            receivePort.sendPort,
+            onError: receivePort.sendPort,
+            onExit: receivePort.sendPort,
+          );
     onIsolateSpawned?.call(isolate);
     await doneCompleter.future;
   } finally {

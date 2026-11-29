@@ -393,6 +393,10 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                     mountStatus: mount,
                                     stats: stats,
                                     quota: controller.driveQuota,
+                                    storageCollapsed:
+                                        controller.storageCollapsed,
+                                    onToggleStorage:
+                                        controller.toggleStorageCollapsed,
                                     onOpenAnalytics: () =>
                                         controller.selectWorkspaceSection(
                                           WorkspaceSection.analytics,
@@ -1316,6 +1320,8 @@ class _SidebarFooter extends StatelessWidget {
     required this.mountStatus,
     required this.stats,
     required this.quota,
+    required this.storageCollapsed,
+    required this.onToggleStorage,
     required this.onOpenAnalytics,
     required this.onOpenSettings,
   });
@@ -1324,6 +1330,8 @@ class _SidebarFooter extends StatelessWidget {
   final MountStatus? mountStatus;
   final LibraryStats? stats;
   final DriveStorageQuota? quota;
+  final bool storageCollapsed;
+  final VoidCallback onToggleStorage;
   final VoidCallback onOpenAnalytics;
   final VoidCallback onOpenSettings;
 
@@ -1358,14 +1366,41 @@ class _SidebarFooter extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _SidebarStorageMeter(
-            palette: palette,
-            quota: quota,
-            lastSync: stats?.lastSync,
-            onTap: onOpenAnalytics,
+          GlassPressable(
+            key: const Key('sidebar_storage_toggle'),
+            semanticLabel: storageCollapsed ? 'Show storage' : 'Hide storage',
+            excludeChildSemantics: true,
+            borderRadius: GlassRadii.small,
+            onTap: onToggleStorage,
+            builder: (context, hovered, _) => Padding(
+              padding: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _SectionLabel(label: 'Storage', palette: palette),
+                  ),
+                  Icon(
+                    storageCollapsed
+                        ? Icons.chevron_right_rounded
+                        : Icons.expand_more_rounded,
+                    size: GlassControl.iconCaption,
+                    color: hovered ? palette.textPrimary : palette.textTertiary,
+                  ),
+                ],
+              ),
+            ),
           ),
-          const SizedBox(height: GlassSpace.xsPlus),
-          if (stats != null)
+          const SizedBox(height: GlassSpace.xs),
+          if (!storageCollapsed) ...<Widget>[
+            _SidebarStorageMeter(
+              palette: palette,
+              quota: quota,
+              lastSync: stats?.lastSync,
+              onTap: onOpenAnalytics,
+            ),
+            const SizedBox(height: GlassSpace.xsPlus),
+          ],
+          if (stats != null && !storageCollapsed)
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 GlassSpace.xs,

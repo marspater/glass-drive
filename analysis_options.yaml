@@ -22,3 +22,8 @@ linter:
     unawaited_futures: true
     unnecessary_lambdas: true
     use_build_context_synchronously: true
+    # Stability guards: runtime NoSuchMethod, swallowed errors in finally.
+    avoid_dynamic_calls: true
+    control_flow_in_finally: true
+    empty_catches: true
+    throw_in_finally: true

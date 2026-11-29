@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/tasks/task_models.dart';
 import 'index_writer.dart';
@@ -229,12 +230,14 @@ class UploadService {
   /// index, in-flight uploads and earlier items of this batch), trashes what
   /// "replace" answers name, and queues one upload task per kept item.
   /// Returns [] when the resolver cancels; throws [StateError] when uploads
-  /// into the folder are refused.
+  /// into the folder are refused. With [moveSources], each source goes to the
+  /// Trash once its upload is verified.
   Future<List<TaskRecord>> plan(
     List<String> localPaths,
     String destFolderId,
-    UploadConflictResolver resolver,
-  ) => _serializePlan<List<TaskRecord>>(const <TaskRecord>[], () async {
+    UploadConflictResolver resolver, {
+    bool moveSources = false,
+  }) => _serializePlan<List<TaskRecord>>(const <TaskRecord>[], () async {
     final refused = refusal(destFolderId);
     if (refused != null) throw StateError(refused);
     final destRel = destFolderId == _rootId
@@ -411,6 +414,7 @@ class UploadService {
                     destRelPath: destRel,
                     settings: s,
                     size: isFolder || st.size < 0 ? 0 : st.size,
+                    moveSource: moveSources,
                   ),
                   // In the args so a restart still knows what to put back.
                   'replaced': ?replaced[name.toLowerCase()],
@@ -503,6 +507,12 @@ class UploadService {
     if (ended.isEmpty) return;
     for (final t in ended) {
       _watched.remove(t.id);
+      if (t.state == TaskState.failed) {
+        AppLogger.instance.warn(
+          'UploadService',
+          'Upload of "${t.args['name']}" failed: ${t.error}',
+        );
+      }
       if (t.state == TaskState.done) {
         _landing[t.id] = (t, _now());
         final txId = t.args['replacementTxId'];

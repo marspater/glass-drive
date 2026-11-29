@@ -539,8 +539,9 @@ class GlassPill extends StatelessWidget {
   /// how destructive secondary actions read.
   final Color? tint;
 
-  /// False when a shared selection highlight sits behind the pill, so
-  /// [active] only colours the content.
+  /// False when the container draws the selection and hover surfaces behind
+  /// the pill (segmented control): [active] only colours the content, and
+  /// the pill paints no surface of its own, hovered or not.
   final bool activeFill;
 
   /// A real action, so a null [onTap] dims it and announces it disabled.
@@ -643,7 +644,7 @@ class GlassPill extends StatelessWidget {
         } else if (isActive && activeFill) {
           fill = palette.accentSoft;
           border = palette.accentBorder;
-        } else if (borderless && !hovered) {
+        } else if (!activeFill || (borderless && !hovered)) {
           fill = Colors.transparent;
           border = Colors.transparent;
         } else {
@@ -745,7 +746,7 @@ class GlassSegmentOption<T> {
   final Key? key;
 }
 
-/// Unified Liquid Glass segmented control with a sliding spring selection
+/// Unified Liquid Glass segmented control with a sliding selection
 /// indicator, concentric inner radius (`r = 8`), and Left/Right/Home/End
 /// keys that select the next segment and move keyboard focus onto it.
 ///
@@ -774,6 +775,9 @@ class GlassSegmentedControl<T> extends StatefulWidget {
 
 class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
   final List<FocusNode> _nodes = <FocusNode>[];
+
+  /// Segment under the pointer: it gets a full-slot hover surface.
+  int? _hovered;
 
   int get _selectedIndex =>
       widget.options.indexWhere((o) => o.value == widget.selected);
@@ -850,6 +854,29 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
     final segments = Stack(
       alignment: Alignment.center,
       children: <Widget>[
+        // One surface per state, each the full slot: hover never stacks a
+        // second, content-sized capsule inside the selection.
+        Positioned.fill(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              for (var i = 0; i < options.length; i++)
+                Expanded(
+                  child: _hovered == i && i != selectedIndex
+                      ? DecoratedBox(
+                          key: const Key('glass_segment_hover'),
+                          decoration: ShapeDecoration(
+                            color: palette.controlHoverSurface,
+                            shape: RoundedSuperellipseBorder(
+                              borderRadius: BorderRadius.circular(innerRadius),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+            ],
+          ),
+        ),
         if (selectedIndex >= 0)
           Positioned.fill(
             child: AnimatedAlign(
@@ -857,7 +884,8 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
               // settling a slide already running.
               key: ValueKey<bool>(reduced),
               duration: reduced ? Duration.zero : GlassMotion.slow,
-              curve: GlassMotion.springSoft,
+              // Keep the full-width highlight within the strip at either end.
+              curve: GlassMotion.standard,
               alignment: Alignment(alignX, 0),
               child: FractionallySizedBox(
                 widthFactor: 1 / options.length,
@@ -881,20 +909,26 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
           children: <Widget>[
             for (var i = 0; i < options.length; i++)
               Expanded(
-                child: GlassPill(
-                  key: options[i].key,
-                  icon: options[i].icon,
-                  label: options[i].label,
-                  tooltip: options[i].tooltip,
-                  semanticLabel: options[i].semanticLabel,
-                  active: i == selectedIndex,
-                  activeFill: false,
-                  borderless: true,
-                  chip: widget.compact,
-                  radius: innerRadius,
-                  focusNode: _nodes[i],
-                  skipTraversal: i != tabStop,
-                  onTap: () => widget.onChanged(options[i].value),
+                child: MouseRegion(
+                  onEnter: (_) => setState(() => _hovered = i),
+                  onExit: (_) {
+                    if (_hovered == i) setState(() => _hovered = null);
+                  },
+                  child: GlassPill(
+                    key: options[i].key,
+                    icon: options[i].icon,
+                    label: options[i].label,
+                    tooltip: options[i].tooltip,
+                    semanticLabel: options[i].semanticLabel,
+                    active: i == selectedIndex,
+                    activeFill: false,
+                    borderless: true,
+                    chip: widget.compact,
+                    radius: innerRadius,
+                    focusNode: _nodes[i],
+                    skipTraversal: i != tabStop,
+                    onTap: () => widget.onChanged(options[i].value),
+                  ),
                 ),
               ),
           ],

@@ -6,6 +6,7 @@ import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/index_writer.dart';
 import 'package:drive_glass/data/library_database.dart';
+import 'package:drive_glass/data/path_utils.dart' show isValidThumbnailBytes;
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/thumbnail_fetcher.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
@@ -187,6 +188,77 @@ void main() {
     await runner.run(task('v2', link: false), _Ctx());
     expect(requests, isEmpty);
     expect(state('v2'), ('failed', 'm-v2'));
+  });
+
+  test('PNG, GIF and WebP thumbnails are kept; truncated ones are not', () {
+    const pngSig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    const iend = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
+    final png = [...pngSig, ...List.filled(64, 1), ...iend];
+    final gif = [...ascii.encode('GIF89a'), ...List.filled(64, 1), 0x3B];
+    final body = [...ascii.encode('WEBP'), ...List.filled(60, 1)];
+    final n = body.length;
+    final webp = [
+      ...ascii.encode('RIFF'),
+      n & 0xFF,
+      (n >> 8) & 0xFF,
+      (n >> 16) & 0xFF,
+      n >> 24,
+      ...body,
+    ];
+    for (final ok in [_jpeg, png, gif, webp]) {
+      expect(isValidThumbnailBytes(ok), isTrue);
+      expect(isValidThumbnailBytes(ok.sublist(0, ok.length - 3)), isFalse);
+    }
+    expect(isValidThumbnailBytes(List.filled(300, 1)), isFalse);
+  });
+
+  test(
+    'a PNG thumbnail (an image with transparency) lands like a JPEG',
+    () async {
+      final png = [
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+        ...List.filled(300, 2),
+        0x49,
+        0x45,
+        0x4E,
+        0x44,
+        0xAE,
+        0x42,
+        0x60,
+        0x82,
+      ];
+      thumbAnswer = (_) async => http.Response.bytes(png, 200);
+      await runner.run(task('i1'), _Ctx());
+      expect(File(p.join(thumbs, 'i1.jpg')).readAsBytesSync(), png);
+      expect(state('i1'), ('ok', 'm-i1'));
+    },
+  );
+
+  test('image thumbnails failed by the old JPEG-only check retry once', () {
+    upsertFiles(db, [
+      {'id': 'png', 'name': 'a.png', 'mime_type': 'image/png'},
+      {'id': 'vid', 'name': 'b.mp4', 'mime_type': 'video/mp4'},
+    ]);
+    upsertThumbStates(db, [('png', 'failed', 'm'), ('vid', 'failed', 'm')]);
+    final lib = LibraryDatabase(
+      dbPath: p.join(tmp.path, 'library.db'),
+      thumbsDirPath: thumbs,
+    );
+    addTearDown(lib.close);
+    lib.initialize();
+    expect(state('png').$1, 'pending');
+    expect(state('vid').$1, 'failed');
+    // Once only: a later failure stays failed.
+    upsertThumbStates(db, [('png', 'failed', 'm')]);
+    lib.initialize();
+    expect(state('png').$1, 'failed');
   });
 
   test('a bad answer marks failed (with modTime) and is not retried', () async {

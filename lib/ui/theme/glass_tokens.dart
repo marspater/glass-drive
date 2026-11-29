@@ -285,9 +285,8 @@ abstract final class GlassControl {
   /// footer; clamped to half the space when even that does not fit.
   static const double sidebarListMinHeight = 96.0;
 
-  /// Browser tab pill bounds.
-  static const double tabMinWidth = 108.0;
-  static const double tabMaxWidth = 210.0;
+  /// Browser tab pills share one width; longer titles end in an ellipsis.
+  static const double tabWidth = 160.0;
   static const double tabMinHeight = 28.0;
 
   /// Inactive tab fill, as a share of the control surface's own alpha.

@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/services/drive_library_service.dart';
 import '../core/tasks/task_models.dart';
@@ -61,6 +64,7 @@ Map<String, Object?> uploadArgs({
   required String destRelPath,
   required RcloneBackendSettings settings,
   int size = 0,
+  bool moveSource = false,
 }) => {
   'op': isFolder ? 'uploadFolder' : 'uploadFile',
   'src': src,
@@ -69,7 +73,107 @@ Map<String, Object?> uploadArgs({
   'destRelPath': destRelPath,
   'remote': _remoteOf(settings),
   'size': size,
+  // Dropped items move: the source goes to the Trash once Drive has it.
+  if (moveSource) 'moveSource': true,
 };
+
+/// A plain file. Dart lists named pipes and sockets as [File]s, and opening
+/// a pipe blocks until a writer appears; rclone skips both, so do we.
+bool _isRegular(File f) => FileSystemEntity.isFileSync(f.path);
+
+/// One local file as a move compares it with Drive.
+/// [changedUs] is the inode change time: a replaced file, or one whose
+/// mtime was set back, cannot keep it.
+typedef LocalDigest = ({int size, int modifiedMs, int changedUs, String md5});
+
+/// Size, modification time and (with [hash]) MD5 of [src], keyed '' for a
+/// file or by relative path under a folder. Null when [src] is gone or holds
+/// a link, which an upload skips and a move therefore cannot prove.
+Map<String, LocalDigest>? localDigests(String src, {bool hash = true}) {
+  LocalDigest digest(File f) {
+    final st = f.statSync();
+    var md5Hex = '';
+    if (hash) {
+      final sink = _DigestSink();
+      final input = md5.startChunkedConversion(sink);
+      final raf = f.openSync();
+      try {
+        final buf = Uint8List(1 << 20);
+        for (var n = raf.readIntoSync(buf); n > 0; n = raf.readIntoSync(buf)) {
+          input.add(Uint8List.sublistView(buf, 0, n));
+        }
+      } finally {
+        raf.closeSync();
+      }
+      input.close();
+      md5Hex = sink.value.toString();
+    }
+    return (
+      size: st.size,
+      modifiedMs: st.modified.millisecondsSinceEpoch,
+      changedUs: st.changed.microsecondsSinceEpoch,
+      md5: md5Hex,
+    );
+  }
+
+  try {
+    switch (FileSystemEntity.typeSync(src, followLinks: false)) {
+      case FileSystemEntityType.file:
+        return {'': digest(File(src))};
+      case FileSystemEntityType.directory:
+        final out = <String, LocalDigest>{};
+        for (final e in Directory(
+          src,
+        ).listSync(recursive: true, followLinks: false)) {
+          if (e is Link) return null;
+          if (e is File && _isRegular(e)) {
+            out[p.relative(e.path, from: src)] = digest(e);
+          }
+        }
+        return out;
+      default:
+        return null;
+    }
+  } on FileSystemException {
+    return null;
+  }
+}
+
+class _DigestSink implements Sink<Digest> {
+  late Digest value;
+  @override
+  void add(Digest data) => value = data;
+  @override
+  void close() {}
+}
+
+/// Reads one byte of [src] (or of every file under it) so the File Provider
+/// downloads iCloud placeholders. The rclone mount runs from launchd, where
+/// macOS refuses that download with EDEADLK ("resource deadlock avoided");
+/// this app may trigger it. Returns how many files were placeholders.
+int materializeLocalSource(String src) {
+  var touched = 0;
+  void touch(File f) {
+    final raf = f.openSync();
+    try {
+      raf.readSync(1);
+      touched++;
+    } finally {
+      raf.closeSync();
+    }
+  }
+
+  if (FileSystemEntity.isDirectorySync(src)) {
+    for (final e in Directory(
+      src,
+    ).listSync(recursive: true, followLinks: false)) {
+      if (e is File && _isRegular(e)) touch(e);
+    }
+  } else {
+    if (_isRegular(File(src))) touch(File(src));
+  }
+  return touched;
+}
 
 final _driveId = RegExp(r'^[A-Za-z0-9_-]+$');
 
@@ -117,7 +221,21 @@ class TransferRunner implements TaskRunner {
   final DriveLibraryService? legacy;
   final Duration pollInterval;
 
+  /// Moves a dropped upload's verified source to the Trash. Set by the app.
+  Future<void> Function(String path)? trashSource;
+
+  /// Told when a dropped upload's source stays because Drive's copy could
+  /// not be proven identical: the move became a copy. Set by the app.
+  void Function(String path)? sourceKept;
+
+  /// Downloads cloud placeholders under a source before rclone reads it.
+  /// Replaceable in tests.
+  Future<void> Function(String src) materialize = (src) =>
+      Isolate.run(() => materializeLocalSource(src));
+
   final _progress = <int, TransferProgress>{};
+  // Cancel signals for uploads waiting on a cloud placeholder download.
+  final _materializing = <int, Completer<void>>{};
   final _jobs = <int, RcJob>{};
   final _reattached = <int>{};
   // dst paths of runs in flight. Case-insensitive like the default APFS
@@ -141,7 +259,7 @@ class TransferRunner implements TaskRunner {
         if (path != null) _claimed.add(path);
         try {
           await _poll(client!, t, ctx);
-          return await _checkUploaded(client, t);
+          return await _finishUpload(client, t, ctx);
         } catch (_) {
           _claimed.remove(path);
           _cleanup(t);
@@ -170,6 +288,7 @@ class TransferRunner implements TaskRunner {
 
   @override
   Future<void> cancel(TaskRecord t) async {
+    _materializing.remove(t.id)?.complete();
     final job = _jobs[t.id];
     if (job != null) {
       await _stop(job);
@@ -189,13 +308,17 @@ class TransferRunner implements TaskRunner {
         await client.isAvailable()) {
       final st = await client.jobStatus(jobId);
       if (st != null && st.executeId == executeId) {
-        if (!st.finished) {
+        // An unverified move would trash its source, so it finishes in run,
+        // where the verified checkpoint is saved first.
+        final unverifiedMove =
+            t.args['moveSource'] == true && t.resume['verified'] != true;
+        if (!st.finished || (st.success && unverifiedMove)) {
           _reattached.add(t.id);
           return TaskState.running;
         }
         if (st.success) {
           try {
-            await _checkUploaded(client, t);
+            await _finishUpload(client, t);
             return TaskState.done;
           } on TaskError catch (e) {
             if (e.retryable) return TaskState.paused; // rc hiccup: ask later
@@ -300,6 +423,29 @@ class TransferRunner implements TaskRunner {
         throw TaskError('"$name" already exists in the destination folder');
       }
     }
+    if (FileSystemEntity.typeSync(src) == FileSystemEntityType.notFound) {
+      // A move verified and trashed just before the app (and rclone) quit.
+      if (a['moveSource'] == true && t.resume['verified'] == true) return;
+      throw TaskError('"$name" no longer exists on this Mac');
+    }
+    if (ctx.isCancelled) throw const TaskError('Stopped');
+    final stopped = _materializing[t.id] = Completer<void>();
+    try {
+      // shortcut: a read stuck in File Provider cannot be interrupted, so
+      // Cancel abandons it (its isolate ends when the read returns) instead
+      // of holding the task slot until then.
+      final read = materialize(src)..ignore();
+      await Future.any([read, stopped.future]);
+    } on FileSystemException catch (e) {
+      throw TaskError(
+        'Could not read "$name" on this Mac'
+        '${e.osError == null ? '' : ': ${e.osError!.message}'}',
+        retryable: true,
+      );
+    } finally {
+      _materializing.remove(t.id);
+    }
+    if (ctx.isCancelled) throw const TaskError('Stopped');
     final folder = a['op'] == 'uploadFolder';
     await _start(
       client,
@@ -316,7 +462,111 @@ class TransferRunner implements TaskRunner {
             },
       config: {'IgnoreExisting': true},
     );
-    if (retry) await _checkUploaded(client, t);
+    // IgnoreExisting reports success on a skipped name: a move checks always.
+    if (retry || a['moveSource'] == true) await _finishUpload(client, t, ctx);
+  }
+
+  /// Checks an upload landed and, for a dropped item, moves the source to the
+  /// Trash. The source stays put unless [_sameContentOnDrive] proves it.
+  Future<void> _finishUpload(
+    RcloneRcClient client,
+    TaskRecord t, [
+    TaskContext? ctx,
+  ]) async {
+    final src = t.args['src'];
+    final trash = trashSource;
+    final move = t.args['moveSource'] == true && src is String && trash != null;
+    // Verified and trashed by a run the app quit after: already finished.
+    if (move &&
+        t.resume['verified'] == true &&
+        FileSystemEntity.typeSync(src) == FileSystemEntityType.notFound) {
+      return;
+    }
+    await _checkUploaded(client, t);
+    if (!move) return;
+    if (!await _sameContentOnDrive(client, t)) {
+      AppLogger.instance.warn(
+        'TransferRunner',
+        'Kept "$src": Drive does not hold the same content for every file',
+      );
+      sourceKept?.call(src);
+      return;
+    }
+    // Cancel during verification still means stop: keep the source.
+    if (ctx?.isCancelled ?? false) throw const TaskError('Stopped');
+    ctx?.saveResume({...t.resume, 'verified': true});
+    try {
+      await trash(src);
+    } catch (e) {
+      // The upload is done either way; the source simply stays.
+      AppLogger.instance.warn('TransferRunner', 'Could not trash "$src"', e);
+    }
+  }
+
+  /// Whether Drive holds exactly what is at the source now: every local file
+  /// by MD5, no links (rclone skips them), and nothing added or changed
+  /// while hashing. Anything it cannot prove is false, so the source stays.
+  Future<bool> _sameContentOnDrive(RcloneRcClient client, TaskRecord t) async {
+    final a = t.args;
+    final name = a['name']! as String, src = a['src']! as String;
+    final folder = a['op'] == 'uploadFolder';
+    final dstFs = driveFolderFs(
+      a['remote']! as String,
+      a['destFolderId']! as String,
+    );
+    final local = await Isolate.run(() => localDigests(src));
+    if (local == null || local.isEmpty) return false;
+    const hash = {
+      'showHash': true,
+      'hashTypes': ['md5'],
+    };
+    final Map<String, Object?> remote;
+    try {
+      if (folder) {
+        final res = await client.call('operations/list', {
+          'fs': '$dstFs$name',
+          'remote': '',
+          'opt': {'recurse': true, 'filesOnly': true, ...hash},
+        }, const Duration(minutes: 5));
+        remote = {
+          for (final i in (res['list'] as List?) ?? const [])
+            if (i is Map) '${i['Path']}': _md5Of(i),
+        };
+      } else {
+        final st = await client.call('operations/stat', {
+          'fs': dstFs,
+          'remote': name,
+          'opt': hash,
+        });
+        remote = {'': _md5Of(st['item'])};
+      }
+    } on RcException {
+      return false;
+    }
+    for (final MapEntry(:key, :value) in local.entries) {
+      final md5 = remote[key];
+      if (md5 is! String || md5.toLowerCase() != value.md5) return false;
+    }
+    // Edited, replaced or added since hashing began: what would be trashed
+    // is not what was checked.
+    final now = await Isolate.run(() => localDigests(src, hash: false));
+    if (now == null || now.length != local.length) return false;
+    for (final MapEntry(:key, :value) in now.entries) {
+      final was = local[key];
+      if (was == null ||
+          was.size != value.size ||
+          was.modifiedMs != value.modifiedMs ||
+          was.changedUs != value.changedUs) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static Object? _md5Of(Object? item) {
+    if (item is! Map) return null;
+    final hashes = item['Hashes'];
+    return hashes is Map ? hashes['md5'] : null;
   }
 
   /// IgnoreExisting skips a taken name without an error, so a retry (which
@@ -372,7 +622,8 @@ class TransferRunner implements TaskRunner {
           for (final e in Directory(
             src,
           ).listSync(recursive: true, followLinks: false))
-            if (e is File) p.relative(e.path, from: src): e.lengthSync(),
+            if (e is File && _isRegular(e))
+              p.relative(e.path, from: src): e.lengthSync(),
         },
       );
     } on FileSystemException {

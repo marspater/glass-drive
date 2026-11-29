@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
+
 import 'index_writer.dart';
 import 'library_database.dart';
 import 'path_utils.dart';
@@ -59,6 +61,30 @@ class OpRow {
       error = r['error'] as String?,
       createdAt = r['created_at'] as int,
       _payload = jsonDecode(r['payload'] as String) as Map<String, dynamic>;
+
+  /// Null for a row this build cannot read: a kind or state from a newer
+  /// build, or a damaged payload. Launch skips it instead of failing on it
+  /// every time.
+  static OpRow? tryRead(Row r) {
+    final Object? payload;
+    try {
+      payload = jsonDecode(r['payload'] as String? ?? '');
+    } on FormatException {
+      return null;
+    }
+    if ((r['kind'], r['state'], r['file_id'], payload)
+        case (
+          final String kind,
+          final String state,
+          String _,
+          {'before': Map<String, dynamic> _, 'after': Map<String, dynamic> _},
+        )
+        when OpKind.values.asNameMap().containsKey(kind) &&
+            OpState.values.any((v) => v.db == state)) {
+      return OpRow._(r);
+    }
+    return null;
+  }
 
   final int id;
   final OpKind kind;
@@ -245,7 +271,7 @@ class OperationJournal {
       'SELECT * FROM operations WHERE state IN (?, ?) AND id <= COALESCE(?, id) ORDER BY id',
       [OpState.pending.db, OpState.appliedLocal.db, upTo],
     ))
-      OpRow._(r),
+      ?_readable(r),
   ];
 
   /// Every op belonging to [batchId], settled or not, oldest first.
@@ -255,8 +281,19 @@ class OperationJournal {
       'AND id <= COALESCE(?, id) ORDER BY id',
       [batchId, upTo],
     ))
-      OpRow._(r),
+      ?_readable(r),
   ];
+
+  OpRow? _readable(Row r) {
+    final op = OpRow.tryRead(r);
+    if (op == null) {
+      AppLogger.instance.warn(
+        'OperationJournal',
+        'Skipped unreadable operation ${r['id']} (kind ${r['kind']})',
+      );
+    }
+    return op;
+  }
 
   /// The newest op id, or 0 when there is none.
   int maxId() =>

@@ -629,13 +629,17 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
                           )
                         : null,
                   ),
-                  Text(
-                    option.label,
-                    style: GlassText.body(
-                      weight: option == widget.currentSort
-                          ? FontWeight.w600
-                          : FontWeight.w400,
-                      color: palette.textPrimary,
+                  Flexible(
+                    child: Text(
+                      option.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GlassText.body(
+                        weight: option == widget.currentSort
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: palette.textPrimary,
+                      ),
                     ),
                   ),
                 ],

@@ -57,9 +57,14 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
   @override
   void didUpdateWidget(covariant GlassOverlayScrollbar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
+    final controllerChanged = oldWidget.controller != widget.controller;
+    if (controllerChanged) {
       oldWidget.controller.removeListener(_syncFromController);
       widget.controller.addListener(_syncFromController);
+    }
+    if (controllerChanged ||
+        oldWidget.padding.vertical != widget.padding.vertical ||
+        oldWidget.minThumbLength != widget.minThumbLength) {
       _syncFromController(showThumb: false);
     }
   }
@@ -75,31 +80,39 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
     if (!mounted || !widget.controller.hasClients) return;
     final pos = widget.controller.position;
     if (!pos.hasPixels || !pos.hasContentDimensions) return;
+    _updateMetrics(pos, showThumb: showThumb);
+  }
 
-    final nextPixels = pos.pixels;
-    final nextMax = pos.maxScrollExtent;
-    final nextViewport = pos.viewportDimension;
-    final changed =
-        (nextPixels - _scrollPixels).abs() > 0.25 ||
-        (nextMax - _maxScrollExtent).abs() > 0.25 ||
-        (nextViewport - _viewportDimension).abs() > 0.25;
+  bool _hasTrack(double extent, double viewport) =>
+      extent > 0.5 &&
+      viewport - widget.padding.vertical > widget.minThumbLength;
 
-    if (!changed && !showThumb) return;
-
-    setState(() {
-      _scrollPixels = nextPixels;
-      _maxScrollExtent = nextMax;
-      _viewportDimension = nextViewport;
-      if (showThumb && nextMax > 0.5) {
-        _visible = true;
-      } else if (nextMax <= 0.5) {
-        _visible = false;
-      }
-    });
-
-    if (showThumb && nextMax > 0.5) {
-      _scheduleAutoFade();
+  void _updateMetrics(ScrollMetrics metrics, {required bool showThumb}) {
+    final hasTrack = _hasTrack(
+      metrics.maxScrollExtent,
+      metrics.viewportDimension,
+    );
+    final shouldShow = hasTrack && showThumb;
+    final nextVisible = hasTrack && (shouldShow || _visible);
+    if ((metrics.pixels - _scrollPixels).abs() > 0.25 ||
+        (metrics.maxScrollExtent - _maxScrollExtent).abs() > 0.25 ||
+        (metrics.viewportDimension - _viewportDimension).abs() > 0.25 ||
+        nextVisible != _visible ||
+        (!hasTrack && (_hovered || _dragging))) {
+      setState(() {
+        _scrollPixels = metrics.pixels;
+        _maxScrollExtent = metrics.maxScrollExtent;
+        _viewportDimension = metrics.viewportDimension;
+        _visible = nextVisible;
+        // Removing the MouseRegion does not emit onExit.
+        if (!hasTrack) {
+          _hovered = false;
+          _dragging = false;
+        }
+      });
     }
+    if (!hasTrack) _fadeTimer?.cancel();
+    if (shouldShow) _scheduleAutoFade();
   }
 
   void _scheduleAutoFade() {
@@ -113,32 +126,19 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
 
   bool _handleScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0) return false;
-    final metrics = notification.metrics;
-    final canScroll = metrics.maxScrollExtent > 0.5;
-    final shouldShow =
-        canScroll &&
-        (notification is ScrollUpdateNotification ||
-            notification is ScrollStartNotification ||
-            notification is OverscrollNotification);
+    _updateMetrics(
+      notification.metrics,
+      showThumb:
+          notification is ScrollUpdateNotification ||
+          notification is ScrollStartNotification ||
+          notification is OverscrollNotification,
+    );
+    return false;
+  }
 
-    if ((metrics.pixels - _scrollPixels).abs() > 0.25 ||
-        (metrics.maxScrollExtent - _maxScrollExtent).abs() > 0.25 ||
-        (metrics.viewportDimension - _viewportDimension).abs() > 0.25 ||
-        (shouldShow && !_visible)) {
-      setState(() {
-        _scrollPixels = metrics.pixels;
-        _maxScrollExtent = metrics.maxScrollExtent;
-        _viewportDimension = metrics.viewportDimension;
-        if (shouldShow) {
-          _visible = true;
-        } else if (!canScroll) {
-          _visible = false;
-        }
-      });
-    }
-
-    if (shouldShow) {
-      _scheduleAutoFade();
+  bool _handleMetricsNotification(ScrollMetricsNotification notification) {
+    if (notification.depth == 0) {
+      _updateMetrics(notification.metrics, showThumb: false);
     }
     return false;
   }
@@ -178,15 +178,18 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final reduced = MotionScope.isReduced(context);
-    final canScroll = _maxScrollExtent > 0.5 && _viewportDimension > 0.5;
+    final hasTrack = _hasTrack(_maxScrollExtent, _viewportDimension);
     final expanded = _hovered || _dragging;
 
     return NotificationListener<ScrollNotification>(
       onNotification: _handleScrollNotification,
       child: Stack(
         children: <Widget>[
-          widget.child,
-          if (canScroll)
+          NotificationListener<ScrollMetricsNotification>(
+            onNotification: _handleMetricsNotification,
+            child: widget.child,
+          ),
+          if (hasTrack)
             Positioned(
               top: widget.padding.top,
               bottom: widget.padding.bottom,

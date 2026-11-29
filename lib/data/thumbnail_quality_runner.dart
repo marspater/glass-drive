@@ -82,7 +82,12 @@ class ThumbnailQualityRunner implements TaskRunner {
 
     final thumbPath = p.join(thumbsDirPath, '$fileId.jpg');
     final thumbFile = File(thumbPath);
-    if (!thumbFile.existsSync()) return;
+    // A user-requested fix samples the video even when the score passes: the
+    // score cannot see every studio intro. With no thumbnail yet (a fresh
+    // upload Drive has not rendered), it makes one from the video.
+    final force = t.args['force'] == true;
+    final hasThumb = thumbFile.existsSync();
+    if (!hasThumb && !force) return;
 
     final db = _conn();
     final row = withSqliteBusyRetry(
@@ -95,22 +100,23 @@ class ThumbnailQualityRunner implements TaskRunner {
 
     if (ctx.isCancelled) throw const TaskError('Cancelled');
 
-    final score = await hostBridge.scoreThumbnail(thumbPath);
-    if (score == null) return;
-
-    _saveQuality(
-      db,
-      fileId: fileId,
-      score: score.score,
-      phash: score.phash,
-      status: 'ok',
-    );
+    var baseline = 0.0;
+    var isBad = true;
+    if (hasThumb) {
+      final score = await hostBridge.scoreThumbnail(thumbPath);
+      if (score == null) return;
+      _saveQuality(
+        db,
+        fileId: fileId,
+        score: score.score,
+        phash: score.phash,
+        status: 'ok',
+      );
+      baseline = score.score;
+      isBad = score.isBad || score.score < badThumbnailScoreThreshold;
+    }
     ctx.progress(0.5);
 
-    final isBad = score.isBad || score.score < badThumbnailScoreThreshold;
-    // A user-requested fix samples the video even when the score passes: the
-    // score cannot see every studio intro.
-    final force = t.args['force'] == true;
     final mimeType = (row['mime_type'] as String?) ?? '';
     if ((!isBad && !force) || !mimeType.startsWith('video/')) {
       ctx.progress(1.0);
@@ -146,7 +152,8 @@ class ThumbnailQualityRunner implements TaskRunner {
       if (sampled.success &&
           !sampled.unsupported &&
           tmpFile.existsSync() &&
-          (sampled.bestScore > score.score ||
+          (!hasThumb ||
+              sampled.bestScore > baseline ||
               (force && sampled.bestScore >= badThumbnailScoreThreshold))) {
         await tmpFile.rename(thumbPath);
         _saveQuality(
@@ -160,7 +167,8 @@ class ThumbnailQualityRunner implements TaskRunner {
         onThumbnailUpdated?.call(fileId);
         ctx.saveResume(const <String, Object?>{'outcome': thumbFixReplaced});
       } else {
-        // Unsupported container or no better frame: keep the Drive thumbnail.
+        // Unsupported container or no better frame: keep the Drive thumbnail
+        // (or none, until Drive renders one).
         _deleteIfExists(tmpFile);
         ctx.saveResume(<String, Object?>{
           'outcome': sampled.success ? thumbFixKept : thumbFixUnreadable,

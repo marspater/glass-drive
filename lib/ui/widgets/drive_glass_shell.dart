@@ -3080,9 +3080,15 @@ class _PaneHeader extends StatelessWidget {
       pendingChanges: c.pendingIds.length,
       type: HeaderTypeFilter.values.byName(c.kindFilter.name),
       modified: c.modifiedFilter,
+      added: c.addedFilter,
+      duration: c.durationFilter,
+      quality: c.qualityFilter,
       onTypeChanged: (t) =>
           c.setKindFilter(FileKindFilter.values.byName(t.name)),
       onModifiedChanged: c.setModifiedFilter,
+      onAddedChanged: c.setAddedFilter,
+      onDurationChanged: c.setDurationFilter,
+      onQualityChanged: c.setQualityFilter,
     );
   }
 }

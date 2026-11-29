@@ -219,19 +219,20 @@ void main() {
     },
   );
 
-  test('analytics and snapshots are read off the calling isolate', () async {
+  test('analytics and snapshot reads yield before completing', () async {
     upsertFiles(db, [
       {'id': 'f1', 'name': 'A.mp4', 'mime_type': 'video/mp4', 'size': 7},
     ]);
     StorageAnalyticsService(db)
         .recordDailySnapshot(now: DateTime.utc(2026, 1, 5));
-    // Synchronous reads complete within the next timer tick; an isolate cannot.
+    // A synchronous result can settle in the microtask queue. An isolate reply
+    // arrives as an event, even when it races a zero-delay timer.
     var settled = 0;
     final report = svc.getStorageAnalytics();
     final snaps = svc.getStorageSnapshots();
     unawaited(report.then((_) => settled++));
     unawaited(snaps.then((_) => settled++));
-    await Future<void>.delayed(Duration.zero);
+    await Future<void>.microtask(() {});
     expect(settled, 0);
     expect((await report).totalBytes, 7);
     expect((await snaps).single.label, '2026-01-05');

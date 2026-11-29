@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/models/drive_models.dart' show DurationFilter, QualityFilter;
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
@@ -47,11 +48,17 @@ class MainPaneHeader extends StatelessWidget {
     required this.itemCount,
     required this.onTypeChanged,
     required this.onModifiedChanged,
+    this.onAddedChanged,
+    this.onDurationChanged,
+    this.onQualityChanged,
     this.status = HeaderSyncStatus.synced,
     this.lastSynced,
     this.pendingChanges = 0,
     this.type = HeaderTypeFilter.all,
     this.modified = HeaderModifiedFilter.any,
+    this.added = HeaderModifiedFilter.any,
+    this.duration = DurationFilter.any,
+    this.quality = QualityFilter.any,
     this.now,
   });
 
@@ -65,6 +72,15 @@ class MainPaneHeader extends StatelessWidget {
   final HeaderModifiedFilter modified;
   final ValueChanged<HeaderTypeFilter> onTypeChanged;
   final ValueChanged<HeaderModifiedFilter> onModifiedChanged;
+
+  /// When files reached Drive, their length and their resolution. A chip
+  /// shows only with its callback.
+  final HeaderModifiedFilter added;
+  final DurationFilter duration;
+  final QualityFilter quality;
+  final ValueChanged<HeaderModifiedFilter>? onAddedChanged;
+  final ValueChanged<DurationFilter>? onDurationChanged;
+  final ValueChanged<QualityFilter>? onQualityChanged;
 
   /// Clock override for tests.
   final DateTime? now;
@@ -154,7 +170,11 @@ class MainPaneHeader extends StatelessWidget {
     final palette = DriveGlassPalette.of(context);
     final reduced = MotionScope.isReduced(context);
     final filtered =
-        type != HeaderTypeFilter.all || modified != HeaderModifiedFilter.any;
+        type != HeaderTypeFilter.all ||
+        modified != HeaderModifiedFilter.any ||
+        added != HeaderModifiedFilter.any ||
+        duration != DurationFilter.any ||
+        quality != QualityFilter.any;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -248,6 +268,9 @@ class MainPaneHeader extends StatelessWidget {
               onTap: () {
                 onTypeChanged(HeaderTypeFilter.all);
                 onModifiedChanged(HeaderModifiedFilter.any);
+                onAddedChanged?.call(HeaderModifiedFilter.any);
+                onDurationChanged?.call(DurationFilter.any);
+                onQualityChanged?.call(QualityFilter.any);
               },
             ),
             _menuChip<HeaderTypeFilter>(
@@ -272,6 +295,43 @@ class MainPaneHeader extends StatelessWidget {
               ],
               onSelected: onModifiedChanged,
             ),
+            if (onAddedChanged case final onAdded?)
+              _menuChip<HeaderModifiedFilter>(
+                key: const Key('chip_added'),
+                label: added == HeaderModifiedFilter.any
+                    ? 'Added'
+                    : 'Added: ${added.label}',
+                active: added != HeaderModifiedFilter.any,
+                current: added,
+                options: <(HeaderModifiedFilter, String)>[
+                  for (final m in HeaderModifiedFilter.values) (m, m.label),
+                ],
+                onSelected: onAdded,
+              ),
+            if (onDurationChanged case final onDuration?)
+              _menuChip<DurationFilter>(
+                key: const Key('chip_length'),
+                label: duration == DurationFilter.any
+                    ? 'Length'
+                    : duration.label,
+                active: duration != DurationFilter.any,
+                current: duration,
+                options: <(DurationFilter, String)>[
+                  for (final d in DurationFilter.values) (d, d.label),
+                ],
+                onSelected: onDuration,
+              ),
+            if (onQualityChanged case final onQuality?)
+              _menuChip<QualityFilter>(
+                key: const Key('chip_quality'),
+                label: quality == QualityFilter.any ? 'Quality' : quality.label,
+                active: quality != QualityFilter.any,
+                current: quality,
+                options: <(QualityFilter, String)>[
+                  for (final q in QualityFilter.values) (q, q.label),
+                ],
+                onSelected: onQuality,
+              ),
           ],
         ),
       ],

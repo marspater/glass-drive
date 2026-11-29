@@ -128,6 +128,32 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
            : (() async => (await chooseUploadItems()).firstOrNull) {
     _browsers.add(BrowserState(this));
     activeBrowser = ValueNotifier<BrowserState>(_browsers.first);
+    uploadTransfers
+      ?..trashSource = _trashMovedSource
+      ..sourceKept = _keptMovedSource;
+  }
+
+  /// A move whose Drive copy could not be proven identical keeps its source.
+  void _keptMovedSource(String path) {
+    if (_disposed) return;
+    showToast(
+      'Uploaded “${p.basename(path)}”; the original was kept because Drive’s '
+      'copy could not be verified',
+    );
+  }
+
+  /// Sends a moved upload's source to the Trash (recoverable there); says so
+  /// when it has to stay.
+  Future<void> _trashMovedSource(String path) async {
+    if (await hostBridge.moveToTrash(path)) return;
+    AppLogger.instance.warn('GalleryController', 'Could not trash "$path"');
+    if (!_disposed) {
+      showToast(
+        'Uploaded “${p.basename(path)}”, but the original could not be moved '
+        'to the Trash',
+        isError: true,
+      );
+    }
   }
 
   final ThemeMode? _initialThemeMode;
@@ -502,7 +528,33 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _syncStatus.phase == SyncPhase.error;
   }
 
-  bool get showHud => showSyncInHud || _transfers.isNotEmpty;
+  /// Transfers that were running when the user closed the HUD: they keep
+  /// running, unshown, until they end or need attention.
+  final Set<int> _hudDismissed = <int>{};
+
+  /// Hidden by the HUD's close button: still running or waiting, or paused
+  /// by the user. A failure or an interruption shows it again.
+  bool isHudDismissed(TaskRecord t) =>
+      _hudDismissed.contains(t.id) &&
+      (t.state == TaskState.running ||
+          t.state == TaskState.queued ||
+          t.state == TaskState.retrying ||
+          (t.state == TaskState.paused && t.error == null));
+
+  bool get showHud =>
+      showSyncInHud || _transfers.values.any((t) => !isHudDismissed(t));
+
+  /// The HUD's close button: clears what is over, hides what is running.
+  void dismissHud() {
+    // First: clearing notifies the HUD, which must already see these hidden.
+    _hudDismissed.addAll(_transfers.keys);
+    clearFinishedTasks();
+    if (showSyncInHud && !_syncStatus.running) {
+      dismissSyncBanner();
+    } else {
+      _notify();
+    }
+  }
 
   // ---- browsers (tabs) ----
 
@@ -643,8 +695,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final created = BrowserState(
       this,
       id: restored.id,
-      // The Modified chip is not restored, so neither is its date filter.
-      initialQuery: restored.query.copyWith(clearModifiedAfter: true),
+      // The Modified and Added chips are not restored, so neither are their
+      // date filters.
+      initialQuery: restored.query.copyWith(
+        clearModifiedAfter: true,
+        clearAddedAfter: true,
+      ),
       backStack: restored.backStack,
       forwardStack: restored.forwardStack,
       scrollOffset: restored.scrollOffset,
@@ -675,7 +731,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           BrowserState(
             this,
             id: tab.id,
-            initialQuery: tab.query.copyWith(clearModifiedAfter: true),
+            initialQuery: tab.query.copyWith(
+              clearModifiedAfter: true,
+              clearAddedAfter: true,
+            ),
             backStack: tab.backStack,
             forwardStack: tab.forwardStack,
             scrollOffset: tab.scrollOffset,
@@ -755,7 +814,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _droppedFilesSub = hostBridge.droppedFilesStream.listen((paths) {
       if (_disposed) return;
       unawaited(
-        handleDroppedFiles(paths).catchError((Object e) {
+        // A drop moves: each source goes to the Trash once Drive has it.
+        handleDroppedFiles(paths, move: true).catchError((Object e) {
           if (!_disposed) {
             showToast('Could not add the dropped files: $e', isError: true);
           }
@@ -1106,6 +1166,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void toggleSidebarCollapsed() => setSidebarCollapsed(!_sidebarCollapsed);
+
+  bool get storageCollapsed => _uiPreferences.storageCollapsed;
+
+  /// Folds the sidebar's storage meter away, or back.
+  void toggleStorageCollapsed() {
+    _uiPreferences = _uiPreferences.copyWith(
+      storageCollapsed: !storageCollapsed,
+    );
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
 
   void setPreviewPanelOpen(bool open) {
     if (_previewPanelOpen == open) return;
@@ -2499,7 +2570,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return true;
   }
 
-  Future<void> handleDroppedFiles(List<String> paths) async {
+  /// Uploads [paths] from outside the mount (re-links ones inside it). With
+  /// [move], each source is moved to the Trash after its upload is verified.
+  Future<void> handleDroppedFiles(
+    List<String> paths, {
+    bool move = false,
+  }) async {
     // Exact paths: macOS names may end in whitespace.
     final clean = paths
         .where((path) => path.trim().isNotEmpty)
@@ -2534,7 +2610,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
     if (externalPaths.isEmpty) return;
     // Same path as the toolbar Upload: refusal, conflicts, task progress.
-    if (uploads != null) return uploadItems(paths: externalPaths);
+    if (uploads != null) {
+      return uploadItems(paths: externalPaths, move: move);
+    }
 
     final mounted = await mountController.ensureMounted();
     await refreshMountStatus();
@@ -2814,6 +2892,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
+  /// Clears every task that is over or waiting on the user, not just the rows
+  /// on screen: failed and interrupted ones (cancelled, so a Replace upload
+  /// still restores the original it trashed), cancelled rows and history.
+  /// Running and queued work is left alone.
+  void clearFinishedTasks() {
+    taskCentre.batch(() {
+      for (final t in [...taskCentre.live]) {
+        if (t.state == TaskState.paused && t.error != null) {
+          taskCentre.cancel(t.id);
+        }
+      }
+    });
+    _transfers.removeWhere((_, t) => t.state.isTerminal);
+    taskCentre.clearFinished();
+  }
+
   /// Resumes a failed or paused download, or queues a new one. A running or
   /// queued download of the same file is left as it is.
   bool _enqueueDownload(DriveFile video) {
@@ -2881,6 +2975,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _transfers[t.id] = t;
     }
     _previousTransferStates.removeWhere((id, _) => !_transfers.containsKey(id));
+    _hudDismissed.retainAll(_transfers.keys);
     // Thumbnail tasks churn by the thousand: react only to transfers. Byte
     // progress reaches [transferTicks] only; rows and states reach chrome.
     final shape = Object.hashAll([
@@ -3655,7 +3750,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Uploads [paths] (default: asks with the open panel) into [destFolderId]
   /// (default: the folder shown). Refused per [UploadService.refusal].
-  Future<void> uploadItems({List<String>? paths, String? destFolderId}) async {
+  Future<void> uploadItems({
+    List<String>? paths,
+    String? destFolderId,
+    bool move = false,
+  }) async {
     final up = uploads;
     final b = browser;
     final dest = destFolderId ?? b.currentFolderId;
@@ -3673,10 +3772,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         chosen,
         dest,
         (c) => resolveUploadConflict(c, dest),
+        moveSources: move,
       );
       if (tasks.isNotEmpty) {
         showToast(
-          'Uploading ${_count(tasks.length, '“${tasks.first.args['name']}”')}',
+          '${move ? 'Moving' : 'Uploading'} '
+          '${_count(tasks.length, '“${tasks.first.args['name']}”')}'
+          '${move ? ' to Drive' : ''}',
         );
       }
     } catch (e) {

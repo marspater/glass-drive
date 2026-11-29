@@ -7,6 +7,7 @@ import 'package:drive_glass/data/task_store.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
+import 'package:drive_glass/ui/widgets/task_panel.dart' show isThumbnailTask;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -217,7 +218,7 @@ void main() {
     expect(centre.live, isEmpty);
   });
 
-  testWidgets('HUD Clear drops cancelled rows and keeps paused downloads', (
+  testWidgets('HUD Clear drops cancelled and failed rows, keeps the rest', (
     tester,
   ) async {
     await pumpShell(tester);
@@ -227,17 +228,66 @@ void main() {
     await settle(tester);
     centre.cancel(a.id);
     centre.pause(c.id);
+    downloads.fail(b.id, const TaskError('boom'));
+    final d = download('d');
     await settle(tester);
     expect(c.state, TaskState.paused);
     expect(find.text('Cancelled'), findsOneWidget);
+    expect(find.text('boom'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('hud_clear_downloads_button')));
     await settle(tester);
 
     expect(find.text('Cancelled'), findsNothing);
+    expect(find.text('boom'), findsNothing);
+    expect(centre.live, isNot(contains(b)));
     expect(c.state, TaskState.paused);
-    expect(b.state, TaskState.running);
+    expect(d.state, TaskState.running);
     expect(centre.live, contains(c));
+  });
+
+  testWidgets('HUD close hides it until new work, without stopping any', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    final a = download('a');
+    final b = download('b');
+    await settle(tester);
+    downloads.fail(b.id, const TaskError('boom'));
+    await settle(tester);
+    expect(find.byKey(const Key('floating_hud_surface')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('hud_close_button')));
+    await settle(tester);
+
+    expect(find.byKey(const Key('floating_hud_surface')), findsNothing);
+    expect(controller.showHud, isFalse, reason: 'no space kept when hidden');
+    expect(a.state, TaskState.running);
+    expect(centre.live, isNot(contains(b)));
+
+    download('c');
+    await settle(tester);
+    expect(find.byKey(const Key('floating_hud_surface')), findsOneWidget);
+  });
+
+  testWidgets('a paused transfer offers no Clear, and Close hides it', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    final a = download('a');
+    await settle(tester);
+    centre.pause(a.id);
+    await settle(tester);
+    expect(a.state, TaskState.paused);
+    expect(find.byKey(const Key('floating_hud_surface')), findsOneWidget);
+    // Nothing Clear could remove: it is not offered.
+    expect(find.byKey(const Key('hud_clear_downloads_button')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('hud_close_button')));
+    await settle(tester);
+    expect(find.byKey(const Key('floating_hud_surface')), findsNothing);
+    expect(controller.showHud, isFalse);
+    expect(a.state, TaskState.paused); // closing never cancels it
   });
 
   testWidgets('panel lists sections and aggregates thumbnails', (tester) async {
@@ -307,7 +357,7 @@ void main() {
     expect(r2.state, TaskState.cancelled);
   });
 
-  testWidgets('panel Clear empties history and keeps paused tasks', (
+  testWidgets('panel Clear all empties attention and history, keeps live', (
     tester,
   ) async {
     await pumpShell(tester);
@@ -317,17 +367,40 @@ void main() {
     await settle(tester);
     centre.pause(c.id);
     downloads.complete(a.id);
+    downloads.fail(b.id, const TaskError('boom'));
+    final d = download('d');
     await settle(tester);
     await openPanel(tester);
     expect(find.byKey(Key('task_history_${a.id}')), findsOneWidget);
+    expect(find.byKey(const Key('task_section_attention')), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('task_panel_clear_history')));
+    await tester.tap(find.byKey(const Key('task_panel_clear_all')));
     await settle(tester);
 
     expect(find.byKey(const Key('task_section_history')), findsNothing);
+    expect(find.byKey(const Key('task_section_attention')), findsNothing);
+    expect(find.byKey(const Key('task_panel')), findsOneWidget);
     expect(c.state, TaskState.paused);
-    expect(b.state, TaskState.running);
+    expect(d.state, TaskState.running);
     expect(await centre.history(), isEmpty);
+  });
+
+  testWidgets('panel Clear all closes the panel once nothing is left', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    final a = download('a');
+    thumb('t1'); // background work does not hold the panel open
+    await settle(tester);
+    downloads.fail(a.id, const TaskError('boom'));
+    await settle(tester);
+    await openPanel(tester);
+
+    await tester.tap(find.byKey(const Key('task_panel_clear_all')));
+    await settle(tester);
+
+    expect(find.byKey(const Key('task_panel')), findsNothing);
+    expect(centre.live.where((t) => !isThumbnailTask(t)), isEmpty);
   });
 
   testWidgets('Option-Command-T toggles the panel; Escape closes it', (
