@@ -35,11 +35,11 @@ class LiquidGlassStyle {
 
   /// Blur for the flat interior's own pass: with the light blur every
   /// surface gets before the shader, it adds up to [blurSigma].
+  double get preBlurSigma =>
+      math.min(LiquidGlass._preBlur, math.max(0.0, blurSigma));
+
   double get interiorSigma => math.sqrt(
-    math.max(
-      0.0,
-      blurSigma * blurSigma - LiquidGlass._preBlur * LiquidGlass._preBlur,
-    ),
+    math.max(0.0, blurSigma * blurSigma - preBlurSigma * preBlurSigma),
   );
 
   @override
@@ -530,13 +530,13 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
     engineLayer = builder.pushBackdropFilter(
       // Glass inside glass skips the light blur too: the outer surface has
       // frosted its backdrop already.
-      shadow || nested
+      shadow || nested || style.preBlurSigma == 0
           ? optics
           : ui.ImageFilter.compose(
               outer: optics,
               inner: ui.ImageFilter.blur(
-                sigmaX: LiquidGlass._preBlur,
-                sigmaY: LiquidGlass._preBlur,
+                sigmaX: style.preBlurSigma,
+                sigmaY: style.preBlurSigma,
               ),
             ),
       blendMode: blendMode,

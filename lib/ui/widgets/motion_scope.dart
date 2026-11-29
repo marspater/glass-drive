@@ -49,6 +49,18 @@ class _SpringScaleState extends State<SpringScale>
   );
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final media = MediaQuery.maybeOf(context);
+    if ((media?.disableAnimations == true ||
+            media?.accessibleNavigation == true ||
+            GlassMotion.reduced) &&
+        _controller.isAnimating) {
+      _controller.value = widget.scale;
+    }
+  }
+
+  @override
   void didUpdateWidget(SpringScale oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scale != widget.scale) {

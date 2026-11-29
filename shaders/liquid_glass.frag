@@ -110,7 +110,13 @@ void main() {
   vec2 shift = inside.xy / max(-inside.z, 1e-3) * u_thickness;
   vec3 leaving = refract(inside, vec3(0.0, 0.0, 1.0), u_ior);
   if (dot(leaving, leaving) > 1e-6) {
-    shift += leaving.xy / max(-leaving.z, 0.08) * (u_thickness * kGap);
+    // At the critical angle the outgoing ray becomes tangent to the back
+    // face. Fade its screen-space projection before total internal
+    // reflection, instead of abruptly dropping a large displacement.
+    float exitCos = max(-leaving.z, 0.0);
+    float exitWeight = smoothstep(0.0, 0.25, exitCos);
+    shift += leaving.xy / max(exitCos, 0.08) *
+        (u_thickness * kGap * exitWeight);
   }
 
   // Scatter. The flat interior arrives already frosted (the engine blurs it
@@ -143,8 +149,11 @@ void main() {
   vec3 col = mid.rgb;
   if (dot(shift, shift) > 0.25) {
     // Dispersion: red bends a little less than green, blue a little more.
-    col.r += tap((fc + shift * 0.90)).r - at.r;
-    col.b += tap((fc + shift * 1.10)).b - at.b;
+    // These are single samples, not the scattered average. Suppress the
+    // high-frequency correction as the scattering radius grows.
+    float strength = 1.0 / (1.0 + 0.08 * scatter * scatter);
+    col.r += strength * (tap(fc + shift * 0.90).r - at.r);
+    col.b += strength * (tap(fc + shift * 1.10).b - at.b);
   }
   // The backdrop is premultiplied and may be see-through (window glass
   // behind the view): keep its alpha so the slab never turns opaque there.

@@ -106,6 +106,25 @@ void main() {
     await gesture.up();
   });
 
+  testWidgets('enabling reduced motion settles an active spring', (
+    tester,
+  ) async {
+    Widget at(double scale, bool reduced) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: MotionScope(
+          child: SpringScale(scale: scale, child: const SizedBox()),
+        ),
+      ),
+    );
+    await tester.pumpWidget(at(1, false));
+    await tester.pumpWidget(at(1.5, false));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(_scaleOf(tester, find.byType(SpringScale)), isNot(1.5));
+    await tester.pumpWidget(at(1.5, true));
+    expect(_scaleOf(tester, find.byType(SpringScale)), 1.5);
+  });
+
   testWidgets('reduced motion jumps instead of springing', (tester) async {
     GlassMotion.reduced = true;
     Widget at(double s) => MaterialApp(

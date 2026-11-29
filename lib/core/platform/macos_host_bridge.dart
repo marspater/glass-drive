@@ -600,6 +600,12 @@ class MacosHostBridge implements HostPlatformBridge {
     final ShapeBorder squircle = RoundedSuperellipseBorder(
       borderRadius: borderRadius,
     );
+    // The optical SDF, interior frost and shadow all use rounded rectangles.
+    // Keep the native fallback's superellipse, but match the shader's clip
+    // to its actual geometry.
+    final ShapeBorder opticalShape = RoundedRectangleBorder(
+      borderRadius: borderRadius,
+    );
 
     final Widget nativeGlass = AppKitView(
       key: ValueKey<String>(
@@ -655,7 +661,7 @@ class MacosHostBridge implements HostPlatformBridge {
               builder: (context, ready, content) => !ready
                   ? frost
                   : ClipPath(
-                      clipper: ShapeBorderClipper(shape: squircle),
+                      clipper: ShapeBorderClipper(shape: opticalShape),
                       child: LiquidGlassBackdrop(
                         radius: cornerRadius,
                         dark: isDark,
@@ -676,19 +682,21 @@ class MacosHostBridge implements HostPlatformBridge {
         child != null && variant != GlassVariant.sidebar && !_perfNoFrost;
     final Widget layered = ValueListenableBuilder<bool>(
       valueListenable: LiquidGlass.ready,
-      builder: (context, ready, _) => Stack(
-        fit: StackFit.passthrough,
-        children: <Widget>[
-          if (!(ready && shaderIsGlass)) Positioned.fill(child: nativeGlass),
-          ?foreground,
-        ],
+      builder: (context, ready, _) => ClipPath(
+        clipper: ShapeBorderClipper(
+          shape: ready && shaderIsGlass ? opticalShape : squircle,
+        ),
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: <Widget>[
+            if (!(ready && shaderIsGlass)) Positioned.fill(child: nativeGlass),
+            ?foreground,
+          ],
+        ),
       ),
     );
 
-    final Widget surface = ClipPath(
-      clipper: ShapeBorderClipper(shape: squircle),
-      child: layered,
-    );
+    final Widget surface = layered;
     // The sidebar is flush with the window edge and casts nothing in it.
     if (variant == GlassVariant.sidebar || _perfNoFrost) return surface;
     return ValueListenableBuilder<bool>(

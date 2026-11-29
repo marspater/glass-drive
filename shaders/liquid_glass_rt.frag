@@ -33,7 +33,7 @@ uniform float u_thickness; // slab thickness, pixels (shadow: drop offset)
 uniform float u_ior;       // index of refraction
 uniform float u_dark;      // 1 dark appearance, 0 light
 uniform float u_tint;      // base tint opacity (shadow: strength)
-uniform float u_mode;      // 0 glass, 1 tint only, 3 shadow
+uniform float u_mode;      // 0 glass, 1 tint only, 2 coordinates, 3 shadow
 uniform float u_scatter;   // back-face scatter radius, pixels
 uniform vec3 u_pointer;    // pointer x, y in texture pixels; z = strength
 uniform sampler2D u_tex;
@@ -114,6 +114,10 @@ vec3 room(vec3 dir, vec2 toPointer, float reach, float onBevel) {
 
 void main() {
   vec2 fc = FlutterFragCoord().xy;
+  if (u_mode > 1.5 && u_mode < 2.5) {
+    frag_color = vec4(fract(fc / 100.0), u_size.x / 4000.0, 1.0);
+    return;
+  }
   float d = field(fc);
 
   if (u_mode > 2.5) {
@@ -153,7 +157,7 @@ void main() {
   float scatter = across < 1.0
       ? u_scatter * mix(0.18, 0.45, across)
       : u_scatter * 0.45 *
-          (1.0 - smoothstep(0.0, 0.45 * u_scatter, depth - bevel));
+          (1.0 - smoothstep(0.0, max(0.45 * u_scatter, 1e-3), depth - bevel));
   // Smoky in dark mode, nearly clear in light: absorbed per thickness.
   vec3 absorb = mix(vec3(0.050, 0.045, 0.040), vec3(0.16, 0.14, 0.11), u_dark);
 

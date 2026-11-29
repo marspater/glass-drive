@@ -112,6 +112,18 @@ class _GlassPressableState extends State<GlassPressable>
       _hovered && widget.onTap != null ? widget.hoverScale : 1.0;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final media = MediaQuery.maybeOf(context);
+    if ((media?.disableAnimations == true ||
+            media?.accessibleNavigation == true ||
+            GlassMotion.reduced) &&
+        _scale.isAnimating) {
+      _scale.value = _pressed ? widget.pressScale : _restScale;
+    }
+  }
+
+  @override
   void didUpdateWidget(GlassPressable oldWidget) {
     super.didUpdateWidget(oldWidget);
     // Disabled mid-press: the gesture detector goes without a cancel, so
