@@ -68,10 +68,16 @@ class MacosHostBridge implements HostPlatformBridge {
       Platform.environment.containsKey('FLUTTER_TEST') ||
       WidgetsBinding.instance.runtimeType.toString().contains('Test');
 
+  /// Lets a widget test build the native views (their creation params
+  /// travel over the platform-views channel, which the test can stub).
+  @visibleForTesting
+  static bool debugForceNativePlatformViews = false;
+
   bool get _useNativePlatformViews =>
-      !kIsWeb &&
-      defaultTargetPlatform == TargetPlatform.macOS &&
-      !_isFlutterTest;
+      debugForceNativePlatformViews ||
+      (!kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.macOS &&
+          !_isFlutterTest);
 
   @override
   Future<int> getAccentColorArgb() async {

@@ -143,11 +143,23 @@ final class HostBridgePlugin: NSObject {
   private let accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
   private let accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
   let quickLookController = QuickLookPreviewController()
+  // Two lanes, four workers in all. Background repair (`sampleVideoFrames`,
+  // run by thumbnail-quality tasks) reads whole videos off the cloud mount
+  // and can stall there; the sheet the user is waiting on (`extractFrameAt`,
+  // and `scoreThumbnail`, which only reads local JPEGs) must never queue
+  // behind it.
   let thumbnailQueue: OperationQueue = {
     let queue = OperationQueue()
     queue.name = "com.driveglass.thumbnail_quality"
     queue.qualityOfService = .userInitiated
-    queue.maxConcurrentOperationCount = 4
+    queue.maxConcurrentOperationCount = 2
+    return queue
+  }()
+  let interactiveThumbnailQueue: OperationQueue = {
+    let queue = OperationQueue()
+    queue.name = "com.driveglass.thumbnail_interactive"
+    queue.qualityOfService = .userInitiated
+    queue.maxConcurrentOperationCount = 2
     return queue
   }()
   private var isDisposed = false
@@ -184,6 +196,7 @@ final class HostBridgePlugin: NSObject {
     guard !isDisposed else { return }
     isDisposed = true
     thumbnailQueue.cancelAllOperations()
+    interactiveThumbnailQueue.cancelAllOperations()
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
     accentP3EventChannel.setStreamHandler(nil)
@@ -516,7 +529,7 @@ final class HostBridgePlugin: NSObject {
         result(FlutterError(code: "INVALID_ARGS", message: "Missing path", details: nil))
         return
       }
-      thumbnailQueue.addOperation {
+      interactiveThumbnailQueue.addOperation {
         let scored = ThumbnailQuality.scoreThumbnail(atPath: path).toDictionary()
         DispatchQueue.main.async {
           result(scored)
@@ -560,7 +573,7 @@ final class HostBridgePlugin: NSObject {
         return
       }
       let timestampMs = (args["timestampMs"] as? NSNumber)?.intValue ?? 0
-      thumbnailQueue.addOperation {
+      interactiveThumbnailQueue.addOperation {
         let extracted = ThumbnailQuality.extractFrameAt(
           videoPath: videoPath,
           timestampMs: timestampMs,

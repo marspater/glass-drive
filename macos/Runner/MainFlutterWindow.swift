@@ -18,7 +18,11 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   private let trafficLightButtonPitch: CGFloat = 20.0
 
   override func awakeFromNib() {
-    guard AppDelegate.acquireBackendOwnership() else {
+    // The XCTest host is this app: it must not take the lock from, or quit
+    // because of, a Glass Drive the developer has open. Without the lock it
+    // also never stops the backend on quit.
+    let underXCTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    guard underXCTest || AppDelegate.acquireBackendOwnership() else {
       let alert = NSAlert()
       alert.messageText = "Glass Drive backend is unavailable"
       alert.informativeText = "Quit the other Glass Drive build before opening this one. If no other build is running, check access to the DriveGallery application support directory."

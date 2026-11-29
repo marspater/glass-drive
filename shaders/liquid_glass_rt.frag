@@ -37,7 +37,7 @@ uniform float u_mode;      // 0 glass, 1 tint only, 2 coordinates, 3 shadow
 uniform float u_scatter;   // back-face scatter radius, pixels
 uniform vec3 u_pointer;    // pointer x, y in texture pixels; z = strength
 uniform vec4 u_tint_color; // tokenized tint RGB + active flag (a > 0.5)
-uniform float u_specular_ambient; // room ambient; <= 0 uses the built-in default
+uniform float u_specular_ambient; // room ambient; negative uses the built-in default
 uniform sampler2D u_tex;
 
 out vec4 frag_color;
@@ -97,7 +97,7 @@ float schlick(float cosTheta, float f0) {
 // and the pointer as a low lamp. The boxes are wide, as windows are, so the
 // bevel carries a band of light and not a pinpoint.
 vec3 room(vec3 dir, vec2 toPointer, float reach, float onBevel) {
-  float ambientBase = u_specular_ambient > 0.0 ? u_specular_ambient : mix(0.55, 0.14, u_dark);
+  float ambientBase = u_specular_ambient >= 0.0 ? u_specular_ambient : mix(0.55, 0.14, u_dark);
   float ambient = ambientBase * (0.55 + 0.45 * clamp(-dir.y, 0.0, 1.0));
   float key = 11.0 *
       pow(max(dot(dir, normalize(vec3(-0.45, -0.80, 0.75))), 0.0), 9.0);

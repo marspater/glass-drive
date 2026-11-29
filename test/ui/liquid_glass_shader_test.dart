@@ -1,10 +1,13 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:drive_glass/core/platform/host_platform_bridge.dart';
 import 'package:drive_glass/core/platform/liquid_glass.dart';
+import 'package:drive_glass/core/platform/macos_host_bridge.dart';
+import 'package:drive_glass/ui/theme/glass_tokens.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -100,7 +103,7 @@ ui.FragmentShader _configure(
   double mode = 0,
   double thickness = 30,
   Color? tintColor,
-  double specularAmbient = 0,
+  double specularAmbient = -1,
 }) {
   final values = <double>[
     _w.toDouble(),
@@ -142,7 +145,7 @@ Future<ByteData> _render(
   bool shadow = false,
   double mode = 0,
   Color? tintColor,
-  double specularAmbient = 0,
+  double specularAmbient = -1,
 }) async {
   final sharp = await _backdrop();
   final soft = await _filterInput(sharp, bevel: 18);
@@ -384,6 +387,61 @@ void main() {
       );
     });
 
+    testWidgets('Reduce Motion clears the pointer lamp and stops its frames', (
+      tester,
+    ) async {
+      await load(tester);
+      addTearDown(() {
+        GlassMotion.reduced = false;
+        LiquidGlass.clearPointersForTest();
+      });
+      GlassMotion.reduced = false;
+      LiquidGlass.clearPointersForTest();
+      await tester.pumpWidget(
+        const Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              width: 200,
+              height: 100,
+              child: LiquidGlassBackdrop(
+                radius: 12,
+                dark: true,
+                style: LiquidGlassStyle(tint: 0.5),
+                child: SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final viewId = tester.view.viewId;
+      final at = tester.getCenter(find.byType(LiquidGlassBackdrop));
+      PointerEvent hover(Offset p) =>
+          PointerHoverEvent(viewId: viewId, position: p);
+
+      // Control: with motion on, a pointer over the glass lights it.
+      LiquidGlass.handlePointerForTest(hover(at));
+      expect(LiquidGlass.hasPointerForView(viewId), isTrue);
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      await tester.pump();
+
+      // Reduce Motion: the lamp goes, with one frame to repaint without it.
+      GlassMotion.reduced = true;
+      LiquidGlass.handlePointerForTest(hover(at + const Offset(4, 0)));
+      expect(LiquidGlass.hasPointerForView(viewId), isFalse);
+      expect(tester.binding.hasScheduledFrame, isTrue);
+      await tester.pump();
+
+      // Then pointer motion is ignored and schedules nothing.
+      for (var dx = 0.0; dx < 20; dx += 5) {
+        LiquidGlass.handlePointerForTest(hover(at + Offset(dx, 2)));
+      }
+      expect(LiquidGlass.hasPointerForView(viewId), isFalse);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a faded adaptive surface still paints its shadow', (
       tester,
     ) async {
@@ -427,6 +485,85 @@ void main() {
       expect(red(2, 2), 255);
       expect(tester.takeException(), isNull);
     });
+  });
+
+  testWidgets('buildGlassSurface hands the spec to the native sidebar view', (
+    tester,
+  ) async {
+    final created = <Map<Object?, Object?>>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+      call,
+    ) async {
+      if (call.method == 'create') {
+        final args = call.arguments as Map<Object?, Object?>;
+        final params = args['params']! as Uint8List;
+        created.add(<Object?, Object?>{
+          'viewType': args['viewType'],
+          ...(const StandardMessageCodec().decodeMessage(
+                ByteData.sublistView(params),
+              )!
+              as Map<Object?, Object?>),
+        });
+      }
+      return null;
+    });
+    MacosHostBridge.debugForceNativePlatformViews = true;
+    addTearDown(() {
+      MacosHostBridge.debugForceNativePlatformViews = false;
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+    });
+    final bridge = MacosHostBridge();
+
+    for (final highContrast in <bool>[false, true]) {
+      created.clear();
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(highContrast: highContrast),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Center(
+              child: SizedBox(
+                width: 240,
+                height: 400,
+                child: KeyedSubtree(
+                  key: ValueKey<bool>(highContrast),
+                  child: bridge.buildGlassSurface(
+                    variant: GlassVariant.sidebar,
+                    borderRadius: BorderRadius.circular(18),
+                    brightness: Brightness.dark,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final spec = GlassMaterialSpec.resolve(
+        variant: GlassVariant.sidebar,
+        brightness: Brightness.dark,
+        highContrast: highContrast,
+      );
+      expect(created, hasLength(1), reason: 'high contrast $highContrast');
+      final params = created.single;
+      expect(params['viewType'], 'drive_glass/glass_surface');
+      expect(params['variant'], 'sidebar');
+      expect(params['cornerRadius'], 18.0);
+      expect(params['brightness'], 'dark');
+      expect(params['elevated'], false);
+      expect(params['highContrast'], highContrast);
+      expect(params['tintR'], spec.tintColor.r);
+      expect(params['tintG'], spec.tintColor.g);
+      expect(params['tintB'], spec.tintColor.b);
+      expect(params['tintA'], spec.nativeTintOpacity);
+      // The sidebar shows the bare material unless high contrast asks for a
+      // wash.
+      expect(params['tintA'], highContrast ? spec.tintOpacity : 0.0);
+    }
+    expect(tester.takeException(), isNull);
   });
 }
 
@@ -476,18 +613,43 @@ Future<void> _check(WidgetTester tester, String tag, String asset) async {
       );
       final i = (centre.dy.round() * _w + centre.dx.round()) * 4;
       expect(tinted.getUint8(i + 2), greaterThan(dark.getUint8(i + 2) + 20));
-      // The spec's ambient (0.14 dark) reproduces the built-in default.
-      final specAmbient = await _render(
-        program,
-        dark: true,
-        name: '${tag}_spec_ambient',
-        specularAmbient: 0.14,
-      );
-      for (var k = 0; k < dark.lengthInBytes; k++) {
-        if (specAmbient.getUint8(k) != dark.getUint8(k)) {
-          fail('specularAmbient 0.14 differs from the default at byte $k');
+      // The spec's ambient (0.14 dark, 0.55 light) reproduces the built-in
+      // default exactly, and 0 is honoured rather than read as "unset".
+      for (final (isDark, ambient) in <(bool, double)>[
+        (true, 0.14),
+        (false, 0.55),
+      ]) {
+        final base = isDark ? dark : light;
+        final specAmbient = await _render(
+          program,
+          dark: isDark,
+          name: '${tag}_spec_ambient_${isDark ? 'dark' : 'light'}',
+          specularAmbient: ambient,
+        );
+        for (var k = 0; k < base.lengthInBytes; k++) {
+          if (specAmbient.getUint8(k) != base.getUint8(k)) {
+            fail('specularAmbient $ambient differs from the default at byte $k');
+          }
         }
       }
+      final noAmbient = await _render(
+        program,
+        dark: false,
+        name: '${tag}_no_ambient',
+        specularAmbient: 0,
+      );
+      // No ambient mirrored: the slab as a whole comes out darker.
+      double slabLum(ByteData px) {
+        var sum = 0.0;
+        for (var y = _rect.top + 1; y < _rect.bottom - 1; y += 3) {
+          for (var x = _rect.left + 1; x < _rect.right - 1; x += 3) {
+            sum += lum(px, x, y);
+          }
+        }
+        return sum;
+      }
+
+      expect(slabLum(noAmbient), lessThan(slabLum(light) - 1));
       // The top bevel catches the key light somewhere along its curve:
       // brighter than the flat slab below it.
       var bevelPeak = 0.0;

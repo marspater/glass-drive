@@ -774,8 +774,8 @@ class _LiquidGlassLayer extends BackdropFilterLayer {
       ..setFloat(18, tintColor?.g ?? 0.0)
       ..setFloat(19, tintColor?.b ?? 0.0)
       ..setFloat(20, tintColor == null ? 0.0 : 1.0)
-      // 0 selects the shaders' built-in ambient.
-      ..setFloat(21, shadow ? 0.0 : (style.specularAmbient ?? 0.0));
+      // Negative selects the shaders' built-in ambient; 0 is a real value.
+      ..setFloat(21, shadow ? -1.0 : (style.specularAmbient ?? -1.0));
     if (!ui.ImageFilter.isShaderFilterSupported) {
       engineLayer = null;
       if (shadow && !rect.isEmpty) {
