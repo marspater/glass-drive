@@ -82,6 +82,15 @@ class FileDetailsPanel extends StatefulWidget {
   final VoidCallback? onToggleGenericFolderArt;
   final VoidCallback? onClose;
 
+  /// Panel width; the shell reserves it (plus gutters) when docked.
+  static const double width = 300;
+
+  /// Width of the label column in the detail rows.
+  static const double _labelWidth = 88;
+
+  /// Preview aspect: a little taller than 16:9 so portrait art reads.
+  static const double _previewAspect = 16 / 10;
+
   @override
   State<FileDetailsPanel> createState() => _FileDetailsPanelState();
 }
@@ -130,7 +139,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
     final palette = DriveGlassPalette.of(context);
     final item = widget.item;
     return SizedBox(
-      width: 300,
+      width: FileDetailsPanel.width,
       child: GlassSurface(
         key: const Key('file_details_panel'),
         hostBridge: widget.hostBridge,
@@ -192,7 +201,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                     ),
                   ),
                   child: AspectRatio(
-                    aspectRatio: 16 / 10,
+                    aspectRatio: FileDetailsPanel._previewAspect,
                     child: widget.preview,
                   ),
                 ),
@@ -274,8 +283,8 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                           label: widget.useGenericFolderArt
                               ? 'Use Thumbnail Mosaic'
                               : 'Use Generic Artwork',
-                          active: widget.useGenericFolderArt,
-                          action: true,
+                          // An action whose label names the other mode, not a
+                          // selection: `active` would announce "not selected".
                           onTap: widget.onToggleGenericFolderArt,
                         ),
                     ],
@@ -330,6 +339,11 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
       );
     }
     return Focus(
+      // Clicking away commits, as in Finder; Esc and Return already left
+      // editing by the time focus goes.
+      onFocusChange: (focused) {
+        if (!focused && _editing && mounted) _commit();
+      },
       onKeyEvent: (_, event) {
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.escape) {
@@ -380,7 +394,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               SizedBox(
-                width: 88,
+                width: FileDetailsPanel._labelWidth,
                 child: Text(
                   label,
                   style: GlassText.callout(color: palette.textTertiary),

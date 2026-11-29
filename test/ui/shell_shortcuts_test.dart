@@ -8,6 +8,7 @@ import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/bulk_rename_dialog.dart';
+import 'package:drive_glass/ui/widgets/conflict_dialog.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/settings_sheet.dart';
 import 'package:flutter/services.dart';
@@ -344,6 +345,52 @@ void main() {
 
     expect(find.byKey(const Key('conflict_dialog')), findsNothing);
     expect(identical(tester.state(find.byType(SettingsSheet)), settings), isTrue);
+  });
+
+  testWidgets('a conflict dialog fading out cannot answer the next prompt', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    unawaited(c.resolveConflict(conflictFor('a.mov')));
+    await tester.pumpAndSettle();
+    var secondDone = false;
+    final second = c.resolveConflict(conflictFor('b.mov'));
+    unawaited(second.then((_) => secondDone = true));
+    await tester.pumpAndSettle();
+
+    final outgoing = tester.widget<ConflictDialog>(find.byType(ConflictDialog));
+    await tester.tap(find.byKey(const Key('conflict_replace')));
+    await tester.pump(const Duration(milliseconds: 16));
+    // The first dialog is still on screen fading out; a late click on it
+    // carries its own request and must be ignored.
+    outgoing.onChoose(ConflictDialogAction.replace, false);
+    outgoing.onCancel();
+    await tester.pumpAndSettle();
+    expect(secondDone, isFalse);
+    expect(find.text('"b.mov" already exists'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('conflict_skip')));
+    await tester.pumpAndSettle();
+    expect(await second, (action: ConflictAction.skip, applyToAll: false));
+  });
+
+  testWidgets('a workspace view fading out takes no pointer or focus', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.app.selectWorkspaceSection(WorkspaceSection.cleanup);
+    await tester.pumpAndSettle();
+    c.app.selectWorkspaceSection(WorkspaceSection.browser);
+    await tester.pump(const Duration(milliseconds: 16));
+    final cleanup = find.byKey(const Key('workspace_cleanup_view'));
+    expect(cleanup, findsOneWidget, reason: 'still fading out');
+    bool blocked<T extends Widget>(bool Function(T) test) => tester
+        .widgetList<T>(find.ancestor(of: cleanup, matching: find.byType(T)))
+        .any(test);
+    expect(blocked<IgnorePointer>((w) => w.ignoring), isTrue);
+    expect(blocked<ExcludeFocus>((w) => w.excluding), isTrue);
+    await tester.pumpAndSettle();
+    expect(cleanup, findsNothing);
   });
 
   testWidgets('F-08: toasts paint above the modal scrim', (tester) async {

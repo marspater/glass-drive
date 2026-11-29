@@ -85,6 +85,21 @@ void main() {
     expect(names, hasLength(1));
   });
 
+  testWidgets('rename commits when focus leaves the field', (tester) async {
+    final names = <String>[];
+    await pump(tester, onRename: names.add);
+    await tester.tap(find.byKey(const Key('details_rename')));
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const Key('details_name_field')),
+      'Beach.mov',
+    );
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pump();
+    expect(names, <String>['Beach.mov']);
+    expect(find.byKey(const Key('details_name_field')), findsNothing);
+  });
+
   testWidgets('multi selection summary and restore in Trash', (tester) async {
     var restored = 0;
     await pump(
