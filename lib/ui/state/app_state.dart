@@ -39,6 +39,9 @@ import '../widgets/thumbnail_image.dart';
 import 'browser_state.dart';
 import 'tab_state.dart';
 
+const _mountOfflineMessage =
+    'RcloneDrive is offline. Open Settings (⌘,) to start the mount.';
+
 /// Top-level workspace section displayed in the main pane.
 enum WorkspaceSection { browser, duplicates, analytics, cleanup }
 
@@ -2230,10 +2233,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await refreshMountStatus();
     if (_disposed) return;
     if (!mounted) {
-      showToast(
-        'RcloneDrive is offline. Open Settings (⌘,) to start the mount.',
-        isError: true,
-      );
+      showToast(_mountOfflineMessage, isError: true);
       return;
     }
 
@@ -2347,10 +2347,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await refreshMountStatus();
     if (_disposed) return;
     if (!mounted) {
-      showToast(
-        'RcloneDrive is offline. Open Settings (⌘,) to start the mount.',
-        isError: true,
-      );
+      showToast(_mountOfflineMessage, isError: true);
       return;
     }
 
@@ -2428,10 +2425,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await refreshMountStatus();
     if (_disposed) return false;
     if (!mounted) {
-      showToast(
-        'RcloneDrive is offline. Open Settings (⌘,) to start the mount.',
-        isError: true,
-      );
+      showToast(_mountOfflineMessage, isError: true);
       return false;
     }
 

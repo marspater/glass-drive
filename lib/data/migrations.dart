@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'library_database.dart' show inImmediateTransaction;
+
 /// One schema step: brings the DB to [toVersion]. Runs inside a transaction.
 typedef Migration = ({int toVersion, void Function(Database db) apply});
 
@@ -252,8 +254,7 @@ void runLibraryMigrations(Database db) {
 
   for (final m in libraryMigrations) {
     if (m.toVersion <= current) continue;
-    db.execute('BEGIN IMMEDIATE;');
-    try {
+    inImmediateTransaction(db, () {
       // Another isolate may have migrated while we waited for the lock.
       current = _userVersion(db);
       if (current < m.toVersion) {
@@ -261,11 +262,7 @@ void runLibraryMigrations(Database db) {
         db.execute('PRAGMA user_version = ${m.toVersion};');
         current = m.toVersion;
       }
-      db.execute('COMMIT;');
-    } catch (_) {
-      db.execute('ROLLBACK;');
-      rethrow;
-    }
+    });
   }
 }
 

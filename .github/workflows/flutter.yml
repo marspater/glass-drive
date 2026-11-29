@@ -1,0 +1,36 @@
+name: Flutter
+
+# Same gate as tool/hooks/pre-push, on a free Linux runner. No macOS build:
+# macOS minutes cost 10x.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - run: flutter analyze
+
+      # The e2e file runs only its offline guard self-check without GLASS_DRIVE_E2E.
+      - run: flutter test test tool/drive_e2e/drive_e2e_test.dart tool/perf/frame_stats_test.dart

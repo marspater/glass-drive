@@ -1346,26 +1346,13 @@ final class HostBridgePlugin: NSObject {
     }
     let normalizedName = raw.lowercased()
     if normalizedName == "iina" || normalizedName.hasSuffix("/iina.app") {
-      if fm.fileExists(atPath: "/Applications/IINA.app") {
-        return URL(fileURLWithPath: "/Applications/IINA.app")
-      }
       return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.colliderli.iina")
     }
     if normalizedName == "vlc" || normalizedName.hasSuffix("/vlc.app") {
-      if fm.fileExists(atPath: "/Applications/VLC.app") {
-        return URL(fileURLWithPath: "/Applications/VLC.app")
-      }
       return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.videolan.vlc")
     }
     if normalizedName == "quicktime" || normalizedName == "quicktime player" ||
        normalizedName.hasSuffix("/quicktime player.app") {
-      let candidates = [
-        "/System/Applications/QuickTime Player.app",
-        "/Applications/QuickTime Player.app",
-      ]
-      for path in candidates where fm.fileExists(atPath: path) {
-        return URL(fileURLWithPath: path)
-      }
       return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.QuickTimePlayerX")
     }
     let appName = raw.hasSuffix(".app") ? raw : "\(raw).app"
@@ -1426,20 +1413,13 @@ final class HostBridgePlugin: NSObject {
   ) {
     let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    let fm = FileManager.default
-    let terminalCandidates = [
-      "/System/Applications/Utilities/Terminal.app",
-      "/Applications/Utilities/Terminal.app",
-    ]
-    let terminalURL = terminalCandidates
-      .first(where: { fm.fileExists(atPath: $0) })
-      .map(URL.init(fileURLWithPath:))
-      ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
-
-    guard let appURL = terminalURL else {
+    guard let appURL = NSWorkspace.shared.urlForApplication(
+      withBundleIdentifier: "com.apple.Terminal"
+    ) else {
       result(false)
       return
     }
+    let fm = FileManager.default
 
     let scriptName = "glass_drive_cmd_\(UUID().uuidString.prefix(8)).command"
     let scriptURL = URL(fileURLWithPath: NSTemporaryDirectory())

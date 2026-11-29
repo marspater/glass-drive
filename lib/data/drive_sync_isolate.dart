@@ -942,17 +942,8 @@ Map<String, Object?> _fileRow(Map<String, dynamic> f, _Resolver resolve) {
 }
 
 /// Runs [body] in a `BEGIN IMMEDIATE` transaction, retried when busy.
-int _inTransaction(Database db, int Function() body) => withSqliteBusyRetry(() {
-  db.execute('BEGIN IMMEDIATE;');
-  try {
-    final n = body();
-    db.execute('COMMIT;');
-    return n;
-  } catch (_) {
-    db.execute('ROLLBACK;');
-    rethrow;
-  }
-});
+int _inTransaction(Database db, int Function() body) =>
+    withSqliteBusyRetry(() => inImmediateTransaction(db, body));
 
 int _nowEpoch() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 

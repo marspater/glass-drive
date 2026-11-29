@@ -70,3 +70,6 @@ service-account*.json
 
 # Bug Hunter scan output and probe tests
 .bug-hunter/
+
+# SonarScanner working dir
+.scannerwork/

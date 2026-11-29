@@ -279,6 +279,11 @@ class CompiledSmartFolderSql {
 
 /// Compiles [SmartFolderGroup] rules into parameterized SQLite `WHERE` clauses
 /// over `files f`, `file_local l`, and `file_tags`/`tags`.
+// A tag on the file whose name matches the LIKE pattern bound as `?`.
+const _tagNameLike =
+    'EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id '
+    "WHERE ft.file_id = f.id AND t.name LIKE ? ESCAPE '\\' COLLATE NOCASE)";
+
 class SmartFolderSqlCompiler {
   /// Why [rule] cannot be evaluated, or null when it can. The editor should
   /// refuse to save such a rule: an unparsable one makes its group match
@@ -616,23 +621,19 @@ class SmartFolderSqlCompiler {
       case SmartRuleOperator.notContains:
         if (raw.isEmpty) return null;
         args.add('%${escapeSqlLike(raw)}%');
-        return 'NOT EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id '
-            "WHERE ft.file_id = f.id AND t.name LIKE ? ESCAPE '\\' COLLATE NOCASE)";
+        return 'NOT $_tagNameLike';
       case SmartRuleOperator.contains:
         if (raw.isEmpty) return null;
         args.add('%${escapeSqlLike(raw)}%');
-        return 'EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id '
-            "WHERE ft.file_id = f.id AND t.name LIKE ? ESCAPE '\\' COLLATE NOCASE)";
+        return _tagNameLike;
       case SmartRuleOperator.startsWith:
         if (raw.isEmpty) return null;
         args.add('${escapeSqlLike(raw)}%');
-        return 'EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id '
-            "WHERE ft.file_id = f.id AND t.name LIKE ? ESCAPE '\\' COLLATE NOCASE)";
+        return _tagNameLike;
       case SmartRuleOperator.endsWith:
         if (raw.isEmpty) return null;
         args.add('%${escapeSqlLike(raw)}');
-        return 'EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id '
-            "WHERE ft.file_id = f.id AND t.name LIKE ? ESCAPE '\\' COLLATE NOCASE)";
+        return _tagNameLike;
       case SmartRuleOperator.equals:
       default:
         if (raw.isEmpty) return null;

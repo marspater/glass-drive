@@ -177,17 +177,8 @@ class OperationJournal {
 
   int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-  T _tx<T>(T Function() body) => withSqliteBusyRetry(() {
-    db.execute('BEGIN IMMEDIATE;');
-    try {
-      final r = body();
-      db.execute('COMMIT;');
-      return r;
-    } catch (_) {
-      db.execute('ROLLBACK;');
-      rethrow;
-    }
-  });
+  T _tx<T>(T Function() body) =>
+      withSqliteBusyRetry(() => inImmediateTransaction(db, body));
 
   /// Records one pending op and its inverse.
   int record(

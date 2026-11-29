@@ -57,6 +57,26 @@ T withSqliteBusyRetry<T>(
   throw StateError('Unreachable');
 }
 
+/// Runs [body] inside `BEGIN IMMEDIATE`, committing on return and rolling
+/// back on any throw. Wrap in [withSqliteBusyRetry] to retry when busy.
+T inImmediateTransaction<T>(Database db, T Function() body) {
+  db.execute('BEGIN IMMEDIATE;');
+  try {
+    final r = body();
+    db.execute('COMMIT;');
+    return r;
+  } catch (_) {
+    // SQLite may have rolled back already (e.g. SQLITE_FULL); a failing
+    // ROLLBACK must not hide the original error from busy retry or callers.
+    try {
+      if (!db.autocommit) db.execute('ROLLBACK;');
+    } on SqliteException {
+      // Keep the original error.
+    }
+    rethrow;
+  }
+}
+
 /// Brings the schema to the latest version (see migrations.dart), backing up
 /// existing data first. Throws [StateError] for a DB from a newer app.
 void ensureLibrarySchema(Database db) => runLibraryMigrations(db);
@@ -221,14 +241,9 @@ class LibraryDatabase {
     final vc = (counts.first['vc'] as int?) ?? 0;
     final fc = (counts.first['fc'] as int?) ?? 0;
     if (vc != fc) {
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      inImmediateTransaction(db, () {
         rebuildFilesFts(db);
-        db.execute('COMMIT;');
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+      });
     }
   }
 
@@ -381,7 +396,7 @@ class LibraryDatabase {
         breadcrumbs = <BreadcrumbItem>[
           BreadcrumbItem(id: 'smart:${sf.id}', name: sf.name),
         ];
-        where.add('f.trashed = 0');
+        where.add(_liveFile);
         final compiled = SmartFolderSqlCompiler.compile(sf.rules);
         where.add(compiled.whereClause);
         args.addAll(compiled.args);
@@ -395,7 +410,7 @@ class LibraryDatabase {
           LibraryScope.myDrive ||
           LibraryScope.allFiles => 'f.in_my_drive = 1 AND f.trashed = 0',
           LibraryScope.recentlyWatched ||
-          LibraryScope.sharedWebOnly => 'f.trashed = 0',
+          LibraryScope.sharedWebOnly => _liveFile,
         });
 
         // Folder browsing over the My Drive tree; [live] decides which files count.
@@ -1330,14 +1345,12 @@ class LibraryDatabase {
     if (fileId.isEmpty) return null;
     return withSqliteBusyRetry(() {
       final db = _conn;
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      return inImmediateTransaction(db, () {
         final rows = db.select(
           'SELECT starred FROM files WHERE id = ? LIMIT 1',
           [fileId],
         );
         if (rows.isEmpty) {
-          db.execute('COMMIT;');
           return null;
         }
         final prev = ((rows.first['starred'] as int?) ?? 0) == 1;
@@ -1345,12 +1358,8 @@ class LibraryDatabase {
           starred ? 1 : 0,
           fileId,
         ]);
-        db.execute('COMMIT;');
         return prev;
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+      });
     });
   }
 
@@ -1380,8 +1389,7 @@ class LibraryDatabase {
         : null;
     return withSqliteBusyRetry(() {
       final db = _conn;
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      return inImmediateTransaction(db, () {
         db.execute(
           'INSERT INTO tags(name, color) VALUES(?, ?) '
           'ON CONFLICT(name) DO UPDATE SET color = COALESCE(excluded.color, tags.color)',
@@ -1391,31 +1399,22 @@ class LibraryDatabase {
           'SELECT id, name, color FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
           [trimmed],
         ).first;
-        db.execute('COMMIT;');
         return TagItem(
           id: row['id'] as int,
           name: row['name'] as String,
           color: row['color'] as String?,
         );
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+      });
     });
   }
 
   void deleteTag(int id) {
     withSqliteBusyRetry(() {
       final db = _conn;
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      inImmediateTransaction(db, () {
         db.execute('DELETE FROM file_tags WHERE tag_id = ?', [id]);
         db.execute('DELETE FROM tags WHERE id = ?', [id]);
-        db.execute('COMMIT;');
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+      });
     });
   }
 
@@ -1440,8 +1439,7 @@ class LibraryDatabase {
 
     withSqliteBusyRetry(() {
       final db = _conn;
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      inImmediateTransaction(db, () {
         for (final tagName in toAdd) {
           db.execute(
             'INSERT INTO tags(name) VALUES(?) ON CONFLICT(name) DO NOTHING',
@@ -1475,11 +1473,7 @@ class LibraryDatabase {
             );
           }
         }
-        db.execute('COMMIT;');
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+      });
     });
   }
 
@@ -1492,8 +1486,7 @@ class LibraryDatabase {
     final clamped = rating.clamp(0, 5);
     withSqliteBusyRetry(() {
       final db = _conn;
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      inImmediateTransaction(db, () {
         final stmt = db.prepare(
           'INSERT INTO file_local(file_id, rating) VALUES(?, ?) '
           'ON CONFLICT(file_id) DO UPDATE SET rating = excluded.rating',
@@ -1505,11 +1498,7 @@ class LibraryDatabase {
         } finally {
           stmt.close();
         }
-        db.execute('COMMIT;');
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+      });
     });
   }
 
@@ -1524,8 +1513,7 @@ class LibraryDatabase {
         : null;
     withSqliteBusyRetry(() {
       final db = _conn;
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      inImmediateTransaction(db, () {
         final stmt = db.prepare(
           'INSERT INTO file_local(file_id, color_label) VALUES(?, ?) '
           'ON CONFLICT(file_id) DO UPDATE SET color_label = excluded.color_label',
@@ -1537,11 +1525,7 @@ class LibraryDatabase {
         } finally {
           stmt.close();
         }
-        db.execute('COMMIT;');
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+      });
     });
   }
 
@@ -1603,8 +1587,7 @@ class LibraryDatabase {
 
     return withSqliteBusyRetry(() {
       final db = _conn;
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      return inImmediateTransaction(db, () {
         late final int savedId;
         if (folder.id == null) {
           db.execute(
@@ -1621,12 +1604,8 @@ class LibraryDatabase {
           savedId = folder.id!;
         }
         final saved = _getSmartFolderById(db, savedId)!;
-        db.execute('COMMIT;');
         return saved;
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+      });
     });
   }
 
@@ -1642,14 +1621,12 @@ class LibraryDatabase {
     if (fileId.isEmpty || newName.isEmpty) return null;
     return withSqliteBusyRetry(() {
       final db = _conn;
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      return inImmediateTransaction(db, () {
         final rows = db.select(
           'SELECT name, rel_path, in_my_drive FROM files WHERE id = ? LIMIT 1',
           [fileId],
         );
         if (rows.isEmpty) {
-          db.execute('COMMIT;');
           return null;
         }
         final row = rows.first;
@@ -1671,12 +1648,8 @@ class LibraryDatabase {
           newRelPath,
           fileId,
         ]);
-        db.execute('COMMIT;');
         return oldName;
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+      });
     });
   }
 
