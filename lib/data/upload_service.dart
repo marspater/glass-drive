@@ -351,7 +351,7 @@ class UploadService {
       if (txIds.isNotEmpty) {
         final pending = _loadPending();
         var pendingChanged = false;
-        final untranshedKeys = <String>[];
+        final untrashedKeys = <String>[];
         for (final MapEntry(:key, value: txId) in txIds.entries) {
           final trashedIds = replaced[key];
           if (trashedIds == null || trashedIds.isEmpty) {
@@ -367,7 +367,7 @@ class UploadService {
             }
           }
         }
-        for (final k in untranshedKeys) {
+        for (final k in untrashedKeys) {
           txIds.remove(k);
         }
         if (pendingChanged) _savePending(pending);

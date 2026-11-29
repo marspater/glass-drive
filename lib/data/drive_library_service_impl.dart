@@ -244,7 +244,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       rcloneConfPath: _rcloneConfPath,
       remoteName: _remoteName,
       httpClient: _httpClient,
-      rateGate: _rateGate,
+      rateGate: rateGate,
     );
   }
 
@@ -586,7 +586,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
           rcloneConfPath: _rcloneConfPath,
           remoteName: _remoteName,
         ),
-        gate: _rateGate,
+        gate: rateGate,
         client: _httpClient,
       );
     }
