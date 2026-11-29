@@ -265,9 +265,10 @@ class _GlassPressableState extends State<GlassPressable>
                   accent: palette.accent,
                   contrastHalo: widget.prominent
                       ? palette.onFill(palette.accent)
-                      : (palette.isDark
-                            ? const Color(0xD9000000)
-                            : const Color(0xF2FFFFFF)),
+                      : palette.focusHalo(
+                          highContrast:
+                              MediaQuery.maybeHighContrastOf(context) ?? false,
+                        ),
                   borderRadius: widget.borderRadius,
                 )
               : null,
@@ -341,15 +342,21 @@ class _DualToneFocusRingPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = GlassControl.focusRing
       ..color = accent;
-    canvas.drawPath(_pathFor(rect.deflate(1.0)), outerPaint);
+    canvas.drawPath(
+      _pathFor(rect.deflate(GlassControl.focusRingOuterInset)),
+      outerPaint,
+    );
 
     // Inner contrasting separator ring so focus remains crisp on prominent
     // accent fills as well as dark/light glass.
     final innerPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.25
+      ..strokeWidth = GlassControl.focusRingSeparator
       ..color = contrastHalo;
-    canvas.drawPath(_pathFor(rect.deflate(2.5)), innerPaint);
+    canvas.drawPath(
+      _pathFor(rect.deflate(GlassControl.focusRingInnerInset)),
+      innerPaint,
+    );
   }
 
   @override
@@ -389,9 +396,8 @@ class _GlassFieldBoxState extends State<GlassFieldBox> {
     final fill = _focused
         ? palette.fieldFocusedSurface
         : (_hovered ? palette.fieldHoverSurface : palette.fieldSurface);
-    final borderColor = _focused
-        ? palette.accent
-        : (_hovered ? palette.strongHairline : palette.strongHairline);
+    // Recessed fields keep the strong hairline at rest; hover only thickens it.
+    final borderColor = _focused ? palette.accent : palette.strongHairline;
     final borderWidth = _focused
         ? GlassControl.focusedField
         : (_hovered ? GlassControl.borderHover : GlassControl.hairline);
@@ -443,6 +449,10 @@ Color _lit(Color c, double k) {
 /// Tonal by default; [active] tints it with the accent, [prominent] fills it.
 /// Pass [child] instead of [icon]/[label] for custom content: it inherits the
 /// right foreground through [IconTheme] and [DefaultTextStyle].
+///
+/// Every pill is an action: one without [onTap] is dimmed and announced as a
+/// disabled button. Pass [staticLabel] for a pill that only shows something,
+/// or whose taps a parent handles (a popup menu trigger).
 class GlassPill extends StatelessWidget {
   const GlassPill({
     super.key,
@@ -452,13 +462,14 @@ class GlassPill extends StatelessWidget {
     this.onTap,
     this.tooltip,
     this.cursor,
-    this.active = false,
+    this.active,
     this.prominent = false,
     this.chip = false,
     this.borderless = false,
     this.radius = GlassRadii.pill,
     this.tint,
-    this.action = false,
+    this.action,
+    this.staticLabel = false,
     this.activeFill = true,
     this.semanticLabel,
     this.semanticHint,
@@ -466,7 +477,11 @@ class GlassPill extends StatelessWidget {
     this.toggled,
     this.focusable = true,
     this.focusNode,
-  }) : assert(icon != null || label != null || child != null);
+  }) : assert(icon != null || label != null || child != null),
+       assert(
+         selected == null || toggled == null,
+         'A pill is either selectable or a toggle, not both.',
+       );
 
   final IconData? icon;
   final String? label;
@@ -474,7 +489,11 @@ class GlassPill extends StatelessWidget {
   final VoidCallback? onTap;
   final String? tooltip;
   final MouseCursor? cursor;
-  final bool active;
+
+  /// Accent-tinted state of a tab, chip or selectable row. Passing it (true
+  /// or false) makes the pill selectable for assistive technology, so an
+  /// inactive tab reads as "not selected"; leave it null on plain buttons.
+  final bool? active;
   final bool prominent;
 
   /// Compact chip metrics instead of the toolbar control height.
@@ -493,9 +512,16 @@ class GlassPill extends StatelessWidget {
   /// [active] only colours the content.
   final bool activeFill;
 
-  /// Marks a tonal pill as a real action, so a null [onTap] dims it like a
-  /// disabled prominent pill. Tonal pills without it may be static labels.
-  final bool action;
+  /// A real action, so a null [onTap] dims it and announces it disabled.
+  /// Null means true: every pill is an action unless it is a [staticLabel].
+  // shortcut: nullable so the many existing `action: true` call sites stay
+  // lint-clean; drop the parameter once they are swept.
+  final bool? action;
+
+  /// Opts out of [action]: the pill shows information or dresses a child
+  /// whose taps a parent handles, so a null [onTap] neither dims it nor
+  /// announces a disabled button.
+  final bool staticLabel;
 
   final String? semanticLabel;
   final String? semanticHint;
@@ -507,15 +533,16 @@ class GlassPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final isActive = active ?? false;
     final fillColor = tint ?? palette.accent;
     final onFill = palette.onFill(fillColor);
     final foreground = prominent
         ? onFill
-        : (tint ?? (active ? palette.textPrimary : palette.textSecondary));
+        : (tint ?? (isActive ? palette.textPrimary : palette.textSecondary));
     final iconColor = prominent
         ? onFill
-        : (tint ?? (active ? palette.accentText : palette.textSecondary));
-    final iconSize = chip ? 12.5 : 14.5;
+        : (tint ?? (isActive ? palette.accentText : palette.textSecondary));
+    final iconSize = chip ? GlassControl.chipIcon : GlassControl.pillIcon;
     final iconOnly = child == null && label == null && icon != null;
     final minSide = chip ? GlassControl.chipHeight : GlassControl.height;
     final reduced = MotionScope.isReduced(context);
@@ -543,9 +570,10 @@ class GlassPill extends StatelessWidget {
           ],
         );
 
-    // A prominent pill is always an action, so one without onTap is disabled
-    // and must look it; tonal pills also serve as static labels.
-    final disabled = (prominent || action) && onTap == null;
+    // An action without onTap is disabled and must look it; a prominent pill
+    // is always an action.
+    final disabled =
+        (prominent || ((action ?? true) && !staticLabel)) && onTap == null;
     final effectiveLabel = semanticLabel ?? (iconOnly ? tooltip : null);
     final excludeChildren = semanticLabel != null || (iconOnly && tooltip != null);
 
@@ -560,11 +588,13 @@ class GlassPill extends StatelessWidget {
       focusNode: focusNode,
       semanticLabel: effectiveLabel,
       semanticHint: semanticHint,
-      selected: selected ?? (active && toggled == null ? true : null),
+      // A toggle reports [toggled]; otherwise an explicit [active] (either
+      // way) makes the pill selectable.
+      selected: selected ?? (toggled == null ? active : null),
       toggled: toggled,
       excludeChildSemantics: excludeChildren,
       // Icons can lift toward the cursor; text would blur.
-      hoverScale: iconOnly ? 1.08 : 1.0,
+      hoverScale: iconOnly ? GlassMotion.iconHoverScale : 1.0,
       builder: (context, hovered, _) {
         hovered = hovered && !disabled;
         final Color fill;
@@ -572,7 +602,7 @@ class GlassPill extends StatelessWidget {
         if (prominent) {
           fill = hovered ? Color.lerp(fillColor, onFill, 0.08)! : fillColor;
           border = GlassMedia.hairline;
-        } else if (active && activeFill) {
+        } else if (isActive && activeFill) {
           fill = palette.accentSoft;
           border = palette.accentBorder;
         } else if (borderless && !hovered) {
@@ -630,14 +660,14 @@ class GlassPill extends StatelessWidget {
                 style: chip
                     ? GlassText.caption(
                         color: foreground,
-                        weight: (active || prominent)
+                        weight: (isActive || prominent)
                             ? FontWeight.w600
                             : FontWeight.w500,
                         tabular: true,
                       )
                     : GlassText.callout(
                         color: foreground,
-                        weight: (active || prominent)
+                        weight: (isActive || prominent)
                             ? FontWeight.w600
                             : FontWeight.w500,
                         tabular: true,
@@ -649,7 +679,9 @@ class GlassPill extends StatelessWidget {
         );
       },
     );
-    return disabled ? Opacity(opacity: 0.45, child: pill) : pill;
+    return disabled
+        ? Opacity(opacity: GlassControl.disabledOpacity, child: pill)
+        : pill;
   }
 }
 
@@ -674,9 +706,12 @@ class GlassSegmentOption<T> {
 }
 
 /// Unified Liquid Glass segmented control with a sliding spring selection
-/// indicator, concentric inner radius (`r = 8`), and Left/Right arrow-key
-/// navigation.
-class GlassSegmentedControl<T> extends StatelessWidget {
+/// indicator, concentric inner radius (`r = 8`), and Left/Right/Home/End
+/// keys that select the next segment and move keyboard focus onto it.
+///
+/// Segments share one width: the slot of the widest label when [expand] is
+/// false, an equal share of the available width when it is true.
+class GlassSegmentedControl<T> extends StatefulWidget {
   const GlassSegmentedControl({
     super.key,
     required this.options,
@@ -692,70 +727,75 @@ class GlassSegmentedControl<T> extends StatelessWidget {
   final bool compact;
   final bool expand;
 
+  @override
+  State<GlassSegmentedControl<T>> createState() =>
+      _GlassSegmentedControlState<T>();
+}
+
+class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
+  final List<FocusNode> _nodes = <FocusNode>[];
+
+  void _syncNodes() {
+    while (_nodes.length < widget.options.length) {
+      _nodes.add(FocusNode(debugLabel: 'GlassSegment ${_nodes.length}'));
+    }
+    while (_nodes.length > widget.options.length) {
+      _nodes.removeLast().dispose();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final node in _nodes) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  void _select(int index) {
+    final options = widget.options;
+    if (index < 0 || index >= options.length) return;
+    widget.onChanged(options[index].value);
+    _nodes[index].requestFocus();
+  }
+
   void _step(int delta) {
+    final options = widget.options;
     if (options.isEmpty) return;
-    final current = options.indexWhere((o) => o.value == selected);
-    final next = current < 0
-        ? 0
-        : (current + delta + options.length) % options.length;
-    onChanged(options[next].value);
+    final current = options.indexWhere((o) => o.value == widget.selected);
+    _select(
+      current < 0 ? 0 : (current + delta + options.length) % options.length,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    _syncNodes();
+    final options = widget.options;
     final palette = DriveGlassPalette.of(context);
     final reduced = MotionScope.isReduced(context);
-    final outerRadius = GlassRadii.menu;
+    const outerRadius = GlassRadii.menu;
     const inset = GlassSpace.xs;
     final innerRadius = GlassRadii.inner(outerRadius, inset);
-    final selectedIndex = options.indexWhere((o) => o.value == selected);
+    final selectedIndex = options.indexWhere((o) => o.value == widget.selected);
     final activeIdx = selectedIndex < 0 ? 0 : selectedIndex;
     final alignX = options.length <= 1
         ? 0.0
         : -1.0 + (2.0 * activeIdx / (options.length - 1));
 
-    final Widget content = LayoutBuilder(
-      builder: (context, constraints) {
-        final hasWidth =
-            expand && constraints.maxWidth.isFinite && options.isNotEmpty;
-        final slotWidth = hasWidth ? constraints.maxWidth / options.length : 0.0;
-
-        Widget buildButton(GlassSegmentOption<T> opt) {
-          final isSelected = opt.value == selected;
-          final pill = GlassPill(
-            key: opt.key,
-            icon: opt.icon,
-            label: opt.label,
-            tooltip: opt.tooltip,
-            semanticLabel: opt.semanticLabel,
-            active: isSelected,
-            activeFill: !hasWidth,
-            borderless: true,
-            chip: compact,
-            radius: innerRadius,
-            selected: isSelected,
-            onTap: () => onChanged(opt.value),
-          );
-          return hasWidth ? Expanded(child: pill) : pill;
-        }
-
-        final row = Row(
-          mainAxisSize: hasWidth ? MainAxisSize.max : MainAxisSize.min,
-          children: options.map(buildButton).toList(growable: false),
-        );
-
-        if (!hasWidth) return row;
-
-        return Stack(
-          alignment: Alignment.center,
-          children: <Widget>[
-            Positioned.fill(
-              child: AnimatedAlign(
-                duration: reduced ? Duration.zero : GlassMotion.slow,
-                curve: GlassMotion.springSoft,
-                alignment: Alignment(alignX, 0),
-                child: Container(
-                  width: slotWidth,
+    final segments = Stack(
+      alignment: Alignment.center,
+      children: <Widget>[
+        if (options.isNotEmpty)
+          Positioned.fill(
+            child: AnimatedAlign(
+              duration: reduced ? Duration.zero : GlassMotion.slow,
+              curve: GlassMotion.springSoft,
+              alignment: Alignment(alignX, 0),
+              child: FractionallySizedBox(
+                widthFactor: 1 / options.length,
+                heightFactor: 1,
+                child: DecoratedBox(
                   decoration: ShapeDecoration(
                     color: palette.accentSoft,
                     shape: RoundedSuperellipseBorder(
@@ -769,36 +809,63 @@ class GlassSegmentedControl<T> extends StatelessWidget {
                 ),
               ),
             ),
-            row,
+          ),
+        Row(
+          children: <Widget>[
+            for (var i = 0; i < options.length; i++)
+              Expanded(
+                child: GlassPill(
+                  key: options[i].key,
+                  icon: options[i].icon,
+                  label: options[i].label,
+                  tooltip: options[i].tooltip,
+                  semanticLabel: options[i].semanticLabel,
+                  active: i == selectedIndex,
+                  activeFill: false,
+                  borderless: true,
+                  chip: widget.compact,
+                  radius: innerRadius,
+                  focusNode: _nodes[i],
+                  onTap: () => widget.onChanged(options[i].value),
+                ),
+              ),
           ],
-        );
-      },
+        ),
+      ],
     );
 
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _step(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _step(1),
-        const SingleActivator(LogicalKeyboardKey.home): () {
-          if (options.isNotEmpty) onChanged(options.first.value);
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _step(-1),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () => _step(1),
+          const SingleActivator(LogicalKeyboardKey.home): () => _select(0),
+          const SingleActivator(LogicalKeyboardKey.end): () =>
+              _select(options.length - 1),
         },
-        const SingleActivator(LogicalKeyboardKey.end): () {
-          if (options.isNotEmpty) onChanged(options.last.value);
-        },
-      },
-      child: Container(
-        padding: const EdgeInsets.all(inset),
-        decoration: ShapeDecoration(
-          color: palette.controlSurface,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(outerRadius),
-            side: BorderSide(
-              color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+        child: Container(
+          padding: const EdgeInsets.all(inset),
+          decoration: ShapeDecoration(
+            color: palette.controlSurface,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(outerRadius),
+              side: BorderSide(
+                color: palette.hairlineBorder,
+                width: GlassControl.hairline,
+              ),
             ),
           ),
+          // Equal slots need a bounded width; without one (or when not
+          // expanding) the widest segment sets the slot.
+          child: LayoutBuilder(
+            builder: (context, constraints) =>
+                widget.expand && constraints.maxWidth.isFinite
+                ? segments
+                : IntrinsicWidth(child: segments),
+          ),
         ),
-        child: content,
       ),
     );
   }
@@ -848,12 +915,12 @@ class GlassCheckbox extends StatelessWidget {
         return SpringScale.pop(
           trigger: value,
           active: value,
-          peakScale: 1.18,
+          peakScale: GlassMotion.checkPopScale,
           child: AnimatedContainer(
             duration: reduced ? Duration.zero : GlassMotion.fast,
             curve: GlassMotion.standard,
-            width: 18,
-            height: 18,
+            width: GlassControl.checkboxSize,
+            height: GlassControl.checkboxSize,
             decoration: ShapeDecoration(
               color: bg,
               shape: RoundedSuperellipseBorder(
@@ -869,13 +936,254 @@ class GlassCheckbox extends StatelessWidget {
             child: value
                 ? Icon(
                     Icons.check_rounded,
-                    size: 13,
+                    size: GlassControl.checkboxGlyph,
                     color: palette.onFill(palette.accent),
                   )
                 : null,
           ),
         );
       },
+    );
+  }
+}
+
+/// Canonical on/off switch: a stadium track with a sliding thumb, `toggled`
+/// semantics under [semanticLabel], Enter/Space to flip it, the dual-tone
+/// focus ring and a 24pt hit target (all through [GlassPressable]).
+class GlassSwitch extends StatelessWidget {
+  const GlassSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    required this.semanticLabel,
+    this.tooltip,
+    this.focusable = true,
+    this.focusNode,
+  });
+
+  final bool value;
+
+  /// Null disables the switch; it stays announced as a disabled toggle.
+  final ValueChanged<bool>? onChanged;
+  final String semanticLabel;
+  final String? tooltip;
+  final bool focusable;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    final reduced = MotionScope.isReduced(context);
+    final enabled = onChanged != null;
+    const thumb = GlassControl.switchHeight - 2 * GlassControl.switchThumbInset;
+
+    final control = GlassPressable(
+      onTap: enabled ? () => onChanged!(!value) : null,
+      disabled: !enabled,
+      focusable: focusable,
+      focusNode: focusNode,
+      tooltip: tooltip,
+      semanticLabel: semanticLabel,
+      toggled: value,
+      isButton: false,
+      excludeChildSemantics: true,
+      borderRadius: GlassRadii.pill,
+      builder: (context, hovered, _) {
+        hovered = hovered && enabled;
+        final track = value
+            ? palette.accent
+            : (hovered ? palette.controlHoverSurface : palette.controlSurface);
+        final border = value
+            ? palette.accent
+            : (hovered ? palette.strongHairline : palette.hairlineBorder);
+        return AnimatedContainer(
+          duration: reduced ? Duration.zero : GlassMotion.fast,
+          curve: GlassMotion.standard,
+          width: GlassControl.switchWidth,
+          height: GlassControl.switchHeight,
+          padding: const EdgeInsets.all(GlassControl.switchThumbInset),
+          decoration: ShapeDecoration(
+            color: track,
+            shape: StadiumBorder(
+              side: BorderSide(color: border, width: GlassControl.hairline),
+            ),
+          ),
+          child: AnimatedAlign(
+            duration: reduced ? Duration.zero : GlassMotion.base,
+            curve: GlassMotion.springSoft,
+            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: palette.onAccent,
+                shape: CircleBorder(
+                  side: BorderSide(
+                    color: palette.hairlineBorder,
+                    width: GlassControl.hairline,
+                  ),
+                ),
+              ),
+              child: const SizedBox.square(dimension: thumb),
+            ),
+          ),
+        );
+      },
+    );
+    return enabled
+        ? control
+        : Opacity(opacity: GlassControl.disabledOpacity, child: control);
+  }
+}
+
+/// Canonical slider: the themed Material [Slider] (arrow keys, value
+/// semantics) labelled with [semanticLabel], plus the dual-tone focus ring
+/// while it holds keyboard focus.
+class GlassSlider extends StatelessWidget {
+  const GlassSlider({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    required this.semanticLabel,
+    this.min = 0.0,
+    this.max = 1.0,
+    this.divisions,
+    this.onChangeEnd,
+    this.semanticFormatterCallback,
+    this.focusNode,
+  });
+
+  final double value;
+
+  /// Null disables the slider.
+  final ValueChanged<double>? onChanged;
+  final String semanticLabel;
+  final double min;
+  final double max;
+  final int? divisions;
+  final ValueChanged<double>? onChangeEnd;
+
+  /// Spoken value, e.g. `(v) => '${v.round()} MB'`.
+  final SemanticFormatterCallback? semanticFormatterCallback;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    return _GlassFocusRing(
+      borderRadius: GlassRadii.pill,
+      child: MergeSemantics(
+        child: Semantics(
+          label: semanticLabel,
+          child: Slider(
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            divisions: divisions,
+            onChanged: onChanged,
+            onChangeEnd: onChangeEnd,
+            semanticFormatterCallback: semanticFormatterCallback,
+            focusNode: focusNode,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Canonical pop-up button: the Material [DropdownButton] (Enter/Space opens
+/// it, arrows move through the menu) inside a [GlassFieldBox], whose 1.8pt
+/// accent border is the focus ring, labelled with [semanticLabel].
+class GlassDropdown<T> extends StatelessWidget {
+  const GlassDropdown({
+    super.key,
+    required this.value,
+    required this.items,
+    required this.onChanged,
+    required this.semanticLabel,
+    this.hint,
+    this.isExpanded = true,
+    this.focusNode,
+  });
+
+  final T? value;
+  final List<DropdownMenuItem<T>> items;
+
+  /// Null disables the dropdown.
+  final ValueChanged<T?>? onChanged;
+  final String semanticLabel;
+  final Widget? hint;
+  final bool isExpanded;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    return GlassFieldBox(
+      child: MergeSemantics(
+        child: Semantics(
+          label: semanticLabel,
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<T>(
+              value: value,
+              items: items,
+              onChanged: onChanged,
+              hint: hint,
+              isExpanded: isExpanded,
+              isDense: true,
+              focusNode: focusNode,
+              // The field box draws the focus ring.
+              focusColor: Colors.transparent,
+              dropdownColor: palette.menuSurface,
+              borderRadius: BorderRadius.circular(GlassRadii.menu),
+              style: GlassText.body(color: palette.textPrimary),
+              icon: Icon(
+                Icons.unfold_more_rounded,
+                size: GlassControl.pillIcon,
+                color: palette.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Paints the dual-tone focus ring around [child] while a descendant holds
+/// keyboard focus (not after a mouse click).
+class _GlassFocusRing extends StatefulWidget {
+  const _GlassFocusRing({required this.child, required this.borderRadius});
+
+  final Widget child;
+  final double borderRadius;
+
+  @override
+  State<_GlassFocusRing> createState() => _GlassFocusRingState();
+}
+
+class _GlassFocusRingState extends State<_GlassFocusRing> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    final keyboard =
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (v) => setState(() => _focused = v),
+      child: CustomPaint(
+        foregroundPainter: _focused && keyboard
+            ? _DualToneFocusRingPainter(
+                accent: palette.accent,
+                contrastHalo: palette.focusHalo(
+                  highContrast:
+                      MediaQuery.maybeHighContrastOf(context) ?? false,
+                ),
+                borderRadius: widget.borderRadius,
+              )
+            : null,
+        child: widget.child,
+      ),
     );
   }
 }
@@ -889,7 +1197,7 @@ class SheenProgressBar extends StatefulWidget {
     required this.progress,
     required this.color,
     required this.trackColor,
-    this.height = 4.5,
+    this.height = GlassControl.progressBarHeight,
   });
 
   final double? progress;
@@ -1138,7 +1446,6 @@ class GlassProgressStrip extends StatelessWidget {
                         progress: progress,
                         color: tint,
                         trackColor: palette.controlSurface,
-                        height: 4.5,
                       ),
                     ],
                   ),
@@ -1200,23 +1507,33 @@ class _GlassModalHostState extends State<GlassModalHost> {
       ),
       transitionBuilder: (child, animation) {
         if (reduced) return child;
-        final isEntering = animation.status != AnimationStatus.reverse;
-        final fade = CurvedAnimation(
-          parent: animation,
-          curve: isEntering ? GlassMotion.surfaceFade : GlassMotion.exit,
-        );
-        final scale = Tween<double>(
-          begin: isEntering ? GlassMotion.enterScale : 0.94,
-          end: 1.0,
-        ).animate(
-          CurvedAnimation(
-            parent: animation,
-            curve: isEntering ? GlassMotion.springSoft : GlassMotion.exit,
-          ),
-        );
-        return FadeTransition(
-          opacity: fade,
-          child: ScaleTransition(scale: scale, child: child),
+        // The builder runs once per child, so the direction is read on every
+        // frame: an outgoing modal's animation runs in reverse.
+        return AnimatedBuilder(
+          animation: animation,
+          child: child,
+          builder: (context, child) {
+            final t = animation.value;
+            final double opacity;
+            final double scale;
+            if (animation.status == AnimationStatus.reverse) {
+              // t runs 1 -> 0; flipped makes the exit accelerate away.
+              final out = GlassMotion.exit.flipped.transform(t);
+              opacity = out;
+              scale = ui.lerpDouble(GlassMotion.exitScale, 1.0, out)!;
+            } else {
+              opacity = GlassMotion.surfaceFade.transform(t);
+              scale = ui.lerpDouble(
+                GlassMotion.enterScale,
+                1.0,
+                GlassMotion.springSoft.transform(t),
+              )!;
+            }
+            return Opacity(
+              opacity: opacity.clamp(0.0, 1.0),
+              child: Transform.scale(scale: scale, child: child),
+            );
+          },
         );
       },
       child: widget.modal ?? const SizedBox.shrink(),
@@ -1246,8 +1563,8 @@ class GlassModalScrim extends StatefulWidget {
 
 class _GlassModalScrimState extends State<GlassModalScrim> {
   final FocusScopeNode _scopeNode = FocusScopeNode(
+    // FocusScopeNode traverses closed-loop by default: Tab stays in the dialog.
     debugLabel: 'GlassModalScrimFocusScope',
-    traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
   );
 
   @override
@@ -1259,7 +1576,6 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
   @override
   Widget build(BuildContext context) {
     return BlockSemantics(
-      blocking: true,
       child: FocusScope(
         node: _scopeNode,
         autofocus: true,
@@ -1286,8 +1602,8 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                     child: ClipRect(
                       child: BackdropFilter(
                         filter: ui.ImageFilter.blur(
-                          sigmaX: 8,
-                          sigmaY: 8,
+                          sigmaX: GlassControl.scrimBlurSigma,
+                          sigmaY: GlassControl.scrimBlurSigma,
                           tileMode: ui.TileMode.clamp,
                         ),
                         child: const ColoredBox(color: GlassMedia.scrimSoft),

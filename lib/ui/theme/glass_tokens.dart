@@ -116,7 +116,16 @@ abstract final class GlassMotion {
   /// Scale a surface grows from as it enters.
   static const double enterScale = 0.86;
 
+  /// Scale a surface shrinks to as it leaves on [exit].
+  static const double exitScale = 0.94;
+
   static const double pressScale = 0.94;
+
+  /// Hover lift of an icon-only control (text would blur when scaled).
+  static const double iconHoverScale = 1.08;
+
+  /// Peak of the checkbox tick pop.
+  static const double checkPopScale = 1.18;
 }
 
 /// Canonical periods and holds for ambient and timed UI motion.
@@ -193,6 +202,38 @@ abstract final class GlassControl {
   static const double focusRing = 2.0;
   static const double minHitTarget = 24.0;
   static const double minIconTarget = 26.0;
+
+  /// Inner separator stroke of the dual-tone focus ring, and the insets of
+  /// its outer and inner strokes from the control edge.
+  static const double focusRingSeparator = 1.25;
+  static const double focusRingOuterInset = 1.0;
+  static const double focusRingInnerInset = 2.5;
+
+  /// Opacity of a real action that is currently unavailable.
+  static const double disabledOpacity = 0.45;
+
+  /// Glyph sizes inside pills: toolbar height and chip height.
+  static const double pillIcon = 14.5;
+  static const double chipIcon = 12.5;
+
+  static const double checkboxSize = 18.0;
+  static const double checkboxGlyph = 13.0;
+
+  /// Switch track and the inset of its thumb.
+  static const double switchWidth = 32.0;
+  static const double switchHeight = 18.0;
+  static const double switchThumbInset = 2.0;
+
+  static const double progressBarHeight = 4.5;
+
+  /// Backdrop blur behind a modal scrim.
+  static const double scrimBlurSigma = 8.0;
+
+  /// Slider track, thumb radius, thumb shadow and focus/press halo radius.
+  static const double sliderTrack = 3.0;
+  static const double sliderThumbRadius = 6.5;
+  static const double sliderThumbElevation = 2.0;
+  static const double sliderOverlayRadius = 12.0;
 }
 
 /// Shadow tiers. Pass the palette's `cardShadow` so light and dark stay tuned.
@@ -268,6 +309,7 @@ class GlassMaterialSpec {
     required this.shadowDrop,
     required this.shadowStrength,
     required this.fallbackTintOpacity,
+    required this.nativeTintOpacity,
     required this.fallbackBlurSigma,
     required this.borderColor,
     required this.borderWidth,
@@ -285,6 +327,11 @@ class GlassMaterialSpec {
   final double shadowDrop;
   final double shadowStrength;
   final double fallbackTintOpacity;
+
+  /// Wash the native AppKit glass view adds over its own material. The
+  /// material carries most of the tint, so the wash is a share of
+  /// [tintOpacity]; the sidebar shows the bare material.
+  final double nativeTintOpacity;
   final double fallbackBlurSigma;
   final Color borderColor;
   final double borderWidth;
@@ -359,6 +406,12 @@ class GlassMaterialSpec {
         ? math.max(rawFallbackTintOpacity, 0.94).clamp(0.0, 0.98)
         : rawFallbackTintOpacity.clamp(0.0, 0.97);
 
+    final double nativeTintOpacity = highContrast
+        ? tintOpacity
+        : (variant == GlassVariant.sidebar
+              ? 0.0
+              : (tintOpacity * 0.42).clamp(0.0, 0.95));
+
     final double fallbackBlurSigma = switch (variant) {
       GlassVariant.sidebar => 26.0,
       GlassVariant.toolbar => 24.0,
@@ -387,6 +440,7 @@ class GlassMaterialSpec {
       shadowDrop: elevated ? 10.0 : 8.0,
       shadowStrength: (isDark ? 0.55 : 0.30) + (elevated ? 0.08 : 0.0),
       fallbackTintOpacity: fallbackTintOpacity,
+      nativeTintOpacity: nativeTintOpacity,
       fallbackBlurSigma: fallbackBlurSigma,
       borderColor: borderColor,
       borderWidth: highContrast

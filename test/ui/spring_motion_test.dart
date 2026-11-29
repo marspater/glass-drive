@@ -106,6 +106,56 @@ void main() {
     await gesture.up();
   });
 
+  testWidgets('enabling reduced motion settles an active spring', (
+    tester,
+  ) async {
+    Widget at(double scale, bool reduced) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: MotionScope(
+          child: SpringScale(scale: scale, child: const SizedBox()),
+        ),
+      ),
+    );
+    await tester.pumpWidget(at(1, false));
+    await tester.pumpWidget(at(1.5, false));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(_scaleOf(tester, find.byType(SpringScale)), isNot(1.5));
+    await tester.pumpWidget(at(1.5, true));
+    expect(_scaleOf(tester, find.byType(SpringScale)), 1.5);
+    expect(tester.hasRunningAnimations, isFalse, reason: 'spring stopped');
+  });
+
+  testWidgets('enabling reduced motion settles a pressed control', (
+    tester,
+  ) async {
+    Widget at(bool reduced) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: reduced),
+        child: MotionScope(
+          child: Center(
+            child: GlassPressable(
+              onTap: () {},
+              builder: (_, _, _) => const SizedBox.square(dimension: 40),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(at(false));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(GlassPressable)),
+    );
+    await tester.pump(const Duration(milliseconds: 150)); // press recognised
+    await tester.pump(const Duration(milliseconds: 40)); // mid-squeeze
+    expect(_scaleOf(tester, find.byType(GlassPressable)), lessThan(1.0));
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.pumpWidget(at(true));
+    expect(_scaleOf(tester, find.byType(GlassPressable)), 1.0);
+    expect(tester.hasRunningAnimations, isFalse, reason: 'spring stopped');
+    await gesture.up();
+  });
+
   testWidgets('reduced motion jumps instead of springing', (tester) async {
     GlassMotion.reduced = true;
     Widget at(double s) => MaterialApp(

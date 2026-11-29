@@ -352,6 +352,23 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
         : darkInk;
   }
 
+  /// Keyboard focus fill for list rows, menu items and icon buttons. High
+  /// Contrast roughly doubles it so the focused item stands out (A11Y-18).
+  Color focusTint({bool highContrast = false}) => accent.withValues(
+    alpha: highContrast ? (isDark ? 0.52 : 0.40) : (isDark ? 0.28 : 0.18),
+  );
+
+  /// Hover fill; High Contrast uses the strong hairline tone instead of the
+  /// faint control hover.
+  Color hoverTint({bool highContrast = false}) =>
+      highContrast ? strongHairline : controlHoverSurface;
+
+  /// Inner separator of the dual-tone focus ring on tonal surfaces; opaque
+  /// in High Contrast.
+  Color focusHalo({bool highContrast = false}) => isDark
+      ? (highContrast ? const Color(0xFF000000) : const Color(0xD9000000))
+      : (highContrast ? const Color(0xFFFFFFFF) : const Color(0xF2FFFFFF));
+
   /// Accent color calibrated to guarantee ≥4.5:1 WCAG AA contrast for text and
   /// icons sitting on cards, inset surfaces, and tonal pills in both modes.
   Color get accentText => _ensureContrast(
@@ -616,6 +633,7 @@ abstract final class DriveGlassTheme {
   static ThemeData build({
     required Brightness brightness,
     required Color accentColor,
+    bool highContrast = false,
   }) {
     final palette = brightness == Brightness.dark
         ? DriveGlassPalette.dark(accentColor)
@@ -643,9 +661,8 @@ abstract final class DriveGlassTheme {
       borderRadius: BorderRadius.circular(GlassRadii.control),
     );
     final buttonText = GlassText.calloutStrong();
-    final focusTint = palette.accent.withValues(
-      alpha: palette.isDark ? 0.28 : 0.18,
-    );
+    final focusTint = palette.focusTint(highContrast: highContrast);
+    final hoverTint = palette.hoverTint(highContrast: highContrast);
 
     return ThemeData(
       useMaterial3: true,
@@ -658,9 +675,9 @@ abstract final class DriveGlassTheme {
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.transparent,
       focusColor: focusTint.withValues(colorSpace: ColorSpace.sRGB),
-      hoverColor: palette.controlHoverSurface.withValues(
-        colorSpace: ColorSpace.sRGB,
-      ),
+      // Popup menu items paint their focus and hover through InkWell, which
+      // reads these two, so they are also the menu focus tint.
+      hoverColor: hoverTint.withValues(colorSpace: ColorSpace.sRGB),
       dividerColor: palette.hairlineBorder.withValues(
         colorSpace: ColorSpace.sRGB,
       ),
@@ -710,7 +727,9 @@ abstract final class DriveGlassTheme {
           borderRadius: BorderRadius.circular(GlassRadii.menu),
           side: BorderSide(
             color: palette.strongHairline,
-            width: GlassControl.hairline,
+            width: highContrast
+                ? GlassControl.borderHover
+                : GlassControl.hairline,
           ),
         ),
         textStyle: GlassText.body(color: palette.textPrimary),
@@ -744,7 +763,7 @@ abstract final class DriveGlassTheme {
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
           foregroundColor: palette.textSecondary,
-          hoverColor: palette.controlHoverSurface,
+          hoverColor: hoverTint,
           focusColor: focusTint,
           shape: controlShape,
         ),
@@ -755,16 +774,18 @@ abstract final class DriveGlassTheme {
         strokeCap: StrokeCap.round,
       ),
       sliderTheme: SliderThemeData(
-        trackHeight: 3,
+        trackHeight: GlassControl.sliderTrack,
         activeTrackColor: accentColor,
         inactiveTrackColor: palette.strongHairline,
         thumbColor: Colors.white,
         overlayColor: accentColor.withValues(alpha: 0.16),
         thumbShape: const RoundSliderThumbShape(
-          enabledThumbRadius: 6.5,
-          elevation: 2,
+          enabledThumbRadius: GlassControl.sliderThumbRadius,
+          elevation: GlassControl.sliderThumbElevation,
         ),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+        overlayShape: const RoundSliderOverlayShape(
+          overlayRadius: GlassControl.sliderOverlayRadius,
+        ),
       ),
       extensions: <ThemeExtension<dynamic>>[palette],
     );

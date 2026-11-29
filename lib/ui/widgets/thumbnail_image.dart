@@ -271,12 +271,15 @@ class BlurredBackdropImage extends ImageProvider<BlurredBackdropImage> {
   ) => OneFrameImageStreamCompleter(_load(decode));
 
   Future<ImageInfo> _load(ImageDecoderCallback decode) async {
-    ui.ImmutableBuffer? buffer;
     ui.Codec? codec;
     ui.Image? src;
     ui.Picture? picture;
     try {
-      buffer = await ui.ImmutableBuffer.fromUint8List(await file.readAsBytes());
+      // decode takes ownership of the buffer and disposes it itself, so it
+      // is not disposed again below (that double dispose asserted).
+      final buffer = await ui.ImmutableBuffer.fromUint8List(
+        await file.readAsBytes(),
+      );
       codec = await decode(
         buffer,
         getTargetSize: (w, h) =>
@@ -310,7 +313,6 @@ class BlurredBackdropImage extends ImageProvider<BlurredBackdropImage> {
       picture?.dispose();
       src?.dispose();
       codec?.dispose();
-      buffer?.dispose();
     }
   }
 
