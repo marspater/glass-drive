@@ -95,16 +95,19 @@ ui.FragmentShader _configure(
   Color? tintColor,
   double specularAmbient = -1,
   double? tint,
+  Rect rect = _rect,
+  double radius = 28,
+  double bevel = 18,
 }) {
   final values = <double>[
     _w.toDouble(),
     _h.toDouble(),
-    _rect.left,
-    _rect.top,
-    _rect.width,
-    _rect.height,
-    28,
-    shadow ? 26 : 18, // bevel, or shadow extent
+    rect.left,
+    rect.top,
+    rect.width,
+    rect.height,
+    radius,
+    shadow ? 26 : bevel, // bevel, or shadow extent
     shadow ? 8 : thickness, // thickness, or shadow drop
     1.45,
     dark ? 1 : 0,
@@ -417,6 +420,90 @@ void main() {
         expect(prevC, greaterThan(0.2), reason: why);
       }
       sharp.dispose();
+      input.dispose();
+    });
+  });
+
+  testWidgets('the whole face is smooth, mid-line and corner diagonals too', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final program = await ui.FragmentProgram.fromAsset(
+        LiquidGlass.shadedAsset,
+      );
+      // Flat grey in, so every step in the output is the shader's own. In
+      // 2x pixels: a 32 pt capsule with toolbar proportions, whose mid-line
+      // runs between its two arc centres, and the popover-sized slab, whose
+      // corner diagonals run in from each arc centre. Inside a rounded rect
+      // the edge direction flips across both, so anything on the face that
+      // follows it draws a line there.
+      final rec = ui.PictureRecorder();
+      Canvas(rec).drawRect(
+        const Rect.fromLTWH(0, 0, 720, 420),
+        Paint()..color = const Color(0xFF808080),
+      );
+      final input = await rec.endRecording().toImage(_w, _h);
+      double sd(double x, double y, Rect r, double radius) {
+        final qx = (x - r.center.dx).abs() - r.width / 2 + radius;
+        final qy = (y - r.center.dy).abs() - r.height / 2 + radius;
+        return math.min(math.max(qx, qy), 0.0) +
+            math.sqrt(
+              math.pow(math.max(qx, 0.0), 2) + math.pow(math.max(qy, 0.0), 2),
+            ) -
+            radius;
+      }
+
+      for (final (name, rect, radius, bevel, thickness) in <(
+        String,
+        Rect,
+        double,
+        double,
+        double,
+      )>[
+        ('capsule', const Rect.fromLTWH(20, 200, 680, 64), 32, 18, 40),
+        ('slab', _rect, 28, 18, 30),
+      ]) {
+        for (final dark in <bool>[false, true]) {
+          final px = await _rawOutput(
+            _configure(
+              program,
+              dark: dark,
+              rect: rect,
+              radius: radius,
+              bevel: bevel,
+              thickness: thickness,
+            ),
+            input,
+          );
+          // Scan every row and column of the face, everywhere past the
+          // bevel: the rim's own steep, deliberate highlight lives inside
+          // it, and there the edge direction is continuous.
+          bool face(int x, int y) => -sd(x + 0.5, y + 0.5, rect, radius) >= bevel;
+          var worst = 0;
+          var at = '';
+          for (var y = rect.top.toInt(); y < rect.bottom; y++) {
+            for (var x = rect.left.toInt(); x < rect.right; x++) {
+              if (!face(x, y)) continue;
+              for (final (nx, ny) in <(int, int)>[(x + 1, y), (x, y + 1)]) {
+                if (!face(nx, ny)) continue;
+                for (var k = 0; k < 3; k++) {
+                  final step =
+                      (px[(y * _w + x) * 4 + k] - px[(ny * _w + nx) * 4 + k]).abs();
+                  if (step > worst) {
+                    worst = step;
+                    at = '($x, $y)';
+                  }
+                }
+              }
+            }
+          }
+          expect(
+            worst,
+            lessThanOrEqualTo(2),
+            reason: '$name dark $dark: a $worst/255 step at $at',
+          );
+        }
+      }
       input.dispose();
     });
   });

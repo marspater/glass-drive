@@ -94,8 +94,9 @@ void main() {
       // Eased into the flat face with zero slope and zero curvature change at
       // `u_bevel`, so the lensing fades into the face without a kink.
       float slope = tintOnly ? 0.0 : 0.98 * pow(1.0 - across, 2.0);
-      // Which way is out, everywhere on the surface: the rim's normal and
-      // the face's light falloff both follow it.
+      // Which way is out. Only the rim uses it: inside the shape it flips
+      // along the medial axis (a bar's mid-line, the diagonals in from each
+      // corner), so nothing on the face may depend on it.
       vec2 outward = vec2(0.0);
       if (!tintOnly) {
         const float e = 1.0;
@@ -220,13 +221,18 @@ void main() {
              0.45 * pow(max(dot(upInner, lampDir), 0.0), 40.0));
         // The edge itself: a thin line where the key light grazes the rim,
         // brightest facing the light and fainter opposite, where it comes
-        // back through the slab. A soft sheen carries the same light a few
-        // bevels onto the face, so rim and face read as lit together.
-        float facing = dot(outward, normalize(keyDir.xy));
+        // back through the slab.
+        vec2 keyXY = normalize(keyDir.xy);
+        float facing = dot(outward, keyXY);
         float line = exp(-depth / max(u_bevel * 0.07, 0.5));
-        float sheen = exp(-depth / max(u_bevel * 2.5, 1.0));
+        // A soft sheen carries the same light across the face, so rim and
+        // face read as lit together: a plain linear ramp toward the lit
+        // corner, smooth everywhere in the shape.
+        float toward = dot(p / max(halfSize, vec2(1.0)), keyXY) /
+            (abs(keyXY.x) + abs(keyXY.y));
+        float sheen = 0.5 + 0.5 * toward;
         rim = line * (0.55 * pow(max(facing, 0.0), 1.5) + 0.22 * pow(max(-facing, 0.0), 1.5)) +
-            0.06 * sheen * (0.5 + 0.5 * facing);
+            0.05 * sheen * sheen;
       }
       // Compressed, so a strong light rolls off toward white instead of
       // clipping to it.
