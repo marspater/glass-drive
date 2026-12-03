@@ -116,6 +116,29 @@ void main() {
       await settle();
       expect(c.currentFolderId, 'root');
     });
+
+    test('a tab that has not loaded is titled by its folder', () async {
+      const query = FileQuery(folderId: 'folder_trips');
+      expect(deriveTabTitle(query), 'Home');
+      expect(deriveTabTitle(query, folderName: 'Trips'), 'Trips');
+      // Before its first results land, not after.
+      c.openFolderInNewTab('folder_trips');
+      expect(c.activeTab.queryResult, isNull);
+      expect(c.activeTab.title, c.app.findFolderById('folder_trips')!.name);
+      await settle();
+    });
+
+    test(
+      'All files keeps its scope when opening a folder in a new tab',
+      () async {
+        c.selectScope(LibraryScope.allFiles);
+        await settle();
+        c.openFolderInNewTab('folder_trips');
+        await settle();
+        expect(lib.recordedQueries.last.scope, LibraryScope.allFiles);
+        expect(lib.recordedQueries.last.folderId, 'folder_trips');
+      },
+    );
   });
 
   group('operations', () {

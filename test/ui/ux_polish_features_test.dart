@@ -539,7 +539,77 @@ void main() {
     );
   });
 
+  group('Sidebar toggle reflows the grid once', () {
+    testWidgets('the column count changes at the first frame only', (
+      tester,
+    ) async {
+      final env = await pumpShell(tester);
+      final pane = find.byKey(const Key('content_top_scroll_scrim'));
+      final openColumns = env.controller.browser.gridCrossAxisCount;
+      final openWidth = tester.getSize(pane).width;
+
+      for (final collapsing in <bool>[true, false]) {
+        env.controller.toggleSidebarCollapsed();
+        await tester.pump();
+        final first = env.controller.browser.gridCrossAxisCount;
+        final firstWidth = tester.getSize(pane).width;
+        for (var i = 0; i < 30; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(env.controller.browser.gridCrossAxisCount, first);
+          expect(tester.getSize(pane).width, closeTo(firstWidth, 0.1));
+        }
+        await tester.pumpAndSettle();
+        expect(env.controller.browser.gridCrossAxisCount, first);
+        // Settled: the pane fills exactly the space beside the sidebar.
+        expect(tester.getSize(pane).width, closeTo(firstWidth, 0.1));
+        expect(tester.getTopRight(pane).dx, closeTo(1440, 0.1));
+        if (collapsing) {
+          expect(first, greaterThan(openColumns));
+          expect(tester.getTopLeft(pane).dx, closeTo(0, 0.1));
+        } else {
+          expect(first, openColumns);
+          expect(firstWidth, closeTo(openWidth, 0.1));
+        }
+      }
+    });
+  });
+
+  group('Search popover opens in place', () {
+    testWidgets('its left edge does not move while the capsule widens', (
+      tester,
+    ) async {
+      final env = await pumpShell(tester);
+      env.controller.openSearchPopover();
+      await tester.tap(find.byType(EditableText).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final surface = find.byKey(const Key('search_popover_surface'));
+      expect(surface, findsOneWidget);
+      // Opaque from the first moving frame: glass cannot draw under a fade.
+      final fade = tester.widget<FadeTransition>(
+        find.ancestor(of: surface, matching: find.byType(FadeTransition)).first,
+      );
+      expect(fade.opacity.value, 1.0);
+      final left = tester.getTopLeft(surface).dx;
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.getTopLeft(surface).dx, closeTo(left, 3.5));
+      }
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(surface).dx, closeTo(left, 3.5));
+    });
+  });
+
   group('Item 10: Expanded search quick filters & SQLite execution', () {
+    test('rating comparisons parse to a range', () {
+      expect(SmartSearchParser.parse('rating:>3').minRating, 4);
+      expect(SmartSearchParser.parse('rating:>=4').minRating, 4);
+      expect(SmartSearchParser.parse('rating:5').minRating, 5);
+      expect(SmartSearchParser.parse('rating:<3').maxRating, 2);
+      expect(SmartSearchParser.parse('rating:<=3').maxRating, 3);
+      expect(SmartSearchParser.parse('rating:<3').freeTerms, isEmpty);
+    });
+
     test('SmartSearchParser parses all new quick filter tokens', () {
       final parsed = SmartSearchParser.parse(
         '4k landscape short fav 5star unwatched 7d type:pdf shared',

@@ -150,41 +150,22 @@ class GlassToolbar extends StatelessWidget {
                         // The breadcrumb lives in the main pane header; this
                         // space stays a window drag region.
                         const Spacer(),
-                        if (searchBarLink != null)
-                          CompositedTransformTarget(
-                            link: searchBarLink!,
-                            child: _SearchPill(
-                              controller: searchController,
-                              focusNode: searchFocusNode,
-                              palette: palette,
-                              baseWidth: searchBaseWidth,
-                              focusedWidth: searchFocusedWidth,
-                              onFocusOpen: controller.openSearchPopover,
-                              onChanged: controller.setSearchQueryDebounced,
-                              onSubmitted: onSubmitSearch,
-                              onClear: onClearSearch,
-                              onOpenCommandPalette: onOpenCommandPalette,
-                              hint: isVideoScope(controller.query.scope)
-                                  ? 'Search videos, 4k, >10m…'
-                                  : 'Search files',
-                            ),
-                          )
-                        else
-                          _SearchPill(
-                            controller: searchController,
-                            focusNode: searchFocusNode,
-                            palette: palette,
-                            baseWidth: searchBaseWidth,
-                            focusedWidth: searchFocusedWidth,
-                            onFocusOpen: controller.openSearchPopover,
-                            onChanged: controller.setSearchQueryDebounced,
-                            onSubmitted: onSubmitSearch,
-                            onClear: onClearSearch,
-                            onOpenCommandPalette: onOpenCommandPalette,
-                            hint: isVideoScope(controller.query.scope)
-                                ? 'Search videos, 4k, >10m…'
-                                : 'Search files',
-                          ),
+                        _SearchPill(
+                          controller: searchController,
+                          focusNode: searchFocusNode,
+                          palette: palette,
+                          baseWidth: searchBaseWidth,
+                          focusedWidth: searchFocusedWidth,
+                          popoverLink: searchBarLink,
+                          onFocusOpen: controller.openSearchPopover,
+                          onChanged: controller.setSearchQueryDebounced,
+                          onSubmitted: onSubmitSearch,
+                          onClear: onClearSearch,
+                          onOpenCommandPalette: onOpenCommandPalette,
+                          hint: isVideoScope(controller.query.scope)
+                              ? 'Search videos, 4k, >10m…'
+                              : 'Search files',
+                        ),
                         if (controller.query.scope == LibraryScope.myDrive &&
                             maxWidth >= 540) ...<Widget>[
                           SizedBox(width: gap),
@@ -354,8 +335,11 @@ class _SearchPill extends StatefulWidget {
     required this.onClear,
     required this.hint,
     this.onOpenCommandPalette,
+    this.popoverLink,
   });
 
+  /// Anchors the search popover; see [_SearchPillState.build].
+  final LayerLink? popoverLink;
   final String hint;
   final TextEditingController controller;
   final FocusNode focusNode;
@@ -437,7 +421,7 @@ class _SearchPillState extends State<_SearchPill> {
         ? palette.fieldFocusedSurface
         : (_hovered ? palette.fieldHoverSurface : palette.fieldSurface);
 
-    return MouseRegion(
+    final pill = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
@@ -564,6 +548,24 @@ class _SearchPillState extends State<_SearchPill> {
           },
         ),
       ),
+    );
+    final link = widget.popoverLink;
+    if (link == null) return pill;
+    // The popover hangs from where the capsule's left edge will be once it
+    // has widened, so it does not chase the capsule while that animates.
+    return Stack(
+      clipBehavior: Clip.none,
+      children: <Widget>[
+        pill,
+        Positioned(
+          right: math.max(widget.focusedWidth, _minWithClear),
+          bottom: 0,
+          child: CompositedTransformTarget(
+            link: link,
+            child: const SizedBox.shrink(),
+          ),
+        ),
+      ],
     );
   }
 }

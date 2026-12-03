@@ -510,26 +510,27 @@ class DriveApiClient implements DriveItemProbe {
             .timeout(const Duration(seconds: 30));
         if (resp.statusCode >= 200 && resp.statusCode < 300) {
           if (resp.body.isEmpty) return const {};
+          var why = 'Expected JSON object from Google Drive';
           try {
             final decoded = jsonDecode(resp.body);
             if (decoded is Map<String, dynamic>) return decoded;
-            throw const FormatException(
-              'Expected JSON object from Google Drive',
-            );
           } on FormatException catch (e) {
-            throw DriveWriteError(
-              redactAndCap('Invalid Google Drive response: ${e.message}'),
-              retryable: write,
-              status: resp.statusCode,
-            );
+            why = e.message;
           }
-        }
-        if (resp.statusCode == 401 && !hasRefreshed) {
+          // Transient, like a timeout: a read retries below, a write through
+          // its journal.
+          err = DriveWriteError(
+            redactAndCap('Invalid Google Drive response: $why'),
+            retryable: true,
+            status: resp.statusCode,
+          );
+        } else if (resp.statusCode == 401 && !hasRefreshed) {
           hasRefreshed = true;
           forceRefreshNext = true;
           continue;
+        } else {
+          err = _errorOf(resp);
         }
-        err = _errorOf(resp);
       } on OAuthExpiredException {
         throw _reconnect();
       } on ConfigMissingException {

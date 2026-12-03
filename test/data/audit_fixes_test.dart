@@ -174,6 +174,7 @@ client_secret = csec
 token = {"refresh_token":"rtok"}
 ''');
 
+        var driveCalls = 0;
         final mock = MockClient((req) async {
           if (req.url.host == 'oauth2.googleapis.com') {
             return http.Response(
@@ -181,6 +182,7 @@ token = {"refresh_token":"rtok"}
               200,
             );
           }
+          driveCalls++;
           return http.Response('<html>not json</html>', 200);
         });
 
@@ -197,8 +199,16 @@ token = {"refresh_token":"rtok"}
 
         await expectLater(
           () => api.get('file123'),
-          throwsA(isA<DriveWriteError>()),
+          throwsA(
+            isA<DriveWriteError>().having(
+              (e) => e.retryable,
+              'retryable',
+              isTrue,
+            ),
+          ),
         );
+        // A read gets its one retry, as after a timeout.
+        expect(driveCalls, 2);
       },
     );
   });

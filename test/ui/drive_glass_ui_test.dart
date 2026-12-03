@@ -77,7 +77,7 @@ void main() {
         // Verify memory-bounded image cache tuning.
         final cache = PaintingBinding.instance.imageCache;
         expect(cache.maximumSize, 600);
-        expect(cache.maximumSizeBytes, 180 << 20);
+        expect(cache.maximumSizeBytes, 64 << 20);
 
         // Verify concentric traffic-light clearance (~50-52pt), prism emblem,
         // top scroll scrim, and Glass Drive rebrand.

@@ -57,7 +57,8 @@ class RcStats {
       speed = (j['speed'] as num?)?.toDouble() ?? 0,
       errors = (j['errors'] as num?)?.toInt() ?? 0,
       transfers = (j['transfers'] as num?)?.toInt() ?? 0,
-      lastError = j['lastError'] as String? ?? '';
+      lastError = j['lastError'] as String? ?? '',
+      fatalError = j['fatalError'] == true;
 
   final int bytes;
   final int totalBytes;
@@ -65,6 +66,9 @@ class RcStats {
   final int errors;
   final int transfers;
   final String lastError;
+
+  /// Kept by rclone even after a later, harmless error replaces [lastError].
+  final bool fatalError;
 }
 
 /// JSON client for rclone's remote control API over a Unix socket.

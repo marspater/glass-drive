@@ -36,7 +36,7 @@ What this means:
 - **Scrolling.** Only one pane scrolls at a time, and the idle pane does not rebuild, so steady scrolling should stay at the baseline: frame p90 2.2 ms, nothing over 16.7 ms.
 - **Thumbnails.** There are 3,858 thumbnail files on disk, 96.7 MB in total (about 25 KB each). A decoded card at the 360 px bucket uses about 0.39 MB.
 - **Visible cards** (estimate, not profiled): the window is 1,320 px wide and the sidebar takes 264 px. That leaves one 1,056 px pane (about 6 columns at the 160 px minimum card width) or two 528 px panes (about 3 columns each). So the number of visible cards stays roughly the same. The only addition is a second viewport's cache-extent band, roughly one extra row per pane.
-- **Memory.** The shared image cache is capped at 180 MB / 600 entries, so the worst case is bounded. The 245 MB peak RSS from the synthetic baseline should rise only slightly. This has not been measured in the real app: per the agent rules, no GUI was launched.
+- **Memory.** The shared image cache is limited to 64 MB / 600 cached entries (as Flutter counts it; about 2.5x that on the GPU). This is an estimate for cached entries, not a bound: images still on screen stay resident outside the limit. The 245 MB peak RSS from the synthetic baseline should rise only slightly. This has not been measured in the real app: per the agent rules, no GUI was launched.
 
 ## Value for this owner
 

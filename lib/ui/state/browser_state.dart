@@ -156,6 +156,9 @@ class BrowserState extends ChangeNotifier {
     _query,
     result: _queryResult,
     smartFolders: app.smartFolders,
+    folderName: _queryResult == null && _query.folderId.isNotEmpty
+        ? app.findFolderById(_query.folderId)?.name
+        : null,
   );
 
   /// Produces an immutable [BrowserTabState] snapshot for the tab strip and

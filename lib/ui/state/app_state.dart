@@ -641,6 +641,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     newTab(
       initialQuery: FileQuery(
         folderId: folderId,
+        // Same rule as navigateToFolder: All files stays All files.
+        scope: browser.query.scope == LibraryScope.allFiles
+            ? LibraryScope.allFiles
+            : LibraryScope.myDrive,
         sort: _uiPreferences.defaultSort,
         recursive: _uiPreferences.recursiveDefault,
         foldersFirst: _uiPreferences.foldersFirst,
@@ -2492,7 +2496,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed) return;
     if (mounted == (_mountStatus?.mounted ?? false)) {
       // Mount state is unchanged: refresh VFS/disk metrics in the background
-      // instead of blocking IINA launch on subprocesses and cache scans.
+      // instead of blocking Quick Look on subprocesses and cache scans.
       unawaited(refreshMountStatus());
     } else {
       await refreshMountStatus();
@@ -2506,16 +2510,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final paths = <String>[];
     final primaryId = browser.selectedVideo?.id;
     var initialIndex = 0;
-    for (final file in files) {
-      if (!file.inMyDrive || file.relPath.isEmpty) continue;
-      final localPath = await libraryService.resolveLocalFilePath(file.relPath);
-      if (_disposed) return;
-      if (localPath != null && localPath.isNotEmpty) {
-        if (file.id == primaryId) {
-          initialIndex = paths.length;
+    Future<void> resolvePaths() async {
+      for (final file in files) {
+        if (!file.inMyDrive || file.relPath.isEmpty) continue;
+        final localPath = await libraryService.resolveLocalFilePath(
+          file.relPath,
+        );
+        if (_disposed) return;
+        if (localPath != null && localPath.isNotEmpty) {
+          if (file.id == primaryId) {
+            initialIndex = paths.length;
+          }
+          paths.add(localPath);
         }
-        paths.add(localPath);
       }
+    }
+
+    await resolvePaths();
+    if (_disposed) return;
+    if (paths.isEmpty) {
+      // Cached mount status may have gone stale: force-check & remount once.
+      if (await mountController.ensureMounted(forceCheck: true)) {
+        if (_disposed) return;
+        await resolvePaths();
+      }
+      if (_disposed) return;
     }
 
     if (paths.isEmpty) {
@@ -3429,6 +3448,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _isMountBusy = true;
     _notify();
     final paused = _pauseRunningTransfers();
+    // A debounced warmup must not open a file on the mount mid-unmount.
+    _videoPrewarmer.cancelPending();
     try {
       final status = await mountController.unmount();
       if (_disposed) return;
@@ -3554,6 +3575,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         );
         if (_disposed) return null;
         _lastApplyResult = result;
+        // Any apply may have restarted rclone; re-warming is cheap.
+        _videoPrewarmer.clearCache();
         _mountToken++; // a refresh already in flight must not overwrite this
         _mountStatus = result.status;
         _resumeEjectedTransfers(result.status);

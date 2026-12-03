@@ -89,8 +89,11 @@ DiagnosticTone diagnosticTone(String key, Object? value) {
         _ => DiagnosticTone.bad,
       };
     case 'core/stats':
-      return v.startsWith('errors 0,')
-          ? DiagnosticTone.good
+      if (v.startsWith('errors 0,')) return DiagnosticTone.good;
+      // A cancelled operation (macOS rewriting a `._` sidecar mid-upload) is
+      // not a failure, and the counter keeps it until rclone restarts.
+      return v.endsWith('context canceled') && !v.contains(' (fatal),')
+          ? DiagnosticTone.warn
           : DiagnosticTone.bad;
     case 'rclone.conf':
       return v.startsWith('private') ? DiagnosticTone.good : DiagnosticTone.bad;
@@ -220,7 +223,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
       });
       m['core/stats'] = await _try(() async {
         final s = RcStats.fromJson(await rc.call('core/stats'));
-        return 'errors ${s.errors}, last error '
+        return 'errors ${s.errors}${s.fatalError ? ' (fatal)' : ''}, last error '
             '${s.lastError.isEmpty ? 'none' : s.lastError}';
       });
     }

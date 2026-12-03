@@ -189,6 +189,20 @@ void main() {
         diagnosticTone('core/stats', 'errors 3, last error boom'),
         DiagnosticTone.bad,
       );
+      expect(
+        diagnosticTone(
+          'core/stats',
+          "errors 2, last error couldn't list directory: context canceled",
+        ),
+        DiagnosticTone.warn,
+      );
+      expect(
+        diagnosticTone(
+          'core/stats',
+          'errors 2 (fatal), last error x: context canceled',
+        ),
+        DiagnosticTone.bad,
+      );
       expect(diagnosticTone('tokenRefresh', 'failed'), DiagnosticTone.bad);
       expect(diagnosticTone('status', 'testing…'), DiagnosticTone.warn);
       expect(diagnosticTone('interfaces', '[en0]'), DiagnosticTone.neutral);

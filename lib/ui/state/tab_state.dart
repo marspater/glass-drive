@@ -177,11 +177,13 @@ class TabsSessionData {
 }
 
 /// Derives a concise human-readable tab title from [query] and optional
-/// [result] / [smartFolders].
+/// [result] / [smartFolders]; [folderName] names the folder when no result
+/// has loaded yet.
 String deriveTabTitle(
   FileQuery query, {
   FileQueryResult? result,
   List<SmartFolder> smartFolders = const <SmartFolder>[],
+  String? folderName,
 }) {
   if (query.smartFolderId != null) {
     for (final sf in smartFolders) {
@@ -201,6 +203,9 @@ String deriveTabTitle(
   if (search.isNotEmpty) {
     return 'Search: $search';
   }
+  // A tab that has not loaded yet (restored, or opened in the background)
+  // has no breadcrumbs: name it by its folder, not by its scope.
+  if (folderName != null && folderName.isNotEmpty) return folderName;
   return scopeDisplayName(query.scope);
 }
 

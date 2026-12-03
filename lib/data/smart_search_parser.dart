@@ -19,6 +19,7 @@ class ParsedSmartSearch {
     required this.watchedFilter,
     this.starredFilter,
     this.minRating,
+    this.maxRating,
     this.sharedOnly = false,
     this.modifiedWithinDays,
     this.fileKinds = const <String>{},
@@ -40,6 +41,7 @@ class ParsedSmartSearch {
   final bool? watchedFilter; // true = watched, false = unwatched
   final bool? starredFilter; // true = favorites/starred
   final int? minRating; // 1..5 stars
+  final int? maxRating; // rated files only: unrated never match
   final bool sharedOnly; // shared or Shared-with-me
   final int? modifiedWithinDays; // e.g. 7 or 30
   final Set<String> fileKinds; // 'video', 'image', 'audio', 'pdf', 'doc'
@@ -119,6 +121,7 @@ class SmartSearchParser {
     bool? watchedFilter;
     bool? starredFilter;
     int? minRating;
+    int? maxRating;
     var sharedOnly = false;
     int? modifiedWithinDays;
     final fileKinds = <String>{};
@@ -191,12 +194,22 @@ class SmartSearchParser {
           continue;
       }
 
-      // Rating filter: rating:>=4 or rating:5
+      // Rating filter: rating:5, rating:>=4, rating:>3, rating:<=2, rating:<3
       if (lower.startsWith('rating:')) {
-        final rawRating = lower.substring(7).replaceFirst(RegExp(r'^>='), '');
-        final parsedRating = int.tryParse(rawRating);
-        if (parsedRating != null && parsedRating >= 1 && parsedRating <= 5) {
-          minRating = _maxNullable(minRating, parsedRating);
+        final m = RegExp(r'^(>=|<=|>|<)?([1-5])$')
+            .firstMatch(lower.substring(7));
+        if (m != null) {
+          final n = int.parse(m.group(2)!);
+          switch (m.group(1)) {
+            case '<=':
+              maxRating = _minNullable(maxRating, n);
+            case '<':
+              maxRating = _minNullable(maxRating, n - 1);
+            case '>':
+              minRating = _maxNullable(minRating, n + 1);
+            default:
+              minRating = _maxNullable(minRating, n);
+          }
           continue;
         }
       }
@@ -311,6 +324,7 @@ class SmartSearchParser {
       watchedFilter: watchedFilter,
       starredFilter: starredFilter,
       minRating: minRating,
+      maxRating: maxRating,
       sharedOnly: sharedOnly,
       modifiedWithinDays: modifiedWithinDays,
       fileKinds: fileKinds,

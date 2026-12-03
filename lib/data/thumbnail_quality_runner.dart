@@ -178,21 +178,31 @@ class ThumbnailQualityRunner implements TaskRunner {
         // Revalidate ownership right before the synchronous commit so a custom
         // thumbnail chosen while frame sampling ran is never overwritten by a
         // background quality scan.
-        if (!force && _hasCustomThumbOnDisk(db, fileId, thumbPath)) {
+        // The guard, the lock, then the file, in one write transaction, as
+        // the picker does: a failed lock write leaves the old JPEG untouched.
+        final committed = withSqliteBusyRetry(
+          () => inImmediateTransaction(db, () {
+            if (!force && _hasCustomThumbOnDisk(db, fileId, thumbPath)) {
+              return false;
+            }
+            _saveQuality(
+              db,
+              fileId: fileId,
+              score: sampled.bestScore,
+              phash: sampled.phash,
+              status: 'ok',
+              modifiedTime: row['modified_time'] as String?,
+              isCustomThumb: force ? true : null,
+            );
+            tmpFile.renameSync(thumbPath);
+            return true;
+          }),
+        );
+        if (!committed) {
           _deleteIfExists(tmpFile);
           ctx.progress(1.0);
           return;
         }
-        tmpFile.renameSync(thumbPath);
-        _saveQuality(
-          db,
-          fileId: fileId,
-          score: sampled.bestScore,
-          phash: sampled.phash,
-          status: 'ok',
-          modifiedTime: row['modified_time'] as String?,
-          isCustomThumb: force ? true : null,
-        );
         onThumbnailUpdated?.call(fileId);
         if (force) {
           await _syncCustomThumbnailBestEffort(

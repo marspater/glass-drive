@@ -16,7 +16,10 @@ export '../data/app_bootstrap.dart'
 void configureDriveGlassImageCache() {
   final cache = PaintingBinding.instance.imageCache;
   cache.maximumSize = 600;
-  cache.maximumSizeBytes = 180 << 20;
+  // Flutter counts 4 bytes per pixel; measured on the GPU a cached thumbnail
+  // costs about 2.5x that, so a full cache is roughly 160 MB. Not a bound:
+  // images still on screen stay resident outside this limit.
+  cache.maximumSizeBytes = 64 << 20;
 }
 
 /// Root widget for Glass Drive.

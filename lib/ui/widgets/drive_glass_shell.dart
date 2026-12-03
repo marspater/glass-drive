@@ -117,6 +117,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   final LayerLink _searchBarLink = LayerLink();
   final GlobalKey _contentStackKey = GlobalKey(debugLabel: 'content_stack');
   final GlobalKey _searchPopoverKey = GlobalKey(debugLabel: 'search_popover');
+  final GlobalKey<_AnimatedSidebarSlotState> _sidebarSlotKey = GlobalKey();
 
   /// Layout box for the anchored search popover (leftward nudge + clamped max
   /// width/height). Held in a [ValueNotifier] so clamping only updates the
@@ -1534,6 +1535,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                             FocusTraversalOrder(
                               order: const NumericFocusOrder(1),
                               child: _AnimatedSidebarSlot(
+                                key: _sidebarSlotKey,
                                 collapsed: controller.sidebarCollapsed,
                                 child: GlassSidebar(
                                   controller: controller,
@@ -1545,7 +1547,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                 ),
                               ),
                             ),
-                            Expanded(
+                            _SettledContentPane(
+                              sidebarSlot: _sidebarSlotKey,
                               child: Stack(
                                 key: _contentStackKey,
                                 children: <Widget>[
@@ -1782,10 +1785,17 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                     ) => reduced
                                                     ? child
                                                     : FadeTransition(
+                                                        // Opaque from the first
+                                                        // frame in: under a fade
+                                                        // the glass draws tint
+                                                        // only and pops in when
+                                                        // the fade ends.
                                                         opacity: CurvedAnimation(
                                                           parent: animation,
-                                                          curve: Curves
-                                                              .easeOutCubic,
+                                                          curve:
+                                                              const Threshold(
+                                                                0,
+                                                              ),
                                                           reverseCurve: Curves
                                                               .easeInCubic,
                                                         ),
@@ -1810,7 +1820,26 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                                           .easeInCubic,
                                                                 ),
                                                               ),
-                                                          child: child,
+                                                          child: ScaleTransition(
+                                                            alignment: Alignment
+                                                                .topLeft,
+                                                            scale:
+                                                                Tween<double>(
+                                                                  begin: 0.97,
+                                                                  end: 1.0,
+                                                                ).animate(
+                                                                  CurvedAnimation(
+                                                                    parent:
+                                                                        animation,
+                                                                    curve: Curves
+                                                                        .easeOutCubic,
+                                                                    reverseCurve:
+                                                                        Curves
+                                                                            .easeInCubic,
+                                                                  ),
+                                                                ),
+                                                            child: child,
+                                                          ),
                                                         ),
                                                       ),
                                                 child:
@@ -4251,12 +4280,55 @@ class _AnimatedToastItem extends StatelessWidget {
   }
 }
 
+/// The content pane beside the sidebar, laid out once at the width it will
+/// have when the sidebar settles. While the sidebar slot animates, the pane
+/// only moves: a per-frame resize would reflow the grid at every column
+/// breakpoint on the way. Hiding slides the pane left with the sidebar's
+/// edge; showing puts it in its final place and the sidebar slides in.
+class _SettledContentPane extends StatelessWidget {
+  const _SettledContentPane({required this.sidebarSlot, required this.child});
+
+  final GlobalKey<_AnimatedSidebarSlotState> sidebarSlot;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Zero once the slot has settled, so the pane then fills its box.
+          final pending = sidebarSlot.currentState?.pendingWidth ?? 0.0;
+          // Rounded: float noise in the sum would relayout the pane per frame.
+          final width = pending == 0
+              ? constraints.maxWidth
+              : math.max(
+                  0.0,
+                  ((constraints.maxWidth + pending) * 16).roundToDouble() / 16,
+                );
+          return OverflowBox(
+            alignment: pending < 0
+                ? AlignmentDirectional.centerEnd
+                : AlignmentDirectional.centerStart,
+            minWidth: width,
+            maxWidth: width,
+            child: child,
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Smoothly animates the left sidebar collapsing and reappearing with width,
 /// slide-clip, and gentle opacity choreography (`320ms` open / `260ms` close),
 /// keeping the sidebar child at its full width during transition so rows never
 /// wrap or overflow, and unmounting it once fully collapsed.
 class _AnimatedSidebarSlot extends StatefulWidget {
-  const _AnimatedSidebarSlot({required this.collapsed, required this.child});
+  const _AnimatedSidebarSlot({
+    super.key,
+    required this.collapsed,
+    required this.child,
+  });
 
   final bool collapsed;
   final Widget child;
@@ -4276,6 +4348,21 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
     duration: _openDuration,
     reverseDuration: _closeDuration,
   );
+
+  final GlobalKey _childKey = GlobalKey();
+  double? _fullWidth;
+
+  double get _reveal => widget.collapsed
+      ? Curves.easeInOutCubic.transform(_controller.value)
+      : Curves.easeOutCubic.transform(_controller.value);
+
+  /// How much wider the slot is now than it will be once settled; negative
+  /// while it is still opening.
+  double get pendingWidth {
+    final full = _fullWidth;
+    if (full == null) return 0;
+    return full * (_reveal - (widget.collapsed ? 0.0 : 1.0));
+  }
 
   @override
   void didUpdateWidget(covariant _AnimatedSidebarSlot oldWidget) {
@@ -4299,17 +4386,23 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
 
   @override
   Widget build(BuildContext context) {
+    // The sidebar's own width, read after layout: only it knows its insets.
+    // shortcut: unknown until the sidebar has been shown once, so the first
+    // show after launching with it hidden resizes per frame as before; pass
+    // the width in if that ever shows.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final box = _childKey.currentContext?.findRenderObject();
+      if (box is RenderBox && box.hasSize) _fullWidth = box.size.width;
+    });
     return AnimatedBuilder(
       animation: _controller,
-      child: widget.child,
+      child: KeyedSubtree(key: _childKey, child: widget.child),
       builder: (context, child) {
         final raw = _controller.value;
         if (raw <= 0.001 && widget.collapsed) {
           return const SizedBox.shrink();
         }
-        final curved = widget.collapsed
-            ? Curves.easeInOutCubic.transform(raw)
-            : Curves.easeOutCubic.transform(raw);
+        final curved = _reveal;
         final opacity = (0.45 + 0.55 * curved).clamp(0.0, 1.0);
         return ClipRect(
           child: Align(

@@ -71,6 +71,16 @@ void main() {
     expect(byId['t2']!.videoCount, 2);
   });
 
+  test('rating comparisons: a maximum never matches unrated files', () {
+    lib.database.execute(
+      "INSERT INTO file_local(file_id, rating) VALUES ('vid', 2), ('img', 4)",
+    );
+    expect(ids(all.copyWith(searchQuery: 'rating:<3')), ['vid']);
+    expect(ids(all.copyWith(searchQuery: 'rating:<=4')), ['img', 'vid']);
+    expect(ids(all.copyWith(searchQuery: 'rating:>2')), ['img']);
+    expect(ids(all.copyWith(searchQuery: 'rating:>2 rating:<4')), isEmpty);
+  });
+
   test('kind filter', () {
     expect(ids(all.copyWith(kind: FileKindFilter.videos)), ['vid']);
     expect(ids(all.copyWith(kind: FileKindFilter.images)), ['img']);

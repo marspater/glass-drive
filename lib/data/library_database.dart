@@ -962,6 +962,11 @@ class LibraryDatabase {
       args.add(parsed.minRating);
     }
 
+    if (parsed.maxRating != null) {
+      where.add('$_ratingCol BETWEEN 1 AND ?');
+      args.add(parsed.maxRating);
+    }
+
     if (parsed.sharedOnly) {
       where.add('(f.in_my_drive = 0 OR f.shared = 1)');
     }
