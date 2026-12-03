@@ -472,10 +472,7 @@ Future<SyncStatus> runDriveSync({
             thumbsDirPath: thumbsDirPath,
             fileId: task.id,
             thumbnailLink: task.link,
-            // shortcut: a pick landing between this check and the rename is
-            // overwritten. Only the no-task-centre fallback runs this; hold
-            // both renames under BEGIN IMMEDIATE if it becomes the main path.
-            canCommit: () => !customThumbLocked(db, task.id),
+            guardDb: db,
           );
           if (ok) {
             batchUpdates.add((task.id, 'ok', task.modTime));
@@ -602,8 +599,9 @@ class _Sync {
           deleteMissing(db, 'folders', folders.keys) +
           upsertFiles(db, batch.rows) +
           deleteMissing(db, 'files', fileIds) +
-          upsertThumbStates(db, batch.thumbStates) +
-          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom);
+          // Before the states: a held lock would keep them from landing.
+          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom) +
+          upsertThumbStates(db, batch.thumbStates);
       upsertMeta(db, {
         'root_id': rootId,
         'changes_token': startToken,
@@ -684,8 +682,8 @@ class _Sync {
           deleteIds(db, 'files', removed) +
           deleteIds(db, 'folders', removed) +
           upsertFiles(db, batch.rows) +
-          upsertThumbStates(db, batch.thumbStates) +
-          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom);
+          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom) +
+          upsertThumbStates(db, batch.thumbStates);
       if (foldersChanged) {
         // Drive sends no changes for the contents of a renamed/moved folder.
         n +=

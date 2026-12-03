@@ -158,7 +158,7 @@ class VideoStreamPrewarmer {
   int _cacheGeneration = 0;
   bool _inFlight = false;
   bool _disposed = false;
-  ({String key, String mountDir, String relPath})? _pending;
+  ({String key, String mountDir, String relPath, bool hover})? _pending;
 
   static Future<PrewarmOutcome> _defaultRunner(
     String mountDir,
@@ -182,7 +182,12 @@ class VideoStreamPrewarmer {
 
     _debounceTimer = Timer(debounce, () {
       if (_disposed) return;
-      _enqueue(key: key, mountDir: mountDir, relPath: video.relPath);
+      _enqueue(
+        key: key,
+        mountDir: mountDir,
+        relPath: video.relPath,
+        hover: false,
+      );
     });
   }
 
@@ -202,14 +207,21 @@ class VideoStreamPrewarmer {
 
     _hoverTimer = Timer(hoverDebounce, () {
       if (_disposed) return;
-      _enqueue(key: key, mountDir: mountDir, relPath: video.relPath);
+      _enqueue(
+        key: key,
+        mountDir: mountDir,
+        relPath: video.relPath,
+        hover: true,
+      );
     });
   }
 
-  /// Cancels any pending hover debounce when the pointer leaves a card.
+  /// Cancels any pending hover debounce when the pointer leaves a card, and
+  /// a hover prewarm still queued behind the running pass.
   void cancelHover() {
     _hoverTimer?.cancel();
     _hoverTimer = null;
+    if (_pending?.hover ?? false) _pending = null;
   }
 
   /// Cancels any pending debounce timer (e.g. when selection clears or mount goes
@@ -225,17 +237,20 @@ class VideoStreamPrewarmer {
   void clearCache() {
     _cacheGeneration++;
     _warmedKeys.clear();
+    // Queued before the clear: what it would warm may be gone (eject, remount).
+    _pending = null;
   }
 
   void _enqueue({
     required String key,
     required String mountDir,
     required String relPath,
+    required bool hover,
   }) {
     if (_warmedKeys.contains(key)) return;
     if (_inFlight) {
       // Coalesce: keep only the latest target to run after the current pass.
-      _pending = (key: key, mountDir: mountDir, relPath: relPath);
+      _pending = (key: key, mountDir: mountDir, relPath: relPath, hover: hover);
       return;
     }
     unawaited(_run(key: key, mountDir: mountDir, relPath: relPath));

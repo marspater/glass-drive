@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -5,6 +6,7 @@ import 'dart:typed_data';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/macos_mount_controller.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
+import 'package:drive_glass/data/drive_library_service_impl.dart';
 import 'package:drive_glass/data/drive_sync_isolate.dart';
 import 'package:drive_glass/data/drive_write_client.dart';
 import 'package:drive_glass/data/index_writer.dart';
@@ -163,6 +165,42 @@ echo "localhost:/ on ${mountDir.path} (nfs, nodev, nosuid, mounted by test)"
       },
     );
   });
+
+  test(
+    'Drive thumbnail hints go out one at a time, newest pick last',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('gd_hint_order_');
+      final gate = Completer<void>();
+      final sent = <int>[];
+      final svc = DriveLibraryServiceImpl(
+        dbPath: p.join(tmp.path, 'library.db'),
+        thumbsDirPath: p.join(tmp.path, 'thumbs'),
+        writeClient: DriveWriteClient(
+          tokenManager: _StaticTokenManager(),
+          httpClient: MockClient((req) async {
+            final hints = (jsonDecode(req.body) as Map)['contentHints'] as Map;
+            final image = (hints['thumbnail'] as Map)['image'] as String;
+            sent.add(base64Url.decode(image).length);
+            if (sent.length == 1) await gate.future; // the first pick is slow
+            return http.Response('{"id":"v1"}', 200);
+          }),
+        ),
+      );
+      addTearDown(() async {
+        await svc.dispose();
+        tmp.deleteSync(recursive: true);
+      });
+
+      for (final size in <int>[300, 400, 500]) {
+        await svc.debugSyncCustomThumbnail('v1', _fakeJpegBytes(length: size));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(sent, <int>[300]); // the newer picks wait for it
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(sent, <int>[300, 500]); // 400 was superseded before it went out
+    },
+  );
 
   group('Custom thumbnail SQLite protection & Drive sync survival', () {
     late Directory tmp;

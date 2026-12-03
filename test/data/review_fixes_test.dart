@@ -114,6 +114,36 @@ void main() {
       tmp.deleteSync(recursive: true);
     });
 
+    test(
+      'a download never replaces a custom pick, but does a lost one',
+      () async {
+        final client = MockClient(
+          (_) async => http.Response.bytes(_jpeg(9), 200),
+        );
+        Future<int> fetch(String id) => fetchThumbnailOnce(
+          client: client,
+          token: 't',
+          url: 'https://lh3.googleusercontent.com/$id',
+          thumbsDirPath: thumbs,
+          fileId: id,
+          guardDb: lib.database,
+        );
+        expect(await fetch('kept'), 304);
+        expect(File(p.join(thumbs, 'kept.jpg')).readAsBytesSync(), _jpeg(1));
+        expect(await fetch('gone'), 200);
+        expect(customThumbLocked(lib.database, 'gone'), isFalse);
+        expect(File(p.join(thumbs, 'gone.jpg')).readAsBytesSync(), _jpeg(9));
+      },
+    );
+
+    test('a failed background fetch never marks a custom pick failed', () {
+      upsertThumbStates(lib.database, [('kept', 'failed', 'x')]);
+      final row = lib.database
+          .select("SELECT thumb_status FROM file_local WHERE file_id = 'kept'")
+          .single;
+      expect(row['thumb_status'], 'ok');
+    });
+
     test('is released only where the JPEG is gone', () {
       final db = lib.database;
       expect(releaseLostCustomThumbs(db, thumbs, ['gone', 'kept']), 1);
@@ -169,6 +199,42 @@ void main() {
       expect(customThumbLocked(lib.database, 'kept'), isTrue);
       expect(File(p.join(thumbs, 'kept.jpg')).readAsBytesSync(), _jpeg(1));
     });
+  });
+
+  test('hover-out and a cache clear drop the queued prewarm', () async {
+    final calls = <String>[];
+    var gate = Completer<void>();
+    final prewarmer = VideoStreamPrewarmer(
+      debounce: const Duration(milliseconds: 10),
+      hoverDebounce: const Duration(milliseconds: 10),
+      enabledOverride: true,
+      runnerOverride: (_, relPath) async {
+        calls.add(relPath);
+        await gate.future;
+        return (warmed: true, layout: MediaBoxLayout.fastStart, bytesRead: 1);
+      },
+    );
+    addTearDown(prewarmer.dispose);
+    const tick = Duration(milliseconds: 30);
+
+    prewarmer.schedule(video: _clip('a'), mountDir: '/mnt');
+    await Future<void>.delayed(tick); // a running
+    prewarmer.scheduleHover(video: _clip('h'), mountDir: '/mnt');
+    await Future<void>.delayed(tick); // h queued
+    prewarmer.cancelHover();
+    gate.complete();
+    await Future<void>.delayed(tick);
+    expect(calls, <String>['a.mp4']);
+
+    gate = Completer<void>();
+    prewarmer.schedule(video: _clip('b'), mountDir: '/mnt');
+    await Future<void>.delayed(tick); // b running
+    prewarmer.schedule(video: _clip('c'), mountDir: '/mnt');
+    await Future<void>.delayed(tick); // c queued
+    prewarmer.clearCache();
+    gate.complete();
+    await Future<void>.delayed(tick);
+    expect(calls, <String>['a.mp4', 'b.mp4']);
   });
 
   test(

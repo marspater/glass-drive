@@ -56,9 +56,15 @@ class MacosMountController implements MountController {
   bool _remountStarted = false;
   Future<int>? _clearCacheInFlight;
   DateTime? _lastMountedConfirmedAt;
-  final Set<String> _warmedVfsDirs = <String>{};
+
+  /// Folders rclone refreshed, with when; insertion order is age order.
+  final Map<String, DateTime> _warmedVfsDirs = <String, DateTime>{};
+  final Set<String> _warmingVfsDirs = <String>{};
   static const Duration _mountedCacheTtl = Duration(seconds: 15);
   static const int _maxWarmedVfsDirs = 32;
+
+  /// A refreshed listing goes stale as Drive changes; warm it again after.
+  static const Duration _warmedVfsTtl = Duration(minutes: 5);
 
   String get defaultMountDir => p.join(_homeDir, 'RcloneDrive');
   String get mountScriptPath =>
@@ -282,29 +288,46 @@ class MacosMountController implements MountController {
   Future<void> warmVfsDirectory(String relPath) async {
     if (_ejected || Platform.environment.containsKey('FLUTTER_TEST')) return;
     final normalized = relPath.trim().replaceAll(RegExp(r'^/+|/+$'), '');
-    if (_warmedVfsDirs.contains(normalized)) return;
+    final warmedAt = _warmedVfsDirs[normalized];
+    if (warmedAt != null &&
+        DateTime.now().difference(warmedAt) < _warmedVfsTtl) {
+      return;
+    }
+    if (_warmingVfsDirs.contains(normalized)) return;
     if (FileSystemEntity.typeSync(rcSocketPath) ==
         FileSystemEntityType.notFound) {
       return;
     }
+    _warmingVfsDirs.add(normalized);
+    // Synchronous on rclone's side: the answer says whether the folder was
+    // listed, which an `_async` job id does not. The caller never waits.
     final client = RcloneRcClient(
       rcSocketPath,
-      timeout: const Duration(seconds: 4),
+      timeout: const Duration(seconds: 30),
     );
     try {
-      await client.call('vfs/refresh', <String, Object?>{
+      final res = await client.call('vfs/refresh', <String, Object?>{
         if (normalized.isNotEmpty) 'dir': normalized,
         'recursive': 'false',
-        '_async': true,
       });
-      _warmedVfsDirs.add(normalized);
-      while (_warmedVfsDirs.length > _maxWarmedVfsDirs) {
-        _warmedVfsDirs.remove(_warmedVfsDirs.first);
+      final result = res['result'];
+      final ok =
+          result is Map &&
+          result.isNotEmpty &&
+          result.values.every((v) => v == 'OK');
+      if (ok && !_ejected) {
+        _warmedVfsDirs
+          ..remove(normalized)
+          ..[normalized] = DateTime.now();
+        while (_warmedVfsDirs.length > _maxWarmedVfsDirs) {
+          _warmedVfsDirs.remove(_warmedVfsDirs.keys.first);
+        }
       }
     } on Object {
       // Best-effort warmup: ignore if rc socket is unavailable or busy.
     } finally {
       client.close();
+      _warmingVfsDirs.remove(normalized);
     }
   }
 

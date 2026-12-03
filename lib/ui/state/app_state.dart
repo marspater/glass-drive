@@ -3434,7 +3434,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed) return;
       _mountToken++; // a refresh already in flight must not overwrite this
       _mountStatus = status;
-      if (status.mounted) {
+      // An error is a refusal (uploads pending, mount state unknown) even
+      // when the mount check could not tell it was still mounted.
+      if (status.mounted || status.error != null) {
         paused.forEach(taskCentre.resume);
         showToast(status.error ?? 'Could not eject RcloneDrive', isError: true);
       } else {

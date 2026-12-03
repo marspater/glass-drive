@@ -49,6 +49,15 @@ void main() {
 
   Iterable<String> toasts() => c.app.toasts.value.map((t) => t.message);
 
+  testWidgets('a refused eject is never reported as ejected', (tester) async {
+    await start(tester);
+    // Mount state unknown: the status says unmounted, but carries the refusal.
+    mount.unmountError = 'Could not verify mount status';
+    await c.app.ejectMount();
+    expect(toasts(), contains('Could not verify mount status'));
+    expect(toasts(), isNot(contains('RcloneDrive ejected')));
+  });
+
   testWidgets('BUG-03: apply, host change and eject run one at a time', (
     tester,
   ) async {

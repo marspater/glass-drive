@@ -508,10 +508,15 @@ class FakeMountController implements MountController {
 
   int unmountCalls = 0;
 
+  /// When set, [unmount] refuses with it, as the real one does when it
+  /// cannot confirm the mount state.
+  String? unmountError;
+
   @override
   Future<MountStatus> unmount() async {
     unmountCalls++;
     status = MountStatus(
+      error: unmountError,
       mounted: false,
       mountDir: status.mountDir,
       mountHost: status.mountHost,

@@ -56,15 +56,20 @@ bool _isGoogleHttps(Uri uri) =>
 /// One GET of [url]. A whole image ([isValidThumbnailBytes]) is written to
 /// `<fileId>.jpg` through a temp file and rename, so readers never see a
 /// partial file. Returns 200 when written, 0 for a 200 that was not one, 429 for any rate-limit
-/// answer, 400 without a request for a URL off Google, else the HTTP status.
-/// Network errors are thrown.
+/// answer, 400 without a request for a URL off Google, 304 when [guardDb]
+/// refused the write, else the HTTP status. Network errors are thrown.
+///
+/// With [guardDb] the custom-thumbnail check and the rename run under one
+/// write lock, which the picker also holds while it writes its JPEG and lock,
+/// so a pick made while HTTP was in flight is never overwritten, from any
+/// isolate.
 Future<int> fetchThumbnailOnce({
   required http.Client client,
   required String token,
   required String url,
   required String thumbsDirPath,
   required String fileId,
-  bool Function()? canCommit,
+  Database? guardDb,
 }) async {
   final uri = Uri.tryParse(url);
   if (uri == null || !_isGoogleHttps(uri)) return 400;
@@ -85,9 +90,20 @@ Future<int> fetchThumbnailOnce({
   final tmp = File(p.join(thumbsDirPath, '.$fileId.jpg.tmp'));
   try {
     await tmp.writeAsBytes(resp.bodyBytes);
-    // Revalidate ownership right before the synchronous rename so a custom
-    // thumbnail chosen while HTTP was in flight is never overwritten.
-    if (canCommit != null && !canCommit()) {
+    final dest = p.join(thumbsDirPath, '$fileId.jpg');
+    bool commit() {
+      if (guardDb != null &&
+          !mayReplaceThumbnail(guardDb, thumbsDirPath, fileId)) {
+        return false;
+      }
+      tmp.renameSync(dest);
+      return true;
+    }
+
+    final committed = guardDb == null
+        ? commit()
+        : withSqliteBusyRetry(() => inImmediateTransaction(guardDb, commit));
+    if (!committed) {
       try {
         if (tmp.existsSync()) tmp.deleteSync();
       } on FileSystemException {
@@ -95,7 +111,6 @@ Future<int> fetchThumbnailOnce({
       }
       return 304;
     }
-    tmp.renameSync(p.join(thumbsDirPath, '$fileId.jpg'));
   } catch (_) {
     try {
       if (tmp.existsSync()) tmp.deleteSync();
@@ -118,11 +133,16 @@ bool customThumbLocked(Database db, String fileId) {
   return ((row?['is_custom_thumb'] as int?) ?? 0) != 0;
 }
 
+/// Inside a write transaction: whether a download may replace [fileId]'s
+/// JPEG. A lock whose file is gone is released first.
+bool mayReplaceThumbnail(Database db, String thumbsDirPath, String fileId) =>
+    !customThumbLocked(db, fileId) ||
+    releaseLostCustomThumbs(db, thumbsDirPath, [fileId]) > 0;
+
 /// Drops the custom-thumbnail lock of each of [fileIds] whose `<id>.jpg` is
 /// gone, so the download that replaces it is not taken for the user's pick.
-/// Run it inside a write transaction: the picker renames its JPEG before it
-/// sets the lock, so a file still missing here belongs to no pick that can
-/// commit first, and a pick that lands later sets the lock again after us.
+/// Run it inside a write transaction: the picker writes its JPEG and lock in
+/// one, so a file missing here belongs to no pick that has committed.
 int releaseLostCustomThumbs(
   Database db,
   String thumbsDirPath,
@@ -145,14 +165,14 @@ int releaseLostCustomThumbs(
 /// The sync isolate's own fetch (used when thumbnails are not task-centre
 /// work): retries 401 once with a fresh token, and 403, 429, 5xx and network
 /// errors twice with backoff. True when `<fileId>.jpg` was written; false
-/// too when [canCommit] refused the write.
+/// too when [guardDb] refused the write (see [fetchThumbnailOnce]).
 Future<bool> downloadThumbnail({
   required http.Client client,
   required GoogleTokenManager tokenMgr,
   required String thumbsDirPath,
   required String fileId,
   required String thumbnailLink,
-  bool Function()? canCommit,
+  Database? guardDb,
 }) async {
   final rng = math.Random();
   for (final url in thumbnailUrls(thumbnailLink)) {
@@ -164,7 +184,7 @@ Future<bool> downloadThumbnail({
           url: url,
           thumbsDirPath: thumbsDirPath,
           fileId: fileId,
-          canCommit: canCommit,
+          guardDb: guardDb,
         );
         if (status == 200) return true;
         if (status == 304) return false;
@@ -319,7 +339,7 @@ class ThumbnailRunner implements TaskRunner {
           url: url,
           thumbsDirPath: thumbsDirPath,
           fileId: id,
-          canCommit: () => !_hasProtectedCustomThumb(id),
+          guardDb: _conn(),
         ),
       );
       if (status == 200 || status == 304) return status;

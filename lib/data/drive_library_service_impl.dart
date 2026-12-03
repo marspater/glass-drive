@@ -460,7 +460,30 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     if (_injectedWriteClient == null && !File(_rcloneConfPath).existsSync()) {
       return;
     }
-    unawaited(_pushCustomThumbnailToDrive(fileId, jpegBytes));
+    // One request per file at a time, newest pick only: a slow or retried
+    // upload of an older pick must not land after a newer one.
+    _hintLatest[fileId] = jpegBytes;
+    if (_hintSending.add(fileId)) unawaited(_drainCustomThumbnailHints(fileId));
+  }
+
+  /// Test seam for the Drive hint queue a custom thumbnail pick feeds.
+  @visibleForTesting
+  Future<void> debugSyncCustomThumbnail(String fileId, Uint8List jpegBytes) =>
+      _scheduleCustomThumbnailDriveSync(fileId, jpegBytes);
+
+  final Map<String, Uint8List> _hintLatest = <String, Uint8List>{};
+  final Set<String> _hintSending = <String>{};
+
+  Future<void> _drainCustomThumbnailHints(String fileId) async {
+    try {
+      while (!_disposed) {
+        final bytes = _hintLatest.remove(fileId);
+        if (bytes == null) break;
+        await _pushCustomThumbnailToDrive(fileId, bytes);
+      }
+    } finally {
+      _hintSending.remove(fileId);
+    }
   }
 
   Future<void> _pushCustomThumbnailToDrive(

@@ -554,22 +554,25 @@ class ThumbnailQualityService {
         _deleteIfExists(tmpFile);
         return null;
       }
-      // Commit file rename + SQLite custom lock synchronously without an await
-      // in between so background thumbnail workers see the lock atomically.
-      tmpFile.renameSync(destPath);
-      final modRow = withSqliteBusyRetry(
-        () => db.database.select(
-          'SELECT modified_time FROM files WHERE id = ?',
-          [fileId],
-        ),
-      ).firstOrNull;
-      db.upsertThumbQuality(
-        fileId,
-        thumbStatus: 'ok',
-        thumbModified: modRow?['modified_time'] as String?,
-        thumbScore: scored.score,
-        phash: scored.phash,
-        isCustomThumb: true,
+      // The lock, then the file, in one write transaction: a download in
+      // any isolate checks the lock and renames under the same write lock,
+      // and a lock write that fails leaves the old JPEG untouched.
+      withSqliteBusyRetry(
+        () => inImmediateTransaction(db.database, () {
+          final modRow = db.database.select(
+            'SELECT modified_time FROM files WHERE id = ?',
+            [fileId],
+          ).firstOrNull;
+          db.upsertThumbQuality(
+            fileId,
+            thumbStatus: 'ok',
+            thumbModified: modRow?['modified_time'] as String?,
+            thumbScore: scored.score,
+            phash: scored.phash,
+            isCustomThumb: true,
+          );
+          tmpFile.renameSync(destPath);
+        }),
       );
       discardCandidates(fileId);
       onThumbnailUpdated?.call(fileId);
