@@ -189,7 +189,8 @@ class BrowserState extends ChangeNotifier {
         initialResult: _queryResult,
         initialSelectedIndices: selectedIndices,
         initialSelectedVideoIndex: selectedVideoIndex,
-        initialStale: stale,
+        // A query in flight belongs to this tab: the copy runs its own.
+        initialStale: stale || _isLoadingVideos,
       )
       ..cardMinWidth.value = cardMinWidth.value
       .._viewMode = _viewMode
@@ -248,9 +249,15 @@ class BrowserState extends ChangeNotifier {
   /// Shim over [selection]'s focus, when it is a file.
   DriveFile? get selectedVideo {
     final focus = selection.focus;
-    if (focus == null || !selection.contains(focus)) return null;
     _refreshCache();
-    return _filesById[focus];
+    if (focus != null && selection.contains(focus)) return _filesById[focus];
+    // ⌘-click deselected the focused item: the commands act on a file that
+    // is still selected.
+    for (final id in selection.ids) {
+      final f = _filesById[id];
+      if (f != null) return f;
+    }
+    return null;
   }
 
   // Per-result lookups for the grid and menus, so a selection change does
@@ -541,6 +548,12 @@ class BrowserState extends ChangeNotifier {
       folderId: normalizedId,
       smartFolderId: smartFolderId,
       clearSmartFolderId: !isSmartFolder,
+      // Videos AND Images matches nothing.
+      kind:
+          effectiveScope == LibraryScope.allVideos &&
+              currentQuery.kind != FileKindFilter.videos
+          ? FileKindFilter.all
+          : currentQuery.kind,
       sort: overrideSort ?? currentQuery.sort,
       searchQuery: overrideSearchQuery ?? currentQuery.searchQuery,
       offset: 0,
@@ -886,8 +899,10 @@ class BrowserState extends ChangeNotifier {
 
   /// The header's Type chip.
   void setKindFilter(FileKindFilter kind) {
+    // Another type leaves Videos; "All files" only clears the filter.
     if (_query.scope == LibraryScope.allVideos &&
-        kind != FileKindFilter.videos) {
+        kind != FileKindFilter.videos &&
+        kind != FileKindFilter.all) {
       _query = _query.copyWith(
         scope: LibraryScope.myDrive,
         kind: kind,

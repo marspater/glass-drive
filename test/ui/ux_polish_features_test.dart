@@ -685,6 +685,20 @@ void main() {
       },
     );
 
+    testWidgets('a quick filter leaves a quoted phrase whole', (tester) async {
+      final env = await pumpShell(tester);
+      await tester.tap(find.byKey(const Key('toolbar_search_field')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('toolbar_search_field')),
+        '"my 4k clip"',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('search_chip_4K')));
+      await tester.pumpAndSettle();
+      expect(env.controller.query.searchQuery, '"my 4k clip" 4k');
+    });
+
     testWidgets(
       'SearchPopover renders expanded quick filters and toggles tokens smoothly',
       (tester) async {

@@ -1,13 +1,24 @@
 import 'dart:io';
 
 import 'package:drive_glass/data/library_database.dart';
+import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/thumbnail_quality_runner.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../tasks/fakes.dart';
 import '../ui/fakes.dart';
 
 void main() {
+  test('a forced fix reaches a scan already queued for the file', () {
+    final centre = TaskCentre(runners: [FakeRunner(thumbQualityKind)]);
+    addTearDown(centre.dispose);
+    final scan = enqueueThumbnailQuality(centre, 'v1');
+    final fix = enqueueThumbnailQuality(centre, 'v1', force: true);
+    expect(fix, same(scan));
+    expect(scan.args['force'], isTrue);
+  });
+
   test('stale candidate frames are pruned; a cancelled sheet discards its '
       'own', () async {
     final tmp = Directory.systemTemp.createTempSync('gd_tq_');

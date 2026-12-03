@@ -108,6 +108,39 @@ void main() {
     expect(opened, ['a']);
   });
 
+  testWidgets('a quick ⌘-click toggles; a press on a selected row keeps the '
+      'selection for a drag', (tester) async {
+    final sel = FileSelection()..order = <String>['a', 'b', 'c'];
+    await tester.pumpWidget(
+      host(
+        FileListView(
+          files: files,
+          selection: sel,
+          sort: VideoSort.nameAsc,
+          onSortChanged: (_) {},
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('list_row_a')));
+    await tester.pump(const Duration(milliseconds: 400));
+    // The modifier is up again before the double-tap window ends.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tap(find.byKey(const Key('list_row_b')));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(sel.ids, {'a', 'b'});
+
+    final press = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('list_row_a'))),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(sel.ids, {'a', 'b'});
+    await press.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(sel.ids, {'a'});
+  });
+
   testWidgets('header click toggles sort direction', (tester) async {
     final calls = <VideoSort>[];
     var sort = VideoSort.modifiedDesc;

@@ -385,7 +385,9 @@ class SmartSearchParser {
     required String relPath,
   }) {
     final t = term.toLowerCase();
-    if (t.length < 3) return false;
+    // Too short for a typo: it must appear as typed, or a query with one
+    // short word could never match.
+    if (t.length < 3) return '$name $relPath'.toLowerCase().contains(t);
 
     final maxDist = t.length >= 6 ? 2 : 1;
     final words = '$name $relPath'

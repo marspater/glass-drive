@@ -464,6 +464,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
   void _focusSearch() {
     widget.controller.closeSettings();
+    // ⌘F from Duplicates, Analytics or Cleanup: the results show in the browser.
+    widget.controller.app.selectWorkspaceSection(WorkspaceSection.browser);
     widget.controller.openSearchPopover();
     _searchFocusNode.requestFocus();
     _searchController.selection = TextSelection(
@@ -710,7 +712,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
       final focus = controller.selection.focus;
-      if (focus != null) {
+      // A ⌘-click that deselected an item leaves the focus on it.
+      if (focus != null && controller.selection.contains(focus)) {
         final focusedVideo = controller.videos
             .where((v) => v.id == focus)
             .firstOrNull;
@@ -2429,6 +2432,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
           video: file,
           selected: selection.contains(file.id),
           selectedCount: controller.browser.selectedFileCount,
+          selectedItemCount: selection.length,
           hostBridge: hostBridge,
           onSelect: () => selection.click(file.id),
           onLoadOpenWithApps: () =>
@@ -3161,6 +3165,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                         unawaited(controller.toggleStar(video)),
                                     onBulkRename: widget.onOpenBulkRename,
                                     selectedCount: selectedFileCount,
+                                    selectedItemCount: selection.length,
                                     onPlay: () =>
                                         unawaited(controller.openFile(video)),
                                     onDownload: () => unawaited(

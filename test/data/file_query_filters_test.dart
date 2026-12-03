@@ -71,6 +71,55 @@ void main() {
     expect(byId['t2']!.videoCount, 2);
   });
 
+  test('recursive view walks the folder by id, not by rel_path', () {
+    lib.database.execute('''
+      INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, modified_time, trashed) VALUES
+      ('t1', 'Trips', 'root', 'Trips', 1, '2026-01-01T00:00:00Z', 0),
+      ('t2', 'Trips', 'root', 'Trips', 1, '2026-01-01T00:00:00Z', 0)
+    ''');
+    // 'moved' went into Deep locally: parent_id is new, rel_path is not yet.
+    lib.database.execute('''
+      INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time, trashed) VALUES
+      ('t1_a', 'x.mp4', 't1', 'Trips/x.mp4', 1, 'video/mp4', 1, '2026-11-20T10:00:00Z', 0),
+      ('t2_a', 'y.mp4', 't2', 'Trips/y.mp4', 1, 'video/mp4', 1, '2026-11-20T10:00:00Z', 0),
+      ('moved', 'm.mp4', 'deep', 'm.mp4', 1, 'video/mp4', 1, '2026-11-20T10:00:00Z', 0),
+      ('lost', 'l.mp4', 'no_row', 'Docs/Lost/l.mp4', 1, 'video/mp4', 1, '2026-11-20T10:00:00Z', 0)
+    ''');
+    expect(ids(all.copyWith(folderId: 't1')), ['t1_a']);
+    expect(ids(all.copyWith(folderId: 'docs')), [
+      'aud',
+      'gdoc',
+      'lost',
+      'moved',
+      'pdf',
+      'txt',
+    ]);
+  });
+
+  test('All Drive search from Home reaches files outside My Drive', () {
+    lib.database.execute('''
+      INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time, trashed) VALUES
+      ('shared', 'holiday.mp4', 'elsewhere', '', 0, 'video/mp4', 1, '2026-11-20T10:00:00Z', 0),
+      ('mine', 'holiday2.mp4', 'root', 'holiday2.mp4', 1, 'video/mp4', 1, '2026-11-20T10:00:00Z', 0)
+    ''');
+    const q = FileQuery(searchQuery: 'holiday');
+    expect(ids(q), ['mine']);
+    expect(ids(q.copyWith(searchAllDrive: true)), ['mine', 'shared']);
+    expect(
+      ids(q.copyWith(scope: LibraryScope.allFiles, searchAllDrive: true)),
+      ['mine', 'shared'],
+    );
+  });
+
+  test('a typo still matches next to a one- or two-letter word', () {
+    lib.database.execute('''
+      INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time, trashed) VALUES
+      ('shib', '01 shibuya.mp4', 'root', '01 shibuya.mp4', 1, 'video/mp4', 1, '2026-11-20T10:00:00Z', 0),
+      ('shib2', '02 shibuya.mp4', 'root', '02 shibuya.mp4', 1, 'video/mp4', 1, '2026-11-20T10:00:00Z', 0)
+    ''');
+    expect(ids(const FileQuery(searchQuery: '01 shibya')), ['shib']);
+  });
+
   test('rating comparisons: a maximum never matches unrated files', () {
     lib.database.execute(
       "INSERT INTO file_local(file_id, rating) VALUES ('vid', 2), ('img', 4)",
@@ -152,5 +201,18 @@ void main() {
     expect(r.subfolders.map((s) => s.id), ['gone']);
     expect(r.subfolders.single.videoCount, 1);
     expect(r.files.map((f) => f.id), ['old']);
+  });
+
+  test('a trashed folder does not count a live namesake\'s files', () {
+    lib.database.execute('''
+      INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, modified_time, trashed) VALUES
+      ('gone_live', 'Gone', 'root', 'Gone', 1, '2026-01-01T00:00:00Z', 0)
+    ''');
+    lib.database.execute('''
+      INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time, trashed) VALUES
+      ('alive', 'h.mp4', 'gone_live', 'Gone/h.mp4', 1, 'video/mp4', 1, '2026-06-01T10:00:00Z', 0)
+    ''');
+    final r = lib.queryFiles(const FileQuery(scope: LibraryScope.trash));
+    expect(r.subfolders.single.videoCount, 1);
   });
 }

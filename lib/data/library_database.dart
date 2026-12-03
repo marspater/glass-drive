@@ -406,9 +406,12 @@ class LibraryDatabase {
           LibraryScope.allVideos => _liveVideo,
           LibraryScope.trash => 'f.trashed = 1',
           LibraryScope.favorites => 'f.starred = 1 AND f.trashed = 0',
-          // Mounted files only; other roots (e.g. "Computers" backups) stay out.
-          LibraryScope.myDrive ||
-          LibraryScope.allFiles => 'f.in_my_drive = 1 AND f.trashed = 0',
+          // Mounted files only; other roots (e.g. "Computers" backups) stay
+          // out, unless the search asks for all of Drive.
+          LibraryScope.myDrive || LibraryScope.allFiles =>
+            isSearching && query.searchAllDrive
+                ? _liveFile
+                : 'f.in_my_drive = 1 AND f.trashed = 0',
           LibraryScope.recentlyWatched ||
           LibraryScope.sharedWebOnly => _liveFile,
         });
@@ -454,12 +457,21 @@ class LibraryDatabase {
             ];
           }
 
-          if (query.recursive &&
-              targetFolder != rootId &&
-              folderRelPath.isNotEmpty) {
-            // instr, not LIKE: LIKE ignores case, merging 'Trips' with 'trips'.
-            where.add('instr(f.rel_path, ?) = 1');
-            args.add('$folderRelPath/');
+          if (query.recursive && targetFolder != rootId) {
+            // By parent id, not rel_path prefix: same-named siblings share a
+            // rel_path, and a local move changes parent_id before rel_path.
+            // A file whose parent has no folders row still counts by its path
+            // (instr, not LIKE: LIKE ignores case).
+            final orphans = folderRelPath.isNotEmpty;
+            where.add(
+              '(f.parent_id IN (WITH RECURSIVE sub(id) AS (SELECT ? '
+              'UNION SELECT c.id FROM folders c JOIN sub ON c.parent_id = sub.id) '
+              'SELECT id FROM sub)'
+              '${orphans ? ' OR (instr(f.rel_path, ?) = 1 AND NOT EXISTS '
+                        '(SELECT 1 FROM folders x WHERE x.id = f.parent_id))' : ''})',
+            );
+            args.add(targetFolder);
+            if (orphans) args.add('$folderRelPath/');
           } else if (query.recursive && targetFolder == rootId) {
             // All My Drive videos already filtered by f.in_my_drive = 1.
           } else {
@@ -595,15 +607,27 @@ class LibraryDatabase {
                 );
                 if (trashSubRows.isNotEmpty) {
                   final trashCounts = <String, int>{};
-                  // Same predicate as the old per-folder count, in one query.
+                  // Each tree by parent id: a live folder of the same name
+                  // shares the rel_path, and its files are not in the Trash.
+                  // A trashed file whose parent has no folders row still
+                  // counts by its rel_path.
                   for (final r in db.select(
-                    'SELECT sf.id AS sf_id, COUNT(f.id) AS c FROM folders sf '
-                    'JOIN files f ON (f.parent_id = sf.id OR '
-                    "(f.rel_path != '' AND "
-                    "instr(f.rel_path, COALESCE(sf.rel_path, '') || '/') = 1)) "
-                    'WHERE sf.trashed = 1 AND (sf.parent_id IS NULL OR '
-                    'sf.parent_id NOT IN (SELECT id FROM folders WHERE trashed = 1)) '
-                    'GROUP BY sf.id',
+                    'WITH RECURSIVE sub(sf_id, id, rp) AS ('
+                    "SELECT id, id, COALESCE(rel_path, '') FROM folders "
+                    'WHERE trashed = 1 AND (parent_id IS NULL OR parent_id '
+                    'NOT IN (SELECT id FROM folders WHERE trashed = 1)) '
+                    'UNION SELECT sub.sf_id, c.id, sub.rp FROM folders c '
+                    'JOIN sub ON c.parent_id = sub.id), '
+                    'hit(sf_id, fid) AS ('
+                    'SELECT sub.sf_id, f.id FROM sub '
+                    'JOIN files f ON f.parent_id = sub.id '
+                    'UNION ALL SELECT sub.sf_id, o.id FROM ('
+                    'SELECT f.id, f.rel_path FROM files f '
+                    "WHERE f.trashed = 1 AND f.rel_path != '' AND NOT EXISTS "
+                    '(SELECT 1 FROM folders x WHERE x.id = f.parent_id)) o '
+                    'JOIN sub ON sub.id = sub.sf_id AND '
+                    "instr(o.rel_path, sub.rp || '/') = 1) "
+                    'SELECT sf_id, COUNT(fid) AS c FROM hit GROUP BY sf_id',
                   )) {
                     trashCounts[r['sf_id'] as String] = (r['c'] as int?) ?? 0;
                   }

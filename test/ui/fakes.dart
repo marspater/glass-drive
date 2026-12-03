@@ -2157,8 +2157,11 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
   @override
   Future<OpResult> trashEmptyFolders(List<String> ids) => trash(ids);
   @override
-  Future<OpResult> restore(List<String> ids, {bool undoable = true}) =>
-      _result('restore ${ids.join(',')}', ids.length);
+  Future<OpResult> restore(
+    List<String> ids, {
+    bool undoable = true,
+    bool evenIfLive = false,
+  }) => _result('restore ${ids.join(',')}', ids.length);
   @override
   Future<OpResult> star(List<String> ids, bool starred) =>
       _result('star ${ids.join(',')} $starred', ids.length);

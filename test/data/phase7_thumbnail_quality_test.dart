@@ -239,6 +239,46 @@ void main() {
     },
   );
 
+  test('a forced fix replaces a thumbnail that cannot be scored', () async {
+    upsertFiles(db, [
+      {
+        'id': 'v_corrupt',
+        'name': 'Corrupt.mp4',
+        'rel_path': 'Corrupt.mp4',
+        'mime_type': 'video/mp4',
+        'duration_ms': 20000,
+      },
+    ]);
+    upsertThumbStates(db, [('v_corrupt', 'ok', '2026-11-01')]);
+    final thumb = File(p.join(thumbsDir, 'v_corrupt.jpg'))
+      ..writeAsStringSync('');
+    File(p.join(mountDir, 'Corrupt.mp4')).writeAsStringSync('video');
+    bridge.onScoreThumbnail = (_) => null;
+    bridge.onSampleVideoFrames = (videoPath, destPath, positions) {
+      File(destPath).writeAsStringSync('sampled_frame');
+      return const VideoFrameSampleResult(
+        success: true,
+        bestScore: 0.2,
+        phash: 2,
+        timestampMs: 10000,
+      );
+    };
+
+    // Unforced, an unreadable JPEG is left alone.
+    await waitForTasks(
+      await svc.queueThumbnailQualityScan(fileIds: ['v_corrupt']),
+    );
+    expect(thumb.readAsStringSync(), '');
+
+    final forced = await svc.queueThumbnailQualityScan(
+      fileIds: ['v_corrupt'],
+      force: true,
+    );
+    await waitForTasks(forced);
+    expect(thumb.readAsStringSync(), 'sampled_frame');
+    expect(forced.single.resume['outcome'], thumbFixReplaced);
+  });
+
   test('a forced fix replaces a thumbnail whose score passes', () async {
     upsertFiles(db, [
       {

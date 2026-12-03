@@ -69,7 +69,11 @@ void main() {
       expect(c.selectedFolders.map((f) => f.id), <String>['folder_trips']);
       expect(c.selectedFiles.map((f) => f.id), <String>['vid_root_4k']);
 
-      // Focus shims: null while the focus is a folder.
+      // The ⌘-click left the focus on the deselected folder: the commands
+      // act on the file still selected.
+      expect(c.selectedVideo?.id, 'vid_root_4k');
+      // Focus shims: null while the focus is a selected folder.
+      c.selectItem('folder_trips');
       expect(c.selectedVideo, isNull);
       c.selectItem('vid_root_4k');
       expect(c.selectedVideo?.id, 'vid_root_4k');
@@ -313,6 +317,36 @@ void main() {
   });
 
   group('filters', () {
+    test(
+      'Videos drops another type filter; All files stays in Videos',
+      () async {
+        c.setKindFilter(FileKindFilter.images);
+        await settle();
+        c.selectScope(LibraryScope.allVideos);
+        await settle();
+        expect(lib.recordedQueries.last.kind, FileKindFilter.all);
+
+        c.setKindFilter(FileKindFilter.all);
+        await settle();
+        expect(c.query.scope, LibraryScope.allVideos);
+        c.setKindFilter(FileKindFilter.pdfs);
+        await settle();
+        expect(c.query.scope, LibraryScope.myDrive);
+      },
+    );
+
+    test('a tab duplicated mid-query runs its own query', () async {
+      final before = lib.recordedQueries.length;
+      c.navigateToFolder('folder_trips');
+      c.duplicateTab(0);
+      await settle();
+      await settle();
+      expect(lib.recordedQueries.skip(before).map((q) => q.folderId), <String>[
+        'folder_trips',
+        'folder_trips',
+      ]);
+    });
+
     test('type and modified chips reach the query', () async {
       c.setKindFilter(FileKindFilter.pdfs);
       await settle();

@@ -185,7 +185,10 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                                       .selectedSmartFolderId ==
                                                   null &&
                                               controller.query.scope == scope &&
-                                              (scope != LibraryScope.myDrive ||
+                                              ((scope != LibraryScope.myDrive &&
+                                                      scope !=
+                                                          LibraryScope
+                                                              .allFiles) ||
                                                   controller
                                                       .query
                                                       .folderId
@@ -685,7 +688,8 @@ class _FolderTreeBranch extends StatelessWidget {
     final expanded = expandedIds.contains(folder.id);
     final selected =
         controller.activeSection == WorkspaceSection.browser &&
-        controller.query.scope == LibraryScope.myDrive &&
+        (controller.query.scope == LibraryScope.myDrive ||
+            controller.query.scope == LibraryScope.allFiles) &&
         controller.query.folderId == folder.id;
 
     return Column(

@@ -185,6 +185,7 @@ class FileOperationsService extends ChangeNotifier {
 
   /// Batch id -> batch whose op task has not finished.
   final _queued = <String, _Batch>{};
+  final _finishing = <String>{};
 
   /// Unfinished batches from before launch, until [recoverAtLaunch] runs.
   final _held = <String, _Batch>{};
@@ -455,13 +456,20 @@ class FileOperationsService extends ChangeNotifier {
     );
   }
 
-  Future<OpResult> restore(List<String> ids, {bool undoable = true}) => _flag(
+  /// [evenIfLive] sends the restore to Drive for items the index shows as
+  /// live: a trash that reached Drive but failed to settle here leaves them
+  /// so (upload Replace rollback).
+  Future<OpResult> restore(
+    List<String> ids, {
+    bool undoable = true,
+    bool evenIfLive = false,
+  }) => _flag(
     ids,
     'Restore',
     OpKind.restore,
     'trashed',
     0,
-    (i) => !i.trashed,
+    (i) => !evenIfLive && !i.trashed,
     undoable: undoable,
   );
 
@@ -1029,7 +1037,16 @@ class FileOperationsService extends ChangeNotifier {
       if (!cancelled) {
         _onMessage?.call('Some changes could not be saved to Google Drive.');
       }
-      unawaited(_finish(b, ids).catchError((Object _) {}));
+      // The next task event must not settle this batch (and put back its
+      // Replace) a second time while _finish awaits. The batch stays queued,
+      // so a _finish that threw is tried again.
+      if (!_finishing.add(b.id)) continue;
+      unawaited(
+        _finish(
+          b,
+          ids,
+        ).catchError((Object _) {}).whenComplete(() => _finishing.remove(b.id)),
+      );
     }
   }
 

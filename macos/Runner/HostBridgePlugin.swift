@@ -412,8 +412,18 @@ final class HostBridgePlugin: NSObject {
     case "copyFilesToPasteboard":
       let args = call.arguments as? [String: Any] ?? [:]
       let filePaths = args["filePaths"] as? [String] ?? []
-      DispatchQueue.main.async {
-        result(Self.writeFiles(filePaths, to: .general))
+      // Stat off the main thread: a stalled NFS mount would hang the app.
+      let changeCount = NSPasteboard.general.changeCount
+      DispatchQueue.global(qos: .userInitiated).async {
+        let existing = Self.filterExistingPaths(filePaths)
+        DispatchQueue.main.async {
+          // A newer copy (ours or another app's) landed while this one waited.
+          guard NSPasteboard.general.changeCount == changeCount else {
+            result(false)
+            return
+          }
+          result(Self.writeURLs(existing, to: .general))
+        }
       }
 
     case "readFilesFromPasteboard":
@@ -1069,11 +1079,12 @@ final class HostBridgePlugin: NSObject {
   // MARK: - Pasteboard File Operations
 
   static func writeFiles(_ filePaths: [String], to pasteboard: NSPasteboard) -> Bool {
-    let fm = FileManager.default
-    let urls = filePaths
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty && fm.fileExists(atPath: $0) }
-      .map { URL(fileURLWithPath: $0) as NSURL }
+    return writeURLs(filterExistingPaths(filePaths), to: pasteboard)
+  }
+
+  /// Writes paths already checked to exist; touches no file.
+  static func writeURLs(_ existingPaths: [String], to pasteboard: NSPasteboard) -> Bool {
+    let urls = existingPaths.map { URL(fileURLWithPath: $0) as NSURL }
     guard !urls.isEmpty else {
       return false
     }
@@ -1095,9 +1106,8 @@ final class HostBridgePlugin: NSObject {
     _ filePaths: [String],
     fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
   ) -> [String] {
-    return filePaths
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty && fileExists($0) }
+    // No trimming: a Drive name may begin or end with a space.
+    return filePaths.filter { !$0.isEmpty && fileExists($0) }
   }
 
   private func resolvePickedThumbnailImage(at url: URL, result: @escaping FlutterResult) {
@@ -1150,9 +1160,8 @@ final class HostBridgePlugin: NSObject {
   static let dragExistenceTimeout: TimeInterval = 3
 
   private func beginFileDrag(filePaths: [String], result: @escaping FlutterResult) {
-    let trimmedCandidates = filePaths
-      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty }
+    // No trimming: a Drive name may begin or end with a space.
+    let trimmedCandidates = filePaths.filter { !$0.isEmpty }
     guard !trimmedCandidates.isEmpty else {
       result(false)
       return
