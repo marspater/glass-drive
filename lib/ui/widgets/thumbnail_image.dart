@@ -158,6 +158,36 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
     super.dispose();
   }
 
+  /// Fades the JPEG in over a shimmer, then adds the loaded overlay.
+  Widget _buildFrame(
+    BuildContext context,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) {
+    final overlay = widget.loadedOverlay;
+    if (wasSynchronouslyLoaded && overlay == null) return child;
+    final loaded = wasSynchronouslyLoaded || frame != null;
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        if (!loaded) const GlassShimmerBox(),
+        if (wasSynchronouslyLoaded)
+          child
+        else
+          AnimatedOpacity(
+            opacity: loaded ? 1.0 : 0.0,
+            duration: MotionScope.isReduced(context)
+                ? Duration.zero
+                : GlassMotion.base,
+            curve: GlassMotion.standard,
+            child: child,
+          ),
+        if (loaded && overlay != null) overlay,
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThumbnailImage(
@@ -168,7 +198,6 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
       :compact,
     ) = widget;
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
     final landed = ThumbnailImage._landed[videoId];
     final hasThumb = widget.hasThumb || landed != null;
     Widget buildFallback() =>
@@ -188,27 +217,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
       image: provider,
       fit: isPortrait ? BoxFit.contain : BoxFit.cover,
       gaplessPlayback: true,
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        final overlay = widget.loadedOverlay;
-        if (wasSynchronouslyLoaded && overlay == null) return child;
-        final loaded = wasSynchronouslyLoaded || frame != null;
-        return Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            if (!loaded) const GlassShimmerBox(),
-            if (wasSynchronouslyLoaded)
-              child
-            else
-              AnimatedOpacity(
-                opacity: loaded ? 1.0 : 0.0,
-                duration: reduced ? Duration.zero : GlassMotion.base,
-                curve: GlassMotion.standard,
-                child: child,
-              ),
-            if (loaded && overlay != null) overlay,
-          ],
-        );
-      },
+      frameBuilder: _buildFrame,
       errorBuilder: (context, error, stackTrace) {
         return buildFallback();
       },
