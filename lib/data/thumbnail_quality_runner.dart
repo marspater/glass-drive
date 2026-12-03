@@ -39,14 +39,19 @@ TaskRecord enqueueThumbnailQuality(
   TaskClass cls = TaskClass.maintenance,
   int priority = 0,
   bool force = false,
-}) => centre.enqueue(
-  thumbQualityKind,
-  key: thumbQualityKey(fileId),
-  cls: cls,
-  priority: priority,
-  persistent: false,
-  args: <String, Object?>{'fileId': fileId, if (force) 'force': true},
-);
+}) {
+  final t = centre.enqueue(
+    thumbQualityKind,
+    key: thumbQualityKey(fileId),
+    cls: cls,
+    priority: priority,
+    persistent: false,
+    args: <String, Object?>{'fileId': fileId, if (force) 'force': true},
+  );
+  // A background scan already queued under this key keeps its own args.
+  if (force) t.args['force'] = true;
+  return t;
+}
 
 /// Scores cached thumbnails via [HostPlatformBridge.scoreThumbnail], persists
 /// `thumb_score` & `phash` in `file_local`, and samples up to 5 frames
@@ -83,6 +88,13 @@ class ThumbnailQualityRunner implements TaskRunner {
 
   @override
   Future<void> run(TaskRecord t, TaskContext ctx) async {
+    final force = t.args['force'] == true;
+    await _run(t, ctx, force);
+    // Fix Thumbnail was asked for while the background scan ran.
+    if (!force && t.args['force'] == true) await _run(t, ctx, true);
+  }
+
+  Future<void> _run(TaskRecord t, TaskContext ctx, bool force) async {
     final fileId = t.args['fileId'] as String?;
     if (fileId == null || fileId.isEmpty) return;
 
@@ -91,8 +103,7 @@ class ThumbnailQualityRunner implements TaskRunner {
     // A user-requested fix samples the video even when the score passes: the
     // score cannot see every studio intro. With no thumbnail yet (a fresh
     // upload Drive has not rendered), it makes one from the video.
-    final force = t.args['force'] == true;
-    final hasThumb = thumbFile.existsSync();
+    var hasThumb = thumbFile.existsSync();
     if (!hasThumb && !force) return;
 
     final db = _conn();
@@ -117,16 +128,20 @@ class ThumbnailQualityRunner implements TaskRunner {
     var isBad = true;
     if (hasThumb) {
       final score = await hostBridge.scoreThumbnail(thumbPath);
-      if (score == null) return;
-      _saveQuality(
-        db,
-        fileId: fileId,
-        score: score.score,
-        phash: score.phash,
-        status: 'ok',
-      );
-      baseline = score.score;
-      isBad = score.isBad || score.score < badThumbnailScoreThreshold;
+      if (score == null) {
+        if (!force) return;
+        hasThumb = false; // an unreadable JPEG: a fix replaces it
+      } else {
+        _saveQuality(
+          db,
+          fileId: fileId,
+          score: score.score,
+          phash: score.phash,
+          status: 'ok',
+        );
+        baseline = score.score;
+        isBad = score.isBad || score.score < badThumbnailScoreThreshold;
+      }
     }
     ctx.progress(0.5);
 

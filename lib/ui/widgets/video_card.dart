@@ -56,11 +56,16 @@ class FileMenuSpec {
     this.onMoveTo,
     this.onTrash,
     this.onContextSelect,
+    this.selectedItemCount,
   });
 
   final DriveFile video;
   final bool selected;
   final int selectedCount;
+
+  /// Selected files and folders, which Move and Trash act on; null means
+  /// [selectedCount].
+  final int? selectedItemCount;
   final VoidCallback onSelect;
   final VoidCallback onPlay;
   final VoidCallback onDownload;
@@ -115,6 +120,8 @@ Future<void> showFileContextMenu(
   // An unselected item's menu replaced the selection with just this item.
   final count = widget.selected ? widget.selectedCount : 1;
   final many = count > 1;
+  final itemCount = widget.selected ? (widget.selectedItemCount ?? count) : 1;
+  final manyItems = itemCount > 1;
   final items = <NativeMenuEntry>[
     NativeMenuEntry(id: 'open', title: openLabel, shortcut: '⌘O'),
     const NativeMenuEntry(
@@ -164,12 +171,12 @@ Future<void> showFileContextMenu(
     if (widget.onMoveTo != null)
       NativeMenuEntry(
         id: 'move_to',
-        title: many ? 'Move $count Items…' : 'Move to…',
+        title: manyItems ? 'Move $itemCount Items…' : 'Move to…',
       ),
     if (widget.onTrash != null)
       NativeMenuEntry(
         id: 'trash',
-        title: many ? 'Move $count Items to Trash' : 'Move to Trash',
+        title: manyItems ? 'Move $itemCount Items to Trash' : 'Move to Trash',
         shortcut: '⌘⌫',
       ),
   ];
@@ -241,6 +248,7 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
     this.onToggleStar,
     this.onBulkRename,
     this.selectedCount = 1,
+    this.selectedItemCount,
     required this.onPlay,
     required this.onDownload,
     required this.onQuickLook,
@@ -286,6 +294,8 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
   final VoidCallback? onBulkRename;
   @override
   final int selectedCount;
+  @override
+  final int? selectedItemCount;
   @override
   final VoidCallback onPlay;
   @override
@@ -737,45 +747,32 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                             targetLogicalWidth:
                                                 widget.targetCardWidth,
                                           )
-                                        : (video.hasThumb ||
-                                              ThumbnailImage.hasLanded(
-                                                video.id,
-                                              ))
-                                        ? Stack(
-                                            fit: StackFit.expand,
-                                            children: <Widget>[
-                                              ThumbnailImage(
-                                                thumbsDirPath:
-                                                    widget.thumbsDirPath,
-                                                videoId: video.id,
-                                                hasThumb: video.hasThumb,
-                                                targetLogicalWidth:
-                                                    widget.targetCardWidth,
-                                                fallback: GlassFileArtwork(
-                                                  key: Key(
-                                                    'file_glyph_${video.id}',
-                                                  ),
-                                                  file: video,
-                                                  palette: palette,
-                                                ),
+                                        // Always mounted: it hears the
+                                        // thumbnail land later.
+                                        : ThumbnailImage(
+                                            thumbsDirPath: widget.thumbsDirPath,
+                                            videoId: video.id,
+                                            hasThumb: video.hasThumb,
+                                            targetLogicalWidth:
+                                                widget.targetCardWidth,
+                                            fallback: GlassFileArtwork(
+                                              key: Key(
+                                                'file_glyph_${video.id}',
                                               ),
-                                              Positioned(
-                                                right: GlassSpace.sm,
-                                                bottom: GlassSpace.sm,
-                                                child: GlassFileTypeBadge(
-                                                  spec: FileArtworkSpec.resolve(
-                                                    mimeType: video.mimeType,
-                                                    fileName: video.name,
-                                                  ),
-                                                  palette: palette,
+                                              file: video,
+                                              palette: palette,
+                                            ),
+                                            loadedOverlay: Positioned(
+                                              right: GlassSpace.sm,
+                                              bottom: GlassSpace.sm,
+                                              child: GlassFileTypeBadge(
+                                                spec: FileArtworkSpec.resolve(
+                                                  mimeType: video.mimeType,
+                                                  fileName: video.name,
                                                 ),
+                                                palette: palette,
                                               ),
-                                            ],
-                                          )
-                                        : GlassFileArtwork(
-                                            key: Key('file_glyph_${video.id}'),
-                                            file: video,
-                                            palette: palette,
+                                            ),
                                           ),
                                   ),
                                 ),

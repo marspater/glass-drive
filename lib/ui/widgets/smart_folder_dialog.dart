@@ -56,7 +56,10 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
     final existing = widget.existingFolder;
     _nameController = TextEditingController(text: existing?.name ?? '');
     _rootCombinator = existing?.rules.combinator ?? SmartRuleCombinator.and;
-    _rootRules = existing != null && existing.rules.rules.isNotEmpty
+    _rootRules =
+        existing != null &&
+            (existing.rules.rules.isNotEmpty ||
+                existing.rules.groups.isNotEmpty)
         ? List<SmartFolderRule>.of(existing.rules.rules)
         : <SmartFolderRule>[
             const SmartFolderRule(

@@ -484,6 +484,7 @@ class _RowState extends State<_Row> {
   bool _focused = false;
   Offset? _downAt;
   bool _dragged = false;
+  bool _selectedOnDown = false;
   final FocusNode _focusNode = FocusNode();
   bool _focusFromPointer = false;
 
@@ -544,6 +545,13 @@ class _RowState extends State<_Row> {
       return;
     }
     _downAt = e.position;
+    // Select on the press, where the modifiers are still held: the tap
+    // callbacks wait out the double-tap window. A plain press on a selected
+    // row waits for the tap, so a drag takes the whole selection.
+    final keys = HardwareKeyboard.instance;
+    _selectedOnDown =
+        !widget.selected || keys.isShiftPressed || keys.isMetaPressed;
+    if (_selectedOnDown) widget.onTap();
   }
 
   void _pointerMove(PointerMoveEvent e) {
@@ -605,7 +613,9 @@ class _RowState extends State<_Row> {
             child: GestureDetector(
               key: Key('list_row_${f.id}'),
               behavior: HitTestBehavior.opaque,
-              onTapDown: (_) => widget.onTap(),
+              onTap: () {
+                if (!_dragged && !_selectedOnDown) widget.onTap();
+              },
               onDoubleTap: widget.onOpen,
               onSecondaryTapDown: widget.onContextMenu == null
                   ? null

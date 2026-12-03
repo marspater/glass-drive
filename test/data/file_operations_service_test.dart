@@ -545,6 +545,16 @@ void main() {
       expect((again.batchId, again.skipped), (null, 1));
     });
 
+    test('evenIfLive restores on Drive what the index shows as live', () async {
+      // A trash that reached Drive but did not settle here.
+      drive.items['a']!.trashed = true;
+      expect(file('a')['trashed'], 0);
+      final op = await svc.restore(['a'], undoable: false, evenIfLive: true);
+      expect(await op.settled, isTrue);
+      expect(drive.items['a']!.trashed, isFalse);
+      expect(file('a')['trashed'], 0);
+    });
+
     test('star skips files already starred', () async {
       expect(await (await svc.star(['a'], true)).settled, isTrue);
       expect(drive.items['a']!.starred, isTrue);

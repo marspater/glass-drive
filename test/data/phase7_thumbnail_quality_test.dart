@@ -284,6 +284,24 @@ void main() {
     // The outcome is what the UI reports once the fix ends.
     expect(forced.single.resume['outcome'], thumbFixReplaced);
 
+    // A JPEG that cannot be scored: left alone unforced, replaced by a fix
+    // even with a low-scoring frame.
+    bridge.onScoreThumbnail = (_) => null;
+    bridge.onSampleVideoFrames = (videoPath, destPath, positions) {
+      File(destPath).writeAsStringSync('rescue_frame');
+      return const VideoFrameSampleResult(success: true, bestScore: 0.2);
+    };
+    await waitForTasks(
+      await svc.queueThumbnailQualityScan(fileIds: ['v_intro']),
+    );
+    expect(thumb.readAsStringSync(), 'mid_video_frame');
+    final rescued = await svc.queueThumbnailQualityScan(
+      fileIds: ['v_intro'],
+      force: true,
+    );
+    await waitForTasks(rescued);
+    expect(thumb.readAsStringSync(), 'rescue_frame');
+
     bridge.onSampleVideoFrames = (_, _, _) =>
         const VideoFrameSampleResult(success: false, unsupported: true);
     final unreadable = await svc.queueThumbnailQualityScan(

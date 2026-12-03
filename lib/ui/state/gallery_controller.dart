@@ -463,10 +463,17 @@ class GalleryController extends ChangeNotifier {
 
   void openSearchPopover() => browser.openSearchPopover();
   void closeSearchPopover() => browser.closeSearchPopover();
-  void setSearchQueryDebounced(String value) =>
-      browser.setSearchQueryDebounced(value);
-  void setSearchQueryImmediate(String value, {bool saveHistory = false}) =>
-      browser.setSearchQueryImmediate(value, saveHistory: saveHistory);
+  // Search results show in the browser, whatever section is up.
+  void setSearchQueryDebounced(String value) {
+    _showBrowser();
+    browser.setSearchQueryDebounced(value);
+  }
+
+  void setSearchQueryImmediate(String value, {bool saveHistory = false}) {
+    _showBrowser();
+    browser.setSearchQueryImmediate(value, saveHistory: saveHistory);
+  }
+
   void setSearchAllDrive(bool allDrive) => browser.setSearchAllDrive(allDrive);
   void clearSearchImmediately() => browser.clearSearchImmediately();
   void setRecursive(bool recursive) => browser.setRecursive(recursive);

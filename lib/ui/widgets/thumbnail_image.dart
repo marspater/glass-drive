@@ -43,6 +43,7 @@ class ThumbnailImage extends StatefulWidget {
     this.isPortrait = false,
     this.compact = false,
     this.fallback,
+    this.loadedOverlay,
   });
 
   final String thumbsDirPath;
@@ -55,6 +56,10 @@ class ThumbnailImage extends StatefulWidget {
   /// Optional custom placeholder/error widget (e.g. [GlassFileArtwork] for
   /// documents, sheets, slides, and PDFs) when the thumbnail JPEG is absent.
   final Widget? fallback;
+
+  /// A [Stack] child drawn over the JPEG only, never over [fallback] (which
+  /// carries its own type badge).
+  final Widget? loadedOverlay;
 
   /// Landings this session, by video ID: shows a JPEG fetched after the
   /// [hasThumb] snapshot, and keys the [Image] so a replaced JPEG reloads.
@@ -153,6 +158,36 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
     super.dispose();
   }
 
+  /// Fades the JPEG in over a shimmer, then adds the loaded overlay.
+  Widget _buildFrame(
+    BuildContext context,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) {
+    final overlay = widget.loadedOverlay;
+    if (wasSynchronouslyLoaded && overlay == null) return child;
+    final loaded = wasSynchronouslyLoaded || frame != null;
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        if (!loaded) const GlassShimmerBox(),
+        if (wasSynchronouslyLoaded)
+          child
+        else
+          AnimatedOpacity(
+            opacity: loaded ? 1.0 : 0.0,
+            duration: MotionScope.isReduced(context)
+                ? Duration.zero
+                : GlassMotion.base,
+            curve: GlassMotion.standard,
+            child: child,
+          ),
+        if (loaded && overlay != null) overlay,
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThumbnailImage(
@@ -163,7 +198,6 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
       :compact,
     ) = widget;
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
     final landed = ThumbnailImage._landed[videoId];
     final hasThumb = widget.hasThumb || landed != null;
     Widget buildFallback() =>
@@ -183,22 +217,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
       image: provider,
       fit: isPortrait ? BoxFit.contain : BoxFit.cover,
       gaplessPlayback: true,
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (wasSynchronouslyLoaded) return child;
-        final loaded = frame != null;
-        return Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            if (!loaded) const GlassShimmerBox(),
-            AnimatedOpacity(
-              opacity: loaded ? 1.0 : 0.0,
-              duration: reduced ? Duration.zero : GlassMotion.base,
-              curve: GlassMotion.standard,
-              child: child,
-            ),
-          ],
-        );
-      },
+      frameBuilder: _buildFrame,
       errorBuilder: (context, error, stackTrace) {
         return buildFallback();
       },

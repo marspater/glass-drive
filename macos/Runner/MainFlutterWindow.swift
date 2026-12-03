@@ -132,6 +132,8 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
           return false
         }
         titlebarLeftPress = true
+        // super.sendEvent would have made the window key on this press.
+        if !isKeyWindow { makeKeyAndOrderFront(nil) }
         flutter.mouseDown(with: event)
       } else {
         titlebarRightPress = true

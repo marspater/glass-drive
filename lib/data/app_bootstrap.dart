@@ -73,7 +73,10 @@ FileServices buildFileServices({
       }
     },
     restoreExisting: (ids) async {
-      if (!await (await ops.restore(ids, undoable: false)).settled) {
+      // evenIfLive: the index may show the item live while Drive has it in
+      // the Trash (the trash landed, its settle did not).
+      final op = await ops.restore(ids, undoable: false, evenIfLive: true);
+      if (!await op.settled) {
         throw StateError('Could not restore replaced items from Trash');
       }
     },

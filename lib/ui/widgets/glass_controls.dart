@@ -178,6 +178,8 @@ class _GlassPressableState extends State<GlassPressable>
     // nothing else would let the scale back up.
     if (widget.onTap == null && oldWidget.onTap != null) {
       _pressed = false;
+      // The focus detector unmounts with the tap, and never reports the loss.
+      _focusHighlight = false;
       if (_reducedMotion) {
         _scale.value = 1.0;
       } else {

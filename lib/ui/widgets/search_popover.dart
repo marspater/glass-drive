@@ -140,17 +140,17 @@ class SearchPopover extends StatelessWidget {
   final ValueChanged<String> onApplyQuery;
   final VoidCallback onClose;
 
-  bool _hasToken(String text, String token) {
-    final normalized = text.trim().toLowerCase().split(RegExp(r'\s+'));
-    return normalized.contains(token.toLowerCase());
-  }
+  /// Whitespace-separated tokens; a "quoted phrase" (or `tag:"a b"`) is one.
+  static List<String> _tokens(String text) => <String>[
+    for (final m in RegExp(r'(?:[^\s"]|"[^"]*"?)+').allMatches(text))
+      m.group(0)!,
+  ];
+
+  bool _hasToken(String text, String token) =>
+      _tokens(text.toLowerCase()).contains(token.toLowerCase());
 
   void _toggleToken(String token) {
-    final parts = searchController.text
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((s) => s.isNotEmpty)
-        .toList();
+    final parts = _tokens(searchController.text);
     final idx = parts.indexWhere((p) => p.toLowerCase() == token.toLowerCase());
     if (idx >= 0) {
       parts.removeAt(idx);

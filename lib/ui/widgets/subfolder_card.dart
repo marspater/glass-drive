@@ -289,9 +289,17 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    final keys = HardwareKeyboard.instance;
+    // Space (Quick Look) and ⌘/⌥Return belong to the shell.
+    // So does Return on a folder a ⌘-click deselected: it keeps the focus.
+    if (!widget.selected ||
+        keys.isMetaPressed ||
+        keys.isAltPressed ||
+        keys.isControlPressed) {
+      return KeyEventResult.ignored;
+    }
     if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter ||
-        key == LogicalKeyboardKey.space) {
+        key == LogicalKeyboardKey.numpadEnter) {
       widget.onTap();
       return KeyEventResult.handled;
     }
@@ -381,6 +389,11 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                 } else {
                   _focusFromClick = true;
                   _focusNode.requestFocus();
+                }
+                // Ctrl+click is a secondary click on macOS.
+                if (HardwareKeyboard.instance.isControlPressed) {
+                  unawaited(_showNativeContextMenu(e.position));
+                  return;
                 }
                 widget.onSelect?.call();
               }

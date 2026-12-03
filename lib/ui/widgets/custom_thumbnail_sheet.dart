@@ -145,10 +145,25 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
           'Best frame (${_formatMs(_candidates[bestIdx].timestampMs)})';
     }
     // Empty tiles give nothing to choose from: load the frames on open.
-    if (widget.initialCandidates.isEmpty && widget.onSampleCandidates != null) {
+    if (widget.file.isVideo &&
+        widget.initialCandidates.isEmpty &&
+        widget.onSampleCandidates != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_sampleCandidates());
       });
+    }
+  }
+
+  @override
+  void didUpdateWidget(CustomThumbnailSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The host loads the stored score after the sheet opens.
+    if (oldWidget.currentScore != widget.currentScore ||
+        oldWidget.currentReason != widget.currentReason ||
+        oldWidget.isBadQuality != widget.isBadQuality) {
+      _score = widget.currentScore;
+      _reason = widget.currentReason;
+      _isBad = widget.isBadQuality;
     }
   }
 
@@ -471,56 +486,60 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                               },
                             ),
                             const SizedBox(height: GlassSpace.lg),
-                            // 5-frame candidate strip
-                            Row(
-                              children: <Widget>[
-                                Expanded(
-                                  child: Text(
-                                    'CANDIDATE FRAMES',
-                                    style: GlassText.overline(
-                                      color: palette.textTertiary,
-                                    ),
-                                  ),
-                                ),
-                                if (widget.onSampleCandidates != null)
-                                  GlassPill(
-                                    key: const Key('thumb_sample_frames'),
-                                    chip: true,
-                                    action: true,
-                                    icon: Icons.auto_awesome_rounded,
-                                    label: _sampling
-                                        ? 'Sampling…'
-                                        : 'Sample 5 Frames',
-                                    onTap: _sampling ? null : _sampleCandidates,
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: GlassSpace.sm),
-                            Row(
-                              children: <Widget>[
-                                for (
-                                  var i = 0;
-                                  i < _candidates.length;
-                                  i++
-                                ) ...[
-                                  if (i > 0)
-                                    const SizedBox(width: GlassSpace.sm),
+                            // 5-frame candidate strip: an image has no frames
+                            if (widget.file.isVideo) ...<Widget>[
+                              Row(
+                                children: <Widget>[
                                   Expanded(
-                                    child: _CandidateTile(
-                                      key: Key('thumb_candidate_$i'),
-                                      candidate: _candidates[i],
-                                      selected: _selectedCandidateIndex == i,
-                                      sampling: _sampling,
-                                      palette: palette,
-                                      timeLabel: _formatMs(
-                                        _candidates[i].timestampMs,
+                                    child: Text(
+                                      'CANDIDATE FRAMES',
+                                      style: GlassText.overline(
+                                        color: palette.textTertiary,
                                       ),
-                                      onTap: () => _selectCandidate(i),
                                     ),
                                   ),
+                                  if (widget.onSampleCandidates != null)
+                                    GlassPill(
+                                      key: const Key('thumb_sample_frames'),
+                                      chip: true,
+                                      action: true,
+                                      icon: Icons.auto_awesome_rounded,
+                                      label: _sampling
+                                          ? 'Sampling…'
+                                          : 'Sample 5 Frames',
+                                      onTap: _sampling
+                                          ? null
+                                          : _sampleCandidates,
+                                    ),
                                 ],
-                              ],
-                            ),
+                              ),
+                              const SizedBox(height: GlassSpace.sm),
+                              Row(
+                                children: <Widget>[
+                                  for (
+                                    var i = 0;
+                                    i < _candidates.length;
+                                    i++
+                                  ) ...[
+                                    if (i > 0)
+                                      const SizedBox(width: GlassSpace.sm),
+                                    Expanded(
+                                      child: _CandidateTile(
+                                        key: Key('thumb_candidate_$i'),
+                                        candidate: _candidates[i],
+                                        selected: _selectedCandidateIndex == i,
+                                        sampling: _sampling,
+                                        palette: palette,
+                                        timeLabel: _formatMs(
+                                          _candidates[i].timestampMs,
+                                        ),
+                                        onTap: () => _selectCandidate(i),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
                             if (hasDuration) ...<Widget>[
                               const SizedBox(height: GlassSpace.lg),
                               Text(
