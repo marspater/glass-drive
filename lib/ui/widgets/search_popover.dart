@@ -21,6 +21,7 @@ class _QuickFilterChipSpec {
 }
 
 const List<_QuickFilterChipSpec> _kQuickFilterChips = <_QuickFilterChipSpec>[
+  // Quality & orientation
   _QuickFilterChipSpec(label: '4K', token: '4k', icon: Icons.hd_rounded),
   _QuickFilterChipSpec(
     label: '1080p',
@@ -33,6 +34,17 @@ const List<_QuickFilterChipSpec> _kQuickFilterChips = <_QuickFilterChipSpec>[
     icon: Icons.stay_current_portrait_rounded,
   ),
   _QuickFilterChipSpec(
+    label: 'Landscape',
+    token: 'landscape',
+    icon: Icons.stay_current_landscape_rounded,
+  ),
+  // Duration & size
+  _QuickFilterChipSpec(
+    label: 'Short (<5m)',
+    token: 'short',
+    icon: Icons.timelapse_rounded,
+  ),
+  _QuickFilterChipSpec(
     label: '>10m',
     token: '>10m',
     icon: Icons.schedule_rounded,
@@ -43,11 +55,68 @@ const List<_QuickFilterChipSpec> _kQuickFilterChips = <_QuickFilterChipSpec>[
     icon: Icons.storage_rounded,
   ),
   _QuickFilterChipSpec(
+    label: '>1GB',
+    token: 'size:>1gb',
+    icon: Icons.sd_storage_rounded,
+  ),
+  // Organization & status
+  _QuickFilterChipSpec(
+    label: 'Favorites',
+    token: 'fav',
+    icon: Icons.favorite_rounded,
+  ),
+  _QuickFilterChipSpec(
+    label: '5 Stars',
+    token: '5star',
+    icon: Icons.star_rounded,
+  ),
+  _QuickFilterChipSpec(
     label: 'Watched',
     token: 'watched',
     icon: Icons.history_rounded,
   ),
+  _QuickFilterChipSpec(
+    label: 'Unwatched',
+    token: 'unwatched',
+    icon: Icons.visibility_off_outlined,
+  ),
+  _QuickFilterChipSpec(
+    label: 'Recent (7d)',
+    token: '7d',
+    icon: Icons.event_available_rounded,
+  ),
+  // File types & sharing
+  _QuickFilterChipSpec(
+    label: 'Videos',
+    token: 'type:video',
+    icon: Icons.movie_outlined,
+  ),
+  _QuickFilterChipSpec(
+    label: 'Photos',
+    token: 'type:image',
+    icon: Icons.image_outlined,
+  ),
+  _QuickFilterChipSpec(
+    label: 'Docs',
+    token: 'type:doc',
+    icon: Icons.description_outlined,
+  ),
+  _QuickFilterChipSpec(
+    label: 'PDFs',
+    token: 'type:pdf',
+    icon: Icons.picture_as_pdf_outlined,
+  ),
+  _QuickFilterChipSpec(
+    label: 'Shared',
+    token: 'shared',
+    icon: Icons.people_outline_rounded,
+  ),
 ];
+
+const Map<String, String> _kOppositeTokens = <String, String>{
+  'watched': 'unwatched',
+  'unwatched': 'watched',
+};
 
 /// Sleek Liquid Glass smart search popover (`GlassVariant.popover`) anchored
 /// below the toolbar search pill when search is focused (`⌘F`).
@@ -86,6 +155,11 @@ class SearchPopover extends StatelessWidget {
     if (idx >= 0) {
       parts.removeAt(idx);
     } else {
+      // The parser keeps only the last watched state: never show both on.
+      final opposite = _kOppositeTokens[token.toLowerCase()];
+      if (opposite != null) {
+        parts.removeWhere((p) => p.toLowerCase() == opposite);
+      }
       parts.add(token);
     }
     final next = parts.join(' ');
@@ -189,12 +263,29 @@ class SearchPopover extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: GlassSpace.md),
-              Semantics(
-                header: true,
-                child: Text(
-                  'QUICK FILTERS',
-                  style: GlassText.overline(color: palette.textTertiary),
-                ),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        'QUICK FILTERS',
+                        style: GlassText.overline(color: palette.textTertiary),
+                      ),
+                    ),
+                  ),
+                  if (currentText.trim().isNotEmpty)
+                    GlassPill(
+                      key: const Key('search_clear_filters_button'),
+                      chip: true,
+                      borderless: true,
+                      action: true,
+                      tint: palette.accentText,
+                      label: 'Reset',
+                      semanticLabel: 'Reset search filters',
+                      onTap: () => onApplyQuery(''),
+                    ),
+                ],
               ),
               const SizedBox(height: GlassSpace.sm),
               Wrap(
@@ -271,7 +362,7 @@ class SearchPopover extends StatelessWidget {
               ],
               const SizedBox(height: GlassSpace.smPlus),
               Text(
-                'Tip: "exact phrase" · -exclude · in:folder · ext:mov · year:2026',
+                'Tip: "exact phrase" · -exclude · in:folder · ext:mov · type:pdf · fav · year:2026',
                 style: GlassText.caption(color: palette.textTertiary),
               ),
             ],

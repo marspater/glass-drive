@@ -116,26 +116,3 @@ const List<LibraryScope> sidebarScopes = <LibraryScope>[
   LibraryScope.sharedWebOnly,
   LibraryScope.trash,
 ];
-
-/// Type glyph for non-video files, picked by mime type.
-IconData fileTypeIcon(String mime) {
-  final m = mime.toLowerCase();
-  if (m.contains('pdf')) return Icons.picture_as_pdf_rounded;
-  if (m.contains('spreadsheet') || m.contains('excel') || m == 'text/csv') {
-    return Icons.table_chart_rounded;
-  }
-  if (m.contains('presentation') || m.contains('powerpoint')) {
-    return Icons.slideshow_rounded;
-  }
-  if (m.contains('zip') ||
-      m.contains('compressed') ||
-      m.contains('tar') ||
-      m.contains('archive')) {
-    return Icons.folder_zip_rounded;
-  }
-  if (m.startsWith('audio/')) return Icons.audiotrack_rounded;
-  if (m.contains('document') || m.contains('word') || m.startsWith('text/')) {
-    return Icons.description_rounded;
-  }
-  return Icons.insert_drive_file_rounded;
-}

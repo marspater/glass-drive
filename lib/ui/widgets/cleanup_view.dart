@@ -78,9 +78,6 @@ class CleanupAssistantData {
   final List<CleanupInfoFileEntry> largestFiles;
   final List<CleanupInfoFileEntry> oldestFiles;
   final String? lastSynced;
-
-  int get totalActionableBytes =>
-      duplicateReclaimableBytes + vfsCacheBytes + thumbCacheBytes;
 }
 
 /// Phase 7 Smart Cleanup Assistant view.
@@ -461,19 +458,17 @@ class _CleanupViewState extends State<CleanupView> {
           runSpacing: GlassSpace.xs,
           children: <Widget>[
             if (widget.onRefresh != null)
-              GlassPill(
+              GlassSpinRefreshPill(
                 key: const Key('cleanup_refresh'),
-                icon: Icons.refresh_rounded,
+                busy: widget.isRefreshing,
                 label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
-                action: true,
                 onTap: widget.isRefreshing ? null : widget.onRefresh,
               ),
             if (widget.onSyncNow != null)
-              GlassPill(
+              GlassSpinRefreshPill(
                 key: const Key('cleanup_sync_now'),
                 icon: Icons.sync_rounded,
                 label: 'Sync Now',
-                action: true,
                 onTap: widget.onSyncNow,
               ),
           ],

@@ -15,6 +15,131 @@ import 'glass_controls.dart' show GlassFocusRingPainter;
 import 'motion_scope.dart';
 import 'thumbnail_image.dart';
 
+/// Callbacks and metadata driving the unified native macOS folder context menu
+/// (shared across grid folder cards, list view folder rows, and sidebar tree).
+class FolderMenuSpec {
+  const FolderMenuSpec({
+    required this.folder,
+    required this.hostBridge,
+    required this.onOpen,
+    this.onSelect,
+    this.onOpenInNewTab,
+    this.onGetInfo,
+    this.useGenericArt = false,
+    this.onToggleGenericArt,
+    this.onRevealInFinder,
+    this.onCopyPath,
+    this.onOpenInDriveWeb,
+    this.onMoveTo,
+    this.onTrash,
+    this.selectedCount = 1,
+  });
+
+  final SubfolderCard folder;
+  final HostPlatformBridge? hostBridge;
+  final VoidCallback onOpen;
+  final VoidCallback? onSelect;
+  final VoidCallback? onOpenInNewTab;
+  final VoidCallback? onGetInfo;
+  final bool useGenericArt;
+  final VoidCallback? onToggleGenericArt;
+  final VoidCallback? onRevealInFinder;
+  final VoidCallback? onCopyPath;
+  final VoidCallback? onOpenInDriveWeb;
+  final VoidCallback? onMoveTo;
+  final VoidCallback? onTrash;
+  final int selectedCount;
+}
+
+/// Presents the native macOS folder contextual menu and dispatches the picked
+/// action (`Open Folder`, `Open in New Tab`, `Get Info`, `Move to Trash`, etc.).
+Future<void> showFolderContextMenu(
+  FolderMenuSpec spec,
+  Offset globalPosition, {
+  required bool Function() isMounted,
+}) async {
+  spec.onSelect?.call();
+  final bridge = spec.hostBridge;
+  if (bridge == null) return;
+
+  final folder = spec.folder;
+  final many = spec.selectedCount > 1;
+  final items = <NativeMenuEntry>[
+    const NativeMenuEntry(id: 'open_folder', title: 'Open Folder'),
+    if (spec.onOpenInNewTab != null)
+      const NativeMenuEntry(id: 'open_in_new_tab', title: 'Open in New Tab'),
+    if (spec.onGetInfo != null)
+      const NativeMenuEntry(id: 'get_info', title: 'Get Info', shortcut: '⌘I'),
+    if (spec.onToggleGenericArt != null) ...<NativeMenuEntry>[
+      const NativeMenuEntry.separator(),
+      NativeMenuEntry(
+        id: 'toggle_generic_art',
+        title: spec.useGenericArt
+            ? 'Use Thumbnail Mosaic'
+            : 'Use Generic Artwork',
+      ),
+    ],
+    const NativeMenuEntry.separator(),
+    NativeMenuEntry(
+      id: 'reveal_in_finder',
+      title: 'Reveal in Finder',
+      enabled: folder.relPath.isNotEmpty && spec.onRevealInFinder != null,
+    ),
+    NativeMenuEntry(
+      id: 'copy_path',
+      title: 'Copy Path',
+      enabled: spec.onCopyPath != null,
+    ),
+    NativeMenuEntry(
+      id: 'open_in_drive_web',
+      title: 'Open in Google Drive Web',
+      enabled: spec.onOpenInDriveWeb != null,
+    ),
+    if (spec.onMoveTo != null || spec.onTrash != null)
+      const NativeMenuEntry.separator(),
+    if (spec.onMoveTo != null)
+      NativeMenuEntry(
+        id: 'move_to',
+        title: many ? 'Move ${spec.selectedCount} Items…' : 'Move to…',
+      ),
+    if (spec.onTrash != null)
+      NativeMenuEntry(
+        id: 'trash',
+        title: many
+            ? 'Move ${spec.selectedCount} Items to Trash'
+            : 'Move to Trash',
+        shortcut: '⌘⌫',
+      ),
+  ];
+
+  final actionId = await bridge.showNativeContextMenu(
+    position: globalPosition,
+    items: items,
+  );
+  if (!isMounted() || actionId == null) return;
+
+  switch (actionId) {
+    case 'open_folder':
+      spec.onOpen();
+    case 'open_in_new_tab':
+      spec.onOpenInNewTab?.call();
+    case 'get_info':
+      spec.onGetInfo?.call();
+    case 'toggle_generic_art':
+      spec.onToggleGenericArt?.call();
+    case 'reveal_in_finder':
+      spec.onRevealInFinder?.call();
+    case 'copy_path':
+      spec.onCopyPath?.call();
+    case 'open_in_drive_web':
+      spec.onOpenInDriveWeb?.call();
+    case 'move_to':
+      spec.onMoveTo?.call();
+    case 'trash':
+      spec.onTrash?.call();
+  }
+}
+
 /// Pure GPU-accelerated Flutter subfolder mosaic card (2x2 thumbnail preview).
 ///
 /// Elevated with subtle hover micro-zoom, frosted video count pill, crisp
@@ -29,6 +154,7 @@ class SubfolderMosaicCard extends StatefulWidget {
     required this.targetCardWidth,
     required this.onTap,
     this.selected = false,
+    this.selectedCount = 1,
     this.isFocusedItem = false,
     this.keyboardFocusEpoch = 0,
     this.onSelect,
@@ -37,9 +163,13 @@ class SubfolderMosaicCard extends StatefulWidget {
     this.useGenericArt = false,
     this.onToggleGenericArt,
     this.hostBridge,
+    this.onOpenInNewTab,
+    this.onGetInfo,
     this.onRevealInFinder,
     this.onCopyPath,
     this.onOpenInDriveWeb,
+    this.onMoveTo,
+    this.onTrash,
   });
 
   final SubfolderCard folder;
@@ -49,6 +179,7 @@ class SubfolderMosaicCard extends StatefulWidget {
   /// Double-click: opens the folder. A click goes to [onSelect].
   final VoidCallback onTap;
   final bool selected;
+  final int selectedCount;
   final bool isFocusedItem;
   final int keyboardFocusEpoch;
   final VoidCallback? onSelect;
@@ -65,9 +196,13 @@ class SubfolderMosaicCard extends StatefulWidget {
   /// Height below the 16:9 thumbnail: label row plus the density's inset.
   static double metaHeightFor(GlassDensity d) => 22 + 2 * d.metaInset;
   final HostPlatformBridge? hostBridge;
+  final VoidCallback? onOpenInNewTab;
+  final VoidCallback? onGetInfo;
   final VoidCallback? onRevealInFinder;
   final VoidCallback? onCopyPath;
   final VoidCallback? onOpenInDriveWeb;
+  final VoidCallback? onMoveTo;
+  final VoidCallback? onTrash;
 
   @override
   State<SubfolderMosaicCard> createState() => _SubfolderMosaicCardState();
@@ -126,59 +261,30 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
     super.dispose();
   }
 
-  Future<void> _showNativeContextMenu(Offset globalPosition) async {
-    final bridge = widget.hostBridge;
-    if (bridge == null) return;
-
-    final folder = widget.folder;
-    final items = <NativeMenuEntry>[
-      const NativeMenuEntry(id: 'open_folder', title: 'Open Folder'),
-      if (widget.onToggleGenericArt != null) ...<NativeMenuEntry>[
-        const NativeMenuEntry.separator(),
-        NativeMenuEntry(
-          id: 'toggle_generic_art',
-          title: widget.useGenericArt
-              ? 'Use Thumbnail Mosaic'
-              : 'Use Generic Artwork',
+  Future<void> _showNativeContextMenu(Offset globalPosition) =>
+      showFolderContextMenu(
+        FolderMenuSpec(
+          folder: widget.folder,
+          hostBridge: widget.hostBridge,
+          // Cmd/Shift must not add it to the selection the menu then acts on.
+          onSelect: widget.selected
+              ? null
+              : (widget.onFocusSelect ?? widget.onSelect),
+          onOpen: widget.onTap,
+          onOpenInNewTab: widget.onOpenInNewTab,
+          onGetInfo: widget.onGetInfo,
+          useGenericArt: widget.useGenericArt,
+          onToggleGenericArt: widget.onToggleGenericArt,
+          onRevealInFinder: widget.onRevealInFinder,
+          onCopyPath: widget.onCopyPath,
+          onOpenInDriveWeb: widget.onOpenInDriveWeb,
+          onMoveTo: widget.onMoveTo,
+          onTrash: widget.onTrash,
+          selectedCount: widget.selected ? widget.selectedCount : 1,
         ),
-      ],
-      const NativeMenuEntry.separator(),
-      NativeMenuEntry(
-        id: 'reveal_in_finder',
-        title: 'Reveal in Finder',
-        enabled: folder.relPath.isNotEmpty && widget.onRevealInFinder != null,
-      ),
-      NativeMenuEntry(
-        id: 'copy_path',
-        title: 'Copy Path',
-        enabled: widget.onCopyPath != null,
-      ),
-      NativeMenuEntry(
-        id: 'open_in_drive_web',
-        title: 'Open in Google Drive Web',
-        enabled: widget.onOpenInDriveWeb != null,
-      ),
-    ];
-
-    final actionId = await bridge.showNativeContextMenu(
-      position: globalPosition,
-      items: items,
-    );
-    if (!mounted || actionId == null) return;
-
-    switch (actionId) {
-      case 'open_folder':
-        widget.onTap();
-      case 'toggle_generic_art':
-        widget.onToggleGenericArt?.call();
-      case 'reveal_in_finder':
-        widget.onRevealInFinder?.call();
-      case 'copy_path':
-        widget.onCopyPath?.call();
-      case 'open_in_drive_web':
-        widget.onOpenInDriveWeb?.call();
-    }
-  }
+        globalPosition,
+        isMounted: () => mounted,
+      );
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -207,6 +313,11 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
         _keyboardFocused &&
         FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
     final customActions = <CustomSemanticsAction, VoidCallback>{
+      if (widget.onOpenInNewTab != null)
+        const CustomSemanticsAction(label: 'Open in New Tab'):
+            widget.onOpenInNewTab!,
+      if (widget.onGetInfo != null)
+        const CustomSemanticsAction(label: 'Get Info'): widget.onGetInfo!,
       if (widget.onToggleGenericArt != null)
         CustomSemanticsAction(
           label: widget.useGenericArt
@@ -221,6 +332,10 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
       if (widget.onOpenInDriveWeb != null)
         const CustomSemanticsAction(label: 'Open in Google Drive Web'):
             widget.onOpenInDriveWeb!,
+      if (widget.onMoveTo != null)
+        const CustomSemanticsAction(label: 'Move to…'): widget.onMoveTo!,
+      if (widget.onTrash != null)
+        const CustomSemanticsAction(label: 'Move to Trash'): widget.onTrash!,
     };
 
     return Semantics(
@@ -356,9 +471,10 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                             seed:
                                                 widget.folder.name.hashCode ^
                                                 widget.folder.id.hashCode,
+                                            folderName: widget.folder.name,
                                             palette: palette,
                                           )
-                                        : _FolderMosaicGrid(
+                                        : FolderPreviewMosaic(
                                             previews: previews,
                                             thumbsDirPath: widget.thumbsDirPath,
                                             tileWidth: previews.length <= 1
@@ -474,8 +590,11 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
   }
 }
 
-class _FolderMosaicGrid extends StatelessWidget {
-  const _FolderMosaicGrid({
+/// Reusable 1/2/4-tile folder thumbnail mosaic used by both grid cards and the
+/// `Folder details` inspector panel.
+class FolderPreviewMosaic extends StatelessWidget {
+  const FolderPreviewMosaic({
+    super.key,
     required this.previews,
     required this.thumbsDirPath,
     required this.tileWidth,
@@ -577,26 +696,148 @@ class _FolderMosaicGrid extends StatelessWidget {
   }
 }
 
+/// Geometric emblem motif painted on the frosted front flap of
+/// [LiquidGlassFolderArt].
+enum FolderArtMotif {
+  prism,
+  playLens,
+  stackedLayers,
+  diamondSpark,
+  apertureRings,
+  documentSheet,
+}
+
 /// On-theme Display P3 Liquid Glass folder artwork used when generic folder
-/// artwork is enabled in Settings. Mirrors [DrivePrismEmblem]'s layered glass
-/// facets and specular rims with subtle deterministic accent tinting.
+/// artwork is enabled in Settings (or as folder preview art). Pairs 12 Display
+/// P3 glass colorways with 6 geometric emblem motifs, layered peeking sheets,
+/// and deterministic sheen angles.
 class LiquidGlassFolderArt extends StatelessWidget {
   const LiquidGlassFolderArt({
     super.key,
     required this.seed,
     required this.palette,
+    this.folderName,
   });
 
   final int seed;
   final DriveGlassPalette palette;
+  final String? folderName;
+
+  static final RegExp _tokenSplit = RegExp(r'[^a-z0-9]+');
+
+  static const Set<String> _videoTokens = <String>{
+    'video',
+    'videos',
+    'film',
+    'films',
+    'movie',
+    'movies',
+    'clip',
+    'clips',
+    'reel',
+    'reels',
+    'footage',
+  };
+
+  static const Set<String> _docTokens = <String>{
+    'doc',
+    'docs',
+    'document',
+    'documents',
+    'work',
+    'note',
+    'notes',
+    'pdf',
+    'pdfs',
+    'sheet',
+    'sheets',
+    'slide',
+    'slides',
+    'report',
+    'reports',
+  };
+
+  static const Set<String> _photoTokens = <String>{
+    'photo',
+    'photos',
+    'pic',
+    'pics',
+    'picture',
+    'pictures',
+    'cam',
+    'camera',
+    'shot',
+    'shots',
+    'img',
+    'imgs',
+    'image',
+    'images',
+  };
+
+  static const Set<String> _favTokens = <String>{
+    'fav',
+    'favs',
+    'favorite',
+    'favorites',
+    'favourite',
+    'favourites',
+    'best',
+    'star',
+    'stars',
+    'starred',
+    'top',
+  };
+
+  static const Set<String> _archiveTokens = <String>{
+    'archive',
+    'archives',
+    'archived',
+    'backup',
+    'backups',
+    'old',
+    'past',
+    'history',
+    'historical',
+  };
+
+  static FolderArtMotif motifFor({required int seed, String? folderName}) {
+    final lower = (folderName ?? '').toLowerCase();
+    if (lower.isNotEmpty) {
+      final tokens = <String>[
+        for (final t in lower.split(_tokenSplit))
+          if (t.isNotEmpty) t,
+      ];
+      if (tokens.any(_videoTokens.contains)) {
+        return FolderArtMotif.playLens;
+      }
+      if (tokens.any(_docTokens.contains)) {
+        return FolderArtMotif.documentSheet;
+      }
+      if (tokens.any(_photoTokens.contains)) {
+        return FolderArtMotif.apertureRings;
+      }
+      if (tokens.any(_favTokens.contains)) {
+        return FolderArtMotif.diamondSpark;
+      }
+      if (tokens.any(_archiveTokens.contains)) {
+        return FolderArtMotif.stackedLayers;
+      }
+    }
+    return FolderArtMotif.values[(seed.abs() ~/ 3) %
+        FolderArtMotif.values.length];
+  }
 
   @override
   Widget build(BuildContext context) {
+    final variantIndex = seed.abs() % GlassFolderArtPalette.tones.length;
+    final motif = motifFor(seed: seed, folderName: folderName);
     return CustomPaint(
       painter: _LiquidGlassFolderPainter(
         isDark: palette.isDark,
         accent: palette.accent,
-        variantIndex: seed.abs() % GlassFolderArtPalette.tones.length,
+        variantIndex: variantIndex,
+        motif: motif,
+        sheenVariant: (seed.abs() ~/ 7) % 3,
       ),
     );
   }
@@ -607,11 +848,15 @@ class _LiquidGlassFolderPainter extends CustomPainter {
     required this.isDark,
     required this.accent,
     required this.variantIndex,
+    required this.motif,
+    required this.sheenVariant,
   });
 
   final bool isDark;
   final Color accent;
   final int variantIndex;
+  final FolderArtMotif motif;
+  final int sheenVariant;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -659,13 +904,18 @@ class _LiquidGlassFolderPainter extends CustomPainter {
         ).createShader(rect),
     );
 
-    // 2. Soft prism radial halo behind the folder.
+    // 2. Soft prism radial halo behind the folder (subtle position variation).
+    final haloX = switch (sheenVariant) {
+      0 => 0.0,
+      1 => -0.14,
+      _ => 0.14,
+    };
     canvas.drawRect(
       rect,
       Paint()
         ..shader = RadialGradient(
-          center: const Alignment(0, -0.05),
-          radius: 0.78,
+          center: Alignment(haloX, -0.06),
+          radius: 0.80,
           colors: <Color>[
             glow.withValues(alpha: a.halo),
             Colors.transparent,
@@ -673,13 +923,30 @@ class _LiquidGlassFolderPainter extends CustomPainter {
         ).createShader(rect),
     );
 
-    // 3. Subtle diagonal refractive glass sheen across the canvas.
-    final sheenPath = Path()
-      ..moveTo(size.width * 0.12, 0)
-      ..lineTo(size.width * 0.56, 0)
-      ..lineTo(size.width * 0.28, size.height)
-      ..lineTo(-size.width * 0.08, size.height)
-      ..close();
+    // 3. Subtle refractive glass sheen across the canvas (3 angle variants).
+    final sheenPath = switch (sheenVariant) {
+      1 =>
+        Path()
+          ..moveTo(size.width * 0.44, 0)
+          ..lineTo(size.width * 0.88, 0)
+          ..lineTo(size.width * 0.64, size.height)
+          ..lineTo(size.width * 0.24, size.height)
+          ..close(),
+      2 =>
+        Path()
+          ..moveTo(0, size.height * 0.14)
+          ..lineTo(size.width, 0)
+          ..lineTo(size.width, size.height * 0.36)
+          ..lineTo(0, size.height * 0.56)
+          ..close(),
+      _ =>
+        Path()
+          ..moveTo(size.width * 0.12, 0)
+          ..lineTo(size.width * 0.56, 0)
+          ..lineTo(size.width * 0.28, size.height)
+          ..lineTo(-size.width * 0.08, size.height)
+          ..close(),
+    };
     canvas.drawPath(
       sheenPath,
       Paint()
@@ -750,8 +1017,20 @@ class _LiquidGlassFolderPainter extends CustomPainter {
         ).createShader(backRect),
     );
 
+    // Subtle frosted insert sheet peeking between back plate and front flap.
+    final sheetRect = Rect.fromLTWH(
+      left + fw * 0.09,
+      top + tabH + fh * 0.01,
+      fw * 0.82,
+      fh * 0.24,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(sheetRect, Radius.circular(r * 0.55)),
+      Paint()..color = specular.withValues(alpha: isDark ? 0.18 : 0.62),
+    );
+
     // Front frosted glass flap.
-    final flapTop = top + tabH + fh * 0.08;
+    final flapTop = top + tabH + fh * 0.09;
     final flapRect = Rect.fromLTWH(left, flapTop, fw, fh - (flapTop - top));
     final flapRRect = RRect.fromRectAndRadius(flapRect, Radius.circular(r));
     canvas.drawRRect(
@@ -784,28 +1063,91 @@ class _LiquidGlassFolderPainter extends CustomPainter {
         ).createShader(flapRect),
     );
 
-    // Subtle crystalline prism triangle emblem centered on the front flap.
+    // 5. Geometric crystalline emblem centered on the front flap (6 variants).
+    _paintMotif(canvas, flapRect, specular.withValues(alpha: a.emblem));
+  }
+
+  void _paintMotif(Canvas canvas, Rect flapRect, Color ink) {
     final cx = flapRect.center.dx;
-    final cy = flapRect.center.dy + flapRect.height * 0.04;
+    final cy = flapRect.center.dy + flapRect.height * 0.03;
     final pr = math.min(flapRect.width, flapRect.height) * 0.26;
-    final tri = Path()
-      ..moveTo(cx, cy - pr)
-      ..lineTo(cx + pr * 0.88, cy + pr * 0.64)
-      ..lineTo(cx - pr * 0.88, cy + pr * 0.64)
-      ..close();
-    canvas.drawPath(
-      tri,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(1.2, pr * 0.16)
-        ..strokeJoin = StrokeJoin.round
-        ..color = specular.withValues(alpha: a.emblem),
-    );
+    final strokeW = math.max(1.2, pr * 0.16);
+    final strokePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..color = ink;
+
+    switch (motif) {
+      case FolderArtMotif.prism:
+        final tri = Path()
+          ..moveTo(cx, cy - pr)
+          ..lineTo(cx + pr * 0.88, cy + pr * 0.64)
+          ..lineTo(cx - pr * 0.88, cy + pr * 0.64)
+          ..close();
+        canvas.drawPath(tri, strokePaint);
+      case FolderArtMotif.playLens:
+        canvas.drawCircle(Offset(cx, cy), pr * 0.96, strokePaint);
+        final play = Path()
+          ..moveTo(cx - pr * 0.26, cy - pr * 0.42)
+          ..lineTo(cx + pr * 0.46, cy)
+          ..lineTo(cx - pr * 0.26, cy + pr * 0.42)
+          ..close();
+        canvas.drawPath(play, Paint()..color = ink);
+      case FolderArtMotif.stackedLayers:
+        final topDia = Path()
+          ..moveTo(cx, cy - pr * 0.78)
+          ..lineTo(cx + pr * 0.92, cy - pr * 0.24)
+          ..lineTo(cx, cy + pr * 0.30)
+          ..lineTo(cx - pr * 0.92, cy - pr * 0.24)
+          ..close();
+        canvas.drawPath(topDia, strokePaint);
+        final lowerChev = Path()
+          ..moveTo(cx - pr * 0.82, cy + pr * 0.26)
+          ..lineTo(cx, cy + pr * 0.76)
+          ..lineTo(cx + pr * 0.82, cy + pr * 0.26);
+        canvas.drawPath(lowerChev, strokePaint);
+      case FolderArtMotif.diamondSpark:
+        final star = Path()
+          ..moveTo(cx, cy - pr)
+          ..quadraticBezierTo(cx, cy, cx + pr, cy)
+          ..quadraticBezierTo(cx, cy, cx, cy + pr)
+          ..quadraticBezierTo(cx, cy, cx - pr, cy)
+          ..quadraticBezierTo(cx, cy, cx, cy - pr)
+          ..close();
+        canvas.drawPath(star, strokePaint);
+      case FolderArtMotif.apertureRings:
+        canvas.drawCircle(Offset(cx, cy), pr * 0.92, strokePaint);
+        canvas.drawCircle(Offset(cx, cy), pr * 0.44, strokePaint);
+      case FolderArtMotif.documentSheet:
+        final docRect = RRect.fromRectAndRadius(
+          Rect.fromCenter(
+            center: Offset(cx, cy),
+            width: pr * 1.48,
+            height: pr * 1.78,
+          ),
+          Radius.circular(pr * 0.25),
+        );
+        canvas.drawRRect(docRect, strokePaint);
+        canvas.drawLine(
+          Offset(cx - pr * 0.38, cy - pr * 0.24),
+          Offset(cx + pr * 0.38, cy - pr * 0.24),
+          strokePaint,
+        );
+        canvas.drawLine(
+          Offset(cx - pr * 0.38, cy + pr * 0.24),
+          Offset(cx + pr * 0.18, cy + pr * 0.24),
+          strokePaint,
+        );
+    }
   }
 
   @override
   bool shouldRepaint(_LiquidGlassFolderPainter old) =>
       old.isDark != isDark ||
       old.accent != accent ||
-      old.variantIndex != variantIndex;
+      old.variantIndex != variantIndex ||
+      old.motif != motif ||
+      old.sheenVariant != sheenVariant;
 }

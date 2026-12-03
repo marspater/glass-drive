@@ -67,6 +67,7 @@ flutter:
   shaders:
     - shaders/liquid_glass.frag
     - shaders/liquid_glass_rt.frag
+    - shaders/liquid_glass_play_button.frag
 
   # To add assets to your application, add an assets section, like this:
   # assets:

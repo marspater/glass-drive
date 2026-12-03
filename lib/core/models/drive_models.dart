@@ -172,6 +172,8 @@ class UiPreferences {
     this.fixThumbnails = false,
     this.useGenericFolderArt = false,
     this.storageCollapsed = false,
+    this.storageSectionCollapsed = false,
+    this.smartFoldersCollapsed = false,
     this.genericArtFolderIds = const <String>{},
   });
 
@@ -206,6 +208,9 @@ class UiPreferences {
       fixThumbnails: (json['fixThumbnails'] as bool?) ?? false,
       useGenericFolderArt: (json['useGenericFolderArt'] as bool?) ?? false,
       storageCollapsed: (json['storageCollapsed'] as bool?) ?? false,
+      storageSectionCollapsed:
+          (json['storageSectionCollapsed'] as bool?) ?? false,
+      smartFoldersCollapsed: (json['smartFoldersCollapsed'] as bool?) ?? false,
       genericArtFolderIds: genericIds,
     );
   }
@@ -239,6 +244,12 @@ class UiPreferences {
   /// The sidebar's storage meter is folded away.
   final bool storageCollapsed;
 
+  /// The sidebar's STORAGE nav category (Duplicates, Analytics, Cleanup) is rolled up.
+  final bool storageSectionCollapsed;
+
+  /// The sidebar's SMART FOLDERS nav category is rolled up.
+  final bool smartFoldersCollapsed;
+
   /// Folder ids explicitly chosen to render generic Liquid Glass artwork
   /// instead of a video thumbnail mosaic.
   final Set<String> genericArtFolderIds;
@@ -256,6 +267,8 @@ class UiPreferences {
     bool? fixThumbnails,
     bool? useGenericFolderArt,
     bool? storageCollapsed,
+    bool? storageSectionCollapsed,
+    bool? smartFoldersCollapsed,
     Set<String>? genericArtFolderIds,
   }) {
     return UiPreferences(
@@ -280,6 +293,10 @@ class UiPreferences {
       fixThumbnails: fixThumbnails ?? this.fixThumbnails,
       useGenericFolderArt: useGenericFolderArt ?? this.useGenericFolderArt,
       storageCollapsed: storageCollapsed ?? this.storageCollapsed,
+      storageSectionCollapsed:
+          storageSectionCollapsed ?? this.storageSectionCollapsed,
+      smartFoldersCollapsed:
+          smartFoldersCollapsed ?? this.smartFoldersCollapsed,
       genericArtFolderIds: genericArtFolderIds != null
           ? Set<String>.unmodifiable(genericArtFolderIds)
           : this.genericArtFolderIds,
@@ -299,6 +316,8 @@ class UiPreferences {
     'fixThumbnails': fixThumbnails,
     'useGenericFolderArt': useGenericFolderArt,
     'storageCollapsed': storageCollapsed,
+    'storageSectionCollapsed': storageSectionCollapsed,
+    'smartFoldersCollapsed': smartFoldersCollapsed,
     'genericArtFolderIds': (genericArtFolderIds.toList()..sort()),
   };
 
@@ -318,6 +337,8 @@ class UiPreferences {
             other.fixThumbnails == fixThumbnails &&
             other.useGenericFolderArt == useGenericFolderArt &&
             other.storageCollapsed == storageCollapsed &&
+            other.storageSectionCollapsed == storageSectionCollapsed &&
+            other.smartFoldersCollapsed == smartFoldersCollapsed &&
             _setEquals(other.genericArtFolderIds, genericArtFolderIds));
   }
 
@@ -342,6 +363,8 @@ class UiPreferences {
     useGenericFolderArt,
     Object.hashAllUnordered(genericArtFolderIds),
     storageCollapsed,
+    storageSectionCollapsed,
+    smartFoldersCollapsed,
   );
 }
 
@@ -538,14 +561,6 @@ class P3ColorData {
   final double b;
   final double a;
   final bool isDisplayP3;
-
-  int toArgb() {
-    final ia = (a.clamp(0.0, 1.0) * 255.0).round() & 0xFF;
-    final ir = (r.clamp(0.0, 1.0) * 255.0).round() & 0xFF;
-    final ig = (g.clamp(0.0, 1.0) * 255.0).round() & 0xFF;
-    final ib = (b.clamp(0.0, 1.0) * 255.0).round() & 0xFF;
-    return (ia << 24) | (ir << 16) | (ig << 8) | ib;
-  }
 }
 
 class DriveFolder {
@@ -574,6 +589,7 @@ class SubfolderCard {
     required this.name,
     required this.relPath,
     required this.videoCount,
+    this.totalBytes = 0,
     this.previewVideoIds = const <String>[],
     this.modifiedTime = '',
   });
@@ -582,6 +598,7 @@ class SubfolderCard {
   final String name;
   final String relPath;
   final int videoCount;
+  final int totalBytes;
   final List<String> previewVideoIds;
   final String modifiedTime;
 }
@@ -590,11 +607,14 @@ class SubfolderCard {
 class TagItem {
   const TagItem({required this.id, required this.name, this.color});
 
-  factory TagItem.fromJson(Map<String, dynamic> json) => TagItem(
-    id: (json['id'] as num).toInt(),
-    name: (json['name'] as String?) ?? '',
-    color: json['color'] as String?,
-  );
+  factory TagItem.fromJson(Map<String, dynamic> json) => switch (json) {
+    {'id': final num id} => TagItem(
+      id: id.toInt(),
+      name: json['name'] is String ? json['name'] as String : '',
+      color: json['color'] is String ? json['color'] as String : null,
+    ),
+    _ => throw const FormatException('TagItem JSON missing numeric id'),
+  };
 
   final int id;
   final String name;
@@ -1198,7 +1218,7 @@ class RcloneBackendSettings {
       vfsCacheMaxSize: '10G',
       vfsCacheMinFreeSpace: '10G',
       vfsReadChunkSize: '128M', // measured: docs/phase2/streaming.md
-      vfsReadChunkSizeLimit: '64M',
+      vfsReadChunkSizeLimit: '256M',
       vfsReadAhead: '16M',
       bufferSize: '16M',
       // rclone hears of Drive changes through --poll-interval, so listings
@@ -1220,54 +1240,56 @@ class RcloneBackendSettings {
   }) {
     homeDir ??= requireHomeDir();
     final d = RcloneBackendSettings.defaults(homeDir: homeDir);
+    String str(String key, String fallback) =>
+        json[key] is String ? json[key] as String : fallback;
+    bool flag(String key, bool fallback) =>
+        json[key] is bool ? json[key] as bool : fallback;
+    int numInt(String key, int fallback) =>
+        json[key] is num ? (json[key] as num).toInt() : fallback;
     return RcloneBackendSettings(
-      remoteName: (json['remoteName'] as String?) ?? d.remoteName,
-      rcloneBinaryPath:
-          (json['rcloneBinaryPath'] as String?) ?? d.rcloneBinaryPath,
-      rcloneConfigPath:
-          (json['rcloneConfigPath'] as String?) ?? d.rcloneConfigPath,
-      mountDir: (json['mountDir'] as String?) ?? d.mountDir,
-      mountHost: (json['mountHost'] as String?) ?? d.mountHost,
-      downloadsDir: (json['downloadsDir'] as String?) ?? d.downloadsDir,
-      preferredPlayerApp:
-          (json['preferredPlayerApp'] as String?) ?? d.preferredPlayerApp,
-      vfsCacheMode: (json['vfsCacheMode'] as String?) ?? d.vfsCacheMode,
-      vfsCacheMaxAge: (json['vfsCacheMaxAge'] as String?) ?? d.vfsCacheMaxAge,
-      vfsCacheMaxSize:
-          (json['vfsCacheMaxSize'] as String?) ?? d.vfsCacheMaxSize,
-      vfsCacheMinFreeSpace:
-          (json['vfsCacheMinFreeSpace'] as String?) ?? d.vfsCacheMinFreeSpace,
-      vfsReadChunkSize:
-          (json['vfsReadChunkSize'] as String?) ?? d.vfsReadChunkSize,
-      vfsReadChunkSizeLimit:
-          (json['vfsReadChunkSizeLimit'] as String?) ?? d.vfsReadChunkSizeLimit,
-      vfsReadAhead: (json['vfsReadAhead'] as String?) ?? d.vfsReadAhead,
-      bufferSize: (json['bufferSize'] as String?) ?? d.bufferSize,
-      dirCacheTime: (json['dirCacheTime'] as String?) ?? d.dirCacheTime,
-      pollInterval: (json['pollInterval'] as String?) ?? d.pollInterval,
-      readOnly: (json['readOnly'] as bool?) ?? d.readOnly,
-      bwLimit: (json['bwLimit'] as String?) ?? d.bwLimit,
-      multiThreadStreams:
-          (json['multiThreadStreams'] as int?) ?? d.multiThreadStreams,
-      maxConcurrentDownloads:
-          (json['maxConcurrentDownloads'] as int?) ?? d.maxConcurrentDownloads,
-      thumbSyncConcurrency:
-          (json['thumbSyncConcurrency'] as int?) ?? d.thumbSyncConcurrency,
-      autoSyncOnLaunch:
-          (json['autoSyncOnLaunch'] as bool?) ?? d.autoSyncOnLaunch,
-      enableRc: (json['enableRc'] as bool?) ?? d.enableRc,
-      vfsReadChunkStreams:
-          (json['vfsReadChunkStreams'] as int?) ?? d.vfsReadChunkStreams,
-      driveChunkSize: (json['driveChunkSize'] as String?) ?? d.driveChunkSize,
-      drivePacerMinSleep:
-          (json['drivePacerMinSleep'] as String?) ?? d.drivePacerMinSleep,
-      tpsLimit: (json['tpsLimit'] as int?) ?? d.tpsLimit,
-      timeout: (json['timeout'] as String?) ?? d.timeout,
-      connectTimeout: (json['connectTimeout'] as String?) ?? d.connectTimeout,
-      retries: (json['retries'] as int?) ?? d.retries,
-      lowLevelRetries: (json['lowLevelRetries'] as int?) ?? d.lowLevelRetries,
-      driveHttp2: (json['driveHttp2'] as bool?) ?? d.driveHttp2,
-      logLevel: (json['logLevel'] as String?) ?? d.logLevel,
+      remoteName: str('remoteName', d.remoteName),
+      rcloneBinaryPath: str('rcloneBinaryPath', d.rcloneBinaryPath),
+      rcloneConfigPath: str('rcloneConfigPath', d.rcloneConfigPath),
+      mountDir: str('mountDir', d.mountDir),
+      mountHost: str('mountHost', d.mountHost),
+      downloadsDir: str('downloadsDir', d.downloadsDir),
+      preferredPlayerApp: str('preferredPlayerApp', d.preferredPlayerApp),
+      vfsCacheMode: str('vfsCacheMode', d.vfsCacheMode),
+      vfsCacheMaxAge: str('vfsCacheMaxAge', d.vfsCacheMaxAge),
+      vfsCacheMaxSize: str('vfsCacheMaxSize', d.vfsCacheMaxSize),
+      vfsCacheMinFreeSpace: str('vfsCacheMinFreeSpace', d.vfsCacheMinFreeSpace),
+      vfsReadChunkSize: str('vfsReadChunkSize', d.vfsReadChunkSize),
+      vfsReadChunkSizeLimit: str(
+        'vfsReadChunkSizeLimit',
+        d.vfsReadChunkSizeLimit,
+      ),
+      vfsReadAhead: str('vfsReadAhead', d.vfsReadAhead),
+      bufferSize: str('bufferSize', d.bufferSize),
+      dirCacheTime: str('dirCacheTime', d.dirCacheTime),
+      pollInterval: str('pollInterval', d.pollInterval),
+      readOnly: flag('readOnly', d.readOnly),
+      bwLimit: str('bwLimit', d.bwLimit),
+      multiThreadStreams: numInt('multiThreadStreams', d.multiThreadStreams),
+      maxConcurrentDownloads: numInt(
+        'maxConcurrentDownloads',
+        d.maxConcurrentDownloads,
+      ),
+      thumbSyncConcurrency: numInt(
+        'thumbSyncConcurrency',
+        d.thumbSyncConcurrency,
+      ),
+      autoSyncOnLaunch: flag('autoSyncOnLaunch', d.autoSyncOnLaunch),
+      enableRc: flag('enableRc', d.enableRc),
+      vfsReadChunkStreams: numInt('vfsReadChunkStreams', d.vfsReadChunkStreams),
+      driveChunkSize: str('driveChunkSize', d.driveChunkSize),
+      drivePacerMinSleep: str('drivePacerMinSleep', d.drivePacerMinSleep),
+      tpsLimit: numInt('tpsLimit', d.tpsLimit),
+      timeout: str('timeout', d.timeout),
+      connectTimeout: str('connectTimeout', d.connectTimeout),
+      retries: numInt('retries', d.retries),
+      lowLevelRetries: numInt('lowLevelRetries', d.lowLevelRetries),
+      driveHttp2: flag('driveHttp2', d.driveHttp2),
+      logLevel: str('logLevel', d.logLevel),
     );
   }
 
@@ -1448,12 +1470,16 @@ class RcloneBackendSettings {
     caseSensitive: false,
   );
   static final RegExp _durRegex = RegExp(r'^\d+[smhdw]$', caseSensitive: false);
-  static final RegExp _netDurRegex = RegExp(r'^\d+(ms|s|m|h)$');
+  static final RegExp _netDurRegex = RegExp(r'^(\d+)(ms|s|m|h)$');
+  static final RegExp _driveChunkRegex = RegExp(
+    r'^(\d+)([KMG]?)$',
+    caseSensitive: false,
+  );
 
   /// At least 1 s: rclone reads 0 as no timeout, so a stuck connection after
   /// a route change would hang forever. Assumes [_netDurRegex] matched.
   static bool _atLeastOneSecond(String d) {
-    final m = RegExp(r'^(\d+)(ms|s|m|h)$').firstMatch(d)!;
+    final m = _netDurRegex.firstMatch(d)!;
     final n = int.tryParse(m[1]!);
     return n != null && (m[2] == 'ms' ? n >= 1000 : n >= 1);
   }
@@ -1461,7 +1487,7 @@ class RcloneBackendSettings {
   /// rclone's drive backend refuses a chunk size that is not a power of two
   /// or is under 256 KiB, and a bare number counts as KiB.
   static bool _validDriveChunk(String v) {
-    final m = RegExp(r'^(\d+)([KMG]?)$', caseSensitive: false).firstMatch(v);
+    final m = _driveChunkRegex.firstMatch(v);
     if (m == null) return false;
     final n = int.tryParse(m[1]!);
     if (n == null || n > 1 << 20) return false;
@@ -1809,6 +1835,9 @@ enum RcloneProfile {
     final d = RcloneBackendSettings.defaults(homeDir: '/');
     return s.copyWith(
       vfsReadChunkSize: s.vfsReadChunkSize == '1M' ? d.vfsReadChunkSize : null,
+      vfsReadChunkSizeLimit: s.vfsReadChunkSizeLimit == '64M'
+          ? d.vfsReadChunkSizeLimit
+          : null,
       vfsCacheMaxSize: s.vfsCacheMaxSize == '4G' ? d.vfsCacheMaxSize : null,
     );
   }
@@ -1946,11 +1975,6 @@ class DuplicateGroup {
   final String matchReason;
   final bool checksumVerified;
   final int? hammingDistance;
-
-  DriveFile get recommendedKeeper => files.firstWhere(
-    (f) => f.id == recommendedKeeperId,
-    orElse: () => files.first,
-  );
 
   List<DriveFile> get removableFiles => <DriveFile>[
     for (final f in files)

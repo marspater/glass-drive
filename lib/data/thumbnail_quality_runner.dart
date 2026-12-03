@@ -1,12 +1,15 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/platform/host_platform_bridge.dart';
 import '../core/tasks/task_models.dart';
+import 'drive_write_client.dart' show DriveWriteClient;
 import 'library_database.dart';
 import 'path_utils.dart';
 import 'task_centre.dart';
@@ -58,6 +61,7 @@ class ThumbnailQualityRunner implements TaskRunner {
     required this.mountDir,
     required this.hostBridge,
     this.onThumbnailUpdated,
+    this.onSyncCustomThumbnail,
     this.resolveLocalPath,
   });
 
@@ -66,6 +70,8 @@ class ThumbnailQualityRunner implements TaskRunner {
   final String Function() mountDir;
   final HostPlatformBridge hostBridge;
   void Function(String fileId)? onThumbnailUpdated;
+  final Future<void> Function(String fileId, Uint8List jpegBytes)?
+  onSyncCustomThumbnail;
   final Future<String?> Function(String fileId, String relPath)?
   resolveLocalPath;
 
@@ -92,11 +98,18 @@ class ThumbnailQualityRunner implements TaskRunner {
     final db = _conn();
     final row = withSqliteBusyRetry(
       () => db.select(
-        'SELECT rel_path, mime_type, modified_time FROM files WHERE id = ?',
+        '''
+        SELECT f.rel_path, f.mime_type, f.modified_time,
+               COALESCE(l.is_custom_thumb, 0) AS is_custom_thumb
+        FROM files f
+        LEFT JOIN file_local l ON l.file_id = f.id
+        WHERE f.id = ?
+        ''',
         [fileId],
       ),
     ).firstOrNull;
     if (row == null) return;
+    final isCustomThumb = ((row['is_custom_thumb'] as int?) ?? 0) != 0;
 
     if (ctx.isCancelled) throw const TaskError('Cancelled');
 
@@ -116,6 +129,13 @@ class ThumbnailQualityRunner implements TaskRunner {
       isBad = score.isBad || score.score < badThumbnailScoreThreshold;
     }
     ctx.progress(0.5);
+
+    // Background quality scans must never replace a user-chosen custom
+    // thumbnail unless the user explicitly forced a fix.
+    if (isCustomThumb && !force && hasThumb) {
+      ctx.progress(1.0);
+      return;
+    }
 
     final mimeType = (row['mime_type'] as String?) ?? '';
     if ((!isBad && !force) || !mimeType.startsWith('video/')) {
@@ -155,7 +175,15 @@ class ThumbnailQualityRunner implements TaskRunner {
           (!hasThumb ||
               sampled.bestScore > baseline ||
               (force && sampled.bestScore >= badThumbnailScoreThreshold))) {
-        await tmpFile.rename(thumbPath);
+        // Revalidate ownership right before the synchronous commit so a custom
+        // thumbnail chosen while frame sampling ran is never overwritten by a
+        // background quality scan.
+        if (!force && _hasCustomThumbOnDisk(db, fileId, thumbPath)) {
+          _deleteIfExists(tmpFile);
+          ctx.progress(1.0);
+          return;
+        }
+        tmpFile.renameSync(thumbPath);
         _saveQuality(
           db,
           fileId: fileId,
@@ -163,8 +191,16 @@ class ThumbnailQualityRunner implements TaskRunner {
           phash: sampled.phash,
           status: 'ok',
           modifiedTime: row['modified_time'] as String?,
+          isCustomThumb: force ? true : null,
         );
         onThumbnailUpdated?.call(fileId);
+        if (force) {
+          await _syncCustomThumbnailBestEffort(
+            onSyncCustomThumbnail,
+            fileId,
+            thumbPath,
+          );
+        }
         ctx.saveResume(const <String, Object?>{'outcome': thumbFixReplaced});
       } else {
         // Unsupported container or no better frame: keep the Drive thumbnail
@@ -187,6 +223,18 @@ class ThumbnailQualityRunner implements TaskRunner {
     return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
   }
 
+  bool _hasCustomThumbOnDisk(Database db, String fileId, String thumbPath) {
+    final row = withSqliteBusyRetry(
+      () => db.select(
+        'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
+        [fileId],
+      ),
+    ).firstOrNull;
+    if (((row?['is_custom_thumb'] as int?) ?? 0) == 0) return false;
+    final f = File(thumbPath);
+    return f.existsSync() && f.lengthSync() > 200;
+  }
+
   void _saveQuality(
     Database db, {
     required String fileId,
@@ -194,20 +242,24 @@ class ThumbnailQualityRunner implements TaskRunner {
     required int phash,
     required String status,
     String? modifiedTime,
+    bool? isCustomThumb,
   }) {
+    final customFlag = isCustomThumb == null ? null : (isCustomThumb ? 1 : 0);
     withSqliteBusyRetry(() {
       db.execute(
         '''
         INSERT INTO file_local(
-          file_id, thumb_status, thumb_modified, thumb_score, phash
-        ) VALUES (?, ?, ?, ?, ?)
+          file_id, thumb_status, thumb_modified, thumb_score, phash,
+          is_custom_thumb
+        ) VALUES (?, ?, ?, ?, ?, COALESCE(?, 0))
         ON CONFLICT(file_id) DO UPDATE SET
           thumb_status = excluded.thumb_status,
           thumb_modified = COALESCE(excluded.thumb_modified, file_local.thumb_modified),
           thumb_score = excluded.thumb_score,
-          phash = excluded.phash
+          phash = excluded.phash,
+          is_custom_thumb = COALESCE(?, file_local.is_custom_thumb)
         ''',
-        [fileId, status, modifiedTime, score, phash],
+        [fileId, status, modifiedTime, score, phash, customFlag, customFlag],
       );
     });
   }
@@ -238,6 +290,7 @@ class ThumbnailQualityService {
     required this.mountDir,
     required this.hostBridge,
     this.onThumbnailUpdated,
+    this.onSyncCustomThumbnail,
     this.resolveLocalPath,
   });
 
@@ -246,6 +299,8 @@ class ThumbnailQualityService {
   final String Function() mountDir;
   final HostPlatformBridge hostBridge;
   void Function(String fileId)? onThumbnailUpdated;
+  final Future<void> Function(String fileId, Uint8List jpegBytes)?
+  onSyncCustomThumbnail;
   final Future<String?> Function(String fileId, String relPath)?
   resolveLocalPath;
 
@@ -499,22 +554,33 @@ class ThumbnailQualityService {
         _deleteIfExists(tmpFile);
         return null;
       }
-      await tmpFile.rename(destPath);
-      final modRow = withSqliteBusyRetry(
-        () => db.database.select(
-          'SELECT modified_time FROM files WHERE id = ?',
-          [fileId],
-        ),
-      ).firstOrNull;
-      db.upsertThumbQuality(
-        fileId,
-        thumbStatus: 'ok',
-        thumbModified: modRow?['modified_time'] as String?,
-        thumbScore: scored.score,
-        phash: scored.phash,
+      // The lock, then the file, in one write transaction: a download in
+      // any isolate checks the lock and renames under the same write lock,
+      // and a lock write that fails leaves the old JPEG untouched.
+      withSqliteBusyRetry(
+        () => inImmediateTransaction(db.database, () {
+          final modRow = db.database.select(
+            'SELECT modified_time FROM files WHERE id = ?',
+            [fileId],
+          ).firstOrNull;
+          db.upsertThumbQuality(
+            fileId,
+            thumbStatus: 'ok',
+            thumbModified: modRow?['modified_time'] as String?,
+            thumbScore: scored.score,
+            phash: scored.phash,
+            isCustomThumb: true,
+          );
+          tmpFile.renameSync(destPath);
+        }),
       );
       discardCandidates(fileId);
       onThumbnailUpdated?.call(fileId);
+      await _syncCustomThumbnailBestEffort(
+        onSyncCustomThumbnail,
+        fileId,
+        destPath,
+      );
 
       return ThumbnailScoreInfo(
         fileId: fileId,
@@ -565,6 +631,33 @@ bool _isJpeg(File file) {
         head[2] == 0xFF;
   } finally {
     raf.closeSync();
+  }
+}
+
+Future<void> _syncCustomThumbnailBestEffort(
+  Future<void> Function(String fileId, Uint8List jpegBytes)? syncCallback,
+  String fileId,
+  String thumbPath,
+) async {
+  if (syncCallback == null) return;
+  try {
+    final file = File(thumbPath);
+    if (!file.existsSync()) return;
+    final len = file.lengthSync();
+    if (len <= 0 || len > DriveWriteClient.maxContentHintsThumbnailBytes) {
+      return;
+    }
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty ||
+        bytes.length > DriveWriteClient.maxContentHintsThumbnailBytes) {
+      return;
+    }
+    await syncCallback(fileId, bytes);
+  } on Object catch (e) {
+    AppLogger.instance.warn(
+      'ThumbnailQuality',
+      'Best-effort Drive thumbnail hint sync failed for $fileId: $e',
+    );
   }
 }
 

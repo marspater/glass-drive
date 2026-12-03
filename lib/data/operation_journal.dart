@@ -507,14 +507,18 @@ class OperationJournal {
     );
     return [
       for (final r in rows)
-        if (jsonDecode(r['undo_payload'] as String) as Map<String, dynamic>
-            case final u)
+        if (jsonDecode(r['undo_payload'] as String) case {
+          'kind': final String kind,
+          'fileId': final String fileId,
+          'before': final Map<Object?, Object?> before,
+          'after': final Map<Object?, Object?> after,
+        })
           _insert(
             (
-              kind: OpKind.values.byName(u['kind'] as String),
-              fileId: u['fileId'] as String,
-              before: (u['before'] as Map).cast(),
-              after: (u['after'] as Map).cast(),
+              kind: OpKind.values.byName(kind),
+              fileId: fileId,
+              before: before.cast<String, Object?>(),
+              after: after.cast<String, Object?>(),
             ),
             'undo:$batchId',
             r['id'] as int,

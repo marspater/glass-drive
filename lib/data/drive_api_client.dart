@@ -112,7 +112,16 @@ class DriveApiClient implements DriveItemProbe {
       },
       allDrives: false,
     );
-    _ids.addAll((r['ids'] as List).cast<String>());
+    if (r case {'ids': final List<Object?> rawIds}) {
+      final ids = rawIds.whereType<String>().where((s) => s.isNotEmpty);
+      final before = _ids.length;
+      _ids.addAll(ids);
+      if (_ids.length > before) return;
+    }
+    throw DriveWriteError(
+      'Google Drive generateIds returned no file IDs',
+      retryable: true,
+    );
   }
 
   // ---- probe ----
@@ -122,7 +131,7 @@ class DriveApiClient implements DriveItemProbe {
     try {
       final r = await _send(
         'GET',
-        'files/$fileId',
+        'files/${Uri.encodeComponent(fileId)}',
         query: {'fields': 'name,parents,trashed,starred'},
       );
       return DriveItemState(
@@ -169,10 +178,11 @@ class DriveApiClient implements DriveItemProbe {
 
   Future<void> _write(OpRow op) {
     final a = op.after;
+    final encodedId = Uri.encodeComponent(op.fileId);
     Future<void> patch(Map<String, Object?> body, [Map<String, String>? q]) =>
         _send(
           'PATCH',
-          'files/${op.fileId}',
+          'files/$encodedId',
           query: {'fields': 'id', ...?q},
           body: body,
           write: true,
@@ -228,7 +238,7 @@ class DriveApiClient implements DriveItemProbe {
       // Drive refuses to copy a folder; that 4xx reverts the op.
       OpKind.copy => _send(
         'POST',
-        'files/${op.fileId}/copy',
+        'files/$encodedId/copy',
         query: {'fields': 'id'},
         body: {
           'id': op.newId,
@@ -258,18 +268,21 @@ class DriveApiClient implements DriveItemProbe {
 
   Future<List<DrivePermission>> permissions(String fileId) async {
     final out = <DrivePermission>[];
+    final encodedId = Uri.encodeComponent(fileId);
     String? page;
     do {
       final r = await _send(
         'GET',
-        'files/$fileId/permissions',
+        'files/$encodedId/permissions',
         query: {
           'fields': 'nextPageToken,permissions($_permissionFields)',
           'pageToken': ?page,
         },
       );
       for (final p in (r['permissions'] as List? ?? const [])) {
-        out.add(_permission(p as Map<String, dynamic>));
+        if (p is Map<String, dynamic>) {
+          out.add(_permission(p));
+        }
       }
       page = r['nextPageToken'] as String?;
     } while (page != null && page.isNotEmpty);
@@ -279,7 +292,7 @@ class DriveApiClient implements DriveItemProbe {
   Future<String?> webViewLink(String fileId) async =>
       (await _send(
             'GET',
-            'files/$fileId',
+            'files/${Uri.encodeComponent(fileId)}',
             query: {'fields': 'webViewLink'},
           ))['webViewLink']
           as String?;
@@ -294,15 +307,18 @@ class DriveApiClient implements DriveItemProbe {
   }) async => _permission(
     await _send(
       'POST',
-      'files/$fileId/permissions',
+      'files/${Uri.encodeComponent(fileId)}/permissions',
       query: {'sendNotificationEmail': '$notify', 'fields': _permissionFields},
       body: {'type': 'user', 'role': role, 'emailAddress': emailAddress},
       write: true,
     ),
   );
 
-  Future<void> removePermission(String fileId, String permissionId) =>
-      _send('DELETE', 'files/$fileId/permissions/$permissionId', write: true);
+  Future<void> removePermission(String fileId, String permissionId) => _send(
+    'DELETE',
+    'files/${Uri.encodeComponent(fileId)}/permissions/${Uri.encodeComponent(permissionId)}',
+    write: true,
+  );
 
   /// Verify that a folder has no live children. Fail closed on incomplete
   /// results or API errors; this is called only after cleanup confirmation.
@@ -473,12 +489,15 @@ class DriveApiClient implements DriveItemProbe {
       if (allDrives) 'supportsAllDrives': 'true',
       ...query,
     });
-    var refreshed = false;
+    var hasRefreshed = false;
+    var forceRefreshNext = false;
     for (var attempt = 0; ; attempt++) {
       await _gate.acquire(write: write);
       DriveWriteError err;
       try {
-        final token = await _tokens.getToken(forceRefresh: refreshed);
+        final shouldRefresh = forceRefreshNext;
+        forceRefreshNext = false;
+        final token = await _tokens.getToken(forceRefresh: shouldRefresh);
         final req = http.Request(method, uri)
           ..headers['Authorization'] = 'Bearer $token';
         if (body != null) {
@@ -489,13 +508,25 @@ class DriveApiClient implements DriveItemProbe {
             .send(req)
             .then(http.Response.fromStream)
             .timeout(const Duration(seconds: 30));
-        if (resp.statusCode < 300) {
-          return resp.body.isEmpty
-              ? const {}
-              : jsonDecode(resp.body) as Map<String, dynamic>;
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          if (resp.body.isEmpty) return const {};
+          try {
+            final decoded = jsonDecode(resp.body);
+            if (decoded is Map<String, dynamic>) return decoded;
+            throw const FormatException(
+              'Expected JSON object from Google Drive',
+            );
+          } on FormatException catch (e) {
+            throw DriveWriteError(
+              redactAndCap('Invalid Google Drive response: ${e.message}'),
+              retryable: write,
+              status: resp.statusCode,
+            );
+          }
         }
-        if (resp.statusCode == 401 && !refreshed) {
-          refreshed = true;
+        if (resp.statusCode == 401 && !hasRefreshed) {
+          hasRefreshed = true;
+          forceRefreshNext = true;
           continue;
         }
         err = _errorOf(resp);
@@ -527,18 +558,26 @@ class DriveApiClient implements DriveItemProbe {
 
   static DriveWriteError _errorOf(http.Response r) {
     String? reason, message;
+    var hasRateLimitReason = false;
     try {
-      final e = (jsonDecode(r.body) as Map<String, dynamic>)['error'] as Map;
-      message = e['message'] as String?;
-      reason =
-          ((e['errors'] as List?)?.firstOrNull as Map?)?['reason'] as String?;
+      if (jsonDecode(r.body) case {'error': final Map<String, dynamic> e}) {
+        message = e['message'] as String?;
+        if (e['errors'] case final List<Object?> errs) {
+          for (final item in errs) {
+            if (item case {'reason': final String itemReason}) {
+              reason ??= itemReason;
+              if (itemReason == 'rateLimitExceeded' ||
+                  itemReason == 'userRateLimitExceeded') {
+                hasRateLimitReason = true;
+                reason = itemReason;
+              }
+            }
+          }
+        }
+      }
     } catch (_) {}
     final s = r.statusCode;
-    final rateLimited =
-        s == 429 ||
-        (s == 403 &&
-            (reason == 'rateLimitExceeded' ||
-                reason == 'userRateLimitExceeded'));
+    final rateLimited = s == 429 || (s == 403 && hasRateLimitReason);
     return DriveWriteError(
       switch (s) {
         401 => 'Reconnect Google Drive',

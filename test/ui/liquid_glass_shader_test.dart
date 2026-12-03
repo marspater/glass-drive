@@ -2,14 +2,16 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/host_platform_bridge.dart';
 import 'package:drive_glass/core/platform/liquid_glass.dart';
 import 'package:drive_glass/core/platform/macos_host_bridge.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
+import 'package:drive_glass/ui/widgets/video_card.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Renders the glass shader as a plain paint shader over a synthetic
 /// backdrop. Set GLASS_PNG to a directory to keep the frames for a look.
@@ -783,6 +785,185 @@ void main() {
       expect(params['tintA'], highContrast ? spec.tintOpacity : 0.0);
     }
     expect(tester.takeException(), isNull);
+  });
+
+  group('LiquidGlass play-button lens shader', () {
+    setUp(() => LiquidGlass.playButtonReady.value = false);
+    tearDown(() => LiquidGlass.playButtonReady.value = false);
+
+    ui.FragmentShader configurePlayButton(
+      ui.FragmentProgram program, {
+      Rect rect = const Rect.fromLTWH(314, 164, 92, 92),
+      double ior = 1.52,
+      double strength = 0.88,
+      double mode = 0,
+      Offset? pointer,
+    }) {
+      final values = <double>[
+        _w.toDouble(),
+        _h.toDouble(),
+        rect.left,
+        rect.top,
+        rect.width,
+        rect.height,
+        ior,
+        strength,
+        mode,
+        pointer?.dx ?? 0,
+        pointer?.dy ?? 0,
+        pointer == null ? 0 : 1,
+      ];
+      final shader = program.fragmentShader();
+      for (var i = 0; i < values.length; i++) {
+        shader.setFloat(i, values[i]);
+      }
+      return shader;
+    }
+
+    testWidgets('stays premultiplied in [0, alpha] across modes', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final program = await ui.FragmentProgram.fromAsset(
+          LiquidGlass.playButtonAsset,
+        );
+        final input = await _translucentBackdrop();
+        for (final mode in <double>[0, 1]) {
+          final px = await _rawOutput(
+            configurePlayButton(
+              program,
+              mode: mode,
+              pointer: const Offset(340, 180),
+            ),
+            input,
+          );
+          var worst = 0;
+          for (var i = 0; i < px.length; i += 4) {
+            for (var c = 0; c < 3; c++) {
+              worst = math.max(worst, px[i + c] - px[i + 3]);
+            }
+          }
+          expect(worst, lessThanOrEqualTo(1), reason: 'mode $mode');
+        }
+        input.dispose();
+      });
+    });
+
+    testWidgets(
+      'renders upper-left rim crescent and adaptive bright contrast',
+      (tester) async {
+        await tester.runAsync(() async {
+          final program = await ui.FragmentProgram.fromAsset(
+            LiquidGlass.playButtonAsset,
+          );
+          final rec = ui.PictureRecorder();
+          Canvas(rec).drawRect(
+            const Rect.fromLTWH(0, 0, 720, 420),
+            Paint()..color = const Color(0xFFFFFFFF),
+          );
+          final whiteBackdrop = await rec.endRecording().toImage(_w, _h);
+          const buttonRect = Rect.fromLTWH(314, 164, 92, 92);
+          final px = await _rawOutput(
+            configurePlayButton(program),
+            whiteBackdrop,
+          );
+          whiteBackdrop.dispose();
+
+          Color sample(int x, int y) {
+            final i = (y * _w + x) * 4;
+            return Color.fromARGB(255, px[i], px[i + 1], px[i + 2]);
+          }
+
+          final centerColor = sample(
+            buttonRect.center.dx.round(),
+            buttonRect.center.dy.round(),
+          );
+          // Upper-left rim crescent sits along (-cos 45, -sin 45) near radius.
+          final rimX = (buttonRect.center.dx - 44 * math.cos(math.pi / 4))
+              .round();
+          final rimY = (buttonRect.center.dy - 44 * math.sin(math.pi / 4))
+              .round();
+          final rimColor = sample(rimX, rimY);
+          expect(
+            rimColor.computeLuminance(),
+            greaterThan(centerColor.computeLuminance()),
+            reason: 'upper-left rim should catch the key specular highlight',
+          );
+          // White play icon must maintain ≥ 3.0:1 graphical contrast even over
+          // a pure white video frame.
+          expect(
+            wcagContrastRatio(centerColor, GlassMedia.onMedia),
+            greaterThanOrEqualTo(3.0),
+          );
+        });
+      },
+    );
+
+    testWidgets(
+      'VideoGridCard upgrades play pill to LiquidGlassPlayButtonBackdrop',
+      (tester) async {
+        const sampleVideo = DriveFile(
+          id: 'vid_lens_1',
+          name: 'Lens Demo.mp4',
+          parentId: 'root',
+          relPath: 'Lens Demo.mp4',
+          inMyDrive: true,
+          mimeType: 'video/mp4',
+          size: 1024 * 1024,
+          modifiedTime: '2026-01-01T00:00:00Z',
+          durationMs: 65000,
+          width: 1920,
+          height: 1080,
+          thumbStatus: 'none',
+          lastOpened: 0,
+        );
+
+        Widget buildCard() => MaterialApp(
+          theme: DriveGlassTheme.build(
+            brightness: Brightness.dark,
+            accentColor: const Color(0xFF0A84FF),
+          ),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 260,
+                height: 220,
+                child: VideoGridCard(
+                  video: sampleVideo,
+                  thumbsDirPath: '/tmp',
+                  targetCardWidth: 260,
+                  selected: true,
+                  showFolderPath: false,
+                  onPlay: () {},
+                  onDownload: () {},
+                  onQuickLook: () {},
+                  onRevealInFinder: () {},
+                  onCopyPath: () {},
+                  onOpenInDriveWeb: () {},
+                  onSelect: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Before shader loads: fallback gradient pill, no backdrop widget.
+        await tester.pumpWidget(buildCard());
+        await tester.pump();
+        expect(find.byType(LiquidGlassPlayButtonBackdrop), findsNothing);
+
+        // Once shader loads: VideoGridCard upgrades to the custom lens shader.
+        final loading = LiquidGlass.debugUsePlayButton(
+          LiquidGlass.playButtonAsset,
+        );
+        await tester.pump();
+        await tester.runAsync(() => loading);
+        await tester.pump();
+        expect(LiquidGlass.playButtonReady.value, isTrue);
+        expect(find.byType(LiquidGlassPlayButtonBackdrop), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 

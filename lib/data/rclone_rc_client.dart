@@ -15,14 +15,28 @@ class RcException implements Exception {
 typedef RcJob = ({int id, String executeId});
 
 class RcJobStatus {
-  RcJobStatus.fromJson(Map<String, dynamic> j)
-    : id = (j['id'] as num).toInt(),
-      executeId = j['executeId'] as String? ?? '',
-      group = j['group'] as String? ?? '',
-      finished = j['finished'] as bool? ?? false,
-      success = j['success'] as bool? ?? false,
-      error = j['error'] as String? ?? '',
-      output = j['output'];
+  const RcJobStatus({
+    required this.id,
+    this.executeId = '',
+    this.group = '',
+    this.finished = false,
+    this.success = false,
+    this.error = '',
+    this.output,
+  });
+
+  factory RcJobStatus.fromJson(Map<String, dynamic> j) => switch (j) {
+    {'id': final num id} => RcJobStatus(
+      id: id.toInt(),
+      executeId: j['executeId'] is String ? j['executeId'] as String : '',
+      group: j['group'] is String ? j['group'] as String : '',
+      finished: j['finished'] is bool ? j['finished'] as bool : false,
+      success: j['success'] is bool ? j['success'] as bool : false,
+      error: j['error'] is String ? j['error'] as String : '',
+      output: j['output'],
+    ),
+    _ => throw const FormatException('Missing or invalid job status id'),
+  };
 
   final int id;
 
@@ -102,13 +116,15 @@ class RcloneRcClient {
 
   /// `options/set` would also change `log.File`, `main.DryRun` and the rest,
   /// so only exactly `{"main":{"LogLevel":<level>}}` passes.
-  static bool _isLogLevelOnly(Map<String, Object?> params) {
-    final main = params['main'];
-    return params.length == 1 &&
-        main is Map &&
-        main.length == 1 &&
-        logLevels.contains(main['LogLevel']);
-  }
+  static bool _isLogLevelOnly(Map<Object?, Object?> params) => switch (params) {
+    {
+      'main':
+          final Map<Object?, Object?> main && {'LogLevel': final String level},
+    }
+        when params.length == 1 && main.length == 1 =>
+      logLevels.contains(level),
+    _ => false,
+  };
 
   Future<Map<String, dynamic>> call(
     String method, [
@@ -184,7 +200,10 @@ class RcloneRcClient {
       '_group': group,
       '_config': ?config,
     });
-    final id = (reply['jobid'] as num).toInt();
+    final id = switch (reply) {
+      {'jobid': final num jobId} => jobId.toInt(),
+      _ => throw RcException(0, '$method: reply missing numeric jobid'),
+    };
     // rclone 1.76 returns executeId in the async reply; older ones may not.
     final executeId =
         reply['executeId'] as String? ?? (await jobStatus(id))?.executeId ?? '';
@@ -213,9 +232,6 @@ class RcloneRcClient {
 
   Future<void> stopJob(int id) =>
       call('job/stop', <String, Object?>{'jobid': id});
-
-  Future<void> stopGroup(String group) =>
-      call('job/stopgroup', <String, Object?>{'group': group});
 
   /// Calls `vfs/forget`; with no paths it forgets the whole directory cache.
   Future<void> forget({

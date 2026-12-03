@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
+import '../../core/platform/liquid_glass.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
+import 'file_artwork.dart';
 import 'file_list_view.dart' show KeyboardReveal;
 import 'glass_controls.dart';
 import 'motion_scope.dart';
@@ -22,8 +24,12 @@ import 'thumbnail_image.dart';
 /// focus/selection ring, native macOS NSMenu right-click context menu with Open
 /// With submenu, drag-out to Finder for mounted files, and full VoiceOver /
 /// keyboard-only accessibility.
-/// Perf-session variant (`--dart-define=GD_PERF_NO_SHADOW=1`): no card shadows.
+/// Perf-session variant (`--dart-define=GD_PERF_NO_SHADOW=true`): no card shadows.
 const bool _perfNoShadow = bool.fromEnvironment('GD_PERF_NO_SHADOW');
+
+/// Perf-session variant (`--dart-define=GD_PERF_NO_FROST=true`): skips backdrop
+/// shader/frost filters so runs can isolate their cost.
+const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
 
 /// What a file's context menu needs. [VideoGridCard] implements it, and the
 /// list view builds one per row, so both show the same menu.
@@ -49,6 +55,7 @@ class FileMenuSpec {
     this.onFixThumbnail,
     this.onMoveTo,
     this.onTrash,
+    this.onContextSelect,
   });
 
   final DriveFile video;
@@ -71,6 +78,10 @@ class FileMenuSpec {
   final VoidCallback? onFixThumbnail;
   final VoidCallback? onMoveTo;
   final VoidCallback? onTrash;
+
+  /// Selects only this item, ignoring held modifiers, before the menu opens
+  /// on an unselected one; null uses [onSelect].
+  final VoidCallback? onContextSelect;
 }
 
 /// Selects the item if needed, shows the native file menu and runs the pick.
@@ -80,7 +91,8 @@ Future<void> showFileContextMenu(
   required bool Function() isMounted,
 }) async {
   if (!widget.selected) {
-    widget.onSelect();
+    // Cmd/Shift must not add it to the selection the menu then acts on.
+    (widget.onContextSelect ?? widget.onSelect)();
   }
   final bridge = widget.hostBridge;
   if (bridge == null) return;
@@ -100,7 +112,9 @@ Future<void> showFileContextMenu(
       ? 'Open'
       : (video.inMyDrive ? 'Open' : 'Open in Google Drive Web');
 
-  final many = widget.selectedCount > 1;
+  // An unselected item's menu replaced the selection with just this item.
+  final count = widget.selected ? widget.selectedCount : 1;
+  final many = count > 1;
   final items = <NativeMenuEntry>[
     NativeMenuEntry(id: 'open', title: openLabel, shortcut: '⌘O'),
     const NativeMenuEntry(
@@ -114,9 +128,7 @@ Future<void> showFileContextMenu(
     if (widget.onFixThumbnail != null && (many || video.isVideo))
       NativeMenuEntry(
         id: 'fix_thumbnail',
-        title: many
-            ? 'Fix Thumbnails (${widget.selectedCount} items)'
-            : 'Fix Thumbnail',
+        title: many ? 'Fix Thumbnails ($count items)' : 'Fix Thumbnail',
       ),
     const NativeMenuEntry.separator(),
     NativeMenuEntry(
@@ -143,27 +155,21 @@ Future<void> showFileContextMenu(
       id: 'open_in_drive_web',
       title: 'Open in Google Drive Web',
     ),
-    if (widget.onBulkRename != null &&
-        widget.selectedCount > 1) ...<NativeMenuEntry>[
+    if (widget.onBulkRename != null && many) ...<NativeMenuEntry>[
       const NativeMenuEntry.separator(),
-      NativeMenuEntry(
-        id: 'bulk_rename',
-        title: 'Bulk Rename (${widget.selectedCount} items)…',
-      ),
+      NativeMenuEntry(id: 'bulk_rename', title: 'Bulk Rename ($count items)…'),
     ],
     if (widget.onMoveTo != null || widget.onTrash != null)
       const NativeMenuEntry.separator(),
     if (widget.onMoveTo != null)
       NativeMenuEntry(
         id: 'move_to',
-        title: many ? 'Move ${widget.selectedCount} Items…' : 'Move to…',
+        title: many ? 'Move $count Items…' : 'Move to…',
       ),
     if (widget.onTrash != null)
       NativeMenuEntry(
         id: 'trash',
-        title: many
-            ? 'Move ${widget.selectedCount} Items to Trash'
-            : 'Move to Trash',
+        title: many ? 'Move $count Items to Trash' : 'Move to Trash',
         shortcut: '⌘⌫',
       ),
   ];
@@ -247,6 +253,7 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
     this.onFixThumbnail,
     this.onMoveTo,
     this.onTrash,
+    this.onHoverChanged,
     this.density = GlassDensity.comfortable,
   });
 
@@ -297,6 +304,8 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
   /// Selects only this card, ignoring held modifiers; used when focus lands.
   final VoidCallback? onFocusSelect;
   @override
+  VoidCallback? get onContextSelect => onFocusSelect;
+  @override
   final VoidCallback? onChooseThumbnail;
 
   /// These three act on the whole selection, which includes this card once
@@ -307,6 +316,7 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
   final VoidCallback? onMoveTo;
   @override
   final VoidCallback? onTrash;
+  final ValueChanged<bool>? onHoverChanged;
 
   @override
   State<VideoGridCard> createState() => _VideoGridCardState();
@@ -620,11 +630,17 @@ class _VideoGridCardState extends State<VideoGridCard> {
           onPointerMove: _handlePointerMove,
           onPointerCancel: _handlePointerCancel,
           child: MouseRegion(
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() {
-              _hovered = false;
-              _pressed = false;
-            }),
+            onEnter: (_) {
+              setState(() => _hovered = true);
+              widget.onHoverChanged?.call(true);
+            },
+            onExit: (_) {
+              setState(() {
+                _hovered = false;
+                _pressed = false;
+              });
+              widget.onHoverChanged?.call(false);
+            },
             child: GestureDetector(
               onTapDown: (_) => setState(() => _pressed = true),
               onTapUp: (_) => setState(() => _pressed = false),
@@ -721,17 +737,45 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                             targetLogicalWidth:
                                                 widget.targetCardWidth,
                                           )
-                                        : ColoredBox(
-                                            key: Key('file_glyph_${video.id}'),
-                                            color: palette.cardInsetSurface,
-                                            child: Center(
-                                              child: Icon(
-                                                fileTypeIcon(video.mimeType),
-                                                size:
-                                                    GlassControl.iconThumbnail,
-                                                color: palette.textTertiary,
+                                        : (video.hasThumb ||
+                                              ThumbnailImage.hasLanded(
+                                                video.id,
+                                              ))
+                                        ? Stack(
+                                            fit: StackFit.expand,
+                                            children: <Widget>[
+                                              ThumbnailImage(
+                                                thumbsDirPath:
+                                                    widget.thumbsDirPath,
+                                                videoId: video.id,
+                                                hasThumb: video.hasThumb,
+                                                targetLogicalWidth:
+                                                    widget.targetCardWidth,
+                                                fallback: GlassFileArtwork(
+                                                  key: Key(
+                                                    'file_glyph_${video.id}',
+                                                  ),
+                                                  file: video,
+                                                  palette: palette,
+                                                ),
                                               ),
-                                            ),
+                                              Positioned(
+                                                right: GlassSpace.sm,
+                                                bottom: GlassSpace.sm,
+                                                child: GlassFileTypeBadge(
+                                                  spec: FileArtworkSpec.resolve(
+                                                    mimeType: video.mimeType,
+                                                    fileName: video.name,
+                                                  ),
+                                                  palette: palette,
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : GlassFileArtwork(
+                                            key: Key('file_glyph_${video.id}'),
+                                            file: video,
+                                            palette: palette,
                                           ),
                                   ),
                                 ),
@@ -1144,7 +1188,12 @@ class _VideoGridCardState extends State<VideoGridCard> {
   }
 }
 
-/// Luminous frosted glass circular play pill.
+/// Luminous Liquid Glass circular play pill.
+///
+/// Uses [LiquidGlassPlayButtonBackdrop] (`shaders/liquid_glass_play_button.frag`)
+/// for convex Snell refraction, chromatic rim dispersion, adaptive luminance
+/// contrast, and Fresnel specular highlights when Impeller shader filters are
+/// ready; falls back to the layered frosted gradient pill otherwise.
 class _FrostedPlayPill extends StatelessWidget {
   const _FrostedPlayPill({required this.inMyDrive});
 
@@ -1152,39 +1201,62 @@ class _FrostedPlayPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: GlassControl.playGlyph,
-      height: GlassControl.playGlyph,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            GlassMedia.highlight,
-            GlassMedia.glassMid,
-            GlassMedia.scrimSoft,
-          ],
-          stops: const <double>[0.0, 0.45, 1.0],
-        ),
-        border: Border.all(color: GlassMedia.glassRim),
-        boxShadow: GlassElevation.floating,
+    const shadows = _perfNoShadow ? <BoxShadow>[] : GlassElevation.floating;
+    final glyph = Center(
+      child: Icon(
+        inMyDrive ? Icons.play_arrow_rounded : Icons.public_rounded,
+        size: inMyDrive
+            ? GlassControl.playGlyphIcon
+            : GlassControl.webGlyphIcon,
+        color: GlassMedia.onMedia,
       ),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          shape: BoxShape.circle,
-          color: GlassMedia.scrimSoft,
-        ),
-        child: Center(
-          child: Icon(
-            inMyDrive ? Icons.play_arrow_rounded : Icons.public_rounded,
-            size: inMyDrive
-                ? GlassControl.playGlyphIcon
-                : GlassControl.webGlyphIcon,
-            color: GlassMedia.onMedia,
+    );
+    return ValueListenableBuilder<bool>(
+      valueListenable: LiquidGlass.playButtonReady,
+      child: glyph,
+      builder: (context, shaded, icon) {
+        if (shaded && !_perfNoFrost) {
+          return DecoratedBox(
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: shadows,
+            ),
+            child: SizedBox(
+              width: GlassControl.playGlyph,
+              height: GlassControl.playGlyph,
+              child: ClipOval(
+                child: LiquidGlassPlayButtonBackdrop(child: icon!),
+              ),
+            ),
+          );
+        }
+        return Container(
+          width: GlassControl.playGlyph,
+          height: GlassControl.playGlyph,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                GlassMedia.highlight,
+                GlassMedia.glassMid,
+                GlassMedia.scrimSoft,
+              ],
+              stops: const <double>[0.0, 0.45, 1.0],
+            ),
+            border: Border.all(color: GlassMedia.glassRim),
+            boxShadow: shadows,
           ),
-        ),
-      ),
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: GlassMedia.scrimSoft,
+            ),
+            child: icon,
+          ),
+        );
+      },
     );
   }
 }
@@ -1392,15 +1464,12 @@ class _CardStarButton extends StatelessWidget {
             width: GlassControl.hairline,
           ),
         ),
-        child: SpringScale.pop(
-          trigger: starred,
-          active: starred,
-          peakScale: GlassMotion.starPopScale,
-          child: Icon(
-            starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-            size: GlassControl.iconSmall,
-            color: starred && !hovered ? heartColor : GlassMedia.onMedia,
-          ),
+        child: GlassFavoriteHeart(
+          starred: starred,
+          size: GlassControl.iconSmall,
+          activeColor: hovered ? GlassMedia.onMedia : heartColor,
+          inactiveColor: GlassMedia.onMedia,
+          burstColor: heartColor,
         ),
       ),
     );

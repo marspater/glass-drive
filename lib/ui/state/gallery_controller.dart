@@ -247,9 +247,6 @@ class GalleryController extends ChangeNotifier {
   /// Ids whose changes are not on Drive yet ("Saving…").
   Set<String> get pendingIds => app.pendingIds;
 
-  /// Uploads into the folder shown, before their synced rows exist.
-  List<UploadPlaceholder> get uploadPlaceholders => browser.placeholders.value;
-
   /// Selected ids in display order (folders first).
   List<String> get selectedIds => browser.selectedIds;
 
@@ -391,6 +388,11 @@ class GalleryController extends ChangeNotifier {
   void toggleSidebarCollapsed() => app.toggleSidebarCollapsed();
   bool get storageCollapsed => app.storageCollapsed;
   void toggleStorageCollapsed() => app.toggleStorageCollapsed();
+  bool get storageSectionCollapsed => app.storageSectionCollapsed;
+  void toggleStorageSectionCollapsed() => app.toggleStorageSectionCollapsed();
+  bool get smartFoldersCollapsed => app.smartFoldersCollapsed;
+  void toggleSmartFoldersCollapsed() => app.toggleSmartFoldersCollapsed();
+  void onHoverVideo(DriveFile? video) => app.onHoverVideo(video);
   void setPreviewPanelOpen(bool open) => app.setPreviewPanelOpen(open);
   void togglePreviewPanel() => app.togglePreviewPanel();
   void setPreviewPanelWidth(double width) => app.setPreviewPanelWidth(width);
@@ -573,6 +575,18 @@ class GalleryController extends ChangeNotifier {
   /// Selects [file] and shows it in the docked details panel (the Quick Look
   /// fallback for web-only or offline files).
   void openInspector(DriveFile file) => app.openInspector(file);
+
+  /// Shows [folder] in the docked details panel (hiding Preview & Organize if
+  /// currently open).
+  void openFolderInspector(SubfolderCard folder) =>
+      app.openFolderInspector(folder);
+
+  /// Opens [folderId] in a newly created browser tab.
+  void openFolderInNewTab(String folderId) => app.openFolderInNewTab(folderId);
+
+  /// Sidebar folder explicitly opened in Get Info when not part of the current
+  /// directory's visible selection.
+  SubfolderCard? get inspectedFolderOverride => browser.inspectedFolderOverride;
 
   Future<void> startOrRestartMount() => app.startOrRestartMount();
   Future<void> ejectMount() => app.ejectMount();

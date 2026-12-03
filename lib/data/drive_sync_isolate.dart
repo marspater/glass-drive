@@ -472,6 +472,7 @@ Future<SyncStatus> runDriveSync({
             thumbsDirPath: thumbsDirPath,
             fileId: task.id,
             thumbnailLink: task.link,
+            guardDb: db,
           );
           if (ok) {
             batchUpdates.add((task.id, 'ok', task.modTime));
@@ -561,7 +562,7 @@ class _Sync {
     db.execute(
       'DELETE FROM files; DELETE FROM folders; '
       "UPDATE file_local SET thumb_status = 'pending', thumb_modified = NULL, "
-      'thumb_score = NULL, phash = NULL;',
+      'thumb_score = NULL, phash = NULL, is_custom_thumb = 0;',
     );
     db.execute(
       'DELETE FROM meta WHERE key IN '
@@ -598,6 +599,8 @@ class _Sync {
           deleteMissing(db, 'folders', folders.keys) +
           upsertFiles(db, batch.rows) +
           deleteMissing(db, 'files', fileIds) +
+          // Before the states: a held lock would keep them from landing.
+          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom) +
           upsertThumbStates(db, batch.thumbStates);
       upsertMeta(db, {
         'root_id': rootId,
@@ -679,6 +682,7 @@ class _Sync {
           deleteIds(db, 'files', removed) +
           deleteIds(db, 'folders', removed) +
           upsertFiles(db, batch.rows) +
+          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom) +
           upsertThumbStates(db, batch.thumbStates);
       if (foldersChanged) {
         // Drive sends no changes for the contents of a renamed/moved folder.
@@ -746,21 +750,27 @@ class _Sync {
     List<Map<String, Object?>> rows,
     List<(String, String, String?)> thumbStates,
     List<_ThumbTask> tasks,
+    List<String> lostCustom,
   })
   _prepareFiles(List<Map<String, dynamic>> raw, _Resolver resolve) {
-    final prev = <String, (String, String)>{
+    final prev = <String, (String, String, bool)>{
       for (final r in db.select(
-        'SELECT file_id, thumb_status, thumb_modified FROM file_local',
+        'SELECT file_id, thumb_status, thumb_modified, is_custom_thumb '
+        'FROM file_local',
       ))
         r['file_id'] as String: (
           r['thumb_status'] as String,
           (r['thumb_modified'] as String?) ?? '',
+          ((r['is_custom_thumb'] as int?) ?? 0) != 0,
         ),
     };
     final batch = (
       rows: <Map<String, Object?>>[],
       thumbStates: <(String, String, String?)>[],
       tasks: <_ThumbTask>[],
+      // Custom picks whose JPEG is gone: their lock must not pass to the
+      // replacement this run downloads.
+      lostCustom: <String>[],
     );
     for (final f in raw) {
       final row = _fileRow(f, resolve);
@@ -769,9 +779,11 @@ class _Sync {
       final link = (f['thumbnailLink'] as String?) ?? '';
       final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
       final hasLocal = thumb.existsSync() && thumb.lengthSync() > 200;
-      final (prevStatus, prevMod) = prev[id] ?? const ('pending', '');
+      final (prevStatus, prevMod, isCustom) =
+          prev[id] ?? const ('pending', '', false);
       batch.rows.add(row);
-      if (hasLocal && (prevMod == modTime || link.isEmpty)) {
+      if (isCustom && !hasLocal) batch.lostCustom.add(id);
+      if (hasLocal && (isCustom || prevMod == modTime || link.isEmpty)) {
         batch.thumbStates.add((id, 'ok', prevMod));
       } else if (link.isEmpty) {
         batch.thumbStates.add((id, 'none', ''));
@@ -962,31 +974,43 @@ Future<Map<String, dynamic>> _driveApiGet(
 ) async {
   final uri = Uri.https('www.googleapis.com', '/drive/v3/$path', params);
   final rng = math.Random();
-  for (var attempt = 0; attempt < 4; attempt++) {
-    final token = await tokenMgr.getToken(forceRefresh: attempt == 1);
+  var hasRefreshed = false;
+  var forceRefreshNext = false;
+  var attempt = 0;
+  while (attempt < 4) {
+    final shouldRefresh = forceRefreshNext;
+    forceRefreshNext = false;
+    final token = await tokenMgr.getToken(forceRefresh: shouldRefresh);
     final resp = await client
         .get(uri, headers: <String, String>{'Authorization': 'Bearer $token'})
         .timeout(const Duration(seconds: 30));
 
     if (resp.statusCode == 200) {
-      return jsonDecode(resp.body) as Map<String, dynamic>;
+      final decoded = jsonDecode(resp.body);
+      if (decoded is Map<String, dynamic>) return decoded;
+      throw FormatException('Drive API $path returned unexpected JSON payload');
     }
-    if (resp.statusCode == 401 && attempt == 0) {
+    if (resp.statusCode == 401 && !hasRefreshed) {
+      hasRefreshed = true;
+      forceRefreshNext = true;
       continue;
     }
-    final isRateOrServer =
+    final isRateLimit =
         resp.statusCode == 429 ||
-        resp.statusCode >= 500 ||
         // Also matches userRateLimitExceeded (capital R).
         (resp.statusCode == 403 && resp.body.contains('ateLimitExceeded'));
+    final isRateOrServer = isRateLimit || resp.statusCode >= 500;
     if (isRateOrServer) {
       if (attempt < 3) {
         final delayMs = (600 * (1 << attempt)) + rng.nextInt(300);
+        attempt++;
         await Future<void>.delayed(Duration(milliseconds: delayMs));
         continue;
       }
       throw DriveRateLimitException(
-        'Google Drive API rate limited (${resp.statusCode}).',
+        isRateLimit
+            ? 'Google Drive API rate limited (${resp.statusCode}).'
+            : 'Google Drive API temporarily unavailable (${resp.statusCode}).',
       );
     }
     throw DriveHttpException(path, resp.statusCode, resp.body);

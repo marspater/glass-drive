@@ -91,7 +91,7 @@ class _InheritedMotionScope extends InheritedWidget {
       oldWidget.data != data;
 }
 
-/// Perf-session flag (`--dart-define=GD_PERF_NO_SHIMMER=1`): disables shared
+/// Perf-session flag (`--dart-define=GD_PERF_NO_SHIMMER=true`): disables shared
 /// shimmer ticks during profiling runs.
 const bool _perfNoShimmer = bool.fromEnvironment('GD_PERF_NO_SHIMMER');
 

@@ -237,9 +237,6 @@ class SettingsSheetState extends State<SettingsSheet> {
     });
   }
 
-  /// Whether the draft holds edits that Apply has not saved.
-  bool get hasUnsavedChanges => _dirty;
-
   /// Closes Settings, or first asks inline when edits would be discarded.
   void requestClose() {
     if (_dirty) {
@@ -330,8 +327,8 @@ class SettingsSheetState extends State<SettingsSheet> {
                     children: <Widget>[
                       ExcludeSemantics(
                         child: Container(
-                          width: 30,
-                          height: 30,
+                          width: GlassControl.previewButton,
+                          height: GlassControl.previewButton,
                           decoration: BoxDecoration(
                             color: palette.accentSoft,
                             borderRadius: BorderRadius.circular(
@@ -346,7 +343,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                           ),
                           child: Icon(
                             Icons.tune_rounded,
-                            size: 16,
+                            size: GlassControl.iconLarge,
                             color: palette.accentText,
                           ),
                         ),
@@ -374,11 +371,11 @@ class SettingsSheetState extends State<SettingsSheet> {
                           ],
                         ),
                       ),
-                      GlassPill(
-                        icon: Icons.refresh_rounded,
+                      GlassSpinRefreshPill(
+                        key: const Key('settings_refresh_diagnostics_button'),
+                        busy: controller.isLoadingLogs,
                         chip: true,
                         borderless: true,
-                        action: true,
                         tooltip: 'Refresh diagnostics',
                         semanticLabel: 'Refresh diagnostics',
                         onTap: () {
@@ -615,7 +612,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                                         ExcludeSemantics(
                                           child: Icon(
                                             Icons.sync_rounded,
-                                            size: 12,
+                                            size: GlassControl.iconMicro,
                                             color: palette.statusAmber,
                                           ),
                                         ),
@@ -770,28 +767,84 @@ class SettingsSheetState extends State<SettingsSheet> {
                     : 'Not Loaded',
                 palette: palette,
               ),
-              const SizedBox(height: GlassSpace.sm),
-              Wrap(
-                spacing: GlassSpace.sm,
-                runSpacing: GlassSpace.xsPlus,
-                children: <Widget>[
-                  _StatusBadge(
-                    label: (mount?.rcloneBinaryExists ?? true)
-                        ? 'rclone binary OK'
-                        : 'rclone binary missing',
-                    color: (mount?.rcloneBinaryExists ?? true)
-                        ? palette.statusGreen
-                        : palette.statusRed,
-                  ),
-                  _StatusBadge(
-                    label: (mount?.rcloneConfigExists ?? true)
-                        ? 'rclone.conf OK'
-                        : 'rclone.conf missing',
-                    color: (mount?.rcloneConfigExists ?? true)
-                        ? palette.statusGreen
-                        : palette.statusRed,
-                  ),
-                ],
+              const SizedBox(height: GlassSpace.md),
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  key: const Key('settings_mount_status_action_row'),
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: GlassSpace.sm,
+                  runSpacing: GlassSpace.sm,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: GlassSpace.sm,
+                      runSpacing: GlassSpace.xsPlus,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        _StatusBadge(
+                          label: (mount?.rcloneBinaryExists ?? true)
+                              ? 'rclone binary OK'
+                              : 'rclone binary missing',
+                          color: (mount?.rcloneBinaryExists ?? true)
+                              ? palette.statusGreen
+                              : palette.statusRed,
+                        ),
+                        _StatusBadge(
+                          label: (mount?.rcloneConfigExists ?? true)
+                              ? 'rclone.conf OK'
+                              : 'rclone.conf missing',
+                          color: (mount?.rcloneConfigExists ?? true)
+                              ? palette.statusGreen
+                              : palette.statusRed,
+                        ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: GlassSpace.sm,
+                      runSpacing: GlassSpace.xsPlus,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        GlassPill(
+                          key: const Key('settings_remount_button'),
+                          prominent: true,
+                          tint: _remountCompleted ? palette.statusGreen : null,
+                          onTap: _canRemount
+                              ? () => unawaited(_handleRemount())
+                              : null,
+                          icon: controller.isMountBusy
+                              ? null
+                              : (_remountCompleted
+                                    ? Icons.check_rounded
+                                    : (isMounted
+                                          ? Icons.refresh_rounded
+                                          : Icons.play_arrow_rounded)),
+                          label: controller.isMountBusy
+                              ? null
+                              : (_remountCompleted
+                                    ? 'Remounted'
+                                    : (isMounted
+                                          ? 'Restart / Remount'
+                                          : 'Mount')),
+                          child: controller.isMountBusy
+                              ? _BusyLabel(palette: palette, label: 'Working…')
+                              : null,
+                        ),
+                        if (isMounted)
+                          GlassPill(
+                            key: const Key('settings_eject_button'),
+                            action: true,
+                            icon: Icons.eject_rounded,
+                            label: 'Eject',
+                            tooltip: 'Unmount and stay unmounted',
+                            onTap: controller.isMountBusy
+                                ? null
+                                : () => unawaited(controller.ejectMount()),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
               if (mount?.error != null && mount!.error!.isNotEmpty) ...<Widget>[
                 const SizedBox(height: GlassSpace.sm),
@@ -801,57 +854,17 @@ class SettingsSheetState extends State<SettingsSheet> {
                   icon: Icons.warning_amber_rounded,
                 ),
               ],
-              const SizedBox(height: GlassSpace.md),
-              Wrap(
-                spacing: GlassSpace.sm,
-                runSpacing: GlassSpace.xsPlus,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  GlassPill(
-                    key: const Key('settings_remount_button'),
-                    prominent: true,
-                    tint: _remountCompleted ? palette.statusGreen : null,
-                    onTap: _canRemount
-                        ? () => unawaited(_handleRemount())
-                        : null,
-                    icon: controller.isMountBusy
-                        ? null
-                        : (_remountCompleted
-                              ? Icons.check_rounded
-                              : (isMounted
-                                    ? Icons.refresh_rounded
-                                    : Icons.play_arrow_rounded)),
-                    label: controller.isMountBusy
-                        ? null
-                        : (_remountCompleted
-                              ? 'Remounted'
-                              : (isMounted ? 'Restart / Remount' : 'Mount')),
-                    child: controller.isMountBusy
-                        ? _BusyLabel(palette: palette, label: 'Working…')
-                        : null,
+              if (controller.rcRemountNeeded) ...<Widget>[
+                const SizedBox(height: GlassSpace.sm),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    'Faster transfers need a remount: use Apply & Remount',
+                    key: const Key('settings_rc_remount_notice'),
+                    style: GlassText.caption(color: palette.textSecondary),
                   ),
-                  if (isMounted)
-                    GlassPill(
-                      key: const Key('settings_eject_button'),
-                      action: true,
-                      icon: Icons.eject_rounded,
-                      label: 'Eject',
-                      tooltip: 'Unmount and stay unmounted',
-                      onTap: controller.isMountBusy
-                          ? null
-                          : () => unawaited(controller.ejectMount()),
-                    ),
-                  if (controller.rcRemountNeeded)
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        'Faster transfers need a remount: use Apply & Remount',
-                        key: const Key('settings_rc_remount_notice'),
-                        style: GlassText.caption(color: palette.textSecondary),
-                      ),
-                    ),
-                ],
-              ),
+                ),
+              ],
             ],
           ),
         ),
@@ -1776,14 +1789,13 @@ class SettingsSheetState extends State<SettingsSheet> {
         _SettingsSectionCard(
           title: 'Recent rclone Mount Logs',
           palette: palette,
-          trailing: GlassPill(
+          trailing: GlassSpinRefreshPill(
             chip: true,
             borderless: true,
-            action: true,
+            busy: controller.isLoadingLogs,
             onTap: controller.isLoadingLogs
                 ? null
                 : () => unawaited(controller.refreshRecentMountLogs()),
-            icon: Icons.refresh_rounded,
             label: controller.isLoadingLogs ? 'Loading…' : 'Refresh',
           ),
           child: Column(
@@ -2120,7 +2132,9 @@ class _InlineNoticeBanner extends StatelessWidget {
         ),
         child: Row(
           children: <Widget>[
-            ExcludeSemantics(child: Icon(icon, size: 15, color: color)),
+            ExcludeSemantics(
+              child: Icon(icon, size: GlassControl.iconBody, color: color),
+            ),
             const SizedBox(width: GlassSpace.sm),
             Expanded(
               child: Text(message, style: GlassText.caption(color: color)),
@@ -2415,24 +2429,36 @@ class _KeyValueRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final textScale = math.max(
+      1.0,
+      MediaQuery.textScalerOf(context).scale(GlassType.caption) /
+          GlassType.caption,
+    );
     return Row(
       children: <Widget>[
         SizedBox(
-          width: 96,
+          width: (96.0 * textScale).clamp(96.0, 148.0),
           child: Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: GlassText.caption(color: palette.textTertiary),
           ),
         ),
+        const SizedBox(width: GlassSpace.xs),
         Expanded(
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GlassText.callout(
-              color: palette.textPrimary,
-              weight: FontWeight.w500,
-              tabular: true,
+          child: Tooltip(
+            message: value,
+            waitDuration: GlassAmbientMotion.tooltipWait,
+            child: Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GlassText.callout(
+                color: palette.textPrimary,
+                weight: FontWeight.w500,
+                tabular: true,
+              ),
             ),
           ),
         ),
@@ -2450,15 +2476,15 @@ class _BusyLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final spinnerColor =
+        IconTheme.of(context).color ?? palette.onFill(palette.accentFill);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         SizedBox(
-          width: 13,
-          height: 13,
-          child: CircularProgressIndicator(
-            color: palette.onFill(palette.accent),
-          ),
+          width: GlassControl.iconCaption,
+          height: GlassControl.iconCaption,
+          child: CircularProgressIndicator(color: spinnerColor),
         ),
         const SizedBox(width: GlassSpace.xsPlus),
         Text(label),

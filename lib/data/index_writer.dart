@@ -128,7 +128,10 @@ int upsertThumbStates(
   'thumb_score = IIF(thumb_modified IS excluded.thumb_modified, thumb_score, NULL), '
   'phash = IIF(thumb_modified IS excluded.thumb_modified, phash, NULL) '
   'WHERE (thumb_status, thumb_modified) IS NOT '
-  '(excluded.thumb_status, excluded.thumb_modified)',
+  '(excluded.thumb_status, excluded.thumb_modified) '
+  // A custom pick's state is the picker's: a background fetch that failed
+  // must not mark it failed. Release a lost lock first (thumbnail_fetcher).
+  'AND is_custom_thumb = 0',
   [
     for (final (id, status, modified) in rows) [id, status, modified],
   ],

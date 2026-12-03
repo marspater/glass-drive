@@ -223,16 +223,15 @@ class GoogleTokenManager {
       );
     }
 
-    final body = jsonDecode(resp.body) as Map<String, dynamic>;
-    final token = body['access_token'] as String?;
-    if (token == null || token.isEmpty) {
-      throw const FormatException('OAuth response missing access_token');
+    final decoded = jsonDecode(resp.body);
+    if (decoded case {'access_token': final String token}
+        when token.isNotEmpty) {
+      final expiresIn = (decoded['expires_in'] as num?)?.toInt() ?? 3600;
+      _accessToken = token;
+      _expiresAt = DateTime.now().add(Duration(seconds: expiresIn));
+      return token;
     }
-
-    final expiresIn = (body['expires_in'] as num?)?.toInt() ?? 3600;
-    _accessToken = token;
-    _expiresAt = DateTime.now().add(Duration(seconds: expiresIn));
-    return token;
+    throw const FormatException('OAuth response missing access_token');
   }
 }
 

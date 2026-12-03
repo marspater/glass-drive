@@ -42,6 +42,7 @@ class ThumbnailImage extends StatefulWidget {
     required this.targetLogicalWidth,
     this.isPortrait = false,
     this.compact = false,
+    this.fallback,
   });
 
   final String thumbsDirPath;
@@ -50,6 +51,10 @@ class ThumbnailImage extends StatefulWidget {
   final double targetLogicalWidth;
   final bool isPortrait;
   final bool compact;
+
+  /// Optional custom placeholder/error widget (e.g. [GlassFileArtwork] for
+  /// documents, sheets, slides, and PDFs) when the thumbnail JPEG is absent.
+  final Widget? fallback;
 
   /// Landings this session, by video ID: shows a JPEG fetched after the
   /// [hasThumb] snapshot, and keys the [Image] so a replaced JPEG reloads.
@@ -161,8 +166,11 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
     final reduced = MotionScope.isReduced(context);
     final landed = ThumbnailImage._landed[videoId];
     final hasThumb = widget.hasThumb || landed != null;
+    Widget buildFallback() =>
+        widget.fallback ??
+        _PlaceholderThumb(palette: palette, compact: compact);
     if (!hasThumb || thumbsDirPath.isEmpty || videoId.isEmpty) {
-      return _PlaceholderThumb(palette: palette, compact: compact);
+      return buildFallback();
     }
 
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -192,7 +200,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
         );
       },
       errorBuilder: (context, error, stackTrace) {
-        return _PlaceholderThumb(palette: palette, compact: compact);
+        return buildFallback();
       },
     );
 
@@ -257,8 +265,8 @@ class BlurredBackdropImage extends ImageProvider<BlurredBackdropImage> {
 
   final File file;
 
-  static const int _width = 96;
-  static const double _sigma = 7;
+  static const int _width = 128;
+  static const double _sigma = 4.2;
 
   @override
   Future<BlurredBackdropImage> obtainKey(ImageConfiguration configuration) =>

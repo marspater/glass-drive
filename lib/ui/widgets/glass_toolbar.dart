@@ -620,11 +620,11 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
               child: Row(
                 children: <Widget>[
                   SizedBox(
-                    width: 18,
+                    width: GlassControl.menuCheckColumn,
                     child: option == widget.currentSort
                         ? Icon(
                             Icons.check_rounded,
-                            size: 14,
+                            size: GlassControl.iconSmall,
                             color: palette.accentText,
                           )
                         : null,
@@ -654,22 +654,26 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
             child: Row(
               children: <Widget>[
                 SizedBox(
-                  width: 18,
+                  width: GlassControl.menuCheckColumn,
                   child: widget.foldersFirst
                       ? Icon(
                           Icons.check_rounded,
-                          size: 14,
+                          size: GlassControl.iconSmall,
                           color: palette.accentText,
                         )
                       : null,
                 ),
-                Text(
-                  'Keep Folders First',
-                  style: GlassText.body(
-                    weight: widget.foldersFirst
-                        ? FontWeight.w600
-                        : FontWeight.w400,
-                    color: palette.textPrimary,
+                Flexible(
+                  child: Text(
+                    'Keep Folders First',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GlassText.body(
+                      weight: widget.foldersFirst
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: palette.textPrimary,
+                    ),
                   ),
                 ),
               ],
@@ -685,7 +689,7 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
               children: <Widget>[
                 Icon(
                   Icons.swap_vert_rounded,
-                  size: 14,
+                  size: GlassControl.iconSmall,
                   color: palette.textSecondary,
                 ),
                 if (!widget.compact) ...<Widget>[
@@ -701,7 +705,7 @@ class _SortDropdownButtonState extends State<_SortDropdownButton> {
                 const SizedBox(width: GlassSpace.xs),
                 Icon(
                   Icons.keyboard_arrow_down_rounded,
-                  size: 14,
+                  size: GlassControl.iconSmall,
                   color: palette.textTertiary,
                 ),
               ],
@@ -750,7 +754,7 @@ class _ThumbnailSizeSlider extends StatelessWidget {
               ExcludeSemantics(
                 child: Icon(
                   Icons.grid_on_rounded,
-                  size: 12,
+                  size: GlassControl.iconMicro,
                   color: palette.textTertiary,
                 ),
               ),
@@ -774,7 +778,7 @@ class _ThumbnailSizeSlider extends StatelessWidget {
               ExcludeSemantics(
                 child: Icon(
                   Icons.grid_view_rounded,
-                  size: 14,
+                  size: GlassControl.iconSmall,
                   color: palette.textTertiary,
                 ),
               ),
@@ -808,6 +812,9 @@ class _SyncButtonState extends State<_SyncButton>
   AnimationController? _spinController;
   bool _ambientEnabled = false;
 
+  /// Looping, as opposed to idle or finishing its last turn.
+  bool _repeating = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -832,12 +839,34 @@ class _SyncButtonState extends State<_SyncButton>
         vsync: this,
         duration: GlassAmbientMotion.spin,
       );
-      if (!_spinController!.isAnimating) {
+      // Also replaces a last turn still finishing when a sync starts again.
+      if (!_repeating) {
+        _repeating = true;
         unawaited(_spinController!.repeat());
       }
-    } else {
-      _spinController?.stop();
-      _spinController?.reset();
+    } else if (_spinController != null) {
+      _repeating = false;
+      final remaining = (1.0 - _spinController!.value).clamp(0.0, 1.0);
+      if (_ambientEnabled && remaining > 0.02 && _spinController!.isAnimating) {
+        final ms = (remaining * GlassAmbientMotion.spin.inMilliseconds)
+            .round()
+            .clamp(90, 520);
+        unawaited(
+          _spinController!
+              .animateTo(
+                1.0,
+                duration: Duration(milliseconds: ms),
+                curve: Curves.easeOutCubic,
+              )
+              .then((_) {
+                if (mounted && !_repeating) _spinController?.value = 0.0;
+              }),
+        );
+      } else {
+        _spinController!
+          ..stop()
+          ..reset();
+      }
     }
   }
 
@@ -853,7 +882,7 @@ class _SyncButtonState extends State<_SyncButton>
     final pct = (widget.status.progress * 100).round();
 
     Widget syncIcon = const Icon(Icons.sync_rounded);
-    if (running && _spinController != null && _ambientEnabled) {
+    if (_spinController != null && _ambientEnabled) {
       syncIcon = RotationTransition(turns: _spinController!, child: syncIcon);
     }
 

@@ -56,9 +56,9 @@ drive() { # drive <pass> <target> [--dart-define=...]
 }
 
 synthetic=integration_test/scroll_benchmark_test.dart
-drive no_shadow  "$synthetic" --dart-define=GD_PERF_NO_SHADOW=1
-drive no_frost   "$synthetic" --dart-define=GD_PERF_NO_FROST=1
-drive no_shimmer "$synthetic" --dart-define=GD_PERF_NO_SHIMMER=1
+drive no_shadow  "$synthetic" --dart-define=GD_PERF_NO_SHADOW=true
+drive no_frost   "$synthetic" --dart-define=GD_PERF_NO_FROST=true
+drive no_shimmer "$synthetic" --dart-define=GD_PERF_NO_SHIMMER=true
 drive real_library integration_test/real_library_benchmark_test.dart
 
 out="build/perf/phase3_session_${GD_PERF_REV}.json"

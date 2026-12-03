@@ -474,29 +474,46 @@ class LibraryDatabase {
               [targetFolder],
             );
             if (subRows.isNotEmpty) {
-              // One query per kind instead of two per subfolder; a file counts
-              // when it is a direct child or its rel_path sits under the folder.
-              const subtreeJoin =
-                  'folders sf JOIN files f ON (f.parent_id = sf.id OR '
-                  "(f.rel_path != '' AND "
-                  "instr(f.rel_path, COALESCE(sf.rel_path, '') || '/') = 1))";
-              const subfolderWhere =
-                  'sf.parent_id = ? AND sf.in_my_drive = 1 AND sf.trashed = 0 '
-                  'AND f.in_my_drive = 1';
+              // One query per kind instead of two per subfolder. Each tree is
+              // walked by parent id, not rel_path prefix: same-named siblings
+              // share a rel_path. UNION stops at a parent cycle. A file whose
+              // parent has no folders row still counts by its rel_path. Two
+              // joins, not one OR: an OR join scans `sub` once per file.
+              const subtree =
+                  'WITH RECURSIVE sub(sf_id, id, rp) AS ('
+                  "SELECT id, id, COALESCE(rel_path, '') FROM folders "
+                  'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 '
+                  'UNION SELECT sub.sf_id, c.id, sub.rp FROM folders c '
+                  'JOIN sub ON c.parent_id = sub.id), '
+                  'hit(sf_id, fid) AS ('
+                  'SELECT sub.sf_id, f.id FROM sub '
+                  'JOIN files f ON f.parent_id = sub.id '
+                  'UNION ALL SELECT sub.sf_id, o.id FROM ('
+                  'SELECT f.id, f.rel_path FROM files f '
+                  "WHERE f.rel_path != '' AND NOT EXISTS "
+                  '(SELECT 1 FROM folders x WHERE x.id = f.parent_id)) o '
+                  'JOIN sub ON sub.id = sub.sf_id AND '
+                  "instr(o.rel_path, sub.rp || '/') = 1) ";
+              const subtreeJoin = 'hit sub JOIN files f ON f.id = sub.fid';
+              const subfolderWhere = 'f.in_my_drive = 1';
               final countBySubfolder = <String, int>{};
+              final bytesBySubfolder = <String, int>{};
               for (final r in db.select(
-                'SELECT sf.id AS sf_id, COUNT(f.id) AS c FROM $subtreeJoin '
-                'WHERE $subfolderWhere AND $live GROUP BY sf.id',
+                '${subtree}SELECT sub.sf_id AS sf_id, COUNT(f.id) AS c, '
+                'COALESCE(SUM(f.size), 0) AS total_bytes FROM $subtreeJoin '
+                'WHERE $subfolderWhere AND $live GROUP BY sub.sf_id',
                 [targetFolder],
               )) {
-                countBySubfolder[r['sf_id'] as String] = (r['c'] as int?) ?? 0;
+                final sfId = r['sf_id'] as String;
+                countBySubfolder[sfId] = (r['c'] as int?) ?? 0;
+                bytesBySubfolder[sfId] = (r['total_bytes'] as int?) ?? 0;
               }
 
               final previewsBySubfolder = <String, List<String>>{};
               for (final r in db.select(
-                'SELECT sf_id, file_id FROM ('
-                'SELECT sf.id AS sf_id, f.id AS file_id, ROW_NUMBER() OVER '
-                '(PARTITION BY sf.id ORDER BY f.modified_time DESC) AS rn '
+                '${subtree}SELECT sf_id, file_id FROM ('
+                'SELECT sub.sf_id AS sf_id, f.id AS file_id, ROW_NUMBER() OVER '
+                '(PARTITION BY sub.sf_id ORDER BY f.modified_time DESC) AS rn '
                 'FROM $subtreeJoin LEFT JOIN file_local l ON l.file_id = f.id '
                 "WHERE $subfolderWhere AND $live AND $_thumbStatus = 'ok'"
                 ') WHERE rn <= 4 ORDER BY sf_id, rn',
@@ -517,6 +534,7 @@ class LibraryDatabase {
                     name: sfName,
                     relPath: prefix,
                     videoCount: countBySubfolder[sfId] ?? 0,
+                    totalBytes: bytesBySubfolder[sfId] ?? 0,
                     modifiedTime: (sf['modified_time'] as String?) ?? '',
                     previewVideoIds:
                         previewsBySubfolder[sfId] ?? const <String>[],
@@ -935,6 +953,46 @@ class LibraryDatabase {
       where.add('$_lastOpened = 0');
     }
 
+    if (parsed.starredFilter == true) {
+      where.add('f.starred = 1');
+    }
+
+    if (parsed.minRating != null) {
+      where.add('$_ratingCol >= ?');
+      args.add(parsed.minRating);
+    }
+
+    if (parsed.sharedOnly) {
+      where.add('(f.in_my_drive = 0 OR f.shared = 1)');
+    }
+
+    if (parsed.modifiedWithinDays != null) {
+      final cutoff = DateTime.now()
+          .toUtc()
+          .subtract(Duration(days: parsed.modifiedWithinDays!))
+          .toIso8601String();
+      where.add('julianday(f.modified_time) >= julianday(?)');
+      args.add(cutoff);
+    }
+
+    if (parsed.fileKinds.isNotEmpty) {
+      final kindClauses = <String>[];
+      for (final kind in parsed.fileKinds) {
+        final sql = switch (kind) {
+          'video' => _kindSql(FileKindFilter.videos),
+          'image' => _kindSql(FileKindFilter.images),
+          'audio' => _kindSql(FileKindFilter.audio),
+          'pdf' => _kindSql(FileKindFilter.pdfs),
+          'doc' => _kindSql(FileKindFilter.documents),
+          _ => null,
+        };
+        if (sql != null) kindClauses.add(sql);
+      }
+      if (kindClauses.isNotEmpty) {
+        where.add('(${kindClauses.join(' OR ')})');
+      }
+    }
+
     for (final phrase in parsed.exactPhrases) {
       where.add("(f.name LIKE ? ESCAPE '\\' OR f.rel_path LIKE ? ESCAPE '\\')");
       final like = '%${escapeSqlLike(phrase)}%';
@@ -1223,28 +1281,30 @@ class LibraryDatabase {
     });
   }
 
-  String? getLastSync() => getMeta('last_sync');
-
   void upsertThumbQuality(
     String fileId, {
     String? thumbStatus,
     String? thumbModified,
     double? thumbScore,
     int? phash,
+    bool? isCustomThumb,
   }) {
+    final customFlag = isCustomThumb == null ? null : (isCustomThumb ? 1 : 0);
     withSqliteBusyRetry(() {
       _conn.execute(
         '''
         INSERT INTO file_local(
-          file_id, thumb_status, thumb_modified, thumb_score, phash
+          file_id, thumb_status, thumb_modified, thumb_score, phash,
+          is_custom_thumb
         ) VALUES (
-          ?, COALESCE(?, 'pending'), ?, ?, ?
+          ?, COALESCE(?, 'pending'), ?, ?, ?, COALESCE(?, 0)
         )
         ON CONFLICT(file_id) DO UPDATE SET
           thumb_status = COALESCE(?, file_local.thumb_status),
           thumb_modified = COALESCE(?, file_local.thumb_modified),
           thumb_score = COALESCE(?, file_local.thumb_score),
-          phash = COALESCE(?, file_local.phash)
+          phash = COALESCE(?, file_local.phash),
+          is_custom_thumb = COALESCE(?, file_local.is_custom_thumb)
         ''',
         [
           fileId,
@@ -1252,10 +1312,12 @@ class LibraryDatabase {
           thumbModified,
           thumbScore,
           phash,
+          customFlag,
           thumbStatus,
           thumbModified,
           thumbScore,
           phash,
+          customFlag,
         ],
       );
     });

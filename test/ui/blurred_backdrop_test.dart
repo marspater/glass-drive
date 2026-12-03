@@ -37,13 +37,16 @@ void main() {
             ),
           );
       final out = await done.future;
-      expect(out.width, 96);
+      expect(out.width, 128);
       final px = (await out.toByteData())!;
-      int red(int x) => px.getUint8((24 * out.width + x) * 4);
+      final midY = out.height ~/ 2;
+      int red(int x) => px.getUint8((midY * out.width + x) * 4);
       expect(red(2), inInclusiveRange(150, 190), reason: 'white, dimmed');
-      expect(red(93), lessThan(10));
-      // The hard edge became a ramp: the middle is neither side's value.
-      expect(red(48), inInclusiveRange(40, 140));
+      expect(red(out.width - 3), lessThan(10));
+      // The hard edge became a gentler ramp: midpoint is blended, while 16px
+      // away from the edge has already recovered toward the white side.
+      expect(red(out.width ~/ 2), inInclusiveRange(40, 140));
+      expect(red((out.width ~/ 2) - 16), greaterThan(140));
     });
   });
 }

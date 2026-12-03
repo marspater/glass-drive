@@ -289,7 +289,6 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
     required this.accent,
     required this.accentSoft,
     required this.accentBorder,
-    required this.windowTint,
     required this.canvasBackground,
     required this.cardSurface,
     required this.cardHoverSurface,
@@ -313,7 +312,6 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
   final Color accent;
   final Color accentSoft;
   final Color accentBorder;
-  final Color windowTint;
   final Color canvasBackground;
   final Color cardSurface;
   final Color cardHoverSurface;
@@ -338,6 +336,17 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
 
   /// Text and icons on an [accent] or dark status fill.
   Color get onAccent => const Color(0xFFFFFFFF);
+
+  /// Accent background calibrated for prominent buttons, checkboxes, and
+  /// switches: darkens bright saturated system accents (like macOS Dark Mode
+  /// Blue `#0A84FF`) just enough that crisp white [onAccent] ink achieves
+  /// ≥4.5:1 WCAG AA contrast, while leaving very light accents (e.g. yellow)
+  /// untouched so [onFill] selects [darkInk].
+  Color get accentFill {
+    if (wcagContrastRatio(onAccent, accent) >= 4.5) return accent;
+    if (accent.computeLuminance() >= 0.45) return accent;
+    return _ensureContrast(accent, onAccent, minRatio: 4.55);
+  }
 
   /// Text and icons on an arbitrary [fill], chosen by true WCAG contrast ratio
   /// against [onAccent] vs [darkInk] so bright fills like green or amber never
@@ -476,7 +485,6 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.22),
       accentBorder: accent.withValues(alpha: 0.64),
-      windowTint: p3Color(0.04, 0.045, 0.06),
       canvasBackground: p3Color(0.055, 0.063, 0.084),
       cardSurface: p3Color(0.092, 0.104, 0.134),
       cardHoverSurface: p3Color(0.122, 0.138, 0.176),
@@ -503,7 +511,6 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       accent: accent,
       accentSoft: accent.withValues(alpha: 0.14),
       accentBorder: accent.withValues(alpha: 0.52),
-      windowTint: p3Color(0.945, 0.952, 0.970),
       canvasBackground: p3Color(0.962, 0.968, 0.984),
       cardSurface: p3Color(1.0, 1.0, 1.0),
       cardHoverSurface: p3Color(0.992, 0.996, 1.0),
@@ -538,7 +545,6 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
     Color? accent,
     Color? accentSoft,
     Color? accentBorder,
-    Color? windowTint,
     Color? canvasBackground,
     Color? cardSurface,
     Color? cardHoverSurface,
@@ -562,7 +568,6 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       accent: accent ?? this.accent,
       accentSoft: accentSoft ?? this.accentSoft,
       accentBorder: accentBorder ?? this.accentBorder,
-      windowTint: windowTint ?? this.windowTint,
       canvasBackground: canvasBackground ?? this.canvasBackground,
       cardSurface: cardSurface ?? this.cardSurface,
       cardHoverSurface: cardHoverSurface ?? this.cardHoverSurface,
@@ -591,7 +596,6 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       accent: Color.lerp(accent, other.accent, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       accentBorder: Color.lerp(accentBorder, other.accentBorder, t)!,
-      windowTint: Color.lerp(windowTint, other.windowTint, t)!,
       canvasBackground: Color.lerp(
         canvasBackground,
         other.canvasBackground,
@@ -642,10 +646,6 @@ abstract final class DriveGlassTheme {
     'Helvetica Neue',
   ];
   static const List<String> monoFallback = <String>['Menlo', 'monospace'];
-
-  static const TextStyle tabularStyle = TextStyle(
-    fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
-  );
 
   static ThemeData build({
     required Brightness brightness,
@@ -753,8 +753,8 @@ abstract final class DriveGlassTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: accentColor,
-          foregroundColor: palette.onFill(accentColor),
+          backgroundColor: palette.accentFill,
+          foregroundColor: palette.onFill(palette.accentFill),
           shape: controlShape,
           textStyle: buttonText,
         ),

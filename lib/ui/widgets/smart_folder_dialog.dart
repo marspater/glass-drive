@@ -12,10 +12,6 @@ import 'glass_controls.dart';
 /// Standard macOS Finder-style color label names shared across UI widgets.
 const List<String> kColorLabelNames = GlassColorLabels.names;
 
-/// Resolves a Display P3 swatch [Color] for a color label name.
-Color colorLabelSwatch(String? label, DriveGlassPalette palette) =>
-    GlassColorLabels.swatchFor(label, fallback: palette.textTertiary);
-
 /// Human-friendly display name for a color label.
 String colorLabelDisplayName(String label) =>
     GlassColorLabels.displayName(label);

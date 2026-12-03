@@ -171,24 +171,28 @@ void main() {
     db.close();
   });
 
-  test('a v3 DB still gets a backup before a later migration', () {
+  test('a latest-schema DB still gets a backup before a later migration', () {
     seedLegacy();
     var db = openLibraryDatabase(dbPath);
     ensureLibrarySchema(db);
     db.close();
     expect(_backups(tmp), hasLength(1));
 
-    final extra = (toVersion: 4, apply: (Database _) {});
+    final prevVersion = latestLibrarySchemaVersion;
+    final nextVersion = prevVersion + 1;
+    final extra = (toVersion: nextVersion, apply: (Database _) {});
     libraryMigrations.add(extra);
     addTearDown(() => libraryMigrations.remove(extra));
 
     db = openLibraryDatabase(dbPath);
     ensureLibrarySchema(db);
-    expect(_version(db), 4);
+    expect(_version(db), nextVersion);
     db.close();
-    final v2 = _backups(tmp).where((n) => n.contains('.bak-v3-')).toList();
-    expect(v2, hasLength(1));
-    final bak = sqlite3.open(p.join(tmp.path, v2.single));
+    final prevBak = _backups(tmp)
+        .where((n) => n.contains('.bak-v$prevVersion-'))
+        .toList();
+    expect(prevBak, hasLength(1));
+    final bak = sqlite3.open(p.join(tmp.path, prevBak.single));
     expect(_dump(bak, filesSql), hasLength(2));
     bak.close();
   });

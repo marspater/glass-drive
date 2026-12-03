@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
@@ -160,6 +161,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     mountDir: () => _mountDirPath,
     hostBridge: bridge ?? (hostBridge ??= MacosHostBridge()),
     onThumbnailUpdated: onUpdated ?? onThumbnailUpdated,
+    onSyncCustomThumbnail: _scheduleCustomThumbnailDriveSync,
     resolveLocalPath: resolveLocalPath,
   );
 
@@ -216,6 +218,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         ? 'gdrive'
         : settings.remoteName.trim();
     if (nextConf != _rcloneConfPath || nextRemote != _remoteName) {
+      // Picks queued under the old account must not go out under the new one.
+      _hintLatest.clear();
       _ownedWriteClient?.close();
       _ownedWriteClient = null;
       _ownedDriveApiClient?.close();
@@ -450,12 +454,65 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     return centre;
   }
 
+  Future<void> _scheduleCustomThumbnailDriveSync(
+    String fileId,
+    Uint8List jpegBytes,
+  ) async {
+    if (_disposed) return;
+    if (_injectedWriteClient == null && !File(_rcloneConfPath).existsSync()) {
+      return;
+    }
+    // One request per file at a time, newest pick only: a slow or retried
+    // upload of an older pick must not land after a newer one.
+    _hintLatest[fileId] = jpegBytes;
+    if (_hintSending.add(fileId)) unawaited(_drainCustomThumbnailHints(fileId));
+  }
+
+  /// Test seam for the Drive hint queue a custom thumbnail pick feeds.
+  @visibleForTesting
+  Future<void> debugSyncCustomThumbnail(String fileId, Uint8List jpegBytes) =>
+      _scheduleCustomThumbnailDriveSync(fileId, jpegBytes);
+
+  final Map<String, Uint8List> _hintLatest = <String, Uint8List>{};
+  final Set<String> _hintSending = <String>{};
+
+  Future<void> _drainCustomThumbnailHints(String fileId) async {
+    try {
+      while (!_disposed) {
+        final bytes = _hintLatest.remove(fileId);
+        if (bytes == null) break;
+        await _pushCustomThumbnailToDrive(fileId, bytes);
+      }
+    } finally {
+      _hintSending.remove(fileId);
+    }
+  }
+
+  Future<void> _pushCustomThumbnailToDrive(
+    String fileId,
+    Uint8List jpegBytes,
+  ) async {
+    if (_disposed) return;
+    try {
+      await _getOrCreateWriteClient().setContentHintsThumbnail(
+        fileId,
+        jpegBytes,
+      );
+    } on Object catch (e) {
+      AppLogger.instance.warn(
+        'DriveLibraryService',
+        'Best-effort Drive contentHints.thumbnail sync failed for $fileId: $e',
+      );
+    }
+  }
+
   ThumbnailQualityService _thumbQualityService() => ThumbnailQualityService(
     db: _db,
     thumbsDirPath: _thumbsDirPath,
     mountDir: () => _mountDirPath,
     hostBridge: hostBridge ??= MacosHostBridge(),
     onThumbnailUpdated: onThumbnailUpdated,
+    onSyncCustomThumbnail: _scheduleCustomThumbnailDriveSync,
   );
 
   @override
@@ -996,6 +1053,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<void> dispose() async {
     _disposed = true;
     _externalEditDigests.clear();
+    _hintLatest.clear();
     _pollTimer?.cancel();
     _activeSyncIsolate?.kill();
     _activeSyncIsolate = null;

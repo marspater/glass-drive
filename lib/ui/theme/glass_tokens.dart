@@ -53,7 +53,6 @@ abstract final class GlassRadii {
   static const double hud = 18.0;
   static const double card = 14.0;
   static const double menu = 12.0;
-  static const double cardInner = 10.0;
   static const double control = 10.0;
   static const double small = 8.0;
   static const double badge = 6.0;
@@ -131,9 +130,6 @@ abstract final class GlassMotion {
   /// Peak of the checkbox tick pop.
   static const double checkPopScale = 1.18;
 
-  /// Peak of the star toggle pop.
-  static const double starPopScale = 1.30;
-
   /// Vertical slide, as a share of its height, of the HUD entering.
   static const double hudSlideOffset = 0.22;
 }
@@ -147,7 +143,6 @@ abstract final class GlassAmbientMotion {
   static const Duration tooltipWait = Duration(milliseconds: 550);
   static const Duration feedbackHold = Duration(milliseconds: 1800);
   static const Duration scrollbarFade = Duration(milliseconds: 1100);
-  static const Duration toastHold = Duration(milliseconds: 4200);
 
   /// Wait after the last keystroke before a live preview recomputes.
   static const Duration debounce = Duration(milliseconds: 150);
@@ -245,7 +240,6 @@ abstract final class GlassControl {
   static const double iconStar = 22.0;
   static const double iconPlaceholder = 28.0;
   static const double iconEmptyState = 30.0;
-  static const double iconThumbnail = 40.0;
   static const double iconPreview = 44.0;
 
   /// Colour-label swatches and the tab close glyph.
@@ -693,30 +687,77 @@ abstract final class GlassColorLabels {
 abstract final class GlassFolderArtPalette {
   static final List<(Color primary, Color secondary, Color glow)> tones =
       <(Color, Color, Color)>[
+        // 0: Cobalt / Teal
         (
           p3Color(0.22, 0.56, 1.0),
           p3Color(0.12, 0.78, 0.62),
           p3Color(0.32, 0.72, 1.0),
         ),
+        // 1: Emerald / Azure
         (
           p3Color(0.16, 0.78, 0.56),
           p3Color(0.24, 0.60, 1.0),
           p3Color(0.26, 0.88, 0.66),
         ),
+        // 2: Iris / Sapphire
         (
           p3Color(0.56, 0.42, 0.98),
           p3Color(0.24, 0.62, 1.0),
           p3Color(0.68, 0.54, 1.0),
         ),
+        // 3: Amber / Coral
         (
           p3Color(0.96, 0.68, 0.18),
           p3Color(0.96, 0.38, 0.32),
           p3Color(1.0, 0.78, 0.32),
         ),
+        // 4: Sky / Indigo
         (
           p3Color(0.20, 0.66, 0.94),
           p3Color(0.46, 0.48, 0.96),
           p3Color(0.38, 0.76, 1.0),
+        ),
+        // 5: Rose / Plum
+        (
+          p3Color(0.94, 0.34, 0.56),
+          p3Color(0.62, 0.26, 0.88),
+          p3Color(1.0, 0.50, 0.68),
+        ),
+        // 6: Mint / Cyan
+        (
+          p3Color(0.10, 0.82, 0.78),
+          p3Color(0.14, 0.58, 0.86),
+          p3Color(0.30, 0.92, 0.88),
+        ),
+        // 7: Ruby / Sunset
+        (
+          p3Color(0.96, 0.32, 0.34),
+          p3Color(0.98, 0.60, 0.22),
+          p3Color(1.0, 0.48, 0.46),
+        ),
+        // 8: Violet / Magenta
+        (
+          p3Color(0.74, 0.34, 0.98),
+          p3Color(0.94, 0.32, 0.68),
+          p3Color(0.84, 0.52, 1.0),
+        ),
+        // 9: Gold / Ochre
+        (
+          p3Color(0.98, 0.80, 0.20),
+          p3Color(0.82, 0.52, 0.16),
+          p3Color(1.0, 0.88, 0.42),
+        ),
+        // 10: Glacier / Steel
+        (
+          p3Color(0.46, 0.64, 0.84),
+          p3Color(0.28, 0.42, 0.66),
+          p3Color(0.64, 0.80, 0.96),
+        ),
+        // 11: Jade / Lime
+        (
+          p3Color(0.36, 0.82, 0.38),
+          p3Color(0.12, 0.68, 0.58),
+          p3Color(0.52, 0.92, 0.48),
         ),
       ];
 

@@ -507,6 +507,9 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
     expect((restart.rolledBack, calls), (true, 1));
     expect(File(c.mountScriptPath).readAsStringSync(), scriptBefore);
     expect(File(c.settingsFilePath).readAsStringSync(), jsonBefore);
+    // Restored from the executable backup by rename, with no chmod to fail.
+    expect(File(c.mountScriptPath).statSync().mode & 0x40, isNonZero);
+    expect(File('${c.mountScriptPath}.bak').existsSync(), isFalse);
   });
 
   test('a failed first apply leaves no script or settings behind', () async {
@@ -664,5 +667,25 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
       utf8.encode(real.rcSocketPath).length,
       lessThanOrEqualTo(RcloneBackendSettings.maxUnixSocketPathBytes),
     );
+  });
+
+  test('a mount confirmation is not reused for another mount folder', () async {
+    final a = '${home.path}/A';
+    final b = '${home.path}/B';
+    final fakeMount = File('${home.path}/fake-mount')
+      ..writeAsStringSync('#!/bin/sh\necho "x on $a (nfs)"\n');
+    await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+    final c = MacosMountController(
+      homeDir: home.path,
+      mountBinary: fakeMount.path,
+    );
+    void save(String dir) => File(c.settingsFilePath)
+      ..createSync(recursive: true)
+      ..writeAsStringSync(jsonEncode(base.copyWith(mountDir: dir).toJson()));
+    save(a);
+    expect(await c.ensureMounted(), isTrue);
+    // Saved without a remount: B is not mounted, whatever A's check said.
+    save(b);
+    expect(await c.ensureMounted(), isFalse);
   });
 }

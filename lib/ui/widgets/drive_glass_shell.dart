@@ -26,6 +26,7 @@ import 'glass_controls.dart';
 import '../utils/formatters.dart';
 import 'bulk_rename_dialog.dart';
 import 'command_palette.dart';
+import 'file_artwork.dart';
 import 'floating_hud.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_sidebar.dart';
@@ -45,8 +46,10 @@ import 'task_panel.dart';
 import 'thumbnail_image.dart';
 import 'video_card.dart';
 
-/// Width of the docked details panel plus its gap to the content.
-const double _detailsInset = FileDetailsPanel.width + GlassSpace.lg * 2;
+/// Width of the docked details panel plus its right window inset, matching
+/// [PreviewPanel] so the grid's own horizontal padding gives both right-hand
+/// panels the exact same distance from the tiles.
+const double _detailsInset = FileDetailsPanel.width + GlassSpace.windowInset;
 
 // Shell geometry that has no theme token yet (see the task report).
 /// Left inset of the tab strip with the sidebar collapsed: clears the
@@ -115,15 +118,17 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   final GlobalKey _contentStackKey = GlobalKey(debugLabel: 'content_stack');
   final GlobalKey _searchPopoverKey = GlobalKey(debugLabel: 'search_popover');
 
-  /// Leftward nudge that keeps the left-aligned search popover inside the
-  /// content area when the capsule sits near its right edge.
-  double _searchPopoverShift = 0;
+  /// Layout box for the anchored search popover (leftward nudge + clamped max
+  /// width/height). Held in a [ValueNotifier] so clamping only updates the
+  /// follower subtree without rebuilding the entire shell on animation frames.
+  final ValueNotifier<({double shift, double maxWidth, double maxHeight})>
+  _searchPopoverLayout = ValueNotifier((
+    shift: 0.0,
+    maxWidth: double.infinity,
+    maxHeight: double.infinity,
+  ));
   bool _searchClampScheduled = false;
-
-  /// The content area less its insets, measured with the shift, and the
-  /// height left below the popover's top edge.
-  double _searchPopoverMaxWidth = double.infinity;
-  double _searchPopoverMaxHeight = double.infinity;
+  Timer? _searchClampFollowUp;
   bool _tasksOpen = false;
 
   /// The item the share sheet is open for.
@@ -358,6 +363,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       _trashConfirm!.answer.complete(false);
     }
     _trashConfirm = null;
+    _searchClampFollowUp?.cancel();
+    _searchPopoverLayout.dispose();
     _keyboardFocusEpoch.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -499,54 +506,63 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     }
   }
 
-  /// Re-measures after the next frame. Adding a post-frame callback does not
-  /// itself schedule a frame, so this costs nothing while the window is idle,
-  /// yet it follows the search capsule's own width animation.
-  void _scheduleSearchPopoverClamp() {
-    if (_searchClampScheduled) return;
-    _searchClampScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback(_clampSearchPopover);
+  /// Re-measures the anchored search popover on the next frame and once more
+  /// after the search capsule's width expansion settles (no continuous polling).
+  void _scheduleSearchPopoverClamp({bool withFollowUp = false}) {
+    if (!_searchClampScheduled) {
+      _searchClampScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback(_clampSearchPopover);
+    }
+    if (withFollowUp) {
+      _searchClampFollowUp?.cancel();
+      _searchClampFollowUp = Timer(
+        GlassMotion.base + const Duration(milliseconds: 30),
+        () {
+          if (mounted && widget.controller.searchPopoverOpen) {
+            _scheduleSearchPopoverClamp();
+            WidgetsBinding.instance.scheduleFrame();
+          }
+        },
+      );
+    }
   }
 
-  /// Measures the laid-out popover against the content area and sets the
-  /// smallest leftward shift that keeps it inside (never past the left edge).
+  /// Measures the laid-out popover against the content area and updates only
+  /// [_searchPopoverLayout] so the shell never rebuilds mid-animation.
   void _clampSearchPopover(Duration _) {
     _searchClampScheduled = false;
     if (!mounted || !widget.controller.searchPopoverOpen) return;
-    _scheduleSearchPopoverClamp();
     final area = _contentStackKey.currentContext?.findRenderObject();
     final box = _searchPopoverKey.currentContext?.findRenderObject();
     if (area is! RenderBox || box is! RenderBox) return;
     if (!area.hasSize || !box.hasSize || !box.attached) return;
+    final cur = _searchPopoverLayout.value;
     final origin = box.localToGlobal(Offset.zero, ancestor: area);
-    final left = origin.dx - _searchPopoverShift;
+    final left = origin.dx - cur.shift;
     final overflow =
         left + box.size.width - (area.size.width - GlassSpace.windowInset);
     final shift = -math.min(
       math.max(0.0, overflow),
       math.max(0.0, left - GlassSpace.windowInset),
     );
-    // Narrower than the popover's own width: it shrinks to the area (its
-    // rows give way rather than overflow).
     final maxWidth = math.max(
       0.0,
       area.size.width - GlassSpace.windowInset * 2,
     );
-    // A short window: the popover scrolls instead of running off its bottom.
     final maxHeight = math.max(
       0.0,
       area.size.height - origin.dy - GlassSpace.windowInset,
     );
-    if ((shift - _searchPopoverShift).abs() < 0.5 &&
-        (maxWidth - _searchPopoverMaxWidth).abs() < 0.5 &&
-        (maxHeight - _searchPopoverMaxHeight).abs() < 0.5) {
+    if ((shift - cur.shift).abs() < 0.5 &&
+        (maxWidth - cur.maxWidth).abs() < 0.5 &&
+        (maxHeight - cur.maxHeight).abs() < 0.5) {
       return;
     }
-    setState(() {
-      _searchPopoverShift = shift;
-      _searchPopoverMaxWidth = maxWidth;
-      _searchPopoverMaxHeight = maxHeight;
-    });
+    _searchPopoverLayout.value = (
+      shift: shift,
+      maxWidth: maxWidth,
+      maxHeight: maxHeight,
+    );
   }
 
   void _closeSearchPopover() {
@@ -798,18 +814,26 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       _detailsPinned(c) &&
       MediaQuery.sizeOf(context).width >= _dockDetailsMinWidth;
 
-  /// The File details panel, or null.
+  /// The File / Folder details panel, or null.
   Widget? _detailsPanel(GalleryController c, DriveGlassPalette palette) {
     if (!_detailsPinned(c)) return null;
-    final folders = c.selectedFolders;
-    final files = c.selectedFiles;
-    // Floating over a narrow window, it shows only for a selection.
+    final overrideFolder = c.inspectedFolderOverride;
+    final folders = overrideFolder != null
+        ? <SubfolderCard>[overrideFolder]
+        : c.selectedFolders;
+    final files = overrideFolder != null
+        ? const <DriveFile>[]
+        : c.selectedFiles;
+    // Floating over a narrow window, it shows only for a selection or inspected folder.
     if (folders.isEmpty && files.isEmpty && !_detailsReserveSpace(context, c)) {
       return null;
     }
     final count = folders.length + files.length;
-    final inTrash = c.query.scope == LibraryScope.trash;
-    final ids = c.selectedIds;
+    final inTrash =
+        overrideFolder == null && c.query.scope == LibraryScope.trash;
+    final ids = overrideFolder != null
+        ? <String>[overrideFolder.id]
+        : c.selectedIds;
     final file = count == 1 ? files.firstOrNull : null;
     final folder = count == 1 ? folders.firstOrNull : null;
     FileSyncState sync(String id, {bool webOnly = false}) => inTrash
@@ -836,45 +860,76 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
             id: folder.id,
             name: folder.name,
             location: parentFolderLabel(folder.relPath),
-            modified: '—',
+            modified: folder.modifiedTime.isNotEmpty
+                ? formatIsoDateTime(folder.modifiedTime)
+                : '—',
+            sizeBytes: folder.totalBytes > 0 ? folder.totalBytes : null,
+            itemCount: folder.videoCount,
             isFolder: true,
             sync: sync(folder.id),
           )
         : null;
     final bool folderGenericArt =
         folder != null && c.folderUsesGenericArt(folder.id);
-    final Widget preview = file != null && (file.isVideo || file.isImage)
-        ? ThumbnailImage(
-            thumbsDirPath: c.libraryService.thumbsDirPath,
-            videoId: file.id,
-            hasThumb: file.hasThumb,
-            isPortrait: file.isPortrait,
-            targetLogicalWidth: FileDetailsPanel.width,
-          )
-        : folderGenericArt
-        ? LiquidGlassFolderArt(
-            seed: folder.name.hashCode ^ folder.id.hashCode,
-            palette: palette,
-          )
-        : ColoredBox(
-            color: palette.cardInsetSurface,
-            child: Center(
-              child: Icon(
-                file == null
-                    ? Icons.folder_rounded
-                    : fileTypeIcon(file.mimeType),
-                size: 48,
-                color: palette.textTertiary,
-              ),
-            ),
-          );
+    final Widget preview;
+    if (file != null) {
+      if (file.isVideo || file.isImage) {
+        preview = ThumbnailImage(
+          thumbsDirPath: c.libraryService.thumbsDirPath,
+          videoId: file.id,
+          hasThumb: file.hasThumb,
+          isPortrait: file.isPortrait,
+          targetLogicalWidth: FileDetailsPanel.width,
+        );
+      } else if (file.hasThumb || ThumbnailImage.hasLanded(file.id)) {
+        preview = ThumbnailImage(
+          thumbsDirPath: c.libraryService.thumbsDirPath,
+          videoId: file.id,
+          hasThumb: file.hasThumb,
+          targetLogicalWidth: FileDetailsPanel.width,
+          fallback: GlassFileArtwork(file: file, palette: palette),
+        );
+      } else {
+        preview = GlassFileArtwork(file: file, palette: palette);
+      }
+    } else if (folder != null) {
+      if (folderGenericArt || folder.previewVideoIds.isEmpty) {
+        preview = LiquidGlassFolderArt(
+          seed: folder.name.hashCode ^ folder.id.hashCode,
+          folderName: folder.name,
+          palette: palette,
+        );
+      } else {
+        preview = FolderPreviewMosaic(
+          previews: folder.previewVideoIds,
+          thumbsDirPath: c.libraryService.thumbsDirPath,
+          tileWidth: folder.previewVideoIds.length <= 1
+              ? FileDetailsPanel.width
+              : FileDetailsPanel.width / 2,
+          palette: palette,
+        );
+      }
+    } else {
+      preview = ColoredBox(
+        color: palette.cardInsetSurface,
+        child: Center(
+          child: Icon(
+            Icons.folder_rounded,
+            size: GlassControl.iconPreview,
+            color: palette.textTertiary,
+          ),
+        ),
+      );
+    }
     final id = item?.id;
     return FileDetailsPanel(
       hostBridge: widget.hostBridge,
       preview: preview,
       item: item,
       count: count,
-      totalBytes: files.fold<int>(0, (sum, f) => sum + f.size),
+      totalBytes:
+          files.fold<int>(0, (sum, f) => sum + f.size) +
+          folders.fold<int>(0, (sum, f) => sum + f.totalBytes),
       inTrash: inTrash,
       onRename: id == null || inTrash
           ? null
@@ -882,7 +937,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onShare: id == null || !c.canShare
           ? null
           : () => setState(() => _shareId = id),
-      onDownload: id == null ? null : () => unawaited(c.downloadItem(id)),
+      // A folder from sidebar Get Info may not be in the current results,
+      // where downloadItem looks.
+      onDownload: id == null
+          ? null
+          : () => unawaited(
+              folder != null ? c.downloadFolder(folder) : c.downloadItem(id),
+            ),
       onMoveTo: inTrash || c.fileOps == null
           ? null
           : () => setState(() {
@@ -900,6 +961,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onChooseThumbnail:
           file != null && !inTrash && (file.isVideo || file.isImage)
           ? () => _openCustomThumbnail(file)
+          : null,
+      onOpenInNewTab: folder != null && !inTrash
+          ? () => c.openFolderInNewTab(folder.id)
           : null,
       useGenericFolderArt: folderGenericArt,
       onToggleGenericFolderArt: folder == null
@@ -1437,7 +1501,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         ? 0.0
         : math.min(controller.sidebarWidth, sidebarMaxW);
     final windowWidth = MediaQuery.sizeOf(context).width;
-    if (controller.searchPopoverOpen) _scheduleSearchPopoverClamp();
+    if (controller.searchPopoverOpen) {
+      _scheduleSearchPopoverClamp(withFollowUp: true);
+    }
 
     return PlatformMenuBar(
       menus: _commandRegistry.getPlatformMenus(),
@@ -1465,9 +1531,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            if (!controller.sidebarCollapsed)
-                              FocusTraversalOrder(
-                                order: const NumericFocusOrder(1),
+                            FocusTraversalOrder(
+                              order: const NumericFocusOrder(1),
+                              child: _AnimatedSidebarSlot(
+                                collapsed: controller.sidebarCollapsed,
                                 child: GlassSidebar(
                                   controller: controller,
                                   hostBridge: widget.hostBridge,
@@ -1477,6 +1544,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                   onEditSmartFolder: _openEditSmartFolderDialog,
                                 ),
                               ),
+                            ),
                             Expanded(
                               child: Stack(
                                 key: _contentStackKey,
@@ -1609,7 +1677,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                       ),
                                     ),
                                   // Floating Liquid Glass Tab Strip + Toolbar header stack.
-                                  Positioned(
+                                  AnimatedPositioned(
+                                    duration: reduced
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 300),
+                                    curve: Curves.easeOutCubic,
                                     top: GlassSpace.windowInset,
                                     left: tabStripLeftInset,
                                     right: GlassSpace.mdPlus,
@@ -1655,108 +1727,133 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                     ),
                                   ),
                                   // Smart search popover under the search capsule's left
-                                  // edge, nudged left by [_searchPopoverShift] so it
-                                  // never clips off narrow/medium windows.
+                                  // edge; clamped via ValueListenableBuilder so layout
+                                  // adjustments never rebuild the shell mid-animation.
                                   Positioned(
                                     top: 0,
                                     left: 0,
                                     child: FocusTraversalOrder(
                                       order: const NumericFocusOrder(2.5),
-                                      child: CompositedTransformFollower(
-                                        link: _searchBarLink,
-                                        showWhenUnlinked: false,
-                                        targetAnchor: Alignment.bottomLeft,
-                                        offset: Offset(
-                                          _searchPopoverShift,
-                                          GlassSpace.sm,
-                                        ),
-                                        child: ConstrainedBox(
-                                          constraints: BoxConstraints(
-                                            maxWidth: _searchPopoverMaxWidth,
-                                            maxHeight: _searchPopoverMaxHeight,
-                                          ),
-                                          child: KeyedSubtree(
-                                            key: _searchPopoverKey,
-                                            child: AnimatedSwitcher(
-                                              duration: reduced
-                                                  ? Duration.zero
-                                                  : GlassMotion.surface,
-                                              reverseDuration: reduced
-                                                  ? Duration.zero
-                                                  : GlassMotion.fast,
-                                              transitionBuilder:
-                                                  (child, animation) => reduced
-                                                  ? child
-                                                  : FadeTransition(
-                                                      opacity: CurvedAnimation(
-                                                        parent: animation,
-                                                        curve: GlassMotion
-                                                            .surfaceFade,
-                                                        reverseCurve:
-                                                            GlassMotion.exit,
+                                      child:
+                                          ValueListenableBuilder<
+                                            ({
+                                              double shift,
+                                              double maxWidth,
+                                              double maxHeight,
+                                            })
+                                          >(
+                                            valueListenable:
+                                                _searchPopoverLayout,
+                                            builder: (context, box, child) =>
+                                                CompositedTransformFollower(
+                                                  link: _searchBarLink,
+                                                  showWhenUnlinked: false,
+                                                  targetAnchor:
+                                                      Alignment.bottomLeft,
+                                                  offset: Offset(
+                                                    box.shift,
+                                                    GlassSpace.sm,
+                                                  ),
+                                                  child: ConstrainedBox(
+                                                    constraints: BoxConstraints(
+                                                      maxWidth: box.maxWidth,
+                                                      maxHeight: box.maxHeight,
+                                                    ),
+                                                    child: child,
+                                                  ),
+                                                ),
+                                            child: KeyedSubtree(
+                                              key: _searchPopoverKey,
+                                              child: AnimatedSwitcher(
+                                                duration: reduced
+                                                    ? Duration.zero
+                                                    : const Duration(
+                                                        milliseconds: 180,
                                                       ),
-                                                      child: ScaleTransition(
-                                                        alignment:
-                                                            Alignment.topLeft,
-                                                        scale:
-                                                            Tween<double>(
-                                                              begin: GlassMotion
-                                                                  .enterScale,
-                                                              end: 1.0,
-                                                            ).animate(
-                                                              CurvedAnimation(
-                                                                parent:
-                                                                    animation,
-                                                                curve:
-                                                                    GlassMotion
-                                                                        .spring,
-                                                                reverseCurve:
-                                                                    GlassMotion
-                                                                        .exit,
+                                                reverseDuration: reduced
+                                                    ? Duration.zero
+                                                    : const Duration(
+                                                        milliseconds: 120,
+                                                      ),
+                                                transitionBuilder:
+                                                    (
+                                                      child,
+                                                      animation,
+                                                    ) => reduced
+                                                    ? child
+                                                    : FadeTransition(
+                                                        opacity: CurvedAnimation(
+                                                          parent: animation,
+                                                          curve: Curves
+                                                              .easeOutCubic,
+                                                          reverseCurve: Curves
+                                                              .easeInCubic,
+                                                        ),
+                                                        child: SlideTransition(
+                                                          position:
+                                                              Tween<Offset>(
+                                                                begin:
+                                                                    const Offset(
+                                                                      0,
+                                                                      -0.035,
+                                                                    ),
+                                                                end:
+                                                                    Offset.zero,
+                                                              ).animate(
+                                                                CurvedAnimation(
+                                                                  parent:
+                                                                      animation,
+                                                                  curve: Curves
+                                                                      .easeOutCubic,
+                                                                  reverseCurve:
+                                                                      Curves
+                                                                          .easeInCubic,
+                                                                ),
                                                               ),
+                                                          child: child,
+                                                        ),
+                                                      ),
+                                                child:
+                                                    controller.searchPopoverOpen
+                                                    ? RepaintBoundary(
+                                                        key:
+                                                            const ValueKey<
+                                                              String
+                                                            >(
+                                                              'search_popover_open',
                                                             ),
-                                                        child: child,
+                                                        child: SearchPopover(
+                                                          controller:
+                                                              controller,
+                                                          hostBridge:
+                                                              widget.hostBridge,
+                                                          searchController:
+                                                              _searchController,
+                                                          onApplyQuery: (q) =>
+                                                              _applySearchQuery(
+                                                                q,
+                                                                saveHistory: q
+                                                                    .isNotEmpty,
+                                                              ),
+                                                          onClose:
+                                                              _closeSearchPopover,
+                                                        ),
+                                                      )
+                                                    : const SizedBox.shrink(
+                                                        key: ValueKey<String>(
+                                                          'search_popover_closed',
+                                                        ),
                                                       ),
-                                                    ),
-                                              child:
-                                                  controller.searchPopoverOpen
-                                                  ? SearchPopover(
-                                                      key:
-                                                          const ValueKey<
-                                                            String
-                                                          >(
-                                                            'search_popover_open',
-                                                          ),
-                                                      controller: controller,
-                                                      hostBridge:
-                                                          widget.hostBridge,
-                                                      searchController:
-                                                          _searchController,
-                                                      onApplyQuery: (q) =>
-                                                          _applySearchQuery(
-                                                            q,
-                                                            saveHistory:
-                                                                q.isNotEmpty,
-                                                          ),
-                                                      onClose:
-                                                          _closeSearchPopover,
-                                                    )
-                                                  : const SizedBox.shrink(
-                                                      key: ValueKey<String>(
-                                                        'search_popover_closed',
-                                                      ),
-                                                    ),
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                      ),
                                     ),
                                   ),
                                   Positioned(
                                     left: GlassSpace.lg,
                                     right: details == null
                                         ? GlassSpace.lg
-                                        : _detailsInset + GlassSpace.xs,
+                                        : _detailsInset + GlassSpace.lg,
                                     bottom: GlassSpace.lg,
                                     child: FocusTraversalOrder(
                                       order: const NumericFocusOrder(5),
@@ -1875,7 +1972,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                       final narrowForBoth =
                           hudVisible &&
                           (windowWidth - toastLeft) < _toastBesideHudMinWidth;
-                      return Positioned(
+                      return AnimatedPositioned(
+                        duration: reduced
+                            ? Duration.zero
+                            : const Duration(milliseconds: 300),
+                        curve: Curves.easeOutCubic,
                         left: toastLeft,
                         right: hudVisible && !narrowForBoth
                             ? _hudMaxWidth + GlassSpace.xl
@@ -2578,6 +2679,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                       targetCardWidth: actualFolderCardWidth,
                                       hostBridge: hostBridge,
                                       selected: selection.contains(folder.id),
+                                      selectedCount: selection.length,
                                       isFocusedItem:
                                           selection.focus == folder.id,
                                       keyboardFocusEpoch:
@@ -2594,6 +2696,13 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                           : () => controller.navigateToFolder(
                                               folder.id,
                                             ),
+                                      onOpenInNewTab: inTrash
+                                          ? null
+                                          : () => controller.openFolderInNewTab(
+                                              folder.id,
+                                            ),
+                                      onGetInfo: () => controller
+                                          .openFolderInspector(folder),
                                       onRevealInFinder: () => unawaited(
                                         hostBridge.revealInFinder(folderPath),
                                       ),
@@ -2612,6 +2721,28 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                           'https://drive.google.com/drive/folders/${folder.id}',
                                         ),
                                       ),
+                                      onMoveTo:
+                                          inTrash || controller.fileOps == null
+                                          ? null
+                                          : () {
+                                              if (!selection.contains(
+                                                folder.id,
+                                              )) {
+                                                selection.focusItem(folder.id);
+                                              }
+                                              widget.onMoveSelection();
+                                            },
+                                      onTrash:
+                                          inTrash || controller.fileOps == null
+                                          ? null
+                                          : () => unawaited(
+                                              controller.trashItems(
+                                                selection.contains(folder.id) &&
+                                                        selection.length > 1
+                                                    ? controller.selectedIds
+                                                    : <String>[folder.id],
+                                              ),
+                                            ),
                                     ),
                                   ),
                                 );
@@ -2725,8 +2856,80 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                   if (!selection.contains(f.id)) {
                                     selection.click(f.id);
                                   }
-                                  // The file menu does not fit folders.
-                                  if (f.isFolder) return;
+                                  if (f.isFolder) {
+                                    final folder =
+                                        foldersById[f.id] ??
+                                        SubfolderCard(
+                                          id: f.id,
+                                          name: f.name,
+                                          relPath: f.relPath,
+                                          videoCount: 0,
+                                          modifiedTime: f.modifiedTime,
+                                        );
+                                    final folderPath = _mountedFolderPath(
+                                      folder,
+                                    );
+                                    unawaited(
+                                      showFolderContextMenu(
+                                        FolderMenuSpec(
+                                          folder: folder,
+                                          hostBridge: hostBridge,
+                                          onOpen: inTrash
+                                              ? () {}
+                                              : () =>
+                                                    controller.navigateToFolder(
+                                                      folder.id,
+                                                    ),
+                                          onOpenInNewTab: inTrash
+                                              ? null
+                                              : () => controller
+                                                    .openFolderInNewTab(
+                                                      folder.id,
+                                                    ),
+                                          onGetInfo: () => controller
+                                              .openFolderInspector(folder),
+                                          onRevealInFinder: () => unawaited(
+                                            hostBridge.revealInFinder(
+                                              folderPath,
+                                            ),
+                                          ),
+                                          onCopyPath: () {
+                                            unawaited(
+                                              hostBridge.copyToClipboard(
+                                                folderPath,
+                                              ),
+                                            );
+                                            controller.showToast(
+                                              'Copied folder path to clipboard',
+                                            );
+                                          },
+                                          onOpenInDriveWeb: () => unawaited(
+                                            hostBridge.openUrl(
+                                              'https://drive.google.com/drive/folders/${folder.id}',
+                                            ),
+                                          ),
+                                          onMoveTo:
+                                              inTrash ||
+                                                  controller.fileOps == null
+                                              ? null
+                                              : widget.onMoveSelection,
+                                          onTrash:
+                                              inTrash ||
+                                                  controller.fileOps == null
+                                              ? null
+                                              : () => unawaited(
+                                                  controller.trashItems(
+                                                    controller.selectedIds,
+                                                  ),
+                                                ),
+                                          selectedCount: selection.length,
+                                        ),
+                                        position,
+                                        isMounted: () => mounted,
+                                      ),
+                                    );
+                                    return;
+                                  }
                                   unawaited(
                                     showFileContextMenu(
                                       menuSpec(f),
@@ -2801,6 +3004,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                         targetCardWidth: actualVideoCardWidth,
                                         hostBridge: hostBridge,
                                         selected: selection.contains(folder.id),
+                                        selectedCount: selection.length,
                                         isFocusedItem:
                                             selection.focus == folder.id,
                                         keyboardFocusEpoch:
@@ -2817,6 +3021,14 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                             : () => controller.navigateToFolder(
                                                 folder.id,
                                               ),
+                                        onOpenInNewTab: inTrash
+                                            ? null
+                                            : () =>
+                                                  controller.openFolderInNewTab(
+                                                    folder.id,
+                                                  ),
+                                        onGetInfo: () => controller
+                                            .openFolderInspector(folder),
                                         onRevealInFinder: () => unawaited(
                                           hostBridge.revealInFinder(folderPath),
                                         ),
@@ -2835,6 +3047,34 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                             'https://drive.google.com/drive/folders/${folder.id}',
                                           ),
                                         ),
+                                        onMoveTo:
+                                            inTrash ||
+                                                controller.fileOps == null
+                                            ? null
+                                            : () {
+                                                if (!selection.contains(
+                                                  folder.id,
+                                                )) {
+                                                  selection.focusItem(
+                                                    folder.id,
+                                                  );
+                                                }
+                                                widget.onMoveSelection();
+                                              },
+                                        onTrash:
+                                            inTrash ||
+                                                controller.fileOps == null
+                                            ? null
+                                            : () => unawaited(
+                                                controller.trashItems(
+                                                  selection.contains(
+                                                            folder.id,
+                                                          ) &&
+                                                          selection.length > 1
+                                                      ? controller.selectedIds
+                                                      : <String>[folder.id],
+                                                ),
+                                              ),
                                       ),
                                     ),
                                   );
@@ -2862,6 +3102,11 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                     ),
                                     onGetInfo: () =>
                                         controller.openInspector(video),
+                                    onHoverChanged: video.isVideo
+                                        ? (hovered) => controller.onHoverVideo(
+                                            hovered ? video : null,
+                                          )
+                                        : null,
                                     onCopyFile: () => unawaited(
                                       controller
                                           .copySelectedFilesToPasteboard(),
@@ -3462,10 +3707,10 @@ class _RecoveryBanner extends StatelessWidget {
                           onTap: controller.openSettings,
                         ),
                       ],
-                      GlassPill(
+                      GlassSpinRefreshPill(
                         icon: Icons.sync_rounded,
+                        busy: controller.syncStatus.running,
                         label: 'Retry Sync',
-                        action: true,
                         onTap: () => unawaited(
                           controller.triggerSync(retryFailed: true),
                         ),
@@ -4002,6 +4247,78 @@ class _AnimatedToastItem extends StatelessWidget {
               ),
               child: card,
             ),
+    );
+  }
+}
+
+/// Smoothly animates the left sidebar collapsing and reappearing with width,
+/// slide-clip, and gentle opacity choreography (`320ms` open / `260ms` close),
+/// keeping the sidebar child at its full width during transition so rows never
+/// wrap or overflow, and unmounting it once fully collapsed.
+class _AnimatedSidebarSlot extends StatefulWidget {
+  const _AnimatedSidebarSlot({required this.collapsed, required this.child});
+
+  final bool collapsed;
+  final Widget child;
+
+  @override
+  State<_AnimatedSidebarSlot> createState() => _AnimatedSidebarSlotState();
+}
+
+class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
+    with SingleTickerProviderStateMixin {
+  static const Duration _openDuration = Duration(milliseconds: 320);
+  static const Duration _closeDuration = Duration(milliseconds: 260);
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    value: widget.collapsed ? 0.0 : 1.0,
+    duration: _openDuration,
+    reverseDuration: _closeDuration,
+  );
+
+  @override
+  void didUpdateWidget(covariant _AnimatedSidebarSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.collapsed == widget.collapsed) return;
+    final reduced = MotionScope.isReduced(context);
+    if (reduced) {
+      _controller.value = widget.collapsed ? 0.0 : 1.0;
+    } else if (widget.collapsed) {
+      unawaited(_controller.reverse());
+    } else {
+      unawaited(_controller.forward());
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      child: widget.child,
+      builder: (context, child) {
+        final raw = _controller.value;
+        if (raw <= 0.001 && widget.collapsed) {
+          return const SizedBox.shrink();
+        }
+        final curved = widget.collapsed
+            ? Curves.easeInOutCubic.transform(raw)
+            : Curves.easeOutCubic.transform(raw);
+        final opacity = (0.45 + 0.55 * curved).clamp(0.0, 1.0);
+        return ClipRect(
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            widthFactor: curved.clamp(0.0, 1.0),
+            child: Opacity(opacity: opacity, child: child),
+          ),
+        );
+      },
     );
   }
 }

@@ -34,7 +34,7 @@ void main() {
   int versionOf(Database db) =>
       db.select('PRAGMA user_version').first.values.first as int;
 
-  for (final v in [0, 1, 2, 3]) {
+  for (final v in [0, 1, 2, 3, 4]) {
     test('a v$v database opens and upgrades to latest', () {
       final db = openLibraryDatabase(dbAt(v));
       ensureLibrarySchema(db);
@@ -42,6 +42,12 @@ void main() {
       expect(
         db.select("SELECT 1 FROM sqlite_master WHERE name = 'files'"),
         isNotEmpty,
+      );
+      expect(
+        db
+            .select('PRAGMA table_info(file_local)')
+            .any((r) => r['name'] == 'is_custom_thumb'),
+        isTrue,
       );
       db.close();
     });
@@ -58,8 +64,21 @@ void main() {
     db.close();
   });
 
-  test('a v3-shaped database with a lost version opens as is', () {
+  test('a v3-shaped database with a lost version upgrades to v4', () {
     final db = openLibraryDatabase(dbAt(3, dropVersion: true));
+    ensureLibrarySchema(db);
+    expect(versionOf(db), latestLibrarySchemaVersion);
+    expect(
+      db
+          .select('PRAGMA table_info(file_local)')
+          .any((r) => r['name'] == 'is_custom_thumb'),
+      isTrue,
+    );
+    db.close();
+  });
+
+  test('a v4-shaped database with a lost version opens as is', () {
+    final db = openLibraryDatabase(dbAt(4, dropVersion: true));
     ensureLibrarySchema(db);
     expect(versionOf(db), latestLibrarySchemaVersion);
     db.close();

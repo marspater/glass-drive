@@ -56,14 +56,20 @@ bool _isGoogleHttps(Uri uri) =>
 /// One GET of [url]. A whole image ([isValidThumbnailBytes]) is written to
 /// `<fileId>.jpg` through a temp file and rename, so readers never see a
 /// partial file. Returns 200 when written, 0 for a 200 that was not one, 429 for any rate-limit
-/// answer, 400 without a request for a URL off Google, else the HTTP status.
-/// Network errors are thrown.
+/// answer, 400 without a request for a URL off Google, 304 when [guardDb]
+/// refused the write, else the HTTP status. Network errors are thrown.
+///
+/// With [guardDb] the custom-thumbnail check and the rename run under one
+/// write lock, which the picker also holds while it writes its JPEG and lock,
+/// so a pick made while HTTP was in flight is never overwritten, from any
+/// isolate.
 Future<int> fetchThumbnailOnce({
   required http.Client client,
   required String token,
   required String url,
   required String thumbsDirPath,
   required String fileId,
+  Database? guardDb,
 }) async {
   final uri = Uri.tryParse(url);
   if (uri == null || !_isGoogleHttps(uri)) return 400;
@@ -84,7 +90,42 @@ Future<int> fetchThumbnailOnce({
   final tmp = File(p.join(thumbsDirPath, '.$fileId.jpg.tmp'));
   try {
     await tmp.writeAsBytes(resp.bodyBytes);
-    await tmp.rename(p.join(thumbsDirPath, '$fileId.jpg'));
+    final dest = p.join(thumbsDirPath, '$fileId.jpg');
+    var renamed = false;
+    bool commit() {
+      if (guardDb != null &&
+          !mayReplaceThumbnail(guardDb, thumbsDirPath, fileId)) {
+        return false;
+      }
+      tmp.renameSync(dest);
+      renamed = true;
+      return true;
+    }
+
+    bool guardedCommit(Database db) {
+      renamed = false;
+      try {
+        return inImmediateTransaction(db, commit);
+      } catch (_) {
+        // The rollback restored any lock it released, but not the rename:
+        // take the bytes back, or a retry would see this download as the
+        // user's pick behind a lock and refuse it.
+        if (renamed) File(dest).renameSync(tmp.path);
+        rethrow;
+      }
+    }
+
+    final committed = guardDb == null
+        ? commit()
+        : withSqliteBusyRetry(() => guardedCommit(guardDb));
+    if (!committed) {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync();
+      } on FileSystemException {
+        // Ignore cleanup error.
+      }
+      return 304;
+    }
   } catch (_) {
     try {
       if (tmp.existsSync()) tmp.deleteSync();
@@ -96,15 +137,58 @@ Future<int> fetchThumbnailOnce({
   return 200;
 }
 
+/// Whether [fileId] carries the custom-thumbnail lock in [db].
+bool customThumbLocked(Database db, String fileId) {
+  final row = withSqliteBusyRetry(
+    () => db.select(
+      'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
+      [fileId],
+    ),
+  ).firstOrNull;
+  return ((row?['is_custom_thumb'] as int?) ?? 0) != 0;
+}
+
+/// Inside a write transaction: whether a download may replace [fileId]'s
+/// JPEG. A lock whose file is gone is released first.
+bool mayReplaceThumbnail(Database db, String thumbsDirPath, String fileId) =>
+    !customThumbLocked(db, fileId) ||
+    releaseLostCustomThumbs(db, thumbsDirPath, [fileId]) > 0;
+
+/// Drops the custom-thumbnail lock of each of [fileIds] whose `<id>.jpg` is
+/// gone, so the download that replaces it is not taken for the user's pick.
+/// Run it inside a write transaction: the picker writes its JPEG and lock in
+/// one, so a file missing here belongs to no pick that has committed.
+int releaseLostCustomThumbs(
+  Database db,
+  String thumbsDirPath,
+  Iterable<String> fileIds,
+) {
+  var released = 0;
+  for (final id in fileIds) {
+    final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
+    if (thumb.existsSync() && thumb.lengthSync() > 200) continue;
+    db.execute(
+      // The score and phash described the lost pick, not the next download.
+      'UPDATE file_local SET is_custom_thumb = 0, thumb_score = NULL, '
+      'phash = NULL WHERE file_id = ? AND is_custom_thumb = 1',
+      [id],
+    );
+    released += db.updatedRows;
+  }
+  return released;
+}
+
 /// The sync isolate's own fetch (used when thumbnails are not task-centre
 /// work): retries 401 once with a fresh token, and 403, 429, 5xx and network
-/// errors twice with backoff. True when `<fileId>.jpg` was written.
+/// errors twice with backoff. True when `<fileId>.jpg` was written; false
+/// too when [guardDb] refused the write (see [fetchThumbnailOnce]).
 Future<bool> downloadThumbnail({
   required http.Client client,
   required GoogleTokenManager tokenMgr,
   required String thumbsDirPath,
   required String fileId,
   required String thumbnailLink,
+  Database? guardDb,
 }) async {
   final rng = math.Random();
   for (final url in thumbnailUrls(thumbnailLink)) {
@@ -116,8 +200,10 @@ Future<bool> downloadThumbnail({
           url: url,
           thumbsDirPath: thumbsDirPath,
           fileId: fileId,
+          guardDb: guardDb,
         );
         if (status == 200) return true;
+        if (status == 304) return false;
         if (status == 401 && attempt == 0) continue;
         if ((status == 403 || status == 429 || status >= 500) && attempt < 2) {
           final delayMs = (600 * (1 << attempt)) + rng.nextInt(250);
@@ -177,6 +263,22 @@ class ThumbnailRunner implements TaskRunner {
   @override
   String get kind => thumbnailKind;
 
+  /// Whether [id] shows the user's custom thumbnail. A lock whose JPEG is
+  /// gone is released here, so this run's download records normally.
+  bool _hasProtectedCustomThumb(String id) {
+    final conn = _conn();
+    if (!customThumbLocked(conn, id)) return false;
+    final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
+    if (thumb.existsSync() && thumb.lengthSync() > 200) return true;
+    withSqliteBusyRetry(
+      () => inImmediateTransaction(
+        conn,
+        () => releaseLostCustomThumbs(conn, thumbsDirPath, [id]),
+      ),
+    );
+    return false;
+  }
+
   @override
   Future<void> run(TaskRecord t, TaskContext ctx) async {
     final id = t.args['fileId']! as String;
@@ -184,6 +286,8 @@ class ThumbnailRunner implements TaskRunner {
     var modTime = (t.args['modTime'] as String?) ?? '';
     final fromArgs = link.isNotEmpty;
     try {
+      // Never overwrite a user-chosen custom thumbnail that is present on disk.
+      if (_hasProtectedCustomThumb(id)) return;
       if (!fromArgs) {
         final row = _conn().select(
           'SELECT f.modified_time AS m, l.thumb_status AS s FROM files f '
@@ -196,6 +300,7 @@ class ThumbnailRunner implements TaskRunner {
         link = await _link(id, modTime);
         if (link.isEmpty) return _record(id, 'none', '');
       }
+      if (_hasProtectedCustomThumb(id)) return;
       var status = await _fetchAll(id, link, ctx);
       // A link queued a long time ago may have expired: ask for a fresh one.
       if (fromArgs && (status == 403 || status == 404)) {
@@ -203,7 +308,11 @@ class ThumbnailRunner implements TaskRunner {
         if (link.isEmpty) return _record(id, 'none', '');
         status = await _fetchAll(id, link, ctx);
       }
+      if (status == 304) {
+        return;
+      }
       if (status == 200) {
+        if (_hasProtectedCustomThumb(id)) return;
         _record(id, 'ok', modTime);
         onLanded?.call(id);
         return;
@@ -246,9 +355,10 @@ class ThumbnailRunner implements TaskRunner {
           url: url,
           thumbsDirPath: thumbsDirPath,
           fileId: id,
+          guardDb: _conn(),
         ),
       );
-      if (status == 200) return 200;
+      if (status == 200 || status == 304) return status;
     }
     return status;
   }
@@ -259,10 +369,11 @@ class ThumbnailRunner implements TaskRunner {
     final status = await _send((token) async {
       final resp = await _client
           .get(
-            Uri.https('www.googleapis.com', '/drive/v3/files/$id', {
-              'fields': 'thumbnailLink',
-              'supportsAllDrives': 'true',
-            }),
+            Uri.https(
+              'www.googleapis.com',
+              '/drive/v3/files/${Uri.encodeComponent(id)}',
+              {'fields': 'thumbnailLink', 'supportsAllDrives': 'true'},
+            ),
             headers: <String, String>{'Authorization': 'Bearer $token'},
           )
           .timeout(const Duration(seconds: 30));
@@ -277,8 +388,15 @@ class ThumbnailRunner implements TaskRunner {
       if (status != 401) _record(id, 'failed', modTime);
       throw TaskError('Drive files.get failed ($status)');
     }
-    final json = jsonDecode(body!) as Map<String, dynamic>;
-    return (json['thumbnailLink'] as String?) ?? '';
+    try {
+      return switch (jsonDecode(body ?? '')) {
+        {'thumbnailLink': final String link} => link,
+        Map<String, dynamic>() => '',
+        _ => throw const FormatException('Expected JSON object'),
+      };
+    } on FormatException catch (e) {
+      throw TaskError('Drive files.get invalid JSON: ${e.message}');
+    }
   }
 
   /// Sends through the read gate with a bearer token, retrying a 401 once
@@ -341,7 +459,17 @@ class ThumbnailRunner implements TaskRunner {
 
   Database _conn() {
     if (_closed) throw const TaskError('Closed');
-    return _db ??= openLibraryDatabase(dbPath);
+    final existing = _db;
+    if (existing != null) return existing;
+    final opened = openLibraryDatabase(dbPath);
+    try {
+      // A restored task can run before the app's own migration succeeded.
+      ensureLibrarySchema(opened);
+    } catch (_) {
+      opened.close();
+      rethrow;
+    }
+    return _db = opened;
   }
 
   void _record(String id, String status, String modTime) {
