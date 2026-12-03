@@ -483,6 +483,38 @@ class _GlassFileArtworkPainter extends CustomPainter {
     }
   }
 
+  static const _documentCard = _CardSpec(0.72, 0.56, 0.78, 4.0, 0.11);
+  static const _spreadsheetCard = _CardSpec(0.68, 0.56, 1.18, 4.0, 0.10);
+  static const _slideDeckCard = _CardSpec(0.62, 0.48, 1.48, 4.0, 0.11);
+  static const _formCard = _CardSpec(0.72, 0.56, 0.82, 4.0, 0.11);
+  static const _waveformCard = _CardSpec(0.60, 0.48, 1.44, 6.0, 0.16);
+  static const _archiveCard = _CardSpec(0.68, 0.52, 0.92, 5.0, 0.14);
+  static const _codeCard = _CardSpec(0.64, 0.50, 1.40, 5.0, 0.12);
+  static const _drawingCard = _CardSpec(0.64, 0.50, 1.32, 5.0, 0.12);
+  static const _imageCard = _CardSpec(0.64, 0.50, 1.36, 5.0, 0.12);
+
+  /// Paints the frosted card for [spec], centred in [size].
+  RRect _paintCard(
+    Canvas canvas,
+    Size size,
+    Color primary,
+    Color secondary,
+    _CardSpec spec,
+  ) {
+    final h = math.min(
+      size.height * spec.maxHeight,
+      size.width * spec.maxWidth,
+    );
+    final w = h * spec.aspect;
+    final rect = Rect.fromCenter(
+      center: size.center(Offset.zero),
+      width: w,
+      height: h,
+    );
+    final radius = math.max(spec.minRadius, math.min(w, h) * spec.radiusFrac);
+    return _paintFrostedCard(canvas, rect, primary, secondary, radius: radius);
+  }
+
   RRect _paintFrostedCard(
     Canvas canvas,
     Rect cardRect,
@@ -554,15 +586,11 @@ class _GlassFileArtworkPainter extends CustomPainter {
     Color secondary, {
     required bool isPdf,
   }) {
-    final h = math.min(size.height * 0.72, size.width * 0.56);
-    final w = h * 0.78;
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.5),
-      width: w,
-      height: h,
-    );
-    final r = math.max(4.0, w * 0.11);
-    _paintFrostedCard(canvas, rect, primary, secondary, radius: r);
+    final card = _paintCard(canvas, size, primary, secondary, _documentCard);
+    final rect = card.outerRect;
+    final h = rect.height;
+    final w = rect.width;
+    final r = card.tlRadiusX;
 
     // Top accent bar / header ribbon
     final padX = w * 0.14;
@@ -671,15 +699,10 @@ class _GlassFileArtworkPainter extends CustomPainter {
     Color primary,
     Color secondary,
   ) {
-    final h = math.min(size.height * 0.68, size.width * 0.56);
-    final w = h * 1.18;
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.5),
-      width: w,
-      height: h,
-    );
-    final r = math.max(4.0, h * 0.10);
-    _paintFrostedCard(canvas, rect, primary, secondary, radius: r);
+    final card = _paintCard(canvas, size, primary, secondary, _spreadsheetCard);
+    final rect = card.outerRect;
+    final h = rect.height;
+    final r = card.tlRadiusX;
 
     final pad = h * 0.12;
     final gridRect = rect.deflate(pad);
@@ -741,15 +764,10 @@ class _GlassFileArtworkPainter extends CustomPainter {
     Color primary,
     Color secondary,
   ) {
-    final h = math.min(size.height * 0.62, size.width * 0.48);
-    final w = h * 1.48;
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.5),
-      width: w,
-      height: h,
-    );
-    final r = math.max(4.0, h * 0.11);
-    _paintFrostedCard(canvas, rect, primary, secondary, radius: r);
+    final card = _paintCard(canvas, size, primary, secondary, _slideDeckCard);
+    final rect = card.outerRect;
+    final h = rect.height;
+    final r = card.tlRadiusX;
 
     final pad = h * 0.14;
     final inner = rect.deflate(pad);
@@ -829,15 +847,11 @@ class _GlassFileArtworkPainter extends CustomPainter {
     Color primary,
     Color secondary,
   ) {
-    final h = math.min(size.height * 0.72, size.width * 0.56);
-    final w = h * 0.82;
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.5),
-      width: w,
-      height: h,
-    );
-    final r = math.max(4.0, w * 0.11);
-    _paintFrostedCard(canvas, rect, primary, secondary, radius: r);
+    final card = _paintCard(canvas, size, primary, secondary, _formCard);
+    final rect = card.outerRect;
+    final h = rect.height;
+    final w = rect.width;
+    final r = card.tlRadiusX;
 
     // Top purple stripe
     canvas.drawRRect(
@@ -884,20 +898,10 @@ class _GlassFileArtworkPainter extends CustomPainter {
     Color primary,
     Color secondary,
   ) {
-    final h = math.min(size.height * 0.60, size.width * 0.48);
-    final w = h * 1.44;
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.5),
-      width: w,
-      height: h,
-    );
-    _paintFrostedCard(
-      canvas,
-      rect,
-      primary,
-      secondary,
-      radius: math.max(6.0, h * 0.16),
-    );
+    final card = _paintCard(canvas, size, primary, secondary, _waveformCard);
+    final rect = card.outerRect;
+    final h = rect.height;
+    final w = rect.width;
 
     const heights = <double>[
       0.24,
@@ -933,20 +937,10 @@ class _GlassFileArtworkPainter extends CustomPainter {
   }
 
   void _paintArchive(Canvas canvas, Size size, Color primary, Color secondary) {
-    final h = math.min(size.height * 0.68, size.width * 0.52);
-    final w = h * 0.92;
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.5),
-      width: w,
-      height: h,
-    );
-    _paintFrostedCard(
-      canvas,
-      rect,
-      primary,
-      secondary,
-      radius: math.max(5.0, w * 0.14),
-    );
+    final card = _paintCard(canvas, size, primary, secondary, _archiveCard);
+    final rect = card.outerRect;
+    final h = rect.height;
+    final w = rect.width;
 
     // Vertical zipper seam down the middle
     final cx = rect.center.dx;
@@ -987,20 +981,9 @@ class _GlassFileArtworkPainter extends CustomPainter {
     Color primary,
     Color secondary,
   ) {
-    final h = math.min(size.height * 0.64, size.width * 0.50);
-    final w = h * 1.40;
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.5),
-      width: w,
-      height: h,
-    );
-    _paintFrostedCard(
-      canvas,
-      rect,
-      primary,
-      secondary,
-      radius: math.max(5.0, h * 0.12),
-    );
+    final card = _paintCard(canvas, size, primary, secondary, _codeCard);
+    final rect = card.outerRect;
+    final h = rect.height;
 
     final pad = h * 0.14;
     final inner = rect.deflate(pad);
@@ -1047,20 +1030,10 @@ class _GlassFileArtworkPainter extends CustomPainter {
     Color primary,
     Color secondary,
   ) {
-    final h = math.min(size.height * 0.64, size.width * 0.50);
-    final w = h * 1.32;
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.5),
-      width: w,
-      height: h,
-    );
-    _paintFrostedCard(
-      canvas,
-      rect,
-      primary,
-      secondary,
-      radius: math.max(5.0, h * 0.12),
-    );
+    final card = _paintCard(canvas, size, primary, secondary, _drawingCard);
+    final rect = card.outerRect;
+    final h = rect.height;
+    final w = rect.width;
 
     // Overlapping translucent geometric shapes
     canvas.drawCircle(
@@ -1082,20 +1055,9 @@ class _GlassFileArtworkPainter extends CustomPainter {
     Color primary,
     Color secondary,
   ) {
-    final h = math.min(size.height * 0.64, size.width * 0.50);
-    final w = h * 1.36;
-    final rect = Rect.fromCenter(
-      center: Offset(size.width * 0.5, size.height * 0.5),
-      width: w,
-      height: h,
-    );
-    _paintFrostedCard(
-      canvas,
-      rect,
-      primary,
-      secondary,
-      radius: math.max(5.0, h * 0.12),
-    );
+    final card = _paintCard(canvas, size, primary, secondary, _imageCard);
+    final rect = card.outerRect;
+    final h = rect.height;
 
     final inner = rect.deflate(h * 0.13);
     // Sun disc
@@ -1134,4 +1096,23 @@ class _GlassFileArtworkPainter extends CustomPainter {
       old.isDark != isDark ||
       old.spec.kind != spec.kind ||
       old.spec.primary != spec.primary;
+}
+
+/// Card geometry: height is the smaller of [maxHeight] × size.height and
+/// [maxWidth] × size.width, width is height × [aspect], and the corner radius
+/// is [radiusFrac] of the short side but never below [minRadius].
+class _CardSpec {
+  const _CardSpec(
+    this.maxHeight,
+    this.maxWidth,
+    this.aspect,
+    this.minRadius,
+    this.radiusFrac,
+  );
+
+  final double maxHeight;
+  final double maxWidth;
+  final double aspect;
+  final double minRadius;
+  final double radiusFrac;
 }
