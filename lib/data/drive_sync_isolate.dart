@@ -472,6 +472,10 @@ Future<SyncStatus> runDriveSync({
             thumbsDirPath: thumbsDirPath,
             fileId: task.id,
             thumbnailLink: task.link,
+            // shortcut: a pick landing between this check and the rename is
+            // overwritten. Only the no-task-centre fallback runs this; hold
+            // both renames under BEGIN IMMEDIATE if it becomes the main path.
+            canCommit: () => !customThumbLocked(db, task.id),
           );
           if (ok) {
             batchUpdates.add((task.id, 'ok', task.modTime));
@@ -598,7 +602,8 @@ class _Sync {
           deleteMissing(db, 'folders', folders.keys) +
           upsertFiles(db, batch.rows) +
           deleteMissing(db, 'files', fileIds) +
-          upsertThumbStates(db, batch.thumbStates);
+          upsertThumbStates(db, batch.thumbStates) +
+          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom);
       upsertMeta(db, {
         'root_id': rootId,
         'changes_token': startToken,
@@ -679,7 +684,8 @@ class _Sync {
           deleteIds(db, 'files', removed) +
           deleteIds(db, 'folders', removed) +
           upsertFiles(db, batch.rows) +
-          upsertThumbStates(db, batch.thumbStates);
+          upsertThumbStates(db, batch.thumbStates) +
+          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom);
       if (foldersChanged) {
         // Drive sends no changes for the contents of a renamed/moved folder.
         n +=
@@ -746,6 +752,7 @@ class _Sync {
     List<Map<String, Object?>> rows,
     List<(String, String, String?)> thumbStates,
     List<_ThumbTask> tasks,
+    List<String> lostCustom,
   })
   _prepareFiles(List<Map<String, dynamic>> raw, _Resolver resolve) {
     final prev = <String, (String, String, bool)>{
@@ -763,6 +770,9 @@ class _Sync {
       rows: <Map<String, Object?>>[],
       thumbStates: <(String, String, String?)>[],
       tasks: <_ThumbTask>[],
+      // Custom picks whose JPEG is gone: their lock must not pass to the
+      // replacement this run downloads.
+      lostCustom: <String>[],
     );
     for (final f in raw) {
       final row = _fileRow(f, resolve);
@@ -774,6 +784,7 @@ class _Sync {
       final (prevStatus, prevMod, isCustom) =
           prev[id] ?? const ('pending', '', false);
       batch.rows.add(row);
+      if (isCustom && !hasLocal) batch.lostCustom.add(id);
       if (hasLocal && (isCustom || prevMod == modTime || link.isEmpty)) {
         batch.thumbStates.add((id, 'ok', prevMod));
       } else if (link.isEmpty) {

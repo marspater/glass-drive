@@ -171,6 +171,8 @@ class VideoStreamPrewarmer {
   void schedule({required DriveFile video, required String mountDir}) {
     _debounceTimer?.cancel();
     _debounceTimer = null;
+    // A newer selection supersedes one still queued behind the running pass.
+    _pending = null;
     if (_disposed || !_enabled) return;
     if (!video.inMyDrive || !video.isVideo || video.relPath.isEmpty) return;
     if (mountDir.isEmpty) return;

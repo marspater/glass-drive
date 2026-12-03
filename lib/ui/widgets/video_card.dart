@@ -24,10 +24,10 @@ import 'thumbnail_image.dart';
 /// focus/selection ring, native macOS NSMenu right-click context menu with Open
 /// With submenu, drag-out to Finder for mounted files, and full VoiceOver /
 /// keyboard-only accessibility.
-/// Perf-session variant (`--dart-define=GD_PERF_NO_SHADOW=1`): no card shadows.
+/// Perf-session variant (`--dart-define=GD_PERF_NO_SHADOW=true`): no card shadows.
 const bool _perfNoShadow = bool.fromEnvironment('GD_PERF_NO_SHADOW');
 
-/// Perf-session variant (`--dart-define=GD_PERF_NO_FROST=1`): skips backdrop
+/// Perf-session variant (`--dart-define=GD_PERF_NO_FROST=true`): skips backdrop
 /// shader/frost filters so runs can isolate their cost.
 const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
 
@@ -55,6 +55,7 @@ class FileMenuSpec {
     this.onFixThumbnail,
     this.onMoveTo,
     this.onTrash,
+    this.onContextSelect,
   });
 
   final DriveFile video;
@@ -77,6 +78,10 @@ class FileMenuSpec {
   final VoidCallback? onFixThumbnail;
   final VoidCallback? onMoveTo;
   final VoidCallback? onTrash;
+
+  /// Selects only this item, ignoring held modifiers, before the menu opens
+  /// on an unselected one; null uses [onSelect].
+  final VoidCallback? onContextSelect;
 }
 
 /// Selects the item if needed, shows the native file menu and runs the pick.
@@ -86,7 +91,8 @@ Future<void> showFileContextMenu(
   required bool Function() isMounted,
 }) async {
   if (!widget.selected) {
-    widget.onSelect();
+    // Cmd/Shift must not add it to the selection the menu then acts on.
+    (widget.onContextSelect ?? widget.onSelect)();
   }
   final bridge = widget.hostBridge;
   if (bridge == null) return;
@@ -303,6 +309,8 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
 
   /// Selects only this card, ignoring held modifiers; used when focus lands.
   final VoidCallback? onFocusSelect;
+  @override
+  VoidCallback? get onContextSelect => onFocusSelect;
   @override
   final VoidCallback? onChooseThumbnail;
 

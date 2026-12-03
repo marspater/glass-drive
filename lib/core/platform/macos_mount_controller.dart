@@ -93,8 +93,13 @@ class MacosMountController implements MountController {
     final activeMountDir = settings.mountDir.trim().isNotEmpty
         ? settings.mountDir.trim()
         : defaultMountDir;
+    DateTime? checkedAt;
     final results = await Future.wait<dynamic>(<Future<dynamic>>[
-      _isMounted(mountDir: activeMountDir),
+      // Stamped when the check answers, not after the slower work below.
+      _isMounted(mountDir: activeMountDir).then((m) {
+        checkedAt = DateTime.now();
+        return m;
+      }),
       _computeVfsCacheBytes(),
       _isLaunchAgentLoaded(),
       _computeLocalFreeDiskBytes(),
@@ -109,7 +114,7 @@ class MacosMountController implements MountController {
 
     final mountedState = results[0] as bool?;
     final mounted = mountedState == true;
-    _lastMountedConfirmedAt = mounted ? DateTime.now() : null;
+    _lastMountedConfirmedAt = mounted ? checkedAt : null;
 
     return MountStatus(
       mounted: mounted,
@@ -1322,17 +1327,14 @@ wait "\${RCLONE_PID}"
     List<String> arguments, {
     Duration timeout = const Duration(seconds: 8),
   }) async {
-    try {
-      return await Process.run(executable, arguments).timeout(timeout);
-    } on TimeoutException {
+    final res = await runProcessWithTimeout(executable, arguments, timeout);
+    if (res == null) {
       AppLogger.instance.warn(
         'MountController',
-        'Timed out running $executable ${arguments.join(' ')}',
+        'No answer from $executable ${arguments.join(' ')}',
       );
-      return null;
-    } on ProcessException {
-      return null;
     }
+    return res;
   }
 
   /// Loads the agent if needed, then (re)starts it: it has no RunAtLoad, so
@@ -1485,5 +1487,35 @@ wait "\${RCLONE_PID}"
     ]);
     if (res == null) return null;
     return res.exitCode == 0;
+  }
+}
+
+/// Runs [executable] like [Process.run], but kills it when it outlives
+/// [timeout] so a command stalled on a dead mount cannot pile up behind
+/// later polls. Null on timeout or when it cannot start. Never waits for the
+/// killed process: one stuck in an NFS call may not exit at all.
+@visibleForTesting
+Future<ProcessResult?> runProcessWithTimeout(
+  String executable,
+  List<String> arguments,
+  Duration timeout,
+) async {
+  final Process proc;
+  try {
+    proc = await Process.start(executable, arguments);
+  } on ProcessException {
+    return null;
+  }
+  // Read both pipes from the start, so a chatty process never blocks on a full one.
+  final out = proc.stdout.transform(systemEncoding.decoder).join();
+  final err = proc.stderr.transform(systemEncoding.decoder).join();
+  try {
+    final code = await proc.exitCode.timeout(timeout);
+    return ProcessResult(proc.pid, code, await out, await err);
+  } on TimeoutException {
+    proc.kill(ProcessSignal.sigkill);
+    out.ignore();
+    err.ignore();
+    return null;
   }
 }

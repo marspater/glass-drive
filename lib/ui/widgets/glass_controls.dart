@@ -2060,6 +2060,19 @@ class _GlassFavoriteHeartState extends State<GlassFavoriteHeart>
   bool _animatingRemove = false;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduce Motion switched on mid-pop: settle at once.
+    if (MotionScope.isReduced(context) && (_animatingAdd || _animatingRemove)) {
+      _animatingAdd = false;
+      _animatingRemove = false;
+      _controller
+        ..stop()
+        ..value = 0.0;
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant GlassFavoriteHeart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.starred == widget.starred) return;

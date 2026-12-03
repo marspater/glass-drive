@@ -49,6 +49,28 @@ void main() {
 
   const all = FileQuery(scope: LibraryScope.allFiles, recursive: true);
 
+  test('same-named sibling folders keep their own totals', () {
+    // Drive allows two "Trips" in one folder; both get rel_path 'Trips'.
+    lib.database.execute('''
+      INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, modified_time, trashed) VALUES
+      ('t1', 'Trips', 'root', 'Trips', 1, '2026-01-01T00:00:00Z', 0),
+      ('t2', 'Trips', 'root', 'Trips', 1, '2026-01-01T00:00:00Z', 0),
+      ('t2_in', 'Inner', 't2', 'Trips/Inner', 1, '2026-01-01T00:00:00Z', 0)
+    ''');
+    lib.database.execute('''
+      INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time, trashed) VALUES
+      ('t1_a', 'x.mp4', 't1', 'Trips/x.mp4', 1, 'video/mp4', 100, '2026-11-20T10:00:00Z', 0),
+      ('t2_a', 'y.mp4', 't2', 'Trips/y.mp4', 1, 'video/mp4', 200, '2026-11-20T10:00:00Z', 0),
+      ('t2_b', 'z.mp4', 't2_in', 'Trips/Inner/z.mp4', 1, 'video/mp4', 50, '2026-11-20T10:00:00Z', 0)
+    ''');
+    final root = lib.queryFiles(const FileQuery(scope: LibraryScope.allFiles));
+    final byId = {for (final s in root.subfolders) s.id: s};
+    expect(byId['t1']!.totalBytes, 100);
+    expect(byId['t1']!.videoCount, 1);
+    expect(byId['t2']!.totalBytes, 250);
+    expect(byId['t2']!.videoCount, 2);
+  });
+
   test('kind filter', () {
     expect(ids(all.copyWith(kind: FileKindFilter.videos)), ['vid']);
     expect(ids(all.copyWith(kind: FileKindFilter.images)), ['img']);

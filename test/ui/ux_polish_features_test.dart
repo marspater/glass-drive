@@ -644,6 +644,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(env.controller.query.searchQuery, 'fav');
 
+        // Watched and Unwatched exclude each other.
+        await tester.tap(find.byKey(const Key('search_chip_Watched')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('search_chip_Unwatched')));
+        await tester.pumpAndSettle();
+        expect(env.controller.query.searchQuery, 'fav unwatched');
+
         await tester.tap(find.byKey(const Key('search_clear_filters_button')));
         await tester.pumpAndSettle();
         expect(env.controller.query.searchQuery, isEmpty);

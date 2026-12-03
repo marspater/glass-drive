@@ -113,6 +113,11 @@ const List<_QuickFilterChipSpec> _kQuickFilterChips = <_QuickFilterChipSpec>[
   ),
 ];
 
+const Map<String, String> _kOppositeTokens = <String, String>{
+  'watched': 'unwatched',
+  'unwatched': 'watched',
+};
+
 /// Sleek Liquid Glass smart search popover (`GlassVariant.popover`) anchored
 /// below the toolbar search pill when search is focused (`⌘F`).
 ///
@@ -150,6 +155,11 @@ class SearchPopover extends StatelessWidget {
     if (idx >= 0) {
       parts.removeAt(idx);
     } else {
+      // The parser keeps only the last watched state: never show both on.
+      final opposite = _kOppositeTokens[token.toLowerCase()];
+      if (opposite != null) {
+        parts.removeWhere((p) => p.toLowerCase() == opposite);
+      }
       parts.add(token);
     }
     final next = parts.join(' ');

@@ -474,21 +474,28 @@ class LibraryDatabase {
               [targetFolder],
             );
             if (subRows.isNotEmpty) {
-              // One query per kind instead of two per subfolder; a file counts
-              // when it is a direct child or its rel_path sits under the folder.
+              // One query per kind instead of two per subfolder. Each tree is
+              // walked by parent id, not rel_path prefix: same-named siblings
+              // share a rel_path. UNION stops at a parent cycle. A file whose
+              // parent has no folders row still counts by its rel_path.
+              const subtree =
+                  'WITH RECURSIVE sub(sf_id, id, rp) AS ('
+                  "SELECT id, id, COALESCE(rel_path, '') FROM folders "
+                  'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 '
+                  'UNION SELECT sub.sf_id, c.id, sub.rp FROM folders c '
+                  'JOIN sub ON c.parent_id = sub.id) ';
               const subtreeJoin =
-                  'folders sf JOIN files f ON (f.parent_id = sf.id OR '
-                  "(f.rel_path != '' AND "
-                  "instr(f.rel_path, COALESCE(sf.rel_path, '') || '/') = 1))";
-              const subfolderWhere =
-                  'sf.parent_id = ? AND sf.in_my_drive = 1 AND sf.trashed = 0 '
-                  'AND f.in_my_drive = 1';
+                  'sub JOIN files f ON (f.parent_id = sub.id OR '
+                  "(sub.id = sub.sf_id AND f.rel_path != '' AND "
+                  "instr(f.rel_path, sub.rp || '/') = 1 AND NOT EXISTS "
+                  '(SELECT 1 FROM folders o WHERE o.id = f.parent_id)))';
+              const subfolderWhere = 'f.in_my_drive = 1';
               final countBySubfolder = <String, int>{};
               final bytesBySubfolder = <String, int>{};
               for (final r in db.select(
-                'SELECT sf.id AS sf_id, COUNT(f.id) AS c, '
+                '${subtree}SELECT sub.sf_id AS sf_id, COUNT(f.id) AS c, '
                 'COALESCE(SUM(f.size), 0) AS total_bytes FROM $subtreeJoin '
-                'WHERE $subfolderWhere AND $live GROUP BY sf.id',
+                'WHERE $subfolderWhere AND $live GROUP BY sub.sf_id',
                 [targetFolder],
               )) {
                 final sfId = r['sf_id'] as String;
@@ -498,9 +505,9 @@ class LibraryDatabase {
 
               final previewsBySubfolder = <String, List<String>>{};
               for (final r in db.select(
-                'SELECT sf_id, file_id FROM ('
-                'SELECT sf.id AS sf_id, f.id AS file_id, ROW_NUMBER() OVER '
-                '(PARTITION BY sf.id ORDER BY f.modified_time DESC) AS rn '
+                '${subtree}SELECT sf_id, file_id FROM ('
+                'SELECT sub.sf_id AS sf_id, f.id AS file_id, ROW_NUMBER() OVER '
+                '(PARTITION BY sub.sf_id ORDER BY f.modified_time DESC) AS rn '
                 'FROM $subtreeJoin LEFT JOIN file_local l ON l.file_id = f.id '
                 "WHERE $subfolderWhere AND $live AND $_thumbStatus = 'ok'"
                 ') WHERE rn <= 4 ORDER BY sf_id, rn',

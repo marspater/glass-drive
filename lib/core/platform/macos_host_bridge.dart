@@ -13,7 +13,7 @@ import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';
 import 'liquid_glass.dart';
 
-/// Perf-session variant (`--dart-define=GD_PERF_NO_FROST=1`): drops the
+/// Perf-session variant (`--dart-define=GD_PERF_NO_FROST=true`): drops the
 /// Impeller BackdropFilter frost so one run can measure its cost.
 const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
 

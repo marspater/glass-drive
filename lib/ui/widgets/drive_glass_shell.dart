@@ -937,7 +937,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onShare: id == null || !c.canShare
           ? null
           : () => setState(() => _shareId = id),
-      onDownload: id == null ? null : () => unawaited(c.downloadItem(id)),
+      // A folder from sidebar Get Info may not be in the current results,
+      // where downloadItem looks.
+      onDownload: id == null
+          ? null
+          : () => unawaited(
+              folder != null ? c.downloadFolder(folder) : c.downloadItem(id),
+            ),
       onMoveTo: inTrash || c.fileOps == null
           ? null
           : () => setState(() {

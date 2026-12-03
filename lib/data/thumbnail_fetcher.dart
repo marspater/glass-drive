@@ -107,15 +107,52 @@ Future<int> fetchThumbnailOnce({
   return 200;
 }
 
+/// Whether [fileId] carries the custom-thumbnail lock in [db].
+bool customThumbLocked(Database db, String fileId) {
+  final row = withSqliteBusyRetry(
+    () => db.select(
+      'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
+      [fileId],
+    ),
+  ).firstOrNull;
+  return ((row?['is_custom_thumb'] as int?) ?? 0) != 0;
+}
+
+/// Drops the custom-thumbnail lock of each of [fileIds] whose `<id>.jpg` is
+/// gone, so the download that replaces it is not taken for the user's pick.
+/// Run it inside a write transaction: the picker renames its JPEG before it
+/// sets the lock, so a file still missing here belongs to no pick that can
+/// commit first, and a pick that lands later sets the lock again after us.
+int releaseLostCustomThumbs(
+  Database db,
+  String thumbsDirPath,
+  Iterable<String> fileIds,
+) {
+  var released = 0;
+  for (final id in fileIds) {
+    final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
+    if (thumb.existsSync() && thumb.lengthSync() > 200) continue;
+    db.execute(
+      'UPDATE file_local SET is_custom_thumb = 0 '
+      'WHERE file_id = ? AND is_custom_thumb = 1',
+      [id],
+    );
+    released += db.updatedRows;
+  }
+  return released;
+}
+
 /// The sync isolate's own fetch (used when thumbnails are not task-centre
 /// work): retries 401 once with a fresh token, and 403, 429, 5xx and network
-/// errors twice with backoff. True when `<fileId>.jpg` was written.
+/// errors twice with backoff. True when `<fileId>.jpg` was written; false
+/// too when [canCommit] refused the write.
 Future<bool> downloadThumbnail({
   required http.Client client,
   required GoogleTokenManager tokenMgr,
   required String thumbsDirPath,
   required String fileId,
   required String thumbnailLink,
+  bool Function()? canCommit,
 }) async {
   final rng = math.Random();
   for (final url in thumbnailUrls(thumbnailLink)) {
@@ -127,8 +164,10 @@ Future<bool> downloadThumbnail({
           url: url,
           thumbsDirPath: thumbsDirPath,
           fileId: fileId,
+          canCommit: canCommit,
         );
         if (status == 200) return true;
+        if (status == 304) return false;
         if (status == 401 && attempt == 0) continue;
         if ((status == 403 || status == 429 || status >= 500) && attempt < 2) {
           final delayMs = (600 * (1 << attempt)) + rng.nextInt(250);
@@ -188,16 +227,20 @@ class ThumbnailRunner implements TaskRunner {
   @override
   String get kind => thumbnailKind;
 
+  /// Whether [id] shows the user's custom thumbnail. A lock whose JPEG is
+  /// gone is released here, so this run's download records normally.
   bool _hasProtectedCustomThumb(String id) {
-    final row = withSqliteBusyRetry(
-      () => _conn().select(
-        'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
-        [id],
-      ),
-    ).firstOrNull;
-    if (((row?['is_custom_thumb'] as int?) ?? 0) == 0) return false;
+    final conn = _conn();
+    if (!customThumbLocked(conn, id)) return false;
     final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
-    return thumb.existsSync() && thumb.lengthSync() > 200;
+    if (thumb.existsSync() && thumb.lengthSync() > 200) return true;
+    withSqliteBusyRetry(
+      () => inImmediateTransaction(
+        conn,
+        () => releaseLostCustomThumbs(conn, thumbsDirPath, [id]),
+      ),
+    );
+    return false;
   }
 
   @override

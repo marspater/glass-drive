@@ -812,6 +812,9 @@ class _SyncButtonState extends State<_SyncButton>
   AnimationController? _spinController;
   bool _ambientEnabled = false;
 
+  /// Looping, as opposed to idle or finishing its last turn.
+  bool _repeating = false;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -836,10 +839,13 @@ class _SyncButtonState extends State<_SyncButton>
         vsync: this,
         duration: GlassAmbientMotion.spin,
       );
-      if (!_spinController!.isAnimating) {
+      // Also replaces a last turn still finishing when a sync starts again.
+      if (!_repeating) {
+        _repeating = true;
         unawaited(_spinController!.repeat());
       }
     } else if (_spinController != null) {
+      _repeating = false;
       final remaining = (1.0 - _spinController!.value).clamp(0.0, 1.0);
       if (_ambientEnabled && remaining > 0.02 && _spinController!.isAnimating) {
         final ms = (remaining * GlassAmbientMotion.spin.inMilliseconds)
@@ -853,9 +859,7 @@ class _SyncButtonState extends State<_SyncButton>
                 curve: Curves.easeOutCubic,
               )
               .then((_) {
-                if (mounted && !widget.status.running) {
-                  _spinController?.value = 0.0;
-                }
+                if (mounted && !_repeating) _spinController?.value = 0.0;
               }),
         );
       } else {

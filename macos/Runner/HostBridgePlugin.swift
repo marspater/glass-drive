@@ -873,14 +873,10 @@ final class HostBridgePlugin: NSObject {
         }
       }
     }
-    if alreadyVerified {
-      // Caller already verified the mounted file exists; avoid a second NFS stat.
-      let appURL = Self.resolveExistingApplicationURL(atPath: appPath)
-      DispatchQueue.main.async { launchWithApp(appURL) }
-      return
-    }
+    // Both checks stat the disk, so neither may run on main. A caller that
+    // already verified the file skips the second, NFS-bound, stat.
     DispatchQueue.global(qos: .userInitiated).async {
-      let appURL = FileManager.default.fileExists(atPath: filePath)
+      let appURL = alreadyVerified || FileManager.default.fileExists(atPath: filePath)
         ? Self.resolveExistingApplicationURL(atPath: appPath)
         : nil
       DispatchQueue.main.async { launchWithApp(appURL) }

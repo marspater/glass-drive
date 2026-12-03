@@ -266,7 +266,10 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
         FolderMenuSpec(
           folder: widget.folder,
           hostBridge: widget.hostBridge,
-          onSelect: widget.selected ? null : widget.onSelect,
+          // Cmd/Shift must not add it to the selection the menu then acts on.
+          onSelect: widget.selected
+              ? null
+              : (widget.onFocusSelect ?? widget.onSelect),
           onOpen: widget.onTap,
           onOpenInNewTab: widget.onOpenInNewTab,
           onGetInfo: widget.onGetInfo,
