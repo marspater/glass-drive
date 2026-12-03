@@ -118,8 +118,8 @@ class RcloneRcClient {
   /// so only exactly `{"main":{"LogLevel":<level>}}` passes.
   static bool _isLogLevelOnly(Map<Object?, Object?> params) => switch (params) {
     {
-      'main': final Map<Object?, Object?> main &&
-          {'LogLevel': final String level},
+      'main':
+          final Map<Object?, Object?> main && {'LogLevel': final String level},
     }
         when params.length == 1 && main.length == 1 =>
       logLevels.contains(level),

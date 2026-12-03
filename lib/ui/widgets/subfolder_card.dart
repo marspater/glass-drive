@@ -67,16 +67,9 @@ Future<void> showFolderContextMenu(
   final items = <NativeMenuEntry>[
     const NativeMenuEntry(id: 'open_folder', title: 'Open Folder'),
     if (spec.onOpenInNewTab != null)
-      const NativeMenuEntry(
-        id: 'open_in_new_tab',
-        title: 'Open in New Tab',
-      ),
+      const NativeMenuEntry(id: 'open_in_new_tab', title: 'Open in New Tab'),
     if (spec.onGetInfo != null)
-      const NativeMenuEntry(
-        id: 'get_info',
-        title: 'Get Info',
-        shortcut: '⌘I',
-      ),
+      const NativeMenuEntry(id: 'get_info', title: 'Get Info', shortcut: '⌘I'),
     if (spec.onToggleGenericArt != null) ...<NativeMenuEntry>[
       const NativeMenuEntry.separator(),
       NativeMenuEntry(
@@ -827,8 +820,8 @@ class LiquidGlassFolderArt extends StatelessWidget {
         return FolderArtMotif.stackedLayers;
       }
     }
-    return FolderArtMotif
-        .values[(seed.abs() ~/ 3) % FolderArtMotif.values.length];
+    return FolderArtMotif.values[(seed.abs() ~/ 3) %
+        FolderArtMotif.values.length];
   }
 
   @override
@@ -929,24 +922,27 @@ class _LiquidGlassFolderPainter extends CustomPainter {
 
     // 3. Subtle refractive glass sheen across the canvas (3 angle variants).
     final sheenPath = switch (sheenVariant) {
-      1 => Path()
-        ..moveTo(size.width * 0.44, 0)
-        ..lineTo(size.width * 0.88, 0)
-        ..lineTo(size.width * 0.64, size.height)
-        ..lineTo(size.width * 0.24, size.height)
-        ..close(),
-      2 => Path()
-        ..moveTo(0, size.height * 0.14)
-        ..lineTo(size.width, 0)
-        ..lineTo(size.width, size.height * 0.36)
-        ..lineTo(0, size.height * 0.56)
-        ..close(),
-      _ => Path()
-        ..moveTo(size.width * 0.12, 0)
-        ..lineTo(size.width * 0.56, 0)
-        ..lineTo(size.width * 0.28, size.height)
-        ..lineTo(-size.width * 0.08, size.height)
-        ..close(),
+      1 =>
+        Path()
+          ..moveTo(size.width * 0.44, 0)
+          ..lineTo(size.width * 0.88, 0)
+          ..lineTo(size.width * 0.64, size.height)
+          ..lineTo(size.width * 0.24, size.height)
+          ..close(),
+      2 =>
+        Path()
+          ..moveTo(0, size.height * 0.14)
+          ..lineTo(size.width, 0)
+          ..lineTo(size.width, size.height * 0.36)
+          ..lineTo(0, size.height * 0.56)
+          ..close(),
+      _ =>
+        Path()
+          ..moveTo(size.width * 0.12, 0)
+          ..lineTo(size.width * 0.56, 0)
+          ..lineTo(size.width * 0.28, size.height)
+          ..lineTo(-size.width * 0.08, size.height)
+          ..close(),
     };
     canvas.drawPath(
       sheenPath,

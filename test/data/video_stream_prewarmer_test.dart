@@ -157,25 +157,28 @@ void main() {
       expect(outcome.bytesRead, 16 * 1024 + 32 * 1024);
     });
 
-    test('handles files smaller than headBytes without double-reading', () async {
-      final file = File('${tempDir.path}/tiny.mkv');
-      final payload = Uint8List(2048);
-      payload[0] = 0x1A;
-      payload[1] = 0x45;
-      payload[2] = 0xDF;
-      payload[3] = 0xA3;
-      await file.writeAsBytes(payload);
+    test(
+      'handles files smaller than headBytes without double-reading',
+      () async {
+        final file = File('${tempDir.path}/tiny.mkv');
+        final payload = Uint8List(2048);
+        payload[0] = 0x1A;
+        payload[1] = 0x45;
+        payload[2] = 0xDF;
+        payload[3] = 0xA3;
+        await file.writeAsBytes(payload);
 
-      final outcome = prewarmVideoPathSync(
-        tempDir.path,
-        'tiny.mkv',
-        headBytes: 16 * 1024,
-        tailBytes: 32 * 1024,
-      );
-      expect(outcome.warmed, isTrue);
-      expect(outcome.layout, MediaBoxLayout.indexAtEnd);
-      expect(outcome.bytesRead, 2048);
-    });
+        final outcome = prewarmVideoPathSync(
+          tempDir.path,
+          'tiny.mkv',
+          headBytes: 16 * 1024,
+          tailBytes: 32 * 1024,
+        );
+        expect(outcome.warmed, isTrue);
+        expect(outcome.layout, MediaBoxLayout.indexAtEnd);
+        expect(outcome.bytesRead, 2048);
+      },
+    );
 
     test('returns warmed=false for missing file', () {
       final outcome = prewarmVideoPathSync(tempDir.path, 'missing.mp4');
@@ -222,64 +225,66 @@ void main() {
       expect(calls, <String>['/mnt/c.mp4', '/mnt/c.mp4']);
     });
 
-    test('coalesces single-flight pending work and ignores non-mounted files',
-        () async {
-      final firstGate = Completer<void>();
-      final calls = <String>[];
-      final prewarmer = VideoStreamPrewarmer(
-        debounce: const Duration(milliseconds: 10),
-        enabledOverride: true,
-        runnerOverride: (mountDir, relPath) async {
-          calls.add(relPath);
-          if (calls.length == 1) {
-            await firstGate.future;
-          }
-          return (
-            warmed: true,
-            layout: MediaBoxLayout.indexAtEnd,
-            bytesRead: 1024,
-          );
-        },
-      );
-      addTearDown(prewarmer.dispose);
+    test(
+      'coalesces single-flight pending work and ignores non-mounted files',
+      () async {
+        final firstGate = Completer<void>();
+        final calls = <String>[];
+        final prewarmer = VideoStreamPrewarmer(
+          debounce: const Duration(milliseconds: 10),
+          enabledOverride: true,
+          runnerOverride: (mountDir, relPath) async {
+            calls.add(relPath);
+            if (calls.length == 1) {
+              await firstGate.future;
+            }
+            return (
+              warmed: true,
+              layout: MediaBoxLayout.indexAtEnd,
+              bytesRead: 1024,
+            );
+          },
+        );
+        addTearDown(prewarmer.dispose);
 
-      // Non-MyDrive (shared web-only) video must be skipped.
-      const webOnly = DriveFile(
-        id: 'web',
-        name: 'shared.mp4',
-        mimeType: 'video/mp4',
-        size: 1000,
-        modifiedTime: '2026-12-01T10:00:00Z',
-        createdTime: '2026-12-01T10:00:00Z',
-        parentId: 'root',
-        relPath: 'shared.mp4',
-        inMyDrive: false,
-        width: 1920,
-        height: 1080,
-        durationMs: 60000,
-        thumbStatus: 'ok',
-        lastOpened: 0,
-      );
-      prewarmer.schedule(video: webOnly, mountDir: '/mnt');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-      expect(calls, isEmpty);
+        // Non-MyDrive (shared web-only) video must be skipped.
+        const webOnly = DriveFile(
+          id: 'web',
+          name: 'shared.mp4',
+          mimeType: 'video/mp4',
+          size: 1000,
+          modifiedTime: '2026-12-01T10:00:00Z',
+          createdTime: '2026-12-01T10:00:00Z',
+          parentId: 'root',
+          relPath: 'shared.mp4',
+          inMyDrive: false,
+          width: 1920,
+          height: 1080,
+          durationMs: 60000,
+          thumbStatus: 'ok',
+          lastOpened: 0,
+        );
+        prewarmer.schedule(video: webOnly, mountDir: '/mnt');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(calls, isEmpty);
 
-      // Start first in-flight prewarm.
-      prewarmer.schedule(video: _video('1', 'first.mp4'), mountDir: '/mnt');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-      expect(calls, <String>['first.mp4']);
+        // Start first in-flight prewarm.
+        prewarmer.schedule(video: _video('1', 'first.mp4'), mountDir: '/mnt');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(calls, <String>['first.mp4']);
 
-      // While first is in flight, queue two more; only the newest should run.
-      prewarmer.schedule(video: _video('2', 'skipped.mp4'), mountDir: '/mnt');
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-      prewarmer.schedule(video: _video('3', 'latest.mp4'), mountDir: '/mnt');
-      await Future<void>.delayed(const Duration(milliseconds: 25));
-      expect(calls, <String>['first.mp4']);
+        // While first is in flight, queue two more; only the newest should run.
+        prewarmer.schedule(video: _video('2', 'skipped.mp4'), mountDir: '/mnt');
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        prewarmer.schedule(video: _video('3', 'latest.mp4'), mountDir: '/mnt');
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        expect(calls, <String>['first.mp4']);
 
-      firstGate.complete();
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-      expect(calls, <String>['first.mp4', 'latest.mp4']);
-    });
+        firstGate.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(calls, <String>['first.mp4', 'latest.mp4']);
+      },
+    );
 
     test('dispose cancels pending timer cleanly', () async {
       var ran = false;
@@ -297,106 +302,121 @@ void main() {
       expect(ran, isFalse);
     });
 
-    test('scheduleHover debounces, cancels on exit, and shares cache', () async {
-      final calls = <String>[];
-      final prewarmer = VideoStreamPrewarmer(
-        debounce: const Duration(milliseconds: 10),
-        hoverDebounce: const Duration(milliseconds: 40),
-        enabledOverride: true,
-        runnerOverride: (_, relPath) async {
-          calls.add(relPath);
-          return (
-            warmed: true,
-            layout: MediaBoxLayout.indexAtEnd,
-            bytesRead: 4096,
-          );
-        },
-      );
-      addTearDown(prewarmer.dispose);
+    test(
+      'scheduleHover debounces, cancels on exit, and shares cache',
+      () async {
+        final calls = <String>[];
+        final prewarmer = VideoStreamPrewarmer(
+          debounce: const Duration(milliseconds: 10),
+          hoverDebounce: const Duration(milliseconds: 40),
+          enabledOverride: true,
+          runnerOverride: (_, relPath) async {
+            calls.add(relPath);
+            return (
+              warmed: true,
+              layout: MediaBoxLayout.indexAtEnd,
+              bytesRead: 4096,
+            );
+          },
+        );
+        addTearDown(prewarmer.dispose);
 
-      // Brief hover cancelled before hoverDebounce must not trigger any read.
-      prewarmer.scheduleHover(video: _video('h1', 'brief.mp4'), mountDir: '/m');
-      await Future<void>.delayed(const Duration(milliseconds: 15));
-      prewarmer.cancelHover();
-      await Future<void>.delayed(const Duration(milliseconds: 60));
-      expect(calls, isEmpty);
+        // Brief hover cancelled before hoverDebounce must not trigger any read.
+        prewarmer.scheduleHover(
+          video: _video('h1', 'brief.mp4'),
+          mountDir: '/m',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+        prewarmer.cancelHover();
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(calls, isEmpty);
 
-      // Sustained hover warms the video.
-      prewarmer.scheduleHover(video: _video('h2', 'stay.mp4'), mountDir: '/m');
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      expect(calls, <String>['stay.mp4']);
+        // Sustained hover warms the video.
+        prewarmer.scheduleHover(
+          video: _video('h2', 'stay.mp4'),
+          mountDir: '/m',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(calls, <String>['stay.mp4']);
 
-      // Subsequent selection of the same video hits the shared cache (0 extra reads).
-      prewarmer.schedule(video: _video('h2', 'stay.mp4'), mountDir: '/m');
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-      expect(calls, <String>['stay.mp4']);
-    });
+        // Subsequent selection of the same video hits the shared cache (0 extra reads).
+        prewarmer.schedule(video: _video('h2', 'stay.mp4'), mountDir: '/m');
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+        expect(calls, <String>['stay.mp4']);
+      },
+    );
 
-    test('selecting an already-warmed video cancels a pending cold timer', () async {
-      final calls = <String>[];
-      final prewarmer = VideoStreamPrewarmer(
-        debounce: const Duration(milliseconds: 45),
-        enabledOverride: true,
-        runnerOverride: (_, relPath) async {
-          calls.add(relPath);
-          return (
-            warmed: true,
-            layout: MediaBoxLayout.fastStart,
-            bytesRead: 1024,
-          );
-        },
-      );
-      addTearDown(prewarmer.dispose);
+    test(
+      'selecting an already-warmed video cancels a pending cold timer',
+      () async {
+        final calls = <String>[];
+        final prewarmer = VideoStreamPrewarmer(
+          debounce: const Duration(milliseconds: 45),
+          enabledOverride: true,
+          runnerOverride: (_, relPath) async {
+            calls.add(relPath);
+            return (
+              warmed: true,
+              layout: MediaBoxLayout.fastStart,
+              bytesRead: 1024,
+            );
+          },
+        );
+        addTearDown(prewarmer.dispose);
 
-      // Warm video B first.
-      prewarmer.schedule(video: _video('b', 'warm.mp4'), mountDir: '/m');
-      await Future<void>.delayed(const Duration(milliseconds: 70));
-      expect(calls, <String>['warm.mp4']);
+        // Warm video B first.
+        prewarmer.schedule(video: _video('b', 'warm.mp4'), mountDir: '/m');
+        await Future<void>.delayed(const Duration(milliseconds: 70));
+        expect(calls, <String>['warm.mp4']);
 
-      // Schedule cold video A, then immediately switch to already-warmed B.
-      prewarmer.schedule(video: _video('a', 'cold.mp4'), mountDir: '/m');
-      prewarmer.schedule(video: _video('b', 'warm.mp4'), mountDir: '/m');
-      await Future<void>.delayed(const Duration(milliseconds: 80));
-      expect(calls, <String>['warm.mp4']);
-    });
+        // Schedule cold video A, then immediately switch to already-warmed B.
+        prewarmer.schedule(video: _video('a', 'cold.mp4'), mountDir: '/m');
+        prewarmer.schedule(video: _video('b', 'warm.mp4'), mountDir: '/m');
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(calls, <String>['warm.mp4']);
+      },
+    );
 
-    test('timed-out worker holds single-flight slot until underlying read exits', () async {
-      final stalled = Completer<PrewarmOutcome>();
-      final calls = <String>[];
-      final prewarmer = VideoStreamPrewarmer(
-        debounce: const Duration(milliseconds: 5),
-        timeout: const Duration(milliseconds: 25),
-        enabledOverride: true,
-        runnerOverride: (_, relPath) {
-          calls.add(relPath);
-          if (relPath == 'stalled.mp4') return stalled.future;
-          return Future<PrewarmOutcome>.value((
-            warmed: true,
-            layout: MediaBoxLayout.fastStart,
-            bytesRead: 1024,
-          ));
-        },
-      );
-      addTearDown(prewarmer.dispose);
+    test(
+      'timed-out worker holds single-flight slot until underlying read exits',
+      () async {
+        final stalled = Completer<PrewarmOutcome>();
+        final calls = <String>[];
+        final prewarmer = VideoStreamPrewarmer(
+          debounce: const Duration(milliseconds: 5),
+          timeout: const Duration(milliseconds: 25),
+          enabledOverride: true,
+          runnerOverride: (_, relPath) {
+            calls.add(relPath);
+            if (relPath == 'stalled.mp4') return stalled.future;
+            return Future<PrewarmOutcome>.value((
+              warmed: true,
+              layout: MediaBoxLayout.fastStart,
+              bytesRead: 1024,
+            ));
+          },
+        );
+        addTearDown(prewarmer.dispose);
 
-      prewarmer.schedule(video: _video('s', 'stalled.mp4'), mountDir: '/m');
-      await Future<void>.delayed(const Duration(milliseconds: 45));
-      expect(calls, <String>['stalled.mp4']);
+        prewarmer.schedule(video: _video('s', 'stalled.mp4'), mountDir: '/m');
+        await Future<void>.delayed(const Duration(milliseconds: 45));
+        expect(calls, <String>['stalled.mp4']);
 
-      // Timeout fired, but stalled.mp4's worker is still running: next video
-      // must wait instead of piling up a second concurrent worker.
-      prewarmer.schedule(video: _video('n', 'next.mp4'), mountDir: '/m');
-      await Future<void>.delayed(const Duration(milliseconds: 35));
-      expect(calls, <String>['stalled.mp4']);
+        // Timeout fired, but stalled.mp4's worker is still running: next video
+        // must wait instead of piling up a second concurrent worker.
+        prewarmer.schedule(video: _video('n', 'next.mp4'), mountDir: '/m');
+        await Future<void>.delayed(const Duration(milliseconds: 35));
+        expect(calls, <String>['stalled.mp4']);
 
-      stalled.complete((
-        warmed: false,
-        layout: MediaBoxLayout.unknown,
-        bytesRead: 0,
-      ));
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-      expect(calls, <String>['stalled.mp4', 'next.mp4']);
-    });
+        stalled.complete((
+          warmed: false,
+          layout: MediaBoxLayout.unknown,
+          bytesRead: 0,
+        ));
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        expect(calls, <String>['stalled.mp4', 'next.mp4']);
+      },
+    );
 
     test('clearCache during in-flight prewarm ignores stale completion', () async {
       final gate = Completer<PrewarmOutcome>();

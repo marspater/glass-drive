@@ -375,11 +375,10 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                                               ),
                                                           child: Text(
                                                             'No smart folders yet',
-                                                            style:
-                                                                GlassText.caption(
-                                                                  color: palette
-                                                                      .textTertiary,
-                                                                ),
+                                                            style: GlassText.caption(
+                                                              color: palette
+                                                                  .textTertiary,
+                                                            ),
                                                           ),
                                                         )
                                                       : Column(
@@ -414,7 +413,8 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                                                     widget.onEditSmartFolder !=
                                                                         null
                                                                     ? () =>
-                                                                          widget.onEditSmartFolder!(
+                                                                          widget
+                                                                              .onEditSmartFolder!(
                                                                             sf,
                                                                           )
                                                                     : null,
@@ -422,10 +422,9 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                                                     sf.id !=
                                                                         null
                                                                     ? () => unawaited(
-                                                                        controller
-                                                                            .deleteSmartFolder(
-                                                                              sf.id!,
-                                                                            ),
+                                                                        controller.deleteSmartFolder(
+                                                                          sf.id!,
+                                                                        ),
                                                                       )
                                                                     : null,
                                                               ),
@@ -666,7 +665,8 @@ class _FolderTreeBranch extends StatelessWidget {
   final DriveGlassPalette palette;
 
   String _mountedPath() {
-    final base = controller.mountStatus?.mountDir ??
+    final base =
+        controller.mountStatus?.mountDir ??
         controller.libraryService.mountDirPath;
     if (folder.relPath.isEmpty) return base;
     return p.join(base, folder.relPath);
@@ -1105,9 +1105,7 @@ class _CollapsibleSectionHeader extends StatelessWidget {
                   ? 'Show $displayTitle'
                   : 'Hide $displayTitle',
               excludeChildSemantics: true,
-              tooltip: collapsed
-                  ? 'Show $displayTitle'
-                  : 'Hide $displayTitle',
+              tooltip: collapsed ? 'Show $displayTitle' : 'Hide $displayTitle',
               borderRadius: GlassRadii.badge,
               pressScale: 0.98,
               onTap: onToggle,
@@ -1118,9 +1116,7 @@ class _CollapsibleSectionHeader extends StatelessWidget {
                   vertical: GlassSpace.xxs,
                 ),
                 decoration: BoxDecoration(
-                  color: hovered
-                      ? palette.controlSurface
-                      : Colors.transparent,
+                  color: hovered ? palette.controlSurface : Colors.transparent,
                   borderRadius: BorderRadius.circular(GlassRadii.badge),
                 ),
                 child: Row(

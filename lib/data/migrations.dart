@@ -26,9 +26,8 @@ bool _hasTable(Database db, String name) => db.select(
   [name],
 ).isNotEmpty;
 
-bool _hasColumn(Database db, String table, String column) => db
-    .select('PRAGMA table_info($table)')
-    .any((row) => row['name'] == column);
+bool _hasColumn(Database db, String table, String column) =>
+    db.select('PRAGMA table_info($table)').any((row) => row['name'] == column);
 
 void _v1(Database db) {
   // A database already reshaped by v2+ must never get the legacy videos DDL:

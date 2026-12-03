@@ -736,7 +736,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                 widget.targetCardWidth,
                                           )
                                         : (video.hasThumb ||
-                                              ThumbnailImage.hasLanded(video.id))
+                                              ThumbnailImage.hasLanded(
+                                                video.id,
+                                              ))
                                         ? Stack(
                                             fit: StackFit.expand,
                                             children: <Widget>[
@@ -1197,9 +1199,7 @@ class _FrostedPlayPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const shadows = _perfNoShadow
-        ? <BoxShadow>[]
-        : GlassElevation.floating;
+    const shadows = _perfNoShadow ? <BoxShadow>[] : GlassElevation.floating;
     final glyph = Center(
       child: Icon(
         inMyDrive ? Icons.play_arrow_rounded : Icons.public_rounded,

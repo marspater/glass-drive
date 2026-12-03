@@ -585,7 +585,8 @@ class GlassPill extends StatelessWidget {
         ? onFill
         : (tint ?? (isActive ? palette.accentText : palette.textSecondary));
     final iconSize = chip ? GlassControl.chipIcon : GlassControl.pillIcon;
-    final isIconOnly = iconOnly ?? (child == null && label == null && icon != null);
+    final isIconOnly =
+        iconOnly ?? (child == null && label == null && icon != null);
     final minSide = chip ? GlassControl.chipHeight : GlassControl.height;
     final reduced = MotionScope.isReduced(context);
 
@@ -1982,7 +1983,9 @@ class _GlassSpinRefreshPillState extends State<GlassSpinRefreshPill>
 
   @override
   Widget build(BuildContext context) {
-    final iconSize = widget.chip ? GlassControl.chipIcon : GlassControl.pillIcon;
+    final iconSize = widget.chip
+        ? GlassControl.chipIcon
+        : GlassControl.pillIcon;
     final spinningIcon = RotationTransition(
       turns: _controller,
       child: Icon(widget.icon, size: iconSize),
@@ -2129,7 +2132,9 @@ class _GlassFavoriteHeartState extends State<GlassFavoriteHeart>
 
   @override
   Widget build(BuildContext context) {
-    final iconColor = widget.starred ? widget.activeColor : widget.inactiveColor;
+    final iconColor = widget.starred
+        ? widget.activeColor
+        : widget.inactiveColor;
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {

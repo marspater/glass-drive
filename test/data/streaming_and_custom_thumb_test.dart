@@ -185,222 +185,213 @@ echo "localhost:/ on ${mountDir.path} (nfs, nodev, nosuid, mounted by test)"
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
-    test(
-      'setCustomThumbnail marks is_custom_thumb=1, invokes Drive hint sync, and survives Drive sync failures',
-      () async {
-        upsertFiles(libDb.database, [
-          {
-            'id': 'v1',
-            'name': 'Clip.mp4',
-            'rel_path': 'Clip.mp4',
-            'mime_type': 'video/mp4',
-            'modified_time': '2026-11-01T00:00:00Z',
-            'duration_ms': 60000,
-          },
-        ]);
+    test('setCustomThumbnail marks is_custom_thumb=1, invokes Drive hint sync, and survives Drive sync failures', () async {
+      upsertFiles(libDb.database, [
+        {
+          'id': 'v1',
+          'name': 'Clip.mp4',
+          'rel_path': 'Clip.mp4',
+          'mime_type': 'video/mp4',
+          'modified_time': '2026-11-01T00:00:00Z',
+          'duration_ms': 60000,
+        },
+      ]);
 
-        final srcBytes = _fakeJpegBytes(length: 600, tag: 0x33);
-        final srcFile = File(p.join(tmp.path, 'chosen.jpg'))
-          ..writeAsBytesSync(srcBytes);
+      final srcBytes = _fakeJpegBytes(length: 600, tag: 0x33);
+      final srcFile = File(p.join(tmp.path, 'chosen.jpg'))
+        ..writeAsBytesSync(srcBytes);
 
-        final bridge = FakeHostPlatformBridge()
-          ..onScoreThumbnail = (_) => const ThumbnailScoreResult(
-            score: 0.91,
-            isBad: false,
-            phash: 42,
-            reason: 'sharp',
+      final bridge = FakeHostPlatformBridge()
+        ..onScoreThumbnail = (_) => const ThumbnailScoreResult(
+          score: 0.91,
+          isBad: false,
+          phash: 42,
+          reason: 'sharp',
+        );
+
+      final syncedCalls = <(String, int)>[];
+      final svc = ThumbnailQualityService(
+        db: libDb,
+        thumbsDirPath: thumbsDir,
+        mountDir: () => tmp.path,
+        hostBridge: bridge,
+        onSyncCustomThumbnail: (id, bytes) async {
+          syncedCalls.add((id, bytes.length));
+          throw StateError('Simulated offline Drive PATCH');
+        },
+      );
+
+      final info = await svc.setCustomThumbnail(
+        'v1',
+        sourceImagePath: srcFile.path,
+      );
+      expect(info, isNotNull);
+      expect(syncedCalls, <(String, int)>[('v1', srcBytes.length)]);
+
+      final local = libDb.database
+          .select(
+            "SELECT thumb_status, is_custom_thumb FROM file_local WHERE file_id = 'v1'",
+          )
+          .single;
+      expect(local['thumb_status'], 'ok');
+      expect(local['is_custom_thumb'], 1);
+      expect(
+        File(p.join(thumbsDir, 'v1.jpg')).readAsBytesSync(),
+        equals(srcBytes),
+      );
+    });
+
+    test('Drive sync and ThumbnailRunner never overwrite a custom thumbnail even when modifiedTime changes', () async {
+      final customBytes = _fakeJpegBytes(length: 640, tag: 0x77);
+      final thumbFile = File(p.join(thumbsDir, 'v1.jpg'))
+        ..writeAsBytesSync(customBytes);
+
+      upsertFiles(libDb.database, [
+        {
+          'id': 'v1',
+          'name': 'Clip.mp4',
+          'rel_path': 'Clip.mp4',
+          'mime_type': 'video/mp4',
+          'modified_time': '2026-11-01T00:00:00Z',
+        },
+      ]);
+      libDb.upsertThumbQuality(
+        'v1',
+        thumbStatus: 'ok',
+        thumbModified: '2026-11-01T00:00:00Z',
+        thumbScore: 0.88,
+        phash: 99,
+        isCustomThumb: true,
+      );
+
+      var thumbFetchRequests = 0;
+      final mockHttp = MockClient((req) async {
+        if (req.url.host == 'oauth2.googleapis.com') {
+          return http.Response(
+            jsonEncode({'access_token': 'at', 'expires_in': 3600}),
+            200,
           );
-
-        final syncedCalls = <(String, int)>[];
-        final svc = ThumbnailQualityService(
-          db: libDb,
-          thumbsDirPath: thumbsDir,
-          mountDir: () => tmp.path,
-          hostBridge: bridge,
-          onSyncCustomThumbnail: (id, bytes) async {
-            syncedCalls.add((id, bytes.length));
-            throw StateError('Simulated offline Drive PATCH');
-          },
-        );
-
-        final info = await svc.setCustomThumbnail(
-          'v1',
-          sourceImagePath: srcFile.path,
-        );
-        expect(info, isNotNull);
-        expect(syncedCalls, <(String, int)>[('v1', srcBytes.length)]);
-
-        final local = libDb.database
-            .select(
-              "SELECT thumb_status, is_custom_thumb FROM file_local WHERE file_id = 'v1'",
-            )
-            .single;
-        expect(local['thumb_status'], 'ok');
-        expect(local['is_custom_thumb'], 1);
-        expect(
-          File(p.join(thumbsDir, 'v1.jpg')).readAsBytesSync(),
-          equals(srcBytes),
-        );
-      },
-    );
-
-    test(
-      'Drive sync and ThumbnailRunner never overwrite a custom thumbnail even when modifiedTime changes',
-      () async {
-        final customBytes = _fakeJpegBytes(length: 640, tag: 0x77);
-        final thumbFile = File(p.join(thumbsDir, 'v1.jpg'))
-          ..writeAsBytesSync(customBytes);
-
-        upsertFiles(libDb.database, [
-          {
-            'id': 'v1',
-            'name': 'Clip.mp4',
-            'rel_path': 'Clip.mp4',
-            'mime_type': 'video/mp4',
-            'modified_time': '2026-11-01T00:00:00Z',
-          },
-        ]);
-        libDb.upsertThumbQuality(
-          'v1',
-          thumbStatus: 'ok',
-          thumbModified: '2026-11-01T00:00:00Z',
-          thumbScore: 0.88,
-          phash: 99,
-          isCustomThumb: true,
-        );
-
-        var thumbFetchRequests = 0;
-        final mockHttp = MockClient((req) async {
-          if (req.url.host == 'oauth2.googleapis.com') {
-            return http.Response(
-              jsonEncode({'access_token': 'at', 'expires_in': 3600}),
-              200,
-            );
-          }
-          if (req.url.host == 'lh3.googleusercontent.com') {
-            thumbFetchRequests++;
-            return http.Response.bytes(_fakeJpegBytes(tag: 0x11), 200);
-          }
-          if (req.url.path.endsWith('/about')) {
-            return http.Response(
-              jsonEncode({
-                'user': {'permissionId': 'acct1'},
-              }),
-              200,
-            );
-          }
-          if (req.url.path.endsWith('/files/root')) {
-            return http.Response(jsonEncode({'id': 'root1'}), 200);
-          }
-          if (req.url.path.endsWith('/changes/startPageToken')) {
-            return http.Response(jsonEncode({'startPageToken': 'tok_1'}), 200);
-          }
-          if (req.url.path.endsWith('/files')) {
-            return http.Response(
-              jsonEncode({
-                'files': [
-                  {
-                    'id': 'v1',
-                    'name': 'Clip.mp4',
-                    'mimeType': 'video/mp4',
-                    'parents': ['root1'],
-                    // Newer modifiedTime on Drive than when custom thumb was set!
-                    'modifiedTime': '2026-12-03T12:00:00Z',
-                    'thumbnailLink': 'https://lh3.googleusercontent.com/t=s220',
-                    'size': '1000',
-                  },
-                ],
-              }),
-              200,
-            );
-          }
-          return http.Response('{}', 200);
-        });
-
-        final status = await runDriveSync(
-          db: libDb.database,
-          client: mockHttp,
-          rcloneConfPath: confPath,
-          thumbsDirPath: thumbsDir,
-        );
-        expect(status.phase, SyncPhase.done, reason: status.message);
-        expect(thumbFetchRequests, 0);
-        expect(thumbFile.readAsBytesSync(), equals(customBytes));
-
-        // Even if a stale ThumbnailRunner task executes for v1, it skips overwriting.
-        final runner = ThumbnailRunner(
-          dbPath: dbPath,
-          thumbsDirPath: thumbsDir,
-          auth: () => (confPath, 'gdrive'),
-          client: mockHttp,
-        );
-        addTearDown(runner.close);
-        final centre = TaskCentre(runners: <TaskRunner>[runner]);
-        addTearDown(centre.dispose);
-
-        final task = enqueueThumbnail(
-          centre,
-          'v1',
-          TaskClass.interactive,
-          link: 'https://lh3.googleusercontent.com/t=s220',
-          modTime: '2026-12-03T12:00:00Z',
-        );
-        await _waitForTask(task);
-
-        expect(thumbFetchRequests, 0);
-        expect(thumbFile.readAsBytesSync(), equals(customBytes));
-      },
-    );
-
-    test(
-      'background ThumbnailQualityRunner does not auto-replace a custom thumbnail even with low score',
-      () async {
-        final customBytes = _fakeJpegBytes(length: 600, tag: 0x55);
-        final thumbFile = File(p.join(thumbsDir, 'v_custom.jpg'))
-          ..writeAsBytesSync(customBytes);
-        File(p.join(tmp.path, 'ArtisticDark.mp4')).writeAsStringSync('mp4');
-
-        upsertFiles(libDb.database, [
-          {
-            'id': 'v_custom',
-            'name': 'ArtisticDark.mp4',
-            'rel_path': 'ArtisticDark.mp4',
-            'mime_type': 'video/mp4',
-            'modified_time': '2026-11-01T00:00:00Z',
-            'duration_ms': 60000,
-          },
-        ]);
-        libDb.upsertThumbQuality(
-          'v_custom',
-          thumbStatus: 'ok',
-          thumbModified: '2026-11-01T00:00:00Z',
-          isCustomThumb: true,
-        );
-
-        final bridge = FakeHostPlatformBridge()
-          ..onScoreThumbnail = (_) => const ThumbnailScoreResult(
-            score: 0.15, // Below badThumbnailScoreThreshold (0.45)
-            isBad: true,
-            phash: 77,
-            reason: 'dark',
+        }
+        if (req.url.host == 'lh3.googleusercontent.com') {
+          thumbFetchRequests++;
+          return http.Response.bytes(_fakeJpegBytes(tag: 0x11), 200);
+        }
+        if (req.url.path.endsWith('/about')) {
+          return http.Response(
+            jsonEncode({
+              'user': {'permissionId': 'acct1'},
+            }),
+            200,
           );
+        }
+        if (req.url.path.endsWith('/files/root')) {
+          return http.Response(jsonEncode({'id': 'root1'}), 200);
+        }
+        if (req.url.path.endsWith('/changes/startPageToken')) {
+          return http.Response(jsonEncode({'startPageToken': 'tok_1'}), 200);
+        }
+        if (req.url.path.endsWith('/files')) {
+          return http.Response(
+            jsonEncode({
+              'files': [
+                {
+                  'id': 'v1',
+                  'name': 'Clip.mp4',
+                  'mimeType': 'video/mp4',
+                  'parents': ['root1'],
+                  // Newer modifiedTime on Drive than when custom thumb was set!
+                  'modifiedTime': '2026-12-03T12:00:00Z',
+                  'thumbnailLink': 'https://lh3.googleusercontent.com/t=s220',
+                  'size': '1000',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
 
-        final runner = ThumbnailQualityRunner(
-          dbPath: dbPath,
-          thumbsDirPath: thumbsDir,
-          mountDir: () => tmp.path,
-          hostBridge: bridge,
+      final status = await runDriveSync(
+        db: libDb.database,
+        client: mockHttp,
+        rcloneConfPath: confPath,
+        thumbsDirPath: thumbsDir,
+      );
+      expect(status.phase, SyncPhase.done, reason: status.message);
+      expect(thumbFetchRequests, 0);
+      expect(thumbFile.readAsBytesSync(), equals(customBytes));
+
+      // Even if a stale ThumbnailRunner task executes for v1, it skips overwriting.
+      final runner = ThumbnailRunner(
+        dbPath: dbPath,
+        thumbsDirPath: thumbsDir,
+        auth: () => (confPath, 'gdrive'),
+        client: mockHttp,
+      );
+      addTearDown(runner.close);
+      final centre = TaskCentre(runners: <TaskRunner>[runner]);
+      addTearDown(centre.dispose);
+
+      final task = enqueueThumbnail(
+        centre,
+        'v1',
+        TaskClass.interactive,
+        link: 'https://lh3.googleusercontent.com/t=s220',
+        modTime: '2026-12-03T12:00:00Z',
+      );
+      await _waitForTask(task);
+
+      expect(thumbFetchRequests, 0);
+      expect(thumbFile.readAsBytesSync(), equals(customBytes));
+    });
+
+    test('background ThumbnailQualityRunner does not auto-replace a custom thumbnail even with low score', () async {
+      final customBytes = _fakeJpegBytes(length: 600, tag: 0x55);
+      final thumbFile = File(p.join(thumbsDir, 'v_custom.jpg'))
+        ..writeAsBytesSync(customBytes);
+      File(p.join(tmp.path, 'ArtisticDark.mp4')).writeAsStringSync('mp4');
+
+      upsertFiles(libDb.database, [
+        {
+          'id': 'v_custom',
+          'name': 'ArtisticDark.mp4',
+          'rel_path': 'ArtisticDark.mp4',
+          'mime_type': 'video/mp4',
+          'modified_time': '2026-11-01T00:00:00Z',
+          'duration_ms': 60000,
+        },
+      ]);
+      libDb.upsertThumbQuality(
+        'v_custom',
+        thumbStatus: 'ok',
+        thumbModified: '2026-11-01T00:00:00Z',
+        isCustomThumb: true,
+      );
+
+      final bridge = FakeHostPlatformBridge()
+        ..onScoreThumbnail = (_) => const ThumbnailScoreResult(
+          score: 0.15, // Below badThumbnailScoreThreshold (0.45)
+          isBad: true,
+          phash: 77,
+          reason: 'dark',
         );
-        addTearDown(runner.close);
-        final centre = TaskCentre(runners: <TaskRunner>[runner]);
-        addTearDown(centre.dispose);
 
-        final task = enqueueThumbnailQuality(centre, 'v_custom');
-        await _waitForTask(task);
+      final runner = ThumbnailQualityRunner(
+        dbPath: dbPath,
+        thumbsDirPath: thumbsDir,
+        mountDir: () => tmp.path,
+        hostBridge: bridge,
+      );
+      addTearDown(runner.close);
+      final centre = TaskCentre(runners: <TaskRunner>[runner]);
+      addTearDown(centre.dispose);
 
-        expect(bridge.sampledVideoFrameCalls, isEmpty);
-        expect(thumbFile.readAsBytesSync(), equals(customBytes));
-      },
-    );
+      final task = enqueueThumbnailQuality(centre, 'v_custom');
+      await _waitForTask(task);
+
+      expect(bridge.sampledVideoFrameCalls, isEmpty);
+      expect(thumbFile.readAsBytesSync(), equals(customBytes));
+    });
   });
 }

@@ -115,8 +115,15 @@ class FileArtworkSpec {
     if (mime.contains('spreadsheet') ||
         mime.contains('excel') ||
         mime == 'text/csv' ||
-        const <String>{'xls', 'xlsx', 'xlsm', 'csv', 'tsv', 'ods', 'numbers'}
-            .contains(ext)) {
+        const <String>{
+          'xls',
+          'xlsx',
+          'xlsm',
+          'csv',
+          'tsv',
+          'ods',
+          'numbers',
+        }.contains(ext)) {
       return FileArtworkSpec(
         kind: FileArtworkKind.spreadsheet,
         badgeLabel: badgeOr('SHEET'),
@@ -156,8 +163,16 @@ class FileArtworkSpec {
 
     // Audio
     if (mime.startsWith('audio/') ||
-        const <String>{'mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'aiff', 'opus'}
-            .contains(ext)) {
+        const <String>{
+          'mp3',
+          'wav',
+          'flac',
+          'm4a',
+          'aac',
+          'ogg',
+          'aiff',
+          'opus',
+        }.contains(ext)) {
       return FileArtworkSpec(
         kind: FileArtworkKind.audio,
         badgeLabel: badgeOr('AUDIO'),
@@ -172,8 +187,17 @@ class FileArtworkSpec {
         mime.contains('compressed') ||
         mime.contains('tar') ||
         mime.contains('gzip') ||
-        const <String>{'zip', 'tar', 'gz', 'tgz', '7z', 'rar', 'dmg', 'pkg', 'iso'}
-            .contains(ext)) {
+        const <String>{
+          'zip',
+          'tar',
+          'gz',
+          'tgz',
+          '7z',
+          'rar',
+          'dmg',
+          'pkg',
+          'iso',
+        }.contains(ext)) {
       return FileArtworkSpec(
         kind: FileArtworkKind.archive,
         badgeLabel: badgeOr('ZIP'),
@@ -185,8 +209,14 @@ class FileArtworkSpec {
 
     // Vector / Design files
     if (mime == 'image/svg+xml' ||
-        const <String>{'svg', 'ai', 'eps', 'fig', 'sketch', 'psd'}
-            .contains(ext)) {
+        const <String>{
+          'svg',
+          'ai',
+          'eps',
+          'fig',
+          'sketch',
+          'psd',
+        }.contains(ext)) {
       return FileArtworkSpec(
         kind: FileArtworkKind.drawing,
         badgeLabel: badgeOr('ART'),
@@ -296,10 +326,7 @@ class GlassFileArtwork extends StatelessWidget {
       fit: StackFit.expand,
       children: <Widget>[
         CustomPaint(
-          painter: _GlassFileArtworkPainter(
-            spec: spec,
-            isDark: palette.isDark,
-          ),
+          painter: _GlassFileArtworkPainter(spec: spec, isDark: palette.isDark),
         ),
         if (!compact && spec.badgeLabel.isNotEmpty)
           Positioned(
@@ -372,12 +399,16 @@ class _GlassFileArtworkPainter extends CustomPainter {
 
     // 1. Display P3 Liquid Glass backdrop.
     final bgTop = Color.lerp(
-      isDark ? GlassFolderArtPalette.darkBaseTop : GlassFolderArtPalette.lightBaseTop,
+      isDark
+          ? GlassFolderArtPalette.darkBaseTop
+          : GlassFolderArtPalette.lightBaseTop,
       primary,
       isDark ? 0.22 : 0.14,
     )!;
     final bgBottom = Color.lerp(
-      isDark ? GlassFolderArtPalette.darkBaseBottom : GlassFolderArtPalette.lightBaseBottom,
+      isDark
+          ? GlassFolderArtPalette.darkBaseBottom
+          : GlassFolderArtPalette.lightBaseBottom,
       secondary,
       isDark ? 0.14 : 0.08,
     )!;
@@ -464,7 +495,8 @@ class _GlassFileArtworkPainter extends CustomPainter {
     canvas.drawRRect(
       rrect.shift(Offset(0, cardRect.height * 0.06)),
       Paint()
-        ..color = const Color(0xFF000000).withValues(alpha: isDark ? 0.36 : 0.14)
+        ..color = const Color(0xFF000000)
+            .withValues(alpha: isDark ? 0.36 : 0.14)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, cardRect.width * 0.09),
     );
     // Card glass fill
@@ -476,15 +508,24 @@ class _GlassFileArtworkPainter extends CustomPainter {
           end: Alignment.bottomRight,
           colors: isDark
               ? <Color>[
-                  Color.lerp(const Color(0xFF1E2433), primary, 0.22)!
-                      .withValues(alpha: 0.92),
-                  Color.lerp(const Color(0xFF131722), secondary, 0.18)!
-                      .withValues(alpha: 0.94),
+                  Color.lerp(
+                    const Color(0xFF1E2433),
+                    primary,
+                    0.22,
+                  )!.withValues(alpha: 0.92),
+                  Color.lerp(
+                    const Color(0xFF131722),
+                    secondary,
+                    0.18,
+                  )!.withValues(alpha: 0.94),
                 ]
               : <Color>[
                   const Color(0xFFFFFFFF).withValues(alpha: 0.95),
-                  Color.lerp(const Color(0xFFF2F5FA), primary, 0.08)!
-                      .withValues(alpha: 0.92),
+                  Color.lerp(
+                    const Color(0xFFF2F5FA),
+                    primary,
+                    0.08,
+                  )!.withValues(alpha: 0.92),
                 ],
         ).createShader(cardRect),
     );
@@ -526,16 +567,24 @@ class _GlassFileArtworkPainter extends CustomPainter {
     // Top accent bar / header ribbon
     final padX = w * 0.14;
     final padY = h * 0.14;
-    final barPaint = Paint()..color = primary.withValues(alpha: isDark ? 0.88 : 0.85);
-    final lineColor = (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1A2030))
-        .withValues(alpha: isDark ? 0.32 : 0.22);
+    final barPaint = Paint()
+      ..color = primary.withValues(alpha: isDark ? 0.88 : 0.85);
+    final lineColor =
+        (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1A2030)).withValues(
+          alpha: isDark ? 0.32 : 0.22,
+        );
     final linePaint = Paint()..color = lineColor;
 
     if (isPdf) {
       // Crimson header strip
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTWH(rect.left + padX, rect.top + padY, w - padX * 2, h * 0.14),
+          Rect.fromLTWH(
+            rect.left + padX,
+            rect.top + padY,
+            w - padX * 2,
+            h * 0.14,
+          ),
           Radius.circular(r * 0.45),
         ),
         barPaint,
@@ -544,7 +593,12 @@ class _GlassFileArtworkPainter extends CustomPainter {
       final boxTop = rect.top + padY + h * 0.22;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTWH(rect.left + padX, boxTop, (w - padX * 2) * 0.45, h * 0.24),
+          Rect.fromLTWH(
+            rect.left + padX,
+            boxTop,
+            (w - padX * 2) * 0.45,
+            h * 0.24,
+          ),
           Radius.circular(r * 0.4),
         ),
         Paint()..color = primary.withValues(alpha: isDark ? 0.28 : 0.18),
@@ -554,7 +608,12 @@ class _GlassFileArtworkPainter extends CustomPainter {
       for (var i = 0; i < 3; i++) {
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            Rect.fromLTWH(rightX, boxTop + i * h * 0.09, rightW * (i == 2 ? 0.7 : 1.0), h * 0.045),
+            Rect.fromLTWH(
+              rightX,
+              boxTop + i * h * 0.09,
+              rightW * (i == 2 ? 0.7 : 1.0),
+              h * 0.045,
+            ),
             const Radius.circular(2),
           ),
           linePaint,
@@ -642,8 +701,13 @@ class _GlassFileArtworkPainter extends CustomPainter {
       ..strokeWidth = 1.0;
 
     for (var row = 1; row <= 3; row++) {
-      final y = gridRect.top + headerH + (gridRect.height - headerH) * (row / 3);
-      canvas.drawLine(Offset(gridRect.left, y), Offset(gridRect.right, y), gridPaint);
+      final y =
+          gridRect.top + headerH + (gridRect.height - headerH) * (row / 3);
+      canvas.drawLine(
+        Offset(gridRect.left, y),
+        Offset(gridRect.right, y),
+        gridPaint,
+      );
     }
     for (var col = 1; col <= 2; col++) {
       final x = gridRect.left + gridRect.width * (col / 3);
@@ -693,7 +757,12 @@ class _GlassFileArtworkPainter extends CustomPainter {
     // Slide headline
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTWH(inner.left, inner.top, inner.width * 0.58, inner.height * 0.16),
+        Rect.fromLTWH(
+          inner.left,
+          inner.top,
+          inner.width * 0.58,
+          inner.height * 0.16,
+        ),
         const Radius.circular(2.5),
       ),
       Paint()..color = primary.withValues(alpha: 0.88),
@@ -822,9 +891,25 @@ class _GlassFileArtworkPainter extends CustomPainter {
       width: w,
       height: h,
     );
-    _paintFrostedCard(canvas, rect, primary, secondary, radius: math.max(6.0, h * 0.16));
+    _paintFrostedCard(
+      canvas,
+      rect,
+      primary,
+      secondary,
+      radius: math.max(6.0, h * 0.16),
+    );
 
-    const heights = <double>[0.24, 0.52, 0.78, 0.42, 0.92, 0.64, 0.84, 0.46, 0.28];
+    const heights = <double>[
+      0.24,
+      0.52,
+      0.78,
+      0.42,
+      0.92,
+      0.64,
+      0.84,
+      0.46,
+      0.28,
+    ];
     final innerW = w * 0.72;
     final step = innerW / heights.length;
     final barW = step * 0.52;
@@ -841,17 +926,13 @@ class _GlassFileArtworkPainter extends CustomPainter {
           ),
           Radius.circular(barW / 2),
         ),
-        Paint()..color = Color.lerp(primary, secondary, t)!.withValues(alpha: 0.92),
+        Paint()
+          ..color = Color.lerp(primary, secondary, t)!.withValues(alpha: 0.92),
       );
     }
   }
 
-  void _paintArchive(
-    Canvas canvas,
-    Size size,
-    Color primary,
-    Color secondary,
-  ) {
+  void _paintArchive(Canvas canvas, Size size, Color primary, Color secondary) {
     final h = math.min(size.height * 0.68, size.width * 0.52);
     final w = h * 0.92;
     final rect = Rect.fromCenter(
@@ -859,7 +940,13 @@ class _GlassFileArtworkPainter extends CustomPainter {
       width: w,
       height: h,
     );
-    _paintFrostedCard(canvas, rect, primary, secondary, radius: math.max(5.0, w * 0.14));
+    _paintFrostedCard(
+      canvas,
+      rect,
+      primary,
+      secondary,
+      radius: math.max(5.0, w * 0.14),
+    );
 
     // Vertical zipper seam down the middle
     final cx = rect.center.dx;
@@ -907,7 +994,13 @@ class _GlassFileArtworkPainter extends CustomPainter {
       width: w,
       height: h,
     );
-    _paintFrostedCard(canvas, rect, primary, secondary, radius: math.max(5.0, h * 0.12));
+    _paintFrostedCard(
+      canvas,
+      rect,
+      primary,
+      secondary,
+      radius: math.max(5.0, h * 0.12),
+    );
 
     final pad = h * 0.14;
     final inner = rect.deflate(pad);
@@ -961,7 +1054,13 @@ class _GlassFileArtworkPainter extends CustomPainter {
       width: w,
       height: h,
     );
-    _paintFrostedCard(canvas, rect, primary, secondary, radius: math.max(5.0, h * 0.12));
+    _paintFrostedCard(
+      canvas,
+      rect,
+      primary,
+      secondary,
+      radius: math.max(5.0, h * 0.12),
+    );
 
     // Overlapping translucent geometric shapes
     canvas.drawCircle(
@@ -990,7 +1089,13 @@ class _GlassFileArtworkPainter extends CustomPainter {
       width: w,
       height: h,
     );
-    _paintFrostedCard(canvas, rect, primary, secondary, radius: math.max(5.0, h * 0.12));
+    _paintFrostedCard(
+      canvas,
+      rect,
+      primary,
+      secondary,
+      radius: math.max(5.0, h * 0.12),
+    );
 
     final inner = rect.deflate(h * 0.13);
     // Sun disc
@@ -1003,7 +1108,10 @@ class _GlassFileArtworkPainter extends CustomPainter {
     final peaks = Path()
       ..moveTo(inner.left, inner.bottom)
       ..lineTo(inner.left + inner.width * 0.32, inner.top + inner.height * 0.42)
-      ..lineTo(inner.left + inner.width * 0.56, inner.bottom - inner.height * 0.24)
+      ..lineTo(
+        inner.left + inner.width * 0.56,
+        inner.bottom - inner.height * 0.24,
+      )
       ..lineTo(inner.left + inner.width * 0.76, inner.top + inner.height * 0.26)
       ..lineTo(inner.right, inner.bottom)
       ..close();

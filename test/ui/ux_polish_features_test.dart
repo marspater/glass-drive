@@ -82,23 +82,23 @@ void main() {
     testWidgets('uses fast extension lookup on first right-click', (
       tester,
     ) async {
-      final host = FakeHostPlatformBridge(
-        defaultOpenWithApps: const <OpenWithApp>[],
-      )..openWithAppsByExtension = <String, List<OpenWithApp>>{
-        'mov': const <OpenWithApp>[
-          OpenWithApp(
-            name: 'IINA',
-            path: '/Applications/IINA.app',
-            bundleId: 'com.colliderli.iina',
-            isDefault: true,
-          ),
-          OpenWithApp(
-            name: 'VLC',
-            path: '/Applications/VLC.app',
-            bundleId: 'org.videolan.vlc',
-          ),
-        ],
-      };
+      final host =
+          FakeHostPlatformBridge(defaultOpenWithApps: const <OpenWithApp>[])
+            ..openWithAppsByExtension = <String, List<OpenWithApp>>{
+              'mov': const <OpenWithApp>[
+                OpenWithApp(
+                  name: 'IINA',
+                  path: '/Applications/IINA.app',
+                  bundleId: 'com.colliderli.iina',
+                  isDefault: true,
+                ),
+                OpenWithApp(
+                  name: 'VLC',
+                  path: '/Applications/VLC.app',
+                  bundleId: 'org.videolan.vlc',
+                ),
+              ],
+            };
       await pumpShell(tester, bridge: host);
 
       final card = find.byKey(const Key('video_card_vid_root_4k'));
@@ -278,55 +278,57 @@ void main() {
       );
     });
 
-    testWidgets('Google Docs/Sheets/Slides render GlassFileArtwork in All Files',
-        (tester) async {
-      DriveFile docFile(String id, String name, String mime) => DriveFile(
-        id: id,
-        name: name,
-        parentId: 'root',
-        relPath: name,
-        inMyDrive: true,
-        mimeType: mime,
-        size: 0,
-        modifiedTime: '2026-12-01T10:00:00Z',
-        durationMs: 0,
-        width: 0,
-        height: 0,
-        thumbStatus: 'none',
-        lastOpened: 0,
-      );
+    testWidgets(
+      'Google Docs/Sheets/Slides render GlassFileArtwork in All Files',
+      (tester) async {
+        DriveFile docFile(String id, String name, String mime) => DriveFile(
+          id: id,
+          name: name,
+          parentId: 'root',
+          relPath: name,
+          inMyDrive: true,
+          mimeType: mime,
+          size: 0,
+          modifiedTime: '2026-12-01T10:00:00Z',
+          durationMs: 0,
+          width: 0,
+          height: 0,
+          thumbStatus: 'none',
+          lastOpened: 0,
+        );
 
-      await pumpShell(
-        tester,
-        videos: <DriveFile>[
-          docFile(
-            'gdoc_1',
-            'Roadmap',
-            'application/vnd.google-apps.document',
-          ),
-          docFile(
-            'gsheet_1',
-            'Q4 Budget',
-            'application/vnd.google-apps.spreadsheet',
-          ),
-          docFile(
-            'gslide_1',
-            'Launch Deck',
-            'application/vnd.google-apps.presentation',
-          ),
-        ],
-      );
+        await pumpShell(
+          tester,
+          videos: <DriveFile>[
+            docFile(
+              'gdoc_1',
+              'Roadmap',
+              'application/vnd.google-apps.document',
+            ),
+            docFile(
+              'gsheet_1',
+              'Q4 Budget',
+              'application/vnd.google-apps.spreadsheet',
+            ),
+            docFile(
+              'gslide_1',
+              'Launch Deck',
+              'application/vnd.google-apps.presentation',
+            ),
+          ],
+        );
 
-      await tester.tap(find.byKey(const Key('scope_allFiles')));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('scope_allFiles')));
+        await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('file_glyph_gdoc_1')), findsOneWidget);
-      expect(find.byKey(const Key('file_glyph_gsheet_1')), findsOneWidget);
-      expect(find.byKey(const Key('file_glyph_gslide_1')), findsOneWidget);
-      expect(find.text('DOCS'), findsOneWidget);
-      expect(find.text('SHEETS'), findsOneWidget);
-      expect(find.text('SLIDES'), findsOneWidget);
-    });
+        expect(find.byKey(const Key('file_glyph_gdoc_1')), findsOneWidget);
+        expect(find.byKey(const Key('file_glyph_gsheet_1')), findsOneWidget);
+        expect(find.byKey(const Key('file_glyph_gslide_1')), findsOneWidget);
+        expect(find.text('DOCS'), findsOneWidget);
+        expect(find.text('SHEETS'), findsOneWidget);
+        expect(find.text('SLIDES'), findsOneWidget);
+      },
+    );
   });
 
   group('Item 4: Circular-arrow refresh spin animation', () {
@@ -470,7 +472,9 @@ void main() {
             tester.getTopRight(grid).dx;
 
         // Pressing Get Info must hide Preview & Organize and reveal FileDetailsPanel.
-        env.controller.openInspector(FakeDriveLibraryService.sampleVideos.first);
+        env.controller.openInspector(
+          FakeDriveLibraryService.sampleVideos.first,
+        );
         await tester.pumpAndSettle();
         expect(env.controller.previewPanelOpen, isFalse);
         expect(find.byType(PreviewPanel), findsNothing);
@@ -494,10 +498,12 @@ void main() {
 
         final fullWidth = tester
             .getSize(
-              find.ancestor(
-                of: find.byType(GlassSidebar),
-                matching: find.byType(ClipRect),
-              ).first,
+              find
+                  .ancestor(
+                    of: find.byType(GlassSidebar),
+                    matching: find.byType(ClipRect),
+                  )
+                  .first,
             )
             .width;
 
@@ -509,10 +515,12 @@ void main() {
         expect(find.byType(GlassSidebar), findsOneWidget);
         final midWidth = tester
             .getSize(
-              find.ancestor(
-                of: find.byType(GlassSidebar),
-                matching: find.byType(ClipRect),
-              ).first,
+              find
+                  .ancestor(
+                    of: find.byType(GlassSidebar),
+                    matching: find.byType(ClipRect),
+                  )
+                  .first,
             )
             .width;
         expect(midWidth, greaterThan(1.0));
@@ -547,61 +555,65 @@ void main() {
       expect(parsed.sharedOnly, isTrue);
     });
 
-    test('LibraryDatabase executes fav, 5star, type:pdf, and shared filters',
-        () async {
-      final dir = await Directory.systemTemp.createTemp('gd_quickfilter_test_');
-      addTearDown(() async {
-        if (dir.existsSync()) await dir.delete(recursive: true);
-      });
-      final dbPath = '${dir.path}/index.sqlite';
-      final raw = openLibraryDatabase(dbPath);
-      ensureLibrarySchema(raw);
+    test(
+      'LibraryDatabase executes fav, 5star, type:pdf, and shared filters',
+      () async {
+        final dir = await Directory.systemTemp.createTemp(
+          'gd_quickfilter_test_',
+        );
+        addTearDown(() async {
+          if (dir.existsSync()) await dir.delete(recursive: true);
+        });
+        final dbPath = '${dir.path}/index.sqlite';
+        final raw = openLibraryDatabase(dbPath);
+        ensureLibrarySchema(raw);
 
-      final nowIso = DateTime.now().toUtc().toIso8601String();
-      raw.execute(
-        "INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) "
-        "VALUES ('root', 'My Drive', NULL, '', 1, 0)",
-      );
-      raw.execute(
-        "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time, duration_ms, width, height, starred, shared, trashed) "
-        "VALUES ('f_pdf', 'Report.pdf', 'root', 'Report.pdf', 1, 'application/pdf', 4096, ?, 0, 0, 0, 1, 1, 0)",
-        [nowIso],
-      );
-      raw.execute(
-        "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time, duration_ms, width, height, starred, shared, trashed) "
-        "VALUES ('f_vid', 'Clip.mp4', 'root', 'Clip.mp4', 1, 'video/mp4', 100000, ?, 120000, 3840, 2160, 0, 0, 0)",
-        [nowIso],
-      );
-      raw.execute(
-        "INSERT INTO file_local(file_id, thumb_status, last_opened, rating) VALUES ('f_pdf', 'none', 0, 5)",
-      );
-      raw.execute(
-        "INSERT INTO file_local(file_id, thumb_status, last_opened, rating) VALUES ('f_vid', 'ok', 0, 2)",
-      );
-      raw.close();
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        raw.execute(
+          "INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) "
+          "VALUES ('root', 'My Drive', NULL, '', 1, 0)",
+        );
+        raw.execute(
+          "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time, duration_ms, width, height, starred, shared, trashed) "
+          "VALUES ('f_pdf', 'Report.pdf', 'root', 'Report.pdf', 1, 'application/pdf', 4096, ?, 0, 0, 0, 1, 1, 0)",
+          [nowIso],
+        );
+        raw.execute(
+          "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time, duration_ms, width, height, starred, shared, trashed) "
+          "VALUES ('f_vid', 'Clip.mp4', 'root', 'Clip.mp4', 1, 'video/mp4', 100000, ?, 120000, 3840, 2160, 0, 0, 0)",
+          [nowIso],
+        );
+        raw.execute(
+          "INSERT INTO file_local(file_id, thumb_status, last_opened, rating) VALUES ('f_pdf', 'none', 0, 5)",
+        );
+        raw.execute(
+          "INSERT INTO file_local(file_id, thumb_status, last_opened, rating) VALUES ('f_vid', 'ok', 0, 2)",
+        );
+        raw.close();
 
-      final db = LibraryDatabase(
-        dbPath: dbPath,
-        thumbsDirPath: '${dir.path}/thumbs',
-      )..initialize();
-      addTearDown(db.close);
+        final db = LibraryDatabase(
+          dbPath: dbPath,
+          thumbsDirPath: '${dir.path}/thumbs',
+        )..initialize();
+        addTearDown(db.close);
 
-      final favPdf = db.queryFiles(
-        const FileQuery(
-          scope: LibraryScope.allFiles,
-          searchQuery: 'fav 5star type:pdf shared 7d',
-        ),
-      );
-      expect(favPdf.files.map((f) => f.id).toList(), <String>['f_pdf']);
+        final favPdf = db.queryFiles(
+          const FileQuery(
+            scope: LibraryScope.allFiles,
+            searchQuery: 'fav 5star type:pdf shared 7d',
+          ),
+        );
+        expect(favPdf.files.map((f) => f.id).toList(), <String>['f_pdf']);
 
-      final onlyVideos = db.queryFiles(
-        const FileQuery(
-          scope: LibraryScope.allFiles,
-          searchQuery: 'type:video 4k short unwatched',
-        ),
-      );
-      expect(onlyVideos.files.map((f) => f.id).toList(), <String>['f_vid']);
-    });
+        final onlyVideos = db.queryFiles(
+          const FileQuery(
+            scope: LibraryScope.allFiles,
+            searchQuery: 'type:video 4k short unwatched',
+          ),
+        );
+        expect(onlyVideos.files.map((f) => f.id).toList(), <String>['f_vid']);
+      },
+    );
 
     testWidgets(
       'SearchPopover renders expanded quick filters and toggles tokens smoothly',
@@ -612,12 +624,18 @@ void main() {
 
         expect(find.byKey(const Key('search_chip_4K')), findsOneWidget);
         expect(find.byKey(const Key('search_chip_Landscape')), findsOneWidget);
-        expect(find.byKey(const Key('search_chip_Short (<5m)')), findsOneWidget);
+        expect(
+          find.byKey(const Key('search_chip_Short (<5m)')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('search_chip_>1GB')), findsOneWidget);
         expect(find.byKey(const Key('search_chip_Favorites')), findsOneWidget);
         expect(find.byKey(const Key('search_chip_5 Stars')), findsOneWidget);
         expect(find.byKey(const Key('search_chip_Unwatched')), findsOneWidget);
-        expect(find.byKey(const Key('search_chip_Recent (7d)')), findsOneWidget);
+        expect(
+          find.byKey(const Key('search_chip_Recent (7d)')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('search_chip_Docs')), findsOneWidget);
         expect(find.byKey(const Key('search_chip_PDFs')), findsOneWidget);
         expect(find.byKey(const Key('search_chip_Shared')), findsOneWidget);

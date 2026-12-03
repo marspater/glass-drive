@@ -73,11 +73,7 @@ MediaBoxLayout classifyMediaHeader(Uint8List header) {
 }
 
 /// Result of one background prewarm pass.
-typedef PrewarmOutcome = ({
-  bool warmed,
-  MediaBoxLayout layout,
-  int bytesRead,
-});
+typedef PrewarmOutcome = ({bool warmed, MediaBoxLayout layout, int bytesRead});
 
 /// Runs inside a background isolate so a stalled NFS mount never blocks the UI.
 PrewarmOutcome prewarmVideoPathSync(

@@ -1427,11 +1427,10 @@ wait "\${RCLONE_PID}"
     if (!await dir.exists()) return 0;
     // rclone's cache files are sparse: summed lengths read ~10x the space
     // really used, so ask for allocated blocks.
-    final res = await _runWithTimeout(
-      '/usr/bin/du',
-      <String>['-sk', dir.path],
-      timeout: const Duration(seconds: 12),
-    );
+    final res = await _runWithTimeout('/usr/bin/du', <String>[
+      '-sk',
+      dir.path,
+    ], timeout: const Duration(seconds: 12));
     if (res != null && res.exitCode == 0) {
       final kb = int.tryParse(
         (res.stdout as String? ?? '').trim().split(RegExp(r'\s+')).first,

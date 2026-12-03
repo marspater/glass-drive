@@ -147,7 +147,9 @@ class DriveWriteClient {
   /// Whether Drive's `error.errors[].reason` names a rate limit.
   static bool _isRateLimitReason(String body) {
     try {
-      if (jsonDecode(body) case {'error': {'errors': final List<Object?> errs}}) {
+      if (jsonDecode(body) case {
+        'error': {'errors': final List<Object?> errs},
+      }) {
         return errs.any(
           (e) => switch (e) {
             {'reason': 'rateLimitExceeded' || 'userRateLimitExceeded'} => true,

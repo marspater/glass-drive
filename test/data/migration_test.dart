@@ -188,9 +188,9 @@ void main() {
     ensureLibrarySchema(db);
     expect(_version(db), nextVersion);
     db.close();
-    final prevBak = _backups(
-      tmp,
-    ).where((n) => n.contains('.bak-v$prevVersion-')).toList();
+    final prevBak = _backups(tmp)
+        .where((n) => n.contains('.bak-v$prevVersion-'))
+        .toList();
     expect(prevBak, hasLength(1));
     final bak = sqlite3.open(p.join(tmp.path, prevBak.single));
     expect(_dump(bak, filesSql), hasLength(2));

@@ -829,7 +829,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       return null;
     }
     final count = folders.length + files.length;
-    final inTrash = overrideFolder == null && c.query.scope == LibraryScope.trash;
+    final inTrash =
+        overrideFolder == null && c.query.scope == LibraryScope.trash;
     final ids = overrideFolder != null
         ? <String>[overrideFolder.id]
         : c.selectedIds;
@@ -926,7 +927,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       preview: preview,
       item: item,
       count: count,
-      totalBytes: files.fold<int>(0, (sum, f) => sum + f.size) +
+      totalBytes:
+          files.fold<int>(0, (sum, f) => sum + f.size) +
           folders.fold<int>(0, (sum, f) => sum + f.totalBytes),
       inTrash: inTrash,
       onRename: id == null || inTrash
@@ -1726,104 +1728,119 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                     left: 0,
                                     child: FocusTraversalOrder(
                                       order: const NumericFocusOrder(2.5),
-                                      child: ValueListenableBuilder<
-                                        ({
-                                          double shift,
-                                          double maxWidth,
-                                          double maxHeight,
-                                        })
-                                      >(
-                                        valueListenable: _searchPopoverLayout,
-                                        builder: (context, box, child) =>
-                                            CompositedTransformFollower(
-                                              link: _searchBarLink,
-                                              showWhenUnlinked: false,
-                                              targetAnchor: Alignment.bottomLeft,
-                                              offset: Offset(
-                                                box.shift,
-                                                GlassSpace.sm,
-                                              ),
-                                              child: ConstrainedBox(
-                                                constraints: BoxConstraints(
-                                                  maxWidth: box.maxWidth,
-                                                  maxHeight: box.maxHeight,
+                                      child:
+                                          ValueListenableBuilder<
+                                            ({
+                                              double shift,
+                                              double maxWidth,
+                                              double maxHeight,
+                                            })
+                                          >(
+                                            valueListenable:
+                                                _searchPopoverLayout,
+                                            builder: (context, box, child) =>
+                                                CompositedTransformFollower(
+                                                  link: _searchBarLink,
+                                                  showWhenUnlinked: false,
+                                                  targetAnchor:
+                                                      Alignment.bottomLeft,
+                                                  offset: Offset(
+                                                    box.shift,
+                                                    GlassSpace.sm,
+                                                  ),
+                                                  child: ConstrainedBox(
+                                                    constraints: BoxConstraints(
+                                                      maxWidth: box.maxWidth,
+                                                      maxHeight: box.maxHeight,
+                                                    ),
+                                                    child: child,
+                                                  ),
                                                 ),
-                                                child: child,
+                                            child: KeyedSubtree(
+                                              key: _searchPopoverKey,
+                                              child: AnimatedSwitcher(
+                                                duration: reduced
+                                                    ? Duration.zero
+                                                    : const Duration(
+                                                        milliseconds: 180,
+                                                      ),
+                                                reverseDuration: reduced
+                                                    ? Duration.zero
+                                                    : const Duration(
+                                                        milliseconds: 120,
+                                                      ),
+                                                transitionBuilder:
+                                                    (
+                                                      child,
+                                                      animation,
+                                                    ) => reduced
+                                                    ? child
+                                                    : FadeTransition(
+                                                        opacity: CurvedAnimation(
+                                                          parent: animation,
+                                                          curve: Curves
+                                                              .easeOutCubic,
+                                                          reverseCurve: Curves
+                                                              .easeInCubic,
+                                                        ),
+                                                        child: SlideTransition(
+                                                          position:
+                                                              Tween<Offset>(
+                                                                begin:
+                                                                    const Offset(
+                                                                      0,
+                                                                      -0.035,
+                                                                    ),
+                                                                end:
+                                                                    Offset.zero,
+                                                              ).animate(
+                                                                CurvedAnimation(
+                                                                  parent:
+                                                                      animation,
+                                                                  curve: Curves
+                                                                      .easeOutCubic,
+                                                                  reverseCurve:
+                                                                      Curves
+                                                                          .easeInCubic,
+                                                                ),
+                                                              ),
+                                                          child: child,
+                                                        ),
+                                                      ),
+                                                child:
+                                                    controller.searchPopoverOpen
+                                                    ? RepaintBoundary(
+                                                        key:
+                                                            const ValueKey<
+                                                              String
+                                                            >(
+                                                              'search_popover_open',
+                                                            ),
+                                                        child: SearchPopover(
+                                                          controller:
+                                                              controller,
+                                                          hostBridge:
+                                                              widget.hostBridge,
+                                                          searchController:
+                                                              _searchController,
+                                                          onApplyQuery: (q) =>
+                                                              _applySearchQuery(
+                                                                q,
+                                                                saveHistory: q
+                                                                    .isNotEmpty,
+                                                              ),
+                                                          onClose:
+                                                              _closeSearchPopover,
+                                                        ),
+                                                      )
+                                                    : const SizedBox.shrink(
+                                                        key: ValueKey<String>(
+                                                          'search_popover_closed',
+                                                        ),
+                                                      ),
                                               ),
                                             ),
-                                        child: KeyedSubtree(
-                                          key: _searchPopoverKey,
-                                          child: AnimatedSwitcher(
-                                            duration: reduced
-                                                ? Duration.zero
-                                                : const Duration(
-                                                    milliseconds: 180,
-                                                  ),
-                                            reverseDuration: reduced
-                                                ? Duration.zero
-                                                : const Duration(
-                                                    milliseconds: 120,
-                                                  ),
-                                            transitionBuilder:
-                                                (child, animation) => reduced
-                                                ? child
-                                                : FadeTransition(
-                                                    opacity: CurvedAnimation(
-                                                      parent: animation,
-                                                      curve: Curves.easeOutCubic,
-                                                      reverseCurve:
-                                                          Curves.easeInCubic,
-                                                    ),
-                                                    child: SlideTransition(
-                                                      position:
-                                                          Tween<Offset>(
-                                                            begin: const Offset(
-                                                              0,
-                                                              -0.035,
-                                                            ),
-                                                            end: Offset.zero,
-                                                          ).animate(
-                                                            CurvedAnimation(
-                                                              parent: animation,
-                                                              curve: Curves
-                                                                  .easeOutCubic,
-                                                              reverseCurve:
-                                                                  Curves
-                                                                      .easeInCubic,
-                                                            ),
-                                                          ),
-                                                      child: child,
-                                                    ),
-                                                  ),
-                                            child: controller.searchPopoverOpen
-                                                ? RepaintBoundary(
-                                                    key: const ValueKey<String>(
-                                                      'search_popover_open',
-                                                    ),
-                                                    child: SearchPopover(
-                                                      controller: controller,
-                                                      hostBridge:
-                                                          widget.hostBridge,
-                                                      searchController:
-                                                          _searchController,
-                                                      onApplyQuery: (q) =>
-                                                          _applySearchQuery(
-                                                            q,
-                                                            saveHistory:
-                                                                q.isNotEmpty,
-                                                          ),
-                                                      onClose:
-                                                          _closeSearchPopover,
-                                                    ),
-                                                  )
-                                                : const SizedBox.shrink(
-                                                    key: ValueKey<String>(
-                                                      'search_popover_closed',
-                                                    ),
-                                                  ),
                                           ),
-                                        ),
-                                      ),
                                     ),
                                   ),
                                   Positioned(
@@ -2853,8 +2870,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                           hostBridge: hostBridge,
                                           onOpen: inTrash
                                               ? () {}
-                                              : () => controller
-                                                    .navigateToFolder(
+                                              : () =>
+                                                    controller.navigateToFolder(
                                                       folder.id,
                                                     ),
                                           onOpenInNewTab: inTrash
@@ -3000,8 +3017,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                               ),
                                         onOpenInNewTab: inTrash
                                             ? null
-                                            : () => controller
-                                                  .openFolderInNewTab(
+                                            : () =>
+                                                  controller.openFolderInNewTab(
                                                     folder.id,
                                                   ),
                                         onGetInfo: () => controller
@@ -4233,10 +4250,7 @@ class _AnimatedToastItem extends StatelessWidget {
 /// keeping the sidebar child at its full width during transition so rows never
 /// wrap or overflow, and unmounting it once fully collapsed.
 class _AnimatedSidebarSlot extends StatefulWidget {
-  const _AnimatedSidebarSlot({
-    required this.collapsed,
-    required this.child,
-  });
+  const _AnimatedSidebarSlot({required this.collapsed, required this.child});
 
   final bool collapsed;
   final Widget child;

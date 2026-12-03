@@ -16,25 +16,29 @@ import 'fakes.dart';
 
 void main() {
   group('Prominent button contrast (DriveGlassPalette.accentFill)', () {
-    test('dark mode Apple Blue (#0A84FF) produces white ink with >=4.5:1 ratio',
-        () {
-      final palette = DriveGlassPalette.dark(const Color(0xFF0A84FF));
-      expect(palette.onFill(palette.accentFill), palette.onAccent);
-      expect(
-        wcagContrastRatio(palette.onAccent, palette.accentFill),
-        greaterThanOrEqualTo(4.5),
-      );
-    });
+    test(
+      'dark mode Apple Blue (#0A84FF) produces white ink with >=4.5:1 ratio',
+      () {
+        final palette = DriveGlassPalette.dark(const Color(0xFF0A84FF));
+        expect(palette.onFill(palette.accentFill), palette.onAccent);
+        expect(
+          wcagContrastRatio(palette.onAccent, palette.accentFill),
+          greaterThanOrEqualTo(4.5),
+        );
+      },
+    );
 
-    test('light mode Apple Blue (#007AFF) produces white ink with >=4.5:1 ratio',
-        () {
-      final palette = DriveGlassPalette.light(const Color(0xFF007AFF));
-      expect(palette.onFill(palette.accentFill), palette.onAccent);
-      expect(
-        wcagContrastRatio(palette.onAccent, palette.accentFill),
-        greaterThanOrEqualTo(4.5),
-      );
-    });
+    test(
+      'light mode Apple Blue (#007AFF) produces white ink with >=4.5:1 ratio',
+      () {
+        final palette = DriveGlassPalette.light(const Color(0xFF007AFF));
+        expect(palette.onFill(palette.accentFill), palette.onAccent);
+        expect(
+          wcagContrastRatio(palette.onAccent, palette.accentFill),
+          greaterThanOrEqualTo(4.5),
+        );
+      },
+    );
 
     test('very bright yellow accent keeps dark ink for legibility', () {
       final palette = DriveGlassPalette.dark(const Color(0xFFFFD60A));
@@ -187,10 +191,7 @@ void main() {
         expect(env.controller.smartFoldersCollapsed, isTrue);
 
         await env.controller.saveSmartFolder(
-          const SmartFolder(
-            name: '4K Clips',
-            rules: SmartFolderGroup(),
-          ),
+          const SmartFolder(name: '4K Clips', rules: SmartFolderGroup()),
         );
         await tester.pumpAndSettle();
 
@@ -249,9 +250,8 @@ void main() {
             accentColor: const Color(0xFF0A84FF),
           ),
           builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(textScale),
-            ),
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
           home: MotionScope(
@@ -343,7 +343,10 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(find.text('rclone binary OK'), findsOneWidget);
-        expect(find.byKey(const Key('settings_remount_button')), findsOneWidget);
+        expect(
+          find.byKey(const Key('settings_remount_button')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('settings_eject_button')), findsOneWidget);
       },
     );
