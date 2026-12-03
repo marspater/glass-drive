@@ -743,19 +743,17 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     : _requestTrashSelected,
               ),
             if (widget.onRescan != null)
-              GlassPill(
+              GlassSpinRefreshPill(
                 key: const Key('duplicates_rescan'),
-                icon: Icons.refresh_rounded,
+                busy: widget.isRescanning,
                 label: widget.isRescanning ? 'Rescanning…' : 'Rescan Index',
-                action: true,
                 onTap: widget.isRescanning ? null : widget.onRescan,
               ),
             if (widget.onSyncNow != null)
-              GlassPill(
+              GlassSpinRefreshPill(
                 key: const Key('duplicates_sync_now'),
                 icon: Icons.sync_rounded,
                 label: 'Sync Now',
-                action: true,
                 onTap: widget.onSyncNow,
               ),
           ],

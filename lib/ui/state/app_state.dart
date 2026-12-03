@@ -33,6 +33,7 @@ import '../../data/thumbnail_quality_runner.dart'
         thumbQualityKind;
 import '../../data/transfer_runner.dart';
 import '../../data/upload_service.dart';
+import '../../data/video_stream_prewarmer.dart';
 import '../theme/drive_glass_theme.dart';
 import '../widgets/conflict_dialog.dart' show ConflictDialogAction;
 import '../widgets/thumbnail_image.dart';
@@ -316,6 +317,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool _rcRemountNeeded = false;
   final Map<String, DriveFile> _openedExternalFiles = <String, DriveFile>{};
   Future<void>? _externalEditCheckInFlight;
+  final VideoStreamPrewarmer _videoPrewarmer = VideoStreamPrewarmer();
   RcloneBackendSettings _backendSettings = RcloneBackendSettings.defaults();
   UiPreferences _uiPreferences = const UiPreferences();
   double _sidebarWidth = defaultSidebarWidth;
@@ -629,6 +631,37 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(created.requery());
   }
 
+  /// Opens [folderId] in a newly created browser tab and focuses the browser
+  /// workspace if another section (Analytics/Duplicates/Cleanup) is active.
+  void openFolderInNewTab(String folderId) {
+    if (folderId.isEmpty) return;
+    if (activeSection != WorkspaceSection.browser) {
+      selectWorkspaceSection(WorkspaceSection.browser);
+    }
+    newTab(
+      initialQuery: FileQuery(
+        folderId: folderId,
+        sort: _uiPreferences.defaultSort,
+        recursive: _uiPreferences.recursiveDefault,
+        foldersFirst: _uiPreferences.foldersFirst,
+      ),
+    );
+  }
+
+  /// Looks up a [DriveFolder] anywhere in the cached sidebar folder tree.
+  DriveFolder? findFolderById(String folderId) {
+    DriveFolder? visit(List<DriveFolder> nodes) {
+      for (final node in nodes) {
+        if (node.id == folderId) return node;
+        final nested = visit(node.children);
+        if (nested != null) return nested;
+      }
+      return null;
+    }
+
+    return visit(_folderTree?.folders ?? const <DriveFolder>[]);
+  }
+
   void closeTab(int index) {
     if (_browsers.length <= 1 || index < 0 || index >= _browsers.length) return;
     final closingActive = index == activeTabIndex;
@@ -900,6 +933,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _isInitializing = false;
       _notify();
       PerfMarks.markAfterNextFrame('first_grid');
+      if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+        unawaited(_prewarmCommonOpenWithExtensions());
+      }
     }
   }
 
@@ -1181,6 +1217,70 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_persistUiPreferences());
   }
 
+  bool get storageSectionCollapsed => _uiPreferences.storageSectionCollapsed;
+
+  /// Rolls up or expands the sidebar's STORAGE category (Duplicates,
+  /// Analytics, Cleanup).
+  void toggleStorageSectionCollapsed() {
+    _uiPreferences = _uiPreferences.copyWith(
+      storageSectionCollapsed: !storageSectionCollapsed,
+    );
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
+
+  bool get smartFoldersCollapsed => _uiPreferences.smartFoldersCollapsed;
+
+  /// Rolls up or expands the sidebar's SMART FOLDERS category.
+  void toggleSmartFoldersCollapsed() {
+    _uiPreferences = _uiPreferences.copyWith(
+      smartFoldersCollapsed: !smartFoldersCollapsed,
+    );
+    _notify();
+    unawaited(_persistUiPreferences());
+  }
+
+  /// Warms rclone's VFS cache (cold directory stat + head/moov tail) in the
+  /// background after a single mounted video stays selected briefly.
+  void scheduleVideoPrewarm(DriveFile? video) {
+    if (_disposed || video == null) {
+      _videoPrewarmer.cancelPending();
+      return;
+    }
+    if (!(_mountStatus?.mounted ?? false)) {
+      _videoPrewarmer.cancelPending();
+      return;
+    }
+    _videoPrewarmer.schedule(
+      video: video,
+      mountDir: libraryService.mountDirPath,
+    );
+  }
+
+  /// Debounced (~450ms) hover prewarm so hovering a video card warms its
+  /// header/moov atom before double-click.
+  void onHoverVideo(DriveFile? video) {
+    if (_disposed || video == null || !(_mountStatus?.mounted ?? false)) {
+      _videoPrewarmer.cancelHover();
+      return;
+    }
+    _videoPrewarmer.scheduleHover(
+      video: video,
+      mountDir: libraryService.mountDirPath,
+    );
+  }
+
+  /// Non-blocking rclone `vfs/refresh` when navigating into a folder so its
+  /// directory entries are hot before a video inside it is double-clicked.
+  void warmFolderListing(String folderId) {
+    if (_disposed || !(_mountStatus?.mounted ?? false)) return;
+    final relPath = folderId.isEmpty
+        ? ''
+        : (findFolderById(folderId)?.relPath ?? '');
+    if (folderId.isNotEmpty && relPath.isEmpty) return;
+    unawaited(mountController.warmVfsDirectory(relPath));
+  }
+
   void setPreviewPanelOpen(bool open) {
     if (_previewPanelOpen == open) return;
     _previewPanelOpen = open;
@@ -1459,6 +1559,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final saved = await libraryService.saveSmartFolder(folder);
       if (_disposed) return saved;
+      if (_uiPreferences.smartFoldersCollapsed) {
+        _uiPreferences = _uiPreferences.copyWith(smartFoldersCollapsed: false);
+        unawaited(_persistUiPreferences());
+      }
       await refreshSmartFolders();
       if (_disposed) return saved;
       _markOtherTabsStale();
@@ -2230,15 +2334,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final mounted = await mountController.ensureMounted();
-    await refreshMountStatus();
     if (_disposed) return;
+    if (mounted == (_mountStatus?.mounted ?? false)) {
+      // Mount state is unchanged: refresh VFS/disk metrics in the background
+      // instead of blocking IINA launch on subprocesses and cache scans.
+      unawaited(refreshMountStatus());
+    } else {
+      await refreshMountStatus();
+      if (_disposed) return;
+    }
     if (!mounted) {
       showToast(_mountOfflineMessage, isError: true);
       return;
     }
 
-    final localPath = await libraryService.resolveLocalFilePath(video.relPath);
+    var localPath = await libraryService.resolveLocalFilePath(video.relPath);
     if (_disposed) return;
+    if (localPath == null || localPath.isEmpty) {
+      // Cached mount status may have gone stale: force-check & remount once.
+      final rechecked = await mountController.ensureMounted(forceCheck: true);
+      if (_disposed) return;
+      if (rechecked) {
+        localPath = await libraryService.resolveLocalFilePath(video.relPath);
+        if (_disposed) return;
+      }
+    }
     if (localPath == null || localPath.isEmpty) {
       showToast(
         'File not found on RcloneDrive: ${video.relPath}',
@@ -2251,11 +2371,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     var launched = await hostBridge.openInPlayer(
       localPath,
       playerAppPath: preferred.isEmpty ? null : preferred,
+      alreadyVerified: true,
     );
     var usedFallback = false;
 
     if (!launched && preferred.isNotEmpty) {
-      launched = await hostBridge.openInPlayer(localPath);
+      launched = await hostBridge.openInPlayer(
+        localPath,
+        alreadyVerified: true,
+      );
       usedFallback = launched;
     }
 
@@ -2295,8 +2419,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (file.isVideo) return playVideo(file);
     final native = file.mimeType.startsWith('application/vnd.google-apps');
     if (!native && file.inMyDrive && await mountController.ensureMounted()) {
-      final path = await libraryService.resolveLocalFilePath(file.relPath);
       if (_disposed) return;
+      var path = await libraryService.resolveLocalFilePath(file.relPath);
+      if (_disposed) return;
+      if (path == null || path.isEmpty) {
+        if (await mountController.ensureMounted(forceCheck: true)) {
+          if (_disposed) return;
+          path = await libraryService.resolveLocalFilePath(file.relPath);
+          if (_disposed) return;
+        }
+      }
       if (path != null && path.isNotEmpty) {
         await hostBridge.showQuickLook(path);
         return;
@@ -2315,15 +2447,28 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final mounted = await mountController.ensureMounted();
-    await refreshMountStatus();
     if (_disposed) return;
+    if (mounted == (_mountStatus?.mounted ?? false)) {
+      unawaited(refreshMountStatus());
+    } else {
+      await refreshMountStatus();
+      if (_disposed) return;
+    }
     if (!mounted) {
       openInspector(video);
       return;
     }
 
-    final localPath = await libraryService.resolveLocalFilePath(video.relPath);
+    var localPath = await libraryService.resolveLocalFilePath(video.relPath);
     if (_disposed) return;
+    if (localPath == null || localPath.isEmpty) {
+      final rechecked = await mountController.ensureMounted(forceCheck: true);
+      if (_disposed) return;
+      if (rechecked) {
+        localPath = await libraryService.resolveLocalFilePath(video.relPath);
+        if (_disposed) return;
+      }
+    }
     if (localPath == null || localPath.isEmpty) {
       openInspector(video);
       return;
@@ -2344,8 +2489,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final mounted = await mountController.ensureMounted();
-    await refreshMountStatus();
     if (_disposed) return;
+    if (mounted == (_mountStatus?.mounted ?? false)) {
+      // Mount state is unchanged: refresh VFS/disk metrics in the background
+      // instead of blocking IINA launch on subprocesses and cache scans.
+      unawaited(refreshMountStatus());
+    } else {
+      await refreshMountStatus();
+      if (_disposed) return;
+    }
     if (!mounted) {
       showToast(_mountOfflineMessage, isError: true);
       return;
@@ -2375,10 +2527,52 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   // Apps depend on the file type, not the file: one lookup per extension.
   final _openWithByExt = <String, List<OpenWithApp>>{};
+  final _openWithInFlight = <String, Future<List<OpenWithApp>>>{};
 
-  /// The apps that can open [file]. With [wait] false (a context menu, which
-  /// must appear at once) a type not seen yet answers empty and is looked up
-  /// in the background for the next time.
+  static const List<String> _commonOpenWithExtensions = <String>[
+    '.mp4',
+    '.mov',
+    '.mkv',
+    '.webm',
+    '.avi',
+    '.m4v',
+    '.pdf',
+    '.jpg',
+    '.png',
+    '.heic',
+    '.docx',
+    '.xlsx',
+    '.pptx',
+    '.mp3',
+    '.zip',
+  ];
+
+  /// Warms LaunchServices "Open With" apps in memory for common file types so
+  /// right-clicking any file shows its "Open With" submenu immediately without
+  /// touching the NFS mount.
+  Future<void> _prewarmCommonOpenWithExtensions() async {
+    for (final ext in _commonOpenWithExtensions) {
+      if (_disposed) return;
+      if (_openWithByExt.containsKey(ext)) continue;
+      try {
+        final apps = await hostBridge.getOpenWithAppsForExtension(ext);
+        if (_disposed) return;
+        if (apps.isNotEmpty) {
+          _openWithByExt[ext] = apps;
+        }
+      } catch (_) {
+        // Best-effort warmup.
+      }
+    }
+  }
+
+  /// The apps that can open [file].
+  ///
+  /// Uses LaunchServices UTType lookup by extension first (in-memory, zero NFS
+  /// disk I/O), falling back to the local mounted path when needed. With [wait]
+  /// false (context menus) the lookup is bounded to 25ms so "Open With" is
+  /// populated on the very first right-click while a stalled mount can never
+  /// delay the menu.
   Future<List<OpenWithApp>> getOpenWithApps(
     DriveFile file, {
     bool wait = true,
@@ -2387,22 +2581,66 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       return const <OpenWithApp>[];
     }
     final ext = p.extension(file.name).toLowerCase();
-    final cached = _openWithByExt[ext];
+    final cacheKey = ext.isNotEmpty ? ext : 'id:${file.id}';
+    final cached = _openWithByExt[cacheKey];
     if (cached != null) return cached;
+
     Future<List<OpenWithApp>> lookUp() async {
-      // No ensureMounted: a right-click must never restart the mount.
-      final localPath = await libraryService.resolveLocalFilePath(file.relPath);
-      if (_disposed || localPath == null || localPath.isEmpty) {
+      try {
+        if (ext.isNotEmpty) {
+          final byExt = await hostBridge.getOpenWithAppsForExtension(ext);
+          if (_disposed) return const <OpenWithApp>[];
+          if (byExt.isNotEmpty) {
+            _openWithByExt[cacheKey] = byExt;
+            return byExt;
+          }
+        }
+        // Fallback for exotic extensions or mocks that only resolve by path.
+        // No ensureMounted: a right-click must never restart the mount.
+        final localPath = await libraryService.resolveLocalFilePath(
+          file.relPath,
+        );
+        if (_disposed || localPath == null || localPath.isEmpty) {
+          return const <OpenWithApp>[];
+        }
+        final apps = await hostBridge.getOpenWithApps(localPath);
+        if (_disposed) return const <OpenWithApp>[];
+        if (apps.isNotEmpty) _openWithByExt[cacheKey] = apps;
+        return apps;
+      } catch (_) {
         return const <OpenWithApp>[];
+      } finally {
+        final _ = _openWithInFlight.remove(cacheKey);
       }
-      final apps = await hostBridge.getOpenWithApps(localPath);
-      if (apps.isNotEmpty) _openWithByExt[ext] = apps;
-      return apps;
     }
 
-    if (wait) return lookUp();
-    unawaited(lookUp().then((_) {}, onError: (Object _) {}));
-    return const <OpenWithApp>[];
+    final pending = _openWithInFlight.putIfAbsent(cacheKey, lookUp);
+    if (wait) return pending;
+
+    // Give the fast in-memory LaunchServices lookup a tiny window so the very
+    // first right-click shows "Open With", while a hung mount still opens the
+    // menu promptly and populates the cache if it completes later.
+    final completer = Completer<List<OpenWithApp>>();
+    final timer = Timer(const Duration(milliseconds: 25), () {
+      if (!completer.isCompleted) {
+        completer.complete(const <OpenWithApp>[]);
+      }
+    });
+    unawaited(
+      pending.then(
+        (apps) {
+          timer.cancel();
+          if (!completer.isCompleted) completer.complete(apps);
+        },
+        onError: (Object _) {
+          timer.cancel();
+          if (!completer.isCompleted) {
+            completer.complete(const <OpenWithApp>[]);
+          }
+        },
+      ),
+    );
+    return completer.future;
   }
 
   Future<bool> openWithApp(DriveFile file, String appPath) async {
@@ -2422,15 +2660,28 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final mounted = await mountController.ensureMounted();
-    await refreshMountStatus();
     if (_disposed) return false;
+    if (mounted == (_mountStatus?.mounted ?? false)) {
+      unawaited(refreshMountStatus());
+    } else {
+      await refreshMountStatus();
+      if (_disposed) return false;
+    }
     if (!mounted) {
       showToast(_mountOfflineMessage, isError: true);
       return false;
     }
 
-    final localPath = await libraryService.resolveLocalFilePath(file.relPath);
+    var localPath = await libraryService.resolveLocalFilePath(file.relPath);
     if (_disposed) return false;
+    if (localPath == null || localPath.isEmpty) {
+      final rechecked = await mountController.ensureMounted(forceCheck: true);
+      if (_disposed) return false;
+      if (rechecked) {
+        localPath = await libraryService.resolveLocalFilePath(file.relPath);
+        if (_disposed) return false;
+      }
+    }
     if (localPath == null || localPath.isEmpty) {
       showToast(
         'File not found on RcloneDrive: ${file.relPath}',
@@ -2440,7 +2691,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final appName = appPath.split('/').last.replaceAll('.app', '');
-    final opened = await hostBridge.openWithApp(localPath, appPath);
+    final opened = await hostBridge.openWithApp(
+      localPath,
+      appPath,
+      alreadyVerified: true,
+    );
     if (_disposed) return false;
     if (!opened) {
       showToast(
@@ -3126,15 +3381,36 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Selects [file] and shows it in the docked details panel (the Quick Look
-  /// fallback for web-only or offline files).
+  /// fallback for web-only or offline files), hiding Preview & Organize if open.
   void openInspector(DriveFile file) {
     if (_settingsOpen) {
       _settingsOpen = false;
       _notify();
     }
+    if (_previewPanelOpen) {
+      setPreviewPanelOpen(false);
+    }
     browser
       ..closeSearchPopover()
       ..showItemDetails(file.id);
+  }
+
+  /// Opens [folder] in the docked details panel, hiding Preview & Organize if
+  /// open. Works for both grid/list folders and sidebar folders.
+  void openFolderInspector(SubfolderCard folder) {
+    if (_settingsOpen) {
+      _settingsOpen = false;
+      _notify();
+    }
+    if (activeSection != WorkspaceSection.browser) {
+      selectWorkspaceSection(WorkspaceSection.browser);
+    }
+    if (_previewPanelOpen) {
+      setPreviewPanelOpen(false);
+    }
+    browser
+      ..closeSearchPopover()
+      ..showFolderDetails(folder);
   }
 
   /// Transfers paused by an eject, resumed by the next mount.
@@ -3162,6 +3438,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         paused.forEach(taskCentre.resume);
         showToast(status.error ?? 'Could not eject RcloneDrive', isError: true);
       } else {
+        _videoPrewarmer
+          ..cancelPending()
+          ..clearCache();
         _pausedByEject.addAll(paused);
         showToast('RcloneDrive ejected');
       }
@@ -3189,6 +3468,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         if (_disposed) return;
         _mountToken++; // a refresh already in flight must not overwrite this
         _mountStatus = status;
+        _videoPrewarmer.clearCache();
         _resumeEjectedTransfers(status);
         showToast(
           status.mounted
@@ -3223,6 +3503,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final freedBytes = await mountController.clearVfsStreamingCache();
       if (_disposed) return false;
+      _videoPrewarmer.clearCache();
       await refreshMountStatus();
       if (activeSection == WorkspaceSection.cleanup) {
         unawaited(loadCleanupAssistant());
@@ -3649,6 +3930,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (result != null && result.applied > 0) {
       for (final id in ids) {
         _openedExternalFiles.remove(id);
+      }
+      final idSet = ids.toSet();
+      for (final tab in _browsers) {
+        tab.clearInspectedFolderIfIn(idSet);
+        if (tab.query.folderId.isNotEmpty &&
+            idSet.contains(tab.query.folderId)) {
+          tab.selectScope(LibraryScope.myDrive);
+        }
       }
     }
     if (result != null &&
@@ -4405,6 +4694,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _syncAutoDismissTimer?.cancel();
     _thumbsSettledTimer?.cancel();
     _viewPrefsTimer?.cancel();
+    _videoPrewarmer.dispose();
     for (final timer in _toastTimers.values) {
       timer.cancel();
     }

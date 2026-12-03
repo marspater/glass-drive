@@ -361,6 +361,22 @@ final class HostBridgePlugin: NSObject {
         }
       }
 
+    case "getOpenWithAppsForExtension":
+      guard
+        let args = call.arguments as? [String: Any],
+        let rawExt = args["extension"] as? String,
+        !rawExt.isEmpty
+      else {
+        result([[String: Any]]())
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let apps = Self.openWithApps(forExtension: rawExt)
+        DispatchQueue.main.async {
+          result(apps)
+        }
+      }
+
     case "openWithApp":
       guard
         let args = call.arguments as? [String: Any],
@@ -372,7 +388,13 @@ final class HostBridgePlugin: NSObject {
         result(false)
         return
       }
-      openFile(atPath: filePath, withAppAtPath: appPath, result: result)
+      let alreadyVerified = (args["alreadyVerified"] as? Bool) ?? false
+      openFile(
+        atPath: filePath,
+        withAppAtPath: appPath,
+        alreadyVerified: alreadyVerified,
+        result: result
+      )
 
     case "showContextMenu":
       let args = call.arguments as? [String: Any] ?? [:]
@@ -441,7 +463,13 @@ final class HostBridgePlugin: NSObject {
         return
       }
       let playerAppPath = args["playerAppPath"] as? String
-      openInPlayer(filePath: filePath, playerAppPath: playerAppPath, result: result)
+      let alreadyVerified = (args["alreadyVerified"] as? Bool) ?? false
+      openInPlayer(
+        filePath: filePath,
+        playerAppPath: playerAppPath,
+        alreadyVerified: alreadyVerified,
+        result: result
+      )
 
     case "openTerminalWithCommand":
       guard
@@ -725,6 +753,23 @@ final class HostBridgePlugin: NSObject {
 
   // MARK: - Open With
 
+  /// Fast, zero-disk-I/O LaunchServices lookup by filename extension via UTType.
+  /// Never touches the NFS mount, so "Open With" is ready on the very first right-click.
+  static func openWithApps(forExtension rawExtension: String) -> [[String: Any]] {
+    let ext = rawExtension
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+      .lowercased()
+    guard !ext.isEmpty, let contentType = UTType(filenameExtension: ext) else {
+      return []
+    }
+    let workspace = NSWorkspace.shared
+    return collectOpenWithEntries(
+      defaultURL: workspace.urlForApplication(toOpen: contentType),
+      allURLs: workspace.urlsForApplications(toOpen: contentType)
+    )
+  }
+
   static func openWithApps(forFileAtPath filePath: String) -> [[String: Any]] {
     let trimmed = filePath.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, FileManager.default.fileExists(atPath: trimmed) else {
@@ -732,11 +777,20 @@ final class HostBridgePlugin: NSObject {
     }
     let fileURL = URL(fileURLWithPath: trimmed)
     let workspace = NSWorkspace.shared
+    return collectOpenWithEntries(
+      defaultURL: workspace.urlForApplication(toOpen: fileURL),
+      allURLs: workspace.urlsForApplications(toOpen: fileURL)
+    )
+  }
 
+  private static func collectOpenWithEntries(
+    defaultURL: URL?,
+    allURLs: [URL]
+  ) -> [[String: Any]] {
     var entries: [[String: Any]] = []
     var seenPaths = Set<String>()
 
-    if let defaultURL = workspace.urlForApplication(toOpen: fileURL) {
+    if let defaultURL = defaultURL {
       let standardized = defaultURL.standardizedFileURL.path
       if FileManager.default.fileExists(atPath: standardized) {
         seenPaths.insert(standardized)
@@ -745,7 +799,7 @@ final class HostBridgePlugin: NSObject {
     }
 
     var alternatives: [[String: Any]] = []
-    for appURL in workspace.urlsForApplications(toOpen: fileURL) {
+    for appURL in allURLs {
       let standardized = appURL.standardizedFileURL.path
       guard !seenPaths.contains(standardized),
             FileManager.default.fileExists(atPath: standardized) else {
@@ -802,26 +856,34 @@ final class HostBridgePlugin: NSObject {
   private func openFile(
     atPath filePath: String,
     withAppAtPath appPath: String,
+    alreadyVerified: Bool = false,
     result: @escaping FlutterResult
   ) {
+    let launchWithApp: (URL?) -> Void = { appURL in
+      guard let appURL = appURL else {
+        result(false)
+        return
+      }
+      let fileURL = URL(fileURLWithPath: filePath)
+      let config = NSWorkspace.OpenConfiguration()
+      config.activates = true
+      NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { app, error in
+        DispatchQueue.main.async {
+          result(error == nil && app != nil)
+        }
+      }
+    }
+    if alreadyVerified {
+      // Caller already verified the mounted file exists; avoid a second NFS stat.
+      let appURL = Self.resolveExistingApplicationURL(atPath: appPath)
+      DispatchQueue.main.async { launchWithApp(appURL) }
+      return
+    }
     DispatchQueue.global(qos: .userInitiated).async {
       let appURL = FileManager.default.fileExists(atPath: filePath)
         ? Self.resolveExistingApplicationURL(atPath: appPath)
         : nil
-      DispatchQueue.main.async {
-        guard let appURL = appURL else {
-          result(false)
-          return
-        }
-        let fileURL = URL(fileURLWithPath: filePath)
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { app, error in
-          DispatchQueue.main.async {
-            result(error == nil && app != nil)
-          }
-        }
-      }
+      DispatchQueue.main.async { launchWithApp(appURL) }
     }
   }
 
@@ -1366,8 +1428,21 @@ final class HostBridgePlugin: NSObject {
   private func openInPlayer(
     filePath: String,
     playerAppPath: String?,
+    alreadyVerified: Bool = false,
     result: @escaping FlutterResult
   ) {
+    if alreadyVerified {
+      // Caller already resolved & verified the mounted file in an isolate;
+      // skip a redundant NFS stat before launching the player.
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else {
+          result(false)
+          return
+        }
+        self.openExistingFile(filePath, inPlayer: playerAppPath, result: result)
+      }
+      return
+    }
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       let exists = FileManager.default.fileExists(atPath: filePath)
       DispatchQueue.main.async {

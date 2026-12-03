@@ -9,6 +9,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
+import 'file_artwork.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'main_pane_header.dart' show PopupTriggerFocusRing;
@@ -252,15 +253,12 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     isPortrait: file.isPortrait,
                     targetLogicalWidth: controller.previewPanelWidth,
                   )
-                : ColoredBox(
-                    color: palette.cardInsetSurface,
-                    child: Center(
-                      child: Icon(
-                        fileTypeIcon(file.mimeType),
-                        size: GlassControl.iconPreview,
-                        color: palette.textTertiary,
-                      ),
-                    ),
+                : ThumbnailImage(
+                    thumbsDirPath: controller.libraryService.thumbsDirPath,
+                    videoId: file.id,
+                    hasThumb: file.hasThumb,
+                    targetLogicalWidth: controller.previewPanelWidth,
+                    fallback: GlassFileArtwork(file: file, palette: palette),
                   ),
           ),
         ),
@@ -308,19 +306,13 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     width: GlassControl.hairline,
                   ),
                 ),
-                child: SpringScale.pop(
-                  trigger: file.starred,
-                  active: file.starred,
-                  peakScale: GlassMotion.starPopScale,
-                  child: Icon(
-                    file.starred
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    size: GlassControl.iconBody,
-                    color: file.starred
-                        ? palette.statusRed
-                        : palette.textSecondary,
-                  ),
+                child: GlassFavoriteHeart(
+                  key: ValueKey<String>('preview_heart_${file.id}'),
+                  starred: file.starred,
+                  size: GlassControl.iconBody,
+                  activeColor: palette.statusRed,
+                  inactiveColor: palette.textSecondary,
+                  burstColor: palette.statusRed,
                 ),
               ),
             ),

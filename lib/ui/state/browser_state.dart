@@ -65,7 +65,17 @@ class BrowserState extends ChangeNotifier {
         selection.restore(ids, focus: focus);
       }
     }
-    selection.addListener(_notify);
+    selection.addListener(_onSelectionChanged);
+  }
+
+  void _onSelectionChanged() {
+    if (_disposed) return;
+    _inspectedFolderOverride = null;
+    if (isActive) {
+      final candidate = selection.length == 1 ? selectedVideo : null;
+      app.scheduleVideoPrewarm(candidate);
+    }
+    _notify();
   }
 
   final AppState app;
@@ -107,6 +117,7 @@ class BrowserState extends ChangeNotifier {
   bool _searchPopoverOpen = false;
   int _gridCrossAxisCount = 4;
   bool _detailsOpen = false;
+  SubfolderCard? _inspectedFolderOverride;
   String? _resultViewKey;
   GalleryViewMode _viewMode = GalleryViewMode.grid;
   HeaderModifiedFilter _modifiedFilter = HeaderModifiedFilter.any;
@@ -203,10 +214,16 @@ class BrowserState extends ChangeNotifier {
 
   /// The docked details panel shows while something is selected, unless the
   /// user closed it ([closeDetails]); [showDetails] opens it again.
-  bool get detailsOpen => _detailsOpen && !selection.isEmpty;
+  bool get detailsOpen =>
+      _detailsOpen && (!selection.isEmpty || _inspectedFolderOverride != null);
 
   /// Whether the user keeps the details panel docked, selection or not.
   bool get detailsPinned => _detailsOpen;
+
+  /// Folder explicitly opened in Get Info from outside the current grid (e.g.
+  /// the sidebar folder tree). Cleared automatically on selection change or
+  /// closing the details panel.
+  SubfolderCard? get inspectedFolderOverride => _inspectedFolderOverride;
 
   List<DriveFile> get videos => _queryResult?.files ?? const <DriveFile>[];
   List<SubfolderCard> get subfolders =>
@@ -307,6 +324,10 @@ class BrowserState extends ChangeNotifier {
   String nameOf(String id) =>
       subfolders.where((f) => f.id == id).firstOrNull?.name ??
       videos.where((f) => f.id == id).firstOrNull?.name ??
+      (_inspectedFolderOverride?.id == id
+          ? _inspectedFolderOverride!.name
+          : null) ??
+      app.findFolderById(id)?.name ??
       'item';
 
   List<String> _orderedIds(FileQueryResult result) => _query.foldersFirst
@@ -563,6 +584,7 @@ class BrowserState extends ChangeNotifier {
         ? LibraryScope.allFiles
         : LibraryScope.myDrive;
     _applyNavigationTarget(targetScope, folderId, pushHistory: true);
+    app.warmFolderListing(folderId);
   }
 
   void goBack() {
@@ -793,21 +815,57 @@ class BrowserState extends ChangeNotifier {
   void clearSelection() => selection.clear();
 
   void showDetails() {
+    if (app.previewPanelOpen) {
+      app.setPreviewPanelOpen(false);
+    }
     if (_detailsOpen) return;
     _detailsOpen = true;
     _notify();
   }
 
   void closeDetails() {
-    if (!_detailsOpen) return;
+    if (!_detailsOpen && _inspectedFolderOverride == null) return;
     _detailsOpen = false;
+    _inspectedFolderOverride = null;
     _notify();
   }
 
-  /// Selects [id] and opens the details panel.
+  /// Clears any sidebar-folder Get Info override whose ID is in [ids].
+  void clearInspectedFolderIfIn(Iterable<String> ids) {
+    final override = _inspectedFolderOverride;
+    if (override == null) return;
+    if (ids.contains(override.id)) {
+      _inspectedFolderOverride = null;
+      _notify();
+    }
+  }
+
+  /// Selects [id] and opens the details panel, hiding Preview & Organize if open.
   void showItemDetails(String id) {
+    if (app.previewPanelOpen) {
+      app.setPreviewPanelOpen(false);
+    }
+    _inspectedFolderOverride = null;
     _detailsOpen = true;
     selection.click(id);
+    _notify();
+  }
+
+  /// Opens the details panel for [folder], selecting it when present in the
+  /// current view or pinning it as an inspected folder when invoked from the
+  /// sidebar tree.
+  void showFolderDetails(SubfolderCard folder) {
+    if (app.previewPanelOpen) {
+      app.setPreviewPanelOpen(false);
+    }
+    _detailsOpen = true;
+    if (selection.order.contains(folder.id)) {
+      _inspectedFolderOverride = null;
+      selection.click(folder.id);
+    } else {
+      _inspectedFolderOverride = folder;
+    }
+    _notify();
   }
 
   void setViewMode(GalleryViewMode mode) {

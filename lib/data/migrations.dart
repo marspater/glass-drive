@@ -16,6 +16,7 @@ final List<Migration> libraryMigrations = [
   (toVersion: 1, apply: _v1),
   (toVersion: 2, apply: _v2),
   (toVersion: 3, apply: _v3),
+  (toVersion: 4, apply: _v4),
 ];
 
 int get latestLibrarySchemaVersion => libraryMigrations.last.toVersion;
@@ -24,6 +25,10 @@ bool _hasTable(Database db, String name) => db.select(
   "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
   [name],
 ).isNotEmpty;
+
+bool _hasColumn(Database db, String table, String column) => db
+    .select('PRAGMA table_info($table)')
+    .any((row) => row['name'] == column);
 
 void _v1(Database db) {
   // A database already reshaped by v2+ must never get the legacy videos DDL:
@@ -81,6 +86,16 @@ void _v1(Database db) {
 /// view with the old 14 columns so existing reads keep working.
 /// The compat `videos` view from v2 is no longer read by any code.
 void _v3(Database db) => db.execute('DROP VIEW IF EXISTS videos;');
+
+/// Marks thumbnails explicitly chosen or fixed by the user so future Drive
+/// syncs never overwrite them when `modified_time` changes.
+void _v4(Database db) {
+  if (!_hasColumn(db, 'file_local', 'is_custom_thumb')) {
+    db.execute(
+      'ALTER TABLE file_local ADD COLUMN is_custom_thumb INTEGER NOT NULL DEFAULT 0;',
+    );
+  }
+}
 
 void _v2(Database db) {
   db.execute('''
@@ -220,7 +235,7 @@ void _v2(Database db) {
 }
 
 /// An unversioned database that already has the v2+ shape (written by a
-/// newer build, version lost) is treated as v2 or v3 instead of v0.
+/// newer build, version lost) is treated as v2, v3, or v4 instead of v0.
 int _inferVersion(Database db, int recorded) {
   if (recorded != 0 || !_hasTable(db, 'files')) return recorded;
   final hasView = db
@@ -228,7 +243,14 @@ int _inferVersion(Database db, int recorded) {
         "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'videos'",
       )
       .isNotEmpty;
-  final inferred = hasView ? 2 : 3;
+  final int inferred;
+  if (hasView) {
+    inferred = 2;
+  } else if (_hasColumn(db, 'file_local', 'is_custom_thumb')) {
+    inferred = 4;
+  } else {
+    inferred = 3;
+  }
   db.execute('PRAGMA user_version = $inferred;');
   return inferred;
 }

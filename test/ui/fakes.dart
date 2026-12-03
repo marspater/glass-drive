@@ -203,7 +203,11 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<bool> openInPlayer(String filePath, {String? playerAppPath}) async {
+  Future<bool> openInPlayer(
+    String filePath, {
+    String? playerAppPath,
+    bool alreadyVerified = false,
+  }) async {
     openedInPlayerCalls.add((filePath, playerAppPath));
     if (failPreferredPlayer &&
         playerAppPath != null &&
@@ -221,8 +225,23 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     return openWithAppsByPath[filePath] ?? defaultOpenWithApps;
   }
 
+  Map<String, List<OpenWithApp>> openWithAppsByExtension =
+      <String, List<OpenWithApp>>{};
+
   @override
-  Future<bool> openWithApp(String filePath, String appPath) async {
+  Future<List<OpenWithApp>> getOpenWithAppsForExtension(
+    String extension,
+  ) async {
+    final key = extension.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+    return openWithAppsByExtension[key] ?? const <OpenWithApp>[];
+  }
+
+  @override
+  Future<bool> openWithApp(
+    String filePath,
+    String appPath, {
+    bool alreadyVerified = false,
+  }) async {
     openWithAppCalls.add((filePath: filePath, appPath: appPath));
     if (failOpenWithApp) return false;
     return true;
@@ -464,11 +483,18 @@ class FakeMountController implements MountController {
   @override
   Future<MountStatus> getStatus() async => status;
 
+  final List<String> warmedVfsDirs = <String>[];
+
   @override
-  Future<bool> ensureMounted() async {
+  Future<bool> ensureMounted({bool forceCheck = false}) async {
     ensureMountedCalls++;
     if (ensureMountedError case final e?) throw e;
     return ensureMountedResult;
+  }
+
+  @override
+  Future<void> warmVfsDirectory(String relPath) async {
+    warmedVfsDirs.add(relPath);
   }
 
   /// When set, [ensureMounted] throws it.

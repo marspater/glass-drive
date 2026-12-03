@@ -325,7 +325,7 @@ class _FloatingHudCard extends StatelessWidget {
                       ExcludeSemantics(
                         child: Icon(
                           Icons.download_for_offline_rounded,
-                          size: 15,
+                          size: GlassControl.iconBody,
                           color: palette.accentText,
                         ),
                       ),
@@ -464,7 +464,7 @@ class _SyncHudSection extends StatelessWidget {
                 isError
                     ? Icons.warning_amber_rounded
                     : Icons.check_circle_rounded,
-                size: 16,
+                size: GlassControl.iconLarge,
                 color: color,
               ),
             ),
@@ -637,7 +637,7 @@ class _DownloadJobRow extends StatelessWidget {
                 ExcludeSemantics(
                   child: Icon(
                     Icons.error_outline_rounded,
-                    size: 14,
+                    size: GlassControl.iconSmall,
                     color: palette.statusRed,
                   ),
                 ),

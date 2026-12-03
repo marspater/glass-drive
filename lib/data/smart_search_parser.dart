@@ -17,6 +17,11 @@ class ParsedSmartSearch {
     required this.extensions,
     required this.years,
     required this.watchedFilter,
+    this.starredFilter,
+    this.minRating,
+    this.sharedOnly = false,
+    this.modifiedWithinDays,
+    this.fileKinds = const <String>{},
   });
 
   final String rawQuery;
@@ -33,21 +38,13 @@ class ParsedSmartSearch {
   final List<String> extensions;
   final List<String> years;
   final bool? watchedFilter; // true = watched, false = unwatched
+  final bool? starredFilter; // true = favorites/starred
+  final int? minRating; // 1..5 stars
+  final bool sharedOnly; // shared or Shared-with-me
+  final int? modifiedWithinDays; // e.g. 7 or 30
+  final Set<String> fileKinds; // 'video', 'image', 'audio', 'pdf', 'doc'
 
   bool get hasTextTerms => freeTerms.isNotEmpty || exactPhrases.isNotEmpty;
-
-  bool get hasFilters =>
-      resolutions.isNotEmpty ||
-      orientations.isNotEmpty ||
-      minDurationMs != null ||
-      maxDurationMs != null ||
-      minSizeBytes != null ||
-      maxSizeBytes != null ||
-      folderFilters.isNotEmpty ||
-      extensions.isNotEmpty ||
-      years.isNotEmpty ||
-      watchedFilter != null ||
-      negatedTerms.isNotEmpty;
 
   /// All positive terms/phrases that should be highlighted in the UI.
   List<String> get matchedTerms => <String>[...exactPhrases, ...freeTerms];
@@ -120,6 +117,11 @@ class SmartSearchParser {
     final extensions = <String>[];
     final years = <String>[];
     bool? watchedFilter;
+    bool? starredFilter;
+    int? minRating;
+    var sharedOnly = false;
+    int? modifiedWithinDays;
+    final fileKinds = <String>{};
 
     for (final match in _tokenRegex.allMatches(trimmed)) {
       final token = match.group(0)!;
@@ -166,6 +168,53 @@ class SmartSearchParser {
         case 'long':
           minDurationMs = _maxNullable(minDurationMs, 20 * 60 * 1000);
           continue;
+        case 'fav' || 'starred' || 'favorite' || 'favorites':
+          starredFilter = true;
+          continue;
+        case '5star' || '5stars':
+          minRating = _maxNullable(minRating, 5);
+          continue;
+        case '4star' || '4stars':
+          minRating = _maxNullable(minRating, 4);
+          continue;
+        case 'rated':
+          minRating = _maxNullable(minRating, 1);
+          continue;
+        case 'shared':
+          sharedOnly = true;
+          continue;
+        case 'recent' || '7d':
+          modifiedWithinDays = _minNullable(modifiedWithinDays, 7);
+          continue;
+        case '30d':
+          modifiedWithinDays = _minNullable(modifiedWithinDays, 30);
+          continue;
+      }
+
+      // Rating filter: rating:>=4 or rating:5
+      if (lower.startsWith('rating:')) {
+        final rawRating = lower.substring(7).replaceFirst(RegExp(r'^>='), '');
+        final parsedRating = int.tryParse(rawRating);
+        if (parsedRating != null && parsedRating >= 1 && parsedRating <= 5) {
+          minRating = _maxNullable(minRating, parsedRating);
+          continue;
+        }
+      }
+
+      // Type filter: type:video, type:image, type:doc, type:pdf, type:audio
+      if (lower.startsWith('type:') && lower.length > 5) {
+        final kind = switch (lower.substring(5)) {
+          'video' || 'videos' => 'video',
+          'image' || 'images' || 'photo' || 'photos' => 'image',
+          'audio' || 'music' => 'audio',
+          'pdf' || 'pdfs' => 'pdf',
+          'doc' || 'docs' || 'document' || 'documents' => 'doc',
+          _ => '',
+        };
+        if (kind.isNotEmpty) {
+          fileKinds.add(kind);
+          continue;
+        }
       }
       final durMatch = _durOpRegex.firstMatch(lower);
       if (durMatch != null) {
@@ -260,6 +309,11 @@ class SmartSearchParser {
       extensions: extensions,
       years: years,
       watchedFilter: watchedFilter,
+      starredFilter: starredFilter,
+      minRating: minRating,
+      sharedOnly: sharedOnly,
+      modifiedWithinDays: modifiedWithinDays,
+      fileKinds: fileKinds,
     );
   }
 

@@ -232,14 +232,48 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<bool> openWithApp(String filePath, String appPath) async {
+  Future<List<OpenWithApp>> getOpenWithAppsForExtension(
+    String extension,
+  ) async {
+    final cleaned = extension.trim().replaceFirst(RegExp(r'^\.'), '');
+    if (!_useNativePlatformViews || cleaned.isEmpty) {
+      return const <OpenWithApp>[];
+    }
+    try {
+      final raw = await _methodChannel.invokeMethod<List<Object?>>(
+        'getOpenWithAppsForExtension',
+        <String, dynamic>{'extension': cleaned},
+      );
+      if (raw == null) return const <OpenWithApp>[];
+      return raw
+          .whereType<Map<Object?, Object?>>()
+          .map(OpenWithApp.fromMap)
+          .where((app) => app.path.isNotEmpty)
+          .toList(growable: false);
+    } on MissingPluginException {
+      return const <OpenWithApp>[];
+    } on PlatformException {
+      return const <OpenWithApp>[];
+    }
+  }
+
+  @override
+  Future<bool> openWithApp(
+    String filePath,
+    String appPath, {
+    bool alreadyVerified = false,
+  }) async {
     if (!_useNativePlatformViews || filePath.isEmpty || appPath.isEmpty) {
       return false;
     }
     try {
       final opened = await _methodChannel.invokeMethod<bool>(
         'openWithApp',
-        <String, dynamic>{'filePath': filePath, 'appPath': appPath},
+        <String, dynamic>{
+          'filePath': filePath,
+          'appPath': appPath,
+          if (alreadyVerified) 'alreadyVerified': true,
+        },
       );
       return opened ?? false;
     } on MissingPluginException {
@@ -405,7 +439,11 @@ class MacosHostBridge implements HostPlatformBridge {
       openInPlayer(filePath, playerAppPath: '/Applications/IINA.app');
 
   @override
-  Future<bool> openInPlayer(String filePath, {String? playerAppPath}) async {
+  Future<bool> openInPlayer(
+    String filePath, {
+    String? playerAppPath,
+    bool alreadyVerified = false,
+  }) async {
     if (!_useNativePlatformViews || filePath.isEmpty) return false;
     try {
       final opened = await _methodChannel.invokeMethod<bool>(
@@ -413,6 +451,7 @@ class MacosHostBridge implements HostPlatformBridge {
         <String, dynamic>{
           'filePath': filePath,
           'playerAppPath': ?playerAppPath,
+          if (alreadyVerified) 'alreadyVerified': true,
         },
       );
       return opened ?? false;

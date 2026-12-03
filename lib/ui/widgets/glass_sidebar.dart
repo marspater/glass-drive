@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
@@ -14,6 +15,7 @@ import 'drive_prism_emblem.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'motion_scope.dart';
+import 'subfolder_card.dart' show FolderMenuSpec, showFolderContextMenu;
 
 /// Left translucent Liquid Glass sidebar (`GlassVariant.sidebar`).
 ///
@@ -192,155 +194,246 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                           onTap: () =>
                                               controller.selectScope(scope),
                                         ),
-                                      const SizedBox(height: GlassSpace.md),
-                                      _SectionLabel(
+                                      const SizedBox(height: GlassSpace.smPlus),
+                                      _CollapsibleSectionHeader(
+                                        toggleKey: const Key(
+                                          'sidebar_storage_section_toggle',
+                                        ),
                                         label: 'STORAGE',
+                                        collapsed:
+                                            controller.storageSectionCollapsed,
                                         palette: palette,
+                                        onToggle: controller
+                                            .toggleStorageSectionCollapsed,
                                       ),
-                                      const SizedBox(height: GlassSpace.xs),
-                                      _ScopeTile(
-                                        key: const Key('nav_duplicates'),
-                                        icon: Icons.copy_all_rounded,
-                                        label: 'Duplicates',
-                                        count: dupGroupsCount,
-                                        shortcutHint: 'Duplicates',
-                                        selected:
-                                            controller.activeSection ==
-                                            WorkspaceSection.duplicates,
-                                        palette: palette,
-                                        onTap: () =>
-                                            controller.selectWorkspaceSection(
-                                              WorkspaceSection.duplicates,
-                                            ),
-                                      ),
-                                      _ScopeTile(
-                                        key: const Key('nav_analytics'),
-                                        icon: Icons.pie_chart_outline_rounded,
-                                        label: 'Analytics',
-                                        count: null,
-                                        shortcutHint: 'Storage Analytics',
-                                        selected:
-                                            controller.activeSection ==
-                                            WorkspaceSection.analytics,
-                                        palette: palette,
-                                        onTap: () =>
-                                            controller.selectWorkspaceSection(
-                                              WorkspaceSection.analytics,
-                                            ),
-                                      ),
-                                      _ScopeTile(
-                                        key: const Key('nav_cleanup'),
-                                        icon: Icons.cleaning_services_rounded,
-                                        label: 'Cleanup',
-                                        count: null,
-                                        shortcutHint: 'Smart Cleanup',
-                                        selected:
-                                            controller.activeSection ==
-                                            WorkspaceSection.cleanup,
-                                        palette: palette,
-                                        onTap: () =>
-                                            controller.selectWorkspaceSection(
-                                              WorkspaceSection.cleanup,
-                                            ),
-                                      ),
-                                      const SizedBox(height: GlassSpace.md),
-                                      Row(
-                                        children: <Widget>[
-                                          Expanded(
-                                            child: _SectionLabel(
-                                              label: 'SMART FOLDERS',
-                                              palette: palette,
-                                            ),
-                                          ),
-                                          GlassPressable(
-                                            key: const Key(
-                                              'sidebar_add_smart_folder_button',
-                                            ),
-                                            semanticLabel: 'New Smart Folder',
-                                            excludeChildSemantics: true,
-                                            tooltip: 'New Smart Folder',
-                                            borderRadius: GlassRadii.badge,
-                                            pressScale: 0.9,
-                                            onTap: widget.onCreateSmartFolder,
-                                            builder: (context, hovered, _) =>
-                                                AnimatedContainer(
-                                                  duration: reduced
-                                                      ? Duration.zero
-                                                      : GlassMotion.fast,
-                                                  width:
-                                                      GlassControl.minHitTarget,
-                                                  height:
-                                                      GlassControl.minHitTarget,
-                                                  decoration: BoxDecoration(
-                                                    color: hovered
-                                                        ? palette
-                                                              .controlHoverSurface
-                                                        : Colors.transparent,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          GlassRadii.badge,
+                                      ClipRect(
+                                        child: AnimatedSize(
+                                          duration: reduced
+                                              ? Duration.zero
+                                              : GlassMotion.base,
+                                          curve: GlassMotion.standard,
+                                          alignment: Alignment.topCenter,
+                                          child:
+                                              controller.storageSectionCollapsed
+                                              ? const SizedBox.shrink()
+                                              : Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        top: GlassSpace.xxs,
+                                                      ),
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .stretch,
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: <Widget>[
+                                                      _ScopeTile(
+                                                        key: const Key(
+                                                          'nav_duplicates',
                                                         ),
-                                                  ),
-                                                  child: Icon(
-                                                    Icons.add_rounded,
-                                                    size:
-                                                        GlassControl.iconSmall,
-                                                    color: hovered
-                                                        ? palette.accentText
-                                                        : palette.textTertiary,
+                                                        icon: Icons
+                                                            .copy_all_rounded,
+                                                        label: 'Duplicates',
+                                                        count: dupGroupsCount,
+                                                        shortcutHint:
+                                                            'Duplicates',
+                                                        selected:
+                                                            controller
+                                                                .activeSection ==
+                                                            WorkspaceSection
+                                                                .duplicates,
+                                                        palette: palette,
+                                                        onTap: () => controller
+                                                            .selectWorkspaceSection(
+                                                              WorkspaceSection
+                                                                  .duplicates,
+                                                            ),
+                                                      ),
+                                                      _ScopeTile(
+                                                        key: const Key(
+                                                          'nav_analytics',
+                                                        ),
+                                                        icon: Icons
+                                                            .pie_chart_outline_rounded,
+                                                        label: 'Analytics',
+                                                        count: null,
+                                                        shortcutHint:
+                                                            'Storage Analytics',
+                                                        selected:
+                                                            controller
+                                                                .activeSection ==
+                                                            WorkspaceSection
+                                                                .analytics,
+                                                        palette: palette,
+                                                        onTap: () => controller
+                                                            .selectWorkspaceSection(
+                                                              WorkspaceSection
+                                                                  .analytics,
+                                                            ),
+                                                      ),
+                                                      _ScopeTile(
+                                                        key: const Key(
+                                                          'nav_cleanup',
+                                                        ),
+                                                        icon: Icons
+                                                            .cleaning_services_rounded,
+                                                        label: 'Cleanup',
+                                                        count: null,
+                                                        shortcutHint:
+                                                            'Smart Cleanup',
+                                                        selected:
+                                                            controller
+                                                                .activeSection ==
+                                                            WorkspaceSection
+                                                                .cleanup,
+                                                        palette: palette,
+                                                        onTap: () => controller
+                                                            .selectWorkspaceSection(
+                                                              WorkspaceSection
+                                                                  .cleanup,
+                                                            ),
+                                                      ),
+                                                    ],
                                                   ),
                                                 ),
-                                          ),
-                                        ],
+                                        ),
                                       ),
-                                      const SizedBox(height: GlassSpace.xs),
-                                      if (smartFolders.isEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            GlassSpace.sm,
-                                            GlassSpace.xxs,
-                                            GlassSpace.sm,
-                                            GlassSpace.sm,
+                                      const SizedBox(height: GlassSpace.smPlus),
+                                      _CollapsibleSectionHeader(
+                                        toggleKey: const Key(
+                                          'sidebar_smart_folders_toggle',
+                                        ),
+                                        label: 'SMART FOLDERS',
+                                        collapsed:
+                                            controller.smartFoldersCollapsed,
+                                        palette: palette,
+                                        onToggle: controller
+                                            .toggleSmartFoldersCollapsed,
+                                        trailing: GlassPressable(
+                                          key: const Key(
+                                            'sidebar_add_smart_folder_button',
                                           ),
-                                          child: Text(
-                                            'No smart folders yet',
-                                            style: GlassText.caption(
-                                              color: palette.textTertiary,
-                                            ),
-                                          ),
-                                        )
-                                      else
-                                        for (final sf in smartFolders)
-                                          _SmartFolderTile(
-                                            key: Key(
-                                              'smart_folder_tile_${sf.id}',
-                                            ),
-                                            folder: sf,
-                                            selected:
-                                                inBrowser &&
-                                                controller
-                                                        .selectedSmartFolderId ==
-                                                    sf.id,
-                                            palette: palette,
-                                            hostBridge: hostBridge,
-                                            onTap: () => controller
-                                                .selectSmartFolder(sf),
-                                            onEdit:
-                                                widget.onEditSmartFolder != null
-                                                ? () =>
-                                                      widget.onEditSmartFolder!(
-                                                        sf,
-                                                      )
-                                                : null,
-                                            onDelete: sf.id != null
-                                                ? () => unawaited(
-                                                    controller
-                                                        .deleteSmartFolder(
-                                                          sf.id!,
+                                          semanticLabel: 'New Smart Folder',
+                                          excludeChildSemantics: true,
+                                          tooltip: 'New Smart Folder',
+                                          borderRadius: GlassRadii.badge,
+                                          pressScale: 0.9,
+                                          onTap: widget.onCreateSmartFolder,
+                                          builder: (context, hovered, _) =>
+                                              AnimatedContainer(
+                                                duration: reduced
+                                                    ? Duration.zero
+                                                    : GlassMotion.fast,
+                                                width:
+                                                    GlassControl.minHitTarget,
+                                                height:
+                                                    GlassControl.minHitTarget,
+                                                decoration: BoxDecoration(
+                                                  color: hovered
+                                                      ? palette
+                                                            .controlHoverSurface
+                                                      : Colors.transparent,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                        GlassRadii.badge,
+                                                      ),
+                                                ),
+                                                child: Icon(
+                                                  Icons.add_rounded,
+                                                  size: GlassControl.iconSmall,
+                                                  color: hovered
+                                                      ? palette.accentText
+                                                      : palette.textTertiary,
+                                                ),
+                                              ),
+                                        ),
+                                      ),
+                                      ClipRect(
+                                        child: AnimatedSize(
+                                          duration: reduced
+                                              ? Duration.zero
+                                              : GlassMotion.base,
+                                          curve: GlassMotion.standard,
+                                          alignment: Alignment.topCenter,
+                                          child:
+                                              controller.smartFoldersCollapsed
+                                              ? const SizedBox.shrink()
+                                              : Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        top: GlassSpace.xxs,
+                                                      ),
+                                                  child: smartFolders.isEmpty
+                                                      ? Padding(
+                                                          padding:
+                                                              const EdgeInsets.fromLTRB(
+                                                                GlassSpace.sm,
+                                                                GlassSpace.xxs,
+                                                                GlassSpace.sm,
+                                                                GlassSpace.xs,
+                                                              ),
+                                                          child: Text(
+                                                            'No smart folders yet',
+                                                            style:
+                                                                GlassText.caption(
+                                                                  color: palette
+                                                                      .textTertiary,
+                                                                ),
+                                                          ),
+                                                        )
+                                                      : Column(
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment
+                                                                  .stretch,
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
+                                                          children: <Widget>[
+                                                            for (final sf
+                                                                in smartFolders)
+                                                              _SmartFolderTile(
+                                                                key: Key(
+                                                                  'smart_folder_tile_${sf.id}',
+                                                                ),
+                                                                folder: sf,
+                                                                selected:
+                                                                    inBrowser &&
+                                                                    controller
+                                                                            .selectedSmartFolderId ==
+                                                                        sf.id,
+                                                                palette:
+                                                                    palette,
+                                                                hostBridge:
+                                                                    hostBridge,
+                                                                onTap: () =>
+                                                                    controller
+                                                                        .selectSmartFolder(
+                                                                          sf,
+                                                                        ),
+                                                                onEdit:
+                                                                    widget.onEditSmartFolder !=
+                                                                        null
+                                                                    ? () =>
+                                                                          widget.onEditSmartFolder!(
+                                                                            sf,
+                                                                          )
+                                                                    : null,
+                                                                onDelete:
+                                                                    sf.id !=
+                                                                        null
+                                                                    ? () => unawaited(
+                                                                        controller
+                                                                            .deleteSmartFolder(
+                                                                              sf.id!,
+                                                                            ),
+                                                                      )
+                                                                    : null,
+                                                              ),
+                                                          ],
                                                         ),
-                                                  )
-                                                : null,
-                                          ),
+                                                ),
+                                        ),
+                                      ),
                                       const SizedBox(height: GlassSpace.md),
                                       _SectionLabel(
                                         label: 'FOLDERS',
@@ -349,15 +442,17 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                       const SizedBox(height: GlassSpace.xs),
                                       if (rootFolders.isEmpty)
                                         Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: GlassSpace.sm,
-                                            vertical: GlassSpace.sm,
+                                          padding: const EdgeInsets.fromLTRB(
+                                            GlassSpace.sm,
+                                            GlassSpace.xxs,
+                                            GlassSpace.sm,
+                                            GlassSpace.xs,
                                           ),
                                           child: Text(
                                             controller.isInitializing
                                                 ? 'Loading folders…'
                                                 : 'No folders indexed',
-                                            style: GlassText.callout(
+                                            style: GlassText.caption(
                                               color: palette.textTertiary,
                                             ),
                                           ),
@@ -368,6 +463,7 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                             folder: folder,
                                             depth: 0,
                                             controller: controller,
+                                            hostBridge: hostBridge,
                                             expandedIds: expandedFolderIds,
                                             palette: palette,
                                           ),
@@ -555,6 +651,7 @@ class _FolderTreeBranch extends StatelessWidget {
     required this.folder,
     required this.depth,
     required this.controller,
+    required this.hostBridge,
     required this.expandedIds,
     required this.palette,
   });
@@ -562,10 +659,25 @@ class _FolderTreeBranch extends StatelessWidget {
   final DriveFolder folder;
   final int depth;
   final GalleryController controller;
+  final HostPlatformBridge hostBridge;
 
   /// Read once per sidebar build; the getter copies the set on every call.
   final Set<String> expandedIds;
   final DriveGlassPalette palette;
+
+  String _mountedPath() {
+    final base = controller.mountStatus?.mountDir ??
+        controller.libraryService.mountDirPath;
+    if (folder.relPath.isEmpty) return base;
+    return p.join(base, folder.relPath);
+  }
+
+  SubfolderCard _asSubfolderCard() => SubfolderCard(
+    id: folder.id,
+    name: folder.name,
+    relPath: folder.relPath,
+    videoCount: folder.totalCount,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -589,6 +701,40 @@ class _FolderTreeBranch extends StatelessWidget {
           palette: palette,
           onToggleExpand: () => controller.toggleFolderExpanded(folder.id),
           onSelect: () => controller.navigateToFolder(folder.id),
+          onContextMenu: (pos, isMounted) {
+            final folderPath = _mountedPath();
+            final card = _asSubfolderCard();
+            unawaited(
+              showFolderContextMenu(
+                FolderMenuSpec(
+                  folder: card,
+                  hostBridge: hostBridge,
+                  onOpen: () => controller.navigateToFolder(folder.id),
+                  onOpenInNewTab: () =>
+                      controller.openFolderInNewTab(folder.id),
+                  onGetInfo: () => controller.openFolderInspector(card),
+                  onRevealInFinder: () =>
+                      unawaited(hostBridge.revealInFinder(folderPath)),
+                  onCopyPath: () {
+                    unawaited(hostBridge.copyToClipboard(folderPath));
+                    controller.showToast('Copied folder path to clipboard');
+                  },
+                  onOpenInDriveWeb: () => unawaited(
+                    hostBridge.openUrl(
+                      'https://drive.google.com/drive/folders/${folder.id}',
+                    ),
+                  ),
+                  onTrash: controller.fileOps == null
+                      ? null
+                      : () => unawaited(
+                          controller.trashItems(<String>[folder.id]),
+                        ),
+                ),
+                pos,
+                isMounted: isMounted,
+              ),
+            );
+          },
         ),
         if (folder.children.isNotEmpty)
           ClipRect(
@@ -606,6 +752,7 @@ class _FolderTreeBranch extends StatelessWidget {
                             folder: child,
                             depth: depth + 1,
                             controller: controller,
+                            hostBridge: hostBridge,
                             expandedIds: expandedIds,
                             palette: palette,
                           ),
@@ -813,65 +960,86 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
             onTap: widget.onTap,
             onSecondaryTapDown: (d) =>
                 unawaited(_showContextMenu(d.globalPosition)),
-            child: AnimatedContainer(
-              duration: reduced ? Duration.zero : GlassMotion.fast,
-              curve: GlassMotion.standard,
-              constraints: const BoxConstraints(minHeight: GlassControl.height),
-              margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
-              padding: const EdgeInsets.symmetric(
-                horizontal: GlassSpace.smPlus,
-                vertical: GlassSpace.xs,
-              ),
-              decoration: BoxDecoration(
-                color: bgColor,
-                borderRadius: BorderRadius.circular(GlassRadii.control),
-                border: Border.all(
-                  color: _focused
-                      ? palette.accent
-                      : (selected ? palette.accentBorder : Colors.transparent),
-                  width: _focused
-                      ? GlassControl.focusRing
-                      : GlassControl.hairline,
+            child: CustomPaint(
+              foregroundPainter:
+                  _focused &&
+                      FocusManager.instance.highlightMode ==
+                          FocusHighlightMode.traditional
+                  ? GlassFocusRingPainter(
+                      accent: palette.accent,
+                      contrastHalo: palette.focusHalo(
+                        highContrast:
+                            MediaQuery.maybeHighContrastOf(context) ?? false,
+                      ),
+                      borderRadius: GlassRadii.control,
+                    )
+                  : null,
+              child: AnimatedContainer(
+                duration: reduced ? Duration.zero : GlassMotion.fast,
+                curve: GlassMotion.standard,
+                constraints: const BoxConstraints(
+                  minHeight: GlassControl.height,
                 ),
-              ),
-              child: Row(
-                children: <Widget>[
-                  ExcludeSemantics(
-                    child: Icon(
-                      Icons.auto_awesome_rounded,
-                      size: GlassControl.iconSmall,
-                      color: selected
-                          ? palette.accentText
-                          : palette.textSecondary,
-                    ),
+                margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.smPlus,
+                  vertical: GlassSpace.xs,
+                ),
+                decoration: BoxDecoration(
+                  color: bgColor,
+                  borderRadius: BorderRadius.circular(GlassRadii.control),
+                  border: Border.all(
+                    color: selected
+                        ? palette.accentBorder
+                        : (_hovered
+                              ? palette.hairlineBorder
+                              : Colors.transparent),
+                    width: GlassControl.hairline,
                   ),
-                  const SizedBox(width: GlassSpace.sm),
-                  Expanded(
-                    child: ExcludeSemantics(
-                      child: Text(
-                        widget.folder.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GlassText.body(
-                          weight: selected ? FontWeight.w600 : FontWeight.w400,
-                          color: palette.textPrimary,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    ExcludeSemantics(
+                      child: Icon(
+                        Icons.auto_awesome_rounded,
+                        size: GlassControl.iconBody,
+                        color: selected
+                            ? palette.accentText
+                            : (_hovered
+                                  ? palette.textPrimary
+                                  : palette.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(width: GlassSpace.smPlus),
+                    Expanded(
+                      child: ExcludeSemantics(
+                        child: Text(
+                          widget.folder.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GlassText.body(
+                            weight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: palette.textPrimary,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  // _focused covers a descendant, so Tab can reach the button.
-                  if (widget.onEdit != null &&
-                      (_hovered || selected || _focused))
-                    GlassPill(
-                      key: Key('smart_folder_edit_${widget.folder.id}'),
-                      icon: Icons.edit_outlined,
-                      chip: true,
-                      borderless: true,
-                      action: true,
-                      tooltip: 'Edit ${widget.folder.name}',
-                      onTap: widget.onEdit,
-                    ),
-                ],
+                    // _focused covers a descendant, so Tab can reach the button.
+                    if (widget.onEdit != null &&
+                        (_hovered || selected || _focused))
+                      GlassPill(
+                        key: Key('smart_folder_edit_${widget.folder.id}'),
+                        icon: Icons.edit_outlined,
+                        chip: true,
+                        borderless: true,
+                        action: true,
+                        tooltip: 'Edit ${widget.folder.name}',
+                        onTap: widget.onEdit,
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -898,6 +1066,101 @@ class _SectionLabel extends StatelessWidget {
           style: GlassText.overline(color: palette.textTertiary),
         ),
       ),
+    );
+  }
+}
+
+/// Interactive collapsible sidebar section header with a rotating disclosure
+/// chevron and optional trailing action button (e.g. `+` for Smart Folders).
+class _CollapsibleSectionHeader extends StatelessWidget {
+  const _CollapsibleSectionHeader({
+    required this.toggleKey,
+    required this.label,
+    required this.collapsed,
+    required this.palette,
+    required this.onToggle,
+    this.trailing,
+  });
+
+  final Key toggleKey;
+  final String label;
+  final bool collapsed;
+  final DriveGlassPalette palette;
+  final VoidCallback onToggle;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
+    final displayTitle = label.toLowerCase();
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: Semantics(
+            header: true,
+            expanded: !collapsed,
+            child: GlassPressable(
+              key: toggleKey,
+              semanticLabel: collapsed
+                  ? 'Show $displayTitle'
+                  : 'Hide $displayTitle',
+              excludeChildSemantics: true,
+              tooltip: collapsed
+                  ? 'Show $displayTitle'
+                  : 'Hide $displayTitle',
+              borderRadius: GlassRadii.badge,
+              pressScale: 0.98,
+              onTap: onToggle,
+              builder: (context, hovered, _) => AnimatedContainer(
+                duration: reduced ? Duration.zero : GlassMotion.fast,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.sm,
+                  vertical: GlassSpace.xxs,
+                ),
+                decoration: BoxDecoration(
+                  color: hovered
+                      ? palette.controlSurface
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(GlassRadii.badge),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    AnimatedRotation(
+                      duration: reduced ? Duration.zero : GlassMotion.base,
+                      curve: GlassMotion.standard,
+                      turns: collapsed ? 0.0 : 0.25,
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        size: GlassControl.iconCaption,
+                        color: hovered
+                            ? palette.textPrimary
+                            : palette.textTertiary,
+                      ),
+                    ),
+                    const SizedBox(width: GlassSpace.xs),
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GlassText.overline(
+                          color: hovered
+                              ? palette.textSecondary
+                              : palette.textTertiary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (trailing != null) ...<Widget>[
+          const SizedBox(width: GlassSpace.xs),
+          trailing!,
+        ],
+      ],
     );
   }
 }
@@ -1019,6 +1282,7 @@ class _FolderTreeRow extends StatefulWidget {
     required this.palette,
     required this.onToggleExpand,
     required this.onSelect,
+    this.onContextMenu,
   });
 
   final DriveFolder folder;
@@ -1028,6 +1292,8 @@ class _FolderTreeRow extends StatefulWidget {
   final DriveGlassPalette palette;
   final VoidCallback onToggleExpand;
   final VoidCallback onSelect;
+  final void Function(Offset globalPosition, bool Function() isMounted)?
+  onContextMenu;
 
   @override
   State<_FolderTreeRow> createState() => _FolderTreeRowState();
@@ -1105,105 +1371,130 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.onSelect,
-              child: AnimatedContainer(
-                duration: reduced ? Duration.zero : GlassMotion.fast,
-                curve: GlassMotion.standard,
-                constraints: const BoxConstraints(
-                  minHeight: GlassControl.height,
-                ),
-                padding: EdgeInsets.fromLTRB(
-                  GlassSpace.xs + indent,
-                  GlassSpace.xs,
-                  GlassSpace.sm,
-                  GlassSpace.xs,
-                ),
-                decoration: BoxDecoration(
-                  color: bgColor,
-                  borderRadius: BorderRadius.circular(GlassRadii.control),
-                  border: Border.all(
-                    color: _focused
-                        ? palette.accent
-                        : (widget.selected
-                              ? palette.accentBorder
-                              : Colors.transparent),
-                    width: _focused
-                        ? GlassControl.focusRing
-                        : GlassControl.hairline,
+              onSecondaryTapDown: widget.onContextMenu == null
+                  ? null
+                  : (details) => widget.onContextMenu!(
+                      details.globalPosition,
+                      () => mounted,
+                    ),
+              child: CustomPaint(
+                foregroundPainter:
+                    _focused &&
+                        FocusManager.instance.highlightMode ==
+                            FocusHighlightMode.traditional
+                    ? GlassFocusRingPainter(
+                        accent: palette.accent,
+                        contrastHalo: palette.focusHalo(
+                          highContrast:
+                              MediaQuery.maybeHighContrastOf(context) ?? false,
+                        ),
+                        borderRadius: GlassRadii.control,
+                      )
+                    : null,
+                child: AnimatedContainer(
+                  duration: reduced ? Duration.zero : GlassMotion.fast,
+                  curve: GlassMotion.standard,
+                  constraints: const BoxConstraints(
+                    minHeight: GlassControl.height,
                   ),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    SizedBox(
-                      width: GlassControl.minHitTarget,
-                      height: GlassControl.minHitTarget,
-                      child: hasChildren
-                          ? Semantics(
-                              button: true,
-                              label: widget.expanded
-                                  ? 'Collapse ${widget.folder.name}'
-                                  : 'Expand ${widget.folder.name}',
-                              child: GestureDetector(
-                                key: Key('folder_expand_${widget.folder.id}'),
-                                behavior: HitTestBehavior.opaque,
-                                onTap: widget.onToggleExpand,
-                                child: Center(
-                                  child: AnimatedRotation(
-                                    duration: reduced
-                                        ? Duration.zero
-                                        : GlassMotion.base,
-                                    curve: GlassMotion.standard,
-                                    turns: widget.expanded ? 0.25 : 0.0,
-                                    child: Icon(
-                                      Icons.chevron_right_rounded,
-                                      size: GlassControl.iconSmall,
-                                      color: palette.textTertiary,
+                  margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
+                  padding: EdgeInsets.fromLTRB(
+                    GlassSpace.xs + indent,
+                    GlassSpace.xs,
+                    GlassSpace.sm,
+                    GlassSpace.xs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: bgColor,
+                    borderRadius: BorderRadius.circular(GlassRadii.control),
+                    border: Border.all(
+                      color: widget.selected
+                          ? palette.accentBorder
+                          : (_hovered
+                                ? palette.hairlineBorder
+                                : Colors.transparent),
+                      width: GlassControl.hairline,
+                    ),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      SizedBox(
+                        width: GlassControl.minHitTarget,
+                        height: GlassControl.minHitTarget,
+                        child: hasChildren
+                            ? Semantics(
+                                button: true,
+                                label: widget.expanded
+                                    ? 'Collapse ${widget.folder.name}'
+                                    : 'Expand ${widget.folder.name}',
+                                child: GestureDetector(
+                                  key: Key('folder_expand_${widget.folder.id}'),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: widget.onToggleExpand,
+                                  child: Center(
+                                    child: AnimatedRotation(
+                                      duration: reduced
+                                          ? Duration.zero
+                                          : GlassMotion.base,
+                                      curve: GlassMotion.standard,
+                                      turns: widget.expanded ? 0.25 : 0.0,
+                                      child: Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: GlassControl.iconSmall,
+                                        color: palette.textTertiary,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            )
-                          : null,
-                    ),
-                    ExcludeSemantics(
-                      child: Icon(
-                        widget.expanded
-                            ? Icons.folder_open_rounded
-                            : Icons.folder_outlined,
-                        size: GlassControl.iconBody,
-                        color: widget.selected
-                            ? palette.accentText
-                            : palette.textSecondary,
+                              )
+                            : null,
                       ),
-                    ),
-                    const SizedBox(width: GlassSpace.sm),
-                    Expanded(
-                      child: ExcludeSemantics(
-                        child: Text(
-                          widget.folder.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GlassText.body(
-                            weight: widget.selected
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: palette.textPrimary,
+                      ExcludeSemantics(
+                        child: Icon(
+                          widget.expanded
+                              ? Icons.folder_open_rounded
+                              : Icons.folder_outlined,
+                          size: GlassControl.iconBody,
+                          color: widget.selected
+                              ? palette.accentText
+                              : (_hovered
+                                    ? palette.textPrimary
+                                    : palette.textSecondary),
+                        ),
+                      ),
+                      const SizedBox(width: GlassSpace.sm),
+                      Expanded(
+                        child: ExcludeSemantics(
+                          child: Text(
+                            widget.folder.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GlassText.body(
+                              weight: widget.selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: palette.textPrimary,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: GlassSpace.xsPlus),
-                    ExcludeSemantics(
-                      child: Text(
-                        formatIntWithCommas(widget.folder.totalCount),
-                        style: GlassText.caption(
-                          color: widget.selected
-                              ? palette.accentText
-                              : palette.textTertiary,
-                          tabular: true,
+                      const SizedBox(width: GlassSpace.xsPlus),
+                      ExcludeSemantics(
+                        child: Text(
+                          formatIntWithCommas(widget.folder.totalCount),
+                          style: GlassText.caption(
+                            weight: widget.selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: widget.selected
+                                ? palette.accentText
+                                : palette.textTertiary,
+                            tabular: true,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1366,58 +1657,98 @@ class _SidebarFooter extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          GlassPressable(
-            key: const Key('sidebar_storage_toggle'),
-            semanticLabel: storageCollapsed ? 'Show storage' : 'Hide storage',
-            excludeChildSemantics: true,
-            borderRadius: GlassRadii.small,
-            onTap: onToggleStorage,
-            builder: (context, hovered, _) => Padding(
-              padding: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: _SectionLabel(label: 'Storage', palette: palette),
-                  ),
-                  Icon(
-                    storageCollapsed
-                        ? Icons.chevron_right_rounded
-                        : Icons.expand_more_rounded,
-                    size: GlassControl.iconCaption,
-                    color: hovered ? palette.textPrimary : palette.textTertiary,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: GlassSpace.xs),
-          if (!storageCollapsed) ...<Widget>[
-            _SidebarStorageMeter(
-              palette: palette,
-              quota: quota,
-              lastSync: stats?.lastSync,
-              onTap: onOpenAnalytics,
-            ),
-            const SizedBox(height: GlassSpace.xsPlus),
-          ],
-          if (stats != null && !storageCollapsed)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                GlassSpace.xs,
-                0,
-                GlassSpace.xs,
-                GlassSpace.sm,
-              ),
-              child: Text(
-                '${formatIntWithCommas(stats.thumbsOk)} thumbs · ${formatBytes(stats.thumbDiskBytes)} permanent',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GlassText.caption(
-                  color: palette.textTertiary,
-                  tabular: true,
+          Semantics(
+            header: true,
+            expanded: !storageCollapsed,
+            child: GlassPressable(
+              key: const Key('sidebar_storage_toggle'),
+              semanticLabel: storageCollapsed ? 'Show storage' : 'Hide storage',
+              excludeChildSemantics: true,
+              borderRadius: GlassRadii.badge,
+              onTap: onToggleStorage,
+              builder: (context, hovered, _) => AnimatedContainer(
+                duration: reduced ? Duration.zero : GlassMotion.fast,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.xs,
+                  vertical: GlassSpace.xxs,
+                ),
+                decoration: BoxDecoration(
+                  color: hovered ? palette.controlSurface : Colors.transparent,
+                  borderRadius: BorderRadius.circular(GlassRadii.badge),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    AnimatedRotation(
+                      duration: reduced ? Duration.zero : GlassMotion.base,
+                      curve: GlassMotion.standard,
+                      turns: storageCollapsed ? 0.0 : 0.25,
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        size: GlassControl.iconCaption,
+                        color: hovered
+                            ? palette.textPrimary
+                            : palette.textTertiary,
+                      ),
+                    ),
+                    const SizedBox(width: GlassSpace.xs),
+                    Expanded(
+                      child: Text(
+                        'DRIVE QUOTA',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GlassText.overline(
+                          color: hovered
+                              ? palette.textSecondary
+                              : palette.textTertiary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
+          ),
+          ClipRect(
+            child: AnimatedSize(
+              duration: reduced ? Duration.zero : GlassMotion.base,
+              curve: GlassMotion.standard,
+              alignment: Alignment.topCenter,
+              child: storageCollapsed
+                  ? const SizedBox(height: GlassSpace.xs)
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const SizedBox(height: GlassSpace.xs),
+                        _SidebarStorageMeter(
+                          palette: palette,
+                          quota: quota,
+                          lastSync: stats?.lastSync,
+                          onTap: onOpenAnalytics,
+                        ),
+                        const SizedBox(height: GlassSpace.xsPlus),
+                        if (stats != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              GlassSpace.xs,
+                              0,
+                              GlassSpace.xs,
+                              GlassSpace.sm,
+                            ),
+                            child: Text(
+                              '${formatIntWithCommas(stats.thumbsOk)} thumbs · ${formatBytes(stats.thumbDiskBytes)} permanent',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GlassText.caption(
+                                color: palette.textTertiary,
+                                tabular: true,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+          ),
           Row(
             children: <Widget>[
               Expanded(
@@ -1609,7 +1940,7 @@ class _SidebarStorageMeter extends StatelessWidget {
               key: const Key('sidebar_storage_meter_bar'),
               borderRadius: BorderRadius.circular(GlassRadii.pill),
               child: SizedBox(
-                height: 4,
+                height: GlassSpace.xs,
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[

@@ -280,7 +280,7 @@ class CleanupAssistant {
         withSqliteBusyRetry(
           () => _db.execute(
             "UPDATE file_local SET thumb_status = 'pending', thumb_score = NULL, "
-            'phash = NULL WHERE file_id = ?',
+            'phash = NULL, is_custom_thumb = 0 WHERE file_id = ?',
             [fileId],
           ),
         );

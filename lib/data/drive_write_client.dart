@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -84,10 +85,14 @@ class DriveWriteClient {
     );
     final payload = jsonEncode(fields);
 
-    var refreshed = false;
-    for (var attempt = 0; attempt < 4; attempt++) {
+    var hasRefreshed = false;
+    var forceRefreshNext = false;
+    var attempt = 0;
+    while (attempt < 4) {
       await _rateGate.acquire(write: true);
-      final token = await tokenManager.getToken(forceRefresh: refreshed);
+      final shouldRefresh = forceRefreshNext;
+      forceRefreshNext = false;
+      final token = await tokenManager.getToken(forceRefresh: shouldRefresh);
       final resp = await _client
           .patch(
             uri,
@@ -106,8 +111,9 @@ class DriveWriteClient {
         return const <String, dynamic>{};
       }
 
-      if (resp.statusCode == 401 && !refreshed) {
-        refreshed = true;
+      if (resp.statusCode == 401 && !hasRefreshed) {
+        hasRefreshed = true;
+        forceRefreshNext = true;
         continue;
       }
 
@@ -121,11 +127,14 @@ class DriveWriteClient {
           if (rateLimited) {
             _rateGate.coolDown(delay);
           }
+          attempt++;
           await Future<void>.delayed(delay);
           continue;
         }
         throw DriveRateLimitException(
-          'Google Drive API rate limited (${resp.statusCode}).',
+          rateLimited
+              ? 'Google Drive API rate limited (${resp.statusCode}).'
+              : 'Google Drive API temporarily unavailable (${resp.statusCode}).',
         );
       }
 
@@ -138,17 +147,23 @@ class DriveWriteClient {
   /// Whether Drive's `error.errors[].reason` names a rate limit.
   static bool _isRateLimitReason(String body) {
     try {
-      final errors = ((jsonDecode(body) as Map)['error'] as Map)['errors'];
-      return (errors as List).any(
-        (e) =>
-            e is Map &&
-            (e['reason'] == 'rateLimitExceeded' ||
-                e['reason'] == 'userRateLimitExceeded'),
-      );
+      if (jsonDecode(body) case {'error': {'errors': final List<Object?> errs}}) {
+        return errs.any(
+          (e) => switch (e) {
+            {'reason': 'rateLimitExceeded' || 'userRateLimitExceeded'} => true,
+            _ => false,
+          },
+        );
+      }
+      return false;
     } catch (_) {
       return false;
     }
   }
+
+  /// Maximum byte size accepted by Drive API v3 `contentHints.thumbnail.image`
+  /// (2 MiB).
+  static const int maxContentHintsThumbnailBytes = 2 * 1024 * 1024;
 
   /// Sets or clears the Drive star on [fileId].
   Future<void> setStarred(String fileId, bool starred) async {
@@ -158,6 +173,40 @@ class DriveWriteClient {
   /// Renames [fileId] in Google Drive to [newName].
   Future<void> renameFile(String fileId, String newName) async {
     await patchFileMetadata(fileId, <String, dynamic>{'name': newName});
+  }
+
+  /// Best-effort upload of a custom JPEG thumbnail via Drive API v3
+  /// `contentHints.thumbnail` (URL-safe Base64 per RFC 4648 §5).
+  ///
+  /// Note: Google Drive automatically ignores `contentHints.thumbnail` for
+  /// files whose thumbnails it can generate natively (such as standard MP4/MOV
+  /// videos), but uses it whenever native thumbnail generation fails.
+  Future<void> setContentHintsThumbnail(
+    String fileId,
+    Uint8List jpegBytes,
+  ) async {
+    if (jpegBytes.isEmpty) {
+      throw ArgumentError.value(
+        jpegBytes.length,
+        'jpegBytes',
+        'Thumbnail image cannot be empty',
+      );
+    }
+    if (jpegBytes.length > maxContentHintsThumbnailBytes) {
+      throw ArgumentError.value(
+        jpegBytes.length,
+        'jpegBytes',
+        'Thumbnail exceeds Drive API 2 MiB contentHints.thumbnail limit',
+      );
+    }
+    await patchFileMetadata(fileId, <String, dynamic>{
+      'contentHints': <String, dynamic>{
+        'thumbnail': <String, dynamic>{
+          'image': base64Url.encode(jpegBytes),
+          'mimeType': 'image/jpeg',
+        },
+      },
+    });
   }
 
   void close() {

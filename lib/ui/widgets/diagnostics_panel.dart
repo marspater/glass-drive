@@ -425,12 +425,11 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
               label: _testing ? 'Testing…' : 'Test remote',
               onTap: canTest ? () => unawaited(_testRemote()) : null,
             ),
-            GlassPill(
+            GlassSpinRefreshPill(
               key: const Key('diagnostics_refresh'),
               chip: true,
               borderless: true,
-              action: true,
-              icon: Icons.refresh_rounded,
+              busy: _refreshing,
               label: _refreshing ? 'Refreshing…' : 'Refresh mount',
               onTap: _refreshing
                   ? null

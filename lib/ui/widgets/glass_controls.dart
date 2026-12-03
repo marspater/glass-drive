@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
@@ -241,7 +242,7 @@ class _GlassPressableState extends State<GlassPressable>
         ? GlassFocusRingPainter(
             accent: palette.accent,
             contrastHalo: widget.prominent
-                ? palette.onFill(palette.accent)
+                ? palette.onFill(palette.accentFill)
                 : palette.focusHalo(
                     highContrast:
                         MediaQuery.maybeHighContrastOf(context) ?? false,
@@ -494,6 +495,7 @@ class GlassPill extends StatelessWidget {
     this.active,
     this.prominent = false,
     this.chip = false,
+    this.iconOnly,
     this.borderless = false,
     this.radius = GlassRadii.pill,
     this.tint,
@@ -529,6 +531,10 @@ class GlassPill extends StatelessWidget {
 
   /// Compact chip metrics instead of the toolbar control height.
   final bool chip;
+
+  /// Optional override for icon-only square metrics, hover lift, and tooltip
+  /// semantic-label fallback when passing a custom icon [child].
+  final bool? iconOnly;
 
   /// Transparent until hovered or active (tabs, segmented rows).
   final bool borderless;
@@ -570,7 +576,7 @@ class GlassPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final isActive = active ?? false;
-    final fillColor = tint ?? palette.accent;
+    final fillColor = tint ?? (prominent ? palette.accentFill : palette.accent);
     final onFill = palette.onFill(fillColor);
     final foreground = prominent
         ? onFill
@@ -579,7 +585,7 @@ class GlassPill extends StatelessWidget {
         ? onFill
         : (tint ?? (isActive ? palette.accentText : palette.textSecondary));
     final iconSize = chip ? GlassControl.chipIcon : GlassControl.pillIcon;
-    final iconOnly = child == null && label == null && icon != null;
+    final isIconOnly = iconOnly ?? (child == null && label == null && icon != null);
     final minSide = chip ? GlassControl.chipHeight : GlassControl.height;
     final reduced = MotionScope.isReduced(context);
 
@@ -610,9 +616,9 @@ class GlassPill extends StatelessWidget {
     // is always an action.
     final disabled =
         (prominent || ((action ?? true) && !staticLabel)) && onTap == null;
-    final effectiveLabel = semanticLabel ?? (iconOnly ? tooltip : null);
+    final effectiveLabel = semanticLabel ?? (isIconOnly ? tooltip : null);
     final excludeChildren =
-        semanticLabel != null || (iconOnly && tooltip != null);
+        semanticLabel != null || (isIconOnly && tooltip != null);
 
     return GlassPressable(
       onTap: onTap,
@@ -633,7 +639,7 @@ class GlassPill extends StatelessWidget {
       checked: checked,
       excludeChildSemantics: excludeChildren,
       // Icons can lift toward the cursor; text would blur.
-      hoverScale: iconOnly ? GlassMotion.iconHoverScale : 1.0,
+      hoverScale: isIconOnly ? GlassMotion.iconHoverScale : 1.0,
       builder: (context, hovered, _) {
         hovered = hovered && !disabled;
         final Color fill;
@@ -666,10 +672,10 @@ class GlassPill extends StatelessWidget {
           curve: GlassMotion.standard,
           constraints: BoxConstraints(
             minHeight: minSide,
-            minWidth: iconOnly ? minSide : 0,
+            minWidth: isIconOnly ? minSide : 0,
           ),
           padding: EdgeInsets.symmetric(
-            horizontal: iconOnly ? 0 : GlassSpace.smPlus,
+            horizontal: isIconOnly ? 0 : GlassSpace.smPlus,
             vertical: GlassSpace.xxs,
           ),
           decoration: ShapeDecoration(
@@ -1010,10 +1016,10 @@ class GlassCheckbox extends StatelessWidget {
       focusRingOutset: GlassControl.focusRingOutset,
       builder: (context, hovered, _) {
         final bg = value
-            ? palette.accent
+            ? palette.accentFill
             : (hovered ? palette.controlHoverSurface : palette.controlSurface);
         final border = value
-            ? palette.accent
+            ? palette.accentFill
             : (hovered ? palette.strongHairline : palette.hairlineBorder);
         return SpringScale.pop(
           trigger: value,
@@ -1042,7 +1048,7 @@ class GlassCheckbox extends StatelessWidget {
                 ? Icon(
                     Icons.check_rounded,
                     size: GlassControl.checkboxGlyph,
-                    color: palette.onFill(palette.accent),
+                    color: palette.onFill(palette.accentFill),
                   )
                 : null,
           ),
@@ -1097,10 +1103,10 @@ class GlassSwitch extends StatelessWidget {
       builder: (context, hovered, _) {
         hovered = hovered && enabled;
         final track = value
-            ? palette.accent
+            ? palette.accentFill
             : (hovered ? palette.controlHoverSurface : palette.controlSurface);
         final border = value
-            ? palette.accent
+            ? palette.accentFill
             : (hovered ? palette.strongHairline : palette.hairlineBorder);
         return AnimatedContainer(
           // A new key when Reduce Motion flips remounts track and thumb at
@@ -1554,7 +1560,11 @@ class GlassProgressStrip extends StatelessWidget {
                             liveRegion: announces,
                             label: announces ? live : null,
                             child: ExcludeSemantics(
-                              child: Icon(icon, size: 15, color: tint),
+                              child: Icon(
+                                icon,
+                                size: GlassControl.iconBody,
+                                color: tint,
+                              ),
                             ),
                           ),
                           const SizedBox(width: GlassSpace.sm),
@@ -1833,4 +1843,365 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
       ),
     );
   }
+}
+
+/// Interactive [GlassPill] with a circular-arrow refresh/sync icon that spins
+/// smoothly 360° whenever pressed (and continues spinning smoothly while [busy]
+/// is true, finishing its revolution gracefully when [busy] clears).
+///
+/// Honors [MotionScope.isReduced] by skipping the rotation animation when
+/// Reduce Motion is enabled.
+class GlassSpinRefreshPill extends StatefulWidget {
+  const GlassSpinRefreshPill({
+    super.key,
+    this.icon = Icons.refresh_rounded,
+    this.label,
+    this.busy = false,
+    this.chip = false,
+    this.borderless = false,
+    this.action = true,
+    this.prominent = false,
+    this.tint,
+    this.tooltip,
+    this.semanticLabel,
+    this.semanticHint,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String? label;
+  final bool busy;
+  final bool chip;
+  final bool borderless;
+  final bool action;
+  final bool prominent;
+  final Color? tint;
+  final String? tooltip;
+  final String? semanticLabel;
+  final String? semanticHint;
+  final VoidCallback? onTap;
+
+  @override
+  State<GlassSpinRefreshPill> createState() => _GlassSpinRefreshPillState();
+}
+
+class _GlassSpinRefreshPillState extends State<GlassSpinRefreshPill>
+    with SingleTickerProviderStateMixin {
+  static const Duration _oneShotDuration = Duration(milliseconds: 560);
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: _oneShotDuration,
+  );
+
+  bool _reduced = false;
+  bool _ambient = true;
+  bool _repeating = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = MotionScope.isReduced(context);
+    _ambient = MotionScope.isAmbientEnabled(context);
+    _syncBusy();
+  }
+
+  @override
+  void didUpdateWidget(covariant GlassSpinRefreshPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.busy != widget.busy) {
+      _syncBusy();
+    }
+  }
+
+  void _syncBusy() {
+    if (_reduced) {
+      _repeating = false;
+      _controller
+        ..stop()
+        ..value = 0.0;
+      return;
+    }
+    if (widget.busy && _ambient) {
+      if (!_repeating) {
+        _repeating = true;
+        _controller.duration = GlassAmbientMotion.spin;
+        unawaited(_controller.repeat());
+      }
+    } else if (_repeating) {
+      _repeating = false;
+      // Smoothly complete the current revolution instead of snapping back.
+      final remaining = (1.0 - _controller.value).clamp(0.0, 1.0);
+      if (remaining > 0.02) {
+        final ms = (remaining * _oneShotDuration.inMilliseconds).round().clamp(
+          90,
+          _oneShotDuration.inMilliseconds,
+        );
+        unawaited(
+          _controller
+              .animateTo(
+                1.0,
+                duration: Duration(milliseconds: ms),
+                curve: Curves.easeOutCubic,
+              )
+              .then((_) {
+                if (mounted && !_repeating) _controller.value = 0.0;
+              }),
+        );
+      } else {
+        _controller
+          ..stop()
+          ..value = 0.0;
+      }
+    }
+  }
+
+  void _handleTap() {
+    if (!_reduced && !_repeating) {
+      _controller.value = 0.0;
+      unawaited(
+        _controller
+            .animateTo(
+              1.0,
+              duration: _oneShotDuration,
+              curve: Curves.easeInOutCubic,
+            )
+            .then((_) {
+              if (mounted && !_repeating) _controller.value = 0.0;
+            }),
+      );
+    }
+    widget.onTap?.call();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final iconSize = widget.chip ? GlassControl.chipIcon : GlassControl.pillIcon;
+    final spinningIcon = RotationTransition(
+      turns: _controller,
+      child: Icon(widget.icon, size: iconSize),
+    );
+    return GlassPill(
+      chip: widget.chip,
+      iconOnly: widget.label == null,
+      borderless: widget.borderless,
+      action: widget.action,
+      prominent: widget.prominent,
+      tint: widget.tint,
+      tooltip: widget.tooltip,
+      semanticLabel: widget.semanticLabel,
+      semanticHint: widget.semanticHint,
+      onTap: widget.onTap == null ? null : _handleTap,
+      child: widget.label == null
+          ? spinningIcon
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                spinningIcon,
+                const SizedBox(width: GlassSpace.xsPlus),
+                Flexible(
+                  child: Text(
+                    widget.label!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+/// Tactile animated heart icon for adding and removing Favorites:
+/// - **Add (`false -> true`)**: multi-stage elastic spring pop (`0.8 -> 1.36 -> 0.93 -> 1.0`)
+///   with an expanding halo ring and 6 delicate radiating rose sparks.
+/// - **Remove (`true -> false`)**: subtle recoil shrink + slight counter-tilt
+///   (`1.0 -> 0.74 -> 1.0`) as it transitions back to the outlined heart.
+/// - **Reduce Motion**: instant crisp swap with zero motion.
+class GlassFavoriteHeart extends StatefulWidget {
+  const GlassFavoriteHeart({
+    super.key,
+    required this.starred,
+    required this.size,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.burstColor,
+  });
+
+  final bool starred;
+  final double size;
+  final Color activeColor;
+  final Color inactiveColor;
+  final Color burstColor;
+
+  @override
+  State<GlassFavoriteHeart> createState() => _GlassFavoriteHeartState();
+}
+
+class _GlassFavoriteHeartState extends State<GlassFavoriteHeart>
+    with SingleTickerProviderStateMixin {
+  static const Duration _addDuration = Duration(milliseconds: 420);
+  static const Duration _removeDuration = Duration(milliseconds: 260);
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: _addDuration,
+  );
+  bool _animatingAdd = false;
+  bool _animatingRemove = false;
+
+  @override
+  void didUpdateWidget(covariant GlassFavoriteHeart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.starred == widget.starred) return;
+    if (MotionScope.isReduced(context)) {
+      _animatingAdd = false;
+      _animatingRemove = false;
+      _controller
+        ..stop()
+        ..value = 0.0;
+      return;
+    }
+    if (widget.starred) {
+      _animatingAdd = true;
+      _animatingRemove = false;
+      _controller.duration = _addDuration;
+      unawaited(
+        _controller.forward(from: 0.0).then((_) {
+          if (mounted) setState(() => _animatingAdd = false);
+        }),
+      );
+    } else {
+      _animatingAdd = false;
+      _animatingRemove = true;
+      _controller.duration = _removeDuration;
+      unawaited(
+        _controller.forward(from: 0.0).then((_) {
+          if (mounted) setState(() => _animatingRemove = false);
+        }),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  double _scaleAt(double t) {
+    if (_animatingAdd) {
+      if (t < 0.14) {
+        return ui.lerpDouble(1.0, 0.80, t / 0.14)!;
+      } else if (t < 0.48) {
+        final u = Curves.easeOutCubic.transform((t - 0.14) / 0.34);
+        return ui.lerpDouble(0.80, 1.36, u)!;
+      } else if (t < 0.76) {
+        final u = Curves.easeInOut.transform((t - 0.48) / 0.28);
+        return ui.lerpDouble(1.36, 0.93, u)!;
+      } else {
+        final u = Curves.easeOut.transform((t - 0.76) / 0.24);
+        return ui.lerpDouble(0.93, 1.0, u)!;
+      }
+    }
+    if (_animatingRemove) {
+      if (t < 0.42) {
+        final u = Curves.easeOut.transform(t / 0.42);
+        return ui.lerpDouble(1.0, 0.74, u)!;
+      } else {
+        final u = Curves.easeOutBack.transform((t - 0.42) / 0.58);
+        return ui.lerpDouble(0.74, 1.0, u)!;
+      }
+    }
+    return 1.0;
+  }
+
+  double _angleAt(double t) {
+    if (!_animatingRemove) return 0.0;
+    return -math.sin(t * math.pi) * 0.14;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final iconColor = widget.starred ? widget.activeColor : widget.inactiveColor;
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final t = _controller.value;
+        final scale = _scaleAt(t);
+        final angle = _angleAt(t);
+        return CustomPaint(
+          painter: _animatingAdd && t > 0.0 && t < 1.0
+              ? _FavoriteBurstPainter(
+                  progress: t,
+                  color: widget.burstColor,
+                  iconSize: widget.size,
+                )
+              : null,
+          child: Transform.rotate(
+            angle: angle,
+            child: Transform.scale(scale: scale, child: child),
+          ),
+        );
+      },
+      child: Icon(
+        widget.starred ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        size: widget.size,
+        color: iconColor,
+      ),
+    );
+  }
+}
+
+class _FavoriteBurstPainter extends CustomPainter {
+  const _FavoriteBurstPainter({
+    required this.progress,
+    required this.color,
+    required this.iconSize,
+  });
+
+  final double progress;
+  final Color color;
+  final double iconSize;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final eased = Curves.easeOutCubic.transform(progress);
+    final fade = (1.0 - Curves.easeIn.transform(progress)).clamp(0.0, 1.0);
+    if (fade <= 0.01) return;
+
+    // Expanding soft halo ring
+    final ringRadius = iconSize * (0.38 + eased * 0.62);
+    canvas.drawCircle(
+      center,
+      ringRadius,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (1.8 * fade).clamp(0.5, 2.0)
+        ..color = color.withValues(alpha: 0.55 * fade),
+    );
+
+    // 6 radial micro-sparks
+    const sparkCount = 6;
+    final dist = iconSize * (0.44 + eased * 0.56);
+    final dotRadius = (2.1 * fade).clamp(0.6, 2.2);
+    final dotPaint = Paint()..color = color.withValues(alpha: 0.90 * fade);
+    for (var i = 0; i < sparkCount; i++) {
+      final theta = (i * 2 * math.pi / sparkCount) - math.pi / 2;
+      final dx = center.dx + math.cos(theta) * dist;
+      final dy = center.dy + math.sin(theta) * dist;
+      canvas.drawCircle(Offset(dx, dy), dotRadius, dotPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FavoriteBurstPainter old) =>
+      old.progress != progress || old.color != color;
 }

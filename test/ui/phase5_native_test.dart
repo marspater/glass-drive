@@ -133,14 +133,15 @@ void main() {
         );
         final env = await pumpGlassDrive(tester, host: bridge);
 
-        // The menu must appear at once, so the first right-click for a file
-        // type shows no apps and looks them up in the background.
+        // Open With must be populated on the very first right-click (via fast
+        // extension lookup / bounded async fetch), never missing initially.
         final card = find.byKey(const Key('video_card_vid_root_4k'));
         bridge.nextContextMenuResult = null;
         await tester.tap(card, buttons: kSecondaryMouseButton);
         await tester.pumpAndSettle();
         expect(bridge.contextMenuCalls, hasLength(1));
-        expect(bridge.contextMenuCalls.single.openWithApps, isEmpty);
+        expect(bridge.contextMenuCalls.single.openWithApps, hasLength(3));
+        expect(bridge.contextMenuCalls.single.openWithApps.first.name, 'IINA');
 
         // Select an alternative app from the Open With submenu.
         bridge.nextContextMenuResult = 'openWith:/Applications/VLC.app';

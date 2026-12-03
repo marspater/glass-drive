@@ -416,15 +416,14 @@ class _AnalyticsViewState extends State<AnalyticsView> {
           runSpacing: GlassSpace.xs,
           children: <Widget>[
             if (widget.onRefresh != null)
-              GlassPill(
+              GlassSpinRefreshPill(
                 key: const Key('analytics_refresh'),
-                icon: Icons.refresh_rounded,
+                busy: widget.isRefreshing,
                 label: widget.isRefreshing ? 'Refreshing…' : 'Refresh',
-                action: true,
                 onTap: widget.isRefreshing ? null : widget.onRefresh,
               ),
             if (widget.onSyncNow != null)
-              GlassPill(
+              GlassSpinRefreshPill(
                 key: const Key('analytics_sync_now'),
                 prominent: true,
                 icon: Icons.sync_rounded,

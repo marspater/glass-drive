@@ -18,9 +18,18 @@ abstract class HostPlatformBridge {
     int initialIndex = 0,
   });
   Future<bool> openInIina(String filePath);
-  Future<bool> openInPlayer(String filePath, {String? playerAppPath});
+  Future<bool> openInPlayer(
+    String filePath, {
+    String? playerAppPath,
+    bool alreadyVerified = false,
+  });
   Future<List<OpenWithApp>> getOpenWithApps(String filePath);
-  Future<bool> openWithApp(String filePath, String appPath);
+  Future<List<OpenWithApp>> getOpenWithAppsForExtension(String extension);
+  Future<bool> openWithApp(
+    String filePath,
+    String appPath, {
+    bool alreadyVerified = false,
+  });
   Future<String?> showNativeContextMenu({
     required Offset position,
     required List<NativeMenuEntry> items,
@@ -77,8 +86,9 @@ abstract class HostPlatformBridge {
 
 abstract class MountController {
   Future<MountStatus> getStatus();
-  Future<bool> ensureMounted();
+  Future<bool> ensureMounted({bool forceCheck = false});
   Future<MountStatus> startOrRestartMount();
+  Future<void> warmVfsDirectory(String relPath);
 
   /// Stops the backend and unmounts, and stays unmounted: [ensureMounted]
   /// reports false until [startOrRestartMount] is called.

@@ -16,6 +16,7 @@ class FileDetailsData {
     required this.location,
     required this.modified,
     this.sizeBytes,
+    this.itemCount,
     this.sync = FileSyncState.synced,
     this.uploadPercent,
     this.isFolder = false,
@@ -28,6 +29,7 @@ class FileDetailsData {
   final String location;
   final String modified;
   final int? sizeBytes;
+  final int? itemCount;
   final FileSyncState sync;
   final int? uploadPercent;
   final bool isFolder;
@@ -55,6 +57,7 @@ class FileDetailsPanel extends StatefulWidget {
     this.onTrash,
     this.onRestore,
     this.onChooseThumbnail,
+    this.onOpenInNewTab,
     this.useGenericFolderArt = false,
     this.onToggleGenericFolderArt,
     this.onClose,
@@ -78,6 +81,7 @@ class FileDetailsPanel extends StatefulWidget {
   final VoidCallback? onTrash;
   final VoidCallback? onRestore;
   final VoidCallback? onChooseThumbnail;
+  final VoidCallback? onOpenInNewTab;
   final bool useGenericFolderArt;
   final VoidCallback? onToggleGenericFolderArt;
   final VoidCallback? onClose;
@@ -154,8 +158,10 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                 children: <Widget>[
                   ExcludeSemantics(
                     child: Icon(
-                      Icons.info_outline_rounded,
-                      size: 16,
+                      _single && item!.isFolder
+                          ? Icons.folder_outlined
+                          : Icons.info_outline_rounded,
+                      size: GlassControl.iconLarge,
                       color: palette.accentText,
                     ),
                   ),
@@ -164,7 +170,9 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                     child: Semantics(
                       header: true,
                       child: Text(
-                        'File details',
+                        _single && item!.isFolder
+                            ? 'Folder details'
+                            : 'File details',
                         style: GlassText.bodyStrong(color: palette.textPrimary),
                       ),
                     ),
@@ -209,7 +217,13 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                 if (_single) ...<Widget>[
                   _nameView(palette, item!),
                   const SizedBox(height: GlassSpace.sm),
-                  if (!item.isFolder)
+                  if (item.isFolder && item.itemCount != null)
+                    _row(
+                      palette,
+                      'Items',
+                      '${item.itemCount} ${item.itemCount == 1 ? 'item' : 'items'}',
+                    ),
+                  if (!item.isFolder || (item.sizeBytes ?? 0) > 0)
                     _row(
                       palette,
                       'Size',
@@ -273,7 +287,15 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                           action: true,
                           onTap: widget.onChooseThumbnail,
                         ),
-                      if (item!.isFolder &&
+                      if (item!.isFolder && widget.onOpenInNewTab != null)
+                        GlassPill(
+                          key: const Key('details_open_new_tab'),
+                          icon: Icons.open_in_new_rounded,
+                          label: 'Open in New Tab',
+                          action: true,
+                          onTap: widget.onOpenInNewTab,
+                        ),
+                      if (item.isFolder &&
                           widget.onToggleGenericFolderArt != null)
                         GlassPill(
                           key: const Key('details_toggle_generic_art'),

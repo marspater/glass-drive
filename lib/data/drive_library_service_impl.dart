@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
@@ -160,6 +161,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     mountDir: () => _mountDirPath,
     hostBridge: bridge ?? (hostBridge ??= MacosHostBridge()),
     onThumbnailUpdated: onUpdated ?? onThumbnailUpdated,
+    onSyncCustomThumbnail: _scheduleCustomThumbnailDriveSync,
     resolveLocalPath: resolveLocalPath,
   );
 
@@ -450,12 +452,42 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     return centre;
   }
 
+  Future<void> _scheduleCustomThumbnailDriveSync(
+    String fileId,
+    Uint8List jpegBytes,
+  ) async {
+    if (_disposed) return;
+    if (_injectedWriteClient == null && !File(_rcloneConfPath).existsSync()) {
+      return;
+    }
+    unawaited(_pushCustomThumbnailToDrive(fileId, jpegBytes));
+  }
+
+  Future<void> _pushCustomThumbnailToDrive(
+    String fileId,
+    Uint8List jpegBytes,
+  ) async {
+    if (_disposed) return;
+    try {
+      await _getOrCreateWriteClient().setContentHintsThumbnail(
+        fileId,
+        jpegBytes,
+      );
+    } on Object catch (e) {
+      AppLogger.instance.warn(
+        'DriveLibraryService',
+        'Best-effort Drive contentHints.thumbnail sync failed for $fileId: $e',
+      );
+    }
+  }
+
   ThumbnailQualityService _thumbQualityService() => ThumbnailQualityService(
     db: _db,
     thumbsDirPath: _thumbsDirPath,
     mountDir: () => _mountDirPath,
     hostBridge: hostBridge ??= MacosHostBridge(),
     onThumbnailUpdated: onThumbnailUpdated,
+    onSyncCustomThumbnail: _scheduleCustomThumbnailDriveSync,
   );
 
   @override

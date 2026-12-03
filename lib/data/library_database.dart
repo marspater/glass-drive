@@ -484,12 +484,16 @@ class LibraryDatabase {
                   'sf.parent_id = ? AND sf.in_my_drive = 1 AND sf.trashed = 0 '
                   'AND f.in_my_drive = 1';
               final countBySubfolder = <String, int>{};
+              final bytesBySubfolder = <String, int>{};
               for (final r in db.select(
-                'SELECT sf.id AS sf_id, COUNT(f.id) AS c FROM $subtreeJoin '
+                'SELECT sf.id AS sf_id, COUNT(f.id) AS c, '
+                'COALESCE(SUM(f.size), 0) AS total_bytes FROM $subtreeJoin '
                 'WHERE $subfolderWhere AND $live GROUP BY sf.id',
                 [targetFolder],
               )) {
-                countBySubfolder[r['sf_id'] as String] = (r['c'] as int?) ?? 0;
+                final sfId = r['sf_id'] as String;
+                countBySubfolder[sfId] = (r['c'] as int?) ?? 0;
+                bytesBySubfolder[sfId] = (r['total_bytes'] as int?) ?? 0;
               }
 
               final previewsBySubfolder = <String, List<String>>{};
@@ -517,6 +521,7 @@ class LibraryDatabase {
                     name: sfName,
                     relPath: prefix,
                     videoCount: countBySubfolder[sfId] ?? 0,
+                    totalBytes: bytesBySubfolder[sfId] ?? 0,
                     modifiedTime: (sf['modified_time'] as String?) ?? '',
                     previewVideoIds:
                         previewsBySubfolder[sfId] ?? const <String>[],
@@ -935,6 +940,46 @@ class LibraryDatabase {
       where.add('$_lastOpened = 0');
     }
 
+    if (parsed.starredFilter == true) {
+      where.add('f.starred = 1');
+    }
+
+    if (parsed.minRating != null) {
+      where.add('$_ratingCol >= ?');
+      args.add(parsed.minRating);
+    }
+
+    if (parsed.sharedOnly) {
+      where.add('(f.in_my_drive = 0 OR f.shared = 1)');
+    }
+
+    if (parsed.modifiedWithinDays != null) {
+      final cutoff = DateTime.now()
+          .toUtc()
+          .subtract(Duration(days: parsed.modifiedWithinDays!))
+          .toIso8601String();
+      where.add('julianday(f.modified_time) >= julianday(?)');
+      args.add(cutoff);
+    }
+
+    if (parsed.fileKinds.isNotEmpty) {
+      final kindClauses = <String>[];
+      for (final kind in parsed.fileKinds) {
+        final sql = switch (kind) {
+          'video' => _kindSql(FileKindFilter.videos),
+          'image' => _kindSql(FileKindFilter.images),
+          'audio' => _kindSql(FileKindFilter.audio),
+          'pdf' => _kindSql(FileKindFilter.pdfs),
+          'doc' => _kindSql(FileKindFilter.documents),
+          _ => null,
+        };
+        if (sql != null) kindClauses.add(sql);
+      }
+      if (kindClauses.isNotEmpty) {
+        where.add('(${kindClauses.join(' OR ')})');
+      }
+    }
+
     for (final phrase in parsed.exactPhrases) {
       where.add("(f.name LIKE ? ESCAPE '\\' OR f.rel_path LIKE ? ESCAPE '\\')");
       final like = '%${escapeSqlLike(phrase)}%';
@@ -1223,28 +1268,30 @@ class LibraryDatabase {
     });
   }
 
-  String? getLastSync() => getMeta('last_sync');
-
   void upsertThumbQuality(
     String fileId, {
     String? thumbStatus,
     String? thumbModified,
     double? thumbScore,
     int? phash,
+    bool? isCustomThumb,
   }) {
+    final customFlag = isCustomThumb == null ? null : (isCustomThumb ? 1 : 0);
     withSqliteBusyRetry(() {
       _conn.execute(
         '''
         INSERT INTO file_local(
-          file_id, thumb_status, thumb_modified, thumb_score, phash
+          file_id, thumb_status, thumb_modified, thumb_score, phash,
+          is_custom_thumb
         ) VALUES (
-          ?, COALESCE(?, 'pending'), ?, ?, ?
+          ?, COALESCE(?, 'pending'), ?, ?, ?, COALESCE(?, 0)
         )
         ON CONFLICT(file_id) DO UPDATE SET
           thumb_status = COALESCE(?, file_local.thumb_status),
           thumb_modified = COALESCE(?, file_local.thumb_modified),
           thumb_score = COALESCE(?, file_local.thumb_score),
-          phash = COALESCE(?, file_local.phash)
+          phash = COALESCE(?, file_local.phash),
+          is_custom_thumb = COALESCE(?, file_local.is_custom_thumb)
         ''',
         [
           fileId,
@@ -1252,10 +1299,12 @@ class LibraryDatabase {
           thumbModified,
           thumbScore,
           phash,
+          customFlag,
           thumbStatus,
           thumbModified,
           thumbScore,
           phash,
+          customFlag,
         ],
       );
     });

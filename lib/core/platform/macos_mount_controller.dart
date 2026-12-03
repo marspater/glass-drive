@@ -55,6 +55,10 @@ class MacosMountController implements MountController {
   final List<void Function()> _beforeRemount = <void Function()>[];
   bool _remountStarted = false;
   Future<int>? _clearCacheInFlight;
+  DateTime? _lastMountedConfirmedAt;
+  final Set<String> _warmedVfsDirs = <String>{};
+  static const Duration _mountedCacheTtl = Duration(seconds: 15);
+  static const int _maxWarmedVfsDirs = 32;
 
   String get defaultMountDir => p.join(_homeDir, 'RcloneDrive');
   String get mountScriptPath =>
@@ -103,13 +107,17 @@ class MacosMountController implements MountController {
       File(settings.rcloneConfigPath).exists(),
     ]);
 
+    final mountedState = results[0] as bool?;
+    final mounted = mountedState == true;
+    _lastMountedConfirmedAt = mounted ? DateTime.now() : null;
+
     return MountStatus(
-      mounted: results[0] as bool,
+      mounted: mounted,
       mountDir: activeMountDir,
       mountHost: settings.mountHost,
       vfsCacheBytes: results[1] as int,
       vfsCachePolicy: '${settings.vfsCacheMaxAge} sliding',
-      launchAgentLoaded: results[2] as bool,
+      launchAgentLoaded: results[2] == true,
       error: error,
       freeDiskBytes: results[3] as int,
       availableRemotes: results[4] as List<String>,
@@ -120,7 +128,7 @@ class MacosMountController implements MountController {
   }
 
   @override
-  Future<bool> ensureMounted() async {
+  Future<bool> ensureMounted({bool forceCheck = false}) async {
     // The user ejected: opening a file must not quietly bring the mount back.
     if (_ejected) return false;
     // A kickstart now would kill the mount an apply or restart is waiting for.
@@ -133,10 +141,25 @@ class MacosMountController implements MountController {
         // Its caller handles the failure; the checks below see the outcome.
       }
     }
+    if (!forceCheck) {
+      final confirmed = _lastMountedConfirmedAt;
+      if (confirmed != null &&
+          DateTime.now().difference(confirmed) < _mountedCacheTtl) {
+        return true;
+      }
+    }
     final settings = await loadSettings();
     final targetMountDir = settings.mountDir;
-    if (await _isMounted(mountDir: targetMountDir)) {
+    final mountedState = await _isMounted(mountDir: targetMountDir);
+    if (mountedState == true) {
+      _lastMountedConfirmedAt = DateTime.now();
       return true;
+    }
+    _lastMountedConfirmedAt = null;
+    // Unknown (e.g. /sbin/mount timed out): fail closed without kickstarting a
+    // potentially healthy mount.
+    if (mountedState == null) {
+      return false;
     }
 
     final plistFile = File(launchAgentPlistPath);
@@ -180,13 +203,24 @@ class MacosMountController implements MountController {
   Future<MountStatus> unmount() async {
     final settings = await loadSettings();
     final mountDir = settings.mountDir;
-    if (await _isMounted(mountDir: mountDir)) {
+    final initialMounted = await _isMounted(mountDir: mountDir);
+    if (initialMounted != false) {
       // Uploads live in rclone's cache until written: stopping now strands them.
+      // When mount state is unknown (timed out), fail closed unless we can
+      // confirm zero pending uploads.
       var pending = 0;
       try {
         pending = await _pendingVfsUploads();
       } on Object {
-        // No control channel: nothing to ask, eject anyway.
+        if (initialMounted == null) {
+          return _collectStatus(
+            settings: settings,
+            error:
+                'Could not verify mount status or pending uploads before ejecting. '
+                'Try again once the system responds.',
+          );
+        }
+        // Known-mounted with no RC socket: nothing to ask, eject anyway.
       }
       if (pending > 0) {
         return _collectStatus(
@@ -198,8 +232,11 @@ class MacosMountController implements MountController {
       }
     }
     _ejected = true; // from here a pending file open must not restart the agent
+    _lastMountedConfirmedAt = null;
+    _warmedVfsDirs.clear();
     final uid = await _getUid();
-    if (uid != null && await _isLaunchAgentLoaded()) {
+    final loadedState = uid != null ? await _isLaunchAgentLoaded() : false;
+    if (uid != null && loadedState != false) {
       // The agent's exit trap unmounts; bootout also stops launchd restarting it.
       await Process.run(launchctlBinary, <String>[
         'bootout',
@@ -208,14 +245,14 @@ class MacosMountController implements MountController {
     }
     var mounted = true;
     for (var i = 0; i < 25 && mounted; i++) {
-      mounted = await _isMounted(mountDir: mountDir);
+      mounted = (await _isMounted(mountDir: mountDir)) != false;
       if (mounted) {
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
     }
     if (mounted) {
       await Process.run('/sbin/umount', <String>[mountDir]);
-      mounted = await _isMounted(mountDir: mountDir);
+      mounted = (await _isMounted(mountDir: mountDir)) != false;
     }
     _ejected = !mounted;
     return _collectStatus(
@@ -226,9 +263,44 @@ class MacosMountController implements MountController {
 
   Future<MountStatus> _performStartOrRestart() async {
     _ejected = false;
+    _lastMountedConfirmedAt = null;
+    _warmedVfsDirs.clear();
     final settings = await loadSettings();
     final err = await _restartLaunchAgentAndWait(mountDir: settings.mountDir);
     return _collectStatus(settings: settings, error: err);
+  }
+
+  /// Warms rclone's VFS directory cache asynchronously for [relPath] via the
+  /// local rc Unix socket (`vfs/refresh`) so opening a video inside a cold
+  /// folder avoids a 2–6s directory listing round-trip on double-click.
+  @override
+  Future<void> warmVfsDirectory(String relPath) async {
+    if (_ejected || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    final normalized = relPath.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    if (_warmedVfsDirs.contains(normalized)) return;
+    if (FileSystemEntity.typeSync(rcSocketPath) ==
+        FileSystemEntityType.notFound) {
+      return;
+    }
+    final client = RcloneRcClient(
+      rcSocketPath,
+      timeout: const Duration(seconds: 4),
+    );
+    try {
+      await client.call('vfs/refresh', <String, Object?>{
+        if (normalized.isNotEmpty) 'dir': normalized,
+        'recursive': 'false',
+        '_async': true,
+      });
+      _warmedVfsDirs.add(normalized);
+      while (_warmedVfsDirs.length > _maxWarmedVfsDirs) {
+        _warmedVfsDirs.remove(_warmedVfsDirs.first);
+      }
+    } on Object {
+      // Best-effort warmup: ignore if rc socket is unavailable or busy.
+    } finally {
+      client.close();
+    }
   }
 
   Future<String?> _restartLaunchAgentAndWait({required String mountDir}) async {
@@ -286,10 +358,15 @@ class MacosMountController implements MountController {
   Future<int> _pendingVfsUploads() async {
     final override = _pendingVfsUploadsOverride;
     if (override != null) return override();
-    final d = (await RcloneRcClient(rcSocketPath).vfsStats())['diskCache'];
-    if (d is! Map) throw StateError('no disk cache stats');
-    return ((d['uploadsInProgress'] as num?) ?? 0).toInt() +
-        ((d['uploadsQueued'] as num?) ?? 0).toInt();
+    final client = RcloneRcClient(rcSocketPath);
+    try {
+      final d = (await client.vfsStats())['diskCache'];
+      if (d is! Map) throw StateError('no disk cache stats');
+      return ((d['uploadsInProgress'] as num?) ?? 0).toInt() +
+          ((d['uploadsQueued'] as num?) ?? 0).toInt();
+    } finally {
+      client.close();
+    }
   }
 
   /// Cache items rclone marked as not yet uploaded (`"Dirty": true` in the
@@ -360,7 +437,14 @@ class MacosMountController implements MountController {
     // Check both retained vfsMeta across all remotes (regardless of readOnly)
     // and live RC upload stats for the active mount.
     final settings = await loadSettings();
-    final mounted = await _isMounted(mountDir: settings.mountDir);
+    final mountedState = await _isMounted(mountDir: settings.mountDir);
+    if (mountedState == null) {
+      throw StateError(
+        'Cannot confirm that no uploads are pending. Try again once the '
+        'mount responds.',
+      );
+    }
+    final mounted = mountedState;
     final checkStartedAt = DateTime.now();
 
     Future<void> ensureNoPendingUploads() async {
@@ -790,7 +874,7 @@ class MacosMountController implements MountController {
   ) async =>
       oldScript == null ||
       requiresRemount(oldScript, newScript) ||
-      !await _isMounted(mountDir: s.mountDir) ||
+      (await _isMounted(mountDir: s.mountDir)) == false ||
       (s.enableRc && await _probeRc(Duration.zero) != null);
 
   Future<void> _deleteQuietly(File f) async {
@@ -1197,18 +1281,58 @@ wait "\${RCLONE_PID}"
     }
   }
 
+  static int _tmpCounter = 0;
+
   Future<void> _writeFileAtomically(
     File target,
     String contents, {
     bool executable = false,
   }) async {
     await target.parent.create(recursive: true);
-    final tmp = File('${target.path}.tmp');
-    await tmp.writeAsString(contents);
-    if (executable) {
-      await Process.run('/bin/chmod', <String>['0755', tmp.path]);
+    final tmp = File(
+      '${target.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.${_tmpCounter++}.tmp',
+    );
+    try {
+      await tmp.writeAsString(contents);
+      if (executable) {
+        final chmod = await _runWithTimeout('/bin/chmod', <String>[
+          '0755',
+          tmp.path,
+        ]);
+        if (chmod == null || chmod.exitCode != 0) {
+          throw FileSystemException(
+            'chmod 0755 failed (${chmod?.exitCode ?? 'timeout'})',
+            tmp.path,
+          );
+        }
+      }
+      await tmp.rename(target.path);
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } on FileSystemException {
+        // Best-effort cleanup.
+      }
+      rethrow;
     }
-    await tmp.rename(target.path);
+  }
+
+  Future<ProcessResult?> _runWithTimeout(
+    String executable,
+    List<String> arguments, {
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    try {
+      return await Process.run(executable, arguments).timeout(timeout);
+    } on TimeoutException {
+      AppLogger.instance.warn(
+        'MountController',
+        'Timed out running $executable ${arguments.join(' ')}',
+      );
+      return null;
+    } on ProcessException {
+      return null;
+    }
   }
 
   /// Loads the agent if needed, then (re)starts it: it has no RunAtLoad, so
@@ -1218,7 +1342,15 @@ wait "\${RCLONE_PID}"
     required String mountDir,
   }) async {
     final loaded = await _isLaunchAgentLoaded();
-    final wasMounted = loaded && await _isMounted(mountDir: mountDir);
+    if (loaded == null) {
+      return ProcessResult(
+        0,
+        1,
+        '',
+        'Timed out checking LaunchAgent status for $launchAgentLabel',
+      );
+    }
+    final wasMounted = loaded && (await _isMounted(mountDir: mountDir)) == true;
     if (!loaded) {
       final boot = await Process.run(launchctlBinary, <String>[
         'bootstrap',
@@ -1236,7 +1368,7 @@ wait "\${RCLONE_PID}"
       // Wait for the previous process cleanup trap to unmount cleanly before
       // polling for the replacement mount.
       for (var i = 0; i < 24; i++) {
-        if (!await _isMounted(mountDir: mountDir)) break;
+        if ((await _isMounted(mountDir: mountDir)) == false) break;
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
     }
@@ -1248,50 +1380,46 @@ wait "\${RCLONE_PID}"
     int maxAttempts = 25,
   }) async {
     for (var i = 0; i < maxAttempts; i++) {
-      if (await _isMounted(mountDir: mountDir)) {
+      if ((await _isMounted(mountDir: mountDir)) == true) {
         return true;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    return _isMounted(mountDir: mountDir);
+    return (await _isMounted(mountDir: mountDir)) == true;
   }
 
-  Future<bool> _isMounted({required String mountDir}) async {
+  /// Returns `true` if mounted, `false` if confirmed unmounted, or `null` if
+  /// mount state could not be determined (timeout or failed `/sbin/mount`).
+  Future<bool?> _isMounted({required String mountDir}) async {
     try {
-      final res = await Process.run(mountBinary, const <String>[]);
-      if (res.exitCode != 0) return false;
+      final res = await _runWithTimeout(mountBinary, const <String>[]);
+      if (res == null || res.exitCode != 0) return null;
       final out = res.stdout as String? ?? '';
       if (out.contains(' on $mountDir ')) return true;
       // The mount table shows the real path of a symlinked folder.
       final real = await Directory(mountDir).resolveSymbolicLinks();
       return real != mountDir && out.contains(' on $real ');
-    } on ProcessException {
-      return false;
     } on FileSystemException {
       return false;
     }
   }
 
   Future<int> _computeLocalFreeDiskBytes() async {
-    try {
-      // Check local APFS volume (parent of VFS cache or homeDir) so we report
-      // real local Mac free disk space rather than remote Google Drive quota.
-      final probePath = await Directory(vfsCacheDirPath).exists()
-          ? vfsCacheDirPath
-          : _homeDir;
-      final res = await Process.run(dfBinary, <String>['-Pk', probePath]);
-      if (res.exitCode != 0) return 0;
-      final lines = const LineSplitter().convert(
-        (res.stdout as String? ?? '').trim(),
-      );
-      if (lines.length < 2) return 0;
-      final parts = lines.last.trim().split(RegExp(r'\s+'));
-      if (parts.length < 4) return 0;
-      final kb = int.tryParse(parts[3]);
-      return kb != null && kb > 0 ? kb * 1024 : 0;
-    } on ProcessException {
-      return 0;
-    }
+    // Check local APFS volume (parent of VFS cache or homeDir) so we report
+    // real local Mac free disk space rather than remote Google Drive quota.
+    final probePath = await Directory(vfsCacheDirPath).exists()
+        ? vfsCacheDirPath
+        : _homeDir;
+    final res = await _runWithTimeout(dfBinary, <String>['-Pk', probePath]);
+    if (res == null || res.exitCode != 0) return 0;
+    final lines = const LineSplitter().convert(
+      (res.stdout as String? ?? '').trim(),
+    );
+    if (lines.length < 2) return 0;
+    final parts = lines.last.trim().split(RegExp(r'\s+'));
+    if (parts.length < 4) return 0;
+    final kb = int.tryParse(parts[3]);
+    return kb != null && kb > 0 ? kb * 1024 : 0;
   }
 
   Future<int> _computeVfsCacheBytes() async {
@@ -1299,14 +1427,16 @@ wait "\${RCLONE_PID}"
     if (!await dir.exists()) return 0;
     // rclone's cache files are sparse: summed lengths read ~10x the space
     // really used, so ask for allocated blocks.
-    try {
-      final res = await Process.run('/usr/bin/du', <String>['-sk', dir.path]);
+    final res = await _runWithTimeout(
+      '/usr/bin/du',
+      <String>['-sk', dir.path],
+      timeout: const Duration(seconds: 12),
+    );
+    if (res != null && res.exitCode == 0) {
       final kb = int.tryParse(
-        (res.stdout as String).split(RegExp(r'\s')).first,
+        (res.stdout as String? ?? '').trim().split(RegExp(r'\s+')).first,
       );
-      if (res.exitCode == 0 && kb != null) return kb * 1024;
-    } on ProcessException {
-      // Fall through to the length walk.
+      if (kb != null) return kb * 1024;
     }
     return _computeDirectoryBytes(dir);
   }
@@ -1337,29 +1467,24 @@ wait "\${RCLONE_PID}"
 
   Future<String?> _getUid() async {
     if (_cachedUid != null) return _cachedUid;
-    try {
-      final res = await Process.run(idBinary, const <String>['-u']);
-      if (res.exitCode != 0) return null;
-      final uid = (res.stdout as String? ?? '').trim();
-      if (uid.isEmpty) return null;
-      _cachedUid = uid;
-      return uid;
-    } on ProcessException {
-      return null;
-    }
+    final res = await _runWithTimeout(idBinary, const <String>['-u']);
+    if (res == null || res.exitCode != 0) return null;
+    final uid = (res.stdout as String? ?? '').trim();
+    if (uid.isEmpty) return null;
+    _cachedUid = uid;
+    return uid;
   }
 
-  Future<bool> _isLaunchAgentLoaded() async {
+  /// Returns `true` if loaded, `false` if confirmed unloaded, or `null` if
+  /// `launchctl print` timed out or UID could not be read.
+  Future<bool?> _isLaunchAgentLoaded() async {
     final uid = await _getUid();
-    if (uid == null) return false;
-    try {
-      final res = await Process.run(launchctlBinary, <String>[
-        'print',
-        'gui/$uid/$launchAgentLabel',
-      ]);
-      return res.exitCode == 0;
-    } on ProcessException {
-      return false;
-    }
+    if (uid == null) return null;
+    final res = await _runWithTimeout(launchctlBinary, <String>[
+      'print',
+      'gui/$uid/$launchAgentLabel',
+    ]);
+    if (res == null) return null;
+    return res.exitCode == 0;
   }
 }

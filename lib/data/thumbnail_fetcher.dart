@@ -64,6 +64,7 @@ Future<int> fetchThumbnailOnce({
   required String url,
   required String thumbsDirPath,
   required String fileId,
+  bool Function()? canCommit,
 }) async {
   final uri = Uri.tryParse(url);
   if (uri == null || !_isGoogleHttps(uri)) return 400;
@@ -84,7 +85,17 @@ Future<int> fetchThumbnailOnce({
   final tmp = File(p.join(thumbsDirPath, '.$fileId.jpg.tmp'));
   try {
     await tmp.writeAsBytes(resp.bodyBytes);
-    await tmp.rename(p.join(thumbsDirPath, '$fileId.jpg'));
+    // Revalidate ownership right before the synchronous rename so a custom
+    // thumbnail chosen while HTTP was in flight is never overwritten.
+    if (canCommit != null && !canCommit()) {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync();
+      } on FileSystemException {
+        // Ignore cleanup error.
+      }
+      return 304;
+    }
+    tmp.renameSync(p.join(thumbsDirPath, '$fileId.jpg'));
   } catch (_) {
     try {
       if (tmp.existsSync()) tmp.deleteSync();
@@ -177,6 +188,18 @@ class ThumbnailRunner implements TaskRunner {
   @override
   String get kind => thumbnailKind;
 
+  bool _hasProtectedCustomThumb(String id) {
+    final row = withSqliteBusyRetry(
+      () => _conn().select(
+        'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
+        [id],
+      ),
+    ).firstOrNull;
+    if (((row?['is_custom_thumb'] as int?) ?? 0) == 0) return false;
+    final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
+    return thumb.existsSync() && thumb.lengthSync() > 200;
+  }
+
   @override
   Future<void> run(TaskRecord t, TaskContext ctx) async {
     final id = t.args['fileId']! as String;
@@ -184,6 +207,8 @@ class ThumbnailRunner implements TaskRunner {
     var modTime = (t.args['modTime'] as String?) ?? '';
     final fromArgs = link.isNotEmpty;
     try {
+      // Never overwrite a user-chosen custom thumbnail that is present on disk.
+      if (_hasProtectedCustomThumb(id)) return;
       if (!fromArgs) {
         final row = _conn().select(
           'SELECT f.modified_time AS m, l.thumb_status AS s FROM files f '
@@ -196,6 +221,7 @@ class ThumbnailRunner implements TaskRunner {
         link = await _link(id, modTime);
         if (link.isEmpty) return _record(id, 'none', '');
       }
+      if (_hasProtectedCustomThumb(id)) return;
       var status = await _fetchAll(id, link, ctx);
       // A link queued a long time ago may have expired: ask for a fresh one.
       if (fromArgs && (status == 403 || status == 404)) {
@@ -203,7 +229,11 @@ class ThumbnailRunner implements TaskRunner {
         if (link.isEmpty) return _record(id, 'none', '');
         status = await _fetchAll(id, link, ctx);
       }
+      if (status == 304) {
+        return;
+      }
       if (status == 200) {
+        if (_hasProtectedCustomThumb(id)) return;
         _record(id, 'ok', modTime);
         onLanded?.call(id);
         return;
@@ -246,9 +276,10 @@ class ThumbnailRunner implements TaskRunner {
           url: url,
           thumbsDirPath: thumbsDirPath,
           fileId: id,
+          canCommit: () => !_hasProtectedCustomThumb(id),
         ),
       );
-      if (status == 200) return 200;
+      if (status == 200 || status == 304) return status;
     }
     return status;
   }
@@ -259,10 +290,11 @@ class ThumbnailRunner implements TaskRunner {
     final status = await _send((token) async {
       final resp = await _client
           .get(
-            Uri.https('www.googleapis.com', '/drive/v3/files/$id', {
-              'fields': 'thumbnailLink',
-              'supportsAllDrives': 'true',
-            }),
+            Uri.https(
+              'www.googleapis.com',
+              '/drive/v3/files/${Uri.encodeComponent(id)}',
+              {'fields': 'thumbnailLink', 'supportsAllDrives': 'true'},
+            ),
             headers: <String, String>{'Authorization': 'Bearer $token'},
           )
           .timeout(const Duration(seconds: 30));
@@ -277,8 +309,15 @@ class ThumbnailRunner implements TaskRunner {
       if (status != 401) _record(id, 'failed', modTime);
       throw TaskError('Drive files.get failed ($status)');
     }
-    final json = jsonDecode(body!) as Map<String, dynamic>;
-    return (json['thumbnailLink'] as String?) ?? '';
+    try {
+      return switch (jsonDecode(body ?? '')) {
+        {'thumbnailLink': final String link} => link,
+        Map<String, dynamic>() => '',
+        _ => throw const FormatException('Expected JSON object'),
+      };
+    } on FormatException catch (e) {
+      throw TaskError('Drive files.get invalid JSON: ${e.message}');
+    }
   }
 
   /// Sends through the read gate with a bearer token, retrying a 401 once
