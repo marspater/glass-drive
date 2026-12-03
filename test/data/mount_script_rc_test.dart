@@ -507,6 +507,9 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
     expect((restart.rolledBack, calls), (true, 1));
     expect(File(c.mountScriptPath).readAsStringSync(), scriptBefore);
     expect(File(c.settingsFilePath).readAsStringSync(), jsonBefore);
+    // Restored from the executable backup by rename, with no chmod to fail.
+    expect(File(c.mountScriptPath).statSync().mode & 0x40, isNonZero);
+    expect(File('${c.mountScriptPath}.bak').existsSync(), isFalse);
   });
 
   test('a failed first apply leaves no script or settings behind', () async {

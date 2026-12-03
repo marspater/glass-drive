@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
 
 Uint8List _jpeg(int tag) => Uint8List.fromList(<int>[
   0xFF, 0xD8, 0xFF, 0xE0, //
@@ -143,6 +144,42 @@ void main() {
         expect(File(p.join(thumbs, 'kept.jpg')).readAsBytesSync(), _jpeg(1));
         expect(await fetch('gone'), 200);
         expect(customThumbLocked(lib.database, 'gone'), isFalse);
+        expect(File(p.join(thumbs, 'gone.jpg')).readAsBytesSync(), _jpeg(9));
+      },
+    );
+
+    test(
+      'a commit that fails after the rename does not lock the download',
+      () async {
+        final db = lib.database;
+        // A deferred foreign key fails at COMMIT, after the rename has run.
+        db.execute(
+          'CREATE TABLE commit_breaker(ref TEXT REFERENCES files(id) '
+          'DEFERRABLE INITIALLY DEFERRED)',
+        );
+        db.execute(
+          'CREATE TRIGGER break_commit AFTER UPDATE OF is_custom_thumb '
+          "ON file_local BEGIN INSERT INTO commit_breaker VALUES ('none'); END",
+        );
+        final client = MockClient(
+          (_) async => http.Response.bytes(_jpeg(9), 200),
+        );
+        Future<int> fetch() => fetchThumbnailOnce(
+          client: client,
+          token: 't',
+          url: 'https://lh3.googleusercontent.com/gone',
+          thumbsDirPath: thumbs,
+          fileId: 'gone',
+          guardDb: db,
+        );
+        await expectLater(fetch(), throwsA(isA<SqliteException>()));
+        // Lock rolled back to its lost pick; the download's bytes went with it.
+        expect(customThumbLocked(db, 'gone'), isTrue);
+        expect(File(p.join(thumbs, 'gone.jpg')).existsSync(), isFalse);
+
+        db.execute('DROP TRIGGER break_commit');
+        expect(await fetch(), 200);
+        expect(customThumbLocked(db, 'gone'), isFalse);
         expect(File(p.join(thumbs, 'gone.jpg')).readAsBytesSync(), _jpeg(9));
       },
     );

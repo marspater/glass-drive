@@ -91,18 +91,33 @@ Future<int> fetchThumbnailOnce({
   try {
     await tmp.writeAsBytes(resp.bodyBytes);
     final dest = p.join(thumbsDirPath, '$fileId.jpg');
+    var renamed = false;
     bool commit() {
       if (guardDb != null &&
           !mayReplaceThumbnail(guardDb, thumbsDirPath, fileId)) {
         return false;
       }
       tmp.renameSync(dest);
+      renamed = true;
       return true;
+    }
+
+    bool guardedCommit(Database db) {
+      renamed = false;
+      try {
+        return inImmediateTransaction(db, commit);
+      } catch (_) {
+        // The rollback restored any lock it released, but not the rename:
+        // take the bytes back, or a retry would see this download as the
+        // user's pick behind a lock and refuse it.
+        if (renamed) File(dest).renameSync(tmp.path);
+        rethrow;
+      }
     }
 
     final committed = guardDb == null
         ? commit()
-        : withSqliteBusyRetry(() => inImmediateTransaction(guardDb, commit));
+        : withSqliteBusyRetry(() => guardedCommit(guardDb));
     if (!committed) {
       try {
         if (tmp.existsSync()) tmp.deleteSync();

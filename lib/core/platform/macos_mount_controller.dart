@@ -81,6 +81,16 @@ class MacosMountController implements MountController {
   /// Folders rclone refreshed, with when; insertion order is age order.
   final Map<String, DateTime> _warmedVfsDirs = <String, DateTime>{};
   final Set<String> _warmingVfsDirs = <String>{};
+
+  /// Bumped when rclone stops or restarts: warmups belong to one instance.
+  int _vfsGeneration = 0;
+
+  void _resetVfsWarmups() {
+    _vfsGeneration++;
+    _warmedVfsDirs.clear();
+    _warmingVfsDirs.clear();
+  }
+
   static const Duration _mountedCacheTtl = Duration(seconds: 15);
   static const int _maxWarmedVfsDirs = 32;
 
@@ -268,7 +278,7 @@ class MacosMountController implements MountController {
     }
     _ejected = true; // from here a pending file open must not restart the agent
     _invalidateMountConfirmation();
-    _warmedVfsDirs.clear();
+    _resetVfsWarmups();
     final uid = await _getUid();
     final loadedState = uid != null ? await _isLaunchAgentLoaded() : false;
     if (uid != null && loadedState != false) {
@@ -279,14 +289,17 @@ class MacosMountController implements MountController {
       ]);
     }
     var mounted = true;
-    for (var i = 0; i < 25 && mounted; i++) {
-      mounted = (await _isMounted(mountDir: mountDir)) != false;
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (mounted && DateTime.now().isBefore(deadline)) {
+      mounted =
+          (await _isMounted(mountDir: mountDir, deadline: deadline)) != false;
       if (mounted) {
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
     }
     if (mounted) {
-      await Process.run('/sbin/umount', <String>[mountDir]);
+      // A stale NFS mount can hang umount itself.
+      await _runWithTimeout('/sbin/umount', <String>[mountDir]);
       mounted = (await _isMounted(mountDir: mountDir)) != false;
     }
     _ejected = !mounted;
@@ -299,7 +312,6 @@ class MacosMountController implements MountController {
   Future<MountStatus> _performStartOrRestart() async {
     _ejected = false;
     _invalidateMountConfirmation();
-    _warmedVfsDirs.clear();
     final settings = await loadSettings();
     final err = await _restartLaunchAgentAndWait(mountDir: settings.mountDir);
     return _collectStatus(settings: settings, error: err);
@@ -323,6 +335,7 @@ class MacosMountController implements MountController {
       return;
     }
     _warmingVfsDirs.add(normalized);
+    final generation = _vfsGeneration;
     // Synchronous on rclone's side: the answer says whether the folder was
     // listed, which an `_async` job id does not. The caller never waits.
     final client = RcloneRcClient(
@@ -339,7 +352,7 @@ class MacosMountController implements MountController {
           result is Map &&
           result.isNotEmpty &&
           result.values.every((v) => v == 'OK');
-      if (ok && !_ejected) {
+      if (ok && !_ejected && generation == _vfsGeneration) {
         _warmedVfsDirs
           ..remove(normalized)
           ..[normalized] = DateTime.now();
@@ -351,7 +364,8 @@ class MacosMountController implements MountController {
       // Best-effort warmup: ignore if rc socket is unavailable or busy.
     } finally {
       client.close();
-      _warmingVfsDirs.remove(normalized);
+      // A newer instance may already be warming the same folder.
+      if (generation == _vfsGeneration) _warmingVfsDirs.remove(normalized);
     }
   }
 
@@ -379,7 +393,7 @@ class MacosMountController implements MountController {
 
     final mounted = await _pollUntilMounted(
       mountDir: mountDir,
-      maxAttempts: 35,
+      budget: const Duration(seconds: 10),
     );
     if (!mounted) {
       final msg = 'Timed out waiting for RcloneDrive mount at $mountDir';
@@ -778,9 +792,20 @@ class MacosMountController implements MountController {
     final String? originalJson = hadJson ? await jsonFile.readAsString() : null;
 
     if (originalScript != null) {
-      await backupFile.parent.create(recursive: true);
-      await backupFile.writeAsString(originalScript);
-      await Process.run('/bin/chmod', <String>['0755', backupFile.path]);
+      // Executable now, so a rollback can restore it by rename alone.
+      try {
+        await _writeFileAtomically(
+          backupFile,
+          originalScript,
+          executable: true,
+        );
+      } on Object catch (e) {
+        return MountApplyResult(
+          success: false,
+          status: await getStatus(),
+          error: 'Could not back up the mount script: $e',
+        );
+      }
     }
 
     try {
@@ -832,28 +857,24 @@ class MacosMountController implements MountController {
         'MountController',
         'Remount failed ($mountErr); rolling back mount configuration.',
       );
-      if (originalScript != null) {
-        await _writeFileAtomically(
-          scriptFile,
-          originalScript,
-          executable: true,
-        );
-      } else {
-        await _deleteQuietly(scriptFile);
-      }
-      if (originalJson != null) {
-        await _writeFileAtomically(jsonFile, originalJson);
-      } else if (await jsonFile.exists()) {
-        await jsonFile.delete();
-      }
+      final restoreErr = await _restoreApplyOriginals(
+        scriptFile: scriptFile,
+        backupFile: backupFile,
+        originalScript: originalScript,
+        jsonFile: jsonFile,
+        originalJson: originalJson,
+      );
 
       final prevSettings = await loadSettings();
       await _restartLaunchAgentAndWait(mountDir: prevSettings.mountDir);
+      final error = restoreErr == null
+          ? 'Remount failed ($mountErr). Rolled back to previous settings.'
+          : 'Remount failed ($mountErr). $restoreErr.';
       return MountApplyResult(
         success: false,
-        status: await _collectStatus(settings: prevSettings, error: mountErr),
-        rolledBack: true,
-        error: 'Remount failed ($mountErr). Rolled back to previous settings.',
+        status: await _collectStatus(settings: prevSettings, error: error),
+        rolledBack: restoreErr == null,
+        error: error,
       );
     } catch (e, st) {
       AppLogger.instance.error(
@@ -862,31 +883,61 @@ class MacosMountController implements MountController {
         e,
         st,
       );
-      if (originalScript != null) {
+      final restoreErr = await _restoreApplyOriginals(
+        scriptFile: scriptFile,
+        backupFile: backupFile,
+        originalScript: originalScript,
+        jsonFile: jsonFile,
+        originalJson: originalJson,
+      );
+      final prevSettings = await loadSettings();
+      final error = restoreErr == null ? '$e' : '$e. $restoreErr.';
+      return MountApplyResult(
+        success: false,
+        status: await _collectStatus(settings: prevSettings, error: error),
+        rolledBack: originalScript != null && restoreErr == null,
+        error: error,
+      );
+    }
+  }
+
+  /// Puts back the mount script and settings an apply replaced. Each file is
+  /// restored on its own, so one failure cannot strand the other; returns
+  /// what could not be restored, or null.
+  Future<String?> _restoreApplyOriginals({
+    required File scriptFile,
+    required File backupFile,
+    required String? originalScript,
+    required File jsonFile,
+    required String? originalJson,
+  }) async {
+    final failed = <String>[];
+    try {
+      if (originalScript == null) {
+        await _deleteQuietly(scriptFile);
+      } else if (await backupFile.exists()) {
+        // Already executable: a rename has no chmod step left to fail.
+        await backupFile.rename(scriptFile.path);
+      } else {
         await _writeFileAtomically(
           scriptFile,
           originalScript,
           executable: true,
         );
-      } else {
-        await _deleteQuietly(scriptFile);
       }
+    } on Object catch (e) {
+      failed.add('the mount script ($e)');
+    }
+    try {
       if (originalJson != null) {
         await _writeFileAtomically(jsonFile, originalJson);
       } else if (await jsonFile.exists()) {
         await jsonFile.delete();
       }
-      final prevSettings = await loadSettings();
-      return MountApplyResult(
-        success: false,
-        status: await _collectStatus(
-          settings: prevSettings,
-          error: e.toString(),
-        ),
-        rolledBack: originalScript != null,
-        error: e.toString(),
-      );
+    } on Object catch (e) {
+      failed.add('the settings file ($e)');
     }
+    return failed.isEmpty ? null : 'Could not restore ${failed.join(' or ')}';
   }
 
   RcloneBackendSettings _normalized(RcloneBackendSettings settings) =>
@@ -1395,6 +1446,8 @@ wait "\${RCLONE_PID}"
     String uid, {
     required String mountDir,
   }) async {
+    // Every (re)start is a new rclone instance; old warmups say nothing about it.
+    _resetVfsWarmups();
     final loaded = await _isLaunchAgentLoaded();
     if (loaded == null) {
       return ProcessResult(
@@ -1421,32 +1474,53 @@ wait "\${RCLONE_PID}"
     if (wasMounted && res.exitCode == 0) {
       // Wait for the previous process cleanup trap to unmount cleanly before
       // polling for the replacement mount.
-      for (var i = 0; i < 24; i++) {
-        if ((await _isMounted(mountDir: mountDir)) == false) break;
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (DateTime.now().isBefore(deadline)) {
+        if ((await _isMounted(mountDir: mountDir, deadline: deadline)) ==
+            false) {
+          break;
+        }
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
     }
     return res;
   }
 
+  /// Polls until [mountDir] is mounted; [budget] bounds the whole wait, not
+  /// each probe, so a hung `/sbin/mount` cannot stretch it to minutes.
   Future<bool> _pollUntilMounted({
     required String mountDir,
-    int maxAttempts = 25,
+    Duration budget = const Duration(seconds: 6),
   }) async {
-    for (var i = 0; i < maxAttempts; i++) {
-      if ((await _isMounted(mountDir: mountDir)) == true) {
+    final deadline = DateTime.now().add(budget);
+    do {
+      if ((await _isMounted(mountDir: mountDir, deadline: deadline)) == true) {
         return true;
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
-    }
-    return (await _isMounted(mountDir: mountDir)) == true;
+    } while (DateTime.now().isBefore(deadline));
+    return false;
   }
 
   /// Returns `true` if mounted, `false` if confirmed unmounted, or `null` if
   /// mount state could not be determined (timeout or failed `/sbin/mount`).
-  Future<bool?> _isMounted({required String mountDir}) async {
+  /// A [deadline] caps the probe at the time left; none left answers `null`.
+  Future<bool?> _isMounted({
+    required String mountDir,
+    DateTime? deadline,
+  }) async {
+    var timeout = const Duration(seconds: 8);
+    if (deadline != null) {
+      final left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) return null;
+      if (left < timeout) timeout = left;
+    }
     try {
-      final res = await _runWithTimeout(mountBinary, const <String>[]);
+      final res = await _runWithTimeout(
+        mountBinary,
+        const <String>[],
+        timeout: timeout,
+      );
       if (res == null || res.exitCode != 0) return null;
       final out = res.stdout as String? ?? '';
       if (out.contains(' on $mountDir ')) return true;
