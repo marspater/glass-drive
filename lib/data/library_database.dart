@@ -477,18 +477,24 @@ class LibraryDatabase {
               // One query per kind instead of two per subfolder. Each tree is
               // walked by parent id, not rel_path prefix: same-named siblings
               // share a rel_path. UNION stops at a parent cycle. A file whose
-              // parent has no folders row still counts by its rel_path.
+              // parent has no folders row still counts by its rel_path. Two
+              // joins, not one OR: an OR join scans `sub` once per file.
               const subtree =
                   'WITH RECURSIVE sub(sf_id, id, rp) AS ('
                   "SELECT id, id, COALESCE(rel_path, '') FROM folders "
                   'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 '
                   'UNION SELECT sub.sf_id, c.id, sub.rp FROM folders c '
-                  'JOIN sub ON c.parent_id = sub.id) ';
-              const subtreeJoin =
-                  'sub JOIN files f ON (f.parent_id = sub.id OR '
-                  "(sub.id = sub.sf_id AND f.rel_path != '' AND "
-                  "instr(f.rel_path, sub.rp || '/') = 1 AND NOT EXISTS "
-                  '(SELECT 1 FROM folders o WHERE o.id = f.parent_id)))';
+                  'JOIN sub ON c.parent_id = sub.id), '
+                  'hit(sf_id, fid) AS ('
+                  'SELECT sub.sf_id, f.id FROM sub '
+                  'JOIN files f ON f.parent_id = sub.id '
+                  'UNION ALL SELECT sub.sf_id, o.id FROM ('
+                  'SELECT f.id, f.rel_path FROM files f '
+                  "WHERE f.rel_path != '' AND NOT EXISTS "
+                  '(SELECT 1 FROM folders x WHERE x.id = f.parent_id)) o '
+                  'JOIN sub ON sub.id = sub.sf_id AND '
+                  "instr(o.rel_path, sub.rp || '/') = 1) ";
+              const subtreeJoin = 'hit sub JOIN files f ON f.id = sub.fid';
               const subfolderWhere = 'f.in_my_drive = 1';
               final countBySubfolder = <String, int>{};
               final bytesBySubfolder = <String, int>{};

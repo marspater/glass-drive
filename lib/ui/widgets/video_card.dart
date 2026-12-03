@@ -112,7 +112,9 @@ Future<void> showFileContextMenu(
       ? 'Open'
       : (video.inMyDrive ? 'Open' : 'Open in Google Drive Web');
 
-  final many = widget.selectedCount > 1;
+  // An unselected item's menu replaced the selection with just this item.
+  final count = widget.selected ? widget.selectedCount : 1;
+  final many = count > 1;
   final items = <NativeMenuEntry>[
     NativeMenuEntry(id: 'open', title: openLabel, shortcut: '⌘O'),
     const NativeMenuEntry(
@@ -126,9 +128,7 @@ Future<void> showFileContextMenu(
     if (widget.onFixThumbnail != null && (many || video.isVideo))
       NativeMenuEntry(
         id: 'fix_thumbnail',
-        title: many
-            ? 'Fix Thumbnails (${widget.selectedCount} items)'
-            : 'Fix Thumbnail',
+        title: many ? 'Fix Thumbnails ($count items)' : 'Fix Thumbnail',
       ),
     const NativeMenuEntry.separator(),
     NativeMenuEntry(
@@ -155,27 +155,21 @@ Future<void> showFileContextMenu(
       id: 'open_in_drive_web',
       title: 'Open in Google Drive Web',
     ),
-    if (widget.onBulkRename != null &&
-        widget.selectedCount > 1) ...<NativeMenuEntry>[
+    if (widget.onBulkRename != null && many) ...<NativeMenuEntry>[
       const NativeMenuEntry.separator(),
-      NativeMenuEntry(
-        id: 'bulk_rename',
-        title: 'Bulk Rename (${widget.selectedCount} items)…',
-      ),
+      NativeMenuEntry(id: 'bulk_rename', title: 'Bulk Rename ($count items)…'),
     ],
     if (widget.onMoveTo != null || widget.onTrash != null)
       const NativeMenuEntry.separator(),
     if (widget.onMoveTo != null)
       NativeMenuEntry(
         id: 'move_to',
-        title: many ? 'Move ${widget.selectedCount} Items…' : 'Move to…',
+        title: many ? 'Move $count Items…' : 'Move to…',
       ),
     if (widget.onTrash != null)
       NativeMenuEntry(
         id: 'trash',
-        title: many
-            ? 'Move ${widget.selectedCount} Items to Trash'
-            : 'Move to Trash',
+        title: many ? 'Move $count Items to Trash' : 'Move to Trash',
         shortcut: '⌘⌫',
       ),
   ];

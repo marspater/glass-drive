@@ -55,7 +55,28 @@ class MacosMountController implements MountController {
   final List<void Function()> _beforeRemount = <void Function()>[];
   bool _remountStarted = false;
   Future<int>? _clearCacheInFlight;
-  DateTime? _lastMountedConfirmedAt;
+
+  /// The folder last seen mounted, and when; only that folder may reuse it.
+  ({String dir, DateTime at})? _mountConfirmed;
+
+  /// Bumped by each probe and invalidation: a probe publishes its answer only
+  /// if nothing newer started after it, so a slow one cannot undo a newer miss.
+  int _mountProbeEpoch = 0;
+
+  void _invalidateMountConfirmation() {
+    _mountProbeEpoch++;
+    _mountConfirmed = null;
+  }
+
+  void _publishMountProbe(int epoch, String dir, bool mounted, DateTime at) {
+    if (epoch != _mountProbeEpoch) return;
+    _mountConfirmed = mounted ? (dir: dir, at: at) : null;
+  }
+
+  String _activeMountDir(RcloneBackendSettings settings) =>
+      settings.mountDir.trim().isNotEmpty
+      ? settings.mountDir.trim()
+      : defaultMountDir;
 
   /// Folders rclone refreshed, with when; insertion order is age order.
   final Map<String, DateTime> _warmedVfsDirs = <String, DateTime>{};
@@ -96,9 +117,8 @@ class MacosMountController implements MountController {
     required RcloneBackendSettings settings,
     String? error,
   }) async {
-    final activeMountDir = settings.mountDir.trim().isNotEmpty
-        ? settings.mountDir.trim()
-        : defaultMountDir;
+    final activeMountDir = _activeMountDir(settings);
+    final epoch = ++_mountProbeEpoch;
     DateTime? checkedAt;
     final results = await Future.wait<dynamic>(<Future<dynamic>>[
       // Stamped when the check answers, not after the slower work below.
@@ -120,7 +140,7 @@ class MacosMountController implements MountController {
 
     final mountedState = results[0] as bool?;
     final mounted = mountedState == true;
-    _lastMountedConfirmedAt = mounted ? checkedAt : null;
+    _publishMountProbe(epoch, activeMountDir, mounted, checkedAt!);
 
     return MountStatus(
       mounted: mounted,
@@ -152,21 +172,25 @@ class MacosMountController implements MountController {
         // Its caller handles the failure; the checks below see the outcome.
       }
     }
+    final settings = await loadSettings();
+    final targetMountDir = _activeMountDir(settings);
     if (!forceCheck) {
-      final confirmed = _lastMountedConfirmedAt;
+      final confirmed = _mountConfirmed;
       if (confirmed != null &&
-          DateTime.now().difference(confirmed) < _mountedCacheTtl) {
+          confirmed.dir == targetMountDir &&
+          DateTime.now().difference(confirmed.at) < _mountedCacheTtl) {
         return true;
       }
     }
-    final settings = await loadSettings();
-    final targetMountDir = settings.mountDir;
+    final epoch = ++_mountProbeEpoch;
     final mountedState = await _isMounted(mountDir: targetMountDir);
-    if (mountedState == true) {
-      _lastMountedConfirmedAt = DateTime.now();
-      return true;
-    }
-    _lastMountedConfirmedAt = null;
+    _publishMountProbe(
+      epoch,
+      targetMountDir,
+      mountedState == true,
+      DateTime.now(),
+    );
+    if (mountedState == true) return true;
     // Unknown (e.g. /sbin/mount timed out): fail closed without kickstarting a
     // potentially healthy mount.
     if (mountedState == null) {
@@ -243,7 +267,7 @@ class MacosMountController implements MountController {
       }
     }
     _ejected = true; // from here a pending file open must not restart the agent
-    _lastMountedConfirmedAt = null;
+    _invalidateMountConfirmation();
     _warmedVfsDirs.clear();
     final uid = await _getUid();
     final loadedState = uid != null ? await _isLaunchAgentLoaded() : false;
@@ -274,7 +298,7 @@ class MacosMountController implements MountController {
 
   Future<MountStatus> _performStartOrRestart() async {
     _ejected = false;
-    _lastMountedConfirmedAt = null;
+    _invalidateMountConfirmation();
     _warmedVfsDirs.clear();
     final settings = await loadSettings();
     final err = await _restartLaunchAgentAndWait(mountDir: settings.mountDir);
@@ -287,7 +311,7 @@ class MacosMountController implements MountController {
   @override
   Future<void> warmVfsDirectory(String relPath) async {
     if (_ejected || Platform.environment.containsKey('FLUTTER_TEST')) return;
-    final normalized = relPath.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final normalized = relPath.replaceAll(RegExp(r'^/+|/+$'), '');
     final warmedAt = _warmedVfsDirs[normalized];
     if (warmedAt != null &&
         DateTime.now().difference(warmedAt) < _warmedVfsTtl) {
@@ -389,9 +413,14 @@ class MacosMountController implements MountController {
     final client = RcloneRcClient(rcSocketPath);
     try {
       final d = (await client.vfsStats())['diskCache'];
-      if (d is! Map) throw StateError('no disk cache stats');
-      return ((d['uploadsInProgress'] as num?) ?? 0).toInt() +
-          ((d['uploadsQueued'] as num?) ?? 0).toInt();
+      // A missing counter is no evidence of zero uploads: fail closed.
+      if (d is! Map ||
+          d['uploadsInProgress'] is! num ||
+          d['uploadsQueued'] is! num) {
+        throw StateError('no upload counters in disk cache stats');
+      }
+      return (d['uploadsInProgress'] as num).toInt() +
+          (d['uploadsQueued'] as num).toInt();
     } finally {
       client.close();
     }
@@ -1530,15 +1559,27 @@ Future<ProcessResult?> runProcessWithTimeout(
     return null;
   }
   // Read both pipes from the start, so a chatty process never blocks on a full one.
-  final out = proc.stdout.transform(systemEncoding.decoder).join();
-  final err = proc.stderr.transform(systemEncoding.decoder).join();
+  final out = StringBuffer();
+  final err = StringBuffer();
+  final outSub = proc.stdout
+      .transform(systemEncoding.decoder)
+      .listen(out.write);
+  final errSub = proc.stderr
+      .transform(systemEncoding.decoder)
+      .listen(err.write);
   try {
-    final code = await proc.exitCode.timeout(timeout);
-    return ProcessResult(proc.pid, code, await out, await err);
+    // One deadline for exit and both pipes: a child that inherits stdout can
+    // hold it open long after the process itself exits.
+    final done = await Future.wait<Object?>(<Future<Object?>>[
+      proc.exitCode,
+      outSub.asFuture<Object?>(),
+      errSub.asFuture<Object?>(),
+    ]).timeout(timeout);
+    return ProcessResult(proc.pid, done[0]! as int, '$out', '$err');
   } on TimeoutException {
     proc.kill(ProcessSignal.sigkill);
-    out.ignore();
-    err.ignore();
+    unawaited(outSub.cancel());
+    unawaited(errSub.cancel());
     return null;
   }
 }

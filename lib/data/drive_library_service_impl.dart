@@ -218,6 +218,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         ? 'gdrive'
         : settings.remoteName.trim();
     if (nextConf != _rcloneConfPath || nextRemote != _remoteName) {
+      // Picks queued under the old account must not go out under the new one.
+      _hintLatest.clear();
       _ownedWriteClient?.close();
       _ownedWriteClient = null;
       _ownedDriveApiClient?.close();
@@ -1051,6 +1053,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<void> dispose() async {
     _disposed = true;
     _externalEditDigests.clear();
+    _hintLatest.clear();
     _pollTimer?.cancel();
     _activeSyncIsolate?.kill();
     _activeSyncIsolate = null;

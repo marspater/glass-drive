@@ -153,8 +153,9 @@ int releaseLostCustomThumbs(
     final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
     if (thumb.existsSync() && thumb.lengthSync() > 200) continue;
     db.execute(
-      'UPDATE file_local SET is_custom_thumb = 0 '
-      'WHERE file_id = ? AND is_custom_thumb = 1',
+      // The score and phash described the lost pick, not the next download.
+      'UPDATE file_local SET is_custom_thumb = 0, thumb_score = NULL, '
+      'phash = NULL WHERE file_id = ? AND is_custom_thumb = 1',
       [id],
     );
     released += db.updatedRows;
@@ -443,7 +444,17 @@ class ThumbnailRunner implements TaskRunner {
 
   Database _conn() {
     if (_closed) throw const TaskError('Closed');
-    return _db ??= openLibraryDatabase(dbPath);
+    final existing = _db;
+    if (existing != null) return existing;
+    final opened = openLibraryDatabase(dbPath);
+    try {
+      // A restored task can run before the app's own migration succeeded.
+      ensureLibrarySchema(opened);
+    } catch (_) {
+      opened.close();
+      rethrow;
+    }
+    return _db = opened;
   }
 
   void _record(String id, String status, String modTime) {

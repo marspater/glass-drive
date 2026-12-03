@@ -69,6 +69,17 @@ void main() {
       expect(alive, isFalse);
     });
 
+    test('times out when a child keeps stdout open after exit', () async {
+      final watch = Stopwatch()..start();
+      // The backgrounded sleep inherits stdout; the shell itself exits at once.
+      final r = await runProcessWithTimeout('/bin/sh', <String>[
+        '-c',
+        '/bin/sleep 3 & echo hi',
+      ], const Duration(milliseconds: 300));
+      expect(r, isNull);
+      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+    });
+
     test('is null for a binary that does not exist', () async {
       expect(
         await runProcessWithTimeout(
@@ -146,9 +157,19 @@ void main() {
 
     test('is released only where the JPEG is gone', () {
       final db = lib.database;
+      for (final id in <String>['gone', 'kept']) {
+        lib.upsertThumbQuality(id, thumbScore: 0.8, phash: 42);
+      }
       expect(releaseLostCustomThumbs(db, thumbs, ['gone', 'kept']), 1);
       expect(customThumbLocked(db, 'gone'), isFalse);
       expect(customThumbLocked(db, 'kept'), isTrue);
+      // The lost pick's score must not make the quality scan skip its successor.
+      Map<String, Object?> q(String id) => db.select(
+        'SELECT thumb_score, phash FROM file_local WHERE file_id = ?',
+        [id],
+      ).single;
+      expect(q('gone'), {'thumb_score': null, 'phash': null});
+      expect(q('kept'), {'thumb_score': 0.8, 'phash': 42});
     });
 
     test('does not pass to the image a Drive sync downloads', () async {

@@ -665,4 +665,24 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
       lessThanOrEqualTo(RcloneBackendSettings.maxUnixSocketPathBytes),
     );
   });
+
+  test('a mount confirmation is not reused for another mount folder', () async {
+    final a = '${home.path}/A';
+    final b = '${home.path}/B';
+    final fakeMount = File('${home.path}/fake-mount')
+      ..writeAsStringSync('#!/bin/sh\necho "x on $a (nfs)"\n');
+    await Process.run('/bin/chmod', ['0755', fakeMount.path]);
+    final c = MacosMountController(
+      homeDir: home.path,
+      mountBinary: fakeMount.path,
+    );
+    void save(String dir) => File(c.settingsFilePath)
+      ..createSync(recursive: true)
+      ..writeAsStringSync(jsonEncode(base.copyWith(mountDir: dir).toJson()));
+    save(a);
+    expect(await c.ensureMounted(), isTrue);
+    // Saved without a remount: B is not mounted, whatever A's check said.
+    save(b);
+    expect(await c.ensureMounted(), isFalse);
+  });
 }

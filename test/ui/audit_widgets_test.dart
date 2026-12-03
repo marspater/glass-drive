@@ -603,6 +603,57 @@ void main() {
     expect(titles, contains('Move 3 Items to Trash'));
   });
 
+  testWidgets('the menu of an unselected item counts only that item', (
+    tester,
+  ) async {
+    final host = FakeHostPlatformBridge();
+    final selects = <String>[];
+    await tester.pumpWidget(
+      wrap(
+        SizedBox(
+          width: 220,
+          height: 260,
+          child: VideoGridCard(
+            video: file('v', 'v.mov'),
+            thumbsDirPath: '/tmp',
+            targetCardWidth: 220,
+            selected: false,
+            selectedCount: 3,
+            showFolderPath: false,
+            hostBridge: host,
+            onPlay: () {},
+            onDownload: () {},
+            onQuickLook: () {},
+            onRevealInFinder: () {},
+            onCopyPath: () {},
+            onOpenInDriveWeb: () {},
+            onSelect: () => selects.add('select'),
+            onFocusSelect: () => selects.add('focus'),
+            onBulkRename: () {},
+            onFixThumbnail: () {},
+            onMoveTo: () {},
+            onTrash: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.tap(
+      find.byType(VideoGridCard),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(selects, contains('focus'));
+    final titles = <String>[
+      for (final e in host.contextMenuCalls.last.items) e.title,
+    ];
+    expect(titles, containsAll(<String>['Fix Thumbnail', 'Move to…']));
+    expect(titles, contains('Move to Trash'));
+    expect(
+      titles.where((t) => t.contains('items') || t.contains('Items')),
+      isEmpty,
+    );
+  });
+
   testWidgets('a prominent GlassPill without onTap is dimmed', (tester) async {
     await tester.pumpWidget(
       wrap(

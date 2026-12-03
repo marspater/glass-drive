@@ -202,6 +202,42 @@ echo "localhost:/ on ${mountDir.path} (nfs, nodev, nosuid, mounted by test)"
     },
   );
 
+  test(
+    'a pick queued under one Drive account is not sent under the next',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('gd_hint_account_');
+      final gate = Completer<void>();
+      final sent = <int>[];
+      final svc = DriveLibraryServiceImpl(
+        dbPath: p.join(tmp.path, 'library.db'),
+        thumbsDirPath: p.join(tmp.path, 'thumbs'),
+        writeClient: DriveWriteClient(
+          tokenManager: _StaticTokenManager(),
+          httpClient: MockClient((req) async {
+            sent.add(1);
+            if (sent.length == 1) await gate.future;
+            return http.Response('{"id":"v1"}', 200);
+          }),
+        ),
+      );
+      addTearDown(() async {
+        await svc.dispose();
+        tmp.deleteSync(recursive: true);
+      });
+
+      await svc.debugSyncCustomThumbnail('v1', _fakeJpegBytes(length: 300));
+      await svc.debugSyncCustomThumbnail('v1', _fakeJpegBytes(length: 400));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      svc.updateBackendSettings(
+        RcloneBackendSettings.defaults(homeDir: tmp.path)
+            .copyWith(remoteName: 'other-account'),
+      );
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(sent, hasLength(1));
+    },
+  );
+
   group('Custom thumbnail SQLite protection & Drive sync survival', () {
     late Directory tmp;
     late String dbPath;
