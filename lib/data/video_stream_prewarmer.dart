@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
-import 'path_utils.dart';
+import '../core/platform/path_utils.dart';
 
 /// Top-level MP4/MOV ISO BMFF container layout inspected from the file header.
 enum MediaBoxLayout {

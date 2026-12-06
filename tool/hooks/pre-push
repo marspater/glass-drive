@@ -1,8 +1,14 @@
 #!/bin/sh
-# Local pre-push gate: flutter analyze, then flutter test. Bypass only with `git push --no-verify`.
+# Local pre-push gate: dart format check, flutter analyze, then flutter test. Bypass only with `git push --no-verify`.
 # Enable per clone (keeps any other hooks): ln -s ../../tool/hooks/pre-push .git/hooks/pre-push
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
+
+echo "pre-push: dart format"
+if ! dart format --output=none --set-exit-if-changed lib test tool; then
+  echo "pre-push: dart format found unformatted files, push aborted. Run: dart format lib test tool, or bypass with: git push --no-verify" >&2
+  exit 1
+fi
 
 echo "pre-push: flutter analyze"
 if ! flutter analyze; then

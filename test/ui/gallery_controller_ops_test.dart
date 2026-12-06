@@ -101,6 +101,16 @@ void main() {
       expect(c.selectedIds, <String>['vid_root_4k']);
     });
 
+    test('arrows step through folders by the folder grid columns', () {
+      c.updateGridCrossAxisCount(1);
+      c.updateFolderCrossAxisCount(2);
+      c.selectItem('folder_trips');
+      c.moveSelection(deltaRow: 1, deltaCol: 0);
+      expect(c.selectedIds, <String>['vid_root_4k']);
+      c.moveSelection(deltaRow: 1, deltaCol: 0);
+      expect(c.selectedIds, <String>['vid_root_portrait']);
+    });
+
     test('requery keeps only visible ids', () async {
       c.selectAll();
       c.setKindFilter(FileKindFilter.images);
@@ -169,6 +179,35 @@ void main() {
       await c.redo();
       expect(ops.calls.last, 'redo');
       expect(c.canUndo, isTrue);
+    });
+
+    test('toasts name the item moved, not what is left in the view', () async {
+      ops.onCall = () async {
+        c.navigateToFolder('folder_trips');
+        await settle();
+      };
+      await c.trashItems(<String>['vid_root_4k']);
+      expect(c.toasts.single.message, contains('Alpine Sunrise 4K'));
+    });
+
+    test(
+      'a toast does not name the first of several when one applied',
+      () async {
+        ops.appliedOverride = 1;
+        await c.trashItems(<String>['vid_root_4k', 'vid_root_portrait']);
+        expect(c.toasts.single.message, 'Moved 1 item to Trash');
+      },
+    );
+
+    test('a failed query errors only its own tab', () async {
+      lib.queryGate = Completer<void>()..completeError(StateError('boom'));
+      await c.browser.requery();
+      expect(c.loadError, contains('boom'));
+      lib.queryGate = null;
+      c.newTab();
+      expect(c.loadError, isNull);
+      c.selectTab(0);
+      expect(c.loadError, contains('boom'));
     });
 
     test('inline errors become error toasts', () async {

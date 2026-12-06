@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/commands/command_registry.dart';
+import '../commands/command_registry.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
@@ -34,6 +34,7 @@ class _CommandPaletteState extends State<CommandPalette> {
   final ScrollController _scrollController = ScrollController();
 
   int _selectedIndex = 0;
+  String _lastQuery = '';
 
   @override
   void initState() {
@@ -56,6 +57,10 @@ class _CommandPaletteState extends State<CommandPalette> {
   }
 
   void _onQueryChanged() {
+    // Moving the caret also notifies; only a text change resets the highlight.
+    final text = _searchController.text;
+    if (text == _lastQuery) return;
+    _lastQuery = text;
     setState(() {
       _selectedIndex = 0;
     });

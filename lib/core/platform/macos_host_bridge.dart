@@ -7,7 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../ui/theme/glass_tokens.dart';
+import 'glass_tokens.dart';
 import '../logging/app_logger.dart';
 import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';

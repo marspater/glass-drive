@@ -315,6 +315,12 @@ class TrashConfirmationDialog extends StatelessWidget {
   }
 }
 
+/// Thrown by [DuplicatesView.onMoveToTrash] when nothing was moved to Trash:
+/// the view puts the checkboxes back.
+class DuplicateTrashFailed implements Exception {
+  const DuplicateTrashFailed();
+}
+
 /// Phase 7 Duplicates Finder view with confidence filter chips, reclaimable
 /// space banner, group cards with recommended keeper badges, opt-in content
 /// hash verification, and explicit Trash confirmation naming every file.
@@ -510,6 +516,8 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     });
     try {
       await widget.onMoveToTrash(ids);
+    } on DuplicateTrashFailed {
+      if (mounted) setState(() => _selectedForTrash.addAll(ids));
     } finally {
       if (mounted) setState(() => _trashing = false);
     }

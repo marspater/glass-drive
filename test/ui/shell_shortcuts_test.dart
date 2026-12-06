@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:drive_glass/core/commands/command_registry.dart';
+import 'package:drive_glass/ui/commands/command_registry.dart';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
 import 'package:drive_glass/data/smart_folder_rules.dart';

@@ -11,7 +11,7 @@ import '../core/tasks/task_models.dart';
 import 'drive_rate_gate.dart';
 import 'index_writer.dart';
 import 'library_database.dart';
-import 'path_utils.dart';
+import '../core/platform/path_utils.dart';
 import 'rclone_config.dart';
 import 'task_centre.dart';
 

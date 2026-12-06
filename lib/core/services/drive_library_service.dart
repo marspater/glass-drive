@@ -1,4 +1,4 @@
-import '../../data/smart_folder_rules.dart';
+import '../models/smart_folder_rules.dart';
 import '../models/drive_models.dart';
 import '../tasks/task_models.dart';
 

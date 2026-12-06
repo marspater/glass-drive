@@ -14,22 +14,22 @@ import '../core/platform/platform_factory.dart';
 import '../core/platform/power_source.dart';
 import '../core/services/drive_library_service.dart';
 import '../core/tasks/task_models.dart';
-import '../ui/state/gallery_controller.dart';
-import '../ui/widgets/thumbnail_image.dart';
-import 'drive_api_client.dart';
-import 'drive_library_service_impl.dart';
-import 'drive_rate_gate.dart';
-import 'file_operations_service.dart';
-import 'library_database.dart';
-import 'network_watch.dart';
-import 'operation_journal.dart';
-import 'rclone_config.dart';
-import 'rclone_rc_client.dart';
-import 'task_centre.dart';
-import 'task_store.dart';
-import 'thumbnail_fetcher.dart';
-import 'transfer_runner.dart';
-import 'upload_service.dart';
+import 'state/gallery_controller.dart';
+import 'widgets/thumbnail_image.dart';
+import '../data/drive_api_client.dart';
+import '../data/drive_library_service_impl.dart';
+import '../data/drive_rate_gate.dart';
+import '../data/file_operations_service.dart';
+import '../data/library_database.dart';
+import '../data/network_watch.dart';
+import '../data/operation_journal.dart';
+import '../data/rclone_config.dart';
+import '../core/platform/rclone_rc_client.dart';
+import '../data/task_centre.dart';
+import '../data/task_store.dart';
+import '../data/thumbnail_fetcher.dart';
+import '../data/transfer_runner.dart';
+import '../data/upload_service.dart';
 
 /// The file-operation stack on the library [db], wired to [controller]
 /// (index refresh, conflict prompt, toasts). Call after migrations.

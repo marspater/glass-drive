@@ -90,7 +90,19 @@ class FakeDrive {
     return GoogleTokenManager(rcloneConfPath: conf.path, httpClient: client);
   }
 
+  /// The next [n] successful PATCHes apply, then fail as a lost reply.
+  int loseReplies = 0;
+
   Future<http.Response> _handle(http.Request req) async {
+    final res = await _route(req);
+    if (req.method == 'PATCH' && res.statusCode < 300 && loseReplies > 0) {
+      loseReplies--;
+      throw http.ClientException('connection reset');
+    }
+    return res;
+  }
+
+  Future<http.Response> _route(http.Request req) async {
     if (req.url.host == 'oauth2.googleapis.com') {
       if (grantRevoked) {
         return http.Response('{"error":"invalid_grant"}', 400);

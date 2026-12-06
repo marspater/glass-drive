@@ -12,7 +12,7 @@ import '../core/models/drive_models.dart';
 import '../core/tasks/task_models.dart';
 import 'index_writer.dart';
 import 'library_database.dart' show withSqliteBusyRetry;
-import 'rclone_rc_client.dart';
+import '../core/platform/rclone_rc_client.dart';
 import 'task_centre.dart';
 import 'transfer_runner.dart';
 

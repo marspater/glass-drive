@@ -47,6 +47,15 @@ void main() {
     s.endRubberBand();
   });
 
+  test('an empty rubber band also drops the anchor and focus', () {
+    s.click('a');
+    s.rubberBand(<String>[]);
+    s.endRubberBand();
+    expect(s.ids, isEmpty);
+    expect(s.anchor, isNull);
+    expect(s.focus, isNull);
+  });
+
   test('move clamps and extends', () {
     s.move(1);
     expect(s.ids, {'a'});

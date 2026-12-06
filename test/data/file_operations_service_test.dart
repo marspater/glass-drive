@@ -296,12 +296,9 @@ void main() {
     });
 
     test('sibling preview includes hidden files and folders by ID', () {
-      expect(
-        svc.siblingNamesExcluding({'a'})['p1'],
-        containsAll(['b.mp4', 'Sub']),
-      );
-      expect(svc.siblingNamesExcluding({'a'})['p1'], isNot(contains('a.mp4')));
-      expect(svc.siblingNamesExcluding({'a', 'b'})['p1'], contains('Sub'));
+      expect(siblingNamesIn(db, {'a'})['p1'], containsAll(['b.mp4', 'Sub']));
+      expect(siblingNamesIn(db, {'a'})['p1'], isNot(contains('a.mp4')));
+      expect(siblingNamesIn(db, {'a', 'b'})['p1'], contains('Sub'));
     });
 
     test('renaming a folder forgets its old mount path', () async {
@@ -390,6 +387,23 @@ void main() {
       expect(await r.settled, isFalse);
       await until(() => drive.items['x']!.trashed == false);
       expect(file('x')['trashed'], 0);
+    });
+
+    test('replace restores on Drive a trash whose replies were lost', () async {
+      addFile('x', 'a.mp4', 'p2');
+      drive.loseReplies = maxTaskAttempts;
+      final r = await svc.move(
+        ['a'],
+        'p2',
+        onConflict: answer(ConflictAction.replace),
+      );
+      for (var i = 0; i < maxTaskAttempts; i++) {
+        await advance(const Duration(minutes: 10));
+      }
+      expect(await r.settled, isFalse);
+      await until(() => drive.items['x']!.trashed == false);
+      expect(file('x')['trashed'], 0);
+      expect(drive.items['a']!.parents, ['p1']);
     });
 
     test(

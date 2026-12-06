@@ -11,8 +11,8 @@ import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/services/drive_library_service.dart';
 import '../core/tasks/task_models.dart';
-import 'path_utils.dart';
-import 'rclone_rc_client.dart';
+import '../core/platform/path_utils.dart';
+import '../core/platform/rclone_rc_client.dart';
 
 /// Latest byte counts of a running transfer, kept in memory only.
 typedef TransferProgress = ({

@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/platform/network_path.dart';
 import '../core/tasks/task_models.dart';
-import 'rclone_rc_client.dart';
+import '../core/platform/rclone_rc_client.dart';
 import 'task_centre.dart';
 import 'transfer_runner.dart';
 

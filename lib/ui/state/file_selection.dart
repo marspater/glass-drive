@@ -89,7 +89,9 @@ class FileSelection extends ChangeNotifier {
   void rubberBand(Iterable<String> hits, {bool additive = false}) {
     final base = additive ? (_bandBase ??= Set<String>.of(_ids)) : null;
     final next = <String>{...?base, ...hits};
-    if (setEquals(next, _ids)) return;
+    // An empty band clears the selection and, like clear(), the anchor and focus.
+    final dropMarkers = next.isEmpty && (_anchor != null || _focus != null);
+    if (setEquals(next, _ids) && !dropMarkers) return;
     _ids
       ..clear()
       ..addAll(next);
@@ -97,6 +99,8 @@ class FileSelection extends ChangeNotifier {
     if (list.isNotEmpty) {
       _anchor = list.first;
       _focus = list.last;
+    } else if (next.isEmpty) {
+      _anchor = _focus = null;
     }
     notifyListeners();
   }

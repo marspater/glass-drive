@@ -109,6 +109,9 @@ class BrowserState extends ChangeNotifier {
   /// requeries when it becomes active.
   bool stale = true;
 
+  /// This tab's last query error; the next query clears it.
+  String? loadError;
+
   FileQuery _query = const FileQuery();
   FileQueryResult? _queryResult;
   int _queryToken = 0;
@@ -116,6 +119,7 @@ class BrowserState extends ChangeNotifier {
   Timer? _searchDebounce;
   bool _searchPopoverOpen = false;
   int _gridCrossAxisCount = 4;
+  int _folderCrossAxisCount = 4;
   bool _detailsOpen = false;
   SubfolderCard? _inspectedFolderOverride;
   String? _resultViewKey;
@@ -198,6 +202,7 @@ class BrowserState extends ChangeNotifier {
       .._addedFilter = _addedFilter
       .._detailsOpen = _detailsOpen
       .._gridCrossAxisCount = _gridCrossAxisCount
+      .._folderCrossAxisCount = _folderCrossAxisCount
       ..scrollOffsets.addAll(scrollOffsets);
   }
 
@@ -209,6 +214,7 @@ class BrowserState extends ChangeNotifier {
   bool get isLoadingVideos => _isLoadingVideos;
   bool get searchPopoverOpen => _searchPopoverOpen;
   int get gridCrossAxisCount => _gridCrossAxisCount;
+  int get folderCrossAxisCount => _folderCrossAxisCount;
   GalleryViewMode get viewMode => _viewMode;
   FileKindFilter get kindFilter => _query.kind;
   HeaderModifiedFilter get modifiedFilter => _modifiedFilter;
@@ -356,6 +362,7 @@ class BrowserState extends ChangeNotifier {
     stale = false;
     final token = ++_queryToken;
     _isLoadingVideos = true;
+    loadError = null;
     app.loadError = null;
     _notify();
 
@@ -381,7 +388,7 @@ class BrowserState extends ChangeNotifier {
     } catch (e, st) {
       if (_disposed || token != _queryToken) return;
       AppLogger.instance.error('BrowserState', 'Video query error', e, st);
-      app.loadError = e.toString();
+      loadError = e.toString();
     } finally {
       if (!_disposed && token == _queryToken) {
         _isLoadingVideos = false;
@@ -766,6 +773,11 @@ class BrowserState extends ChangeNotifier {
     _gridCrossAxisCount = normalized;
   }
 
+  /// The folder section's own column count (Keep Folders First).
+  void updateFolderCrossAxisCount(int count) {
+    _folderCrossAxisCount = count.clamp(1, 16);
+  }
+
   /// Shim: selects the file at [index] in [videos], or clears on null.
   void selectVideoIndex(int? index) {
     final list = videos;
@@ -800,16 +812,21 @@ class BrowserState extends ChangeNotifier {
   }
 
   /// Arrow keys. [extend] (Shift) grows the selection from the anchor.
-  // shortcut: one step covers folders and files with the file grid's column
-  // count; give folder cards their own count if their grid feels off.
+  // shortcut: a vertical step from a folder uses the folder grid's columns;
+  // stepping from the first file row up lands by index, not by column.
   void moveSelection({
     required int deltaRow,
     required int deltaCol,
     bool extend = false,
   }) {
+    final inFolderGrid =
+        _query.foldersFirst &&
+        selection.focus != null &&
+        subfolders.any((f) => f.id == selection.focus);
+    final columns = inFolderGrid ? _folderCrossAxisCount : _gridCrossAxisCount;
     final step = _viewMode == GalleryViewMode.list
         ? deltaRow
-        : deltaCol + deltaRow * _gridCrossAxisCount;
+        : deltaCol + deltaRow * columns;
     if (step == 0) return;
     selection.move(step, extend: extend);
   }

@@ -14,7 +14,7 @@ import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import 'index_writer.dart';
 import 'library_database.dart';
-import 'path_utils.dart';
+import '../core/platform/path_utils.dart';
 import 'rclone_config.dart';
 import 'storage_analytics.dart' show driveQuotaMetaKey;
 import 'thumbnail_fetcher.dart';
