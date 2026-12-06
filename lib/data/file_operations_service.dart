@@ -7,7 +7,6 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/tasks/task_models.dart';
 import 'drive_api_client.dart';
 import 'index_writer.dart';
-import 'library_database.dart' as shared show siblingNamesIn;
 import 'library_database.dart' show withSqliteBusyRetry;
 import 'operation_journal.dart';
 import '../core/platform/rclone_rc_client.dart';
@@ -213,10 +212,6 @@ class FileOperationsService extends ChangeNotifier {
   TaskRunner get runner => _runner;
   bool get canUndo => _undo.isNotEmpty;
   String? get latestUndoBatchId => _undo.lastOrNull?.batchId;
-
-  /// All live siblings, excluding the selected file IDs, even when filtered out.
-  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) =>
-      shared.siblingNamesIn(_db, ids);
 
   bool get canRedo => _redo.isNotEmpty;
 
@@ -1108,14 +1103,15 @@ class FileOperationsService extends ChangeNotifier {
       ).isNotEmpty;
       if (alreadyRestored) continue;
       try {
-        final id = _journal.recordBatch(_newBatchId(), [
-          (
-            kind: OpKind.restore,
-            fileId: t.fileId,
-            before: const {'trashed': 1},
-            after: {'trashed': 0, 'restoreOf': t.id},
-          ),
-        ]).single;
+        // undoOf: the restore takes the trash's own cascade, not an older one.
+        final id = _journal.record(
+          OpKind.restore,
+          t.fileId,
+          before: const {'trashed': 1},
+          after: {'trashed': 0, 'restoreOf': t.id},
+          batchId: _newBatchId(),
+          undoOf: t.id,
+        );
         _journal.applyLocal(id);
         // Left applied on a blip: launch recovery replays it.
         // A refusal comes back as reverted, not thrown: surface it too.

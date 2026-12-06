@@ -296,12 +296,9 @@ void main() {
     });
 
     test('sibling preview includes hidden files and folders by ID', () {
-      expect(
-        svc.siblingNamesExcluding({'a'})['p1'],
-        containsAll(['b.mp4', 'Sub']),
-      );
-      expect(svc.siblingNamesExcluding({'a'})['p1'], isNot(contains('a.mp4')));
-      expect(svc.siblingNamesExcluding({'a', 'b'})['p1'], contains('Sub'));
+      expect(siblingNamesIn(db, {'a'})['p1'], containsAll(['b.mp4', 'Sub']));
+      expect(siblingNamesIn(db, {'a'})['p1'], isNot(contains('a.mp4')));
+      expect(siblingNamesIn(db, {'a', 'b'})['p1'], contains('Sub'));
     });
 
     test('renaming a folder forgets its old mount path', () async {

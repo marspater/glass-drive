@@ -2082,8 +2082,6 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
   @override
   String? get latestUndoBatchId => _canUndo ? _latestBatch : null;
   @override
-  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) => {};
-  @override
   Future<bool> undoBatchIfLatest(String batchId) async {
     if (latestUndoBatchId != batchId) return false;
     await undo();
