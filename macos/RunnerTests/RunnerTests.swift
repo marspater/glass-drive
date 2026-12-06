@@ -627,4 +627,131 @@ struct RunnerTests {
     #expect(!ThumbnailQuality.scanNALUnits([0, 0, 0, 9, 0x65], lengthSize: 4, sps: &noSps, pps: &noPps))
     #expect(noSps == nil && noPps == nil)
   }
+
+  @Test func dragOperationModifierResolutionMatchesMacOSConventions() {
+    let both: NSDragOperation = [.copy, .move]
+
+    // Same-volume drags move by default; cross-volume drags copy by default.
+    #expect(
+      MainFlutterWindow.resolveDragOperation(
+        sourceMask: both,
+        modifierFlags: [],
+        isSameVolume: true
+      ) == .move
+    )
+    #expect(
+      MainFlutterWindow.resolveDragOperation(
+        sourceMask: both,
+        modifierFlags: [],
+        isSameVolume: false
+      ) == .copy
+    )
+
+    // Option forces copy even on same volume.
+    #expect(
+      MainFlutterWindow.resolveDragOperation(
+        sourceMask: both,
+        modifierFlags: [.option],
+        isSameVolume: true
+      ) == .copy
+    )
+
+    // Command forces move even across volumes.
+    #expect(
+      MainFlutterWindow.resolveDragOperation(
+        sourceMask: both,
+        modifierFlags: [.command],
+        isSameVolume: false
+      ) == .move
+    )
+
+    // Respects source operation mask when source only allows copy.
+    #expect(
+      MainFlutterWindow.resolveDragOperation(
+        sourceMask: [.copy],
+        modifierFlags: [.command],
+        isSameVolume: true
+      ) == .copy
+    )
+  }
+
+  @Test func windowFrameClampingFitsActiveVisibleBounds() {
+    let primary = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let secondary = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+    let minSize = NSSize(width: 960, height: 640)
+
+    // Partially off-screen to the right and bottom on primary display.
+    let offscreen = NSRect(x: 800, y: -120, width: 1000, height: 700)
+    let clampedPrimary = MainFlutterWindow.clampedWindowFrame(
+      offscreen,
+      visibleFrames: [primary],
+      minSize: minSize
+    )
+    #expect(clampedPrimary.minX >= primary.minX)
+    #expect(clampedPrimary.maxX <= primary.maxX)
+    #expect(clampedPrimary.minY >= primary.minY)
+    #expect(clampedPrimary.maxY <= primary.maxY)
+    #expect(clampedPrimary.width == 1000)
+    #expect(clampedPrimary.height == 700)
+
+    // Undersized and oversized frames respect minSize and screen bounds.
+    let tooSmall = NSRect(x: 50, y: 50, width: 400, height: 300)
+    let expanded = MainFlutterWindow.clampedWindowFrame(
+      tooSmall,
+      visibleFrames: [primary],
+      minSize: minSize
+    )
+    #expect(expanded.size == minSize)
+
+    let tooBig = NSRect(x: 1500, y: 50, width: 2500, height: 1500)
+    let shrunk = MainFlutterWindow.clampedWindowFrame(
+      tooBig,
+      visibleFrames: [primary, secondary],
+      minSize: minSize
+    )
+    #expect(shrunk.origin.x >= secondary.minX)
+    #expect(shrunk.size == secondary.size)
+  }
+
+  @Test func inspectPathCapabilitiesDetectsCaseCollisionPermissionsAndSpace() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let existingURL = dir.appendingPathComponent("Notes.md")
+    try Data("hello".utf8).write(to: existingURL)
+
+    let candidateURL = dir.appendingPathComponent("notes.md")
+    let caps = HostBridgePlugin.inspectPathCapabilities(atPath: candidateURL.path)
+    let isCaseSensitive = (caps["isCaseSensitiveVolume"] as? Bool) ?? false
+    if !isCaseSensitive {
+      #expect((caps["hasCaseOnlyCollision"] as? Bool) == true)
+      #expect((caps["collidingName"] as? String) == "Notes.md")
+    }
+    let availableBytes = (caps["availableBytes"] as? NSNumber)?.int64Value ?? 0
+    #expect(availableBytes > 0)
+
+    // Read-only file reports isWritable == false.
+    let readOnlyURL = dir.appendingPathComponent("locked.txt")
+    try Data("locked".utf8).write(to: readOnlyURL)
+    try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: readOnlyURL.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: readOnlyURL.path) }
+
+    let readOnlyCaps = HostBridgePlugin.inspectPathCapabilities(atPath: readOnlyURL.path)
+    #expect((readOnlyCaps["exists"] as? Bool) == true)
+    #expect((readOnlyCaps["isWritable"] as? Bool) == false)
+  }
+
+  @Test func atomicWriteBytesWritesAndReplacesCleanly() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let targetURL = dir.appendingPathComponent("report.txt")
+    let v1 = Data("version 1".utf8)
+    #expect(HostBridgePlugin.atomicWriteBytes(v1, to: targetURL.path, trashExisting: false))
+    #expect(try Data(contentsOf: targetURL) == v1)
+
+    let v2 = Data("version 2".utf8)
+    #expect(HostBridgePlugin.atomicWriteBytes(v2, to: targetURL.path, trashExisting: false))
+    #expect(try Data(contentsOf: targetURL) == v2)
+  }
 }
