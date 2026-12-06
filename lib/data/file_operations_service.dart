@@ -188,8 +188,8 @@ class FileOperationsService extends ChangeNotifier {
   final _queued = <String, _Batch>{};
   final _finishing = <String>{};
 
-  /// Ops whose Drive call ended without an answer: it may have landed, so a
-  /// revert here does not prove Drive is unchanged.
+  /// Ops whose Drive call failed in a retried way (no answer, or throttled): it
+  /// may have landed, so a revert here does not prove Drive is unchanged.
   final _maybeSent = <int>{};
 
   /// Unfinished batches from before launch, until [recoverAtLaunch] runs.
@@ -1118,7 +1118,10 @@ class FileOperationsService extends ChangeNotifier {
         ]).single;
         _journal.applyLocal(id);
         // Left applied on a blip: launch recovery replays it.
-        await _journal.execute(id, _drive.execute);
+        // A refusal comes back as reverted, not thrown: surface it too.
+        if (await _journal.execute(id, _drive.execute) == OpState.reverted) {
+          throw StateError('restore refused');
+        }
       } catch (_) {
         _onMessage?.call(
           'An item moved to Trash for a replace could not be restored. '

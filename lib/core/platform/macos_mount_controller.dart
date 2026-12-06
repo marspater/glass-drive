@@ -1058,12 +1058,12 @@ class MacosMountController implements MountController {
           : '/opt/homebrew/bin/rclone';
       if (await File(bin).exists()) {
         try {
-          final res = await Process.run(bin, <String>[
+          final res = await runProcessWithTimeout(bin, <String>[
             'listremotes',
             '--config',
             configPath,
-          ]).timeout(const Duration(seconds: 2));
-          if (res.exitCode == 0) {
+          ], const Duration(seconds: 2));
+          if (res != null && res.exitCode == 0) {
             final out = res.stdout as String? ?? '';
             for (final line in out.split('\n')) {
               final cleaned = line.trim().replaceAll(':', '');
