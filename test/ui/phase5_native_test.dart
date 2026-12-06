@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:drive_glass/core/commands/command_registry.dart';
+import 'package:drive_glass/ui/commands/command_registry.dart';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/drive_glass_app.dart';

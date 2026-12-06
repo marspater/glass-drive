@@ -11,7 +11,7 @@ import '../core/platform/host_platform_bridge.dart';
 import '../core/tasks/task_models.dart';
 import 'drive_write_client.dart' show DriveWriteClient;
 import 'library_database.dart';
-import 'path_utils.dart';
+import '../core/platform/path_utils.dart';
 import 'task_centre.dart';
 
 const String thumbQualityKind = 'thumb_quality';

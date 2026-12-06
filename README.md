@@ -23,11 +23,12 @@ flutter build macos         # release build
 ## Tests
 
 ```sh
+dart format --output=none --set-exit-if-changed lib test tool
 flutter analyze
 flutter test
 ```
 
-A local pre-push gate runs both before every push. It lives in `tool/hooks/pre-push`. Enable it once per clone (a symlink, so a global `core.hooksPath` that chains to `.git/hooks` keeps working):
+A local pre-push gate runs all three before every push. It lives in `tool/hooks/pre-push`. Enable it once per clone (a symlink, so a global `core.hooksPath` that chains to `.git/hooks` keeps working):
 
 ```sh
 ln -sf ../../tool/hooks/pre-push .git/hooks/pre-push
@@ -39,7 +40,7 @@ To skip it for a single push, use git's own bypass: `git push --no-verify`.
 
 - No CocoaPods. macOS plugins use Flutter Swift Package Manager.
 - App Sandbox is disabled. This is a personal app and it needs `rclone.conf`, `~/RcloneDrive` and `~/Library/Application Support/DriveGallery/`.
-- No hosted CI. Checks run locally, through the pre-push hook.
+- Checks run locally in the pre-push hook and on GitHub Actions (`.github/workflows`), which runs the same format, analyze and test gate.
 - File operations go to the Trash only. Nothing is permanently deleted.
 - Production and `.dev` builds share the library, journal and rclone backend. Only one may run at a time; the process lock is a safety gate, not separate dev state. Quit production before starting the dev build. Update both installed builds before relying on the gate.
 - Live changes of Drive remote or rclone configuration path are rejected once file services are attached. A different account requires an isolated library, task journal and mount configuration; editing the active rclone configuration outside the app is not a supported account-switch procedure. Reset to defaults keeps the current remote and configuration path.

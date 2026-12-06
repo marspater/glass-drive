@@ -392,6 +392,23 @@ void main() {
       expect(file('x')['trashed'], 0);
     });
 
+    test('replace restores on Drive a trash whose replies were lost', () async {
+      addFile('x', 'a.mp4', 'p2');
+      drive.loseReplies = maxTaskAttempts;
+      final r = await svc.move(
+        ['a'],
+        'p2',
+        onConflict: answer(ConflictAction.replace),
+      );
+      for (var i = 0; i < maxTaskAttempts; i++) {
+        await advance(const Duration(minutes: 10));
+      }
+      expect(await r.settled, isFalse);
+      await until(() => drive.items['x']!.trashed == false);
+      expect(file('x')['trashed'], 0);
+      expect(drive.items['a']!.parents, ['p1']);
+    });
+
     test(
       'replace does not move when the existing item cannot be trashed',
       () async {

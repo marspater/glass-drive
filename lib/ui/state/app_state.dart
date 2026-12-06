@@ -120,7 +120,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     Future<List<String>> Function()? chooseUploadItems,
     this.chooseCustomThumbnailImage,
     ThemeMode? initialThemeMode,
+    VideoStreamPrewarmer? videoPrewarmer,
   }) : _initialThemeMode = initialThemeMode,
+       _videoPrewarmer = videoPrewarmer ?? VideoStreamPrewarmer(),
        themeModeNotifier = ValueNotifier<ThemeMode>(
          initialThemeMode ?? ThemeMode.system,
        ),
@@ -317,7 +319,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   bool _rcRemountNeeded = false;
   final Map<String, DriveFile> _openedExternalFiles = <String, DriveFile>{};
   Future<void>? _externalEditCheckInFlight;
-  final VideoStreamPrewarmer _videoPrewarmer = VideoStreamPrewarmer();
+
+  /// Injected at construction; this state disposes it.
+  final VideoStreamPrewarmer _videoPrewarmer;
   RcloneBackendSettings _backendSettings = RcloneBackendSettings.defaults();
   UiPreferences _uiPreferences = const UiPreferences();
   double _sidebarWidth = defaultSidebarWidth;
@@ -3770,28 +3774,38 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   static String _count(int n, String one) => n == 1 ? one : '$n items';
 
+  /// How a toast names [ids] once [applied] of them changed. Names are read
+  /// now: after the op the item may have left the results, and with several
+  /// ids a single applied one may not be the first.
+  static String Function(int applied) _named(BrowserState b, List<String> ids) {
+    final name = ids.length == 1 ? '“${b.nameOf(ids.first)}”' : null;
+    return (n) => n == 1 ? (name ?? '1 item') : '$n items';
+  }
+
   Future<OpResult?> renameItem(String id, String name) =>
       _op((ops) => ops.rename(id, name), (_) => 'Renamed to “${name.trim()}”');
 
   // Names come from the browser active when the op started.
   Future<OpResult?> moveItems(List<String> ids, String destFolderId) {
-    final b = browser;
+    final named = _named(browser, ids);
     return _op(
       (ops) => ops.move(ids, destFolderId),
-      (r) => 'Moved ${_count(r.applied, '“${b.nameOf(ids.first)}”')}',
+      (r) => 'Moved ${named(r.applied)}',
     );
   }
 
   /// Files only: Drive cannot copy folders.
   Future<OpResult?> copyItems(List<String> fileIds, {String? destFolderId}) {
-    final b = browser;
+    final named = _named(browser, fileIds);
     return _op(
       (ops) => ops.copy(fileIds, destFolderId: destFolderId),
-      (r) => 'Copied ${_count(r.applied, '“${b.nameOf(fileIds.first)}”')}',
+      (r) => 'Copied ${named(r.applied)}',
     );
   }
 
-  Future<void> trashConfirmedDuplicates(List<String> ids) async {
+  /// True when something was moved to Trash; false when nothing was (the
+  /// selection went stale, a check failed or the op failed).
+  Future<bool> trashConfirmedDuplicates(List<String> ids) async {
     duplicateTrashProgress.value = (
       done: 0,
       total: ids.length,
@@ -3801,7 +3815,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final scan = await libraryService.scanDuplicates(
         includeVisuallySimilar: false,
       );
-      if (_disposed) return;
+      if (_disposed) return false;
       final eligible = {
         for (final g in scan.groups)
           if (g.confidence == DuplicateConfidence.confirmedIdentical &&
@@ -3815,7 +3829,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           isError: true,
         );
         await loadDuplicates();
-        return;
+        return false;
       }
       // The index can be stale: never trash copies whose keeper is gone.
       var toTrash = ids;
@@ -3880,7 +3894,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         await Future.wait<void>([
           for (var i = 0; i < workerCount; i++) worker(),
         ]);
-        if (_disposed) return;
+        if (_disposed) return false;
         if (firstFailure case final failure?) {
           Error.throwWithStackTrace(failure.error, failure.stack);
         }
@@ -3897,7 +3911,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           total: 1,
           label: 'Moving ${toTrash.length} files to Trash…',
         );
-        await trashItems(toTrash);
+        final result = await trashItems(toTrash);
+        return result != null && result.applied > 0;
       }
     } catch (e) {
       if (!_disposed) {
@@ -3906,6 +3921,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       if (!_disposed) duplicateTrashProgress.value = null;
     }
+    return false;
   }
 
   Future<void> trashEmptyFolders(List<String> ids) async {
@@ -3947,10 +3963,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Moves to the Drive Trash. Nothing is ever deleted permanently.
   Future<OpResult?> trashItems(List<String> ids) async {
-    final b = browser;
+    final named = _named(browser, ids);
     final result = await _op(
       (ops) => ops.trash(ids),
-      (r) => 'Moved ${_count(r.applied, '“${b.nameOf(ids.first)}”')} to Trash',
+      (r) => 'Moved ${named(r.applied)} to Trash',
     );
     if (result != null && result.applied > 0) {
       for (final id in ids) {
@@ -3981,10 +3997,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<OpResult?> restoreItems(List<String> ids) {
-    final b = browser;
+    final named = _named(browser, ids);
     return _op(
       (ops) => ops.restore(ids),
-      (r) => 'Restored ${_count(r.applied, '“${b.nameOf(ids.first)}”')}',
+      (r) => 'Restored ${named(r.applied)}',
     );
   }
 

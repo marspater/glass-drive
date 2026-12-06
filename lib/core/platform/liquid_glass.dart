@@ -6,7 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../ui/theme/glass_tokens.dart';
+import 'glass_tokens.dart';
 import '../logging/app_logger.dart';
 
 /// Optical make-up of one glass surface, in logical pixels.

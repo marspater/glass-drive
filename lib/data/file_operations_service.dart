@@ -7,9 +7,10 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/tasks/task_models.dart';
 import 'drive_api_client.dart';
 import 'index_writer.dart';
+import 'library_database.dart' as shared show siblingNamesIn;
 import 'library_database.dart' show withSqliteBusyRetry;
 import 'operation_journal.dart';
-import 'rclone_rc_client.dart';
+import '../core/platform/rclone_rc_client.dart';
 import 'task_centre.dart';
 import 'transfer_runner.dart' show freeName;
 
@@ -187,6 +188,10 @@ class FileOperationsService extends ChangeNotifier {
   final _queued = <String, _Batch>{};
   final _finishing = <String>{};
 
+  /// Ops whose Drive call ended without an answer: it may have landed, so a
+  /// revert here does not prove Drive is unchanged.
+  final _maybeSent = <int>{};
+
   /// Unfinished batches from before launch, until [recoverAtLaunch] runs.
   final _held = <String, _Batch>{};
 
@@ -210,21 +215,8 @@ class FileOperationsService extends ChangeNotifier {
   String? get latestUndoBatchId => _undo.lastOrNull?.batchId;
 
   /// All live siblings, excluding the selected file IDs, even when filtered out.
-  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) {
-    final result = <String, Set<String>>{};
-    final parents = {for (final id in ids) _item(id).parentId};
-    for (final parent in parents) {
-      result[parent ?? ''] = {
-        for (final row in _db.select(
-          'SELECT id, name FROM files WHERE parent_id IS ?1 AND trashed = 0 '
-          'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0',
-          [parent],
-        ))
-          if (!ids.contains(row['id'])) row['name'] as String,
-      };
-    }
-    return result;
-  }
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) =>
+      shared.siblingNamesIn(_db, ids);
 
   bool get canRedo => _redo.isNotEmpty;
 
@@ -984,6 +976,7 @@ class FileOperationsService extends ChangeNotifier {
         continue;
       }
       if (s == OpState.appliedLocal) {
+        _maybeSent.add(id);
         final msg = last?.message ?? '$other';
         if (ctx.isCancelled || t.attempts < maxTaskAttempts) {
           throw TaskError(
@@ -1091,9 +1084,11 @@ class FileOperationsService extends ChangeNotifier {
     final ops = [for (final id in opIds) _journal.get(id)];
     for (final t in ops) {
       final by = t.after['replacedBy'];
-      if (t.kind != OpKind.trash || t.state != OpState.done || by is! String) {
-        continue;
-      }
+      // A trash whose reply was lost may have reached Drive before the revert.
+      final trashed =
+          t.state == OpState.done ||
+          (t.state == OpState.reverted && _maybeSent.contains(t.id));
+      if (t.kind != OpKind.trash || !trashed || by is! String) continue;
       // The placement ops only: a later Replace may trash this very item.
       // Require at least one matching placement op so a missing op never
       // masquerades as a landed replacement.

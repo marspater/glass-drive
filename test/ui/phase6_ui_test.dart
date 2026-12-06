@@ -766,6 +766,42 @@ void main() {
     );
   });
 
+  testWidgets('Command Palette keeps its highlight when only the caret moves', (
+    tester,
+  ) async {
+    await pumpGlassDrive(tester);
+    await sendShortcut(tester, LogicalKeyboardKey.keyK, meta: true);
+    await tester.enterText(
+      find.byKey(const Key('command_palette_search_field')),
+      'window',
+    );
+    await tester.pumpAndSettle();
+    String? highlighted() {
+      final rows = tester
+          .widgetList<Semantics>(
+            find.descendant(
+              of: find.byKey(const Key('command_palette_surface')),
+              matching: find.byType(Semantics),
+            ),
+          )
+          .where((s) => s.properties.button == true)
+          .toList();
+      return rows
+          .where((s) => s.properties.selected == true)
+          .map((s) => s.properties.label)
+          .singleOrNull;
+    }
+
+    final first = highlighted();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    final second = highlighted();
+    expect(second, isNot(first));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(highlighted(), second);
+  });
+
   group('Phase 6 UI — Collapsible & Resizable Sidebar & Preview Panel', () {
     testWidgets(
       'collapses/expands and resizes sidebar and preview panel, persists preferences, and fits 960x640',

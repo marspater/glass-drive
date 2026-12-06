@@ -13,6 +13,7 @@ import '../../data/smart_folder_rules.dart';
 import '../../data/task_centre.dart';
 import '../../data/transfer_runner.dart';
 import '../../data/upload_service.dart';
+import '../../data/video_stream_prewarmer.dart';
 import '../theme/glass_tokens.dart';
 import '../widgets/main_pane_header.dart' show HeaderModifiedFilter;
 import 'app_state.dart';
@@ -48,6 +49,7 @@ class GalleryController extends ChangeNotifier {
     Future<List<String>> Function()? chooseUploadItems,
     Future<String?> Function()? chooseCustomThumbnailImage,
     ThemeMode? initialThemeMode,
+    VideoStreamPrewarmer? videoPrewarmer,
   }) : app = AppState(
          libraryService: libraryService,
          hostBridge: hostBridge,
@@ -61,6 +63,7 @@ class GalleryController extends ChangeNotifier {
          chooseUploadItems: chooseUploadItems,
          chooseCustomThumbnailImage: chooseCustomThumbnailImage,
          initialThemeMode: initialThemeMode,
+         videoPrewarmer: videoPrewarmer,
        ) {
     app.addListener(_notify);
     app.toasts.addListener(_notify);
@@ -213,7 +216,7 @@ class GalleryController extends ChangeNotifier {
   bool get isLoadingAnalytics => app.isLoadingAnalytics;
   CleanupReport? get cleanupReport => app.cleanupReport;
   bool get isLoadingCleanup => app.isLoadingCleanup;
-  String? get loadError => app.initError ?? app.loadError;
+  String? get loadError => app.initError ?? browser.loadError ?? app.loadError;
   List<GalleryToast> get toasts => app.toasts.value;
 
   FileOperationsService? get fileOps => app.fileOps;
@@ -483,6 +486,8 @@ class GalleryController extends ChangeNotifier {
   void adjustCardMinWidth(double delta) => browser.adjustCardMinWidth(delta);
   void updateGridCrossAxisCount(int count) =>
       browser.updateGridCrossAxisCount(count);
+  void updateFolderCrossAxisCount(int count) =>
+      browser.updateFolderCrossAxisCount(count);
 
   /// Shim: selects the file at [index] in [videos], or clears on null.
   void selectVideoIndex(int? index) => browser.selectVideoIndex(index);
@@ -621,7 +626,7 @@ class GalleryController extends ChangeNotifier {
 
   /// Moves to the Drive Trash. Nothing is ever deleted permanently.
   Future<OpResult?> trashItems(List<String> ids) => app.trashItems(ids);
-  Future<void> trashConfirmedDuplicates(List<String> ids) =>
+  Future<bool> trashConfirmedDuplicates(List<String> ids) =>
       app.trashConfirmedDuplicates(ids);
   Future<void> trashEmptyFolders(List<String> ids) =>
       app.trashEmptyFolders(ids);

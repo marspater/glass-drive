@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/smart_folder_rules.dart';
-import '../../ui/state/gallery_controller.dart';
-import '../../ui/utils/formatters.dart';
-import '../models/drive_models.dart';
+import '../../core/models/smart_folder_rules.dart';
+import '../state/gallery_controller.dart';
+import '../utils/formatters.dart';
+import '../../core/models/drive_models.dart';
 
 /// Top-level command category matching macOS menu bar structure and Phase 6
 /// Command Palette grouping.

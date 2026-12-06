@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
-import 'path_utils.dart';
+import '../core/platform/path_utils.dart';
 import 'transfer_runner.dart' show freeName;
 
 /// Parsed progress snapshot from a single rclone `--use-json-log` line.

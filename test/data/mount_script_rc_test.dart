@@ -42,6 +42,22 @@ void main() {
     );
   });
 
+  test('the port is picked without python3', () async {
+    final script = ctl.renderMountScript(base);
+    expect(script, isNot(contains('python')));
+    final start = script.indexOf('PORT=0');
+    final end = script.indexOf('done\n', start) + 5;
+    final r = await Process.run('/bin/zsh', [
+      '-c',
+      'set -euo pipefail\n${script.substring(start, end)}\necho \$PORT',
+    ]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(
+      int.parse((r.stdout as String).trim()),
+      inInclusiveRange(20000, 39999),
+    );
+  });
+
   test('rc off: no rc flags, socket lines or cleanup', () async {
     final script = ctl.renderMountScript(base);
     expect(script, isNot(contains('--rc')));

@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
-import '../../data/rclone_rc_client.dart';
+import 'rclone_rc_client.dart';
 import '../logging/app_logger.dart';
 import '../models/drive_models.dart';
 import 'host_platform_bridge.dart';
@@ -283,10 +283,10 @@ class MacosMountController implements MountController {
     final loadedState = uid != null ? await _isLaunchAgentLoaded() : false;
     if (uid != null && loadedState != false) {
       // The agent's exit trap unmounts; bootout also stops launchd restarting it.
-      await Process.run(launchctlBinary, <String>[
+      await _runWithTimeout(launchctlBinary, <String>[
         'bootout',
         'gui/$uid/$launchAgentLabel',
-      ]);
+      ], timeout: _launchctlTimeout);
     }
     var mounted = true;
     final deadline = DateTime.now().add(const Duration(seconds: 5));
@@ -1316,8 +1316,12 @@ if /sbin/mount | grep -Fq " on \${MOUNT_DIR} "; then
   /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
 fi
 
-# Pick a free local TCP port
-PORT=\$(/usr/bin/python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+# Pick a free local TCP port with tools every macOS ships (nc, zsh RANDOM)
+PORT=0
+for _ in {1..50}; do
+  PORT=\$(( 20000 + RANDOM % 20000 ))
+  /usr/bin/nc -z 127.0.0.1 "\${PORT}" 2>/dev/null || break
+done
 
 ${rcSetup}LOG_FILE=${shellQuote(mountLogPath)}
 # rclone's output, appended line by line: launchd keeps its own log open for
@@ -1440,6 +1444,11 @@ wait "\${RCLONE_PID}"
     return res;
   }
 
+  static const _launchctlTimeout = Duration(seconds: 15);
+
+  ProcessResult _launchctlTimedOut(String verb) =>
+      ProcessResult(0, 1, '', 'launchctl $verb did not answer');
+
   /// Loads the agent if needed, then (re)starts it: it has no RunAtLoad, so
   /// the app is what starts the backend (and AppDelegate stops it on quit).
   Future<ProcessResult> _startLaunchAgent(
@@ -1459,18 +1468,20 @@ wait "\${RCLONE_PID}"
     }
     final wasMounted = loaded && (await _isMounted(mountDir: mountDir)) == true;
     if (!loaded) {
-      final boot = await Process.run(launchctlBinary, <String>[
+      final boot = await _runWithTimeout(launchctlBinary, <String>[
         'bootstrap',
         'gui/$uid',
         launchAgentPlistPath,
-      ]);
+      ], timeout: _launchctlTimeout);
+      if (boot == null) return _launchctlTimedOut('bootstrap');
       if (boot.exitCode != 0) return boot;
     }
-    final res = await Process.run(launchctlBinary, <String>[
+    final res = await _runWithTimeout(launchctlBinary, <String>[
       'kickstart',
       if (loaded) '-k',
       'gui/$uid/$launchAgentLabel',
-    ]);
+    ], timeout: _launchctlTimeout);
+    if (res == null) return _launchctlTimedOut('kickstart');
     if (wasMounted && res.exitCode == 0) {
       // Wait for the previous process cleanup trap to unmount cleanly before
       // polling for the replacement mount.

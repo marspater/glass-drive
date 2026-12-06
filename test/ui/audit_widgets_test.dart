@@ -420,6 +420,42 @@ void main() {
       expect(find.byKey(const Key('duplicates_trash_selected')), findsNothing);
     });
 
+    testWidgets('a failed duplicate trash keeps the checked rows', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var fail = true;
+      await tester.pumpWidget(
+        wrap(
+          DuplicatesView(
+            hostBridge: FakeHostPlatformBridge(),
+            groups: <DuplicateGroupItem>[group(verified: true)],
+            onMoveToTrash: (_) async {
+              if (fail) throw const DuplicateTrashFailed();
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bar = find.byKey(const Key('duplicates_trash_selected'));
+      await tester.tap(find.byKey(const Key('dup_select_d')));
+      await tester.pumpAndSettle();
+      await tester.tap(bar);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('trash_confirm_submit')));
+      await tester.pumpAndSettle();
+      expect(bar, findsOneWidget);
+
+      fail = false;
+      await tester.tap(bar);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('trash_confirm_submit')));
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+    });
+
     testWidgets('V-08: Duplicates trash is disabled while it runs', (
       tester,
     ) async {

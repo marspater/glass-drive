@@ -2,14 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/platform/host_platform_bridge.dart';
 import '../core/services/drive_library_service.dart';
-import '../data/app_bootstrap.dart';
+import 'app_bootstrap.dart';
 import 'theme/drive_glass_theme.dart';
 import 'widgets/drive_glass_shell.dart';
 import 'widgets/motion_scope.dart';
 import 'widgets/thumbnail_image.dart';
 
-export '../data/app_bootstrap.dart'
-    show buildDiagnosticsSource, buildFileServices;
+export 'app_bootstrap.dart' show buildDiagnosticsSource, buildFileServices;
 
 /// Tunes Flutter's image cache for 120Hz scrolling across 3,700+ local
 /// JPEG thumbnails while keeping memory strictly bounded.

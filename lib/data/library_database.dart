@@ -8,8 +8,8 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/models/drive_models.dart';
 import 'index_writer.dart' as iw;
 import 'migrations.dart';
-import 'path_utils.dart';
-import 'smart_folder_rules.dart';
+import '../core/platform/path_utils.dart';
+import '../core/models/smart_folder_rules.dart';
 import 'smart_search_parser.dart';
 
 /// Opens a SQLite connection configured for WAL mode and safe concurrent access.
@@ -34,6 +34,31 @@ bool isSqliteBusyError(Object error) {
   if (code == 5 || code == 6) return true;
   final msg = error.message.toLowerCase();
   return msg.contains('database is locked') || msg.contains('busy');
+}
+
+/// Live names in the folders of [ids], excluding [ids] themselves, even when
+/// a view filters them out. Keyed by parent id ('' for none).
+Map<String, Set<String>> siblingNamesIn(Database db, Set<String> ids) {
+  final parents = <String?>{};
+  for (final id in ids) {
+    final row = db.select(
+      'SELECT parent_id FROM files WHERE id = ?1 '
+      'UNION ALL SELECT parent_id FROM folders WHERE id = ?1',
+      [id],
+    ).firstOrNull;
+    if (row != null) parents.add(row['parent_id'] as String?);
+  }
+  return {
+    for (final parent in parents)
+      parent ?? '': {
+        for (final row in db.select(
+          'SELECT id, name FROM files WHERE parent_id IS ?1 AND trashed = 0 '
+          'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0',
+          [parent],
+        ))
+          if (!ids.contains(row['id'])) row['name'] as String,
+      },
+  };
 }
 
 /// Retries synchronous SQLite operations on `SQLITE_BUSY` / `SQLITE_LOCKED` with jittered backoff.
@@ -1106,29 +1131,8 @@ class LibraryDatabase {
     return hydrated.first;
   }
 
-  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) {
-    return withSqliteBusyRetry(() {
-      final db = _conn;
-      final parents = <String?>{};
-      for (final id in ids) {
-        final row = db.select('SELECT parent_id FROM files WHERE id = ?', [
-          id,
-        ]).firstOrNull;
-        if (row != null) parents.add(row['parent_id'] as String?);
-      }
-      return {
-        for (final parent in parents)
-          parent ?? '': {
-            for (final row in db.select(
-              'SELECT id, name FROM files WHERE parent_id IS ?1 AND trashed = 0 '
-              'UNION ALL SELECT id, name FROM folders WHERE parent_id IS ?1 AND trashed = 0',
-              [parent],
-            ))
-              if (!ids.contains(row['id'])) row['name'] as String,
-          },
-      };
-    });
-  }
+  Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) =>
+      withSqliteBusyRetry(() => siblingNamesIn(_conn, ids));
 
   static int _compareNaturalFiles(
     DriveFile a,

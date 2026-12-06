@@ -2072,6 +2072,10 @@ class FakeDriveLibraryService implements DriveLibraryService {
 class FakeFileOps extends ChangeNotifier implements FileOperationsService {
   final List<String> calls = <String>[];
   FileOpException? failNext;
+
+  /// Runs while an op is in flight, and caps how many items it reports.
+  Future<void> Function()? onCall;
+  int? appliedOverride;
   bool _canUndo = false;
   bool _canRedo = false;
   String? _latestBatch;
@@ -2116,6 +2120,7 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
     List<String> newIds = const [],
   }) async {
     calls.add(call);
+    await onCall?.call();
     final fail = failNext;
     if (fail != null) {
       failNext = null;
@@ -2127,7 +2132,7 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
     notifyListeners();
     return OpResult(
       batchId: 'b${calls.length}',
-      applied: n,
+      applied: appliedOverride ?? n,
       newIds: newIds,
       settled: Future<bool>.value(true),
     );

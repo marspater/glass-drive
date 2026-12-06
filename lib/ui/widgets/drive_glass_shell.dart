@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/commands/command_registry.dart';
+import '../commands/command_registry.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../../data/drive_api_client.dart' show DrivePermission;
@@ -1159,7 +1159,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         },
         onRequestTrashConfirmation: _requestTrashConfirmation,
         onMoveToTrash: (ids) async {
-          await controller.trashConfirmedDuplicates(ids);
+          // The toast already says why; the throw keeps the checkboxes.
+          if (!await controller.trashConfirmedDuplicates(ids)) {
+            throw const DuplicateTrashFailed();
+          }
         },
         onOpenFile: (id) {
           final file = <DriveFile?>[
@@ -2417,6 +2420,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
           ((availableWidth + gridSpacing) / (_folderCardMinWidth + gridSpacing))
               .floor(),
         );
+        controller.updateFolderCrossAxisCount(folderCrossAxisCount);
         final actualFolderCardWidth =
             (availableWidth - gridSpacing * (folderCrossAxisCount - 1)) /
             folderCrossAxisCount;
@@ -2556,7 +2560,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                         },
                       ),
                       ListenableBuilder(
-                        listenable: controller.app,
+                        listenable: Listenable.merge(<Listenable>[
+                          controller.app,
+                          controller.browser,
+                        ]),
                         builder: (context, _) {
                           final reduced = MotionScope.isReduced(context);
                           final err = controller.loadError;
