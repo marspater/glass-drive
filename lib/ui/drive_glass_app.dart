@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/platform/host_platform_bridge.dart';
@@ -51,37 +53,71 @@ class DriveGlassApp extends StatefulWidget {
 }
 
 class _DriveGlassAppState extends State<DriveGlassApp> {
-  late final AppBootstrap _bootstrap;
+  AppBootstrap? _bootstrap;
+  bool _disposed = false;
 
   @override
   void initState() {
     super.initState();
     configureDriveGlassImageCache();
-    _bootstrap = AppBootstrap.create(
+    if (widget.libraryService != null) {
+      _bootstrap = AppBootstrap.create(
+        libraryService: widget.libraryService,
+        hostBridge: widget.hostBridge,
+        mountController: widget.mountController,
+        initialThemeMode: widget.themeMode,
+      );
+    } else {
+      unawaited(_initBootstrapAsync());
+    }
+  }
+
+  Future<void> _initBootstrapAsync() async {
+    final bootstrap = await AppBootstrap.createAsync(
       libraryService: widget.libraryService,
       hostBridge: widget.hostBridge,
       mountController: widget.mountController,
       initialThemeMode: widget.themeMode,
     );
+    if (_disposed || !mounted) {
+      bootstrap.dispose();
+      return;
+    }
+    setState(() => _bootstrap = bootstrap);
   }
 
   @override
   void didUpdateWidget(covariant DriveGlassApp oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.themeMode != oldWidget.themeMode && widget.themeMode != null) {
-      _bootstrap.controller.themeModeNotifier.value = widget.themeMode!;
+    final bootstrap = _bootstrap;
+    if (bootstrap != null &&
+        widget.themeMode != oldWidget.themeMode &&
+        widget.themeMode != null) {
+      bootstrap.controller.themeModeNotifier.value = widget.themeMode!;
     }
   }
 
   @override
   void dispose() {
-    _bootstrap.dispose();
+    _disposed = true;
+    _bootstrap?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final controller = _bootstrap.controller;
+    final bootstrap = _bootstrap;
+    if (bootstrap == null) {
+      return MaterialApp(
+        title: 'Glass Drive',
+        debugShowCheckedModeBanner: false,
+        themeMode: widget.themeMode ?? ThemeMode.system,
+        theme: ThemeData.light(),
+        darkTheme: ThemeData.dark(),
+        home: const SizedBox.shrink(),
+      );
+    }
+    final controller = bootstrap.controller;
     final app = ValueListenableBuilder<Color>(
       valueListenable: controller.accentColorNotifier,
       builder: (context, accent, shell) {
@@ -123,10 +159,10 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
       // The shell listens to narrow notifiers itself and builds once here.
       child: DriveGlassShell(
         controller: controller,
-        hostBridge: _bootstrap.hostBridge,
+        hostBridge: bootstrap.hostBridge,
       ),
     );
-    final request = _bootstrap.requestThumbnail;
+    final request = bootstrap.requestThumbnail;
     return request == null
         ? app
         : ThumbnailRequests(request: request, child: app);

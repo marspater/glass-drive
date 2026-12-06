@@ -24,6 +24,18 @@ class MacosHostBridge implements HostPlatformBridge {
   MacosHostBridge() {
     if (_useNativePlatformViews) {
       _methodChannel.setMethodCallHandler(_handleMethodCall);
+      _windowActiveSub = windowActiveChanges.listen(
+        (active) {
+          _windowActiveNotifier.value = active;
+        },
+        onError: (Object error) {
+          AppLogger.instance.warn(
+            'MacosHostBridge',
+            'windowActiveChanges stream error',
+            error.toString(),
+          );
+        },
+      );
     }
   }
 
@@ -36,19 +48,37 @@ class MacosHostBridge implements HostPlatformBridge {
   static const EventChannel _accentP3EventChannel = EventChannel(
     'drive_glass/accent_color_p3',
   );
+  static const EventChannel _windowActiveEventChannel = EventChannel(
+    'drive_glass/window_active',
+  );
   static const String _glassViewType = 'drive_glass/glass_surface';
 
   final StreamController<List<String>> _droppedFilesController =
       StreamController<List<String>>.broadcast();
+  final StreamController<DroppedFilesEvent> _droppedFilesEventController =
+      StreamController<DroppedFilesEvent>.broadcast();
+  final ValueNotifier<bool> _windowActiveNotifier = ValueNotifier<bool>(true);
+  StreamSubscription<bool>? _windowActiveSub;
   Stream<int>? _accentColorStream;
   Stream<P3ColorData>? _accentColorP3Stream;
+  Stream<bool>? _windowActiveStream;
+
+  Future<void> dispose() async {
+    await _windowActiveSub?.cancel();
+    _windowActiveSub = null;
+    await _droppedFilesController.close();
+    await _droppedFilesEventController.close();
+    _windowActiveNotifier.dispose();
+  }
 
   Future<dynamic> _handleMethodCall(MethodCall call) async {
     if (call.method == 'onFilesDropped') {
-      final List<Object?>? items = switch (call.arguments) {
-        final List<Object?> list => list,
-        {'filePaths': final List<Object?> list} => list,
-        _ => null,
+      final (List<Object?>? items, String? opName) = switch (call.arguments) {
+        final List<Object?> list => (list, null),
+        {'filePaths': final List<Object?> list, 'operation': final String op} =>
+          (list, op),
+        {'filePaths': final List<Object?> list} => (list, null),
+        _ => (null, null),
       };
       if (items != null) {
         final paths = items
@@ -56,8 +86,18 @@ class MacosHostBridge implements HostPlatformBridge {
             // Not trimmed: macOS names may end in whitespace.
             .where((s) => s.trim().isNotEmpty)
             .toList(growable: false);
-        if (paths.isNotEmpty && !_droppedFilesController.isClosed) {
-          _droppedFilesController.add(paths);
+        if (paths.isNotEmpty) {
+          if (!_droppedFilesController.isClosed) {
+            _droppedFilesController.add(paths);
+          }
+          if (!_droppedFilesEventController.isClosed) {
+            final operation = opName == 'move'
+                ? DropOperation.move
+                : DropOperation.copy;
+            _droppedFilesEventController.add(
+              DroppedFilesEvent(filePaths: paths, operation: operation),
+            );
+          }
         }
       }
     }
@@ -330,6 +370,38 @@ class MacosHostBridge implements HostPlatformBridge {
   Stream<List<String>> get droppedFilesStream => _droppedFilesController.stream;
 
   @override
+  Stream<DroppedFilesEvent> get droppedFilesEvents =>
+      _droppedFilesEventController.stream;
+
+  @override
+  ValueListenable<bool> get windowActive => _windowActiveNotifier;
+
+  @override
+  Stream<bool> get windowActiveChanges {
+    if (!_useNativePlatformViews) {
+      return const Stream<bool>.empty();
+    }
+    _windowActiveStream ??= _windowActiveEventChannel
+        .receiveBroadcastStream()
+        .where((event) => event is bool)
+        .cast<bool>()
+        .asBroadcastStream();
+    return _windowActiveStream!;
+  }
+
+  @override
+  Future<void> closeWindow() async {
+    if (!_useNativePlatformViews) return;
+    try {
+      await _methodChannel.invokeMethod<void>('closeWindow');
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  @override
   Future<bool> copyFilesToPasteboard(List<String> filePaths) async {
     final clean = filePaths.where((p) => p.isNotEmpty).toList(growable: false);
     if (!_useNativePlatformViews || clean.isEmpty) return false;
@@ -507,6 +579,90 @@ class MacosHostBridge implements HostPlatformBridge {
       return false;
     } on PlatformException {
       return false;
+    }
+  }
+
+  @override
+  Future<bool> atomicWriteBytes({
+    required String destinationPath,
+    required Uint8List bytes,
+    bool trashExisting = false,
+  }) async {
+    if (!_useNativePlatformViews || destinationPath.isEmpty) return false;
+    try {
+      return await _methodChannel.invokeMethod<bool>(
+            'atomicWriteBytes',
+            <String, Object>{
+              'destinationPath': destinationPath,
+              'bytes': bytes,
+              'trashExisting': trashExisting,
+            },
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> recoverableReplace({
+    required String sourcePath,
+    required String destinationPath,
+    bool moveSource = false,
+  }) async {
+    if (!_useNativePlatformViews ||
+        sourcePath.isEmpty ||
+        destinationPath.isEmpty) {
+      return false;
+    }
+    try {
+      return await _methodChannel.invokeMethod<bool>(
+            'recoverableReplace',
+            <String, Object>{
+              'sourcePath': sourcePath,
+              'destinationPath': destinationPath,
+              'moveSource': moveSource,
+            },
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<DestinationCapabilities> inspectPathCapabilities(
+    String destinationPath,
+  ) async {
+    const fallback = DestinationCapabilities(
+      exists: false,
+      isWritable: true,
+      isCaseSensitiveVolume: false,
+      hasCaseOnlyCollision: false,
+    );
+    if (!_useNativePlatformViews || destinationPath.isEmpty) return fallback;
+    try {
+      final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
+        'inspectPathCapabilities',
+        <String, Object>{'destinationPath': destinationPath},
+      );
+      if (raw == null) return fallback;
+      return DestinationCapabilities(
+        exists: (raw['exists'] as bool?) ?? false,
+        isWritable: (raw['isWritable'] as bool?) ?? true,
+        isCaseSensitiveVolume: (raw['isCaseSensitiveVolume'] as bool?) ?? false,
+        hasCaseOnlyCollision: (raw['hasCaseOnlyCollision'] as bool?) ?? false,
+        collidingName: raw['collidingName'] as String?,
+        availableBytes: (raw['availableBytes'] as num?)?.toInt(),
+      );
+    } on MissingPluginException {
+      return fallback;
+    } on PlatformException {
+      return fallback;
     }
   }
 

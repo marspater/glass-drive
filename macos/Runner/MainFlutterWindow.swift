@@ -64,9 +64,19 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
     self.contentViewController = flutterViewController
     let restoredSavedFrame = self.setFrameUsingName(Self.windowAutosaveName)
+    let visibleFrames = NSScreen.screens.map(\.visibleFrame)
     if !restoredSavedFrame || !isFrameSane(self.frame) {
       let initialFrame = initialWindowFrame(current: self.frame)
       self.setFrame(initialFrame, display: true)
+    } else {
+      let clamped = Self.clampedWindowFrame(
+        self.frame,
+        visibleFrames: visibleFrames,
+        minSize: self.minSize
+      )
+      if clamped != self.frame {
+        self.setFrame(clamped, display: true)
+      }
     }
     self.setFrameAutosaveName(Self.windowAutosaveName)
     self.delegate = self
@@ -87,6 +97,34 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
       return false
     }
     return NSScreen.screens.contains { $0.visibleFrame.intersects(frame) }
+  }
+
+  static func clampedWindowFrame(
+    _ frame: NSRect,
+    visibleFrames: [NSRect],
+    minSize: NSSize
+  ) -> NSRect {
+    guard !visibleFrames.isEmpty else {
+      return NSRect(
+        x: frame.origin.x,
+        y: frame.origin.y,
+        width: max(frame.width, minSize.width),
+        height: max(frame.height, minSize.height)
+      )
+    }
+    let targetVisible = visibleFrames.max { lhs, rhs in
+      let lhsArea = lhs.intersection(frame).width * lhs.intersection(frame).height
+      let rhsArea = rhs.intersection(frame).width * rhs.intersection(frame).height
+      return lhsArea < rhsArea
+    } ?? visibleFrames[0]
+
+    let minWidth = min(minSize.width, targetVisible.width)
+    let minHeight = min(minSize.height, targetVisible.height)
+    let width = min(max(frame.width, minWidth), targetVisible.width)
+    let height = min(max(frame.height, minHeight), targetVisible.height)
+    let x = min(max(frame.origin.x, targetVisible.minX), targetVisible.maxX - width)
+    let y = min(max(frame.origin.y, targetVisible.minY), targetVisible.maxY - height)
+    return NSRect(x: x, y: y, width: width, height: height)
   }
 
   deinit {
@@ -322,7 +360,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   // MARK: - NSDraggingDestination
 
-  private func droppedFilePaths(from sender: NSDraggingInfo) -> [String] {
+  private func droppedFileURLs(from sender: NSDraggingInfo) -> [URL] {
     if let source = sender.draggingSource as? AnyObject,
        let bridge = hostBridgePlugin,
        source === bridge {
@@ -332,21 +370,84 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
       forClasses: [NSURL.self],
       options: [.urlReadingFileURLsOnly: true]
     ) as? [URL] ?? []
-    return objects.map(\.path).filter { !$0.isEmpty }
+    return objects.filter { !$0.path.isEmpty }
+  }
+
+  static func areAllURLsOnSameVolume(_ urls: [URL], as destinationURL: URL) -> Bool {
+    guard !urls.isEmpty else { return false }
+    guard let destVolume = try? destinationURL.resourceValues(forKeys: [.volumeURLKey]).volume else {
+      return false
+    }
+    return urls.allSatisfy { url in
+      guard let srcVolume = try? url.resourceValues(forKeys: [.volumeURLKey]).volume else {
+        return false
+      }
+      return srcVolume == destVolume
+    }
+  }
+
+  static func resolveDragOperation(
+    sourceMask: NSDragOperation,
+    modifierFlags: NSEvent.ModifierFlags,
+    isSameVolume: Bool
+  ) -> NSDragOperation {
+    let hasOption = modifierFlags.contains(.option)
+    let hasCommand = modifierFlags.contains(.command)
+
+    let preferred: NSDragOperation
+    if hasOption && !hasCommand {
+      preferred = .copy
+    } else if hasCommand && !hasOption {
+      preferred = .move
+    } else {
+      preferred = isSameVolume ? .move : .copy
+    }
+
+    if sourceMask.contains(preferred) {
+      return preferred
+    }
+    if sourceMask.contains(.copy) {
+      return .copy
+    }
+    if sourceMask.contains(.move) {
+      return .move
+    }
+    if sourceMask.contains(.generic) {
+      return preferred
+    }
+    return []
+  }
+
+  private func resolvedDragOperation(for sender: NSDraggingInfo) -> (urls: [URL], operation: NSDragOperation) {
+    let urls = droppedFileURLs(from: sender)
+    guard !urls.isEmpty else { return ([], []) }
+    let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+    let sameVolume = Self.areAllURLsOnSameVolume(
+      urls,
+      as: FileManager.default.homeDirectoryForCurrentUser
+    )
+    let operation = Self.resolveDragOperation(
+      sourceMask: sender.draggingSourceOperationMask,
+      modifierFlags: flags,
+      isSameVolume: sameVolume
+    )
+    return (urls, operation)
   }
 
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    return droppedFilePaths(from: sender).isEmpty ? [] : .copy
+    return resolvedDragOperation(for: sender).operation
   }
 
   func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    return droppedFilePaths(from: sender).isEmpty ? [] : .copy
+    return resolvedDragOperation(for: sender).operation
   }
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    let paths = droppedFilePaths(from: sender)
-    guard !paths.isEmpty else { return false }
-    hostBridgePlugin?.notifyFilesDropped(paths)
+    let (urls, operation) = resolvedDragOperation(for: sender)
+    let paths = urls.map(\.path).filter { !$0.isEmpty }
+    guard !paths.isEmpty, operation != [] else { return false }
+    let operationName = (operation == .move) ? "move" : "copy"
+    hostBridgePlugin?.notifyFilesDropped(paths, operation: operationName)
     return true
   }
 

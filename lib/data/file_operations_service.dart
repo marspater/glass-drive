@@ -13,9 +13,76 @@ import '../core/platform/rclone_rc_client.dart';
 import 'task_centre.dart';
 import 'transfer_runner.dart' show freeName;
 
-enum ConflictAction { keepBoth, replace, skip }
+enum ConflictAction { keepBoth, replace, skip, stop, rename, merge, resume }
+
+enum ConflictBulkRule { keepNewer, keepLarger, skipIdentical }
 
 typedef ConflictChoice = ({ConflictAction action, bool applyToAll});
+
+class ConflictResolution {
+  const ConflictResolution({
+    required this.action,
+    this.applyToAll = false,
+    this.customName,
+  });
+
+  final ConflictAction action;
+  final bool applyToAll;
+  final String? customName;
+}
+
+class ConflictBatchResolution {
+  const ConflictBatchResolution({
+    this.perConflict = const <String, ConflictResolution>{},
+    this.bulkRule,
+    this.fileDefault,
+    this.folderDefault,
+    this.cancelled = false,
+  });
+
+  /// Per-conflict explicit resolutions keyed by [NameConflict.id].
+  final Map<String, ConflictResolution> perConflict;
+
+  /// Optional bulk rule applied to any conflict not in [perConflict].
+  final ConflictBulkRule? bulkRule;
+
+  /// Default resolution for remaining file conflicts (separated from folders).
+  final ConflictResolution? fileDefault;
+
+  /// Default resolution for remaining folder conflicts (separated from files).
+  final ConflictResolution? folderDefault;
+
+  /// True when the user chose Stop / Cancel for the whole batch.
+  final bool cancelled;
+}
+
+/// Evaluates [rule] for [conflict], returning null when the rule does not
+/// decide (e.g. `skipIdentical` on a non-identical pair or missing metadata).
+ConflictResolution? resolveConflictWithBulkRule(
+  ConflictBulkRule rule,
+  NameConflict conflict,
+) {
+  switch (rule) {
+    case ConflictBulkRule.skipIdentical:
+      return conflict.isIdentical
+          ? const ConflictResolution(action: ConflictAction.skip)
+          : null;
+    case ConflictBulkRule.keepNewer:
+      final inc = conflict.incomingModifiedTime;
+      final ext = conflict.existingModifiedTime;
+      if (inc == null || ext == null) return null;
+      return ConflictResolution(
+        action: inc.isAfter(ext) ? ConflictAction.replace : ConflictAction.skip,
+      );
+    case ConflictBulkRule.keepLarger:
+      final inc = conflict.incomingSize;
+      final ext = conflict.existingSize;
+      if (inc == null || ext == null) return null;
+      return ConflictResolution(
+        action: inc > ext ? ConflictAction.replace : ConflictAction.skip,
+      );
+  }
+}
 
 /// An item arriving in [destFolderId] whose name is already used there
 /// (case-insensitive), by an indexed item or one placed earlier in the batch.
@@ -27,20 +94,97 @@ class NameConflict {
     required this.existingIsFolder,
     required this.incomingIsFolder,
     required this.remaining,
-  });
+    this.id = '',
+    String? existingName,
+    this.destPathBreadcrumb = const <String>[],
+    this.incomingSize,
+    this.existingSize,
+    this.incomingModifiedTime,
+    this.existingModifiedTime,
+    this.incomingWidth,
+    this.incomingHeight,
+    this.incomingDurationMs,
+    this.existingWidth,
+    this.existingHeight,
+    this.existingDurationMs,
+    this.incomingIsLocal = false,
+    this.existingIsLocal = false,
+    this.existingIsNonEmptyFolder = false,
+    this.isCaseOnlyCollision = false,
+    this.isReadOnlyDestination = false,
+    this.canResumePartial = false,
+    this.remainingQuotaBytes,
+    this.isIdentical = false,
+    this.incomingPath,
+    this.existingPath,
+    this.incomingMimeType,
+    this.existingMimeType,
+    this.remainingFiles = 0,
+    this.remainingFolders = 0,
+  }) : existingName = existingName ?? name;
 
+  /// Stable identifier for batch/per-row resolution mapping.
+  final String id;
+
+  /// Incoming item name.
   final String name;
+
+  /// Existing item name (may differ in case for APFS case-only collisions).
+  final String existingName;
+
   final String destFolderId;
+  final List<String> destPathBreadcrumb;
   final String existingId;
   final bool existingIsFolder;
   final bool incomingIsFolder;
 
+  bool get isDirectory => existingIsFolder || incomingIsFolder;
+
+  final int? incomingSize;
+  final int? existingSize;
+  final DateTime? incomingModifiedTime;
+  final DateTime? existingModifiedTime;
+  final int? incomingWidth;
+  final int? incomingHeight;
+  final int? incomingDurationMs;
+  final int? existingWidth;
+  final int? existingHeight;
+  final int? existingDurationMs;
+  final bool incomingIsLocal;
+  final bool existingIsLocal;
+  final bool existingIsNonEmptyFolder;
+  final bool isCaseOnlyCollision;
+  final bool isReadOnlyDestination;
+  final bool canResumePartial;
+  final int? remainingQuotaBytes;
+  final bool isIdentical;
+  final String? incomingPath;
+  final String? existingPath;
+  final String? incomingMimeType;
+  final String? existingMimeType;
+
   /// Conflicts after this one, for an "Apply to all" label.
   final int remaining;
+
+  /// Remaining file conflicts after this one (separated from folders).
+  final int remainingFiles;
+
+  /// Remaining folder conflicts after this one (separated from files).
+  final int remainingFolders;
 }
 
 /// Answers one conflict; null cancels the whole operation.
 typedef ConflictResolver = Future<ConflictChoice?> Function(NameConflict c);
+
+/// Rich single-conflict resolver supporting `rename` custom names.
+typedef RichConflictResolver = Future<ConflictResolution?> Function(
+  NameConflict c,
+);
+
+/// Batch conflict resolver for 1-pass review tables and bulk rules.
+typedef BatchConflictResolver = Future<ConflictBatchResolution?> Function(
+  List<NameConflict> conflicts,
+);
 
 class OpResult {
   const OpResult({
@@ -285,11 +429,36 @@ class FileOperationsService extends ChangeNotifier {
     ConflictResolver? onConflict,
   }) => _naming(ids, () => _move(ids, destFolderId, onConflict));
 
+  Future<OpResult> moveBatch(
+    List<String> ids,
+    String destFolderId, {
+    ConflictResolver? onConflict,
+    RichConflictResolver? onRichConflict,
+    BatchConflictResolver? onBatchConflict,
+    bool nonBlocking = true,
+    int? remainingQuotaBytes,
+  }) => _naming(
+    ids,
+    () => _move(
+      ids,
+      destFolderId,
+      onConflict,
+      onRichConflict: onRichConflict,
+      onBatchConflict: onBatchConflict,
+      nonBlocking: nonBlocking,
+      remainingQuotaBytes: remainingQuotaBytes,
+    ),
+  );
+
   Future<OpResult> _move(
     List<String> ids,
     String destFolderId,
-    ConflictResolver? onConflict,
-  ) async {
+    ConflictResolver? onConflict, {
+    RichConflictResolver? onRichConflict,
+    BatchConflictResolver? onBatchConflict,
+    bool nonBlocking = false,
+    int? remainingQuotaBytes,
+  }) async {
     _checkFolder(destFolderId);
     final items = [
       for (final id in {...ids}) _item(id),
@@ -303,16 +472,35 @@ class FileOperationsService extends ChangeNotifier {
       for (final i in items)
         if (i.parentId != destFolderId) (item: i, incomingId: i.id),
     ];
+    List<_Intent> placeAs(_Item i, String name) => [
+      if (name != i.name)
+        (kind: OpKind.rename, id: i.id, after: {'name': name}),
+      (kind: OpKind.move, id: i.id, after: {'parent_id': destFolderId}),
+    ];
+    final names = _names(destFolderId);
+    if (nonBlocking) {
+      return _commitNonBlocking(
+        label: 'Move',
+        totalCount: items.length,
+        incoming: moving,
+        dest: destFolderId,
+        names: names,
+        onConflict: onConflict,
+        onRichConflict: onRichConflict,
+        onBatchConflict: onBatchConflict,
+        remainingQuotaBytes: remainingQuotaBytes,
+        placeAs: placeAs,
+      );
+    }
     final placed = await _place(
       moving,
       destFolderId,
-      _names(destFolderId),
+      names,
       onConflict,
-      (i, name) => [
-        if (name != i.name)
-          (kind: OpKind.rename, id: i.id, after: {'name': name}),
-        (kind: OpKind.move, id: i.id, after: {'parent_id': destFolderId}),
-      ],
+      placeAs,
+      onRichConflict: onRichConflict,
+      onBatchConflict: onBatchConflict,
+      remainingQuotaBytes: remainingQuotaBytes,
     );
     if (placed == null) return _cancelled(items.length);
     return _commit(
@@ -329,6 +517,21 @@ class FileOperationsService extends ChangeNotifier {
     List<String> fileIds, {
     String? destFolderId,
     ConflictResolver? onConflict,
+  }) => copyBatch(
+    fileIds,
+    destFolderId: destFolderId,
+    onConflict: onConflict,
+    nonBlocking: false,
+  );
+
+  Future<OpResult> copyBatch(
+    List<String> fileIds, {
+    String? destFolderId,
+    ConflictResolver? onConflict,
+    RichConflictResolver? onRichConflict,
+    BatchConflictResolver? onBatchConflict,
+    bool nonBlocking = true,
+    int? remainingQuotaBytes,
   }) async {
     final unique = {...fileIds};
     // Ids first: the names lock is never held through a network call.
@@ -337,7 +540,16 @@ class FileOperationsService extends ChangeNotifier {
         : await _drive.takeIds(unique.length);
     return _naming(
       unique,
-      () => _copy(unique, destFolderId, onConflict, newIds),
+      () => _copy(
+        unique,
+        destFolderId,
+        onConflict,
+        newIds,
+        onRichConflict: onRichConflict,
+        onBatchConflict: onBatchConflict,
+        nonBlocking: nonBlocking,
+        remainingQuotaBytes: remainingQuotaBytes,
+      ),
     );
   }
 
@@ -345,8 +557,12 @@ class FileOperationsService extends ChangeNotifier {
     Set<String> fileIds,
     String? destFolderId,
     ConflictResolver? onConflict,
-    List<String> newIds,
-  ) async {
+    List<String> newIds, {
+    RichConflictResolver? onRichConflict,
+    BatchConflictResolver? onBatchConflict,
+    bool nonBlocking = false,
+    int? remainingQuotaBytes,
+  }) async {
     final items = [for (final id in fileIds) _item(id)];
     if (items.any((i) => i.isFolder)) {
       throw const FileOpException('Folders can’t be copied.');
@@ -382,12 +598,80 @@ class FileOperationsService extends ChangeNotifier {
     }
     var applied = intents.length;
     if (elsewhere.isNotEmpty) {
+      if (nonBlocking) {
+        final destNames = namesIn(destFolderId);
+        final immediate = <({_Item item, String incomingId})>[];
+        final conflicting = <({_Item item, String incomingId})>[];
+        for (final entry in elsewhere) {
+          final lower = entry.item.name.toLowerCase();
+          if (destNames.containsKey(lower)) {
+            conflicting.add(entry);
+          } else {
+            destNames[lower] = entry.incomingId;
+            intents.add(copyOf(entry.item, destFolderId, entry.item.name));
+            immediate.add(entry);
+          }
+        }
+        applied += immediate.length;
+        final firstResult = intents.isEmpty
+            ? null
+            : await _commit(
+                'Copy',
+                intents,
+                applied: applied,
+                newIds: [
+                  for (final i in intents)
+                    if (i.kind == OpKind.copy) i.after['newId']! as String,
+                ],
+              );
+        if (conflicting.isEmpty) {
+          return firstResult ?? _cancelled(items.length);
+        }
+        final placed = await _place(
+          conflicting,
+          destFolderId!,
+          destNames,
+          onConflict,
+          (i, name) => [copyOf(i, destFolderId, name)],
+          onRichConflict: onRichConflict,
+          onBatchConflict: onBatchConflict,
+          remainingQuotaBytes: remainingQuotaBytes,
+        );
+        if (placed == null || placed.intents.isEmpty) {
+          return firstResult ?? _cancelled(items.length);
+        }
+        final secondResult = await _commit(
+          'Copy',
+          placed.intents,
+          applied: placed.applied,
+          skipped: conflicting.length - placed.applied,
+          newIds: [
+            for (final i in placed.intents)
+              if (i.kind == OpKind.copy) i.after['newId']! as String,
+          ],
+        );
+        return OpResult(
+          batchId: secondResult.batchId ?? firstResult?.batchId,
+          applied: (firstResult?.applied ?? 0) + secondResult.applied,
+          skipped:
+              items.length -
+              ((firstResult?.applied ?? 0) + secondResult.applied),
+          newIds: [...?firstResult?.newIds, ...secondResult.newIds],
+          settled: Future.wait([
+            if (firstResult != null) firstResult.settled,
+            secondResult.settled,
+          ]).then((r) => r.every((ok) => ok)),
+        );
+      }
       final placed = await _place(
         elsewhere,
         destFolderId!,
         namesIn(destFolderId),
         onConflict,
         (i, name) => [copyOf(i, destFolderId, name)],
+        onRichConflict: onRichConflict,
+        onBatchConflict: onBatchConflict,
+        remainingQuotaBytes: remainingQuotaBytes,
       );
       if (placed == null) return _cancelled(items.length);
       intents.addAll(placed.intents);
@@ -684,6 +968,68 @@ class FileOperationsService extends ChangeNotifier {
 
   // ---- batch plumbing ----
 
+  Future<OpResult> _commitNonBlocking({
+    required String label,
+    required int totalCount,
+    required List<({_Item item, String incomingId})> incoming,
+    required String dest,
+    required Map<String, String> names,
+    required ConflictResolver? onConflict,
+    required RichConflictResolver? onRichConflict,
+    required BatchConflictResolver? onBatchConflict,
+    required int? remainingQuotaBytes,
+    required List<_Intent> Function(_Item item, String name) placeAs,
+  }) async {
+    final immediateIntents = <_Intent>[];
+    final conflicting = <({_Item item, String incomingId})>[];
+    var immediateApplied = 0;
+    for (final entry in incoming) {
+      final lower = entry.item.name.toLowerCase();
+      if (names.containsKey(lower)) {
+        conflicting.add(entry);
+      } else {
+        names[lower] = entry.incomingId;
+        immediateIntents.addAll(placeAs(entry.item, entry.item.name));
+        immediateApplied++;
+      }
+    }
+    final firstResult = immediateIntents.isEmpty
+        ? null
+        : await _commit(label, immediateIntents, applied: immediateApplied);
+    if (conflicting.isEmpty) {
+      return firstResult ?? _cancelled(totalCount);
+    }
+    final placed = await _place(
+      conflicting,
+      dest,
+      names,
+      onConflict,
+      placeAs,
+      onRichConflict: onRichConflict,
+      onBatchConflict: onBatchConflict,
+      remainingQuotaBytes: remainingQuotaBytes,
+    );
+    if (placed == null || placed.intents.isEmpty) {
+      return firstResult ?? _cancelled(totalCount);
+    }
+    final secondResult = await _commit(
+      label,
+      placed.intents,
+      applied: placed.applied,
+      skipped: conflicting.length - placed.applied,
+    );
+    final totalApplied = (firstResult?.applied ?? 0) + secondResult.applied;
+    return OpResult(
+      batchId: secondResult.batchId ?? firstResult?.batchId,
+      applied: totalApplied,
+      skipped: totalCount - totalApplied,
+      settled: Future.wait([
+        if (firstResult != null) firstResult.settled,
+        secondResult.settled,
+      ]).then((r) => r.every((ok) => ok)),
+    );
+  }
+
   /// Asks about each name conflict in [dest] and returns the intents, or null
   /// if the resolver cancelled. [names] (lowercased name -> id) gains the
   /// names placed, so later items conflict with earlier ones.
@@ -692,41 +1038,157 @@ class FileOperationsService extends ChangeNotifier {
     String dest,
     Map<String, String> names,
     ConflictResolver? onConflict,
-    List<_Intent> Function(_Item item, String name) placeAs,
-  ) async {
+    List<_Intent> Function(_Item item, String name) placeAs, {
+    RichConflictResolver? onRichConflict,
+    BatchConflictResolver? onBatchConflict,
+    int? remainingQuotaBytes,
+  }) async {
     final resolve = onConflict ?? _resolver;
-    ConflictChoice? forAll;
+    ConflictResolution? forAllFile;
+    ConflictResolution? forAllFolder;
     final intents = <_Intent>[];
     var applied = 0;
+
+    Map<String, ConflictResolution>? batchMap;
+    if (onBatchConflict != null) {
+      final conflicts = <NameConflict>[];
+      final previewTaken = Map<String, String>.from(names);
+      for (var k = 0; k < incoming.length; k++) {
+        final (:item, :incomingId) = incoming[k];
+        final existing = previewTaken[item.name.toLowerCase()];
+        if (existing != null) {
+          conflicts.add(
+            _buildNameConflict(
+              id: '$dest:${item.id}:$k',
+              item: item,
+              existingId: existing,
+              dest: dest,
+              remaining: 0,
+              remainingFiles: 0,
+              remainingFolders: 0,
+              remainingQuotaBytes: remainingQuotaBytes,
+            ),
+          );
+        } else {
+          previewTaken[item.name.toLowerCase()] = incomingId;
+        }
+      }
+      if (conflicts.isNotEmpty) {
+        final batchRes = await onBatchConflict(conflicts);
+        if (batchRes == null || batchRes.cancelled) return null;
+        batchMap = <String, ConflictResolution>{};
+        for (final c in conflicts) {
+          final explicit = batchRes.perConflict[c.id];
+          if (explicit != null) {
+            batchMap[c.id] = explicit;
+            continue;
+          }
+          if (batchRes.bulkRule != null) {
+            final ruled = resolveConflictWithBulkRule(batchRes.bulkRule!, c);
+            if (ruled != null) {
+              batchMap[c.id] = ruled;
+              continue;
+            }
+          }
+          final def = c.isDirectory
+              ? batchRes.folderDefault
+              : batchRes.fileDefault;
+          batchMap[c.id] =
+              def ?? const ConflictResolution(action: ConflictAction.skip);
+        }
+      }
+    }
+
+    Future<ConflictResolution?> resolveOne(
+      _Item item,
+      String existing,
+      int index,
+      int remTotal,
+      int remFiles,
+      int remFolders,
+    ) async {
+      final isDir = item.isFolder || (_find(existing)?.isFolder ?? false);
+      final cached = isDir ? forAllFolder : forAllFile;
+      if (cached != null) return cached;
+
+      if (batchMap != null) {
+        return batchMap['$dest:${item.id}:$index'];
+      }
+      final conflict = _buildNameConflict(
+        id: '$dest:${item.id}:$index',
+        item: item,
+        existingId: existing,
+        dest: dest,
+        remaining: remTotal,
+        remainingFiles: remFiles,
+        remainingFolders: remFolders,
+        remainingQuotaBytes: remainingQuotaBytes,
+      );
+      ConflictResolution? resolution;
+      if (onRichConflict != null) {
+        resolution = await onRichConflict(conflict);
+      } else if (resolve != null) {
+        final choice = await resolve(conflict);
+        if (choice != null) {
+          resolution = ConflictResolution(
+            action: choice.action,
+            applyToAll: choice.applyToAll,
+          );
+        }
+      } else {
+        resolution = const ConflictResolution(
+          action: ConflictAction.keepBoth,
+          applyToAll: true,
+        );
+      }
+      if (resolution == null || resolution.action == ConflictAction.stop) {
+        return null;
+      }
+      if (resolution.applyToAll) {
+        if (isDir) {
+          forAllFolder = resolution;
+        } else {
+          forAllFile = resolution;
+        }
+      }
+      return resolution;
+    }
+
     for (var k = 0; k < incoming.length; k++) {
       final (:item, :incomingId) = incoming[k];
       var name = item.name;
       final existing = names[name.toLowerCase()];
       if (existing != null) {
-        // No resolver: keep both, which never trashes anything.
-        final choice =
-            forAll ??
-            (resolve == null
-                ? (action: ConflictAction.keepBoth, applyToAll: true)
-                : await resolve(
-                    NameConflict(
-                      name: name,
-                      destFolderId: dest,
-                      existingId: existing,
-                      existingIsFolder: _find(existing)?.isFolder ?? false,
-                      incomingIsFolder: item.isFolder,
-                      remaining: incoming
-                          .skip(k + 1)
-                          .where(
-                            (e) => names.containsKey(e.item.name.toLowerCase()),
-                          )
-                          .length,
-                    ),
-                  ));
+        var remTotal = 0;
+        var remFiles = 0;
+        var remFolders = 0;
+        for (final e in incoming.skip(k + 1)) {
+          final hitId = names[e.item.name.toLowerCase()];
+          if (hitId != null) {
+            remTotal++;
+            final hitIsFolder =
+                e.item.isFolder || (_find(hitId)?.isFolder ?? false);
+            if (hitIsFolder) {
+              remFolders++;
+            } else {
+              remFiles++;
+            }
+          }
+        }
+        final choice = await resolveOne(
+          item,
+          existing,
+          k,
+          remTotal,
+          remFiles,
+          remFolders,
+        );
         if (choice == null) return null;
-        if (choice.applyToAll) forAll = choice;
         switch (choice.action) {
+          case ConflictAction.stop:
+            return null;
           case ConflictAction.skip:
+          case ConflictAction.resume:
             continue;
           case ConflictAction.replace:
             intents.add((
@@ -738,6 +1200,39 @@ class FileOperationsService extends ChangeNotifier {
             ));
           case ConflictAction.keepBoth:
             name = freeName(name, (c) => names.containsKey(c.toLowerCase()));
+          case ConflictAction.rename:
+            final custom = choice.customName?.trim() ?? '';
+            if (custom.isEmpty) {
+              throw const FileOpException('A name can’t be empty.');
+            }
+            if (names.containsKey(custom.toLowerCase())) {
+              throw FileOpException(
+                'The name “$custom” is already taken. '
+                'Please choose a different name.',
+              );
+            }
+            name = custom;
+          case ConflictAction.merge:
+            final existingItem = _find(existing);
+            if (item.isFolder && (existingItem?.isFolder ?? false)) {
+              final merged = await _mergeFolder(
+                srcFolderId: item.id,
+                destFolderId: existing,
+                onConflict: resolve,
+                onRichConflict: onRichConflict,
+                forAllFile: () => forAllFile,
+                setForAllFile: (r) => forAllFile = r,
+                forAllFolder: () => forAllFolder,
+                setForAllFolder: (r) => forAllFolder = r,
+                remainingQuotaBytes: remainingQuotaBytes,
+              );
+              if (merged == null) return null;
+              intents.addAll(merged.intents);
+              applied += merged.applied;
+              continue;
+            }
+            // Fallback for non-folder merge: keepBoth.
+            name = freeName(name, (c) => names.containsKey(c.toLowerCase()));
         }
       }
       names[name.toLowerCase()] = incomingId;
@@ -745,6 +1240,194 @@ class FileOperationsService extends ChangeNotifier {
       applied++;
     }
     return (intents: intents, applied: applied);
+  }
+
+  /// Recursively merges [srcFolderId] into [destFolderId], moving unique
+  /// children, merging clashing subfolders, and resolving clashing files.
+  Future<({List<_Intent> intents, int applied, bool hasSkipped})?>
+  _mergeFolder({
+    required String srcFolderId,
+    required String destFolderId,
+    required ConflictResolver? onConflict,
+    required RichConflictResolver? onRichConflict,
+    required ConflictResolution? Function() forAllFile,
+    required void Function(ConflictResolution?) setForAllFile,
+    required ConflictResolution? Function() forAllFolder,
+    required void Function(ConflictResolution?) setForAllFolder,
+    int? remainingQuotaBytes,
+  }) async {
+    final children = [
+      for (final r in _db.select(
+        'SELECT id, name, parent_id, trashed, starred, 0 AS folder '
+        'FROM files WHERE parent_id = ?1 AND trashed = 0 '
+        'UNION ALL '
+        'SELECT id, name, parent_id, trashed, 0, 1 AS folder '
+        'FROM folders WHERE parent_id = ?1 AND trashed = 0',
+        [srcFolderId],
+      ))
+        (
+          id: r['id'] as String,
+          name: r['name'] as String,
+          parentId: r['parent_id'] as String?,
+          isFolder: r['folder'] == 1,
+          trashed: r['trashed'] == 1,
+          starred: r['starred'] == 1,
+        ),
+    ];
+    final destNames = _names(destFolderId);
+    final intents = <_Intent>[];
+    var applied = 0;
+    var hasSkipped = false;
+
+    for (var k = 0; k < children.length; k++) {
+      final child = children[k];
+      final existingId = destNames[child.name.toLowerCase()];
+      if (existingId == null) {
+        destNames[child.name.toLowerCase()] = child.id;
+        intents.add((
+          kind: OpKind.move,
+          id: child.id,
+          after: {'parent_id': destFolderId},
+        ));
+        applied++;
+        continue;
+      }
+
+      final existingItem = _find(existingId);
+      final existingIsFolder = existingItem?.isFolder ?? false;
+      if (child.isFolder && existingIsFolder) {
+        final sub = await _mergeFolder(
+          srcFolderId: child.id,
+          destFolderId: existingId,
+          onConflict: onConflict,
+          onRichConflict: onRichConflict,
+          forAllFile: forAllFile,
+          setForAllFile: setForAllFile,
+          forAllFolder: forAllFolder,
+          setForAllFolder: setForAllFolder,
+          remainingQuotaBytes: remainingQuotaBytes,
+        );
+        if (sub == null) return null;
+        intents.addAll(sub.intents);
+        applied += sub.applied;
+        if (sub.hasSkipped) hasSkipped = true;
+        continue;
+      }
+
+      // Per-file conflict resolution inside the merged folder.
+      final isDir = child.isFolder || existingIsFolder;
+      var choice = isDir ? forAllFolder() : forAllFile();
+      if (choice == null) {
+        final conflict = _buildNameConflict(
+          id: '$destFolderId:${child.id}:$k',
+          item: child,
+          existingId: existingId,
+          dest: destFolderId,
+          remaining: children
+              .skip(k + 1)
+              .where((e) => destNames.containsKey(e.name.toLowerCase()))
+              .length,
+          remainingFiles: children
+              .skip(k + 1)
+              .where(
+                (e) =>
+                    !e.isFolder && destNames.containsKey(e.name.toLowerCase()),
+              )
+              .length,
+          remainingFolders: children
+              .skip(k + 1)
+              .where(
+                (e) =>
+                    e.isFolder && destNames.containsKey(e.name.toLowerCase()),
+              )
+              .length,
+          remainingQuotaBytes: remainingQuotaBytes,
+        );
+        if (onRichConflict != null) {
+          choice = await onRichConflict(conflict);
+        } else if (onConflict != null) {
+          final c = await onConflict(conflict);
+          if (c != null) {
+            choice = ConflictResolution(
+              action: c.action,
+              applyToAll: c.applyToAll,
+            );
+          }
+        } else {
+          choice = const ConflictResolution(
+            action: ConflictAction.keepBoth,
+            applyToAll: true,
+          );
+        }
+        if (choice == null || choice.action == ConflictAction.stop) {
+          return null;
+        }
+        if (choice.applyToAll) {
+          if (isDir) {
+            setForAllFolder(choice);
+          } else {
+            setForAllFile(choice);
+          }
+        }
+      }
+
+      var targetName = child.name;
+      switch (choice.action) {
+        case ConflictAction.stop:
+          return null;
+        case ConflictAction.skip:
+        case ConflictAction.resume:
+          hasSkipped = true;
+          continue;
+        case ConflictAction.replace:
+          intents.add((
+            kind: OpKind.trash,
+            id: existingId,
+            after: {'trashed': 1, 'replacedBy': child.id},
+          ));
+        case ConflictAction.keepBoth:
+        case ConflictAction.merge:
+          targetName = freeName(
+            child.name,
+            (c) => destNames.containsKey(c.toLowerCase()),
+          );
+        case ConflictAction.rename:
+          final custom = choice.customName?.trim() ?? '';
+          if (custom.isEmpty) {
+            throw const FileOpException('A name can’t be empty.');
+          }
+          if (destNames.containsKey(custom.toLowerCase())) {
+            throw FileOpException(
+              'The name “$custom” is already taken. '
+              'Please choose a different name.',
+            );
+          }
+          targetName = custom;
+      }
+      destNames[targetName.toLowerCase()] = child.id;
+      if (targetName != child.name) {
+        intents.add((
+          kind: OpKind.rename,
+          id: child.id,
+          after: {'name': targetName},
+        ));
+      }
+      intents.add((
+        kind: OpKind.move,
+        id: child.id,
+        after: {'parent_id': destFolderId},
+      ));
+      applied++;
+    }
+
+    if (!hasSkipped) {
+      intents.add((
+        kind: OpKind.trash,
+        id: srcFolderId,
+        after: const {'trashed': 1},
+      ));
+    }
+    return (intents: intents, applied: applied, hasSkipped: hasSkipped);
   }
 
   /// Runs [body] after every earlier one has finished, failed or not. Waits
@@ -1210,5 +1893,152 @@ class FileOperationsService extends ChangeNotifier {
       [folderId],
     ).firstOrNull;
     return r != null && r['in_my_drive'] == 1 ? r['rel_path'] as String? : null;
+  }
+
+  List<String> _destBreadcrumb(String destFolderId) {
+    if (destFolderId == _rootId()) return const ['My Drive'];
+    final r = _db.select(
+      'SELECT rel_path, name, in_my_drive FROM folders WHERE id = ?',
+      [destFolderId],
+    ).firstOrNull;
+    if (r == null) return const ['My Drive'];
+    final rel = r['rel_path'] as String?;
+    final rootLabel = r['in_my_drive'] == 1 ? 'My Drive' : 'Shared';
+    if (rel == null || rel.isEmpty) {
+      final name = r['name'] as String?;
+      return [rootLabel, if (name != null && name.isNotEmpty) name];
+    }
+    return [rootLabel, ...rel.split('/').where((s) => s.isNotEmpty)];
+  }
+
+  bool _isReadOnlyDest(String destFolderId) {
+    if (destFolderId == _rootId()) return false;
+    final r = _db.select(
+      'SELECT in_my_drive, trashed FROM folders WHERE id = ?',
+      [destFolderId],
+    ).firstOrNull;
+    if (r == null) return true;
+    return r['in_my_drive'] != 1 || r['trashed'] == 1;
+  }
+
+  ({
+    String name,
+    bool isFolder,
+    int? size,
+    DateTime? modifiedTime,
+    String? md5,
+    String? sha256,
+    int? width,
+    int? height,
+    int? durationMs,
+    String? mimeType,
+    bool isNonEmptyFolder,
+  })?
+  _conflictMeta(String id) {
+    final f = _db.select(
+      'SELECT name, size, modified_time, md5, sha256, width, height, '
+      'duration_ms, mime_type FROM files WHERE id = ?',
+      [id],
+    ).firstOrNull;
+    if (f != null) {
+      final w = f['width'] as int?;
+      final h = f['height'] as int?;
+      final d = f['duration_ms'] as int?;
+      return (
+        name: f['name'] as String,
+        isFolder: false,
+        size: f['size'] as int?,
+        modifiedTime: DateTime.tryParse(f['modified_time'] as String? ?? ''),
+        md5: f['md5'] as String?,
+        sha256: f['sha256'] as String?,
+        width: w != null && w > 0 ? w : null,
+        height: h != null && h > 0 ? h : null,
+        durationMs: d != null && d > 0 ? d : null,
+        mimeType: f['mime_type'] as String?,
+        isNonEmptyFolder: false,
+      );
+    }
+    final fld = _db.select(
+      'SELECT name, modified_time FROM folders WHERE id = ?',
+      [id],
+    ).firstOrNull;
+    if (fld == null) return null;
+    final hasChild = _db.select(
+      'SELECT 1 FROM files WHERE parent_id = ?1 AND trashed = 0 '
+      'UNION ALL '
+      'SELECT 1 FROM folders WHERE parent_id = ?1 AND trashed = 0 LIMIT 1',
+      [id],
+    ).isNotEmpty;
+    return (
+      name: fld['name'] as String,
+      isFolder: true,
+      size: null,
+      modifiedTime: DateTime.tryParse(fld['modified_time'] as String? ?? ''),
+      md5: null,
+      sha256: null,
+      width: null,
+      height: null,
+      durationMs: null,
+      mimeType: 'application/vnd.google-apps.folder',
+      isNonEmptyFolder: hasChild,
+    );
+  }
+
+  NameConflict _buildNameConflict({
+    required String id,
+    required _Item item,
+    required String existingId,
+    required String dest,
+    required int remaining,
+    required int remainingFiles,
+    required int remainingFolders,
+    int? remainingQuotaBytes,
+  }) {
+    final incMeta = _conflictMeta(item.id);
+    final extMeta = _conflictMeta(existingId);
+    final existingName = extMeta?.name ?? item.name;
+    final existingIsFolder = extMeta?.isFolder ?? false;
+    final isIdentical =
+        !item.isFolder &&
+        !existingIsFolder &&
+        incMeta != null &&
+        extMeta != null &&
+        incMeta.size != null &&
+        incMeta.size == extMeta.size &&
+        (((incMeta.md5 ?? '').isNotEmpty && incMeta.md5 == extMeta.md5) ||
+            ((incMeta.sha256 ?? '').isNotEmpty &&
+                incMeta.sha256 == extMeta.sha256));
+    return NameConflict(
+      id: id,
+      name: item.name,
+      existingName: existingName,
+      destFolderId: dest,
+      destPathBreadcrumb: _destBreadcrumb(dest),
+      existingId: existingId,
+      existingIsFolder: existingIsFolder,
+      incomingIsFolder: item.isFolder,
+      incomingSize: incMeta?.size,
+      existingSize: extMeta?.size,
+      incomingModifiedTime: incMeta?.modifiedTime,
+      existingModifiedTime: extMeta?.modifiedTime,
+      incomingWidth: incMeta?.width,
+      incomingHeight: incMeta?.height,
+      incomingDurationMs: incMeta?.durationMs,
+      existingWidth: extMeta?.width,
+      existingHeight: extMeta?.height,
+      existingDurationMs: extMeta?.durationMs,
+      existingIsNonEmptyFolder: extMeta?.isNonEmptyFolder ?? false,
+      isCaseOnlyCollision:
+          item.name != existingName &&
+          item.name.toLowerCase() == existingName.toLowerCase(),
+      isReadOnlyDestination: _isReadOnlyDest(dest),
+      remainingQuotaBytes: remainingQuotaBytes,
+      isIdentical: isIdentical,
+      incomingMimeType: incMeta?.mimeType,
+      existingMimeType: extMeta?.mimeType,
+      remaining: remaining,
+      remainingFiles: remainingFiles,
+      remainingFolders: remainingFolders,
+    );
   }
 }

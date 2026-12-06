@@ -35,6 +35,7 @@ class MotionScope extends StatelessWidget {
   const MotionScope({
     required this.child,
     this.allowAmbientInTests = false,
+    this.isWindowActive = true,
     super.key,
   });
 
@@ -43,6 +44,10 @@ class MotionScope extends StatelessWidget {
   /// Test-only escape hatch so widget tests can exercise live ambient
   /// animations and verify they stop immediately when Reduce Motion toggles.
   final bool allowAmbientInTests;
+
+  /// Whether the host window is currently active/focused. When `false`,
+  /// ambient animations and descendant [TickerMode] tickers are paused.
+  final bool isWindowActive;
 
   /// Subscribes [context] to the nearest [MotionScope] (or falls back to
   /// `MediaQuery` if no [MotionScope] ancestor is mounted).
@@ -73,10 +78,14 @@ class MotionScope extends StatelessWidget {
         MediaQuery.accessibleNavigationOf(context);
     GlassMotion.reduced = reduced;
     final inTest = Platform.environment.containsKey('FLUTTER_TEST');
-    final ambientEnabled = !reduced && (!inTest || allowAmbientInTests);
-    return _InheritedMotionScope(
-      data: MotionData(reduced: reduced, ambientEnabled: ambientEnabled),
-      child: GlassShimmerScope(child: child),
+    final ambientEnabled =
+        !reduced && isWindowActive && (!inTest || allowAmbientInTests);
+    return TickerMode(
+      enabled: isWindowActive,
+      child: _InheritedMotionScope(
+        data: MotionData(reduced: reduced, ambientEnabled: ambientEnabled),
+        child: GlassShimmerScope(child: child),
+      ),
     );
   }
 }

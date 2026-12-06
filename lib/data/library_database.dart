@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
@@ -1904,4 +1906,164 @@ class _FolderStub {
   final String? parentId;
   final String relPath;
   final int directCount;
+}
+
+typedef _DbWorkerInitArgs = ({
+  String dbPath,
+  String thumbsDirPath,
+  SendPort port,
+});
+
+typedef _DbWorkerRequest = ({
+  int id,
+  String op,
+  FileQuery? query,
+  SendPort replyTo,
+});
+
+typedef _DbWorkerReply = ({int id, Object? result, Object? error});
+
+/// Persistent background isolate hosting a [LibraryDatabase] connection for
+/// non-blocking [initialize], [getFolderTree], and [queryFiles] calls.
+class LibraryDbWorker {
+  LibraryDbWorker._(this._isolate, this._workerPort, this._responses) {
+    _responses.listen(_handleResponse);
+  }
+
+  final Isolate _isolate;
+  final SendPort _workerPort;
+  final ReceivePort _responses;
+  final _pending = <int, Completer<Object?>>{};
+  int _nextId = 0;
+  bool _closed = false;
+
+  static Future<LibraryDbWorker> spawn({
+    required String dbPath,
+    required String thumbsDirPath,
+  }) async {
+    final handshake = ReceivePort();
+    final isolate = await Isolate.spawn<_DbWorkerInitArgs>(_workerMain, (
+      dbPath: dbPath,
+      thumbsDirPath: thumbsDirPath,
+      port: handshake.sendPort,
+    ));
+    final workerPort = await handshake.first as SendPort;
+    handshake.close();
+    return LibraryDbWorker._(isolate, workerPort, ReceivePort());
+  }
+
+  void _handleResponse(Object? message) {
+    if (message is! ({int id, Object? result, Object? error})) return;
+    final completer = _pending.remove(message.id);
+    if (completer == null || completer.isCompleted) return;
+    if (message.error != null) {
+      completer.completeError(message.error!);
+    } else {
+      completer.complete(message.result);
+    }
+  }
+
+  Future<T> _request<T>(String op, {FileQuery? query}) async {
+    if (_closed) {
+      throw StateError('LibraryDbWorker is closed');
+    }
+    final id = _nextId++;
+    final completer = Completer<Object?>();
+    _pending[id] = completer;
+    _workerPort.send((
+      id: id,
+      op: op,
+      query: query,
+      replyTo: _responses.sendPort,
+    ));
+    final result = await completer.future;
+    return result as T;
+  }
+
+  Future<void> initialize() => _request<void>('initialize');
+
+  Future<FolderTreeResult> getFolderTree() =>
+      _request<FolderTreeResult>('getFolderTree');
+
+  Future<FileQueryResult> queryFiles(FileQuery query) =>
+      _request<FileQueryResult>('queryFiles', query: query);
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    final id = _nextId++;
+    final completer = Completer<Object?>();
+    _pending[id] = completer;
+    _workerPort.send((
+      id: id,
+      op: 'close',
+      query: null,
+      replyTo: _responses.sendPort,
+    ));
+    try {
+      await completer.future.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      _isolate.kill(priority: Isolate.immediate);
+    } on Object {
+      _isolate.kill(priority: Isolate.immediate);
+    }
+    for (final pending in _pending.values) {
+      if (!pending.isCompleted) {
+        pending.completeError(StateError('LibraryDbWorker closed'));
+      }
+    }
+    _pending.clear();
+    _responses.close();
+  }
+
+  static Future<void> _workerMain(_DbWorkerInitArgs args) async {
+    final requests = ReceivePort();
+    args.port.send(requests.sendPort);
+    final db = LibraryDatabase(
+      dbPath: args.dbPath,
+      thumbsDirPath: args.thumbsDirPath,
+    );
+    await for (final message in requests) {
+      if (message
+          is! ({int id, String op, FileQuery? query, SendPort replyTo})) {
+        continue;
+      }
+      final _DbWorkerRequest req = message;
+      try {
+        switch (req.op) {
+          case 'initialize':
+            db.initialize();
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'getFolderTree':
+            final tree = db.getFolderTree();
+            req.replyTo.send((id: req.id, result: tree, error: null));
+          case 'queryFiles':
+            final result = db.queryFiles(req.query!);
+            req.replyTo.send((id: req.id, result: result, error: null));
+          case 'close':
+            db.close();
+            requests.close();
+            req.replyTo.send((id: req.id, result: null, error: null));
+            return;
+          default:
+            req.replyTo.send((
+              id: req.id,
+              result: null,
+              error: ArgumentError('Unknown DB worker op: ${req.op}'),
+            ));
+        }
+      } on Object catch (e) {
+        final _DbWorkerReply reply = (id: req.id, result: null, error: e);
+        try {
+          req.replyTo.send(reply);
+        } on ArgumentError {
+          req.replyTo.send((
+            id: req.id,
+            result: null,
+            error: StateError(e.toString()),
+          ));
+        }
+      }
+    }
+  }
 }

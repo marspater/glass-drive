@@ -89,7 +89,7 @@ Future<int> fetchThumbnailOnce({
   if (!isValidThumbnailBytes(resp.bodyBytes)) return 0;
   final tmp = File(p.join(thumbsDirPath, '.$fileId.jpg.tmp'));
   try {
-    await tmp.writeAsBytes(resp.bodyBytes);
+    await tmp.writeAsBytes(resp.bodyBytes, flush: true);
     final dest = p.join(thumbsDirPath, '$fileId.jpg');
     var renamed = false;
     bool commit() {

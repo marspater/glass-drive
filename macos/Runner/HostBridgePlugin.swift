@@ -79,6 +79,73 @@ final class MenuSelectionTarget: NSObject {
   }
 }
 
+final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
+  private weak var window: NSWindow?
+  private var eventSink: FlutterEventSink?
+  private var becomeKeyObserver: NSObjectProtocol?
+  private var resignKeyObserver: NSObjectProtocol?
+
+  init(window: NSWindow?) {
+    self.window = window
+    super.init()
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    removeObservers()
+    self.eventSink = events
+    let center = NotificationCenter.default
+    becomeKeyObserver = center.addObserver(
+      forName: NSWindow.didBecomeKeyNotification,
+      object: window,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.eventSink?(true)
+      }
+    }
+    resignKeyObserver = center.addObserver(
+      forName: NSWindow.didResignKeyNotification,
+      object: window,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.eventSink?(false)
+      }
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.eventSink?(self.window?.isKeyWindow ?? true)
+    }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    dispose()
+    return nil
+  }
+
+  func dispose() {
+    removeObservers()
+    eventSink = nil
+  }
+
+  private func removeObservers() {
+    let center = NotificationCenter.default
+    if let observer = becomeKeyObserver {
+      center.removeObserver(observer)
+      becomeKeyObserver = nil
+    }
+    if let observer = resignKeyObserver {
+      center.removeObserver(observer)
+      resignKeyObserver = nil
+    }
+  }
+
+  deinit {
+    dispose()
+  }
+}
+
 final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
   private let useDisplayP3: Bool
   private var eventSink: FlutterEventSink?
@@ -189,14 +256,17 @@ final class HostBridgePlugin: NSObject {
   static let methodChannelName = "drive_glass/host_bridge"
   static let accentEventChannelName = "drive_glass/accent_color"
   static let accentP3EventChannelName = "drive_glass/accent_color_p3"
+  static let windowActiveEventChannelName = "drive_glass/window_active"
   static let glassViewType = "drive_glass/glass_surface"
 
   private weak var window: NSWindow?
   private let methodChannel: FlutterMethodChannel
   private let accentEventChannel: FlutterEventChannel
   private let accentP3EventChannel: FlutterEventChannel
+  private let windowActiveEventChannel: FlutterEventChannel
   private let accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
   private let accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
+  private let windowActiveStreamHandler: WindowActiveStreamHandler
   let quickLookController = QuickLookPreviewController()
   static func makeLane(_ name: String, width: Int) -> OperationQueue {
     let queue = OperationQueue()
@@ -224,11 +294,17 @@ final class HostBridgePlugin: NSObject {
       name: Self.accentP3EventChannelName,
       binaryMessenger: registrar.messenger
     )
+    self.windowActiveEventChannel = FlutterEventChannel(
+      name: Self.windowActiveEventChannelName,
+      binaryMessenger: registrar.messenger
+    )
+    self.windowActiveStreamHandler = WindowActiveStreamHandler(window: window)
     super.init()
 
     registrar.register(DriveGlassSurfaceFactory(), withId: Self.glassViewType)
     accentEventChannel.setStreamHandler(accentStreamHandler)
     accentP3EventChannel.setStreamHandler(accentP3StreamHandler)
+    windowActiveEventChannel.setStreamHandler(windowActiveStreamHandler)
     methodChannel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
     }
@@ -247,8 +323,10 @@ final class HostBridgePlugin: NSObject {
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
     accentP3EventChannel.setStreamHandler(nil)
+    windowActiveEventChannel.setStreamHandler(nil)
     accentStreamHandler.dispose()
     accentP3StreamHandler.dispose()
+    windowActiveStreamHandler.dispose()
     quickLookController.updatePreviewURLs([], initialIndex: 0)
     if QLPreviewPanel.sharedPreviewPanelExists(),
        let panel = QLPreviewPanel.shared() {
@@ -694,17 +772,296 @@ final class HostBridgePlugin: NSObject {
         }
       }
 
+    case "isWindowActive":
+      DispatchQueue.main.async { [weak self] in
+        result(self?.window?.isKeyWindow ?? true)
+      }
+
+    case "closeWindow":
+      DispatchQueue.main.async { [weak self] in
+        guard let window = self?.window else {
+          result(nil)
+          return
+        }
+        window.performClose(nil)
+        result(nil)
+      }
+
+    case "atomicWriteBytes":
+      guard
+        let args = call.arguments as? [String: Any],
+        let destinationPath = args["destinationPath"] as? String,
+        let typedData = args["bytes"] as? FlutterStandardTypedData,
+        !destinationPath.isEmpty
+      else {
+        result(false)
+        return
+      }
+      let trashExisting = (args["trashExisting"] as? Bool) ?? false
+      let data = typedData.data
+      DispatchQueue.global(qos: .userInitiated).async {
+        let ok = Self.atomicWriteBytes(data, to: destinationPath, trashExisting: trashExisting)
+        DispatchQueue.main.async { result(ok) }
+      }
+
+    case "recoverableReplace":
+      guard
+        let args = call.arguments as? [String: Any],
+        let sourcePath = args["sourcePath"] as? String,
+        let destinationPath = args["destinationPath"] as? String,
+        !sourcePath.isEmpty,
+        !destinationPath.isEmpty
+      else {
+        result(false)
+        return
+      }
+      let moveSource = (args["moveSource"] as? Bool) ?? false
+      DispatchQueue.global(qos: .userInitiated).async {
+        let ok = Self.recoverableReplace(
+          sourcePath: sourcePath,
+          destinationPath: destinationPath,
+          moveSource: moveSource
+        )
+        DispatchQueue.main.async { result(ok) }
+      }
+
+    case "inspectPathCapabilities":
+      guard
+        let args = call.arguments as? [String: Any],
+        let destinationPath = args["destinationPath"] as? String,
+        !destinationPath.isEmpty
+      else {
+        result([
+          "exists": false,
+          "isWritable": false,
+          "isCaseSensitiveVolume": false,
+          "hasCaseOnlyCollision": false,
+        ])
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let info = Self.inspectPathCapabilities(atPath: destinationPath)
+        DispatchQueue.main.async { result(info) }
+      }
+
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  func notifyFilesDropped(_ filePaths: [String]) {
+  func notifyFilesDropped(_ filePaths: [String], operation: String = "copy") {
     guard !isDisposed, !filePaths.isEmpty else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self = self, !self.isDisposed else { return }
-      self.methodChannel.invokeMethod("onFilesDropped", arguments: filePaths)
+      self.methodChannel.invokeMethod(
+        "onFilesDropped",
+        arguments: [
+          "filePaths": filePaths,
+          "operation": operation,
+        ]
+      )
     }
+  }
+
+  // MARK: - Safety Rails & Filesystem Helpers
+
+  static func atomicWriteBytes(
+    _ data: Data,
+    to destinationPath: String,
+    trashExisting: Bool
+  ) -> Bool {
+    let fm = FileManager.default
+    let destURL = URL(fileURLWithPath: destinationPath)
+    let parentURL = destURL.deletingLastPathComponent()
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: parentURL.path, isDirectory: &isDir), isDir.boolValue else {
+      return false
+    }
+
+    let tempURL = parentURL.appendingPathComponent(
+      ".\(destURL.lastPathComponent).tmp.\(UUID().uuidString)"
+    )
+    let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o644))
+    guard fd >= 0 else { return false }
+
+    var wroteAll = false
+    defer {
+      if !wroteAll {
+        try? fm.removeItem(at: tempURL)
+      }
+    }
+
+    let writeSucceeded = data.withUnsafeBytes { rawBuffer -> Bool in
+      guard let baseAddress = rawBuffer.baseAddress else { return true }
+      var remaining = rawBuffer.count
+      var offset = 0
+      while remaining > 0 {
+        let written = Darwin.write(fd, baseAddress.advanced(by: offset), remaining)
+        if written < 0 {
+          if errno == EINTR { continue }
+          return false
+        }
+        remaining -= written
+        offset += written
+      }
+      return true
+    }
+
+    let syncSucceeded = writeSucceeded && (Darwin.fsync(fd) == 0)
+    let closeSucceeded = Darwin.close(fd) == 0
+    guard writeSucceeded && syncSucceeded && closeSucceeded else {
+      return false
+    }
+
+    if trashExisting && fm.fileExists(atPath: destinationPath) {
+      do {
+        try fm.trashItem(at: destURL, resultingItemURL: nil)
+      } catch {
+        NSLog("Glass Drive: atomicWriteBytes trashItem failed for %@: %@", destinationPath, error.localizedDescription)
+        return false
+      }
+    }
+
+    guard Darwin.rename(tempURL.path, destURL.path) == 0 else {
+      return false
+    }
+    wroteAll = true
+    return true
+  }
+
+  static func recoverableReplace(
+    sourcePath: String,
+    destinationPath: String,
+    moveSource: Bool
+  ) -> Bool {
+    let fm = FileManager.default
+    guard sourcePath != destinationPath, fm.fileExists(atPath: sourcePath) else {
+      return false
+    }
+    let sourceURL = URL(fileURLWithPath: sourcePath)
+    let destURL = URL(fileURLWithPath: destinationPath)
+    let parentURL = destURL.deletingLastPathComponent()
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: parentURL.path, isDirectory: &isDir), isDir.boolValue else {
+      return false
+    }
+
+    let tempURL = parentURL.appendingPathComponent(
+      ".\(destURL.lastPathComponent).tmp.\(UUID().uuidString)"
+    )
+    var committed = false
+    defer {
+      if !committed {
+        try? fm.removeItem(at: tempURL)
+      }
+    }
+
+    do {
+      try fm.copyItem(at: sourceURL, to: tempURL)
+    } catch {
+      NSLog("Glass Drive: recoverableReplace copyItem failed: %@", error.localizedDescription)
+      return false
+    }
+
+    // Flush the copied file to disk before renaming over the destination.
+    let fd = Darwin.open(tempURL.path, O_RDONLY | O_CLOEXEC)
+    if fd >= 0 {
+      _ = Darwin.fsync(fd)
+      _ = Darwin.close(fd)
+    }
+
+    if fm.fileExists(atPath: destinationPath) {
+      do {
+        try fm.trashItem(at: destURL, resultingItemURL: nil)
+      } catch {
+        NSLog("Glass Drive: recoverableReplace trashItem failed for %@: %@", destinationPath, error.localizedDescription)
+        return false
+      }
+    }
+
+    guard Darwin.rename(tempURL.path, destURL.path) == 0 else {
+      return false
+    }
+    committed = true
+
+    if moveSource {
+      do {
+        try fm.removeItem(at: sourceURL)
+      } catch {
+        NSLog("Glass Drive: recoverableReplace removeItem failed for %@: %@", sourcePath, error.localizedDescription)
+      }
+    }
+    return true
+  }
+
+  static func inspectPathCapabilities(atPath destinationPath: String) -> [String: Any] {
+    let fm = FileManager.default
+    let targetURL = URL(fileURLWithPath: destinationPath)
+    let parentURL = targetURL.deletingLastPathComponent()
+    let targetName = targetURL.lastPathComponent
+    let exists = fm.fileExists(atPath: destinationPath)
+
+    var existingAncestor = parentURL
+    while !fm.fileExists(atPath: existingAncestor.path) {
+      let next = existingAncestor.deletingLastPathComponent()
+      if next.path == existingAncestor.path { break }
+      existingAncestor = next
+    }
+
+    func isImmutable(_ url: URL) -> Bool {
+      let values = try? url.resourceValues(forKeys: [.isUserImmutableKey, .isSystemImmutableKey])
+      return (values?.isUserImmutable == true) || (values?.isSystemImmutable == true)
+    }
+
+    let isWritable: Bool
+    if exists {
+      isWritable = fm.isWritableFile(atPath: destinationPath) && !isImmutable(targetURL)
+    } else {
+      isWritable = fm.isWritableFile(atPath: existingAncestor.path) && !isImmutable(existingAncestor)
+    }
+
+    let volumeValues = try? existingAncestor.resourceValues(forKeys: [
+      .volumeSupportsCaseSensitiveNamesKey,
+      .volumeAvailableCapacityForImportantUsageKey,
+      .volumeAvailableCapacityKey,
+    ])
+    let isCaseSensitiveVolume = volumeValues?.volumeSupportsCaseSensitiveNames ?? false
+
+    var hasCaseOnlyCollision = false
+    var collidingName: String?
+    if !targetName.isEmpty,
+       let entries = try? fm.contentsOfDirectory(atPath: parentURL.path) {
+      for entry in entries where entry != targetName {
+        if entry.caseInsensitiveCompare(targetName) == .orderedSame {
+          hasCaseOnlyCollision = true
+          collidingName = entry
+          break
+        }
+      }
+    }
+
+    let availableBytes: Int64?
+    if let important = volumeValues?.volumeAvailableCapacityForImportantUsage, important > 0 {
+      availableBytes = important
+    } else if let standard = volumeValues?.volumeAvailableCapacity {
+      availableBytes = Int64(standard)
+    } else {
+      availableBytes = nil
+    }
+
+    var payload: [String: Any] = [
+      "exists": exists,
+      "isWritable": isWritable,
+      "isCaseSensitiveVolume": isCaseSensitiveVolume,
+      "hasCaseOnlyCollision": hasCaseOnlyCollision,
+    ]
+    if let collidingName {
+      payload["collidingName"] = collidingName
+    }
+    if let availableBytes {
+      payload["availableBytes"] = NSNumber(value: availableBytes)
+    }
+    return payload
   }
 
   private func presentQuickLook(

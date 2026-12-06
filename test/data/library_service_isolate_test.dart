@@ -88,6 +88,23 @@ void main() {
     expect(off.total, sync.total);
   });
 
+  test('getFolderTree and non-fuzzy queryFiles match synchronous DB', () async {
+    final tree = await service.getFolderTree();
+    final files = await service.queryFiles(
+      const FileQuery(scope: LibraryScope.allVideos),
+    );
+    final direct = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbs);
+    final syncTree = direct.getFolderTree();
+    final syncFiles = direct.queryFiles(
+      const FileQuery(scope: LibraryScope.allVideos),
+    );
+    direct.close();
+
+    expect(tree.totalMyDrive, syncTree.totalMyDrive);
+    expect(files.total, syncFiles.total);
+    expect(files.files.map((v) => v.id), syncFiles.files.map((v) => v.id));
+  });
+
   test('quiet poll backs off 1, 2, 4, 8, then 15 minutes', () {
     expect(
       [for (var i = 0; i <= 6; i++) quietPollIntervalMinutes(i)],
