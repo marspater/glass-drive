@@ -426,6 +426,72 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     if (_conflicts.isEmpty && !_modalOpen) _workspaceFocusNode.requestFocus();
   }
 
+  ConflictDialog _buildConflictDialog(
+    NameConflict c,
+    Completer<ConflictPromptAnswer?> request,
+  ) {
+    final hasRichMetadata =
+        c.incomingSize != null ||
+        c.existingSize != null ||
+        c.incomingModifiedTime != null ||
+        c.existingModifiedTime != null ||
+        c.incomingPath != null ||
+        c.existingPath != null;
+
+    return ConflictDialog(
+      hostBridge: widget.hostBridge,
+      name: c.name,
+      existingIsFolder: c.existingIsFolder,
+      incomingIsFolder: c.incomingIsFolder,
+      existingIsNonEmptyFolder: c.existingIsNonEmptyFolder,
+      remaining: c.remaining,
+      remainingFiles: (c.remainingFiles > 0 || c.remainingFolders > 0)
+          ? c.remainingFiles
+          : null,
+      remainingFolders: (c.remainingFiles > 0 || c.remainingFolders > 0)
+          ? c.remainingFolders
+          : null,
+      destPathBreadcrumb: c.destPathBreadcrumb,
+      isIdentical: c.isIdentical,
+      canResumePartial: c.canResumePartial,
+      isReadOnlyDestination: c.isReadOnlyDestination,
+      isCaseOnlyCollision: c.isCaseOnlyCollision,
+      remainingQuotaBytes: c.remainingQuotaBytes,
+      incoming: hasRichMetadata
+          ? ConflictSideMetadata(
+              displayName: c.name,
+              localPath: c.incomingPath,
+              sizeBytes: c.incomingSize,
+              modifiedAt: c.incomingModifiedTime,
+              widthPx: c.incomingWidth,
+              heightPx: c.incomingHeight,
+              durationMs: c.incomingDurationMs,
+              isCloudOnly: !c.incomingIsLocal,
+              isFolder: c.incomingIsFolder,
+              mimeType: c.incomingMimeType,
+            )
+          : null,
+      existing: hasRichMetadata
+          ? ConflictSideMetadata(
+              displayName: c.existingName,
+              localPath: c.existingPath,
+              fileId: c.existingId,
+              sizeBytes: c.existingSize,
+              modifiedAt: c.existingModifiedTime,
+              widthPx: c.existingWidth,
+              heightPx: c.existingHeight,
+              durationMs: c.existingDurationMs,
+              isCloudOnly: !c.existingIsLocal,
+              isFolder: c.existingIsFolder,
+              mimeType: c.existingMimeType,
+            )
+          : null,
+      onChoose: (action, all) =>
+          _answerConflict((action: action, applyToAll: all), request: request),
+      onCancel: () => _answerConflict(null, request: request),
+    );
+  }
+
   void _closeSheets() {
     _customThumbGeneration++;
     setState(() {
@@ -992,7 +1058,12 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         }
         return false;
       },
-      child: _buildShell(controller),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: widget.hostBridge.windowActive,
+        child: _buildShell(controller),
+        builder: (context, windowActive, shell) =>
+            MotionScope(isWindowActive: windowActive, child: shell!),
+      ),
     );
   }
 
@@ -1633,42 +1704,58 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                     right: 0,
                                     height: topChromeHeight + GlassSpace.xxl,
                                     child: IgnorePointer(
-                                      child: DecoratedBox(
-                                        key: const Key(
-                                          'content_top_scroll_scrim',
-                                        ),
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                            colors: <Color>[
-                                              palette.canvasBackground
-                                                  .withValues(
-                                                    alpha: GlassAlpha
-                                                        .chromeScrim
-                                                        .top,
-                                                  ),
-                                              palette.canvasBackground
-                                                  .withValues(
-                                                    alpha: GlassAlpha
-                                                        .chromeScrim
-                                                        .upper,
-                                                  ),
-                                              palette.canvasBackground
-                                                  .withValues(
-                                                    alpha: GlassAlpha
-                                                        .chromeScrim
-                                                        .lower,
-                                                  ),
-                                              palette.canvasBackground
-                                                  .withValues(alpha: 0.0),
-                                            ],
-                                            stops: const <double>[
-                                              0.0,
-                                              0.48,
-                                              0.78,
-                                              1.0,
-                                            ],
+                                      child: ValueListenableBuilder<bool>(
+                                        valueListenable:
+                                            widget.hostBridge.windowActive,
+                                        builder: (context, windowActive, _) => DecoratedBox(
+                                          key: Key(
+                                            windowActive
+                                                ? 'content_top_scroll_scrim'
+                                                : 'inactive_window_chrome',
+                                          ),
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment.topCenter,
+                                              end: Alignment.bottomCenter,
+                                              colors: <Color>[
+                                                palette.canvasBackground.withValues(
+                                                  alpha: windowActive
+                                                      ? GlassAlpha
+                                                            .chromeScrim
+                                                            .top
+                                                      : (GlassAlpha
+                                                                    .chromeScrim
+                                                                    .top +
+                                                                0.18)
+                                                            .clamp(0.0, 1.0),
+                                                ),
+                                                palette.canvasBackground.withValues(
+                                                  alpha: windowActive
+                                                      ? GlassAlpha
+                                                            .chromeScrim
+                                                            .upper
+                                                      : (GlassAlpha
+                                                                    .chromeScrim
+                                                                    .upper +
+                                                                0.12)
+                                                            .clamp(0.0, 1.0),
+                                                ),
+                                                palette.canvasBackground
+                                                    .withValues(
+                                                      alpha: GlassAlpha
+                                                          .chromeScrim
+                                                          .lower,
+                                                    ),
+                                                palette.canvasBackground
+                                                    .withValues(alpha: 0.0),
+                                              ],
+                                              stops: const <double>[
+                                                0.0,
+                                                0.48,
+                                                0.78,
+                                                1.0,
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -1977,20 +2064,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                 null,
                                 request: pendingConflict.answer,
                               ),
-                              child: ConflictDialog(
-                                hostBridge: widget.hostBridge,
-                                name: pendingConflict.conflict.name,
-                                existingIsFolder:
-                                    pendingConflict.conflict.existingIsFolder,
-                                remaining: pendingConflict.conflict.remaining,
-                                onChoose: (action, all) => _answerConflict((
-                                  action: action,
-                                  applyToAll: all,
-                                ), request: pendingConflict.answer),
-                                onCancel: () => _answerConflict(
-                                  null,
-                                  request: pendingConflict.answer,
-                                ),
+                              child: _buildConflictDialog(
+                                pendingConflict.conflict,
+                                pendingConflict.answer,
                               ),
                             )
                           : null,

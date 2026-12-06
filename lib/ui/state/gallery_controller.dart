@@ -406,6 +406,7 @@ class GalleryController extends ChangeNotifier {
   }
 
   void closeTab(int index) => app.closeTab(index);
+  Future<void> closeWindow() => app.closeWindow();
   void duplicateTab(int index) {
     _showBrowser();
     app.duplicateTab(index);

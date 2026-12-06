@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:drive_glass/core/models/drive_models.dart';
@@ -86,6 +88,19 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
       StreamController<P3ColorData>.broadcast();
   final StreamController<List<String>> droppedFilesController =
       StreamController<List<String>>.broadcast();
+  final StreamController<DroppedFilesEvent> droppedFilesEventsController =
+      StreamController<DroppedFilesEvent>.broadcast();
+  final ValueNotifier<bool> windowActiveNotifier = ValueNotifier<bool>(true);
+  final StreamController<bool> windowActiveController =
+      StreamController<bool>.broadcast();
+  int closeWindowCalls = 0;
+  DestinationCapabilities defaultPathCapabilities =
+      const DestinationCapabilities(
+        exists: false,
+        isWritable: true,
+        isCaseSensitiveVolume: false,
+        hasCaseOnlyCollision: false,
+      );
 
   final List<String> quickLookPaths = <String>[];
   final List<({List<String> filePaths, int initialIndex})> quickLookFilesCalls =
@@ -270,8 +285,47 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     return startFileDragResult;
   }
 
+  void emitWindowActive(bool active) {
+    windowActiveNotifier.value = active;
+    windowActiveController.add(active);
+  }
+
   @override
   Stream<List<String>> get droppedFilesStream => droppedFilesController.stream;
+
+  @override
+  Stream<DroppedFilesEvent> get droppedFilesEvents =>
+      droppedFilesEventsController.stream;
+
+  @override
+  ValueListenable<bool> get windowActive => windowActiveNotifier;
+
+  @override
+  Stream<bool> get windowActiveChanges => windowActiveController.stream;
+
+  @override
+  Future<void> closeWindow() async {
+    closeWindowCalls++;
+  }
+
+  @override
+  Future<bool> atomicWriteBytes({
+    required String destinationPath,
+    required Uint8List bytes,
+    bool trashExisting = false,
+  }) async => true;
+
+  @override
+  Future<bool> recoverableReplace({
+    required String sourcePath,
+    required String destinationPath,
+    bool moveSource = false,
+  }) async => true;
+
+  @override
+  Future<DestinationCapabilities> inspectPathCapabilities(
+    String destinationPath,
+  ) async => defaultPathCapabilities;
 
   @override
   Future<bool> copyFilesToPasteboard(List<String> filePaths) async {
@@ -437,6 +491,9 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     await accentController.close();
     await accentP3Controller.close();
     await droppedFilesController.close();
+    await droppedFilesEventsController.close();
+    await windowActiveController.close();
+    windowActiveNotifier.dispose();
   }
 }
 

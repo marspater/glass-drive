@@ -693,6 +693,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     removed.dispose();
   }
 
+  /// Closes the active window while keeping the macOS app alive.
+  Future<void> closeWindow() => hostBridge.closeWindow();
+
   void duplicateTab(int index) {
     if (index < 0 || index >= _browsers.length) return;
     final source = _browsers[index];
@@ -4130,10 +4133,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         ConflictDialogAction.keepBoth => ConflictAction.keepBoth,
         ConflictDialogAction.replace => ConflictAction.replace,
         ConflictDialogAction.skip => ConflictAction.skip,
-        ConflictDialogAction.rename ||
-        ConflictDialogAction.merge ||
-        ConflictDialogAction.resume => ConflictAction.keepBoth,
-        ConflictDialogAction.stop => ConflictAction.skip,
+        ConflictDialogAction.rename => ConflictAction.rename,
+        ConflictDialogAction.merge => ConflictAction.merge,
+        ConflictDialogAction.resume => ConflictAction.resume,
+        ConflictDialogAction.stop => ConflictAction.stop,
       },
       applyToAll: answer.applyToAll,
     );
@@ -4146,12 +4149,39 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   ) async {
     final choice = await resolveConflict(
       NameConflict(
+        id: c.id,
         name: c.name,
+        existingName: c.existingName,
         destFolderId: destFolderId,
+        destPathBreadcrumb: c.destPathBreadcrumb,
         existingId: c.existingId,
         existingIsFolder: c.existingIsFolder,
         incomingIsFolder: c.incomingIsFolder,
+        existingIsNonEmptyFolder: c.existingIsNonEmptyFolder,
+        isCaseOnlyCollision: c.isCaseOnlyCollision,
+        isReadOnlyDestination: c.isReadOnlyDestination,
+        canResumePartial: c.canResumePartial,
+        isIdentical: c.isIdentical,
+        remainingQuotaBytes: c.remainingQuotaBytes,
+        incomingSize: c.incomingSize,
+        existingSize: c.existingSize,
+        incomingModifiedTime: c.incomingModifiedTime,
+        existingModifiedTime: c.existingModifiedTime,
+        incomingWidth: c.incomingWidth,
+        incomingHeight: c.incomingHeight,
+        incomingDurationMs: c.incomingDurationMs,
+        existingWidth: c.existingWidth,
+        existingHeight: c.existingHeight,
+        existingDurationMs: c.existingDurationMs,
+        incomingIsLocal: c.incomingIsLocal,
+        existingIsLocal: c.existingIsLocal,
+        incomingPath: c.incomingPath,
+        existingPath: c.existingPath,
+        incomingMimeType: c.incomingMimeType,
+        existingMimeType: c.existingMimeType,
         remaining: c.remaining,
+        remainingFiles: c.remainingFiles,
+        remainingFolders: c.remainingFolders,
       ),
     );
     if (choice == null) return null;
@@ -4160,6 +4190,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         ConflictAction.keepBoth => UploadConflictAction.keepBoth,
         ConflictAction.replace => UploadConflictAction.replace,
         ConflictAction.skip => UploadConflictAction.skip,
+        ConflictAction.stop => UploadConflictAction.stop,
+        ConflictAction.rename => UploadConflictAction.rename,
+        ConflictAction.merge => UploadConflictAction.merge,
+        ConflictAction.resume => UploadConflictAction.resume,
       },
       applyToAll: choice.applyToAll,
     );
