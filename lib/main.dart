@@ -15,6 +15,39 @@ export 'ui/drive_glass_app.dart'
 /// Preserves symbol compatibility with Flutter's generated smoke test file.
 typedef MyApp = DriveGlassApp;
 
+/// Restrained visible fallback widget used in release builds when a subtree
+/// fails to build.
+Widget buildReleaseErrorWidget(FlutterErrorDetails details) =>
+    const _ReleaseErrorFallback();
+
+class _ReleaseErrorFallback extends StatelessWidget {
+  const _ReleaseErrorFallback();
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0x14FF3B30),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: const Color(0x38FF3B30)),
+      ),
+      child: const Padding(
+        padding: EdgeInsets.all(6),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Icon(
+            Icons.warning_amber_rounded,
+            size: 16,
+            color: Color(0xCCFF3B30),
+            textDirection: TextDirection.ltr,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 void main() {
   runZonedGuarded<void>(
     () {
@@ -43,9 +76,10 @@ void main() {
       };
 
       if (kReleaseMode) {
-        // A widget that fails to build leaves a gap instead of a grey slab;
-        // FlutterError.onError above has already logged it.
-        ErrorWidget.builder = (_) => const SizedBox.shrink();
+        // A widget that fails to build renders a restrained fallback instead
+        // of collapsing silently; FlutterError.onError above has already
+        // logged it.
+        ErrorWidget.builder = buildReleaseErrorWidget;
       }
 
       configureDriveGlassImageCache();

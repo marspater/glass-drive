@@ -205,6 +205,37 @@ abstract final class GlassControl {
   static const double height = 32.0;
   static const double chipHeight = 26.0;
   static const double hairline = 0.75;
+
+  /// One physical pixel in logical points for [devicePixelRatio] (falls back to
+  /// [hairline] for non-positive or non-finite values).
+  static double hairlineForDpr(double devicePixelRatio) {
+    if (!devicePixelRatio.isFinite || devicePixelRatio <= 0) {
+      return hairline;
+    }
+    return 1.0 / devicePixelRatio;
+  }
+
+  /// One physical pixel in logical points for [context]'s device pixel ratio.
+  static double hairlineOf(BuildContext context) =>
+      hairlineForDpr(MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0);
+
+  /// Snaps [logicalWidth] to the nearest physical pixel for [devicePixelRatio]
+  /// (at least 1 physical pixel when [logicalWidth] > 0).
+  static double snapToPhysicalPixel(
+    double logicalWidth,
+    double devicePixelRatio,
+  ) {
+    if (!devicePixelRatio.isFinite || devicePixelRatio <= 0) {
+      return logicalWidth;
+    }
+    if (logicalWidth <= 0) return 0.0;
+    final pixels = math.max(
+      1.0,
+      (logicalWidth * devicePixelRatio).roundToDouble(),
+    );
+    return pixels / devicePixelRatio;
+  }
+
   static const double borderHover = 1.0;
   static const double focusedField = 1.8;
   static const double focusRing = 2.0;
