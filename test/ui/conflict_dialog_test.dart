@@ -10,6 +10,25 @@ void main() {
   Future<List<(ConflictDialogAction, bool)>> pump(
     WidgetTester tester, {
     int remaining = 2,
+    int? remainingFiles,
+    int? remainingFolders,
+    bool existingIsFolder = false,
+    bool incomingIsFolder = false,
+    bool existingIsNonEmptyFolder = false,
+    bool isIdentical = false,
+    bool canResumePartial = false,
+    bool isReadOnlyDestination = false,
+    bool isCaseOnlyCollision = false,
+    int? remainingQuotaBytes,
+    List<String> destPathBreadcrumb = const <String>[],
+    ConflictSideMetadata? incoming,
+    ConflictSideMetadata? existing,
+    List<ConflictBatchItem> batchItems = const <ConflictBatchItem>[],
+    FakeHostPlatformBridge? hostBridge,
+    VoidCallback? onCancel,
+    void Function(String newName, bool applyToAll)? onRename,
+    ValueChanged<ConflictBulkRule>? onBulkRule,
+    ValueChanged<Map<String, ConflictDialogAction>>? onResolveBatch,
   }) async {
     final out = <(ConflictDialogAction, bool)>[];
     await tester.pumpWidget(
@@ -19,12 +38,31 @@ void main() {
           accentColor: const Color(0xFF007AFF),
         ),
         home: Scaffold(
-          body: ConflictDialog(
-            hostBridge: FakeHostPlatformBridge(),
-            name: 'a.txt',
-            remaining: remaining,
-            onChoose: (a, all) => out.add((a, all)),
-            onCancel: () {},
+          body: SingleChildScrollView(
+            child: ConflictDialog(
+              hostBridge: hostBridge ?? FakeHostPlatformBridge(),
+              name: 'report.pdf',
+              existingIsFolder: existingIsFolder,
+              incomingIsFolder: incomingIsFolder,
+              existingIsNonEmptyFolder: existingIsNonEmptyFolder,
+              remaining: remaining,
+              remainingFiles: remainingFiles,
+              remainingFolders: remainingFolders,
+              destPathBreadcrumb: destPathBreadcrumb,
+              incoming: incoming,
+              existing: existing,
+              isIdentical: isIdentical,
+              canResumePartial: canResumePartial,
+              isReadOnlyDestination: isReadOnlyDestination,
+              isCaseOnlyCollision: isCaseOnlyCollision,
+              remainingQuotaBytes: remainingQuotaBytes,
+              batchItems: batchItems,
+              onChoose: (a, all) => out.add((a, all)),
+              onCancel: onCancel ?? () {},
+              onRename: onRename,
+              onBulkRule: onBulkRule,
+              onResolveBatch: onResolveBatch,
+            ),
           ),
         ),
       ),
@@ -82,5 +120,222 @@ void main() {
     expect(find.byKey(const Key('conflict_apply_all')), findsNothing);
     await tester.tap(find.byKey(const Key('conflict_skip')));
     expect(out.single, (ConflictDialogAction.skip, false));
+  });
+
+  testWidgets('side-by-side comparison shows metadata, diffs, and Quick Look', (
+    tester,
+  ) async {
+    final bridge = FakeHostPlatformBridge();
+    final now = DateTime(2026, 12, 6, 15);
+    await pump(
+      tester,
+      hostBridge: bridge,
+      destPathBreadcrumb: const <String>['My Drive', 'Projects', '2026'],
+      incoming: ConflictSideMetadata(
+        localPath: '/tmp/incoming/report.pdf',
+        sizeBytes: 15 * 1024 * 1024,
+        modifiedAt: now,
+        widthPx: 1920,
+        heightPx: 1080,
+        durationMs: 154000,
+        isCloudOnly: false,
+      ),
+      existing: ConflictSideMetadata(
+        fileId: 'drive_1',
+        sizeBytes: 1 * 1024 * 1024,
+        modifiedAt: now.subtract(const Duration(hours: 3)),
+        isCloudOnly: true,
+      ),
+    );
+
+    expect(find.byKey(const Key('conflict_side_incoming')), findsOneWidget);
+    expect(find.byKey(const Key('conflict_side_existing')), findsOneWidget);
+    expect(find.text('My Drive › Projects › 2026'), findsOneWidget);
+    expect(find.text('Newer by 3 hours'), findsOneWidget);
+    expect(find.text('Older by 3 hours'), findsOneWidget);
+    expect(find.textContaining('Larger by'), findsOneWidget);
+    expect(find.textContaining('Smaller by'), findsOneWidget);
+    expect(find.text('1920×1080 • 02:34'), findsOneWidget);
+    expect(find.text('Local'), findsOneWidget);
+    expect(find.text('Cloud-only'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('conflict_quick_look_incoming')));
+    await tester.pump();
+    expect(bridge.quickLookPaths, <String>['/tmp/incoming/report.pdf']);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(bridge.quickLookPaths, <String>[
+      '/tmp/incoming/report.pdf',
+      '/tmp/incoming/report.pdf',
+    ]);
+  });
+
+  testWidgets('identical file shows badge and defaults Return to Skip', (
+    tester,
+  ) async {
+    final out = await pump(tester, isIdentical: true);
+    expect(find.byKey(const Key('conflict_identical_badge')), findsOneWidget);
+    expect(find.text('Identical file'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(out.single, (ConflictDialogAction.skip, false));
+  });
+
+  testWidgets('inline rename pre-selects stem before extension and submits', (
+    tester,
+  ) async {
+    String? renamed;
+    bool? applyAll;
+    final bridge = FakeHostPlatformBridge();
+    await pump(
+      tester,
+      hostBridge: bridge,
+      incoming: const ConflictSideMetadata(localPath: '/tmp/report.pdf'),
+      onRename: (name, all) {
+        renamed = name;
+        applyAll = all;
+      },
+    );
+
+    await tester.tap(find.byKey(const Key('conflict_rename_toggle')));
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(
+      find.byKey(const Key('conflict_rename_field')),
+    );
+    expect(
+      field.controller?.selection,
+      const TextSelection(baseOffset: 0, extentOffset: 6),
+    );
+
+    // Space while renaming must not trigger Quick Look.
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(bridge.quickLookPaths, isEmpty);
+
+    await tester.enterText(
+      find.byKey(const Key('conflict_rename_field')),
+      'report_v2.pdf',
+    );
+    await tester.tap(find.byKey(const Key('conflict_rename_submit')));
+    await tester.pump();
+    expect(renamed, 'report_v2.pdf');
+    expect(applyAll, isFalse);
+  });
+
+  testWidgets('folder conflict exposes Merge; partial upload exposes Resume', (
+    tester,
+  ) async {
+    final out = await pump(
+      tester,
+      existingIsFolder: true,
+      incomingIsFolder: true,
+      existingIsNonEmptyFolder: true,
+      canResumePartial: true,
+    );
+
+    expect(find.byKey(const Key('conflict_merge')), findsOneWidget);
+    expect(find.byKey(const Key('conflict_resume')), findsOneWidget);
+    expect(
+      find.byKey(const Key('conflict_non_empty_folder_warning')),
+      findsOneWidget,
+    );
+
+    // Return never triggers Replace on a non-empty folder.
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(out.single.$1, isNot(ConflictDialogAction.replace));
+  });
+
+  testWidgets('read-only, case-only collision, and quota warnings render', (
+    tester,
+  ) async {
+    final out = await pump(
+      tester,
+      isReadOnlyDestination: true,
+      isCaseOnlyCollision: true,
+      remainingQuotaBytes: 100,
+      incoming: const ConflictSideMetadata(sizeBytes: 500),
+    );
+
+    expect(find.byKey(const Key('conflict_readonly_warning')), findsOneWidget);
+    expect(
+      find.byKey(const Key('conflict_case_collision_warning')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('conflict_quota_warning')), findsOneWidget);
+
+    // Replace is disabled when destination is read-only.
+    await tester.tap(find.byKey(const Key('conflict_replace')));
+    await tester.pump();
+    expect(out, isEmpty);
+  });
+
+  testWidgets('separates file vs folder apply-to-all and supports bulk rules', (
+    tester,
+  ) async {
+    ConflictBulkRule? chosenRule;
+    await pump(
+      tester,
+      remaining: 4,
+      remainingFiles: 3,
+      remainingFolders: 1,
+      onBulkRule: (r) => chosenRule = r,
+    );
+
+    expect(
+      find.text('Apply to all 3 remaining file conflicts'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('conflict_bulk_keep_newer')));
+    await tester.pump();
+    expect(chosenRule, ConflictBulkRule.keepNewer);
+
+    await tester.tap(find.byKey(const Key('conflict_bulk_skip_identical')));
+    await tester.pump();
+    expect(chosenRule, ConflictBulkRule.skipIdentical);
+  });
+
+  testWidgets('5+ conflicts show expandable review table and resolve batch', (
+    tester,
+  ) async {
+    Map<String, ConflictDialogAction>? resolved;
+    final items = List<ConflictBatchItem>.generate(
+      5,
+      (i) => ConflictBatchItem(
+        id: 'c_$i',
+        name: 'file_$i.txt',
+        isIdentical: i == 0,
+      ),
+    );
+    await pump(
+      tester,
+      remaining: 4,
+      batchItems: items,
+      onResolveBatch: (map) => resolved = map,
+    );
+
+    await tester.tap(find.byKey(const Key('conflict_review_table_toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('conflict_review_table')), findsOneWidget);
+
+    // Item 0 is identical so defaults to skip; toggle item 1 to replace.
+    await tester.tap(find.byKey(const Key('conflict_row_c_1_replace')));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('conflict_resolve_batch')));
+    await tester.pump();
+    expect(resolved?['c_0'], ConflictDialogAction.skip);
+    expect(resolved?['c_1'], ConflictDialogAction.replace);
+    expect(resolved?['c_2'], ConflictDialogAction.keepBoth);
+  });
+
+  testWidgets('Esc triggers Stop/Cancel', (tester) async {
+    var cancelled = false;
+    await pump(tester, onCancel: () => cancelled = true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(cancelled, isTrue);
   });
 }

@@ -4122,12 +4122,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       return (action: ConflictAction.keepBoth, applyToAll: true);
     }
     final answer = await prompt(c);
-    if (answer == null) return null;
+    if (answer == null || answer.action == ConflictDialogAction.stop) {
+      return null;
+    }
     return (
       action: switch (answer.action) {
         ConflictDialogAction.keepBoth => ConflictAction.keepBoth,
         ConflictDialogAction.replace => ConflictAction.replace,
         ConflictDialogAction.skip => ConflictAction.skip,
+        ConflictDialogAction.rename ||
+        ConflictDialogAction.merge ||
+        ConflictDialogAction.resume => ConflictAction.keepBoth,
+        ConflictDialogAction.stop => ConflictAction.skip,
       },
       applyToAll: answer.applyToAll,
     );
