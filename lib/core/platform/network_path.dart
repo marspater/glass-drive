@@ -37,6 +37,9 @@ class NetworkPathSource {
   final _out = StreamController<NetworkPath>.broadcast();
   Timer? _timer;
   String? _lastKey;
+  bool _started = false;
+  bool _disposed = false;
+  bool _windowActive = true;
 
   Stream<NetworkPath> get paths => _out.stream;
 
@@ -44,6 +47,32 @@ class NetworkPathSource {
     if (_readIsReal && Platform.environment.containsKey('FLUTTER_TEST')) {
       return;
     }
+    _started = true;
+    _timer?.cancel();
+    _timer = null;
+    if (_windowActive) {
+      _startTimerAndPoll();
+    }
+  }
+
+  /// Gates periodic polling on window activity.
+  ///
+  /// When [active] becomes `false`, periodic polling is paused. When [active]
+  /// becomes `true` after having started, polling resumes with an immediate
+  /// refresh.
+  void setWindowActive(bool active) {
+    if (_windowActive == active) return;
+    _windowActive = active;
+    if (!_started || _disposed) return;
+    if (!active) {
+      _timer?.cancel();
+      _timer = null;
+    } else {
+      _startTimerAndPoll();
+    }
+  }
+
+  void _startTimerAndPoll() {
     _timer?.cancel();
     _timer = Timer.periodic(interval, (_) => pollNow());
     pollNow();
@@ -61,7 +90,7 @@ class NetworkPathSource {
       return; // scutil missing or failed: keep the last known path.
     }
     final p = parseScutilNwi(out);
-    if (p == null || _timer == null || _out.isClosed) return;
+    if (p == null || !_started || _disposed || _out.isClosed) return;
     // Lists are not ==, so compare by value.
     final key = '${p.reachable} ${p.interfaces.join(' ')}';
     if (key == _lastKey) return;
@@ -70,6 +99,8 @@ class NetworkPathSource {
   }
 
   void dispose() {
+    _disposed = true;
+    _started = false;
     _timer?.cancel();
     _timer = null;
     unawaited(_out.close());

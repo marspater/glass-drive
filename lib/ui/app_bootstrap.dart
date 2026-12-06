@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -126,6 +127,67 @@ class AppBootstrap {
     HostPlatformBridge? hostBridge,
     MountController? mountController,
     ThemeMode? initialThemeMode,
+  }) => _createSync(
+    libraryService: libraryService,
+    hostBridge: hostBridge,
+    mountController: mountController,
+    initialThemeMode: initialThemeMode,
+  );
+
+  /// Asynchronous counterpart to [AppBootstrap.create] for cold launch:
+  /// prepares the SQLite database directory, WAL mode, and schema off the UI
+  /// isolate via [Isolate.run] before opening the live connection, so the
+  /// first frame never blocks on filesystem or SQLite work.
+  static Future<AppBootstrap> createAsync({
+    DriveLibraryService? libraryService,
+    HostPlatformBridge? hostBridge,
+    MountController? mountController,
+    ThemeMode? initialThemeMode,
+  }) async {
+    Object? preflightError;
+    if (libraryService == null) {
+      final dbPath = _defaultLibraryDbPath();
+      try {
+        await Isolate.run(() {
+          final db = openLibraryDatabase(dbPath);
+          try {
+            ensureLibrarySchema(db);
+          } finally {
+            db.close();
+          }
+        });
+      } on Object catch (e) {
+        preflightError = e;
+        AppLogger.instance.error(
+          'DriveGlassApp',
+          'Library database preflight failed',
+          e,
+        );
+      }
+    }
+    return _createSync(
+      libraryService: libraryService,
+      hostBridge: hostBridge,
+      mountController: mountController,
+      initialThemeMode: initialThemeMode,
+      preflightError: preflightError,
+    );
+  }
+
+  static String _defaultLibraryDbPath() => p.join(
+    requireHomeDir(),
+    'Library',
+    'Application Support',
+    'DriveGallery',
+    'library.db',
+  );
+
+  static AppBootstrap _createSync({
+    DriveLibraryService? libraryService,
+    HostPlatformBridge? hostBridge,
+    MountController? mountController,
+    ThemeMode? initialThemeMode,
+    Object? preflightError,
   }) {
     final ownsLibraryService = libraryService == null;
     final lib = libraryService ?? createDriveLibraryService();
@@ -134,7 +196,7 @@ class AppBootstrap {
 
     // Real DB, rc socket and pmset only for the real app; injected services
     // (tests) get an in-memory centre on the legacy downloader path.
-    Object? dbError;
+    Object? dbError = preflightError;
     Database? taskDb;
     RcloneRcClient? rc;
     if (ownsLibraryService) {
@@ -142,23 +204,17 @@ class AppBootstrap {
         rc = RcloneRcClient(mount.rcSocketPath);
       }
       // A locked or corrupt DB falls back to the in-memory task centre.
-      try {
-        taskDb = openLibraryDatabase(
-          p.join(
-            requireHomeDir(),
-            'Library',
-            'Application Support',
-            'DriveGallery',
-            'library.db',
-          ),
-        );
-      } catch (e) {
-        dbError = e;
-        AppLogger.instance.error(
-          'DriveGlassApp',
-          'Library database open failed',
-          e,
-        );
+      if (dbError == null) {
+        try {
+          taskDb = openLibraryDatabase(_defaultLibraryDbPath());
+        } catch (e) {
+          dbError = e;
+          AppLogger.instance.error(
+            'DriveGlassApp',
+            'Library database open failed',
+            e,
+          );
+        }
       }
     }
 
@@ -316,6 +372,13 @@ class AppBootstrap {
   final NetworkWatch? _netWatch;
 
   void Function(String fileId)? get requestThumbnail => _requestThumbnail;
+
+  /// Gates background polling ([PowerSource], [NetworkPathSource]) on host
+  /// window activity.
+  void setWindowActive(bool active) {
+    _power?.setWindowActive(active);
+    _netPath?.setWindowActive(active);
+  }
 
   /// One read-only Drive call through rclone's own network path and auth.
   static Future<void> _probeRemote(

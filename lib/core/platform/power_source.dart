@@ -19,28 +19,62 @@ class PowerSource {
   final Duration interval;
   Timer? _timer;
   bool? _last;
+  void Function(bool onBattery)? _onChange;
+  bool _started = false;
+  bool _disposed = false;
+  bool _windowActive = true;
 
   /// Polls now and every [interval]; calls [onChange] when the state changes.
   void start(void Function(bool onBattery) onChange) {
+    _onChange = onChange;
+    _started = true;
     _timer?.cancel();
-    Future<void> poll() async {
-      final String out;
-      try {
-        out = await _read();
-      } on Object {
-        return; // pmset missing or failed: keep the last known state.
-      }
-      final v = parsePmsetOnBattery(out);
-      if (v == null || v == _last || _timer == null) return;
-      _last = v;
-      onChange(v);
+    _timer = null;
+    if (_windowActive) {
+      _startTimerAndPoll();
     }
+  }
 
-    _timer = Timer.periodic(interval, (_) => unawaited(poll()));
-    unawaited(poll());
+  /// Gates periodic polling on window activity.
+  ///
+  /// When [active] becomes `false`, periodic polling is paused. When [active]
+  /// becomes `true` after having started, polling resumes with an immediate
+  /// refresh.
+  void setWindowActive(bool active) {
+    if (_windowActive == active) return;
+    _windowActive = active;
+    if (!_started || _disposed) return;
+    if (!active) {
+      _timer?.cancel();
+      _timer = null;
+    } else {
+      _startTimerAndPoll();
+    }
+  }
+
+  void _startTimerAndPoll() {
+    _timer?.cancel();
+    _timer = Timer.periodic(interval, (_) => unawaited(_poll()));
+    unawaited(_poll());
+  }
+
+  Future<void> _poll() async {
+    final String out;
+    try {
+      out = await _read();
+    } on Object {
+      return; // pmset missing or failed: keep the last known state.
+    }
+    final v = parsePmsetOnBattery(out);
+    if (v == null || v == _last || !_started || _disposed) return;
+    _last = v;
+    _onChange?.call(v);
   }
 
   void dispose() {
+    _disposed = true;
+    _started = false;
+    _onChange = null;
     _timer?.cancel();
     _timer = null;
   }

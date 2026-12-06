@@ -193,6 +193,7 @@ class ThumbnailQualityRunner implements TaskRunner {
         // Revalidate ownership right before the synchronous commit so a custom
         // thumbnail chosen while frame sampling ran is never overwritten by a
         // background quality scan.
+        await _flushFile(tmpFile);
         // The guard, the lock, then the file, in one write transaction, as
         // the picker does: a failed lock write leaves the old JPEG untouched.
         final committed = withSqliteBusyRetry(
@@ -579,6 +580,7 @@ class ThumbnailQualityService {
         _deleteIfExists(tmpFile);
         return null;
       }
+      await _flushFile(tmpFile);
       // The lock, then the file, in one write transaction: a download in
       // any isolate checks the lock and renames under the same write lock,
       // and a lock write that fails leaves the old JPEG untouched.
@@ -683,6 +685,15 @@ Future<void> _syncCustomThumbnailBestEffort(
       'ThumbnailQuality',
       'Best-effort Drive thumbnail hint sync failed for $fileId: $e',
     );
+  }
+}
+
+Future<void> _flushFile(File file) async {
+  final raf = await file.open(mode: FileMode.append);
+  try {
+    await raf.flush();
+  } finally {
+    await raf.close();
   }
 }
 
