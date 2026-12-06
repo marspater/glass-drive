@@ -375,14 +375,26 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   static func areAllURLsOnSameVolume(_ urls: [URL], as destinationURL: URL) -> Bool {
     guard !urls.isEmpty else { return false }
-    guard let destVolume = try? destinationURL.resourceValues(forKeys: [.volumeURLKey]).volume else {
+    let destVolume: URL?
+    do {
+      destVolume = try destinationURL.resourceValues(forKeys: [.volumeURLKey]).volume
+    } catch {
+      NSLog("Glass Drive: areAllURLsOnSameVolume destination resourceValues failed for %@: %@", destinationURL.path, error.localizedDescription)
+      return false
+    }
+    guard let destVolume else {
       return false
     }
     return urls.allSatisfy { url in
-      guard let srcVolume = try? url.resourceValues(forKeys: [.volumeURLKey]).volume else {
+      do {
+        guard let srcVolume = try url.resourceValues(forKeys: [.volumeURLKey]).volume else {
+          return false
+        }
+        return srcVolume == destVolume
+      } catch {
+        NSLog("Glass Drive: areAllURLsOnSameVolume source resourceValues failed for %@: %@", url.path, error.localizedDescription)
         return false
       }
-      return srcVolume == destVolume
     }
   }
 

@@ -97,8 +97,12 @@ enum ThumbnailQuality {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.usesLanguageCorrection = false
-    guard (try? VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])) != nil
-    else { return false }
+    do {
+      try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
+    } catch {
+      NSLog("Glass Drive: isIntroCard Vision request failed: %@", error.localizedDescription)
+      return false
+    }
 
     let marker = #"(https?://|www\.|\.(com|org|net|to|tv|xxx|co|io)\b|copyright|all rights reserved|©|presents\b|unauthori[sz]ed|2257)"#
     var textArea = 0.0
@@ -503,9 +507,14 @@ enum ThumbnailQuality {
         let targetSec = clamp(durationSeconds * pos, 0.0, max(0.0, durationSeconds - 0.01))
         let requestedTime = CMTime(seconds: targetSec, preferredTimescale: 600)
         var actualTime = CMTime.zero
-        guard let cgImage = (try? generator.copyCGImage(at: requestedTime, actualTime: &actualTime))
-          ?? decodeKeyframe(asset: asset, at: requestedTime, actualTime: &actualTime)
-        else {
+        var cgImage: CGImage?
+        do {
+          cgImage = try generator.copyCGImage(at: requestedTime, actualTime: &actualTime)
+        } catch {
+          NSLog("Glass Drive: sampleVideoFrames copyCGImage failed at %.2fs: %@", targetSec, error.localizedDescription)
+          cgImage = decodeKeyframe(asset: asset, at: requestedTime, actualTime: &actualTime)
+        }
+        guard let cgImage else {
           continue
         }
         let scored = score(cgImage: cgImage)
@@ -575,8 +584,14 @@ enum ThumbnailQuality {
       generator.requestedTimeToleranceAfter = tolerance
 
       var actualTime = CMTime.zero
-      guard let cgImage = (try? generator.copyCGImage(at: requestedTime, actualTime: &actualTime))
-              ?? decodeKeyframe(asset: asset, at: requestedTime, actualTime: &actualTime),
+      var cgImage: CGImage?
+      do {
+        cgImage = try generator.copyCGImage(at: requestedTime, actualTime: &actualTime)
+      } catch {
+        NSLog("Glass Drive: extractSingleFrame copyCGImage failed at %dms: %@", timestampMs, error.localizedDescription)
+        cgImage = decodeKeyframe(asset: asset, at: requestedTime, actualTime: &actualTime)
+      }
+      guard let cgImage,
             writeJPEG(cgImage: cgImage, toPath: destPath)
       else {
         return nil
@@ -607,8 +622,14 @@ enum ThumbnailQuality {
     at time: CMTime,
     actualTime: inout CMTime
   ) -> CGImage? {
-    guard let track = asset.tracks(withMediaType: .video).first,
-          let reader = try? AVAssetReader(asset: asset) else { return nil }
+    guard let track = asset.tracks(withMediaType: .video).first else { return nil }
+    let reader: AVAssetReader
+    do {
+      reader = try AVAssetReader(asset: asset)
+    } catch {
+      NSLog("Glass Drive: decodeKeyframe AVAssetReader init failed: %@", error.localizedDescription)
+      return nil
+    }
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
     output.alwaysCopiesSampleData = false
     guard reader.canAdd(output) else { return nil }

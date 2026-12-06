@@ -754,4 +754,31 @@ struct RunnerTests {
     #expect(HostBridgePlugin.atomicWriteBytes(v2, to: targetURL.path, trashExisting: false))
     #expect(try Data(contentsOf: targetURL) == v2)
   }
+
+  @Test func contextMenuUsesPrecomputedExistingAppPaths() {
+    let target = MenuSelectionTarget()
+    let apps: [[String: Any]] = [
+      ["name": "App One", "path": "/Applications/FakeOne.app", "isDefault": true],
+      ["name": "App Two", "path": "/Applications/FakeTwo.app", "isDefault": false],
+    ]
+    let menu = HostBridgePlugin.buildContextMenu(
+      items: [["id": "openWith", "title": "Open With", "enabled": true]],
+      openWithApps: apps,
+      target: target,
+      existingAppPaths: Set(["/Applications/FakeOne.app"])
+    )
+    let openWithItem = menu.items.first
+    let submenuItems = openWithItem?.submenu?.items.filter { !$0.isSeparatorItem } ?? []
+    #expect(submenuItems.count == 2)
+    #expect(submenuItems.first?.isEnabled == true)
+    #expect(submenuItems.last?.isEnabled == false)
+  }
+
+  @Test func sameVolumeCheckReturnsFalseForMissingURLs() {
+    let missingSrc = URL(fileURLWithPath: "/nonexistent/glass_drive_missing_src_\(UUID().uuidString)")
+    let missingDest = URL(fileURLWithPath: "/nonexistent/glass_drive_missing_dest_\(UUID().uuidString)")
+    let tempDir = FileManager.default.temporaryDirectory
+    #expect(!MainFlutterWindow.areAllURLsOnSameVolume([missingSrc], as: tempDir))
+    #expect(!MainFlutterWindow.areAllURLsOnSameVolume([tempDir], as: missingDest))
+  }
 }
