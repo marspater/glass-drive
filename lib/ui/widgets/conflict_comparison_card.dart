@@ -353,10 +353,7 @@ class _ConflictThumbnail extends StatelessWidget {
     final palette = DriveGlassPalette.of(context);
     final imagePath =
         side.thumbnailPath ?? (_isImageName(fileName) ? side.localPath : null);
-    final hasFileImage =
-        imagePath != null &&
-        imagePath.isNotEmpty &&
-        File(imagePath).existsSync();
+    final hasFileImage = imagePath != null && imagePath.isNotEmpty;
 
     return Container(
       width: 44,
