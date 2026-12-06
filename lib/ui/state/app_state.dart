@@ -844,8 +844,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     } on FlutterError {
       // Plain unit tests run without a widgets binding.
-    } catch (_) {
+    } catch (e) {
       // Safe fallback when invoked without a WidgetsBinding in pure unit tests.
+      AppLogger.instance.info(
+        'GalleryController',
+        'Skipping WidgetsBinding observer setup: $e',
+      );
     }
     _accentP3Sub = hostBridge.accentColorP3Changes.listen((p3) {
       _applyAccentColor(colorFromP3Data(p3));
@@ -2586,8 +2590,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         if (apps.isNotEmpty) {
           _openWithByExt[ext] = apps;
         }
-      } catch (_) {
+      } catch (e) {
         // Best-effort warmup.
+        AppLogger.instance.warn(
+          'GalleryController',
+          'Failed to prewarm Open With apps for $ext',
+          e,
+        );
       }
     }
   }
@@ -2633,7 +2642,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         if (_disposed) return const <OpenWithApp>[];
         if (apps.isNotEmpty) _openWithByExt[cacheKey] = apps;
         return apps;
-      } catch (_) {
+      } catch (e) {
+        AppLogger.instance.warn(
+          'GalleryController',
+          'Failed to resolve Open With apps for ${file.name}',
+          e,
+        );
         return const <OpenWithApp>[];
       } finally {
         final _ = _openWithInFlight.remove(cacheKey);
@@ -4401,8 +4415,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         try {
           PaintingBinding.instance.imageCache.clear();
           PaintingBinding.instance.imageCache.clearLiveImages();
-        } catch (_) {
+        } catch (e) {
           // Headless tests without an initialized PaintingBinding.
+          AppLogger.instance.info(
+            'GalleryController',
+            'Skipping imageCache clear: $e',
+          );
         }
       }
       await Future.wait<void>(<Future<void>>[
@@ -4577,7 +4595,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       return null;
     }
     if (path == null || _disposed) return null;
-    final stat = File(path).statSync();
+    final stat = await File(path).stat();
+    if (_disposed) return null;
     // The native picker hands back the original JPEG (any of its extensions)
     // or a transcoded `.jpg`; setCustomThumbnail refuses non-JPEG bytes.
     const types = <String>{'.jpg', '.jpeg', '.jpe', '.png'};
@@ -4767,8 +4786,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (_observerRegistered) {
       try {
         WidgetsBinding.instance.removeObserver(this);
-      } catch (_) {
+      } catch (e) {
         // Ignore if binding is unavailable.
+        AppLogger.instance.info(
+          'GalleryController',
+          'Skipping WidgetsBinding observer removal: $e',
+        );
       }
       _observerRegistered = false;
     }

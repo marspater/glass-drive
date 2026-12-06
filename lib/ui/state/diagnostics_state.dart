@@ -50,7 +50,11 @@ Future<String> readLogTail(String path) async {
         .openRead(start)
         .transform(const Utf8Decoder(allowMalformed: true))
         .join();
-  } on Object {
+  } on Object catch (e) {
+    AppLogger.instance.info(
+      'DiagnosticsState',
+      'Could not read log tail at $path: $e',
+    );
     return '';
   }
 }
@@ -129,7 +133,8 @@ class DiagnosticsState extends ChangeNotifier {
   }
 
   Future<void> _refreshLocalOnce() async {
-    _set(() => config = _configCheck());
+    final cfg = await _configCheck();
+    _set(() => config = cfg);
     final rc = _c.diagnostics?.rc;
     final mounted = _c.mountStatus?.mounted;
     if (rc == null) {
@@ -170,10 +175,10 @@ class DiagnosticsState extends ChangeNotifier {
     }
   }
 
-  Map<String, Object?> _configCheck() {
+  Future<Map<String, Object?>> _configCheck() async {
     final path = _c.backendSettings.rcloneConfigPath;
     try {
-      final st = File(path).statSync();
+      final st = await File(path).stat();
       if (st.type == FileSystemEntityType.notFound) {
         return {'status': 'rclone.conf not found'};
       }
@@ -190,7 +195,12 @@ class DiagnosticsState extends ChangeNotifier {
             : 'rclone.conf is not mode 600; it holds your Drive token '
                   '(run chmod 600 yourself, the app never changes it)'),
       };
-    } on FileSystemException {
+    } on FileSystemException catch (e) {
+      AppLogger.instance.warn(
+        'DiagnosticsState',
+        'Failed to stat rclone.conf at $path',
+        e,
+      );
       return {'status': 'rclone.conf unreadable'};
     }
   }

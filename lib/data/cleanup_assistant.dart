@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import 'duplicate_finder.dart';
 import 'library_database.dart';
@@ -18,12 +19,12 @@ class CleanupAssistant {
   final Database _db;
   final String thumbsDirPath;
 
-  CleanupReport buildReport({
+  Future<CleanupReport> buildReport({
     int vfsCacheBytes = 0,
     int topInformationalLimit = 20,
-  }) {
+  }) async {
     final sw = Stopwatch()..start();
-    return withSqliteBusyRetry(() {
+    final dbData = withSqliteBusyRetry(() {
       final lastSyncRows = _db.select(
         "SELECT value FROM meta WHERE key = 'last_sync'",
       );
@@ -43,7 +44,9 @@ class CleanupAssistant {
       final driveTrashCount = (trashRow['cnt'] as int?) ?? 0;
       final driveTrashBytes = (trashRow['bytes'] as int?) ?? 0;
 
-      final thumbStats = _scanThumbnails();
+      final liveIds = <String>{
+        for (final r in _db.select('SELECT id FROM files')) r['id'] as String,
+      };
 
       final largestFiles = _queryTopFiles(
         orderBy: 'f.size DESC, f.name COLLATE NOCASE ASC',
@@ -57,189 +60,210 @@ class CleanupAssistant {
         limit: topInformationalLimit,
       );
 
-      final suggestions = <CleanupSuggestion>[];
-
-      final confirmed = duplicates.groups
-          .where(
-            (g) =>
-                g.confidence == DuplicateConfidence.confirmedIdentical &&
-                g.checksumVerified,
-          )
-          .toList();
-      final confirmedBytes = confirmed.fold<int>(
-        0,
-        (sum, g) => sum + g.reclaimableBytes,
-      );
-      if (duplicates.groups.isNotEmpty) {
-        final removable = <CleanupItemRef>[];
-        final ids = <String>[];
-        for (final g in confirmed) {
-          for (final f in g.removableFiles) {
-            ids.add(f.id);
-            removable.add(_fileRef(f));
-          }
-        }
-        suggestions.add(
-          CleanupSuggestion(
-            id: 'cleanup_duplicates',
-            category: CleanupCategory.duplicates,
-            title: 'Duplicate files (${duplicates.groups.length} groups)',
-            reason:
-                '${duplicates.confirmedCount} confirmed identical, '
-                '${duplicates.probableCount} probable, '
-                '${duplicates.visuallySimilarCount} visually similar. '
-                'Only confirmed identical non-keepers are eligible for cleanup.',
-            reclaimableBytes: confirmedBytes,
-            totalBytes: confirmedBytes,
-            itemCount: removable.length,
-            isInformationalOnly: removable.isEmpty,
-            canMoveToTrash: removable.isNotEmpty,
-            targetFileIds: ids,
-            targetItems: removable,
-          ),
-        );
-      }
-
-      if (emptyFolders.isNotEmpty) {
-        suggestions.add(
-          CleanupSuggestion(
-            id: 'cleanup_empty_folders',
-            category: CleanupCategory.emptyFolders,
-            title: 'Empty folders (${emptyFolders.length})',
-            reason: 'These folders contain no indexed files or subfolders.',
-            reclaimableBytes: 0,
-            totalBytes: 0,
-            itemCount: emptyFolders.length,
-            isInformationalOnly: false,
-            canMoveToTrash: true,
-            targetFileIds: <String>[for (final f in emptyFolders) f.id],
-            targetItems: <CleanupItemRef>[
-              for (final f in emptyFolders)
-                CleanupItemRef(
-                  id: f.id,
-                  name: f.name,
-                  relPath: f.relPath,
-                  size: 0,
-                  modifiedTime: '',
-                  mimeType: 'application/vnd.google-apps.folder',
-                  isFolder: true,
-                ),
-            ],
-          ),
-        );
-      }
-
-      if (vfsCacheBytes > 0) {
-        suggestions.add(
-          CleanupSuggestion(
-            id: 'cleanup_vfs_cache',
-            category: CleanupCategory.rcloneVfsCache,
-            title: 'rclone VFS streaming cache',
-            reason: 'Local cached video chunks on your Mac. Clearing re-downloads only when replayed.',
-            reclaimableBytes: vfsCacheBytes,
-            totalBytes: vfsCacheBytes,
-            itemCount: 1,
-            isInformationalOnly: false,
-            canClearLocalCache: true,
-          ),
-        );
-      }
-
-      if (thumbStats.totalBytes > 0 || thumbStats.totalFiles > 0) {
-        final orphanNote = thumbStats.orphanedFiles > 0
-            ? ' (${thumbStats.orphanedFiles} orphaned from deleted files)'
-            : '';
-        suggestions.add(
-          CleanupSuggestion(
-            id: 'cleanup_thumb_cache',
-            category: CleanupCategory.thumbnailCache,
-            title: 'Local thumbnail cache (${thumbStats.totalFiles} files)',
-            reason:
-                'Cached JPEG thumbnails on disk$orphanNote. Missing thumbnails re-fetch on demand.',
-            reclaimableBytes: thumbStats.totalBytes,
-            totalBytes: thumbStats.totalBytes,
-            itemCount: thumbStats.totalFiles,
-            isInformationalOnly: false,
-            canClearLocalCache: true,
-          ),
-        );
-      }
-
-      if (driveTrashCount > 0 || driveTrashBytes > 0) {
-        suggestions.add(
-          CleanupSuggestion(
-            id: 'cleanup_drive_trash',
-            category: CleanupCategory.driveTrash,
-            title: 'Google Drive Trash ($driveTrashCount items)',
-            reason: 'Trashed items still count toward Drive quota until permanently emptied in Google Drive.',
-            reclaimableBytes: 0,
-            totalBytes: driveTrashBytes,
-            itemCount: driveTrashCount,
-            isInformationalOnly: true,
-          ),
-        );
-      }
-
-      if (largestFiles.isNotEmpty) {
-        final totalLarge = largestFiles.fold<int>(0, (s, f) => s + f.size);
-        suggestions.add(
-          CleanupSuggestion(
-            id: 'info_largest_files',
-            category: CleanupCategory.largestFiles,
-            title: 'Largest files (top ${largestFiles.length})',
-            reason: 'Informational overview of your largest files. Never recommended for automatic removal.',
-            reclaimableBytes: 0,
-            totalBytes: totalLarge,
-            itemCount: largestFiles.length,
-            isInformationalOnly: true,
-            targetItems: <CleanupItemRef>[
-              for (final f in largestFiles) _fileRef(f),
-            ],
-          ),
-        );
-      }
-
-      if (oldestFiles.isNotEmpty) {
-        final totalOld = oldestFiles.fold<int>(0, (s, f) => s + f.size);
-        suggestions.add(
-          CleanupSuggestion(
-            id: 'info_oldest_files',
-            category: CleanupCategory.oldestFiles,
-            title: 'Oldest files (top ${oldestFiles.length})',
-            reason: 'Informational overview of your oldest indexed files. Never recommended for automatic removal.',
-            reclaimableBytes: 0,
-            totalBytes: totalOld,
-            itemCount: oldestFiles.length,
-            isInformationalOnly: true,
-            targetItems: <CleanupItemRef>[
-              for (final f in oldestFiles) _fileRef(f),
-            ],
-          ),
-        );
-      }
-
-      final totalReclaimable =
-          confirmedBytes + vfsCacheBytes + thumbStats.totalBytes;
-
-      sw.stop();
-      return CleanupReport(
-        suggestions: suggestions,
+      return (
+        lastSync: lastSync,
         duplicates: duplicates,
         emptyFolders: emptyFolders,
-        driveTrashBytes: driveTrashBytes,
         driveTrashCount: driveTrashCount,
-        vfsCacheBytes: vfsCacheBytes,
-        thumbnailCacheBytes: thumbStats.totalBytes,
-        thumbnailCacheFiles: thumbStats.totalFiles,
-        orphanedThumbnailBytes: thumbStats.orphanedBytes,
-        orphanedThumbnailFiles: thumbStats.orphanedFiles,
+        driveTrashBytes: driveTrashBytes,
+        liveIds: liveIds,
         largestFiles: largestFiles,
         oldestFiles: oldestFiles,
-        totalReclaimableBytes: totalReclaimable,
-        lastSync: lastSync,
-        elapsedMs: sw.elapsedMilliseconds,
       );
     });
+
+    final lastSync = dbData.lastSync;
+    final duplicates = dbData.duplicates;
+    final emptyFolders = dbData.emptyFolders;
+    final driveTrashCount = dbData.driveTrashCount;
+    final driveTrashBytes = dbData.driveTrashBytes;
+    final largestFiles = dbData.largestFiles;
+    final oldestFiles = dbData.oldestFiles;
+
+    final thumbStats = await _scanThumbnails(dbData.liveIds);
+
+    final suggestions = <CleanupSuggestion>[];
+
+    final confirmed = duplicates.groups
+        .where(
+          (g) =>
+              g.confidence == DuplicateConfidence.confirmedIdentical &&
+              g.checksumVerified,
+        )
+        .toList();
+    final confirmedBytes = confirmed.fold<int>(
+      0,
+      (sum, g) => sum + g.reclaimableBytes,
+    );
+    if (duplicates.groups.isNotEmpty) {
+      final removable = <CleanupItemRef>[];
+      final ids = <String>[];
+      for (final g in confirmed) {
+        for (final f in g.removableFiles) {
+          ids.add(f.id);
+          removable.add(_fileRef(f));
+        }
+      }
+      suggestions.add(
+        CleanupSuggestion(
+          id: 'cleanup_duplicates',
+          category: CleanupCategory.duplicates,
+          title: 'Duplicate files (${duplicates.groups.length} groups)',
+          reason:
+              '${duplicates.confirmedCount} confirmed identical, '
+              '${duplicates.probableCount} probable, '
+              '${duplicates.visuallySimilarCount} visually similar. '
+              'Only confirmed identical non-keepers are eligible for cleanup.',
+          reclaimableBytes: confirmedBytes,
+          totalBytes: confirmedBytes,
+          itemCount: removable.length,
+          isInformationalOnly: removable.isEmpty,
+          canMoveToTrash: removable.isNotEmpty,
+          targetFileIds: ids,
+          targetItems: removable,
+        ),
+      );
+    }
+
+    if (emptyFolders.isNotEmpty) {
+      suggestions.add(
+        CleanupSuggestion(
+          id: 'cleanup_empty_folders',
+          category: CleanupCategory.emptyFolders,
+          title: 'Empty folders (${emptyFolders.length})',
+          reason: 'These folders contain no indexed files or subfolders.',
+          reclaimableBytes: 0,
+          totalBytes: 0,
+          itemCount: emptyFolders.length,
+          isInformationalOnly: false,
+          canMoveToTrash: true,
+          targetFileIds: <String>[for (final f in emptyFolders) f.id],
+          targetItems: <CleanupItemRef>[
+            for (final f in emptyFolders)
+              CleanupItemRef(
+                id: f.id,
+                name: f.name,
+                relPath: f.relPath,
+                size: 0,
+                modifiedTime: '',
+                mimeType: 'application/vnd.google-apps.folder',
+                isFolder: true,
+              ),
+          ],
+        ),
+      );
+    }
+
+    if (vfsCacheBytes > 0) {
+      suggestions.add(
+        CleanupSuggestion(
+          id: 'cleanup_vfs_cache',
+          category: CleanupCategory.rcloneVfsCache,
+          title: 'rclone VFS streaming cache',
+          reason: 'Local cached video chunks on your Mac. Clearing re-downloads only when replayed.',
+          reclaimableBytes: vfsCacheBytes,
+          totalBytes: vfsCacheBytes,
+          itemCount: 1,
+          isInformationalOnly: false,
+          canClearLocalCache: true,
+        ),
+      );
+    }
+
+    if (thumbStats.totalBytes > 0 || thumbStats.totalFiles > 0) {
+      final orphanNote = thumbStats.orphanedFiles > 0
+          ? ' (${thumbStats.orphanedFiles} orphaned from deleted files)'
+          : '';
+      suggestions.add(
+        CleanupSuggestion(
+          id: 'cleanup_thumb_cache',
+          category: CleanupCategory.thumbnailCache,
+          title: 'Local thumbnail cache (${thumbStats.totalFiles} files)',
+          reason:
+              'Cached JPEG thumbnails on disk$orphanNote. Missing thumbnails re-fetch on demand.',
+          reclaimableBytes: thumbStats.totalBytes,
+          totalBytes: thumbStats.totalBytes,
+          itemCount: thumbStats.totalFiles,
+          isInformationalOnly: false,
+          canClearLocalCache: true,
+        ),
+      );
+    }
+
+    if (driveTrashCount > 0 || driveTrashBytes > 0) {
+      suggestions.add(
+        CleanupSuggestion(
+          id: 'cleanup_drive_trash',
+          category: CleanupCategory.driveTrash,
+          title: 'Google Drive Trash ($driveTrashCount items)',
+          reason: 'Trashed items still count toward Drive quota until permanently emptied in Google Drive.',
+          reclaimableBytes: 0,
+          totalBytes: driveTrashBytes,
+          itemCount: driveTrashCount,
+          isInformationalOnly: true,
+        ),
+      );
+    }
+
+    if (largestFiles.isNotEmpty) {
+      final totalLarge = largestFiles.fold<int>(0, (s, f) => s + f.size);
+      suggestions.add(
+        CleanupSuggestion(
+          id: 'info_largest_files',
+          category: CleanupCategory.largestFiles,
+          title: 'Largest files (top ${largestFiles.length})',
+          reason: 'Informational overview of your largest files. Never recommended for automatic removal.',
+          reclaimableBytes: 0,
+          totalBytes: totalLarge,
+          itemCount: largestFiles.length,
+          isInformationalOnly: true,
+          targetItems: <CleanupItemRef>[
+            for (final f in largestFiles) _fileRef(f),
+          ],
+        ),
+      );
+    }
+
+    if (oldestFiles.isNotEmpty) {
+      final totalOld = oldestFiles.fold<int>(0, (s, f) => s + f.size);
+      suggestions.add(
+        CleanupSuggestion(
+          id: 'info_oldest_files',
+          category: CleanupCategory.oldestFiles,
+          title: 'Oldest files (top ${oldestFiles.length})',
+          reason: 'Informational overview of your oldest indexed files. Never recommended for automatic removal.',
+          reclaimableBytes: 0,
+          totalBytes: totalOld,
+          itemCount: oldestFiles.length,
+          isInformationalOnly: true,
+          targetItems: <CleanupItemRef>[
+            for (final f in oldestFiles) _fileRef(f),
+          ],
+        ),
+      );
+    }
+
+    final totalReclaimable =
+        confirmedBytes + vfsCacheBytes + thumbStats.totalBytes;
+
+    sw.stop();
+    return CleanupReport(
+      suggestions: suggestions,
+      duplicates: duplicates,
+      emptyFolders: emptyFolders,
+      driveTrashBytes: driveTrashBytes,
+      driveTrashCount: driveTrashCount,
+      vfsCacheBytes: vfsCacheBytes,
+      thumbnailCacheBytes: thumbStats.totalBytes,
+      thumbnailCacheFiles: thumbStats.totalFiles,
+      orphanedThumbnailBytes: thumbStats.orphanedBytes,
+      orphanedThumbnailFiles: thumbStats.orphanedFiles,
+      largestFiles: largestFiles,
+      oldestFiles: oldestFiles,
+      totalReclaimableBytes: totalReclaimable,
+      lastSync: lastSync,
+      elapsedMs: sw.elapsedMilliseconds,
+    );
   }
 
   /// Safely deletes cached `.jpg` files inside [thumbsDirPath].
@@ -247,10 +271,10 @@ class CleanupAssistant {
   /// When [orphanedOnly] is true, deletes only `.jpg` files whose file ID is
   /// no longer present in `files`. Never deletes Drive data or `file_local`
   /// ratings/tags/last_opened.
-  int clearThumbnailCache({bool orphanedOnly = false}) {
+  Future<int> clearThumbnailCache({bool orphanedOnly = false}) async {
     if (thumbsDirPath.isEmpty) return 0;
     final dir = Directory(thumbsDirPath);
-    if (!dir.existsSync()) return 0;
+    if (!await dir.exists()) return 0;
 
     final liveIds = withSqliteBusyRetry(
       () => <String>{
@@ -260,7 +284,7 @@ class CleanupAssistant {
     var freed = 0;
     final candidates = <(File, String, bool)>[];
     try {
-      for (final entity in dir.listSync(followLinks: false)) {
+      await for (final entity in dir.list(followLinks: false)) {
         if (entity is! File) continue;
         final name = p.basename(entity.path);
         if (name.startsWith('.') || !name.endsWith('.jpg')) continue;
@@ -269,8 +293,13 @@ class CleanupAssistant {
         if (orphanedOnly && !isOrphan) continue;
         candidates.add((entity, fileId, isOrphan));
       }
-    } on FileSystemException {
+    } on FileSystemException catch (e) {
       // Process any files enumerated before the directory became unavailable.
+      AppLogger.instance.warn(
+        'CleanupAssistant',
+        'Failed to list thumbnail directory $thumbsDirPath',
+        e,
+      );
     }
 
     for (final (file, fileId, isOrphan) in candidates) {
@@ -286,11 +315,16 @@ class CleanupAssistant {
         );
       }
       try {
-        final len = file.lengthSync();
-        file.deleteSync();
+        final len = await file.length();
+        await file.delete();
         freed += len;
-      } on FileSystemException {
+      } on FileSystemException catch (e) {
         // A retained JPEG can be reused or refreshed on the next fetch.
+        AppLogger.instance.warn(
+          'CleanupAssistant',
+          'Failed to delete cached thumbnail ${file.path}',
+          e,
+        );
       }
     }
     return freed;
@@ -335,19 +369,17 @@ class CleanupAssistant {
     ];
   }
 
-  ({int totalFiles, int totalBytes, int orphanedFiles, int orphanedBytes})
-  _scanThumbnails() {
+  Future<
+    ({int totalFiles, int totalBytes, int orphanedFiles, int orphanedBytes})
+  >
+  _scanThumbnails(Set<String> liveIds) async {
     if (thumbsDirPath.isEmpty) {
       return (totalFiles: 0, totalBytes: 0, orphanedFiles: 0, orphanedBytes: 0);
     }
     final dir = Directory(thumbsDirPath);
-    if (!dir.existsSync()) {
+    if (!await dir.exists()) {
       return (totalFiles: 0, totalBytes: 0, orphanedFiles: 0, orphanedBytes: 0);
     }
-
-    final liveIds = <String>{
-      for (final r in _db.select('SELECT id FROM files')) r['id'] as String,
-    };
 
     var totalFiles = 0;
     var totalBytes = 0;
@@ -355,15 +387,20 @@ class CleanupAssistant {
     var orphanedBytes = 0;
 
     try {
-      for (final entity in dir.listSync(followLinks: false)) {
+      await for (final entity in dir.list(followLinks: false)) {
         if (entity is! File) continue;
         final name = p.basename(entity.path);
         if (name.startsWith('.') || !name.endsWith('.jpg')) continue;
         final fileId = name.substring(0, name.length - 4);
         var len = 0;
         try {
-          len = entity.lengthSync();
-        } on FileSystemException {
+          len = await entity.length();
+        } on FileSystemException catch (e) {
+          AppLogger.instance.warn(
+            'CleanupAssistant',
+            'Failed to stat cached thumbnail ${entity.path}',
+            e,
+          );
           continue;
         }
         totalFiles++;
@@ -373,8 +410,12 @@ class CleanupAssistant {
           orphanedBytes += len;
         }
       }
-    } on FileSystemException {
-      // Ignore directory scan errors.
+    } on FileSystemException catch (e) {
+      AppLogger.instance.warn(
+        'CleanupAssistant',
+        'Failed to scan thumbnail directory $thumbsDirPath',
+        e,
+      );
     }
 
     return (
