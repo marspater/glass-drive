@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/tasks/task_models.dart';
 import 'drive_rate_gate.dart';
 import 'task_store.dart';
@@ -557,7 +558,16 @@ class TaskCentre extends ChangeNotifier {
     run.stopAs = as;
     final runner = _runners[t.kind];
     if (runner != null) {
-      unawaited(runner.cancel(t).catchError((Object _) {}));
+      unawaited(
+        runner.cancel(t).catchError((Object e, StackTrace st) {
+          AppLogger.instance.error(
+            'TaskCentre',
+            'Failed to cancel task ${t.id} (${t.kind})',
+            e,
+            st,
+          );
+        }),
+      );
     }
     _changed();
   }
@@ -567,7 +577,12 @@ class TaskCentre extends ChangeNotifier {
     TaskState s;
     try {
       s = runner == null ? TaskState.paused : await runner.reattach(t);
-    } catch (_) {
+    } catch (e) {
+      AppLogger.instance.warn(
+        'TaskCentre',
+        'Failed to reattach task ${t.id} (${t.kind})',
+        e,
+      );
       s = TaskState.paused;
     }
     switch (s) {

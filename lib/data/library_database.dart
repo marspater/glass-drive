@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import 'index_writer.dart' as iw;
 import 'migrations.dart';
@@ -171,6 +172,9 @@ bool needsFuzzy(FileQuery query) {
 }
 
 /// Counts the `.jpg` thumbnails in [dirPath] and their total size.
+///
+/// Synchronous; call from a background isolate (e.g. [Isolate.run]) or use
+/// [scanThumbsDirAsync] from the UI isolate.
 ({int files, int bytes}) scanThumbsDir(String dirPath) {
   var files = 0;
   var bytes = 0;
@@ -184,14 +188,58 @@ bool needsFuzzy(FileQuery query) {
             files++;
             try {
               bytes += entity.lengthSync();
-            } on FileSystemException {
-              // Ignore transient file stat error.
+            } on FileSystemException catch (e) {
+              AppLogger.instance.warn(
+                'LibraryDatabase',
+                'Failed to stat thumbnail ${entity.path}',
+                e,
+              );
             }
           }
         }
       }
-    } on FileSystemException {
-      // Ignore directory scan error.
+    } on FileSystemException catch (e) {
+      AppLogger.instance.warn(
+        'LibraryDatabase',
+        'Failed to scan thumbnails directory $dirPath',
+        e,
+      );
+    }
+  }
+  return (files: files, bytes: bytes);
+}
+
+/// Counts the `.jpg` thumbnails in [dirPath] and their total size off the UI
+/// isolate.
+Future<({int files, int bytes})> scanThumbsDirAsync(String dirPath) async {
+  var files = 0;
+  var bytes = 0;
+  final dir = Directory(dirPath);
+  if (await dir.exists()) {
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          final name = p.basename(entity.path);
+          if (!name.startsWith('.') && name.endsWith('.jpg')) {
+            files++;
+            try {
+              bytes += await entity.length();
+            } on FileSystemException catch (e) {
+              AppLogger.instance.warn(
+                'LibraryDatabase',
+                'Failed to stat thumbnail ${entity.path}',
+                e,
+              );
+            }
+          }
+        }
+      }
+    } on FileSystemException catch (e) {
+      AppLogger.instance.warn(
+        'LibraryDatabase',
+        'Failed to scan thumbnails directory $dirPath',
+        e,
+      );
     }
   }
   return (files: files, bytes: bytes);
@@ -1216,6 +1264,14 @@ class LibraryDatabase {
     });
   }
 
+  /// Async variant of [getLibraryStats] that scans [thumbsDirPath] off the UI
+  /// isolate via [Isolate.run].
+  Future<LibraryStats> getLibraryStatsAsync() async {
+    final dir = thumbsDirPath;
+    final scan = await Isolate.run(() => scanThumbsDir(dir));
+    return getLibraryStats(thumbScan: scan);
+  }
+
   void markFileOpened(String videoId) {
     withSqliteBusyRetry(() {
       final epochSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -1236,8 +1292,16 @@ class LibraryDatabase {
         if (decoded is List) {
           return decoded.whereType<String>().toList();
         }
-      } catch (_) {
-        // Ignore malformed JSON.
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Unexpected recent_searches JSON type: ${decoded.runtimeType}',
+        );
+      } catch (e) {
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Corrupt recent_searches JSON in meta table',
+          e,
+        );
       }
       return const <String>[];
     });
@@ -1280,8 +1344,16 @@ class LibraryDatabase {
       try {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, Object?>) return decoded;
-      } catch (_) {
-        // Ignore malformed JSON.
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Unexpected view_prefs JSON type: ${decoded.runtimeType}',
+        );
+      } catch (e) {
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Corrupt view_prefs JSON in meta table',
+          e,
+        );
       }
       return const <String, Object?>{};
     });
@@ -1399,8 +1471,16 @@ class LibraryDatabase {
         if (decoded is Map<String, dynamic>) {
           return UiPreferences.fromJson(decoded);
         }
-      } catch (_) {
-        // Ignore malformed JSON and fall back to defaults.
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Unexpected ui_preferences JSON type: ${decoded.runtimeType}',
+        );
+      } catch (e) {
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Corrupt ui_preferences JSON in meta table',
+          e,
+        );
       }
       return const UiPreferences();
     });
@@ -1633,9 +1713,19 @@ class LibraryDatabase {
       final decoded = jsonDecode(rawQuery);
       if (decoded is Map<String, dynamic>) {
         group = SmartFolderGroup.fromJson(decoded);
+      } else {
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Unexpected smart folder query JSON type for folder ${r['id']}: '
+              '${decoded.runtimeType}',
+        );
       }
-    } catch (_) {
-      // Keep empty group on malformed JSON.
+    } catch (e) {
+      AppLogger.instance.warn(
+        'LibraryDatabase',
+        'Corrupt smart folder query JSON for folder ${r['id']}',
+        e,
+      );
     }
     return SmartFolder(
       id: r['id'] as int,

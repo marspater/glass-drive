@@ -110,15 +110,37 @@ void main() {
     });
   });
 
-  test('tightenFilePermissions chmods broad files to 0600', () {
+  test('tightenFilePermissions chmods broad files to 0600', () async {
     final tmp = Directory.systemTemp.createTempSync('sec_perm');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final f = File('${tmp.path}/rclone.conf')..writeAsStringSync('x');
-    Process.runSync('/bin/chmod', ['644', f.path]);
-    expect(tightenFilePermissions(f.path), isTrue);
-    expect(f.statSync().mode & 0x1ff, 0x180); // 0600
-    expect(tightenFilePermissions(f.path), isFalse);
+    await Process.run('/bin/chmod', ['644', f.path]);
+    expect(await tightenFilePermissions(f.path), isTrue);
+    expect((await f.stat()).mode & 0x1ff, 0x180); // 0600
+    expect(await tightenFilePermissions(f.path), isFalse);
   });
+
+  test(
+    'RcloneOAuthConfig.loadFromFile reads async and tightens permissions',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('sec_load_conf');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final f = File('${tmp.path}/rclone.conf')
+        ..writeAsStringSync('''
+[gdrive]
+type = drive
+client_id = cid
+client_secret = csec
+token = {"refresh_token":"1//rt"}
+''');
+      await Process.run('/bin/chmod', ['644', f.path]);
+      final cfg = await RcloneOAuthConfig.loadFromFile(f.path);
+      expect(cfg.clientId, 'cid');
+      expect(cfg.clientSecret, 'csec');
+      expect(cfg.refreshToken, '1//rt');
+      expect((await f.stat()).mode & 0x1ff, 0x180); // 0600
+    },
+  );
 
   test('mountDirError resolves symlinks and non-existent children under symlinked parents', () {
     final tmp = Directory.systemTemp.createTempSync('sec_mount_alias');

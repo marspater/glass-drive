@@ -4,12 +4,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
+import '../core/platform/rclone_rc_client.dart';
 import '../core/tasks/task_models.dart';
 import 'drive_api_client.dart';
 import 'index_writer.dart';
 import 'library_database.dart' show withSqliteBusyRetry;
 import 'operation_journal.dart';
-import '../core/platform/rclone_rc_client.dart';
 import 'task_centre.dart';
 import 'transfer_runner.dart' show freeName;
 
@@ -925,9 +926,15 @@ class FileOperationsService extends ChangeNotifier {
     final RecoveryReport report;
     try {
       report = await _journal.recover(_drive, upTo: _upTo);
-    } catch (_) {
+    } catch (e, st) {
       final delay = Duration(
         seconds: math.min(900, 30 * (1 << math.min(_recoveryRetries++, 5))),
+      );
+      AppLogger.instance.error(
+        'FileOperationsService',
+        'Journal recovery failed; retrying in ${delay.inSeconds}s',
+        e,
+        st,
       );
       _recoveryTimer = _timer(delay, () => unawaited(recoverAtLaunch()));
       return;
@@ -1713,10 +1720,16 @@ class FileOperationsService extends ChangeNotifier {
       // so a _finish that threw is tried again.
       if (!_finishing.add(b.id)) continue;
       unawaited(
-        _finish(
-          b,
-          ids,
-        ).catchError((Object _) {}).whenComplete(() => _finishing.remove(b.id)),
+        _finish(b, ids)
+            .catchError((Object e, StackTrace st) {
+              AppLogger.instance.error(
+                'FileOperationsService',
+                'Failed to finish batch ${b.id}',
+                e,
+                st,
+              );
+            })
+            .whenComplete(() => _finishing.remove(b.id)),
       );
     }
   }
@@ -1737,11 +1750,17 @@ class FileOperationsService extends ChangeNotifier {
     _onIndexChanged();
     final rc = _rc;
     if (rc != null && b != null) {
-      // rc errors are ignored: the next sync catches the mount up anyway.
+      // rc errors are non-fatal: the next sync catches the mount up anyway.
       if (b.forget.isNotEmpty) {
         try {
           await rc.forget(dirs: [...b.forget]);
-        } catch (_) {}
+        } catch (e) {
+          AppLogger.instance.warn(
+            'FileOperationsService',
+            'rc.forget failed for batch ${b.id}',
+            e,
+          );
+        }
       }
       if (b.refresh.isNotEmpty) {
         final dirs = [...b.refresh];
@@ -1751,10 +1770,28 @@ class FileOperationsService extends ChangeNotifier {
               'dir${k == 0 ? '' : k + 1}': dirs[k],
             'recursive': 'false', // rclone rc wants a string here
           });
-        } catch (_) {}
+        } catch (e) {
+          AppLogger.instance.warn(
+            'FileOperationsService',
+            'rc vfs/refresh failed for batch ${b.id}',
+            e,
+          );
+        }
       }
     }
-    unawaited(_kickSync().then((_) {}, onError: (Object _) {}));
+    unawaited(
+      _kickSync().then(
+        (_) {},
+        onError: (Object e, StackTrace st) {
+          AppLogger.instance.error(
+            'FileOperationsService',
+            'Post-batch sync kick failed',
+            e,
+            st,
+          );
+        },
+      ),
+    );
   }
 
   /// Restores items a Replace moved to Trash whose replacement never landed.
@@ -1801,7 +1838,13 @@ class FileOperationsService extends ChangeNotifier {
         if (await _journal.execute(id, _drive.execute) == OpState.reverted) {
           throw StateError('restore refused');
         }
-      } catch (_) {
+      } catch (e, st) {
+        AppLogger.instance.error(
+          'FileOperationsService',
+          'Failed to restore replaced item ${t.fileId}',
+          e,
+          st,
+        );
         _onMessage?.call(
           'An item moved to Trash for a replace could not be restored. '
           'Check the Trash.',

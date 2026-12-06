@@ -152,6 +152,9 @@ void main() {
           ),
         ),
       );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
       await tester.pumpAndSettle();
     }
 
@@ -167,6 +170,9 @@ void main() {
       final before = versionCalls();
       rc.callGate = Completer<void>();
       await tester.tap(find.byKey(const Key('diagnostics_refresh')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
       await tester.pump();
       await tester.tap(find.byKey(const Key('diagnostics_refresh')));
       await tester.pump();

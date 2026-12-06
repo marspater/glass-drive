@@ -218,7 +218,14 @@ class DriveApiClient implements DriveItemProbe {
           // re-enters here with folder['trashed'] == true.
           try {
             await patch({'trashed': false});
-          } catch (_) {}
+          } catch (e, st) {
+            AppLogger.instance.error(
+              'DriveApiClient',
+              'Compensating restore failed for folder ${op.fileId}',
+              e,
+              st,
+            );
+          }
           rethrow;
         }
         if (hasTrashedChild) {
@@ -576,7 +583,13 @@ class DriveApiClient implements DriveItemProbe {
           }
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      AppLogger.instance.warn(
+        'DriveApiClient',
+        'Failed to parse Drive error response body (status ${r.statusCode})',
+        e,
+      );
+    }
     final s = r.statusCode;
     final rateLimited = s == 429 || (s == 403 && hasRateLimitReason);
     return DriveWriteError(

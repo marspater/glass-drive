@@ -92,8 +92,8 @@ class RcloneOAuthConfig {
       );
     }
 
-    final dynamic decoded = jsonDecode(tokenRaw);
-    if (decoded is! Map<String, dynamic>) {
+    final Object? decoded = jsonDecode(tokenRaw);
+    if (decoded is! Map<String, Object?>) {
       throw FormatException('Invalid token JSON in [$remoteName]');
     }
 
@@ -110,32 +110,37 @@ class RcloneOAuthConfig {
   }
 
   /// chmod 600 [confPath] if group/other can access it.
-  static void _tightenPermissions(String confPath) {
+  static Future<void> _tightenPermissions(String confPath) async {
     try {
-      if (tightenFilePermissions(confPath)) {
+      if (await tightenFilePermissions(confPath)) {
         AppLogger.instance.warn(
           'RcloneConfig',
           'rclone.conf was readable by others; permissions set to 0600',
         );
       }
-    } catch (_) {
+    } catch (e) {
       // Best effort; never block reading the config.
+      AppLogger.instance.warn(
+        'RcloneConfig',
+        'Could not tighten rclone.conf permissions',
+        e,
+      );
     }
   }
 
   /// Reads `[remoteName]` from [confPath] in read-only mode.
-  static RcloneOAuthConfig loadFromFile(
+  static Future<RcloneOAuthConfig> loadFromFile(
     String confPath, {
     String remoteName = 'gdrive',
-  }) {
+  }) async {
     final file = File(confPath);
-    if (!file.existsSync()) {
+    if (!await file.exists()) {
       throw ConfigMissingException('rclone.conf not found at $confPath');
     }
-    _tightenPermissions(confPath);
+    await _tightenPermissions(confPath);
     try {
       return RcloneOAuthConfig.parseIni(
-        file.readAsStringSync(),
+        await file.readAsString(),
         remoteName: remoteName,
       );
     } on FormatException catch (e) {
@@ -190,7 +195,7 @@ class GoogleTokenManager {
   }
 
   Future<String> _refresh() async {
-    final cfg = RcloneOAuthConfig.loadFromFile(
+    final cfg = await RcloneOAuthConfig.loadFromFile(
       rcloneConfPath,
       remoteName: remoteName,
     );
@@ -236,9 +241,10 @@ class GoogleTokenManager {
 }
 
 /// Sets [path] to 0600 when its mode has any group/other bits. Returns true if changed.
-bool tightenFilePermissions(String path) {
-  final mode = File(path).statSync().mode & 0x1ff;
+Future<bool> tightenFilePermissions(String path) async {
+  final stat = await File(path).stat();
+  final mode = stat.mode & 0x1ff;
   if (mode & 0x3f == 0) return false;
-  final r = Process.runSync('/bin/chmod', <String>['600', path]);
+  final r = await Process.run('/bin/chmod', <String>['600', path]);
   return r.exitCode == 0;
 }
