@@ -264,7 +264,11 @@ struct RunnerTests {
     #expect(writer.status == .completed)
   }
 
-  @Test func scoreThumbnailFlagsBlackFlatAndBlurryAsBadAndTexturedAsGood() throws {
+  @Test func scoreThumbnailFlagsBlackFlatAndBlurryAsBadAndTexturedAsGood() async throws {
+    await withCheckedContinuation { done in
+      ThumbnailQuality.loadTextModel { done.resume() }
+    }
+    #expect(ThumbnailQuality.isTextModelReady)
     let dir = try makeTempDir()
     defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -628,140 +632,54 @@ struct RunnerTests {
     #expect(noSps == nil && noPps == nil)
   }
 
-  @Test func dragOperationModifierResolutionMatchesMacOSConventions() {
-    let both: NSDragOperation = [.copy, .move]
+  @Test func dropsCopyUnlessCommandIsHeld() {
+    func expectDrop(
+      _ mask: NSDragOperation,
+      _ flags: NSEvent.ModifierFlags,
+      intent: NSDragOperation,
+      appKit: NSDragOperation,
+      sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+      let got = MainFlutterWindow.negotiateDragOperations(sourceMask: mask, modifierFlags: flags)
+      #expect(got.intent == intent, sourceLocation: sourceLocation)
+      #expect(got.appKitOperation == appKit, sourceLocation: sourceLocation)
+    }
+    let finder: NSDragOperation = [.copy, .move, .generic]
 
-    // Same-volume drags move by default; cross-volume drags copy by default.
-    #expect(
-      MainFlutterWindow.resolveDragOperation(
-        sourceMask: both,
-        modifierFlags: [],
-        isSameVolume: true
-      ) == .move
-    )
-    #expect(
-      MainFlutterWindow.resolveDragOperation(
-        sourceMask: both,
-        modifierFlags: [],
-        isSameVolume: false
-      ) == .copy
-    )
+    // An ordinary drag and an Option-drag copy: the originals stay.
+    expectDrop(finder, [], intent: .copy, appKit: .copy)
+    expectDrop(finder, [.option], intent: .copy, appKit: .copy)
+    expectDrop(finder, [.option, .command], intent: .copy, appKit: .copy)
+    expectDrop([.generic], [], intent: .copy, appKit: .generic)
 
-    // Option forces copy even on same volume.
-    #expect(
-      MainFlutterWindow.resolveDragOperation(
-        sourceMask: both,
-        modifierFlags: [.option],
-        isSameVolume: true
-      ) == .copy
-    )
+    // Only a Command-drag moves, and AppKit still hears a harmless operation.
+    expectDrop(finder, [.command], intent: .move, appKit: .copy)
+    expectDrop([.generic], [.command], intent: .move, appKit: .generic)
+    expectDrop([.copy, .move], [.command], intent: .move, appKit: .copy)
 
-    // Command forces move even across volumes.
-    #expect(
-      MainFlutterWindow.resolveDragOperation(
-        sourceMask: both,
-        modifierFlags: [.command],
-        isSameVolume: false
-      ) == .move
-    )
+    // A source that allows no move keeps its originals even with Command.
+    expectDrop([.copy], [.command], intent: .copy, appKit: .copy)
 
-    // Respects source operation mask when source only allows copy.
-    #expect(
-      MainFlutterWindow.resolveDragOperation(
-        sourceMask: [.copy],
-        modifierFlags: [.command],
-        isSameVolume: true
-      ) == .copy
-    )
+    expectDrop([], [], intent: [], appKit: [])
   }
 
-  @Test func dragNegotiationNeverReturnsMoveToAppKitWhenNonDestructiveOptionExists() {
-    // Same-volume default move with [.copy, .move]: Dart gets .move intent,
-    // AppKit gets .copy so the external source cannot delete the file prematurely.
-    let copyMove = MainFlutterWindow.negotiateDragOperations(
-      sourceMask: [.copy, .move],
-      modifierFlags: [],
-      isSameVolume: true
-    )
-    #expect(copyMove.intent == .move)
-    #expect(copyMove.appKitOperation == .copy)
-
-    // With .generic available, AppKit gets .generic (no '+' badge, non-destructive)
-    // while Dart still receives .move intent (including Command-forced cross-volume).
-    let withGeneric = MainFlutterWindow.negotiateDragOperations(
-      sourceMask: [.copy, .move, .generic],
-      modifierFlags: [.command],
-      isSameVolume: false
-    )
-    #expect(withGeneric.intent == .move)
-    #expect(withGeneric.appKitOperation == .generic)
-
-    // Generic-only source keeps .move intent and reports .generic to AppKit.
-    let genericOnly = MainFlutterWindow.negotiateDragOperations(
-      sourceMask: [.generic],
-      modifierFlags: [],
-      isSameVolume: true
-    )
-    #expect(genericOnly.intent == .move)
-    #expect(genericOnly.appKitOperation == .generic)
-
-    // Option-forced copy preserves .copy for both intent and AppKit.
-    let optionCopy = MainFlutterWindow.negotiateDragOperations(
-      sourceMask: [.copy, .move, .generic],
-      modifierFlags: [.option],
-      isSameVolume: true
-    )
-    #expect(optionCopy.intent == .copy)
-    #expect(optionCopy.appKitOperation == .copy)
-
-    // Move-only source falls back to .move (which performDragOperation stages).
-    let moveOnly = MainFlutterWindow.negotiateDragOperations(
-      sourceMask: [.move],
-      modifierFlags: [],
-      isSameVolume: true
-    )
-    #expect(moveOnly.intent == .move)
-    #expect(moveOnly.appKitOperation == .move)
-
-    // Empty mask rejects the drag.
-    let empty = MainFlutterWindow.negotiateDragOperations(
-      sourceMask: [],
-      modifierFlags: [],
-      isSameVolume: true
-    )
-    #expect(empty.intent == [])
-    #expect(empty.appKitOperation == [])
-  }
-
-  @Test func stageDroppedFilesCopiesBytesAndCleansUpOnFailure() throws {
-    let dir = try makeTempDir()
-    defer { try? FileManager.default.removeItem(at: dir) }
-
-    let subA = dir.appendingPathComponent("a", isDirectory: true)
-    let subB = dir.appendingPathComponent("b", isDirectory: true)
-    let stageBase = dir.appendingPathComponent("stage", isDirectory: true)
-    try FileManager.default.createDirectory(at: subA, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: subB, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: stageBase, withIntermediateDirectories: true)
-
-    let fileA = subA.appendingPathComponent("dup.txt")
-    let fileB = subB.appendingPathComponent("dup.txt")
-    try Data("alpha".utf8).write(to: fileA)
-    try Data("beta".utf8).write(to: fileB)
-
-    let staged = try #require(MainFlutterWindow.stageDroppedFiles([fileA, fileB], in: stageBase))
-    #expect(staged.count == 2)
-    #expect(staged[0] != staged[1])
-    #expect(try Data(contentsOf: URL(fileURLWithPath: staged[0])) == Data("alpha".utf8))
-    #expect(try Data(contentsOf: URL(fileURLWithPath: staged[1])) == Data("beta".utf8))
-
-    // Failure on a missing file returns nil and leaves no partial stage directory.
-    let failBase = dir.appendingPathComponent("fail_stage", isDirectory: true)
-    try FileManager.default.createDirectory(at: failBase, withIntermediateDirectories: true)
-    let missing = dir.appendingPathComponent("missing.txt")
-    #expect(MainFlutterWindow.stageDroppedFiles([fileA, missing], in: failBase) == nil)
-    let leftovers = try FileManager.default.contentsOfDirectory(atPath: failBase.path)
-    #expect(leftovers.isEmpty)
+  @Test func moveOnlyDragSourcesAreRefused() {
+    // Accepting `.move` would let the source delete its originals before the
+    // upload has happened.
+    let masks: [NSDragOperation] = [[.move], [.copy], [.generic], [.copy, .move], [.copy, .move, .generic]]
+    let modifiers: [NSEvent.ModifierFlags] = [[], [.option], [.command]]
+    for flags in modifiers {
+      let moveOnly = MainFlutterWindow.negotiateDragOperations(sourceMask: [.move], modifierFlags: flags)
+      #expect(moveOnly.intent == [])
+      #expect(moveOnly.appKitOperation == [])
+      for mask in masks {
+        let appKit = MainFlutterWindow.negotiateDragOperations(
+          sourceMask: mask,
+          modifierFlags: flags
+        ).appKitOperation
+        #expect(appKit != .move)
+      }
+    }
   }
 
   @Test func windowFrameClampingFitsActiveVisibleBounds() {
@@ -844,6 +762,68 @@ struct RunnerTests {
     #expect(try Data(contentsOf: targetURL) == v2)
   }
 
+  @Test func recoverableReplaceFailsBeforeReplacingWhenTheCopyIsNotFlushed() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let source = dir.appendingPathComponent("new.txt")
+    try Data("new".utf8).write(to: source)
+    let destDir = dir.appendingPathComponent("dest", isDirectory: true)
+    try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+    let destination = destDir.appendingPathComponent("report.txt")
+
+    let outcome = HostBridgePlugin.recoverableReplace(
+      sourcePath: source.path,
+      destinationPath: destination.path,
+      moveSource: true,
+      sync: { _ in -1 }
+    )
+
+    #expect(outcome == .failed)
+    // Nothing was put in place, the staged copy is gone and the source stays.
+    #expect(try FileManager.default.contentsOfDirectory(atPath: destDir.path).isEmpty)
+    #expect(try Data(contentsOf: source) == Data("new".utf8))
+  }
+
+  @Test func recoverableReplaceReportsAMoveThatLeftItsSourceBehind() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lockedDir = dir.appendingPathComponent("locked", isDirectory: true)
+    try FileManager.default.createDirectory(at: lockedDir, withIntermediateDirectories: true)
+    let source = lockedDir.appendingPathComponent("new.txt")
+    try Data("new".utf8).write(to: source)
+    let destination = dir.appendingPathComponent("report.txt")
+    // A file cannot be removed from a read-only directory.
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: lockedDir.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedDir.path) }
+
+    let kept = HostBridgePlugin.recoverableReplace(
+      sourcePath: source.path,
+      destinationPath: destination.path,
+      moveSource: true
+    )
+    #expect(kept == .replacedSourceKept)
+    #expect(try Data(contentsOf: destination) == Data("new".utf8))
+    #expect(FileManager.default.fileExists(atPath: source.path))
+
+    // A move that removes its source, and a copy, are plain successes.
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedDir.path)
+    let copied = dir.appendingPathComponent("copied.txt")
+    #expect(
+      HostBridgePlugin.recoverableReplace(
+        sourcePath: source.path, destinationPath: copied.path, moveSource: false
+      ) == .replaced
+    )
+    #expect(FileManager.default.fileExists(atPath: source.path))
+    let moved = dir.appendingPathComponent("moved.txt")
+    #expect(
+      HostBridgePlugin.recoverableReplace(
+        sourcePath: source.path, destinationPath: moved.path, moveSource: true
+      ) == .replaced
+    )
+    #expect(!FileManager.default.fileExists(atPath: source.path))
+    #expect(try Data(contentsOf: moved) == Data("new".utf8))
+  }
+
   @Test func contextMenuUsesPrecomputedExistingAppPaths() {
     let target = MenuSelectionTarget()
     let apps: [[String: Any]] = [
@@ -861,14 +841,6 @@ struct RunnerTests {
     #expect(submenuItems.count == 2)
     #expect(submenuItems.first?.isEnabled == true)
     #expect(submenuItems.last?.isEnabled == false)
-  }
-
-  @Test func sameVolumeCheckReturnsFalseForMissingURLs() {
-    let missingSrc = URL(fileURLWithPath: "/nonexistent/glass_drive_missing_src_\(UUID().uuidString)")
-    let missingDest = URL(fileURLWithPath: "/nonexistent/glass_drive_missing_dest_\(UUID().uuidString)")
-    let tempDir = FileManager.default.temporaryDirectory
-    #expect(!MainFlutterWindow.areAllURLsOnSameVolume([missingSrc], as: tempDir))
-    #expect(!MainFlutterWindow.areAllURLsOnSameVolume([tempDir], as: missingDest))
   }
 
   @Test func playerOpenCoordinatorCoalescesAndDeduplicatesSimultaneousOpens() async {

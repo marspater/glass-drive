@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -87,6 +88,56 @@ enum ThumbnailQuality {
     }
     // Text is unreadable at the 256 px analysis size, so read it from a larger copy.
     return score(cgImage: cgImage, textImage: loadCGImage(atPath: trimmed, maxPixelSize: 640))
+  }
+
+  private static let textModelLock = NSLock()
+  private static var textModelReady = false
+  private static let textModelQueue = DispatchQueue(label: "com.driveglass.text_model", qos: .utility)
+
+  /// macOS compiles the text model the first time an app reads text, and again
+  /// once its cache is gone (an OS update): that took 50 to 105 s. Runs once,
+  /// on a picture with text in it, as finding none skips half of the model.
+  private static let textModelLoad: Void = {
+    if let sample = textSample() {
+      _ = isIntroCard(cgImage: sample)
+    }
+    textModelLock.lock()
+    textModelReady = true
+    textModelLock.unlock()
+  }()
+
+  static var isTextModelReady: Bool {
+    textModelLock.lock()
+    defer { textModelLock.unlock() }
+    return textModelReady
+  }
+
+  /// Loads the text model off the caller's thread, then calls [then].
+  static func loadTextModel(then: @escaping () -> Void = {}) {
+    textModelQueue.async {
+      _ = textModelLoad
+      then()
+    }
+  }
+
+  private static func textSample() -> CGImage? {
+    guard let context = CGContext(
+      data: nil,
+      width: 640,
+      height: 360,
+      bitsPerComponent: 8,
+      bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceGray(),
+      bitmapInfo: CGImageAlphaInfo.none.rawValue
+    ) else { return nil }
+    let attributes = [
+      kCTFontAttributeName: CTFontCreateWithName("Helvetica-Bold" as CFString, 48, nil),
+      kCTForegroundColorAttributeName: CGColor(gray: 1, alpha: 1),
+    ] as CFDictionary
+    guard let text = CFAttributedStringCreate(nil, "Glass Drive" as CFString, attributes) else { return nil }
+    context.textPosition = CGPoint(x: 180, y: 160)
+    CTLineDraw(CTLineCreateWithAttributedString(text), context)
+    return context.makeImage()
   }
 
   /// A studio intro can be sharp and well lit, so pixels alone pass it. This
@@ -235,8 +286,16 @@ enum ThumbnailQuality {
     }
 
     // Checked only for frames that would otherwise pass: text reading is the
-    // slow step (~25 ms).
-    let introCard = score >= badScoreThreshold && isIntroCard(cgImage: textImage ?? cgImage)
+    // slow step (~25 ms). Skipped until the text model has loaded, so a frame
+    // the user is waiting for never waits for that.
+    var introCard = false
+    if score >= badScoreThreshold {
+      if isTextModelReady {
+        introCard = isIntroCard(cgImage: textImage ?? cgImage)
+      } else {
+        loadTextModel()
+      }
+    }
     if introCard {
       score = min(score, 0.25)
     }
@@ -456,6 +515,73 @@ enum ThumbnailQuality {
 
   // MARK: - Private Helpers
 
+  /// Runs async AVFoundation work from the synchronous thumbnail lanes. Blocks
+  /// the calling thread, so never call it on the main thread or inside a task.
+  private static func wait<T>(for work: @escaping () async throws -> T) throws -> T {
+    let done = DispatchSemaphore(value: 0)
+    var result: Result<T, Error>!
+    Task.detached(priority: Task.currentPriority) {
+      do {
+        result = .success(try await work())
+      } catch {
+        result = .failure(error)
+      }
+      done.signal()
+    }
+    done.wait()
+    return try result.get()
+  }
+
+  /// Seconds of video in [asset]; nil when it has no video track or length.
+  private static func videoDuration(of asset: AVAsset) -> Double? {
+    do {
+      let seconds = try wait {
+        try await asset.loadTracks(withMediaType: .video).isEmpty
+          ? 0.0
+          : asset.load(.duration).seconds
+      }
+      return seconds.isFinite && seconds > 0.0 ? seconds : nil
+    } catch {
+      NSLog("Glass Drive: could not read video tracks: %@", error.localizedDescription)
+      return nil
+    }
+  }
+
+  private static func image(
+    from generator: AVAssetImageGenerator,
+    at time: CMTime
+  ) throws -> (CGImage, CMTime) {
+    if #available(macOS 13.0, *) {
+      let frame = try wait { try await generator.image(at: time) }
+      return (frame.image, frame.actualTime)
+    }
+    var actualTime = CMTime.zero
+    let image = try generator.copyCGImage(at: time, actualTime: &actualTime)
+    return (image, actualTime)
+  }
+
+  /// Starts [reader] on [output] and returns a function that reads the next
+  /// sample, nil at the end.
+  private static func startReading(
+    _ reader: AVAssetReader,
+    _ output: AVAssetReaderTrackOutput
+  ) throws -> () throws -> CMSampleBuffer? {
+    // The macOS 26 reader API first shipped with Swift 6.2 (Xcode 26).
+    #if compiler(>=6.2)
+      if #available(macOS 26.0, *) {
+        let provider = reader.outputProvider(for: output)
+        try reader.start()
+        return { try wait { try await provider.next()?.withUnsafeSampleBuffer { $0 } } }
+      }
+    #endif
+    output.alwaysCopiesSampleData = false
+    reader.add(output)
+    guard reader.startReading() else {
+      throw reader.error ?? CocoaError(.fileReadUnknown)
+    }
+    return { output.copyNextSampleBuffer() }
+  }
+
   private static func sampleFramesWithAsset(
     videoURL: URL,
     positions: [Double],
@@ -466,19 +592,7 @@ enum ThumbnailQuality {
     let asset = AVURLAsset(url: videoURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
 
     do {
-      let videoTracks = asset.tracks(withMediaType: .video)
-      guard !videoTracks.isEmpty else {
-        return VideoFrameSampleResult(
-          success: false,
-          unsupported: true,
-          bestScore: 0.0,
-          phash: 0,
-          timestampMs: 0
-        )
-      }
-
-      let durationSeconds = asset.duration.seconds
-      guard durationSeconds.isFinite, durationSeconds > 0.0 else {
+      guard let durationSeconds = videoDuration(of: asset) else {
         return VideoFrameSampleResult(
           success: false,
           unsupported: true,
@@ -509,9 +623,9 @@ enum ThumbnailQuality {
         var actualTime = CMTime.zero
         var cgImage: CGImage?
         do {
-          cgImage = try generator.copyCGImage(at: requestedTime, actualTime: &actualTime)
+          (cgImage, actualTime) = try image(from: generator, at: requestedTime)
         } catch {
-          NSLog("Glass Drive: sampleVideoFrames copyCGImage failed at %.2fs: %@", targetSec, error.localizedDescription)
+          NSLog("Glass Drive: sampleVideoFrames image failed at %.2fs: %@", targetSec, error.localizedDescription)
           cgImage = decodeKeyframe(asset: asset, at: requestedTime, actualTime: &actualTime)
         }
         guard let cgImage else {
@@ -565,11 +679,7 @@ enum ThumbnailQuality {
     let asset = AVURLAsset(url: videoURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: false])
 
     do {
-      guard !asset.tracks(withMediaType: .video).isEmpty else {
-        return nil
-      }
-      let durationSeconds = asset.duration.seconds
-      guard durationSeconds.isFinite, durationSeconds > 0.0 else {
+      guard let durationSeconds = videoDuration(of: asset) else {
         return nil
       }
 
@@ -586,9 +696,9 @@ enum ThumbnailQuality {
       var actualTime = CMTime.zero
       var cgImage: CGImage?
       do {
-        cgImage = try generator.copyCGImage(at: requestedTime, actualTime: &actualTime)
+        (cgImage, actualTime) = try image(from: generator, at: requestedTime)
       } catch {
-        NSLog("Glass Drive: extractSingleFrame copyCGImage failed at %dms: %@", timestampMs, error.localizedDescription)
+        NSLog("Glass Drive: extractSingleFrame image failed at %dms: %@", timestampMs, error.localizedDescription)
         cgImage = decodeKeyframe(asset: asset, at: requestedTime, actualTime: &actualTime)
       }
       guard let cgImage,
@@ -622,27 +732,31 @@ enum ThumbnailQuality {
     at time: CMTime,
     actualTime: inout CMTime
   ) -> CGImage? {
-    guard let track = asset.tracks(withMediaType: .video).first else { return nil }
     let reader: AVAssetReader
+    let formats: [CMFormatDescription]
+    let nextSample: () throws -> CMSampleBuffer?
     do {
+      let loaded = try wait { () -> (AVAssetTrack, [CMFormatDescription])? in
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
+        return (track, try await track.load(.formatDescriptions))
+      }
+      guard let loaded else { return nil }
+      formats = loaded.1
       reader = try AVAssetReader(asset: asset)
+      let output = AVAssetReaderTrackOutput(track: loaded.0, outputSettings: nil)
+      guard reader.canAdd(output) else { return nil }
+      reader.timeRange = CMTimeRange(start: time, duration: CMTime(seconds: 30, preferredTimescale: 600))
+      nextSample = try startReading(reader, output)
     } catch {
-      NSLog("Glass Drive: decodeKeyframe AVAssetReader init failed: %@", error.localizedDescription)
+      NSLog("Glass Drive: decodeKeyframe could not start reading: %@", error.localizedDescription)
       return nil
     }
-    let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-    output.alwaysCopiesSampleData = false
-    guard reader.canAdd(output) else { return nil }
-    reader.add(output)
-    reader.timeRange = CMTimeRange(start: time, duration: CMTime(seconds: 30, preferredTimescale: 600))
-    guard reader.startReading() else { return nil }
     defer { reader.cancelReading() }
 
     var lengthSize: Int32 = 4
     var sps: [UInt8]?
     var pps: [UInt8]?
-    if let desc = track.formatDescriptions.first {
-      let d = desc as! CMFormatDescription
+    if let d = formats.first {
       guard CMFormatDescriptionGetMediaSubType(d) == kCMVideoCodecType_H264 else { return nil }
       var paramCount = 0
       CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
@@ -674,8 +788,16 @@ enum ThumbnailQuality {
     let n = Int(lengthSize)
     guard n >= 1 && n <= 4 else { return nil }
 
+    func readSample() -> CMSampleBuffer? {
+      do {
+        return try nextSample()
+      } catch {
+        NSLog("Glass Drive: decodeKeyframe read failed: %@", error.localizedDescription)
+        return nil
+      }
+    }
     var scanned = 0
-    while scanned < 900, let sample = output.copyNextSampleBuffer() {
+    while scanned < 900, let sample = readSample() {
       scanned += 1
       guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
       let total = CMBlockBufferGetDataLength(block)

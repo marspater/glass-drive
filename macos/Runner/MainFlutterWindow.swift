@@ -360,206 +360,70 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   // MARK: - NSDraggingDestination
 
-  private func droppedFileURLs(from sender: NSDraggingInfo) -> [URL] {
-    if let source = sender.draggingSource as? AnyObject,
-       let bridge = hostBridgePlugin,
-       source === bridge {
-      return []
-    }
-    let objects = sender.draggingPasteboard.readObjects(
-      forClasses: [NSURL.self],
-      options: [.urlReadingFileURLsOnly: true]
-    ) as? [URL] ?? []
-    return objects.filter { !$0.path.isEmpty }
-  }
-
-  static func areAllURLsOnSameVolume(_ urls: [URL], as destinationURL: URL) -> Bool {
-    guard !urls.isEmpty else { return false }
-    let destVolume: URL?
-    do {
-      destVolume = try destinationURL.resourceValues(forKeys: [.volumeURLKey]).volume
-    } catch {
-      NSLog("Glass Drive: areAllURLsOnSameVolume destination resourceValues failed for %@: %@", destinationURL.path, error.localizedDescription)
+  private func isOwnDrag(_ sender: NSDraggingInfo) -> Bool {
+    guard let source = sender.draggingSource as? AnyObject, let bridge = hostBridgePlugin else {
       return false
     }
-    guard let destVolume else {
-      return false
-    }
-    return urls.allSatisfy { url in
-      do {
-        guard let srcVolume = try url.resourceValues(forKeys: [.volumeURLKey]).volume else {
-          return false
-        }
-        return srcVolume == destVolume
-      } catch {
-        NSLog("Glass Drive: areAllURLsOnSameVolume source resourceValues failed for %@: %@", url.path, error.localizedDescription)
-        return false
-      }
-    }
+    return source === bridge
   }
 
-  static func resolveDragOperation(
-    sourceMask: NSDragOperation,
-    modifierFlags: NSEvent.ModifierFlags,
-    isSameVolume: Bool
-  ) -> NSDragOperation {
-    let hasOption = modifierFlags.contains(.option)
-    let hasCommand = modifierFlags.contains(.command)
-
-    let preferred: NSDragOperation
-    if hasOption && !hasCommand {
-      preferred = .copy
-    } else if hasCommand && !hasOption {
-      preferred = .move
-    } else {
-      preferred = isSameVolume ? .move : .copy
-    }
-
-    if sourceMask.contains(preferred) {
-      return preferred
-    }
-    if sourceMask.contains(.copy) {
-      return .copy
-    }
-    if sourceMask.contains(.move) {
-      return .move
-    }
-    if sourceMask.contains(.generic) {
-      return preferred
-    }
-    return []
-  }
-
-  /// Maps a resolved user-intended drag operation to the `NSDragOperation`
-  /// reported back to AppKit (`draggingEntered` / `draggingUpdated`).
+  /// What a drop does (`intent`, sent to Dart) and what AppKit is told.
   ///
-  /// Returning `.move` to AppKit authorizes an external drag source to delete
-  /// its original files in `draggingSession(_:endedAt:operation:)` as soon as
-  /// `performDragOperation(_:)` returns `true`, before Dart has opened, read,
-  /// or uploaded them. Instead, negotiate a non-destructive operation
-  /// (`.generic` when supported so no copy `+` badge is shown, otherwise
-  /// `.copy`) while forwarding the resolved `"move"` intent to Dart so Glass
-  /// Drive moves/trashes the source only after the transfer succeeds.
+  /// The destination is the cloud, so a drop copies. Only a Command-drag
+  /// moves: Dart then trashes each original once Drive holds the same bytes.
   ///
-  /// If a move-only source offers neither `.generic` nor `.copy`, `.move` is
-  /// returned as a last resort and `performDragOperation(_:)` stages the
-  /// dropped files before returning `true`.
-  static func appKitDragOperation(
-    for intent: NSDragOperation,
-    sourceMask: NSDragOperation
-  ) -> NSDragOperation {
-    guard intent != [] else { return [] }
-    if intent == .move {
-      if sourceMask.contains(.generic) {
-        return .generic
-      }
-      if sourceMask.contains(.copy) {
-        return .copy
-      }
-      if sourceMask.contains(.move) {
-        return .move
-      }
-      return []
-    }
-    if sourceMask.contains(intent) {
-      return intent
-    }
-    if sourceMask.contains(.generic) {
-      return .generic
-    }
-    return []
-  }
-
+  /// AppKit is never told `.move`: that lets the drag source delete its
+  /// originals as soon as the drop is accepted, before anything is uploaded.
+  /// A source that allows nothing else is refused (`[]`).
   static func negotiateDragOperations(
     sourceMask: NSDragOperation,
-    modifierFlags: NSEvent.ModifierFlags,
-    isSameVolume: Bool
+    modifierFlags: NSEvent.ModifierFlags
   ) -> (intent: NSDragOperation, appKitOperation: NSDragOperation) {
-    let intent = resolveDragOperation(
-      sourceMask: sourceMask,
-      modifierFlags: modifierFlags,
-      isSameVolume: isSameVolume
-    )
-    let appKitOperation = appKitDragOperation(for: intent, sourceMask: sourceMask)
-    return (intent, appKitOperation)
-  }
-
-  static func stageDroppedFiles(
-    _ urls: [URL],
-    in baseDirectory: URL = FileManager.default.temporaryDirectory,
-    fileManager: FileManager = .default
-  ) -> [String]? {
-    guard !urls.isEmpty else { return nil }
-    let stageDir = baseDirectory.appendingPathComponent(
-      "glass_drive_drag_stage_\(UUID().uuidString)",
-      isDirectory: true
-    )
-    do {
-      try fileManager.createDirectory(at: stageDir, withIntermediateDirectories: true)
-      var stagedPaths: [String] = []
-      stagedPaths.reserveCapacity(urls.count)
-      for url in urls {
-        var destURL = stageDir.appendingPathComponent(url.lastPathComponent)
-        if fileManager.fileExists(atPath: destURL.path) {
-          let ext = url.pathExtension
-          let stem = url.deletingPathExtension().lastPathComponent
-          let uniqueName = ext.isEmpty
-            ? "\(stem)_\(UUID().uuidString)"
-            : "\(stem)_\(UUID().uuidString).\(ext)"
-          destURL = stageDir.appendingPathComponent(uniqueName)
-        }
-        try fileManager.copyItem(at: url, to: destURL)
-        stagedPaths.append(destURL.path)
-      }
-      return stagedPaths
-    } catch {
-      NSLog("Glass Drive: stageDroppedFiles failed: %@", error.localizedDescription)
-      try? fileManager.removeItem(at: stageDir)
-      return nil
+    // AppKit can narrow the mask to `.generic` while Command is held.
+    let wantsMove = modifierFlags.contains(.command)
+      && !modifierFlags.contains(.option)
+      && !sourceMask.isDisjoint(with: [.move, .generic])
+    let safe: [NSDragOperation] = [.copy, .generic]
+    guard let appKitOperation = safe.first(where: { sourceMask.contains($0) }) else {
+      return ([], [])
     }
+    return (wantsMove ? .move : .copy, appKitOperation)
   }
 
-  private func resolvedDragOperation(
+  // Runs on every pointer move: it reads neither the pasteboard nor the disk.
+  private func negotiatedDragOperation(
     for sender: NSDraggingInfo
-  ) -> (urls: [URL], intent: NSDragOperation, appKitOperation: NSDragOperation) {
-    let urls = droppedFileURLs(from: sender)
-    guard !urls.isEmpty else { return ([], [], []) }
-    let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
-    let sameVolume = Self.areAllURLsOnSameVolume(
-      urls,
-      as: FileManager.default.homeDirectoryForCurrentUser
-    )
-    let negotiated = Self.negotiateDragOperations(
+  ) -> (intent: NSDragOperation, appKitOperation: NSDragOperation) {
+    guard !isOwnDrag(sender) else { return ([], []) }
+    return Self.negotiateDragOperations(
       sourceMask: sender.draggingSourceOperationMask,
-      modifierFlags: flags,
-      isSameVolume: sameVolume
+      // The keys held now. `NSApp.currentEvent` can be an old event while the
+      // drag comes from another app, and a stale Command would mean a move.
+      modifierFlags: NSEvent.modifierFlags
     )
-    return (urls, negotiated.intent, negotiated.appKitOperation)
   }
 
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    return resolvedDragOperation(for: sender).appKitOperation
+    return negotiatedDragOperation(for: sender).appKitOperation
   }
 
   func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    return resolvedDragOperation(for: sender).appKitOperation
+    return negotiatedDragOperation(for: sender).appKitOperation
   }
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    let resolved = resolvedDragOperation(for: sender)
-    let paths = resolved.urls.map(\.path).filter { !$0.isEmpty }
-    guard !paths.isEmpty, resolved.intent != [], resolved.appKitOperation != [] else {
-      return false
-    }
-    if resolved.appKitOperation == .move {
-      guard let stagedPaths = Self.stageDroppedFiles(resolved.urls) else {
-        return false
-      }
-      hostBridgePlugin?.notifyFilesDropped(stagedPaths, operation: "copy")
-      return true
-    }
-    let operationName = (resolved.intent == .move) ? "move" : "copy"
-    hostBridgePlugin?.notifyFilesDropped(paths, operation: operationName)
+    let negotiated = negotiatedDragOperation(for: sender)
+    guard negotiated.appKitOperation != [] else { return false }
+    let urls = sender.draggingPasteboard.readObjects(
+      forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]
+    ) as? [URL] ?? []
+    let paths = urls.map(\.path).filter { !$0.isEmpty }
+    guard !paths.isEmpty else { return false }
+    hostBridgePlugin?.notifyFilesDropped(
+      paths,
+      operation: negotiated.intent == .move ? "move" : "copy"
+    )
     return true
   }
 

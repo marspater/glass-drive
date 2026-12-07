@@ -53,8 +53,6 @@ class MacosHostBridge implements HostPlatformBridge {
   );
   static const String _glassViewType = 'drive_glass/glass_surface';
 
-  final StreamController<List<String>> _droppedFilesController =
-      StreamController<List<String>>.broadcast();
   final StreamController<DroppedFilesEvent> _droppedFilesEventController =
       StreamController<DroppedFilesEvent>.broadcast();
   final ValueNotifier<bool> _windowActiveNotifier = ValueNotifier<bool>(true);
@@ -66,7 +64,6 @@ class MacosHostBridge implements HostPlatformBridge {
   Future<void> dispose() async {
     await _windowActiveSub?.cancel();
     _windowActiveSub = null;
-    await _droppedFilesController.close();
     await _droppedFilesEventController.close();
     _windowActiveNotifier.dispose();
   }
@@ -87,9 +84,6 @@ class MacosHostBridge implements HostPlatformBridge {
             .where((s) => s.trim().isNotEmpty)
             .toList(growable: false);
         if (paths.isNotEmpty) {
-          if (!_droppedFilesController.isClosed) {
-            _droppedFilesController.add(paths);
-          }
           if (!_droppedFilesEventController.isClosed) {
             final operation = opName == 'move'
                 ? DropOperation.move
@@ -367,9 +361,6 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
-  Stream<List<String>> get droppedFilesStream => _droppedFilesController.stream;
-
-  @override
   Stream<DroppedFilesEvent> get droppedFilesEvents =>
       _droppedFilesEventController.stream;
 
@@ -607,7 +598,7 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<bool> recoverableReplace({
+  Future<ReplaceOutcome> recoverableReplace({
     required String sourcePath,
     required String destinationPath,
     bool moveSource = false,
@@ -615,22 +606,26 @@ class MacosHostBridge implements HostPlatformBridge {
     if (!_useNativePlatformViews ||
         sourcePath.isEmpty ||
         destinationPath.isEmpty) {
-      return false;
+      return ReplaceOutcome.failed;
     }
     try {
-      return await _methodChannel.invokeMethod<bool>(
-            'recoverableReplace',
-            <String, Object>{
-              'sourcePath': sourcePath,
-              'destinationPath': destinationPath,
-              'moveSource': moveSource,
-            },
-          ) ??
-          false;
+      final outcome = await _methodChannel.invokeMethod<Object?>(
+        'recoverableReplace',
+        <String, Object>{
+          'sourcePath': sourcePath,
+          'destinationPath': destinationPath,
+          'moveSource': moveSource,
+        },
+      );
+      return switch (outcome) {
+        'replaced' => ReplaceOutcome.replaced,
+        'replacedSourceKept' => ReplaceOutcome.replacedSourceKept,
+        _ => ReplaceOutcome.failed,
+      };
     } on MissingPluginException {
-      return false;
+      return ReplaceOutcome.failed;
     } on PlatformException {
-      return false;
+      return ReplaceOutcome.failed;
     }
   }
 
@@ -715,12 +710,18 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<ThumbnailScoreResult?> scoreThumbnail(String path) async {
+  Future<ThumbnailScoreResult?> scoreThumbnail(
+    String path, {
+    bool waitForTextModel = false,
+  }) async {
     if (!_useNativePlatformViews || path.isEmpty) return null;
     try {
       final raw = await _methodChannel.invokeMethod<Map<Object?, Object?>>(
         'scoreThumbnail',
-        <String, dynamic>{'path': path},
+        <String, dynamic>{
+          'path': path,
+          if (waitForTextModel) 'waitForTextModel': true,
+        },
       );
       if (raw case {'score': final num score, 'phash': final num phash}
           when raw['reason'] != 'unreadable') {

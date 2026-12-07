@@ -91,7 +91,11 @@ typedef FileServices = ({
   DriveApiClient? drive,
 });
 
-typedef ConflictPromptAnswer = ({ConflictDialogAction action, bool applyToAll});
+typedef ConflictPromptAnswer = ({
+  ConflictDialogAction action,
+  bool applyToAll,
+  String? customName,
+});
 
 /// Asks the user about one name conflict; null cancels the whole operation.
 typedef ConflictPrompt = Future<ConflictPromptAnswer?> Function(
@@ -225,7 +229,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<P3ColorData>? _accentP3Sub;
   StreamSubscription<int>? _accentArgbSub;
   StreamSubscription<SyncStatus>? _syncSub;
-  StreamSubscription<List<String>>? _droppedFilesSub;
+  StreamSubscription<DroppedFilesEvent>? _droppedFilesSub;
 
   Timer? _syncAutoDismissTimer;
   final Map<int, Timer> _toastTimers = <int, Timer>{};
@@ -862,11 +866,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
     _syncSub = libraryService.syncStatusStream.listen(_handleSyncStatus);
     taskCentre.addListener(_onTasksChanged);
-    _droppedFilesSub = hostBridge.droppedFilesStream.listen((paths) {
+    _droppedFilesSub = hostBridge.droppedFilesEvents.listen((drop) {
       if (_disposed) return;
       unawaited(
-        // A drop moves: each source goes to the Trash once Drive has it.
-        handleDroppedFiles(paths, move: true).catchError((Object e) {
+        // A drop copies. Only a Command-drag moves: each source then goes to
+        // the Trash once Drive has it.
+        handleDroppedFiles(drop.filePaths, move: drop.isMove).catchError((
+          Object e,
+        ) {
           if (!_disposed) {
             showToast('Could not add the dropped files: $e', isError: true);
           }
@@ -4133,16 +4140,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// The file-ops resolver: asks [conflictPrompt], keeps both without one.
-  Future<ConflictChoice?> resolveConflict(NameConflict c) async {
+  Future<ConflictResolution?> resolveConflict(NameConflict c) async {
     final prompt = conflictPrompt;
     if (prompt == null) {
-      return (action: ConflictAction.keepBoth, applyToAll: true);
+      return const ConflictResolution(
+        action: ConflictAction.keepBoth,
+        applyToAll: true,
+      );
     }
     final answer = await prompt(c);
     if (answer == null || answer.action == ConflictDialogAction.stop) {
       return null;
     }
-    return (
+    return ConflictResolution(
       action: switch (answer.action) {
         ConflictDialogAction.keepBoth => ConflictAction.keepBoth,
         ConflictDialogAction.replace => ConflictAction.replace,
@@ -4153,11 +4163,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         ConflictDialogAction.stop => ConflictAction.stop,
       },
       applyToAll: answer.applyToAll,
+      customName: answer.customName,
     );
   }
 
   /// The upload resolver, through the same prompt.
-  Future<UploadConflictChoice?> resolveUploadConflict(
+  Future<UploadConflictResolution?> resolveUploadConflict(
     UploadConflict c,
     String destFolderId,
   ) async {
@@ -4199,7 +4210,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       ),
     );
     if (choice == null) return null;
-    return (
+    return UploadConflictResolution(
       action: switch (choice.action) {
         ConflictAction.keepBoth => UploadConflictAction.keepBoth,
         ConflictAction.replace => UploadConflictAction.replace,
@@ -4210,6 +4221,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         ConflictAction.resume => UploadConflictAction.resume,
       },
       applyToAll: choice.applyToAll,
+      customName: choice.customName,
     );
   }
 

@@ -958,11 +958,20 @@ final class HostBridgePlugin: NSObject {
         result(FlutterError(code: "INVALID_ARGS", message: "Missing path", details: nil))
         return
       }
-      scoreQueue.addOperation {
-        let scored = ThumbnailQuality.scoreThumbnail(atPath: path).toDictionary()
-        DispatchQueue.main.async {
-          result(scored)
+      let score = { [scoreQueue] in
+        scoreQueue.addOperation {
+          let scored = ThumbnailQuality.scoreThumbnail(atPath: path).toDictionary()
+          DispatchQueue.main.async {
+            result(scored)
+          }
         }
+      }
+      // A background scan stores its score for good, so it waits for the
+      // intro check, outside the queue that user requests share.
+      if args["waitForTextModel"] as? Bool ?? false {
+        ThumbnailQuality.loadTextModel(then: score)
+      } else {
+        score()
       }
 
     case "sampleVideoFrames":
@@ -1057,17 +1066,17 @@ final class HostBridgePlugin: NSObject {
         !sourcePath.isEmpty,
         !destinationPath.isEmpty
       else {
-        result(false)
+        result(ReplaceOutcome.failed.rawValue)
         return
       }
       let moveSource = (args["moveSource"] as? Bool) ?? false
       DispatchQueue.global(qos: .userInitiated).async {
-        let ok = Self.recoverableReplace(
+        let outcome = Self.recoverableReplace(
           sourcePath: sourcePath,
           destinationPath: destinationPath,
           moveSource: moveSource
         )
-        DispatchQueue.main.async { result(ok) }
+        DispatchQueue.main.async { result(outcome.rawValue) }
       }
 
     case "inspectPathCapabilities":
@@ -1178,21 +1187,33 @@ final class HostBridgePlugin: NSObject {
     return true
   }
 
+  /// Sent to Dart by name.
+  enum ReplaceOutcome: String {
+    /// The destination does not hold the new content. What it held is still
+    /// there, or in the Trash if the final rename failed.
+    case failed
+    case replaced
+    /// The destination holds the new content, but the source of a move could
+    /// not be removed.
+    case replacedSourceKept
+  }
+
   static func recoverableReplace(
     sourcePath: String,
     destinationPath: String,
-    moveSource: Bool
-  ) -> Bool {
+    moveSource: Bool,
+    sync: (Int32) -> Int32 = { Darwin.fsync($0) }
+  ) -> ReplaceOutcome {
     let fm = FileManager.default
     guard sourcePath != destinationPath, fm.fileExists(atPath: sourcePath) else {
-      return false
+      return .failed
     }
     let sourceURL = URL(fileURLWithPath: sourcePath)
     let destURL = URL(fileURLWithPath: destinationPath)
     let parentURL = destURL.deletingLastPathComponent()
     var isDir: ObjCBool = false
     guard fm.fileExists(atPath: parentURL.path, isDirectory: &isDir), isDir.boolValue else {
-      return false
+      return .failed
     }
 
     let tempURL = parentURL.appendingPathComponent(
@@ -1213,14 +1234,21 @@ final class HostBridgePlugin: NSObject {
       try fm.copyItem(at: sourceURL, to: tempURL)
     } catch {
       NSLog("Glass Drive: recoverableReplace copyItem failed: %@", error.localizedDescription)
-      return false
+      return .failed
     }
 
-    // Flush the copied file to disk before renaming over the destination.
+    // The copy must be on disk before the destination goes to the Trash.
     let fd = Darwin.open(tempURL.path, O_RDONLY | O_CLOEXEC)
-    if fd >= 0 {
-      _ = Darwin.fsync(fd)
-      _ = Darwin.close(fd)
+    guard fd >= 0 else {
+      NSLog("Glass Drive: recoverableReplace open failed for %@: errno %d", tempURL.path, errno)
+      return .failed
+    }
+    let synced = sync(fd) == 0
+    let syncErrno = errno
+    let closed = Darwin.close(fd) == 0
+    guard synced && closed else {
+      NSLog("Glass Drive: recoverableReplace flush failed for %@: errno %d", tempURL.path, synced ? errno : syncErrno)
+      return .failed
     }
 
     if fm.fileExists(atPath: destinationPath) {
@@ -1228,12 +1256,12 @@ final class HostBridgePlugin: NSObject {
         try fm.trashItem(at: destURL, resultingItemURL: nil)
       } catch {
         NSLog("Glass Drive: recoverableReplace trashItem failed for %@: %@", destinationPath, error.localizedDescription)
-        return false
+        return .failed
       }
     }
 
     guard Darwin.rename(tempURL.path, destURL.path) == 0 else {
-      return false
+      return .failed
     }
     committed = true
 
@@ -1242,9 +1270,10 @@ final class HostBridgePlugin: NSObject {
         try fm.removeItem(at: sourceURL)
       } catch {
         NSLog("Glass Drive: recoverableReplace removeItem failed for %@: %@", sourcePath, error.localizedDescription)
+        return .replacedSourceKept
       }
     }
-    return true
+    return .replaced
   }
 
   static func inspectPathCapabilities(atPath destinationPath: String) -> [String: Any] {

@@ -139,7 +139,7 @@ void main() {
     final bridge = FakeHostPlatformBridge();
     addTearDown(bridge.dispose);
     final now = DateTime(2026, 12, 6, 15);
-    await pump(
+    final out = await pump(
       tester,
       hostBridge: bridge,
       destPathBreadcrumb: const <String>['My Drive', 'Projects', '2026'],
@@ -175,12 +175,16 @@ void main() {
     await tester.pump();
     expect(bridge.quickLookPaths, <String>['/tmp/incoming/report.pdf']);
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    // Held down: one preview, and the focused button is never pressed.
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
     await tester.pump();
     expect(bridge.quickLookPaths, <String>[
       '/tmp/incoming/report.pdf',
       '/tmp/incoming/report.pdf',
     ]);
+    expect(out, isEmpty);
   });
 
   testWidgets('identical file shows badge and defaults Return to Skip', (

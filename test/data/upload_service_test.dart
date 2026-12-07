@@ -88,7 +88,7 @@ void main() {
     return path;
   }
 
-  Future<UploadConflictChoice?> never(UploadConflict c) =>
+  Future<UploadConflictResolution?> never(UploadConflict c) =>
       fail('unexpected conflict ${c.name}');
 
   test(
@@ -132,19 +132,20 @@ void main() {
   );
 
   test('keep both renames case-insensitively; skip drops; apply-to-all '
-      'answers the rest', () async {
+      'answers files and folders separately', () async {
     final asked = <String>[];
     final out = await svc.plan(
       [local('a.mov'), local('pics', folder: true), local('extra.txt')],
       'F1',
       (c) async {
         asked.add(c.name);
-        expect(c.remaining, 2);
-        expect(c.existingId, 'E1');
-        return (action: UploadConflictAction.keepBoth, applyToAll: true);
+        return const UploadConflictResolution(
+          action: UploadConflictAction.keepBoth,
+          applyToAll: true,
+        );
       },
     );
-    expect(asked, ['a.mov']); // pics reused the apply-to-all answer
+    expect(asked, ['a.mov', 'pics']);
     expect(out.map((t) => t.args['name']), [
       'a (2).mov',
       'pics (2)',
@@ -154,7 +155,8 @@ void main() {
     final skipped = await svc.plan(
       [local('a.mov')],
       'F1',
-      (c) async => (action: UploadConflictAction.skip, applyToAll: false),
+      (c) async =>
+          const UploadConflictResolution(action: UploadConflictAction.skip),
     );
     expect(skipped, isEmpty);
   });
@@ -165,7 +167,9 @@ void main() {
       final out = await svc.plan(
         [local('a.mov')],
         'F1',
-        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+        (c) async => const UploadConflictResolution(
+          action: UploadConflictAction.replace,
+        ),
       );
       expect(trashed, ['E1']);
       expect(out.single.args['name'], 'a.mov');
@@ -192,7 +196,9 @@ void main() {
       final task = (await svc.plan(
         [local('a.mov')],
         'F1',
-        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+        (c) async => const UploadConflictResolution(
+          action: UploadConflictAction.replace,
+        ),
       )).single;
       await waitFor(() => runner.started.contains(task.id));
       expect(
@@ -289,7 +295,9 @@ void main() {
       final planning = svc.plan(
         [local('a.mov')],
         'F1',
-        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+        (c) async => const UploadConflictResolution(
+          action: UploadConflictAction.replace,
+        ),
       );
       await trashStarted.future;
       await svc.reconcilePendingReplacements();
@@ -323,7 +331,8 @@ void main() {
     final t = (await svc.plan(
       [local('a.mov')],
       'F1',
-      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      (c) async =>
+          const UploadConflictResolution(action: UploadConflictAction.replace),
     )).single;
     expect(trashed, ['E1']);
     await waitFor(() => runner.started.contains(t.id));
@@ -336,7 +345,8 @@ void main() {
     final t = (await svc.plan(
       [local('a.mov')],
       'F1',
-      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      (c) async =>
+          const UploadConflictResolution(action: UploadConflictAction.replace),
     )).single;
     await waitFor(() => runner.started.contains(t.id));
     runner.complete(t.id);
@@ -352,7 +362,8 @@ void main() {
     await svc.plan(
       [local('a.mov')],
       'F1',
-      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      (c) async =>
+          const UploadConflictResolution(action: UploadConflictAction.replace),
     );
     expect(trashed.toSet(), {'E1', 'E9'});
   });
@@ -366,6 +377,77 @@ void main() {
     expect(out, isEmpty);
     expect(trashed, isEmpty);
     expect(tasks.live, isEmpty);
+  });
+
+  test('replace on every file conflict never trashes a folder', () async {
+    final out = await svc.plan(
+      [local('a.mov'), local('pics', folder: true)],
+      'F1',
+      (c) async => c.isDirectory
+          ? const UploadConflictResolution(action: UploadConflictAction.skip)
+          : const UploadConflictResolution(
+              action: UploadConflictAction.replace,
+              applyToAll: true,
+            ),
+    );
+    expect(trashed, ['E1']);
+    expect(out.map((t) => t.args['name']), ['a.mov']);
+  });
+
+  test('two sources replacing one name both upload', () async {
+    final other = File('${dir.path}/other/a.mov')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(<int>[1]);
+    final out = await svc.plan(
+      [local('a.mov'), other.path],
+      'F1',
+      (c) async => const UploadConflictResolution(
+        action: UploadConflictAction.replace,
+        applyToAll: true,
+      ),
+    );
+    expect(trashed, ['E1']);
+    expect(out.map((t) => t.args['name']), ['a.mov', 'a (2).mov']);
+    expect(out.map((t) => t.id).toSet(), hasLength(2));
+  });
+
+  test('replace is refused while that name is still uploading', () async {
+    final src = local('a.mov');
+    tasks
+            .enqueue(
+              TransferRunner.uploadKind,
+              key: 'upload:F1/a.mov',
+              cls: TaskClass.transfer,
+              args: {'destFolderId': 'F1', 'src': src, 'name': 'a.mov'},
+            )
+            .state =
+        TaskState.paused;
+    await expectLater(
+      svc.plan(
+        [src],
+        'F1',
+        (c) async => const UploadConflictResolution(
+          action: UploadConflictAction.replace,
+        ),
+      ),
+      throwsStateError,
+    );
+    expect(trashed, isEmpty);
+    expect(tasks.live, hasLength(1));
+  });
+
+  test('rename uploads under the typed name and refuses a path', () async {
+    Future<List<TaskRecord>> rename(String name) => svc.plan(
+      [local('a.mov')],
+      'F1',
+      (c) async => UploadConflictResolution(
+        action: UploadConflictAction.rename,
+        customName: name,
+      ),
+    );
+    await expectLater(rename('../b.mov'), throwsStateError);
+    expect((await rename('b2.mov')).single.args['name'], 'b2.mov');
+    expect(trashed, isEmpty);
   });
 
   test('two items of one name, or one in flight, get free names', () async {
@@ -456,7 +538,8 @@ void main() {
     await crashSvc.plan(
       [local('A.mov')],
       'F1',
-      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      (c) async =>
+          const UploadConflictResolution(action: UploadConflictAction.replace),
     );
     expect(pendingDuringTrash, isTrue);
 
@@ -515,7 +598,9 @@ void main() {
       await svc.plan(
         [local('A.mov')],
         'F1',
-        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+        (c) async => const UploadConflictResolution(
+          action: UploadConflictAction.replace,
+        ),
       );
       final entries = jsonDecode(
         db
@@ -605,7 +690,8 @@ void main() {
     final out = await localSvc.plan(
       [local('A.mov')],
       'F1',
-      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      (c) async =>
+          const UploadConflictResolution(action: UploadConflictAction.replace),
     );
     expect(trashed, ['E1']);
     await waitFor(() => runner.started.contains(out.single.id));
@@ -654,7 +740,9 @@ void main() {
       final out = await localSvc.plan(
         [local('A.mov')],
         'F1',
-        (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+        (c) async => const UploadConflictResolution(
+          action: UploadConflictAction.replace,
+        ),
       );
       await waitFor(() => runner.started.contains(out.single.id));
       runner.fail(out.single.id, const TaskError('upload failed'));
@@ -714,7 +802,8 @@ void main() {
     final taskA = (await localSvc.plan(
       [local('A.mov')],
       'F1',
-      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      (c) async =>
+          const UploadConflictResolution(action: UploadConflictAction.replace),
     )).single;
     await waitFor(() => runner.started.contains(taskA.id));
     runner.fail(taskA.id, const TaskError('boom A'));
@@ -724,7 +813,8 @@ void main() {
     final taskB = (await localSvc.plan(
       [local('C.mov')],
       'F1',
-      (c) async => (action: UploadConflictAction.replace, applyToAll: false),
+      (c) async =>
+          const UploadConflictResolution(action: UploadConflictAction.replace),
     )).single;
     await waitFor(() => runner.started.contains(taskB.id));
 
@@ -739,5 +829,83 @@ void main() {
     await waitFor(() => restored.contains('E3'));
     expect(restored, containsAll(['E1', 'E3']));
     expect(localSvc.pendingRestorationIds, isEmpty);
+  });
+
+  test('a moved folder merge trashes nothing behind a link', () async {
+    db.execute(
+      'INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) '
+      "VALUES ('EXT', 'ext', 'E2', 'Work/Pics/ext', 1, 0)",
+    );
+    final pics = local('Pics', folder: true);
+    final kept = File('$pics/b.jpg')..writeAsBytesSync([4, 5, 6]);
+    final outside = Directory('${dir.path}/outside')..createSync();
+    final secret = File('${outside.path}/secret.txt')..writeAsBytesSync([1]);
+    // Drive has Pics/ext, so a followed link would be merged file by file.
+    final link = Link('$pics/ext')..createSync(outside.path);
+
+    final runner = TransferRunner(
+      rc: rc,
+      kind: TransferRunner.uploadKind,
+      pollInterval: const Duration(milliseconds: 1),
+    );
+    final moved = <String>[];
+    runner.trashSource = (path) async {
+      moved.add(path);
+      File(path).deleteSync();
+    };
+    final centre = TaskCentre(runners: [runner]);
+    final mover = UploadService(
+      db: db,
+      tasks: centre,
+      settings: () => settings,
+      trashExisting: (id) async => fail('nothing on Drive may be trashed'),
+      kickSync: () async => true,
+      rc: rc,
+    );
+    addTearDown(() {
+      mover.dispose();
+      centre.dispose();
+    });
+    // Drive holds a file, with the same bytes, once its copy has started.
+    rc.onCall = (method, params) {
+      if (method != 'operations/stat') return;
+      final name = params['remote']! as String;
+      final copy = rc
+          .of('operations/copyfile')
+          .where((c) => c['dstRemote'] == name)
+          .firstOrNull;
+      if (copy == null) {
+        rc.statReply = {'item': null};
+        return;
+      }
+      final src = File('${copy['srcFs']}/${copy['srcRemote']}');
+      if (!src.existsSync()) return;
+      rc.statReply = {
+        'item': {
+          'Name': name,
+          'Size': src.lengthSync(),
+          'ModTime': src.statSync().modified.toUtc().toIso8601String(),
+          'Hashes': {'md5': localDigests(src.path)!['']!.md5},
+        },
+      };
+    };
+
+    final out = await mover.plan(
+      [pics],
+      'F1',
+      (c) async =>
+          const UploadConflictResolution(action: UploadConflictAction.merge),
+      moveSources: true,
+    );
+    await waitFor(() {
+      for (final id in rc.jobs.keys) {
+        rc.finish(id);
+      }
+      return out.every((t) => t.state == TaskState.done);
+    });
+
+    expect(moved, [kept.path]);
+    expect(secret.existsSync(), isTrue);
+    expect(link.existsSync(), isTrue);
   });
 }

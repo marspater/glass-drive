@@ -127,7 +127,10 @@ class ThumbnailQualityRunner implements TaskRunner {
     var baseline = 0.0;
     var isBad = true;
     if (hasThumb) {
-      final score = await hostBridge.scoreThumbnail(thumbPath);
+      final score = await hostBridge.scoreThumbnail(
+        thumbPath,
+        waitForTextModel: !force,
+      );
       if (score == null) {
         if (!force) return;
         hasThumb = false; // an unreadable JPEG: a fix replaces it

@@ -164,7 +164,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   final ValueNotifier<int> _keyboardFocusEpoch = ValueNotifier<int>(0);
 
   late CommandRegistry _commandRegistry;
-  StreamSubscription<List<String>>? _droppedFilesSub;
+  StreamSubscription<DroppedFilesEvent>? _droppedFilesSub;
   Timer? _dropOverlayTimer;
   int _droppedFileCount = 0;
   bool _dropHighlightVisible = false;
@@ -308,7 +308,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   }
 
   void _subscribeDroppedFiles() {
-    _droppedFilesSub = widget.hostBridge.droppedFilesStream.listen((paths) {
+    _droppedFilesSub = widget.hostBridge.droppedFilesEvents.listen((drop) {
+      final paths = drop.filePaths;
       if (!mounted || paths.isEmpty) return;
       _dropOverlayTimer?.cancel();
       setState(() {
@@ -487,8 +488,17 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
               mimeType: c.existingMimeType,
             )
           : null,
-      onChoose: (action, all) =>
-          _answerConflict((action: action, applyToAll: all), request: request),
+      onChoose: (action, all) => _answerConflict((
+        action: action,
+        applyToAll: all,
+        customName: null,
+      ), request: request),
+      // A typed name fits one item, so "Apply to all" never carries it over.
+      onRename: (name, _) => _answerConflict((
+        action: ConflictDialogAction.rename,
+        applyToAll: false,
+        customName: name,
+      ), request: request),
       onCancel: () => _answerConflict(null, request: request),
     );
   }
@@ -2557,7 +2567,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
               key: const Key('main_overlay_scrollbar'),
               controller: _scrollController,
               padding: chrome.copyWith(right: GlassSpace.xs),
-              child: scroll!,
+              child: ScrollMotionScope(child: scroll!),
             );
           },
           child: RubberBandArea(

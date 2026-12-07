@@ -9,6 +9,20 @@ enum GlassVariant { sidebar, toolbar, hud, popover }
 
 enum DropOperation { copy, move }
 
+/// What [HostPlatformBridge.recoverableReplace] did.
+enum ReplaceOutcome {
+  /// The destination does not hold the new content. What it held is still
+  /// there, or in the Trash if the final rename failed.
+  failed,
+
+  /// The destination holds the new content.
+  replaced,
+
+  /// The destination holds the new content, but the source of a move could
+  /// not be removed. The replacement is good and must not be rolled back.
+  replacedSourceKept,
+}
+
 @immutable
 class DroppedFilesEvent {
   const DroppedFilesEvent({required this.filePaths, required this.operation});
@@ -97,7 +111,6 @@ abstract class HostPlatformBridge {
     List<OpenWithApp> openWithApps = const <OpenWithApp>[],
   });
   Future<bool> startFileDrag(List<String> filePaths);
-  Stream<List<String>> get droppedFilesStream;
   Stream<DroppedFilesEvent> get droppedFilesEvents;
   ValueListenable<bool> get windowActive;
   Stream<bool> get windowActiveChanges;
@@ -128,7 +141,7 @@ abstract class HostPlatformBridge {
 
   /// Replaces [destinationPath] with [sourcePath] recoverably (moving existing item to Trash first)
   /// using an atomic temp + fsync + rename write.
-  Future<bool> recoverableReplace({
+  Future<ReplaceOutcome> recoverableReplace({
     required String sourcePath,
     required String destinationPath,
     bool moveSource = false,
@@ -145,7 +158,13 @@ abstract class HostPlatformBridge {
   Future<void> setWindowTitle(String title);
   Future<void> performWindowDrag();
 
-  Future<ThumbnailScoreResult?> scoreThumbnail(String path);
+  /// Set [waitForTextModel] for background scans only: the first use after an
+  /// install or OS update can take minutes. Without it, the studio-intro check
+  /// is skipped until the model is ready.
+  Future<ThumbnailScoreResult?> scoreThumbnail(
+    String path, {
+    bool waitForTextModel = false,
+  });
 
   Future<VideoFrameSampleResult> sampleVideoFrames({
     required String videoPath,

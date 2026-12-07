@@ -73,7 +73,7 @@ Map<String, Object?> uploadArgs({
   'destRelPath': destRelPath,
   'remote': _remoteOf(settings),
   'size': size,
-  // Dropped items move: the source goes to the Trash once Drive has it.
+  // A move (Command-drag): the source goes to the Trash once Drive has it.
   if (moveSource) 'moveSource': true,
 };
 
@@ -264,10 +264,10 @@ class TransferRunner implements TaskRunner {
   final DriveLibraryService? legacy;
   final Duration pollInterval;
 
-  /// Moves a dropped upload's verified source to the Trash. Set by the app.
+  /// Moves a moved upload's verified source to the Trash. Set by the app.
   Future<void> Function(String path)? trashSource;
 
-  /// Told when a dropped upload's source stays because Drive's copy could
+  /// Told when a moved upload's source stays because Drive's copy could
   /// not be proven identical: the move became a copy. Set by the app.
   void Function(String path)? sourceKept;
 
@@ -532,7 +532,7 @@ class TransferRunner implements TaskRunner {
     'opt': ?opt,
   }, const Duration(minutes: 2));
 
-  /// Checks an upload landed and, for a dropped item, moves the source to the
+  /// Checks an upload landed and, for a moved item, moves the source to the
   /// Trash. The source stays put unless [_sameContentOnDrive] proves it.
   Future<void> _finishUpload(
     RcloneRcClient client,

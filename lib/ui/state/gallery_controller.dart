@@ -659,11 +659,11 @@ class GalleryController extends ChangeNotifier {
       app.uploadItems(paths: paths, destFolderId: destFolderId);
 
   /// The file-ops resolver: asks [conflictPrompt], keeps both without one.
-  Future<ConflictChoice?> resolveConflict(NameConflict c) =>
+  Future<ConflictResolution?> resolveConflict(NameConflict c) =>
       app.resolveConflict(c);
 
   /// The upload resolver, through the same prompt.
-  Future<UploadConflictChoice?> resolveUploadConflict(
+  Future<UploadConflictResolution?> resolveUploadConflict(
     UploadConflict c,
     String destFolderId,
   ) => app.resolveUploadConflict(c, destFolderId);

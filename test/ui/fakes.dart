@@ -86,8 +86,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
       StreamController<int>.broadcast();
   final StreamController<P3ColorData> accentP3Controller =
       StreamController<P3ColorData>.broadcast();
-  final StreamController<List<String>> droppedFilesController =
-      StreamController<List<String>>.broadcast();
   final StreamController<DroppedFilesEvent> droppedFilesEventsController =
       StreamController<DroppedFilesEvent>.broadcast();
   final ValueNotifier<bool> windowActiveNotifier = ValueNotifier<bool>(true);
@@ -144,6 +142,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   int windowDragCalls = 0;
 
   final List<String> scoredThumbnailPaths = <String>[];
+  final List<String> textModelWaitPaths = <String>[];
   final List<({String videoPath, String destPath, List<double> positions})>
   sampledVideoFrameCalls =
       <({String videoPath, String destPath, List<double> positions})>[];
@@ -169,8 +168,13 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     accentP3Controller.add(p3);
   }
 
-  void emitDroppedFiles(List<String> paths) {
-    droppedFilesController.add(paths);
+  void emitDroppedFiles(
+    List<String> paths, {
+    DropOperation operation = DropOperation.copy,
+  }) {
+    droppedFilesEventsController.add(
+      DroppedFilesEvent(filePaths: paths, operation: operation),
+    );
   }
 
   void clearRecordedGlassBuilds() {
@@ -291,9 +295,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   }
 
   @override
-  Stream<List<String>> get droppedFilesStream => droppedFilesController.stream;
-
-  @override
   Stream<DroppedFilesEvent> get droppedFilesEvents =>
       droppedFilesEventsController.stream;
 
@@ -316,11 +317,11 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   }) async => true;
 
   @override
-  Future<bool> recoverableReplace({
+  Future<ReplaceOutcome> recoverableReplace({
     required String sourcePath,
     required String destinationPath,
     bool moveSource = false,
-  }) async => true;
+  }) async => ReplaceOutcome.replaced;
 
   @override
   Future<DestinationCapabilities> inspectPathCapabilities(
@@ -409,8 +410,12 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<ThumbnailScoreResult?> scoreThumbnail(String path) async {
+  Future<ThumbnailScoreResult?> scoreThumbnail(
+    String path, {
+    bool waitForTextModel = false,
+  }) async {
     scoredThumbnailPaths.add(path);
+    if (waitForTextModel) textModelWaitPaths.add(path);
     final custom = onScoreThumbnail;
     if (custom != null) return custom(path);
     return const ThumbnailScoreResult(
@@ -490,7 +495,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   Future<void> dispose() async {
     await accentController.close();
     await accentP3Controller.close();
-    await droppedFilesController.close();
     await droppedFilesEventsController.close();
     await windowActiveController.close();
     windowActiveNotifier.dispose();

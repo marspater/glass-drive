@@ -18,8 +18,6 @@ enum ConflictAction { keepBoth, replace, skip, stop, rename, merge, resume }
 
 enum ConflictBulkRule { keepNewer, keepLarger, skipIdentical }
 
-typedef ConflictChoice = ({ConflictAction action, bool applyToAll});
-
 class ConflictResolution {
   const ConflictResolution({
     required this.action,
@@ -175,12 +173,7 @@ class NameConflict {
 }
 
 /// Answers one conflict; null cancels the whole operation.
-typedef ConflictResolver = Future<ConflictChoice?> Function(NameConflict c);
-
-/// Rich single-conflict resolver supporting `rename` custom names.
-typedef RichConflictResolver = Future<ConflictResolution?> Function(
-  NameConflict c,
-);
+typedef ConflictResolver = Future<ConflictResolution?> Function(NameConflict c);
 
 /// Batch conflict resolver for 1-pass review tables and bulk rules.
 typedef BatchConflictResolver = Future<ConflictBatchResolution?> Function(
@@ -434,7 +427,6 @@ class FileOperationsService extends ChangeNotifier {
     List<String> ids,
     String destFolderId, {
     ConflictResolver? onConflict,
-    RichConflictResolver? onRichConflict,
     BatchConflictResolver? onBatchConflict,
     bool nonBlocking = true,
     int? remainingQuotaBytes,
@@ -444,7 +436,6 @@ class FileOperationsService extends ChangeNotifier {
       ids,
       destFolderId,
       onConflict,
-      onRichConflict: onRichConflict,
       onBatchConflict: onBatchConflict,
       nonBlocking: nonBlocking,
       remainingQuotaBytes: remainingQuotaBytes,
@@ -455,7 +446,6 @@ class FileOperationsService extends ChangeNotifier {
     List<String> ids,
     String destFolderId,
     ConflictResolver? onConflict, {
-    RichConflictResolver? onRichConflict,
     BatchConflictResolver? onBatchConflict,
     bool nonBlocking = false,
     int? remainingQuotaBytes,
@@ -487,7 +477,6 @@ class FileOperationsService extends ChangeNotifier {
         dest: destFolderId,
         names: names,
         onConflict: onConflict,
-        onRichConflict: onRichConflict,
         onBatchConflict: onBatchConflict,
         remainingQuotaBytes: remainingQuotaBytes,
         placeAs: placeAs,
@@ -499,7 +488,6 @@ class FileOperationsService extends ChangeNotifier {
       names,
       onConflict,
       placeAs,
-      onRichConflict: onRichConflict,
       onBatchConflict: onBatchConflict,
       remainingQuotaBytes: remainingQuotaBytes,
     );
@@ -529,7 +517,6 @@ class FileOperationsService extends ChangeNotifier {
     List<String> fileIds, {
     String? destFolderId,
     ConflictResolver? onConflict,
-    RichConflictResolver? onRichConflict,
     BatchConflictResolver? onBatchConflict,
     bool nonBlocking = true,
     int? remainingQuotaBytes,
@@ -546,7 +533,6 @@ class FileOperationsService extends ChangeNotifier {
         destFolderId,
         onConflict,
         newIds,
-        onRichConflict: onRichConflict,
         onBatchConflict: onBatchConflict,
         nonBlocking: nonBlocking,
         remainingQuotaBytes: remainingQuotaBytes,
@@ -559,7 +545,6 @@ class FileOperationsService extends ChangeNotifier {
     String? destFolderId,
     ConflictResolver? onConflict,
     List<String> newIds, {
-    RichConflictResolver? onRichConflict,
     BatchConflictResolver? onBatchConflict,
     bool nonBlocking = false,
     int? remainingQuotaBytes,
@@ -625,21 +610,18 @@ class FileOperationsService extends ChangeNotifier {
                     if (i.kind == OpKind.copy) i.after['newId']! as String,
                 ],
               );
-        if (conflicting.isEmpty) {
-          return firstResult ?? _cancelled(items.length);
-        }
+        if (conflicting.isEmpty) return _rest(firstResult, items.length);
         final placed = await _place(
           conflicting,
           destFolderId!,
           destNames,
           onConflict,
           (i, name) => [copyOf(i, destFolderId, name)],
-          onRichConflict: onRichConflict,
           onBatchConflict: onBatchConflict,
           remainingQuotaBytes: remainingQuotaBytes,
         );
         if (placed == null || placed.intents.isEmpty) {
-          return firstResult ?? _cancelled(items.length);
+          return _rest(firstResult, items.length);
         }
         final secondResult = await _commit(
           'Copy',
@@ -670,7 +652,6 @@ class FileOperationsService extends ChangeNotifier {
         namesIn(destFolderId),
         onConflict,
         (i, name) => [copyOf(i, destFolderId, name)],
-        onRichConflict: onRichConflict,
         onBatchConflict: onBatchConflict,
         remainingQuotaBytes: remainingQuotaBytes,
       );
@@ -982,7 +963,6 @@ class FileOperationsService extends ChangeNotifier {
     required String dest,
     required Map<String, String> names,
     required ConflictResolver? onConflict,
-    required RichConflictResolver? onRichConflict,
     required BatchConflictResolver? onBatchConflict,
     required int? remainingQuotaBytes,
     required List<_Intent> Function(_Item item, String name) placeAs,
@@ -1003,21 +983,18 @@ class FileOperationsService extends ChangeNotifier {
     final firstResult = immediateIntents.isEmpty
         ? null
         : await _commit(label, immediateIntents, applied: immediateApplied);
-    if (conflicting.isEmpty) {
-      return firstResult ?? _cancelled(totalCount);
-    }
+    if (conflicting.isEmpty) return _rest(firstResult, totalCount);
     final placed = await _place(
       conflicting,
       dest,
       names,
       onConflict,
       placeAs,
-      onRichConflict: onRichConflict,
       onBatchConflict: onBatchConflict,
       remainingQuotaBytes: remainingQuotaBytes,
     );
     if (placed == null || placed.intents.isEmpty) {
-      return firstResult ?? _cancelled(totalCount);
+      return _rest(firstResult, totalCount);
     }
     final secondResult = await _commit(
       label,
@@ -1046,7 +1023,6 @@ class FileOperationsService extends ChangeNotifier {
     Map<String, String> names,
     ConflictResolver? onConflict,
     List<_Intent> Function(_Item item, String name) placeAs, {
-    RichConflictResolver? onRichConflict,
     BatchConflictResolver? onBatchConflict,
     int? remainingQuotaBytes,
   }) async {
@@ -1131,23 +1107,12 @@ class FileOperationsService extends ChangeNotifier {
         remainingFolders: remFolders,
         remainingQuotaBytes: remainingQuotaBytes,
       );
-      ConflictResolution? resolution;
-      if (onRichConflict != null) {
-        resolution = await onRichConflict(conflict);
-      } else if (resolve != null) {
-        final choice = await resolve(conflict);
-        if (choice != null) {
-          resolution = ConflictResolution(
-            action: choice.action,
-            applyToAll: choice.applyToAll,
-          );
-        }
-      } else {
-        resolution = const ConflictResolution(
-          action: ConflictAction.keepBoth,
-          applyToAll: true,
-        );
-      }
+      final resolution = resolve != null
+          ? await resolve(conflict)
+          : const ConflictResolution(
+              action: ConflictAction.keepBoth,
+              applyToAll: true,
+            );
       if (resolution == null || resolution.action == ConflictAction.stop) {
         return null;
       }
@@ -1226,7 +1191,6 @@ class FileOperationsService extends ChangeNotifier {
                 srcFolderId: item.id,
                 destFolderId: existing,
                 onConflict: resolve,
-                onRichConflict: onRichConflict,
                 forAllFile: () => forAllFile,
                 setForAllFile: (r) => forAllFile = r,
                 forAllFolder: () => forAllFolder,
@@ -1256,7 +1220,6 @@ class FileOperationsService extends ChangeNotifier {
     required String srcFolderId,
     required String destFolderId,
     required ConflictResolver? onConflict,
-    required RichConflictResolver? onRichConflict,
     required ConflictResolution? Function() forAllFile,
     required void Function(ConflictResolution?) setForAllFile,
     required ConflictResolution? Function() forAllFolder,
@@ -1307,7 +1270,6 @@ class FileOperationsService extends ChangeNotifier {
           srcFolderId: child.id,
           destFolderId: existingId,
           onConflict: onConflict,
-          onRichConflict: onRichConflict,
           forAllFile: forAllFile,
           setForAllFile: setForAllFile,
           forAllFolder: forAllFolder,
@@ -1350,22 +1312,12 @@ class FileOperationsService extends ChangeNotifier {
               .length,
           remainingQuotaBytes: remainingQuotaBytes,
         );
-        if (onRichConflict != null) {
-          choice = await onRichConflict(conflict);
-        } else if (onConflict != null) {
-          final c = await onConflict(conflict);
-          if (c != null) {
-            choice = ConflictResolution(
-              action: c.action,
-              applyToAll: c.applyToAll,
-            );
-          }
-        } else {
-          choice = const ConflictResolution(
-            action: ConflictAction.keepBoth,
-            applyToAll: true,
-          );
-        }
+        choice = onConflict != null
+            ? await onConflict(conflict)
+            : const ConflictResolution(
+                action: ConflictAction.keepBoth,
+                applyToAll: true,
+              );
         if (choice == null || choice.action == ConflictAction.stop) {
           return null;
         }
@@ -1431,7 +1383,8 @@ class FileOperationsService extends ChangeNotifier {
       intents.add((
         kind: OpKind.trash,
         id: srcFolderId,
-        after: const {'trashed': 1},
+        // A refused move or an unindexed child is still inside: keep both.
+        after: const {'trashed': 1, 'requireEmptyFolder': true},
       ));
     }
     return (intents: intents, applied: applied, hasSkipped: hasSkipped);
@@ -1457,6 +1410,18 @@ class FileOperationsService extends ChangeNotifier {
 
   OpResult _cancelled(int n) =>
       OpResult(skipped: n, settled: Future.value(true));
+
+  /// [first], the batch committed before the conflict prompt, with every
+  /// other item of [total] counted as skipped.
+  OpResult _rest(OpResult? first, int total) => first == null
+      ? _cancelled(total)
+      : OpResult(
+          batchId: first.batchId,
+          applied: first.applied,
+          skipped: total - first.applied,
+          newIds: first.newIds,
+          settled: first.settled,
+        );
 
   /// The ordering rule, then record, apply locally, refresh the UI, enqueue.
   Future<OpResult> _commit(

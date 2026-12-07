@@ -1408,7 +1408,7 @@ class E2e {
             scratchId,
             onConflict: (c) async {
               asked++;
-              return (action: ConflictAction.replace, applyToAll: false);
+              return const ConflictResolution(action: ConflictAction.replace);
             },
           ),
         );
@@ -1432,7 +1432,9 @@ class E2e {
         var asked = 0;
         final tasks = await _plan([f3], scratchId, (c) async {
           asked++;
-          return (action: UploadConflictAction.replace, applyToAll: false);
+          return const UploadConflictResolution(
+            action: UploadConflictAction.replace,
+          );
         });
         await awaitTasks(tasks);
         _check(await isTrashed(existing), 'existing item trashed');

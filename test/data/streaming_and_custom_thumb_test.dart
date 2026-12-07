@@ -466,6 +466,14 @@ echo "localhost:/ on ${mountDir.path} (nfs, nodev, nosuid, mounted by test)"
 
       expect(bridge.sampledVideoFrameCalls, isEmpty);
       expect(thumbFile.readAsBytesSync(), equals(customBytes));
+      expect(bridge.textModelWaitPaths, hasLength(1));
+
+      // A fix the user asked for never waits for the text model to compile.
+      await _waitForTask(
+        enqueueThumbnailQuality(centre, 'v_custom', force: true),
+      );
+      expect(bridge.scoredThumbnailPaths, hasLength(2));
+      expect(bridge.textModelWaitPaths, hasLength(1));
     });
   });
 }

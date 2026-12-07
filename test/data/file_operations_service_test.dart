@@ -217,7 +217,7 @@ void main() {
   final asked = <NameConflict>[];
   ConflictResolver answer(ConflictAction a, {bool all = false}) => (c) async {
     asked.add(c);
-    return (action: a, applyToAll: all);
+    return ConflictResolution(action: a, applyToAll: all);
   };
   setUp(asked.clear);
 

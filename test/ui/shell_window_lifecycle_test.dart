@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drive_glass/data/file_operations_service.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
@@ -82,21 +83,17 @@ void main() {
   );
 
   testWidgets(
-    'P2-6: inactive window subdues chrome without Opacity over static subtrees and gates TickerMode',
+    'P2-6: inactive window subdues chrome without Opacity over static subtrees',
     (tester) async {
       await pumpShell(tester);
       expect(find.byKey(const Key('content_top_scroll_scrim')), findsOneWidget);
       expect(find.byKey(const Key('inactive_window_chrome')), findsNothing);
-
-      final scaffoldContext = tester.element(find.byType(Scaffold));
-      expect(TickerMode.valuesOf(scaffoldContext).enabled, isTrue);
 
       host.emitWindowActive(false);
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('inactive_window_chrome')), findsOneWidget);
       expect(find.byKey(const Key('content_top_scroll_scrim')), findsNothing);
-      expect(TickerMode.valuesOf(scaffoldContext).enabled, isFalse);
       expect(
         find.ancestor(
           of: find.byType(Scaffold),
@@ -109,7 +106,38 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('content_top_scroll_scrim')), findsOneWidget);
       expect(find.byKey(const Key('inactive_window_chrome')), findsNothing);
-      expect(TickerMode.valuesOf(scaffoldContext).enabled, isTrue);
     },
   );
+
+  testWidgets('a conflict dialog fades in while the window is not key', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    host.emitWindowActive(false);
+    await tester.pumpAndSettle();
+
+    final answer = c.resolveConflict(
+      const NameConflict(
+        name: 'a.mov',
+        destFolderId: 'root',
+        existingId: 'x',
+        existingIsFolder: false,
+        incomingIsFolder: false,
+        remaining: 0,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final fades = tester.widgetList<FadeTransition>(
+      find.ancestor(
+        of: find.byKey(const Key('conflict_dialog')),
+        matching: find.byType(FadeTransition),
+      ),
+    );
+    expect(fades, isNotEmpty);
+    expect(fades.map((f) => f.opacity.value), everyElement(1.0));
+
+    await tester.tap(find.byKey(const Key('conflict_cancel')));
+    await tester.pumpAndSettle();
+    expect(await answer, isNull);
+  });
 }

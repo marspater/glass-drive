@@ -97,7 +97,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
   void initState() {
     super.initState();
     _renameController = TextEditingController(text: widget.name);
-    HardwareKeyboard.instance.addHandler(_handleHardwareKey);
+    FocusManager.instance.addEarlyKeyEventHandler(_handleSpace);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _primaryFocus.canRequestFocus) {
         _primaryFocus.requestFocus();
@@ -115,21 +115,28 @@ class _ConflictDialogState extends State<ConflictDialog> {
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_handleHardwareKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleSpace);
     _primaryFocus.dispose();
     _renameFocus.dispose();
     _renameController.dispose();
     super.dispose();
   }
 
-  bool _handleHardwareKey(KeyEvent event) {
-    if (!mounted || _renaming || _renameFocus.hasFocus) return false;
-    if (event is! KeyDownEvent) return false;
-    if (event.logicalKey != LogicalKeyboardKey.space) return false;
+  /// Space previews. Runs before the focus tree, so the focused button does
+  /// not also take the key (or its repeats) as a press.
+  KeyEventResult _handleSpace(KeyEvent event) {
+    if (!mounted || _renaming || _renameFocus.hasFocus) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.space) {
+      return KeyEventResult.ignored;
+    }
     final path = widget.incoming?.localPath ?? widget.existing?.localPath;
-    if (path == null || path.isEmpty) return false;
-    unawaited(widget.hostBridge.showQuickLook(path));
-    return true;
+    if (path == null || path.isEmpty) return KeyEventResult.ignored;
+    if (event is KeyDownEvent) {
+      unawaited(widget.hostBridge.showQuickLook(path));
+    }
+    return KeyEventResult.handled;
   }
 
   void _startRename() {
@@ -183,13 +190,18 @@ class _ConflictDialogState extends State<ConflictDialog> {
     }
   }
 
+  bool get _isFolder => widget.existingIsFolder || widget.incomingIsFolder;
+
+  /// Later conflicts "Apply to all" would answer: files and folders are
+  /// answered separately.
+  int get _applyAllCount =>
+      (_isFolder ? widget.remainingFolders : widget.remainingFiles) ??
+      widget.remaining;
+
   String _applyAllLabel() {
     if (widget.remainingFiles != null || widget.remainingFolders != null) {
-      final isFolder = widget.existingIsFolder || widget.incomingIsFolder;
-      final count = isFolder
-          ? (widget.remainingFolders ?? widget.remaining)
-          : (widget.remainingFiles ?? widget.remaining);
-      final noun = isFolder ? 'folder' : 'file';
+      final count = _applyAllCount;
+      final noun = _isFolder ? 'folder' : 'file';
       final plural = count == 1 ? 'conflict' : 'conflicts';
       return 'Apply to all $count remaining $noun $plural';
     }
@@ -407,7 +419,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
                     ],
                   ),
                 ],
-                if (widget.remaining > 0) ...<Widget>[
+                if (_applyAllCount > 0) ...<Widget>[
                   const SizedBox(height: GlassSpace.md),
                   Align(
                     alignment: Alignment.centerLeft,

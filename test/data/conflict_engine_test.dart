@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/drive_api_client.dart';
@@ -213,7 +212,7 @@ void main() {
           ['inc1'],
           'dest',
           remainingQuotaBytes: 500000,
-          onRichConflict: (c) async {
+          onConflict: (c) async {
             captured = c;
             return const ConflictResolution(action: ConflictAction.skip);
           },
@@ -247,7 +246,7 @@ void main() {
       final r = await svc.moveBatch(
         ['if1', 'id1', 'if2'],
         'dest',
-        onRichConflict: (c) async {
+        onConflict: (c) async {
           asked.add('${c.name}:${c.isDirectory}');
           if (!c.isDirectory) {
             return const ConflictResolution(
@@ -283,7 +282,7 @@ void main() {
       final r = await svc.moveBatch(
         ['src_f'],
         'dest',
-        onRichConflict: (c) async {
+        onConflict: (c) async {
           if (c.isDirectory) {
             return const ConflictResolution(action: ConflictAction.merge);
           }
@@ -302,6 +301,50 @@ void main() {
       expect(drive.items['src_sub']!.trashed, isTrue);
     });
 
+    test('merge keeps the source folder when a child cannot move', () async {
+      addFolder('dest_f', 'Album', 'dest');
+      addFolder('src_f', 'Album', 'src');
+      addFile('stuck', 'stuck.jpg', 'src_f');
+      addFile('free', 'free.jpg', 'src_f');
+      drive.failNext(403, reason: 'insufficientFilePermissions');
+
+      final r = await svc.moveBatch(
+        ['src_f'],
+        'dest',
+        onConflict: (_) async =>
+            const ConflictResolution(action: ConflictAction.merge),
+      );
+      expect(await r.settled, isFalse);
+
+      expect(drive.items['stuck']!.parents, ['src_f']);
+      expect(drive.items['free']!.parents, ['dest_f']);
+      expect(drive.items['src_f']!.trashed, isFalse);
+      expect(
+        db
+            .select("SELECT trashed FROM folders WHERE id = 'src_f'")
+            .single['trashed'],
+        0,
+      );
+    });
+
+    test('merge keeps a source folder holding an unindexed file', () async {
+      addFolder('dest_f', 'Album', 'dest');
+      addFolder('src_f', 'Album', 'src');
+      addFile('known', 'known.jpg', 'src_f');
+      drive.items['unsynced'] = FakeItem(name: 'new.jpg', parents: ['src_f']);
+
+      final r = await svc.moveBatch(
+        ['src_f'],
+        'dest',
+        onConflict: (_) async =>
+            const ConflictResolution(action: ConflictAction.merge),
+      );
+      await r.settled;
+
+      expect(drive.items['known']!.parents, ['dest_f']);
+      expect(drive.items['src_f']!.trashed, isFalse);
+    });
+
     test('inline rename uses customName', () async {
       addFile('ef', 'doc.pdf', 'dest');
       addFile('if1', 'doc.pdf', 'src');
@@ -309,7 +352,7 @@ void main() {
       final r = await svc.moveBatch(
         ['if1'],
         'dest',
-        onRichConflict: (c) async => const ConflictResolution(
+        onConflict: (c) async => const ConflictResolution(
           action: ConflictAction.rename,
           customName: 'doc-final.pdf',
         ),
@@ -328,7 +371,7 @@ void main() {
       final moveFuture = svc.moveBatch(
         ['if_clash', 'if_free'],
         'dest',
-        onRichConflict: (_) => gate.future,
+        onConflict: (_) => gate.future,
       );
 
       await pumpEventQueue();
@@ -341,8 +384,32 @@ void main() {
       gate.complete(const ConflictResolution(action: ConflictAction.stop));
       final res = await moveFuture;
       expect(res.applied, 1);
+      expect(res.skipped, 1);
+      expect(res.batchId, isNotNull);
       expect(await res.settled, isTrue);
     });
+
+    test(
+      'nonBlocking copy counts the conflict it skipped after the first batch',
+      () async {
+        addFile('ef', 'clash.txt', 'dest');
+        addFile('if_clash', 'clash.txt', 'src');
+        addFile('if_free', 'free.txt', 'src');
+
+        final res = await svc.copyBatch(
+          ['if_clash', 'if_free'],
+          destFolderId: 'dest',
+          onConflict: (_) async =>
+              const ConflictResolution(action: ConflictAction.skip),
+        );
+
+        expect(res.applied, 1);
+        expect(res.skipped, 1);
+        expect(res.batchId, isNotNull);
+        expect(res.newIds, hasLength(1));
+        expect(await res.settled, isTrue);
+      },
+    );
 
     test(
       'bulk rules keepNewer, keepLarger, skipIdentical via onBatchConflict',
@@ -432,7 +499,7 @@ void main() {
       'detects exact duplicate via off-isolate MD5 and detects partial resume',
       () async {
         final payload = <int>[1, 2, 3, 4, 5, 6, 7, 8];
-        final expectedMd5 = md5.convert(payload).toString();
+        const expectedMd5 = '0ee0646c1c77d8131cc8f4ee65c7673b';
         db.execute(
           'INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed, size, md5) '
           'VALUES (?, ?, ?, ?, 1, 0, ?, ?)',
@@ -461,7 +528,7 @@ void main() {
           [src],
           'F1',
           remainingQuotaBytes: 1024,
-          richResolver: (c) async {
+          resolver: (c) async {
             captured = c;
             return const UploadConflictResolution(
               action: UploadConflictAction.resume,
@@ -494,7 +561,7 @@ void main() {
         [clashPath, freePath],
         'F1',
         onNonConflictingEnqueued: enqueuedEarly.addAll,
-        richResolver: (_) => gate.future,
+        resolver: (_) => gate.future,
       );
 
       await pumpEventQueue();
@@ -520,7 +587,7 @@ void main() {
       final out = await svc.planBatch(
         [folderPath],
         'F1',
-        richResolver: (c) async {
+        resolver: (c) async {
           if (c.isDirectory) {
             return const UploadConflictResolution(
               action: UploadConflictAction.merge,
@@ -538,6 +605,58 @@ void main() {
         ('F_SUB', 'a.jpg'),
         ('F_SUB', 'b.jpg'),
       });
+    });
+
+    Future<UploadConflictResolution?> mergeFolders(UploadConflict c) async {
+      expect(c.isDirectory, isTrue, reason: c.name);
+      return const UploadConflictResolution(action: UploadConflictAction.merge);
+    }
+
+    test(
+      'folder merge never follows a link out of the dropped folder',
+      () async {
+        db.execute(
+          'INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) '
+          "VALUES ('F_EXT', 'ext', 'F_SUB', 'Work/Photos/ext', 1, 0)",
+        );
+        final kept = localFile('Photos/b.jpg', [4, 5, 6]);
+        final outside = Directory(p.join(dir.path, 'outside'))..createSync();
+        final secret = File(p.join(outside.path, 'secret.txt'))
+          ..writeAsBytesSync([1]);
+        final folderPath = p.join(dir.path, 'src', 'Photos');
+        // Drive has a folder named like the first link, so a followed link
+        // would be merged file by file.
+        Link(p.join(folderPath, 'ext')).createSync(outside.path);
+        Link(p.join(folderPath, 'secret.lnk')).createSync(secret.path);
+        final alias = Link(p.join(dir.path, 'src', 'Alias'))
+          ..createSync(outside.path);
+
+        final out = await svc.planBatch(
+          [folderPath, alias.path],
+          'F1',
+          resolver: mergeFolders,
+          moveSources: true,
+        );
+
+        expect(out.map((t) => t.args['src']), [kept]);
+      },
+    );
+
+    test('folder merge does not walk a link back to an ancestor', () async {
+      db.execute('''
+        INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES
+          ('F_L1', 'loop', 'F_SUB', 'Work/Photos/loop', 1, 0),
+          ('F_L2', 'loop', 'F_L1', 'Work/Photos/loop/loop', 1, 0)
+      ''');
+      final kept = localFile('Photos/b.jpg', [4, 5, 6]);
+      final folderPath = p.join(dir.path, 'src', 'Photos');
+      Link(p.join(folderPath, 'loop')).createSync(folderPath);
+
+      final out = await svc
+          .planBatch([folderPath], 'F1', resolver: mergeFolders)
+          .timeout(const Duration(seconds: 10));
+
+      expect(out.map((t) => t.args['src']), [kept]);
     });
 
     test('batchResolver applies keepLarger bulk rule', () async {

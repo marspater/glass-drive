@@ -4,9 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -31,8 +29,6 @@ enum UploadConflictAction {
   merge,
   resume,
 }
-
-typedef UploadConflictChoice = ({UploadConflictAction action, bool applyToAll});
 
 class UploadConflictResolution {
   const UploadConflictResolution({
@@ -183,12 +179,7 @@ class UploadConflict {
 }
 
 /// null cancels the whole upload.
-typedef UploadConflictResolver = Future<UploadConflictChoice?> Function(
-  UploadConflict c,
-);
-
-/// Rich single-conflict resolver supporting `rename` custom names.
-typedef RichUploadConflictResolver = Future<UploadConflictResolution?> Function(
+typedef UploadConflictResolver = Future<UploadConflictResolution?> Function(
   UploadConflict c,
 );
 
@@ -197,36 +188,6 @@ typedef BatchUploadConflictResolver =
     Future<UploadConflictBatchResolution?> Function(
       List<UploadConflict> conflicts,
     );
-
-class _UploadDigestSink implements Sink<Digest> {
-  Digest? value;
-  @override
-  void add(Digest data) => value = data;
-  @override
-  void close() {}
-}
-
-String? _computeFileMd5Sync(String path) {
-  try {
-    final f = File(path);
-    if (!f.existsSync()) return null;
-    final sink = _UploadDigestSink();
-    final input = md5.startChunkedConversion(sink);
-    final raf = f.openSync();
-    try {
-      final buf = Uint8List(1 << 20);
-      for (var n = raf.readIntoSync(buf); n > 0; n = raf.readIntoSync(buf)) {
-        input.add(Uint8List.sublistView(buf, 0, n));
-      }
-    } finally {
-      raf.closeSync();
-    }
-    input.close();
-    return sink.value?.toString().toLowerCase();
-  } on FileSystemException {
-    return null;
-  }
-}
 
 bool _isProbeableImagePath(String path) {
   final ext = p.extension(path).toLowerCase();
@@ -546,7 +507,6 @@ class UploadService {
     resolver: resolver,
     moveSources: moveSources,
     nonBlocking: false,
-    separateApplyToAll: false,
   );
 
   /// Non-blocking batch upload planner with rich conflict metadata,
@@ -558,8 +518,6 @@ class UploadService {
     UploadConflictResolver? resolver,
     bool moveSources = false,
     bool nonBlocking = true,
-    bool separateApplyToAll = true,
-    RichUploadConflictResolver? richResolver,
     BatchUploadConflictResolver? batchResolver,
     void Function(List<TaskRecord> enqueued)? onNonConflictingEnqueued,
     int? remainingQuotaBytes,
@@ -603,6 +561,12 @@ class UploadService {
 
     for (var i = 0; i < localPaths.length; i++) {
       final src = localPaths[i];
+      // A link is never followed: its target lies outside what was dropped,
+      // and a move would send that target's files to the Trash.
+      if (FileSystemEntity.isLinkSync(src)) {
+        _onMessage?.call('Skipped “${p.basename(src)}” because it is a link.');
+        continue;
+      }
       final st = FileStat.statSync(src);
       if (st.type == FileSystemEntityType.notFound) {
         _onMessage?.call(
@@ -681,9 +645,7 @@ class UploadService {
               hit: item.hit,
               destFolderId: destFolderId,
               breadcrumb: breadcrumb,
-              remaining: separateApplyToAll
-                  ? conflictingItems.length - k - 1
-                  : localPaths.length - item.origIndex - 1,
+              remaining: conflictingItems.length - k - 1,
               remainingFiles: conflictingItems
                   .skip(k + 1)
                   .where(
@@ -750,9 +712,7 @@ class UploadService {
         required int remainingFolders,
       }) async {
         final isDir = st.type == FileSystemEntityType.directory || hit.isFolder;
-        final cached = separateApplyToAll
-            ? (isDir ? forAllFolder : forAllFile)
-            : (forAllFile ?? forAllFolder);
+        final cached = isDir ? forAllFolder : forAllFile;
         if (cached != null) return cached;
         if (batchMap != null && batchMap.containsKey(id)) {
           return batchMap[id];
@@ -770,33 +730,19 @@ class UploadService {
           remainingFolders: remainingFolders,
           remainingQuotaBytes: remainingQuotaBytes,
         );
-        UploadConflictResolution? res;
-        if (richResolver != null) {
-          res = await richResolver(conflict);
-        } else if (resolver != null) {
-          final choice = await resolver(conflict);
-          if (choice != null) {
-            res = UploadConflictResolution(
-              action: choice.action,
-              applyToAll: choice.applyToAll,
-            );
-          }
-        } else {
-          res = const UploadConflictResolution(
-            action: UploadConflictAction.keepBoth,
-            applyToAll: true,
-          );
-        }
+        final res = resolver != null
+            ? await resolver(conflict)
+            : const UploadConflictResolution(
+                action: UploadConflictAction.keepBoth,
+                applyToAll: true,
+              );
         if (_disposed ||
             res == null ||
             res.action == UploadConflictAction.stop) {
           return null;
         }
         if (res.applyToAll) {
-          if (!separateApplyToAll) {
-            forAllFile = res;
-            forAllFolder = res;
-          } else if (isDir) {
+          if (isDir) {
             forAllFolder = res;
           } else {
             forAllFile = res;
@@ -805,10 +751,29 @@ class UploadService {
         return res;
       }
 
+      // Names an earlier item of this batch replaced, resumed or merged into.
+      // A second source of that name gets a free one, or it would share the
+      // first one's task key and never upload.
+      final used = <String>{};
       for (var k = 0; k < conflictingItems.length; k++) {
         final item = conflictingItems[k];
         var name = item.name;
         final isFolder = item.st.type == FileSystemEntityType.directory;
+        if (used.contains(name.toLowerCase())) {
+          name = freeName(name, taken);
+          claimed.add(name.toLowerCase());
+          conflictPlanned.add((
+            origIndex: item.origIndex,
+            src: item.src,
+            name: name,
+            st: item.st,
+            destId: destFolderId,
+            destRel: destRel,
+            resume: false,
+            merge: false,
+          ));
+          continue;
+        }
         final res = await resolveOne(
           id: '$destFolderId:${name.toLowerCase()}:$k',
           src: item.src,
@@ -817,9 +782,7 @@ class UploadService {
           hit: item.hit,
           folderId: destFolderId,
           folderBreadcrumb: breadcrumb,
-          remaining: separateApplyToAll
-              ? conflictingItems.length - k - 1
-              : localPaths.length - item.origIndex - 1,
+          remaining: conflictingItems.length - k - 1,
           remainingFiles: conflictingItems
               .skip(k + 1)
               .where(
@@ -846,7 +809,9 @@ class UploadService {
           case UploadConflictAction.skip:
             continue;
           case UploadConflictAction.replace:
+            _checkNotUploading(destFolderId, name);
             final key = name.toLowerCase();
+            used.add(key);
             toTrash['$destFolderId/$key'] = (
               destId: destFolderId,
               nameKey: key,
@@ -856,15 +821,9 @@ class UploadService {
           case UploadConflictAction.keepBoth:
             name = freeName(name, taken);
           case UploadConflictAction.rename:
-            final custom = res.customName?.trim() ?? '';
-            if (custom.isEmpty) {
-              throw StateError('A name can’t be empty.');
-            }
-            if (taken(custom)) {
-              throw StateError('The name “$custom” is already taken.');
-            }
-            name = custom;
+            name = _customName(res, taken);
           case UploadConflictAction.resume:
+            used.add(name.toLowerCase());
             claimed.add(name.toLowerCase());
             conflictPlanned.add((
               origIndex: item.origIndex,
@@ -879,6 +838,8 @@ class UploadService {
             continue;
           case UploadConflictAction.merge:
             if (isFolder && item.hit.isFolder) {
+              _checkNotUploading(destFolderId, name);
+              used.add(name.toLowerCase());
               final mergedOk = await _planMergeFolder(
                 origIndex: item.origIndex,
                 localDir: item.src,
@@ -1164,8 +1125,11 @@ class UploadService {
         return <({String path, String name, FileStat st})>[];
       }
       return [
+        // Links are skipped unread, as rclone skips them. With none
+        // followed the walk stays inside one real tree, so it cannot loop.
         for (final e in dir.listSync(followLinks: false))
-          (path: e.path, name: p.basename(e.path), st: e.statSync()),
+          if (e is! Link)
+            (path: e.path, name: p.basename(e.path), st: e.statSync()),
       ];
     });
     final existing = _loadFolderEntries(destFolderId);
@@ -1177,14 +1141,23 @@ class UploadService {
     bool taken(String c) =>
         existing.containsKey(c.toLowerCase()) ||
         claimed.contains(c.toLowerCase());
+    // As in planBatch: a case-sensitive volume can hold both `A` and `a`.
+    final used = <String>{};
 
     for (var k = 0; k < children.length; k++) {
       final child = children[k];
       if (child.st.type == FileSystemEntityType.notFound) continue;
       final isFolder = child.st.type == FileSystemEntityType.directory;
       var name = child.name;
-      final hit = existing[name.toLowerCase()];
-      if (hit == null && !claimed.contains(name.toLowerCase())) {
+      final lower = name.toLowerCase();
+      // A name in use by this merge or a running upload gets a free one below.
+      final hit =
+          used.contains(lower) ||
+              (claimed.contains(lower) &&
+                  !_hasPartialUpload(destFolderId, name, child.path))
+          ? null
+          : existing[lower];
+      if (hit == null && !taken(name)) {
         claimed.add(name.toLowerCase());
         planned.add((
           origIndex: origIndex,
@@ -1199,6 +1172,8 @@ class UploadService {
         continue;
       }
       if (hit != null && isFolder && hit.isFolder) {
+        _checkNotUploading(destFolderId, name);
+        used.add(lower);
         final ok = await _planMergeFolder(
           origIndex: origIndex,
           localDir: child.path,
@@ -1248,27 +1223,22 @@ class UploadService {
           case UploadConflictAction.skip:
             continue;
           case UploadConflictAction.replace:
-            final key = name.toLowerCase();
-            toTrash['$destFolderId/$key'] = (
+            _checkNotUploading(destFolderId, name);
+            used.add(lower);
+            toTrash['$destFolderId/$lower'] = (
               destId: destFolderId,
-              nameKey: key,
-              ids: idsByName[key] ?? [hit.id],
+              nameKey: lower,
+              ids: idsByName[lower] ?? [hit.id],
             );
-            existing.remove(key);
+            existing.remove(lower);
           case UploadConflictAction.keepBoth:
           case UploadConflictAction.merge:
             name = freeName(name, taken);
           case UploadConflictAction.rename:
-            final custom = res.customName?.trim() ?? '';
-            if (custom.isEmpty) {
-              throw StateError('A name can’t be empty.');
-            }
-            if (taken(custom)) {
-              throw StateError('The name “$custom” is already taken.');
-            }
-            name = custom;
+            name = _customName(res, taken);
           case UploadConflictAction.resume:
-            claimed.add(name.toLowerCase());
+            used.add(lower);
+            claimed.add(lower);
             planned.add((
               origIndex: origIndex,
               src: child.path,
@@ -1373,15 +1343,41 @@ class UploadService {
     return idsByName;
   }
 
+  /// Throws while an upload to this name is unfinished: [TaskCentre.enqueue]
+  /// would return that task, so a Replace would trash the Drive item and
+  /// upload nothing, and a Merge would race it.
+  void _checkNotUploading(String destFolderId, String name) {
+    final key = 'upload:$destFolderId/${name.toLowerCase()}';
+    if (_tasks.live.any((t) => t.key == key && !t.state.isTerminal)) {
+      throw StateError(
+        '“$name” is still uploading. Finish or cancel that upload first.',
+      );
+    }
+  }
+
+  static String _customName(
+    UploadConflictResolution res,
+    bool Function(String) taken,
+  ) {
+    final name = res.customName?.trim() ?? '';
+    if (name.isEmpty) throw StateError('A name can’t be empty.');
+    // rclone takes the name as a path.
+    if (name.contains('/') || name == '.' || name == '..') {
+      throw StateError('“$name” can’t be used as a name.');
+    }
+    if (taken(name)) throw StateError('The name “$name” is already taken.');
+    return name;
+  }
+
+  /// A paused or failed upload the user may want to resume. A running one is
+  /// not: its name is simply in use.
   bool _hasPartialUpload(String destFolderId, String name, String src) {
     final key = 'upload:$destFolderId/${name.toLowerCase()}';
     for (final t in _tasks.live) {
       if (t.kind != TransferRunner.uploadKind) continue;
       if (t.key == key ||
           (t.args['destFolderId'] == destFolderId && t.args['src'] == src)) {
-        if (t.state == TaskState.paused ||
-            t.state == TaskState.failed ||
-            t.resume['jobId'] != null) {
+        if (t.state == TaskState.paused || t.state == TaskState.failed) {
           return true;
         }
       }
@@ -1410,7 +1406,7 @@ class UploadService {
         incomingSize != null &&
         incomingSize == hit.size &&
         (hit.md5 ?? '').isNotEmpty) {
-      final localMd5 = await Isolate.run(() => _computeFileMd5Sync(src));
+      final localMd5 = await Isolate.run(() => localDigests(src)?['']?.md5);
       isIdentical = localMd5 != null && localMd5 == hit.md5!.toLowerCase();
     }
     final incomingDims = !isFolder && _isProbeableImagePath(src)

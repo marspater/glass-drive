@@ -1,3 +1,4 @@
+import 'package:drive_glass/core/platform/host_platform_bridge.dart';
 import 'package:drive_glass/core/platform/macos_host_bridge.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -106,5 +107,147 @@ void main() {
     });
     reply = (_) async => throw PlatformException(code: 'boom');
     expect(await bridge.openInPlayer('/v/a.mp4'), isFalse);
+  });
+
+  test('dropped files carry the copy or move operation', () async {
+    final bridge = MacosHostBridge();
+    addTearDown(bridge.dispose);
+    final events = <DroppedFilesEvent>[];
+    bridge.droppedFilesEvents.listen(events.add);
+
+    Future<void> drop(Object? arguments) => messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall('onFilesDropped', arguments)),
+      (_) {},
+    );
+    await drop(<String, Object>{
+      'filePaths': <String>['/a', ' '],
+      'operation': 'move',
+    });
+    await drop(<String, Object>{
+      'filePaths': <String>['/b'],
+      'operation': 'copy',
+    });
+    await drop(<String, Object>{
+      'filePaths': <String>['/c'],
+    });
+    await drop(<String>['/d']);
+    await drop('nonsense');
+    await pumpEventQueue();
+
+    expect(events, const <DroppedFilesEvent>[
+      DroppedFilesEvent(
+        filePaths: <String>['/a'],
+        operation: DropOperation.move,
+      ),
+      DroppedFilesEvent(
+        filePaths: <String>['/b'],
+        operation: DropOperation.copy,
+      ),
+      DroppedFilesEvent(
+        filePaths: <String>['/c'],
+        operation: DropOperation.copy,
+      ),
+      DroppedFilesEvent(
+        filePaths: <String>['/d'],
+        operation: DropOperation.copy,
+      ),
+    ]);
+    expect(events.map((e) => e.isMove), <bool>[true, false, false, false]);
+    expect(events.toSet(), hasLength(4));
+  });
+
+  test('closeWindow calls the host and ignores its errors', () async {
+    final bridge = MacosHostBridge();
+    addTearDown(bridge.dispose);
+    await bridge.closeWindow();
+    expect(calls.single.method, 'closeWindow');
+    reply = (_) async => throw PlatformException(code: 'boom');
+    await bridge.closeWindow();
+  });
+
+  test('atomicWriteBytes forwards its arguments and fails closed', () async {
+    final bridge = MacosHostBridge();
+    addTearDown(bridge.dispose);
+    final bytes = Uint8List.fromList(<int>[1, 2]);
+    Future<bool> write(String dest) =>
+        bridge.atomicWriteBytes(destinationPath: dest, bytes: bytes);
+
+    reply = (_) async => true;
+    expect(await write('/dst'), isTrue);
+    expect(calls.last.arguments, <String, Object>{
+      'destinationPath': '/dst',
+      'bytes': bytes,
+      'trashExisting': false,
+    });
+    expect(await write(''), isFalse);
+    expect(calls, hasLength(1), reason: 'an empty path skips the channel');
+
+    reply = (_) async => null;
+    expect(await write('/dst'), isFalse);
+    reply = (_) async => throw PlatformException(code: 'boom');
+    expect(await write('/dst'), isFalse);
+  });
+
+  test(
+    'recoverableReplace maps each native outcome and fails closed',
+    () async {
+      final bridge = MacosHostBridge();
+      addTearDown(bridge.dispose);
+      Future<ReplaceOutcome> replace(String dest) => bridge.recoverableReplace(
+        sourcePath: '/src',
+        destinationPath: dest,
+        moveSource: true,
+      );
+
+      reply = (_) async => 'replaced';
+      expect(await replace('/dst'), ReplaceOutcome.replaced);
+      expect(calls.last.arguments, <String, Object>{
+        'sourcePath': '/src',
+        'destinationPath': '/dst',
+        'moveSource': true,
+      });
+      // The replacement is in place: a caller must not treat this as a failure.
+      reply = (_) async => 'replacedSourceKept';
+      expect(await replace('/dst'), ReplaceOutcome.replacedSourceKept);
+      expect(await replace(''), ReplaceOutcome.failed);
+      expect(calls, hasLength(2), reason: 'an empty path skips the channel');
+
+      for (final Object? unknown in <Object?>['failed', true, null]) {
+        reply = (_) async => unknown;
+        expect(await replace('/dst'), ReplaceOutcome.failed);
+      }
+      reply = (_) async => throw PlatformException(code: 'boom');
+      expect(await replace('/dst'), ReplaceOutcome.failed);
+    },
+  );
+
+  test('inspectPathCapabilities maps the reply', () async {
+    final bridge = MacosHostBridge();
+    addTearDown(bridge.dispose);
+    reply = (_) async => <Object?, Object?>{
+      'exists': true,
+      'isWritable': false,
+      'isCaseSensitiveVolume': true,
+      'hasCaseOnlyCollision': true,
+      'collidingName': 'A.txt',
+      'availableBytes': 42,
+    };
+    const expected = DestinationCapabilities(
+      exists: true,
+      isWritable: false,
+      isCaseSensitiveVolume: true,
+      hasCaseOnlyCollision: true,
+      collidingName: 'A.txt',
+      availableBytes: 42,
+    );
+    final got = await bridge.inspectPathCapabilities('/dst/a.txt');
+    expect(got, expected);
+    expect(got.hashCode, expected.hashCode);
+
+    reply = (_) async => null;
+    expect((await bridge.inspectPathCapabilities('/dst')).exists, isFalse);
+    reply = (_) async => throw PlatformException(code: 'boom');
+    expect((await bridge.inspectPathCapabilities('/dst')).exists, isFalse);
   });
 }
