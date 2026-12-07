@@ -9,7 +9,8 @@ import Testing
 import UniformTypeIdentifiers
 @preconcurrency @testable import Glass_Drive
 
-struct RunnerTests {
+// Some tests block their thread; in parallel they starve each other on small CI runners.
+@Suite(.serialized) struct RunnerTests {
 
   @Test func thumbnailLocalWorkRunsWhileMountWorkersAreBlocked() {
     for name in ["sample", "extract"] {
@@ -24,11 +25,11 @@ struct RunnerTests {
       lanes.addOperation(videoPath: "/mount/video.mp4", blockWorker)
       lanes.addOperation(videoPath: "/alias/video.mp4", mountBacked: true, blockWorker)
       defer { release.signal(); release.signal(); lanes.cancelAllOperations() }
-      #expect(started.wait(timeout: .now() + 2) == .success)
-      #expect(started.wait(timeout: .now() + 2) == .success)
+      #expect(started.wait(timeout: .now() + 30) == .success)
+      #expect(started.wait(timeout: .now() + 30) == .success)
       // A sibling name must not be mistaken for a path inside the mount.
       lanes.addOperation(videoPath: "/mount-local/video.mp4") { localFinished.signal() }
-      #expect(localFinished.wait(timeout: .now() + 2) == .success)
+      #expect(localFinished.wait(timeout: .now() + 30) == .success)
     }
   }
 
