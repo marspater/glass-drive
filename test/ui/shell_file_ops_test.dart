@@ -376,6 +376,37 @@ void main() {
     );
   });
 
+  testWidgets('several conflicts open the review; a stray click keeps it', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    NameConflict named(String id) => NameConflict(
+      id: id,
+      name: id,
+      destFolderId: 'root',
+      existingId: 'vid_root_4k',
+      existingIsFolder: false,
+      incomingIsFolder: false,
+      remaining: 0,
+    );
+    final review = find.byKey(const Key('conflict_review'));
+    var answer = c.app.resolveConflicts([named('a'), named('b')]);
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(5, 300));
+    await tester.pumpAndSettle();
+    expect(review, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect((await answer)!.perConflict.keys, ['a', 'b']);
+    expect(review, findsNothing);
+
+    answer = c.app.resolveConflicts([named('a'), named('b')]);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(await answer, isNull);
+  });
+
   testWidgets('conflict prompt shows the dialog; Esc cancels', (tester) async {
     await pumpShell(tester);
     const conflict = NameConflict(

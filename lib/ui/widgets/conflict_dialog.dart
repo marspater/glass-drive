@@ -6,14 +6,22 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/drive_models.dart' show formatBytes;
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
-import 'conflict_batch_review.dart';
 import 'conflict_comparison_card.dart';
 import 'glass_controls.dart';
 
-export 'conflict_batch_review.dart'
-    show ConflictBatchItem, ConflictBulkRule, ConflictDialogAction;
 export 'conflict_comparison_card.dart'
     show ConflictSideMetadata, stemSelectionForFilename;
+
+/// User-selectable resolution for a file or folder name conflict.
+enum ConflictDialogAction {
+  keepBoth,
+  replace,
+  skip,
+  stop,
+  rename,
+  merge,
+  resume,
+}
 
 /// Name-collision prompt. Replace never deletes: it moves the existing item
 /// to Trash. "Apply to all" shows only when more conflicts are queued.
@@ -39,10 +47,7 @@ class ConflictDialog extends StatefulWidget {
     this.isReadOnlyDestination = false,
     this.isCaseOnlyCollision = false,
     this.remainingQuotaBytes,
-    this.batchItems = const <ConflictBatchItem>[],
     this.onRename,
-    this.onBulkRule,
-    this.onResolveBatch,
   });
 
   final HostPlatformBridge hostBridge;
@@ -64,13 +69,10 @@ class ConflictDialog extends StatefulWidget {
   final bool isReadOnlyDestination;
   final bool isCaseOnlyCollision;
   final int? remainingQuotaBytes;
-  final List<ConflictBatchItem> batchItems;
 
   final void Function(ConflictDialogAction action, bool applyToAll) onChoose;
   final VoidCallback onCancel;
   final void Function(String newName, bool applyToAll)? onRename;
-  final ValueChanged<ConflictBulkRule>? onBulkRule;
-  final ValueChanged<Map<String, ConflictDialogAction>>? onResolveBatch;
 
   @override
   State<ConflictDialog> createState() => _ConflictDialogState();
@@ -231,9 +233,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
         const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
       },
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: hasComparison || widget.batchItems.length >= 5 ? 580 : 440,
-        ),
+        constraints: BoxConstraints(maxWidth: hasComparison ? 580 : 440),
         child: GlassSurface(
           key: const Key('conflict_dialog'),
           hostBridge: widget.hostBridge,
@@ -453,15 +453,6 @@ class _ConflictDialogState extends State<ConflictDialog> {
                         ],
                       ),
                     ),
-                  ),
-                ],
-                if (widget.remaining > 0 ||
-                    widget.batchItems.length >= 5) ...<Widget>[
-                  const SizedBox(height: GlassSpace.sm),
-                  ConflictBatchReviewSection(
-                    items: widget.batchItems,
-                    onBulkRule: widget.onBulkRule,
-                    onResolveBatch: widget.onResolveBatch,
                   ),
                 ],
                 const SizedBox(height: GlassSpace.lg),

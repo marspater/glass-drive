@@ -261,7 +261,6 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
     this.onFixThumbnail,
     this.onMoveTo,
     this.onTrash,
-    this.onHoverChanged,
     this.density = GlassDensity.comfortable,
   });
 
@@ -326,7 +325,6 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
   final VoidCallback? onMoveTo;
   @override
   final VoidCallback? onTrash;
-  final ValueChanged<bool>? onHoverChanged;
 
   @override
   State<VideoGridCard> createState() => _VideoGridCardState();
@@ -645,7 +643,6 @@ class _VideoGridCardState extends State<VideoGridCard> {
                 _hovered = hovered;
                 if (!hovered) _pressed = false;
               });
-              widget.onHoverChanged?.call(hovered);
             },
             child: GestureDetector(
               onTapDown: (_) => setState(() => _pressed = true),

@@ -70,8 +70,19 @@ class MacosMountController implements MountController {
 
   void _publishMountProbe(int epoch, String dir, bool mounted, DateTime at) {
     if (epoch != _mountProbeEpoch) return;
+    if (mounted) _startPending = null;
     _mountConfirmed = mounted ? (dir: dir, at: at) : null;
   }
+
+  /// How long rclone may take to serve the mount on a busy Mac. The mount
+  /// script waits as long.
+  static const Duration _startBudget = Duration(seconds: 30);
+
+  /// When the last start was sent, until its mount is seen.
+  DateTime? _startPending;
+
+  /// The launchctl calls of a start, one start at a time.
+  Future<ProcessResult>? _launching;
 
   String _activeMountDir(RcloneBackendSettings settings) =>
       settings.mountDir.trim().isNotEmpty
@@ -219,9 +230,22 @@ class MacosMountController implements MountController {
 
     // An eject may have started while the checks above were waiting.
     if (_ejected) return false;
-    await _startLaunchAgent(uid, mountDir: targetMountDir);
-
-    return _pollUntilMounted(mountDir: targetMountDir);
+    final res = await _startLaunchAgent(
+      uid,
+      mountDir: targetMountDir,
+      join: true,
+    );
+    if (_ejected) return false;
+    const shortest = Duration(seconds: 6);
+    final started = res.exitCode == 0 ? _startPending : null;
+    final left = started == null
+        ? shortest
+        : _startBudget - DateTime.now().difference(started);
+    return _pollUntilMounted(
+      mountDir: targetMountDir,
+      join: true,
+      budget: left > shortest ? left : shortest,
+    );
   }
 
   @override
@@ -277,6 +301,11 @@ class MacosMountController implements MountController {
       }
     }
     _ejected = true; // from here a pending file open must not restart the agent
+    // A launchctl call already sent would undo the bootout below.
+    while (_launching != null) {
+      await _launching;
+    }
+    _startPending = null;
     _invalidateMountConfirmation();
     _resetVfsWarmups();
     final uid = await _getUid();
@@ -313,7 +342,10 @@ class MacosMountController implements MountController {
     _ejected = false;
     _invalidateMountConfirmation();
     final settings = await loadSettings();
-    final err = await _restartLaunchAgentAndWait(mountDir: settings.mountDir);
+    final err = await _restartLaunchAgentAndWait(
+      mountDir: settings.mountDir,
+      join: true,
+    );
     return _collectStatus(settings: settings, error: err);
   }
 
@@ -369,7 +401,10 @@ class MacosMountController implements MountController {
     }
   }
 
-  Future<String?> _restartLaunchAgentAndWait({required String mountDir}) async {
+  Future<String?> _restartLaunchAgentAndWait({
+    required String mountDir,
+    bool join = false,
+  }) async {
     final plistFile = File(launchAgentPlistPath);
     if (!await plistFile.exists()) {
       return 'LaunchAgent plist not found at $launchAgentPlistPath';
@@ -380,7 +415,7 @@ class MacosMountController implements MountController {
       return 'Failed to determine current user UID';
     }
 
-    final res = await _startLaunchAgent(uid, mountDir: mountDir);
+    final res = await _startLaunchAgent(uid, mountDir: mountDir, join: join);
 
     if (res.exitCode != 0) {
       final stderrText = (res.stderr as String? ?? '').trim();
@@ -393,7 +428,8 @@ class MacosMountController implements MountController {
 
     final mounted = await _pollUntilMounted(
       mountDir: mountDir,
-      budget: const Duration(seconds: 10),
+      budget: _startBudget,
+      join: join,
     );
     if (!mounted) {
       final msg = 'Timed out waiting for RcloneDrive mount at $mountDir';
@@ -1358,8 +1394,8 @@ trap cleanup INT TERM EXIT
 $rcloneCmd
 RCLONE_PID=\$!
 
-# Wait for rclone NFS server to listen
-for _ in {1..50}; do
+# Wait up to 30 s for rclone NFS server to listen: a busy Mac needs over 10
+for _ in {1..150}; do
   if ! kill -0 "\${RCLONE_PID}" 2>/dev/null; then
     echo "rclone serve nfs exited early" >&2
     exit 1
@@ -1451,10 +1487,43 @@ wait "\${RCLONE_PID}"
 
   /// Loads the agent if needed, then (re)starts it: it has no RunAtLoad, so
   /// the app is what starts the backend (and AppDelegate stops it on quit).
+  /// With [join], a start still under way is left alone, since restarting it
+  /// would kill a mount about to appear, and an eject calls the start off.
   Future<ProcessResult> _startLaunchAgent(
     String uid, {
     required String mountDir,
+    bool join = false,
   }) async {
+    for (var current = _launching; current != null; current = _launching) {
+      final res = await current;
+      if (join) return res;
+    }
+    final launch = _launch(uid, mountDir: mountDir, join: join);
+    _launching = launch;
+    try {
+      return await launch;
+    } finally {
+      _launching = null;
+    }
+  }
+
+  static final _calledOff = ProcessResult(0, 1, '', 'Drive was ejected');
+
+  Future<ProcessResult> _launch(
+    String uid, {
+    required String mountDir,
+    required bool join,
+  }) async {
+    final pending = _startPending;
+    if (join && pending != null) {
+      final starting =
+          DateTime.now().difference(pending) < _startBudget &&
+          ((await _agentPrint())?.contains('state = running') ?? false);
+      // The mount may also have appeared after the last wait gave up.
+      if (starting || (await _isMounted(mountDir: mountDir)) == true) {
+        return ProcessResult(0, 0, '', '');
+      }
+    }
     // Every (re)start is a new rclone instance; old warmups say nothing about it.
     _resetVfsWarmups();
     final loaded = await _isLaunchAgentLoaded();
@@ -1467,6 +1536,7 @@ wait "\${RCLONE_PID}"
       );
     }
     final wasMounted = loaded && (await _isMounted(mountDir: mountDir)) == true;
+    if (join && _ejected) return _calledOff;
     if (!loaded) {
       final boot = await _runWithTimeout(launchctlBinary, <String>[
         'bootstrap',
@@ -1476,6 +1546,7 @@ wait "\${RCLONE_PID}"
       if (boot == null) return _launchctlTimedOut('bootstrap');
       if (boot.exitCode != 0) return boot;
     }
+    if (join && _ejected) return _calledOff;
     final res = await _runWithTimeout(launchctlBinary, <String>[
       'kickstart',
       if (loaded) '-k',
@@ -1494,24 +1565,51 @@ wait "\${RCLONE_PID}"
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
     }
+    if (res.exitCode == 0) {
+      _startPending = DateTime.now();
+      // A probe still running may have seen the mount this start replaced.
+      _invalidateMountConfirmation();
+    }
     return res;
   }
 
   /// Polls until [mountDir] is mounted; [budget] bounds the whole wait, not
-  /// each probe, so a hung `/sbin/mount` cannot stretch it to minutes.
+  /// each probe, so a hung `/sbin/mount` cannot stretch it to minutes. Ends
+  /// early once the agent has stayed stopped, since nothing will mount then,
+  /// and with [join] when the user ejects.
   Future<bool> _pollUntilMounted({
     required String mountDir,
-    Duration budget = const Duration(seconds: 6),
+    required Duration budget,
+    required bool join,
   }) async {
     final deadline = DateTime.now().add(budget);
-    do {
+    var nextCheck = DateTime.now().add(const Duration(seconds: 1));
+    DateTime? stoppedSince;
+    while (true) {
+      if (join && _ejected) return false;
+      final start = _startPending;
       if ((await _isMounted(mountDir: mountDir, deadline: deadline)) == true) {
+        if (_startPending == start) _startPending = null;
         return true;
       }
+      if (DateTime.now().isAfter(nextCheck)) {
+        final out = await _agentPrint(deadline: deadline);
+        final now = DateTime.now();
+        if (out?.contains('state = not running') ?? false) {
+          stoppedSince ??= now;
+          if (now.difference(stoppedSince) >= _respawnDelay) return false;
+        } else {
+          stoppedSince = null;
+        }
+        nextCheck = now.add(const Duration(seconds: 1));
+      }
+      if (!DateTime.now().isBefore(deadline)) return false;
       await Future<void>.delayed(const Duration(milliseconds: 200));
-    } while (DateTime.now().isBefore(deadline));
-    return false;
+    }
   }
+
+  /// launchd may hold a restarted job back for its 10 s throttle interval.
+  static const _respawnDelay = Duration(seconds: 11);
 
   /// Returns `true` if mounted, `false` if confirmed unmounted, or `null` if
   /// mount state could not be determined (timeout or failed `/sbin/mount`).
@@ -1611,6 +1709,24 @@ wait "\${RCLONE_PID}"
     if (uid.isEmpty) return null;
     _cachedUid = uid;
     return uid;
+  }
+
+  /// What `launchctl print` says about the agent; null if it did not answer.
+  /// A [deadline] caps the wait at the time left.
+  Future<String?> _agentPrint({DateTime? deadline}) async {
+    final uid = await _getUid();
+    if (uid == null) return null;
+    var timeout = const Duration(seconds: 2);
+    if (deadline != null) {
+      final left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) return null;
+      if (left < timeout) timeout = left;
+    }
+    final res = await _runWithTimeout(launchctlBinary, <String>[
+      'print',
+      'gui/$uid/$launchAgentLabel',
+    ], timeout: timeout);
+    return res == null || res.exitCode != 0 ? null : res.stdout as String?;
   }
 
   /// Returns `true` if loaded, `false` if confirmed unloaded, or `null` if

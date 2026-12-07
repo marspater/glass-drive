@@ -395,7 +395,6 @@ class GalleryController extends ChangeNotifier {
   void toggleStorageSectionCollapsed() => app.toggleStorageSectionCollapsed();
   bool get smartFoldersCollapsed => app.smartFoldersCollapsed;
   void toggleSmartFoldersCollapsed() => app.toggleSmartFoldersCollapsed();
-  void onHoverVideo(DriveFile? video) => app.onHoverVideo(video);
   void setPreviewPanelOpen(bool open) => app.setPreviewPanelOpen(open);
   void togglePreviewPanel() => app.togglePreviewPanel();
   void setPreviewPanelWidth(double width) => app.setPreviewPanelWidth(width);

@@ -284,6 +284,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
+  Future<DriveFile?> getFile(String fileId) async => _db.findFileById(fileId);
+
+  @override
   Future<void> markFileOpened(String videoId) async {
     _db.markFileOpened(videoId);
   }

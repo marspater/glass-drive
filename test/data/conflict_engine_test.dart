@@ -299,6 +299,7 @@ void main() {
       // Empty source folder and subfolder are trashed after merge.
       expect(drive.items['src_f']!.trashed, isTrue);
       expect(drive.items['src_sub']!.trashed, isTrue);
+      expect((r.applied, r.skipped), (1, 0), reason: 'one selected folder');
     });
 
     test('merge keeps the source folder when a child cannot move', () async {
@@ -444,6 +445,456 @@ void main() {
         expect(drive.items['i_same']!.parents, ['src']);
       },
     );
+
+    test('merging an empty folder counts as one applied item', () async {
+      addFolder('dest_f', 'Album', 'dest');
+      addFolder('src_f', 'Album', 'src');
+      final r = await svc.move(
+        ['src_f'],
+        'dest',
+        onConflict: (_) async =>
+            const ConflictResolution(action: ConflictAction.merge),
+      );
+      expect(await r.settled, isTrue);
+      expect((r.applied, r.skipped), (1, 0));
+      expect(drive.items['src_f']!.trashed, isTrue);
+    });
+
+    Future<void> settle(Future<void> Function() step) async {
+      await step();
+      while (svc.pendingIds.isNotEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    test('one Undo and one Redo cover a move split by a conflict', () async {
+      addFile('ef', 'clash.txt', 'dest');
+      addFile('if_clash', 'clash.txt', 'src');
+      addFile('if_free', 'free.txt', 'src');
+      final r = await svc.moveBatch(
+        ['if_clash', 'if_free'],
+        'dest',
+        onConflict: (_) async =>
+            const ConflictResolution(action: ConflictAction.replace),
+      );
+      expect(await r.settled, isTrue);
+      void expectMoved(bool moved) {
+        final parents = [moved ? 'dest' : 'src'];
+        expect(drive.items['if_clash']!.parents, parents);
+        expect(drive.items['if_free']!.parents, parents);
+        expect(drive.items['ef']!.trashed, moved);
+      }
+
+      expectMoved(true);
+      await settle(svc.undo);
+      expectMoved(false);
+      expect(svc.canUndo, isFalse);
+      await settle(svc.redo);
+      expectMoved(true);
+      expect(svc.canRedo, isFalse);
+      await settle(svc.undo);
+      expectMoved(false);
+    });
+
+    test('one Undo and one Redo cover a copy split by a conflict', () async {
+      addFile('ef', 'clash.txt', 'dest');
+      addFile('if_clash', 'clash.txt', 'src');
+      addFile('if_free', 'free.txt', 'src');
+      final r = await svc.copyBatch(
+        ['if_clash', 'if_free'],
+        destFolderId: 'dest',
+        onConflict: (_) async =>
+            const ConflictResolution(action: ConflictAction.keepBoth),
+      );
+      expect(await r.settled, isTrue);
+      expect(r.newIds, hasLength(2));
+      Iterable<bool> trashed() =>
+          r.newIds.map((id) => drive.items[id]!.trashed);
+
+      await settle(svc.undo);
+      expect(trashed(), [true, true]);
+      expect(svc.canUndo, isFalse);
+      await settle(svc.redo);
+      expect(trashed(), [false, false]);
+    });
+
+    test('one Undo covers a split move despite an unrelated change', () async {
+      addFile('ef', 'clash.txt', 'dest');
+      addFile('if_clash', 'clash.txt', 'src');
+      addFile('if_free', 'free.txt', 'src');
+      addFile('other', 'other.txt', 'src');
+      final r = await svc.moveBatch(
+        ['if_clash', 'if_free'],
+        'dest',
+        onConflict: (_) async {
+          await svc.trash(['other']);
+          return const ConflictResolution(action: ConflictAction.keepBoth);
+        },
+      );
+      expect(await r.settled, isTrue);
+      await settle(svc.undo);
+      expect(drive.items['if_clash']!.parents, ['src']);
+      expect(drive.items['if_free']!.parents, ['src']);
+      expect(drive.items['other']!.trashed, isTrue);
+      await settle(svc.undo);
+      expect(drive.items['other']!.trashed, isFalse);
+      expect(svc.canUndo, isFalse);
+    });
+
+    test(
+      'a change to a moved item during the prompt is undone in turn',
+      () async {
+        addFile('ef', 'clash.txt', 'dest');
+        addFile('if_clash', 'clash.txt', 'src');
+        addFile('if_free', 'free.txt', 'src');
+        final r = await svc.moveBatch(
+          ['if_clash', 'if_free'],
+          'dest',
+          onConflict: (_) async {
+            await svc.trash(['if_free']);
+            return const ConflictResolution(action: ConflictAction.keepBoth);
+          },
+        );
+        expect(await r.settled, isTrue);
+        final free = drive.items['if_free']!;
+        await settle(svc.undo);
+        expect(drive.items['if_clash']!.parents, ['src']);
+        expect((free.trashed, free.parents.single), (true, 'dest'));
+        await settle(svc.undo);
+        expect((free.trashed, free.parents.single), (false, 'dest'));
+        await settle(svc.undo);
+        expect(free.parents, ['src']);
+      },
+    );
+
+    test('a source folder trashed during the prompt is undone first', () async {
+      addFile('ef', 'clash.txt', 'dest');
+      addFolder('s2', 'S2', 'root');
+      addFile('if_free', 'free.txt', 's2');
+      addFile('if_clash', 'clash.txt', 'src');
+      final r = await svc.moveBatch(
+        ['if_clash', 'if_free'],
+        'dest',
+        onConflict: (_) async {
+          await svc.trash(['s2']);
+          return const ConflictResolution(action: ConflictAction.keepBoth);
+        },
+      );
+      expect(await r.settled, isTrue);
+      await settle(svc.undo);
+      expect(drive.items['if_clash']!.parents, ['src']);
+      expect(drive.items['if_free']!.parents, ['dest']);
+      await settle(svc.undo);
+      expect(drive.items['s2']!.trashed, isFalse);
+      await settle(svc.undo);
+      expect(drive.items['if_free']!.parents, ['s2']);
+    });
+
+    test('two merges into one folder review the clash between them', () async {
+      addFolder('e', 'Photos', 'dest');
+      addFolder('s2', 'S2', 'root');
+      addFolder('p1', 'Photos', 'src');
+      addFolder('p2', 'Photos', 's2');
+      addFile('c1', 'clip.mov', 'p1');
+      addFile('c2', 'clip.mov', 'p2');
+      final nested = <String>[];
+      final r = await svc.moveBatch(
+        ['p1', 'p2'],
+        'dest',
+        onBatchConflict: (all) async => ConflictBatchResolution(
+          perConflict: {
+            for (final c in all) ...{
+              c.id: const ConflictResolution(action: ConflictAction.merge),
+              for (final n in c.children)
+                n.id: () {
+                  nested.add('${n.incomingId} vs ${n.existingId}');
+                  return const ConflictResolution(
+                    action: ConflictAction.keepBoth,
+                  );
+                }(),
+            },
+          },
+        ),
+      );
+      expect(await r.settled, isTrue);
+      expect(nested, ['c2 vs c1']);
+      expect(drive.items['c1']!.parents, ['e']);
+      expect(drive.items['c2']!.parents, ['e']);
+      expect(drive.items['c2']!.name, isNot('clip.mov'));
+    });
+
+    test('a pair that changed is reviewed again, not dropped', () async {
+      addFolder('src2', 'src2', 'root');
+      addFile('old', 'x', 'dest');
+      addFile('a', 'x', 'src');
+      addFile('b', 'x', 'src2');
+      final asked = <List<String>>[];
+      final r = await svc.moveBatch(
+        ['a', 'b'],
+        'dest',
+        onBatchConflict: (all) async {
+          asked.add([
+            for (final c in all) '${c.incomingId} vs ${c.existingId}',
+          ]);
+          return ConflictBatchResolution(
+            perConflict: {
+              for (final c in all)
+                c.id: ConflictResolution(
+                  action: c.incomingId == 'a'
+                      ? ConflictAction.replace
+                      : ConflictAction.keepBoth,
+                ),
+            },
+          );
+        },
+      );
+      expect(await r.settled, isTrue);
+      expect(asked, [
+        ['a vs old', 'b vs old'],
+        ['b vs a'],
+      ]);
+      expect(drive.items['a']!.trashed, isFalse);
+      expect(drive.items['b']!.parents, ['dest']);
+    });
+
+    for (final explicit in [false, true]) {
+      test('an answer never applies to a rival it was not given for '
+          '(${explicit ? 'explicit' : 'Keep Newer'})', () async {
+        addFolder('src2', 'src2', 'root');
+        addFile('old', 'x', 'dest');
+        addFile('a', 'x', 'src', modifiedTime: '2026-01-03T00:00:00Z');
+        addFile('b', 'x', 'src2', modifiedTime: '2026-01-02T00:00:00Z');
+        final asked = <String>[];
+        final r = await svc.moveBatch(
+          ['a', 'b'],
+          'dest',
+          onConflict: (c) async {
+            asked.add('${c.incomingId} vs ${c.existingId}');
+            return const ConflictResolution(action: ConflictAction.skip);
+          },
+          onBatchConflict: (all) async => explicit
+              ? ConflictBatchResolution(
+                  perConflict: {
+                    for (final c in all)
+                      c.id: const ConflictResolution(
+                        action: ConflictAction.replace,
+                      ),
+                  },
+                )
+              : const ConflictBatchResolution(
+                  bulkRule: ConflictBulkRule.keepNewer,
+                ),
+        );
+        expect(await r.settled, isTrue);
+        expect(asked, explicit ? ['b vs a'] : isEmpty);
+        expect(drive.items['old']!.trashed, isTrue);
+        expect(drive.items['a']!.trashed, isFalse);
+        expect(drive.items['a']!.parents, ['dest']);
+        expect(drive.items['b']!.parents, ['src2']);
+      });
+    }
+
+    const merge = ConflictResolution(action: ConflictAction.merge);
+    for (final (label, batch, replaced) in [
+      (
+        'Replace default',
+        const ConflictBatchResolution(
+          folderDefault: merge,
+          fileDefault: ConflictResolution(action: ConflictAction.replace),
+        ),
+        ['e_new', 'e_old'],
+      ),
+      (
+        'Skip default',
+        const ConflictBatchResolution(
+          folderDefault: merge,
+          fileDefault: ConflictResolution(action: ConflictAction.skip),
+        ),
+        <String>[],
+      ),
+      (
+        'Keep Newer',
+        const ConflictBatchResolution(
+          folderDefault: merge,
+          bulkRule: ConflictBulkRule.keepNewer,
+        ),
+        ['e_old'],
+      ),
+      (
+        'Keep Larger',
+        const ConflictBatchResolution(
+          folderDefault: merge,
+          bulkRule: ConflictBulkRule.keepLarger,
+        ),
+        ['e_new'],
+      ),
+      (
+        'Skip Identical, then an apply-to-all Replace default',
+        const ConflictBatchResolution(
+          folderDefault: merge,
+          bulkRule: ConflictBulkRule.skipIdentical,
+          fileDefault: ConflictResolution(
+            action: ConflictAction.replace,
+            applyToAll: true,
+          ),
+        ),
+        ['e_new'],
+      ),
+      (
+        'no answer for files',
+        const ConflictBatchResolution(folderDefault: merge),
+        <String>[],
+      ),
+    ]) {
+      test('batch decision reaches files in merged folders: $label', () async {
+        addFolder('dest_f', 'Album', 'dest');
+        addFolder('dest_sub', 'Raw', 'dest_f');
+        addFolder('src_f', 'Album', 'src');
+        addFolder('src_sub', 'Raw', 'src_f');
+        const late = '2026-02-01T00:00:00Z';
+        // e_new is newer but smaller than its rival; e_old the reverse.
+        addFile('e_new', 'a', 'dest_sub', size: 1, modifiedTime: late);
+        addFile('i_a', 'a', 'src_sub', size: 9);
+        addFile('e_old', 'b', 'dest_sub');
+        addFile('i_b', 'b', 'src_sub', modifiedTime: late);
+
+        final r = await svc.moveBatch(
+          ['src_f'],
+          'dest',
+          onBatchConflict: (_) async => batch,
+        );
+        expect(await r.settled, isTrue);
+
+        expect([
+          for (final id in ['e_new', 'e_old'])
+            if (drive.items[id]!.trashed) id,
+        ], replaced);
+        for (final (src, rival) in [('i_a', 'e_new'), ('i_b', 'e_old')]) {
+          expect(drive.items[src]!.parents, [
+            replaced.contains(rival) ? 'dest_sub' : 'src_sub',
+          ]);
+        }
+        final changed = replaced.isEmpty ? 0 : 1;
+        expect((r.applied, r.skipped), (changed, 1 - changed));
+      });
+    }
+
+    // Raw clashes inside Album, and a clashes inside Raw.
+    void addNested() {
+      addFolder('dest_f', 'Album', 'dest');
+      addFolder('dest_sub', 'Raw', 'dest_f');
+      addFolder('src_f', 'Album', 'src');
+      addFolder('src_sub', 'Raw', 'src_f');
+      addFile('e_a', 'a', 'dest_sub');
+      addFile('i_a', 'a', 'src_sub');
+    }
+
+    const replace = ConflictResolution(action: ConflictAction.replace);
+    for (final (action, rawParent, oldRawTrashed, oldFileTrashed) in [
+      (ConflictAction.skip, 'src_f', false, false),
+      (ConflictAction.keepBoth, 'dest_f', false, false),
+      (ConflictAction.replace, 'dest_f', true, false),
+      (null, 'src_f', false, true),
+    ]) {
+      test('folder default ${action?.name} governs nested folders', () async {
+        addNested();
+        final r = await svc.moveBatch(
+          ['src_f'],
+          'dest',
+          onBatchConflict: (conflicts) async => ConflictBatchResolution(
+            perConflict: {conflicts.single.id: merge},
+            folderDefault: action == null
+                ? null
+                : ConflictResolution(action: action),
+            fileDefault: replace,
+          ),
+        );
+        expect(await r.settled, isTrue);
+
+        expect(drive.items['src_sub']!.parents, [rawParent]);
+        expect(drive.items['src_sub']!.trashed, action == null);
+        expect(drive.items['dest_sub']!.trashed, oldRawTrashed);
+        expect(drive.items['e_a']!.trashed, oldFileTrashed);
+        expect(drive.items['i_a']!.parents, [
+          action == null ? 'dest_sub' : 'src_sub',
+        ]);
+        final skipped = action == ConflictAction.skip;
+        expect((r.applied, r.skipped), skipped ? (0, 1) : (1, 0));
+      });
+    }
+
+    test('every nested conflict is listed up front and never asked', () async {
+      addNested();
+      addFolder('dest_deep', 'Deep', 'dest_sub');
+      addFolder('src_deep', 'deep', 'src_sub');
+      addFile('e_b', 'b', 'dest_deep');
+      addFile('i_b', 'B', 'src_deep');
+      final listed = <String>[];
+      final r = await svc.moveBatch(
+        ['src_f'],
+        'dest',
+        onConflict: (c) async => fail('asked about ${c.name}'),
+        onBatchConflict: (roots) async {
+          final answers = <String, ConflictResolution>{};
+          void visit(List<NameConflict> conflicts) {
+            for (final c in conflicts) {
+              listed.add(c.incomingId!);
+              answers[c.id] = c.canMerge ? merge : replace;
+              visit(c.children);
+            }
+          }
+
+          visit(roots);
+          return ConflictBatchResolution(perConflict: answers);
+        },
+      );
+      expect(await r.settled, isTrue);
+      expect(listed, ['src_f', 'src_sub', 'i_a', 'src_deep', 'i_b']);
+      expect(drive.items['e_a']!.trashed, isTrue);
+      expect(drive.items['e_b']!.trashed, isTrue);
+      expect(drive.items['i_b']!.parents, ['dest_deep']);
+    });
+
+    test('apply-to-all for folders covers nested folders', () async {
+      addNested();
+      addFolder('dest_x', 'x', 'dest_f');
+      addFile('i_x', 'x', 'src_f');
+      final r = await svc.move(
+        ['src_f'],
+        'dest',
+        onConflict: (c) async => c.name == 'Album'
+            ? merge
+            : c.name == 'x'
+            ? const ConflictResolution(
+                action: ConflictAction.skip,
+                applyToAll: true,
+              )
+            : replace,
+      );
+      expect(await r.settled, isTrue);
+      expect(drive.items['src_sub']!.parents, ['src_f']);
+      expect(drive.items['e_a']!.trashed, isFalse);
+    });
+
+    test('a nested folder can be answered by its own id', () async {
+      addNested();
+      final r = await svc.moveBatch(
+        ['src_f'],
+        'dest',
+        onBatchConflict: (_) async => const ConflictBatchResolution(
+          perConflict: {
+            'dest_f:src_sub:dest_sub': ConflictResolution(
+              action: ConflictAction.skip,
+            ),
+          },
+          folderDefault: merge,
+          fileDefault: replace,
+        ),
+      );
+      expect(await r.settled, isTrue);
+      expect(drive.items['src_sub']!.parents, ['src_f']);
+      expect(drive.items['e_a']!.trashed, isFalse);
+    });
   });
 
   group('UploadService conflict engine', () {
@@ -679,5 +1130,254 @@ void main() {
       expect(trashed, ['E_SMALL']);
       expect(out.map((t) => t.args['name']), ['small.bin']);
     });
+
+    const merge = UploadConflictResolution(action: UploadConflictAction.merge);
+    for (final (label, batch, uploaded) in [
+      (
+        'Replace default',
+        const UploadConflictBatchResolution(
+          folderDefault: merge,
+          fileDefault: UploadConflictResolution(
+            action: UploadConflictAction.replace,
+          ),
+        ),
+        {'a', 'b'},
+      ),
+      (
+        'Skip default',
+        const UploadConflictBatchResolution(
+          folderDefault: merge,
+          fileDefault: UploadConflictResolution(
+            action: UploadConflictAction.skip,
+          ),
+        ),
+        <String>{},
+      ),
+      (
+        'Keep Newer',
+        const UploadConflictBatchResolution(
+          folderDefault: merge,
+          bulkRule: ConflictBulkRule.keepNewer,
+        ),
+        {'b'},
+      ),
+      (
+        'Keep Larger',
+        const UploadConflictBatchResolution(
+          folderDefault: merge,
+          bulkRule: ConflictBulkRule.keepLarger,
+        ),
+        {'a'},
+      ),
+      (
+        'Skip Identical, then an apply-to-all Replace default',
+        const UploadConflictBatchResolution(
+          folderDefault: merge,
+          bulkRule: ConflictBulkRule.skipIdentical,
+          fileDefault: UploadConflictResolution(
+            action: UploadConflictAction.replace,
+            applyToAll: true,
+          ),
+        ),
+        {'a'},
+      ),
+      (
+        'no answer for files',
+        const UploadConflictBatchResolution(folderDefault: merge),
+        <String>{},
+      ),
+    ]) {
+      test('batch decision reaches files in merged folders: $label', () async {
+        // Drive's a is newer but smaller; its b is older and identical.
+        db.execute('''
+          INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed, size, modified_time, md5) VALUES
+            ('E_a', 'a', 'F_SUB', 'Work/Photos/a', 1, 0, 1, '2099-01-01T00:00:00Z', 'x'),
+            ('E_b', 'b', 'F_SUB', 'Work/Photos/b', 1, 0, 8, '2001-01-01T00:00:00Z', '0ee0646c1c77d8131cc8f4ee65c7673b')
+        ''');
+        localFile('Photos/a', [1, 2, 3]);
+        localFile('Photos/b', [1, 2, 3, 4, 5, 6, 7, 8]);
+
+        final out = await svc.planBatch(
+          [p.join(dir.path, 'src', 'Photos')],
+          'F1',
+          batchResolver: (_) async => batch,
+        );
+
+        expect(out.map((t) => t.args['name']).toSet(), uploaded);
+        expect(trashed.toSet(), {for (final n in uploaded) 'E_$n'});
+      });
+    }
+
+    test('every nested conflict is listed up front and never asked', () async {
+      db.execute(
+        'INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) '
+        "VALUES ('F_RAW', 'Raw', 'F_SUB', 'Work/Photos/Raw', 1, 0)",
+      );
+      db.execute('''
+        INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed, size, md5) VALUES
+          ('E_a', 'a', 'F_RAW', 'Work/Photos/Raw/a', 1, 0, 1, 'x'),
+          ('E_b', 'b', 'F_RAW', 'Work/Photos/Raw/b', 1, 0, 8, '0ee0646c1c77d8131cc8f4ee65c7673b')
+      ''');
+      localFile('Photos/Raw/a', [1, 2, 3]);
+      localFile('Photos/Raw/b', [1, 2, 3, 4, 5, 6, 7, 8]);
+      final identical = <String, bool>{};
+
+      final out = await svc.planBatch(
+        [p.join(dir.path, 'src', 'Photos')],
+        'F1',
+        resolver: (c) async => fail('asked about ${c.name}'),
+        batchResolver: (roots) async {
+          final answers = <String, UploadConflictResolution>{};
+          void visit(List<UploadConflict> conflicts) {
+            for (final c in conflicts) {
+              identical[c.name] = c.isIdentical;
+              answers[c.id] = c.isDirectory
+                  ? merge
+                  : UploadConflictResolution(
+                      action: c.isIdentical
+                          ? UploadConflictAction.skip
+                          : UploadConflictAction.replace,
+                    );
+              visit(c.children);
+            }
+          }
+
+          visit(roots);
+          return UploadConflictBatchResolution(perConflict: answers);
+        },
+      );
+
+      expect(identical, {'Photos': false, 'Raw': false, 'a': false, 'b': true});
+      expect(out.map((t) => t.args['name']), ['a']);
+      expect(trashed, ['E_a']);
+    });
+
+    test('Skip holds for a second source of a replaced name', () async {
+      db.execute(
+        'INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed, size) '
+        "VALUES ('E_a', 'a', 'F1', 'Work/a', 1, 0, 1)",
+      );
+      final out = await svc.planBatch(
+        [
+          localFile('one/a', [1, 2]),
+          localFile('two/a', [1, 2, 3]),
+        ],
+        'F1',
+        batchResolver: (all) async => UploadConflictBatchResolution(
+          perConflict: {
+            all[0].id: const UploadConflictResolution(
+              action: UploadConflictAction.replace,
+            ),
+            all[1].id: const UploadConflictResolution(
+              action: UploadConflictAction.skip,
+            ),
+          },
+        ),
+      );
+      expect(out.map((t) => t.args['src']), [endsWith('one/a')]);
+    });
+
+    test('fileMd5 gives up past its size or time limit', () {
+      final f = File(localFile('h', [1, 2, 3, 4, 5, 6, 7, 8]));
+      expect(fileMd5(f, maxBytes: 8), '0ee0646c1c77d8131cc8f4ee65c7673b');
+      expect(fileMd5(f, maxBytes: 7), isNull);
+      expect(fileMd5(f, deadline: DateTime(2000)), isNull);
+    });
+
+    test('a nested bulk rule keeps what the bounded review found', () async {
+      const bytes = [1, 2, 3, 4, 5, 6, 7, 8];
+      db.execute('''
+        INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed, size, md5) VALUES
+          ('E_b', 'b', 'F_SUB', 'Work/Photos/b', 1, 0, 8, '0ee0646c1c77d8131cc8f4ee65c7673b')
+      ''');
+      final b = File(localFile('Photos/b', bytes));
+      final modified = b.statSync().modified;
+      final out = await svc.planBatch(
+        [p.join(dir.path, 'src', 'Photos')],
+        'F1',
+        batchResolver: (roots) async {
+          expect(roots.single.children.single.isIdentical, isTrue);
+          // Other bytes, same size and date: only a second read would notice.
+          b
+            ..writeAsBytesSync([8, 7, 6, 5, 4, 3, 2, 1])
+            ..setLastModifiedSync(modified);
+          return UploadConflictBatchResolution(
+            perConflict: {roots.single.id: merge},
+            bulkRule: ConflictBulkRule.skipIdentical,
+            fileDefault: const UploadConflictResolution(
+              action: UploadConflictAction.replace,
+            ),
+          );
+        },
+      );
+      expect(out, isEmpty);
+    });
+
+    test('an unreadable subfolder can be skipped, not merged', () async {
+      db.execute(
+        'INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) '
+        "VALUES ('F_RAW', 'Raw', 'F_SUB', 'Work/Photos/Raw', 1, 0)",
+      );
+      localFile('Photos/Raw/a', [1]);
+      localFile('Photos/new', [1]);
+      final raw = p.join(dir.path, 'src', 'Photos', 'Raw');
+      Process.runSync('chmod', ['000', raw]);
+      addTearDown(() => Process.runSync('chmod', ['755', raw]));
+      Future<List<String>> plan(UploadConflictAction nested) async => [
+        for (final t in await svc.planBatch(
+          [p.join(dir.path, 'src', 'Photos')],
+          'F1',
+          batchResolver: (roots) async => UploadConflictBatchResolution(
+            perConflict: {
+              roots.single.id: merge,
+              roots.single.children.single.id: UploadConflictResolution(
+                action: nested,
+              ),
+            },
+          ),
+        ))
+          t.args['name']! as String,
+      ];
+
+      await expectLater(
+        plan(UploadConflictAction.merge),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await plan(UploadConflictAction.skip), ['new']);
+    });
+
+    for (final action in [UploadConflictAction.skip, null]) {
+      test('folder default ${action?.name} governs nested folders', () async {
+        db.execute(
+          'INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) '
+          "VALUES ('F_RAW', 'Raw', 'F_SUB', 'Work/Photos/Raw', 1, 0)",
+        );
+        db.execute(
+          'INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed, size) '
+          "VALUES ('E_a', 'a', 'F_RAW', 'Work/Photos/Raw/a', 1, 0, 1)",
+        );
+        localFile('Photos/Raw/a', [1, 2, 3]);
+
+        final out = await svc.planBatch(
+          [p.join(dir.path, 'src', 'Photos')],
+          'F1',
+          batchResolver: (conflicts) async => UploadConflictBatchResolution(
+            perConflict: {conflicts.single.id: merge},
+            folderDefault: action == null
+                ? null
+                : UploadConflictResolution(action: action),
+            fileDefault: const UploadConflictResolution(
+              action: UploadConflictAction.replace,
+            ),
+          ),
+        );
+
+        expect(
+          out.map((t) => t.args['name']),
+          action == null ? ['a'] : isEmpty,
+        );
+        expect(trashed, action == null ? ['E_a'] : isEmpty);
+      });
+    }
   });
 }

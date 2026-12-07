@@ -785,6 +785,50 @@ import UniformTypeIdentifiers
     #expect(try Data(contentsOf: source) == Data("new".utf8))
   }
 
+  @Test func recoverableReplaceRefusesTwoPathsToOneFile() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("report.txt")
+    try Data("only".utf8).write(to: file)
+    let link = dir.appendingPathComponent("link.txt")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+    let dotted = "\(dir.path)/../\(dir.lastPathComponent)/report.txt"
+
+    for (source, destination) in [
+      (file.path, file.path), (dotted, file.path), (link.path, file.path), (file.path, link.path),
+    ] {
+      #expect(
+        HostBridgePlugin.recoverableReplace(
+          sourcePath: source, destinationPath: destination, moveSource: true
+        ) == .failed
+      )
+      #expect(try Data(contentsOf: file) == Data("only".utf8))
+    }
+  }
+
+  @Test func recoverableReplaceKeepsTheSourceUntilTheRenameIsFlushed() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let source = dir.appendingPathComponent("new.txt")
+    try Data("new".utf8).write(to: source)
+    let destination = dir.appendingPathComponent("report.txt")
+    var flushes = 0
+
+    let outcome = HostBridgePlugin.recoverableReplace(
+      sourcePath: source.path,
+      destinationPath: destination.path,
+      moveSource: true,
+      sync: { _ in
+        flushes += 1
+        return flushes == 1 ? 0 : -1  // the file flushes, its directory does not
+      }
+    )
+
+    #expect(outcome == .replacedSourceKept)
+    #expect(try Data(contentsOf: destination) == Data("new".utf8))
+    #expect(FileManager.default.fileExists(atPath: source.path))
+  }
+
   @Test func recoverableReplaceReportsAMoveThatLeftItsSourceBehind() throws {
     let dir = try makeTempDir()
     defer { try? FileManager.default.removeItem(at: dir) }

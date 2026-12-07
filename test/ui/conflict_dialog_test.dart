@@ -27,12 +27,9 @@ void main() {
     ConflictSideMetadata? incoming,
     ConflictSideMetadata? existing,
     String? thumbsDirPath,
-    List<ConflictBatchItem> batchItems = const <ConflictBatchItem>[],
     FakeHostPlatformBridge? hostBridge,
     VoidCallback? onCancel,
     void Function(String newName, bool applyToAll)? onRename,
-    ValueChanged<ConflictBulkRule>? onBulkRule,
-    ValueChanged<Map<String, ConflictDialogAction>>? onResolveBatch,
   }) async {
     final out = <(ConflictDialogAction, bool)>[];
     await tester.pumpWidget(
@@ -67,12 +64,9 @@ void main() {
               isReadOnlyDestination: isReadOnlyDestination,
               isCaseOnlyCollision: isCaseOnlyCollision,
               remainingQuotaBytes: remainingQuotaBytes,
-              batchItems: batchItems,
               onChoose: (a, all) => out.add((a, all)),
               onCancel: onCancel ?? () {},
               onRename: onRename,
-              onBulkRule: onBulkRule,
-              onResolveBatch: onResolveBatch,
             ),
           ),
         ),
@@ -289,63 +283,13 @@ void main() {
     expect(out, isEmpty);
   });
 
-  testWidgets('separates file vs folder apply-to-all and supports bulk rules', (
-    tester,
-  ) async {
-    ConflictBulkRule? chosenRule;
-    await pump(
-      tester,
-      remaining: 4,
-      remainingFiles: 3,
-      remainingFolders: 1,
-      onBulkRule: (r) => chosenRule = r,
-    );
+  testWidgets('separates file vs folder apply-to-all', (tester) async {
+    await pump(tester, remaining: 4, remainingFiles: 3, remainingFolders: 1);
 
     expect(
       find.text('Apply to all 3 remaining file conflicts'),
       findsOneWidget,
     );
-    await tester.tap(find.byKey(const Key('conflict_bulk_keep_newer')));
-    await tester.pump();
-    expect(chosenRule, ConflictBulkRule.keepNewer);
-
-    await tester.tap(find.byKey(const Key('conflict_bulk_skip_identical')));
-    await tester.pump();
-    expect(chosenRule, ConflictBulkRule.skipIdentical);
-  });
-
-  testWidgets('5+ conflicts show expandable review table and resolve batch', (
-    tester,
-  ) async {
-    Map<String, ConflictDialogAction>? resolved;
-    final items = List<ConflictBatchItem>.generate(
-      5,
-      (i) => ConflictBatchItem(
-        id: 'c_$i',
-        name: 'file_$i.txt',
-        isIdentical: i == 0,
-      ),
-    );
-    await pump(
-      tester,
-      remaining: 4,
-      batchItems: items,
-      onResolveBatch: (map) => resolved = map,
-    );
-
-    await tester.tap(find.byKey(const Key('conflict_review_table_toggle')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('conflict_review_table')), findsOneWidget);
-
-    // Item 0 is identical so defaults to skip; toggle item 1 to replace.
-    await tester.tap(find.byKey(const Key('conflict_row_c_1_replace')));
-    await tester.pump();
-
-    await tester.tap(find.byKey(const Key('conflict_resolve_batch')));
-    await tester.pump();
-    expect(resolved?['c_0'], ConflictDialogAction.skip);
-    expect(resolved?['c_1'], ConflictDialogAction.replace);
-    expect(resolved?['c_2'], ConflictDialogAction.keepBoth);
   });
 
   testWidgets('Esc triggers Stop/Cancel', (tester) async {
@@ -391,7 +335,7 @@ void main() {
   });
 
   testWidgets(
-    'long filenames, deep breadcrumbs, and 5+ batch rows fit narrow width without overflow',
+    'long filenames and deep breadcrumbs fit narrow width without overflow',
     (tester) async {
       tester.view.physicalSize = const Size(360, 640);
       tester.view.devicePixelRatio = 1.0;
@@ -401,19 +345,6 @@ void main() {
       });
 
       final now = DateTime(2026, 12, 6, 15);
-      final items = List<ConflictBatchItem>.generate(
-        5,
-        (i) => ConflictBatchItem(
-          id: 'long_$i',
-          name:
-              'very_long_project_deliverable_archive_final_v${i}_2026_edited.mov',
-          isFolder: i == 0,
-          canResumePartial: i == 1,
-          isIdentical: i == 2,
-          incoming: ConflictSideMetadata(sizeBytes: 1024 * (i + 1)),
-          existing: const ConflictSideMetadata(sizeBytes: 512),
-        ),
-      );
 
       await tester.pumpWidget(
         MediaQuery(
@@ -455,11 +386,8 @@ void main() {
                     modifiedAt: now.subtract(const Duration(days: 2)),
                     isCloudOnly: true,
                   ),
-                  batchItems: items,
                   onChoose: (_, _) {},
                   onCancel: () {},
-                  onBulkRule: (_) {},
-                  onResolveBatch: (_) {},
                 ),
               ),
             ),
@@ -467,12 +395,6 @@ void main() {
         ),
       );
 
-      final toggle = find.byKey(const Key('conflict_review_table_toggle'));
-      await tester.ensureVisible(toggle);
-      await tester.tap(toggle);
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('conflict_review_table')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

@@ -56,14 +56,23 @@ class UploadConflictBatchResolution {
   final UploadConflictResolution? fileDefault;
   final UploadConflictResolution? folderDefault;
   final bool cancelled;
+
+  /// The answer for [c], also inside merged folders; null when undecided.
+  UploadConflictResolution? decide(UploadConflict c) =>
+      perConflict[c.id] ??
+      (bulkRule == null
+          ? null
+          : resolveUploadConflictWithBulkRule(bulkRule!, c)) ??
+      (c.isDirectory ? folderDefault : fileDefault);
 }
 
 /// Evaluates [rule] for [conflict], returning null when the rule does not
-/// decide.
+/// decide. Rules compare files only: a newer date must not replace a folder.
 UploadConflictResolution? resolveUploadConflictWithBulkRule(
   ConflictBulkRule rule,
   UploadConflict conflict,
 ) {
+  if (conflict.isDirectory) return null;
   switch (rule) {
     case ConflictBulkRule.skipIdentical:
       return conflict.isIdentical
@@ -109,6 +118,7 @@ class UploadConflict {
     required this.incomingIsFolder,
     required this.remaining,
     this.id = '',
+    this.children = const <UploadConflict>[],
     String? existingName,
     this.destFolderId = '',
     this.destPathBreadcrumb = const <String>[],
@@ -139,6 +149,9 @@ class UploadConflict {
   }) : existingName = existingName ?? name;
 
   final String id;
+
+  /// Conflicts inside, if this folder merges. Only a batch review fills it.
+  final List<UploadConflict> children;
   final String name;
   final String existingName;
   final String destFolderId;
@@ -631,9 +644,19 @@ class UploadService {
         <String, ({String destId, String nameKey, List<String> ids})>{};
 
     if (conflictingItems.isNotEmpty) {
-      Map<String, UploadConflictResolution>? batchMap;
+      UploadConflictBatchResolution? batch;
+      final batchMap = <String, UploadConflictResolution>{};
+      final listed = <String, UploadConflict>{};
       if (batchResolver != null) {
         final built = <UploadConflict>[];
+        final deadline = DateTime.now().add(_reviewHashTime);
+        // A lone conflict gets the full comparison dialog, so probe it fully.
+        final identical = conflictingItems.length == 1
+            ? null
+            : await _identicalSources([
+                for (final i in conflictingItems)
+                  (src: i.src, st: i.st, hit: i.hit),
+              ], deadline);
         for (var k = 0; k < conflictingItems.length; k++) {
           final item = conflictingItems[k];
           built.add(
@@ -663,41 +686,59 @@ class UploadService {
                   )
                   .length,
               remainingQuotaBytes: remainingQuotaBytes,
+              identical: identical,
+              children:
+                  item.st.type == FileSystemEntityType.directory &&
+                      item.hit.isFolder
+                  ? await _nestedConflicts(item.src, item.hit.id, deadline)
+                  : const [],
             ),
           );
+          if (_disposed) return nonBlocking ? immediateOut : const [];
         }
-        final batchRes = await batchResolver(built);
-        if (_disposed || batchRes == null || batchRes.cancelled) {
+        void list(List<UploadConflict> conflicts) {
+          for (final c in conflicts) {
+            listed[c.id] = c;
+            list(c.children);
+          }
+        }
+
+        list(built);
+        batch = await batchResolver(built);
+        if (_disposed || batch == null || batch.cancelled) {
           return nonBlocking ? immediateOut : const [];
         }
-        batchMap = <String, UploadConflictResolution>{};
         for (final c in built) {
-          final explicit = batchRes.perConflict[c.id];
-          if (explicit != null) {
-            batchMap[c.id] = explicit;
-            continue;
-          }
-          if (batchRes.bulkRule != null) {
-            final ruled = resolveUploadConflictWithBulkRule(
-              batchRes.bulkRule!,
-              c,
-            );
-            if (ruled != null) {
-              batchMap[c.id] = ruled;
-              continue;
-            }
-          }
-          final def = c.isDirectory
-              ? batchRes.folderDefault
-              : batchRes.fileDefault;
           batchMap[c.id] =
-              def ??
+              batch.decide(c) ??
               const UploadConflictResolution(action: UploadConflictAction.skip);
         }
       }
 
       UploadConflictResolution? forAllFile;
       UploadConflictResolution? forAllFolder;
+
+      UploadConflictResolution? reviewedAnswer(String id) =>
+          batchMap[id] ?? batch?.perConflict[id];
+
+      // What the review found for this pair, or a new check within its limits
+      // if either side changed since.
+      Future<Set<String>> identicalNow(
+        String id,
+        String src,
+        FileStat st,
+        _ExistingEntry hit,
+      ) async => switch (listed[id]) {
+        final seen?
+            when seen.incomingModifiedTime == st.modified &&
+                seen.incomingSize == st.size &&
+                seen.existingModifiedTime == hit.modifiedTime &&
+                seen.existingSize == hit.size =>
+          {if (seen.isIdentical) src},
+        _ => await _identicalSources([
+          (src: src, st: st, hit: hit),
+        ], DateTime.now().add(_reviewHashTime)),
+      };
 
       Future<UploadConflictResolution?> resolveOne({
         required String id,
@@ -712,11 +753,10 @@ class UploadService {
         required int remainingFolders,
       }) async {
         final isDir = st.type == FileSystemEntityType.directory || hit.isFolder;
+        final reviewed = reviewedAnswer(id);
+        if (reviewed != null) return reviewed;
         final cached = isDir ? forAllFolder : forAllFile;
-        if (cached != null) return cached;
-        if (batchMap != null && batchMap.containsKey(id)) {
-          return batchMap[id];
-        }
+        if (batch == null && cached != null) return cached;
         final conflict = await _buildUploadConflict(
           id: id,
           src: src,
@@ -729,9 +769,24 @@ class UploadService {
           remainingFiles: remainingFiles,
           remainingFolders: remainingFolders,
           remainingQuotaBytes: remainingQuotaBytes,
+          identical: batch == null
+              ? null
+              : await identicalNow(id, src, st, hit),
         );
+        final known = batch?.decide(conflict) ?? cached;
+        if (known != null) return known;
+        // Merging a folder merges its clashing subfolders without asking.
+        if (folderId != destFolderId &&
+            st.type == FileSystemEntityType.directory &&
+            hit.isFolder) {
+          return const UploadConflictResolution(
+            action: UploadConflictAction.merge,
+          );
+        }
         final res = resolver != null
             ? await resolver(conflict)
+            : batch != null
+            ? const UploadConflictResolution(action: UploadConflictAction.skip)
             : const UploadConflictResolution(
                 action: UploadConflictAction.keepBoth,
                 applyToAll: true,
@@ -760,6 +815,15 @@ class UploadService {
         var name = item.name;
         final isFolder = item.st.type == FileSystemEntityType.directory;
         if (used.contains(name.toLowerCase())) {
+          switch (reviewedAnswer('$destFolderId:${name.toLowerCase()}:$k')
+              ?.action) {
+            case UploadConflictAction.skip:
+              continue;
+            case UploadConflictAction.stop:
+              return nonBlocking ? immediateOut : const [];
+            case _:
+              break;
+          }
           name = freeName(name, taken);
           claimed.add(name.toLowerCase());
           conflictPlanned.add((
@@ -846,6 +910,7 @@ class UploadService {
                 destFolderId: item.hit.id,
                 destRel: _folderRelPath(item.hit.id),
                 resolveOne: resolveOne,
+                reviewedAnswer: reviewedAnswer,
                 planned: conflictPlanned,
                 toTrash: toTrash,
               );
@@ -1085,6 +1150,128 @@ class UploadService {
     return out;
   }
 
+  /// Comparing contents must not hold up a review: past these limits a file
+  /// of equal size counts as different, so nothing is skipped unchecked.
+  static const _reviewHashTime = Duration(seconds: 2);
+  static const _reviewHashBytes = 128 << 20;
+
+  /// The sources whose bytes match their rival, hashed in one isolate.
+  static Future<Set<String>> _identicalSources(
+    Iterable<({String src, FileStat st, _ExistingEntry hit})> items,
+    DateTime deadline,
+  ) async {
+    final same = [
+      for (final (:src, :st, :hit) in items)
+        if (st.type == FileSystemEntityType.file &&
+            !hit.isFolder &&
+            st.size == hit.size &&
+            st.size <= _reviewHashBytes &&
+            (hit.md5 ?? '').isNotEmpty)
+          (src: src, size: st.size, md5: hit.md5!.toLowerCase()),
+    ];
+    if (same.isEmpty) return const {};
+    return Isolate.run(() {
+      final out = <String>{};
+      for (final (:src, :size, md5: expected) in same) {
+        if (DateTime.now().isAfter(deadline)) break;
+        try {
+          // Checked again: opening a pipe that took its place would block.
+          if (FileSystemEntity.typeSync(src, followLinks: false) !=
+              FileSystemEntityType.file) {
+            continue;
+          }
+          final actual = fileMd5(File(src), maxBytes: size, deadline: deadline);
+          if (actual == expected) out.add(src);
+        } on FileSystemException {
+          // Unreadable: not known to match. The upload itself reports it.
+          continue;
+        }
+      }
+      return out;
+    });
+  }
+
+  /// Links are skipped unread, as rclone skips them. With none followed the
+  /// walk stays inside one real tree, so it cannot loop.
+  static Future<List<({String path, String name, FileStat st})>> _localChildren(
+    String localDir,
+  ) => Isolate.run(() {
+    final dir = Directory(localDir);
+    if (!dir.existsSync()) return [];
+    return [
+      for (final e in dir.listSync(followLinks: false))
+        if (e is! Link)
+          (path: e.path, name: p.basename(e.path), st: e.statSync()),
+    ];
+  });
+
+  /// Holds the rival's id, so an answer never applies to an item that took
+  /// its place while the review was open.
+  static String _nestedId(String dest, String src, _ExistingEntry hit) =>
+      '$dest:$src:${hit.id}';
+
+  /// What [_planMergeFolder] would ask about, for a review up front.
+  Future<List<UploadConflict>> _nestedConflicts(
+    String localDir,
+    String destFolderId,
+    DateTime deadline,
+  ) async {
+    final List<({String path, String name, FileStat st})> children;
+    try {
+      children = await _localChildren(localDir);
+    } on FileSystemException catch (e) {
+      // Still offered as one conflict; choosing Merge reports the error.
+      AppLogger.instance.warn('UploadService', 'Cannot list $localDir', e);
+      return const [];
+    }
+    if (_disposed) return const [];
+    final existing = _loadFolderEntries(destFolderId);
+    final claimed = {
+      for (final u in placeholders(destFolderId)) u.name.toLowerCase(),
+    };
+    final breadcrumb = _destBreadcrumb(destFolderId);
+    final clashes =
+        <({String src, String name, FileStat st, _ExistingEntry hit})>[
+          for (final c in children)
+            if (c.st.type != FileSystemEntityType.notFound &&
+                (!claimed.contains(c.name.toLowerCase()) ||
+                    _hasPartialUpload(destFolderId, c.name, c.path)))
+              if (existing[c.name.toLowerCase()] case final hit?)
+                (src: c.path, name: c.name, st: c.st, hit: hit),
+        ];
+    final identical = await _identicalSources([
+      for (final c in clashes) (src: c.src, st: c.st, hit: c.hit),
+    ], deadline);
+    final out = <UploadConflict>[];
+    final slice = Stopwatch()..start();
+    for (final (:src, :name, :st, :hit) in clashes) {
+      if (slice.elapsedMilliseconds >= 8) {
+        await Future<void>.delayed(Duration.zero);
+        slice.reset();
+      }
+      if (_disposed) return const [];
+      out.add(
+        await _buildUploadConflict(
+          id: _nestedId(destFolderId, src, hit),
+          src: src,
+          name: name,
+          st: st,
+          hit: hit,
+          destFolderId: destFolderId,
+          breadcrumb: breadcrumb,
+          remaining: 0,
+          remainingFiles: 0,
+          remainingFolders: 0,
+          identical: identical,
+          children: st.type == FileSystemEntityType.directory && hit.isFolder
+              ? await _nestedConflicts(src, hit.id, deadline)
+              : const [],
+        ),
+      );
+    }
+    return out;
+  }
+
   Future<bool> _planMergeFolder({
     required int origIndex,
     required String localDir,
@@ -1103,6 +1290,7 @@ class UploadService {
       required int remainingFolders,
     })
     resolveOne,
+    required UploadConflictResolution? Function(String id) reviewedAnswer,
     required List<
       ({
         int origIndex,
@@ -1119,19 +1307,7 @@ class UploadService {
     required Map<String, ({String destId, String nameKey, List<String> ids})>
     toTrash,
   }) async {
-    final children = await Isolate.run(() {
-      final dir = Directory(localDir);
-      if (!dir.existsSync()) {
-        return <({String path, String name, FileStat st})>[];
-      }
-      return [
-        // Links are skipped unread, as rclone skips them. With none
-        // followed the walk stays inside one real tree, so it cannot loop.
-        for (final e in dir.listSync(followLinks: false))
-          if (e is! Link)
-            (path: e.path, name: p.basename(e.path), st: e.statSync()),
-      ];
-    });
+    final children = await _localChildren(localDir);
     final existing = _loadFolderEntries(destFolderId);
     final idsByName = _loadIdsByName(destFolderId);
     final claimed = {
@@ -1141,15 +1317,39 @@ class UploadService {
     bool taken(String c) =>
         existing.containsKey(c.toLowerCase()) ||
         claimed.contains(c.toLowerCase());
+    // Rivals as the review listed them; a Replace takes its out of [existing].
+    final rivals = {...existing};
     // As in planBatch: a case-sensitive volume can hold both `A` and `a`.
     final used = <String>{};
+    // Clashes still to come, for the "Apply to all" label.
+    final clashing = {
+      for (final c in children)
+        if (existing.containsKey(c.name.toLowerCase())) c,
+    };
+    var foldersLeft = clashing
+        .where((c) => c.st.type == FileSystemEntityType.directory)
+        .length;
+    var filesLeft = clashing.length - foldersLeft;
 
-    for (var k = 0; k < children.length; k++) {
-      final child = children[k];
-      if (child.st.type == FileSystemEntityType.notFound) continue;
+    for (final child in children) {
       final isFolder = child.st.type == FileSystemEntityType.directory;
+      if (clashing.contains(child)) isFolder ? foldersLeft-- : filesLeft--;
+      if (child.st.type == FileSystemEntityType.notFound) continue;
       var name = child.name;
       final lower = name.toLowerCase();
+      if (used.contains(lower)) {
+        if (rivals[lower] case final rival?) {
+          switch (reviewedAnswer(_nestedId(destFolderId, child.path, rival))
+              ?.action) {
+            case UploadConflictAction.skip:
+              continue;
+            case UploadConflictAction.stop:
+              return false;
+            case _:
+              break;
+          }
+        }
+      }
       // A name in use by this merge or a running upload gets a free one below.
       final hit =
           used.contains(lower) ||
@@ -1171,50 +1371,18 @@ class UploadService {
         ));
         continue;
       }
-      if (hit != null && isFolder && hit.isFolder) {
-        _checkNotUploading(destFolderId, name);
-        used.add(lower);
-        final ok = await _planMergeFolder(
-          origIndex: origIndex,
-          localDir: child.path,
-          destFolderId: hit.id,
-          destRel: _folderRelPath(hit.id),
-          resolveOne: resolveOne,
-          planned: planned,
-          toTrash: toTrash,
-        );
-        if (!ok) return false;
-        continue;
-      }
       if (hit != null) {
         final res = await resolveOne(
-          id: '$destFolderId:${name.toLowerCase()}:$k',
+          id: _nestedId(destFolderId, child.path, hit),
           src: child.path,
           name: name,
           st: child.st,
           hit: hit,
           folderId: destFolderId,
           folderBreadcrumb: breadcrumb,
-          remaining: children
-              .skip(k + 1)
-              .where((e) => existing.containsKey(e.name.toLowerCase()))
-              .length,
-          remainingFiles: children
-              .skip(k + 1)
-              .where(
-                (e) =>
-                    e.st.type != FileSystemEntityType.directory &&
-                    existing.containsKey(e.name.toLowerCase()),
-              )
-              .length,
-          remainingFolders: children
-              .skip(k + 1)
-              .where(
-                (e) =>
-                    e.st.type == FileSystemEntityType.directory &&
-                    existing.containsKey(e.name.toLowerCase()),
-              )
-              .length,
+          remaining: filesLeft + foldersLeft,
+          remainingFiles: filesLeft,
+          remainingFolders: foldersLeft,
         );
         if (res == null) return false;
         switch (res.action) {
@@ -1231,6 +1399,21 @@ class UploadService {
               ids: idsByName[lower] ?? [hit.id],
             );
             existing.remove(lower);
+          case UploadConflictAction.merge when isFolder && hit.isFolder:
+            _checkNotUploading(destFolderId, name);
+            used.add(lower);
+            final ok = await _planMergeFolder(
+              origIndex: origIndex,
+              localDir: child.path,
+              destFolderId: hit.id,
+              destRel: _folderRelPath(hit.id),
+              resolveOne: resolveOne,
+              reviewedAnswer: reviewedAnswer,
+              planned: planned,
+              toTrash: toTrash,
+            );
+            if (!ok) return false;
+            continue;
           case UploadConflictAction.keepBoth:
           case UploadConflictAction.merge:
             name = freeName(name, taken);
@@ -1397,11 +1580,15 @@ class UploadService {
     required int remainingFiles,
     required int remainingFolders,
     int? remainingQuotaBytes,
+    Set<String>? identical,
+    List<UploadConflict> children = const [],
   }) async {
     final isFolder = st.type == FileSystemEntityType.directory;
     final incomingSize = isFolder || st.size < 0 ? null : st.size;
-    var isIdentical = false;
-    if (!isFolder &&
+    // With [identical] known, nothing is read from disk here.
+    var isIdentical = identical?.contains(src) ?? false;
+    if (identical == null &&
+        !isFolder &&
         !hit.isFolder &&
         incomingSize != null &&
         incomingSize == hit.size &&
@@ -1409,11 +1596,13 @@ class UploadService {
       final localMd5 = await Isolate.run(() => localDigests(src)?['']?.md5);
       isIdentical = localMd5 != null && localMd5 == hit.md5!.toLowerCase();
     }
-    final incomingDims = !isFolder && _isProbeableImagePath(src)
+    final incomingDims =
+        identical == null && !isFolder && _isProbeableImagePath(src)
         ? await Isolate.run(() => _readImageDimensionsSync(src))
         : null;
     return UploadConflict(
       id: id,
+      children: children,
       name: name,
       existingName: hit.name,
       destFolderId: destFolderId,

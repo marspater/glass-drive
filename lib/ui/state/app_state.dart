@@ -102,6 +102,12 @@ typedef ConflictPrompt = Future<ConflictPromptAnswer?> Function(
   NameConflict conflict,
 );
 
+/// Asks about several conflicts at once. Returns an action per conflict id;
+/// null cancels the whole operation.
+typedef ConflictReviewPrompt = Future<Map<String, ConflictAction>?> Function(
+  List<NameConflict> conflicts,
+);
+
 /// App-wide state for Glass Drive: sync, mount and backend settings, the
 /// folder tree, stats, recent searches, toasts, file services and transfers.
 /// Per-tab browsing state lives in [BrowserState]s ([browsers]).
@@ -191,6 +197,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The shell fills this with its conflict dialog.
   ConflictPrompt? conflictPrompt;
+  ConflictReviewPrompt? conflictReviewPrompt;
 
   /// True when rc is unreachable and the deployed mount script lacks `--rc`.
   final Future<bool> Function()? rcRemountCheck;
@@ -1274,19 +1281,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _videoPrewarmer.schedule(
-      video: video,
-      mountDir: libraryService.mountDirPath,
-    );
-  }
-
-  /// Debounced (~450ms) hover prewarm so hovering a video card warms its
-  /// header/moov atom before double-click.
-  void onHoverVideo(DriveFile? video) {
-    if (_disposed || video == null || !(_mountStatus?.mounted ?? false)) {
-      _videoPrewarmer.cancelHover();
-      return;
-    }
-    _videoPrewarmer.scheduleHover(
       video: video,
       mountDir: libraryService.mountDirPath,
     );
@@ -3813,7 +3807,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<OpResult?> moveItems(List<String> ids, String destFolderId) {
     final named = _named(browser, ids);
     return _op(
-      (ops) => ops.move(ids, destFolderId),
+      // Blocking, so Cancel leaves the whole selection where it was.
+      (ops) => ops.moveBatch(
+        ids,
+        destFolderId,
+        onBatchConflict: resolveConflicts,
+        nonBlocking: false,
+      ),
       (r) => 'Moved ${named(r.applied)}',
     );
   }
@@ -3822,7 +3822,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<OpResult?> copyItems(List<String> fileIds, {String? destFolderId}) {
     final named = _named(browser, fileIds);
     return _op(
-      (ops) => ops.copy(fileIds, destFolderId: destFolderId),
+      (ops) => ops.copyBatch(
+        fileIds,
+        destFolderId: destFolderId,
+        onBatchConflict: resolveConflicts,
+        nonBlocking: false,
+      ),
       (r) => 'Copied ${named(r.applied)}',
     );
   }
@@ -4115,12 +4120,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
     final chosen = paths ?? await _chooseUploadItems();
     if (chosen.isEmpty || _disposed) return;
+    // Reading a big folder can take a moment before the review opens.
+    final slow = Timer(
+      const Duration(milliseconds: 400),
+      () => showToast('Checking for name conflicts…'),
+    );
     try {
-      final tasks = await up.plan(
+      final tasks = await up.planBatch(
         chosen,
         dest,
-        (c) => resolveUploadConflict(c, dest),
+        resolver: (c) => resolveUploadConflict(c, dest),
+        batchResolver: (conflicts) {
+          slow.cancel();
+          return resolveUploadConflicts(conflicts, dest);
+        },
         moveSources: move,
+        nonBlocking: false,
       );
       if (tasks.isNotEmpty) {
         showToast(
@@ -4134,6 +4149,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         e is StateError ? e.message : 'Upload failed: $e',
         isError: true,
       );
+    } finally {
+      slow.cancel();
     }
     b.refreshPlaceholders();
     _notify();
@@ -4167,14 +4184,121 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
+  /// Asks about all [conflicts] at once. A lone one gets the dialog with the
+  /// full comparison and Rename.
+  Future<ConflictBatchResolution?> resolveConflicts(
+    List<NameConflict> conflicts,
+  ) async {
+    if (conflicts case [final only] when only.children.isEmpty) {
+      final answer = await resolveConflict(only);
+      return answer == null
+          ? null
+          : ConflictBatchResolution(perConflict: {only.id: answer});
+    }
+    final prompt = conflictReviewPrompt;
+    if (prompt == null) {
+      const keepBoth = ConflictResolution(action: ConflictAction.keepBoth);
+      return const ConflictBatchResolution(
+        fileDefault: keepBoth,
+        folderDefault: keepBoth,
+      );
+    }
+    final answers = await prompt(conflicts);
+    if (answers == null) return null;
+    return ConflictBatchResolution(
+      perConflict: {
+        for (final MapEntry(:key, :value) in answers.entries)
+          key: ConflictResolution(action: value),
+      },
+    );
+  }
+
+  Future<UploadConflictBatchResolution?> resolveUploadConflicts(
+    List<UploadConflict> conflicts,
+    String destFolderId,
+  ) async {
+    final batch = await resolveConflicts([
+      for (final c in conflicts) _asNameConflict(c, destFolderId),
+    ]);
+    if (batch == null) return null;
+    return UploadConflictBatchResolution(
+      perConflict: {
+        for (final MapEntry(:key, :value) in batch.perConflict.entries)
+          key: _asUploadResolution(value),
+      },
+      fileDefault: switch (batch.fileDefault) {
+        final r? => _asUploadResolution(r),
+        null => null,
+      },
+      folderDefault: switch (batch.folderDefault) {
+        final r? => _asUploadResolution(r),
+        null => null,
+      },
+    );
+  }
+
+  static const _videoExtensions = {
+    '.mp4',
+    '.m4v',
+    '.mov',
+    '.mkv',
+    '.webm',
+    '.avi',
+    '.wmv',
+    '.flv',
+    '.mpg',
+    '.mpeg',
+    '.3gp',
+  };
+
+  /// Opens one side of a conflict: the incoming item, or the [existing] one.
+  Future<void> openConflictFile(NameConflict c, {required bool existing}) =>
+      _userAction('Could not open “${c.name}”', null, () async {
+        final local = existing ? null : c.incomingPath;
+        if (local != null) {
+          // Drive often labels a video application/octet-stream.
+          if (!_videoExtensions.contains(p.extension(local).toLowerCase()) &&
+              !(c.existingMimeType ?? '').startsWith('video/')) {
+            await hostBridge.showQuickLook(local);
+            return;
+          }
+          final player = _backendSettings.preferredPlayerApp.trim();
+          final opened =
+              (player.isNotEmpty &&
+                  await hostBridge.openInPlayer(
+                    local,
+                    playerAppPath: player,
+                  )) ||
+              await hostBridge.openInPlayer(local);
+          if (!opened) showToast('Could not open “${c.name}”', isError: true);
+          return;
+        }
+        final id = existing ? c.existingId : c.incomingId;
+        final file = id == null ? null : await libraryService.getFile(id);
+        if (_disposed) return;
+        // Another file may have taken a trashed one's path.
+        if (file == null || file.trashed) {
+          showToast('“${c.name}” is no longer there', isError: true);
+          return;
+        }
+        await openFile(file);
+      });
+
   /// The upload resolver, through the same prompt.
   Future<UploadConflictResolution?> resolveUploadConflict(
     UploadConflict c,
     String destFolderId,
   ) async {
-    final choice = await resolveConflict(
+    final choice = await resolveConflict(_asNameConflict(c, destFolderId));
+    return choice == null ? null : _asUploadResolution(choice);
+  }
+
+  static NameConflict _asNameConflict(UploadConflict c, String destFolderId) =>
       NameConflict(
         id: c.id,
+        children: [
+          for (final n in c.children) _asNameConflict(n, n.destFolderId),
+        ],
         name: c.name,
         existingName: c.existingName,
         destFolderId: destFolderId,
@@ -4207,23 +4331,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         remaining: c.remaining,
         remainingFiles: c.remainingFiles,
         remainingFolders: c.remainingFolders,
-      ),
-    );
-    if (choice == null) return null;
-    return UploadConflictResolution(
-      action: switch (choice.action) {
-        ConflictAction.keepBoth => UploadConflictAction.keepBoth,
-        ConflictAction.replace => UploadConflictAction.replace,
-        ConflictAction.skip => UploadConflictAction.skip,
-        ConflictAction.stop => UploadConflictAction.stop,
-        ConflictAction.rename => UploadConflictAction.rename,
-        ConflictAction.merge => UploadConflictAction.merge,
-        ConflictAction.resume => UploadConflictAction.resume,
-      },
-      applyToAll: choice.applyToAll,
-      customName: choice.customName,
-    );
-  }
+      );
+
+  static UploadConflictResolution _asUploadResolution(
+    ConflictResolution choice,
+  ) => UploadConflictResolution(
+    action: switch (choice.action) {
+      ConflictAction.keepBoth => UploadConflictAction.keepBoth,
+      ConflictAction.replace => UploadConflictAction.replace,
+      ConflictAction.skip => UploadConflictAction.skip,
+      ConflictAction.stop => UploadConflictAction.stop,
+      ConflictAction.rename => UploadConflictAction.rename,
+      ConflictAction.merge => UploadConflictAction.merge,
+      ConflictAction.resume => UploadConflictAction.resume,
+    },
+    applyToAll: choice.applyToAll,
+    customName: choice.customName,
+  );
 
   // ---- Phase 7: Duplicates, Storage Analytics, Cleanup & Custom Thumbnails ----
 
@@ -4821,6 +4945,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_droppedFilesSub?.cancel());
     taskCentre.removeListener(_onTasksChanged);
     conflictPrompt = null;
+    conflictReviewPrompt = null;
     while (_mountSettingsWaiters.isNotEmpty) {
       _mountSettingsWaiters.removeFirst().complete();
     }

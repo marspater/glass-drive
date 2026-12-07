@@ -10,6 +10,7 @@ abstract class DriveLibraryService {
   Future<FolderTreeResult> getFolderTree();
   Future<FileQueryResult> queryFiles(FileQuery query);
   Future<LibraryStats> getLibraryStats();
+  Future<DriveFile?> getFile(String fileId);
   Future<void> markFileOpened(String videoId);
   Future<String?> resolveLocalFilePath(String relPath);
 

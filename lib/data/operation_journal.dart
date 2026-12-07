@@ -494,37 +494,44 @@ class OperationJournal {
 
   /// Records the inverses of [batchId]'s applied or done ops, newest first,
   /// in one transaction, under batch `undo:<batchId>`. Ops already undone are
-  /// skipped. Returns the new op ids.
-  List<int> undoBatch(String batchId) => _tx(() {
-    final rows = db.select(
-      "SELECT o.id, o.undo_payload FROM operations o "
-      "WHERE json_extract(o.payload, '\$.batchId') = ? AND o.state IN (?, ?) "
-      "AND NOT EXISTS (SELECT 1 FROM operations u "
-      "  WHERE json_extract(u.payload, '\$.undoOf') = o.id "
-      "  AND u.state NOT IN ('failed', 'reverted')) "
-      'ORDER BY o.id DESC',
-      [batchId, OpState.appliedLocal.db, OpState.done.db],
-    );
-    return [
-      for (final r in rows)
-        if (jsonDecode(r['undo_payload'] as String) case {
-          'kind': final String kind,
-          'fileId': final String fileId,
-          'before': final Map<Object?, Object?> before,
-          'after': final Map<Object?, Object?> after,
-        })
-          _insert(
-            (
-              kind: OpKind.values.byName(kind),
-              fileId: fileId,
-              before: before.cast<String, Object?>(),
-              after: after.cast<String, Object?>(),
-            ),
-            'undo:$batchId',
-            r['id'] as int,
-          ),
-    ];
-  });
+  /// skipped. [earlier] batches of the same user action are undone with it.
+  /// Returns the new op ids.
+  List<int> undoBatch(String batchId, {List<String> earlier = const []}) =>
+      _tx(() {
+        final rows = db.select(
+          "SELECT o.id, o.undo_payload FROM operations o "
+          "WHERE json_extract(o.payload, '\$.batchId') "
+          'IN (SELECT value FROM json_each(?)) AND o.state IN (?, ?) '
+          "AND NOT EXISTS (SELECT 1 FROM operations u "
+          "  WHERE json_extract(u.payload, '\$.undoOf') = o.id "
+          "  AND u.state NOT IN ('failed', 'reverted')) "
+          'ORDER BY o.id DESC',
+          [
+            jsonEncode([...earlier, batchId]),
+            OpState.appliedLocal.db,
+            OpState.done.db,
+          ],
+        );
+        return [
+          for (final r in rows)
+            if (jsonDecode(r['undo_payload'] as String) case {
+              'kind': final String kind,
+              'fileId': final String fileId,
+              'before': final Map<Object?, Object?> before,
+              'after': final Map<Object?, Object?> after,
+            })
+              _insert(
+                (
+                  kind: OpKind.values.byName(kind),
+                  fileId: fileId,
+                  before: before.cast<String, Object?>(),
+                  after: after.cast<String, Object?>(),
+                ),
+                'undo:$batchId',
+                r['id'] as int,
+              ),
+        ];
+      });
 
   /// Runs [op]: applies locally if pending, calls Drive, then completes, or
   /// reverts on a non-retryable [OpExecutionError]. A retryable error (or any

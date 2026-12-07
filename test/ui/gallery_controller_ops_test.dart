@@ -306,6 +306,66 @@ void main() {
   });
 
   group('conflicts', () {
+    test('opens the incoming or the existing side of a conflict', () async {
+      NameConflict upload(String mime) => NameConflict(
+        name: 'a',
+        destFolderId: 'root',
+        existingId: 'vid_root_4k',
+        existingIsFolder: false,
+        incomingIsFolder: false,
+        incomingPath: '/tmp/a',
+        existingMimeType: mime,
+        remaining: 0,
+      );
+      await c.app.openConflictFile(upload('image/png'), existing: false);
+      expect(host.quickLookPaths, ['/tmp/a']);
+      await c.app.openConflictFile(upload('video/mp4'), existing: false);
+      expect(host.openedInPlayerCalls.last.$1, '/tmp/a');
+      await c.app.openConflictFile(upload('video/mp4'), existing: true);
+      expect(lib.markedOpenedIds, ['vid_root_4k']);
+      const mislabelled = NameConflict(
+        name: 'b.MOV',
+        destFolderId: 'root',
+        existingId: 'x',
+        existingIsFolder: false,
+        incomingIsFolder: false,
+        incomingPath: '/tmp/b.MOV',
+        existingMimeType: 'application/octet-stream',
+        remaining: 0,
+      );
+      await c.app.openConflictFile(mislabelled, existing: false);
+      expect(host.openedInPlayerCalls.last.$1, '/tmp/b.MOV');
+    });
+
+    test('one conflict gets the dialog, several get the review', () async {
+      NameConflict named(String id) => NameConflict(
+        id: id,
+        name: id,
+        destFolderId: 'root',
+        existingId: 'x',
+        existingIsFolder: false,
+        incomingIsFolder: false,
+        remaining: 0,
+      );
+      c.conflictPrompt = (_) async => (
+        action: ConflictDialogAction.rename,
+        applyToAll: false,
+        customName: 'b',
+      );
+      c.app.conflictReviewPrompt = (all) async => {
+        for (final n in all) n.id: ConflictAction.skip,
+      };
+      final one = await c.app.resolveConflicts([named('1')]);
+      expect(one!.perConflict['1']!.customName, 'b');
+      final two = await c.app.resolveConflicts([named('1'), named('2')]);
+      expect(two!.perConflict.values.map((r) => r.action), [
+        ConflictAction.skip,
+        ConflictAction.skip,
+      ]);
+      c.app.conflictReviewPrompt = (_) async => null;
+      expect(await c.app.resolveConflicts([named('1'), named('2')]), isNull);
+    });
+
     const conflict = NameConflict(
       name: 'a.mov',
       destFolderId: 'root',

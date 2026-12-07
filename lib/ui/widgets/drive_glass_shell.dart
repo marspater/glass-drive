@@ -10,7 +10,8 @@ import '../commands/command_registry.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../../data/drive_api_client.dart' show DrivePermission;
-import '../../data/file_operations_service.dart' show NameConflict;
+import '../../data/file_operations_service.dart'
+    show ConflictAction, NameConflict;
 import '../../data/smart_folder_rules.dart';
 import '../../data/upload_service.dart' show UploadPlaceholder;
 import '../state/gallery_controller.dart';
@@ -18,6 +19,7 @@ import '../theme/drive_glass_theme.dart';
 import 'analytics_view.dart';
 import 'cleanup_view.dart';
 import 'conflict_dialog.dart';
+import 'conflict_review.dart';
 import 'custom_thumbnail_sheet.dart';
 import 'duplicates_view.dart';
 import 'file_details_panel.dart';
@@ -89,6 +91,13 @@ void _clickWithModifiers(GalleryController c, String id) {
   c.selectItem(id, extend: keys.isShiftPressed, toggle: keys.isMetaPressed);
 }
 
+/// A conflict prompt or review waiting for its answer.
+typedef _ConflictRequest = ({
+  Completer<Object?> answer,
+  bool review,
+  Widget Function() build,
+});
+
 /// Main workspace shell integrating cached native macOS `PlatformMenuBar` via
 /// [CommandRegistry], keyboard ergonomics, Hybrid Liquid Glass chrome,
 /// resizable sidebar, Finder drag-and-drop highlight overlay, smart search
@@ -146,12 +155,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   int _customThumbGeneration = 0;
 
   /// Conflict prompts waiting for an answer; the first one is shown.
-  final List<({NameConflict conflict, Completer<ConflictPromptAnswer?> answer})>
-  _conflicts =
-      <({NameConflict conflict, Completer<ConflictPromptAnswer?> answer})>[];
+  final List<_ConflictRequest> _conflicts = <_ConflictRequest>[];
 
-  ({NameConflict conflict, Completer<ConflictPromptAnswer?> answer})?
-  get _conflict => _conflicts.firstOrNull;
+  _ConflictRequest? get _conflict => _conflicts.firstOrNull;
 
   /// Hoisted Trash confirmation dialog (from Cleanup / Duplicates views) so it
   /// dims the entire window with a blurred scrim, traps focus, and sets
@@ -204,6 +210,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     _lastSearchQuery = widget.controller.query.searchQuery;
     _subscribeDroppedFiles();
     widget.controller.conflictPrompt = _promptConflict;
+    widget.controller.app.conflictReviewPrompt = _promptConflictReview;
     _initializing = widget.controller.isInitializing;
     widget.controller.app.addListener(_onAppChanged);
   }
@@ -338,6 +345,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       if (old.controller.conflictPrompt == _promptConflict) {
         old.controller.conflictPrompt = null;
       }
+      if (old.controller.app.conflictReviewPrompt == _promptConflictReview) {
+        old.controller.app.conflictReviewPrompt = null;
+      }
+      widget.controller.app.conflictReviewPrompt = _promptConflictReview;
       widget.controller.conflictPrompt = _promptConflict;
       old.controller.app.removeListener(_onAppChanged);
       widget.controller.app.addListener(_onAppChanged);
@@ -355,6 +366,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     unawaited(_droppedFilesSub?.cancel());
     if (widget.controller.conflictPrompt == _promptConflict) {
       widget.controller.conflictPrompt = null;
+    }
+    if (widget.controller.app.conflictReviewPrompt == _promptConflictReview) {
+      widget.controller.app.conflictReviewPrompt = null;
     }
     widget.controller.app.removeListener(_onAppChanged);
     for (final c in _conflicts) {
@@ -408,16 +422,43 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   Future<ConflictPromptAnswer?> _promptConflict(NameConflict conflict) {
     if (!mounted) return Future<ConflictPromptAnswer?>.value();
     final answer = Completer<ConflictPromptAnswer?>();
-    setState(() => _conflicts.add((conflict: conflict, answer: answer)));
+    setState(
+      () => _conflicts.add((
+        answer: answer,
+        review: false,
+        build: () => _buildConflictDialog(conflict, answer),
+      )),
+    );
+    return answer.future;
+  }
+
+  /// Shows [ConflictReview] in the same queue.
+  Future<Map<String, ConflictAction>?> _promptConflictReview(
+    List<NameConflict> conflicts,
+  ) {
+    if (!mounted) return Future<Map<String, ConflictAction>?>.value();
+    final answer = Completer<Map<String, ConflictAction>?>();
+    setState(
+      () => _conflicts.add((
+        answer: answer,
+        review: true,
+        build: () => ConflictReview(
+          hostBridge: widget.hostBridge,
+          conflicts: conflicts,
+          onCancel: () => _answerConflict(null, request: answer),
+          onResolve: (a) => _answerConflict(a, request: answer),
+          onOpen: (c, {required existing}) => unawaited(
+            widget.controller.app.openConflictFile(c, existing: existing),
+          ),
+        ),
+      )),
+    );
     return answer.future;
   }
 
   /// Answers the head prompt. A dialog passes its own [request], so a second
   /// click on the one still fading out cannot answer the next prompt.
-  void _answerConflict(
-    ConflictPromptAnswer? a, {
-    Completer<ConflictPromptAnswer?>? request,
-  }) {
+  void _answerConflict(Object? a, {Completer<Object?>? request}) {
     if (_conflicts.isEmpty) return;
     final pending = _conflicts.first;
     if (request != null && !identical(request, pending.answer)) return;
@@ -2062,14 +2103,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                           ? GlassModalScrim(
                               key: ObjectKey(pendingConflict.answer),
                               semanticLabel: 'Name conflict dialog',
+                              // A stray click must not drop a page of answers.
+                              dismissOnBarrierTap: !pendingConflict.review,
                               onDismiss: () => _answerConflict(
                                 null,
                                 request: pendingConflict.answer,
                               ),
-                              child: _buildConflictDialog(
-                                pendingConflict.conflict,
-                                pendingConflict.answer,
-                              ),
+                              child: pendingConflict.build(),
                             )
                           : null,
                     ),
@@ -3236,11 +3276,6 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                     ),
                                     onGetInfo: () =>
                                         controller.openInspector(video),
-                                    onHoverChanged: video.isVideo
-                                        ? (hovered) => controller.onHoverVideo(
-                                            hovered ? video : null,
-                                          )
-                                        : null,
                                     onCopyFile: () => unawaited(
                                       controller
                                           .copySelectedFilesToPasteboard(),

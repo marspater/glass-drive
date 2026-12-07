@@ -303,50 +303,6 @@ void main() {
     });
 
     test(
-      'scheduleHover debounces, cancels on exit, and shares cache',
-      () async {
-        final calls = <String>[];
-        final prewarmer = VideoStreamPrewarmer(
-          debounce: const Duration(milliseconds: 10),
-          hoverDebounce: const Duration(milliseconds: 40),
-          enabledOverride: true,
-          runnerOverride: (_, relPath) async {
-            calls.add(relPath);
-            return (
-              warmed: true,
-              layout: MediaBoxLayout.indexAtEnd,
-              bytesRead: 4096,
-            );
-          },
-        );
-        addTearDown(prewarmer.dispose);
-
-        // Brief hover cancelled before hoverDebounce must not trigger any read.
-        prewarmer.scheduleHover(
-          video: _video('h1', 'brief.mp4'),
-          mountDir: '/m',
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 15));
-        prewarmer.cancelHover();
-        await Future<void>.delayed(const Duration(milliseconds: 60));
-        expect(calls, isEmpty);
-
-        // Sustained hover warms the video.
-        prewarmer.scheduleHover(
-          video: _video('h2', 'stay.mp4'),
-          mountDir: '/m',
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 80));
-        expect(calls, <String>['stay.mp4']);
-
-        // Subsequent selection of the same video hits the shared cache (0 extra reads).
-        prewarmer.schedule(video: _video('h2', 'stay.mp4'), mountDir: '/m');
-        await Future<void>.delayed(const Duration(milliseconds: 40));
-        expect(calls, <String>['stay.mp4']);
-      },
-    );
-
-    test(
       'selecting an already-warmed video cancels a pending cold timer',
       () async {
         final calls = <String>[];

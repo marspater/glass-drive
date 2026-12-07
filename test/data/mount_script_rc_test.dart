@@ -656,6 +656,93 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
     expect(log.readAsLinesSync().where((l) => l == 'kickstart'), hasLength(1));
   });
 
+  group('a slow start', () {
+    late File log;
+    late File marker;
+    late File state;
+    late MacosMountController c;
+
+    setUp(() async {
+      log = File('${home.path}/launchctl.log')..writeAsStringSync('');
+      marker = File('${home.path}/mounted');
+      state = File('${home.path}/state')..writeAsStringSync('state = running');
+      final fakeLaunchctl = File('${home.path}/fake-launchctl')
+        ..writeAsStringSync(
+          '#!/bin/sh\necho "\$1" >> "${log.path}"\n'
+          '[ "\$1" = print ] && cat "${state.path}"\nexit 0\n',
+        );
+      final fakeMount = File('${home.path}/fake-mount')
+        ..writeAsStringSync(
+          '#!/bin/sh\n[ -f "${marker.path}" ] && '
+          'echo "x on ${base.mountDir} (nfs)"\nexit 0\n',
+        );
+      await Process.run('/bin/chmod', [
+        '0755',
+        fakeMount.path,
+        fakeLaunchctl.path,
+      ]);
+      c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        launchctlBinary: fakeLaunchctl.path,
+      );
+      File(c.settingsFilePath)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode(base.toJson()));
+      File(c.launchAgentPlistPath)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('<plist/>');
+    });
+
+    int starts() => log.readAsLinesSync().where((l) => l == 'kickstart').length;
+
+    test('is joined by Mount, and a later Restart still restarts', () async {
+      final opens = [c.ensureMounted(), c.ensureMounted()];
+      final mount = c.startOrRestartMount();
+      // Past the 6 s a file open used to wait.
+      await Future<void>.delayed(const Duration(seconds: 7));
+      marker.writeAsStringSync('');
+      expect(await Future.wait(opens), [true, true]);
+      final status = await mount;
+      expect((status.mounted, status.error), (true, null));
+      expect(starts(), 1);
+
+      await c.startOrRestartMount();
+      expect(starts(), 2);
+    });
+
+    test('called off by an eject stays off', () async {
+      final slow = File('${home.path}/slow-launchctl')
+        ..writeAsStringSync(
+          '#!/bin/sh\necho "\$1" >> "${log.path}"\n'
+          '[ "\$1" = print ] && sleep 0.5 && cat "${state.path}"\nexit 0\n',
+        );
+      await Process.run('/bin/chmod', ['0755', slow.path]);
+      final ejected = MacosMountController(
+        homeDir: home.path,
+        mountBinary: c.mountBinary,
+        launchctlBinary: slow.path,
+      );
+      final open = ejected.ensureMounted();
+      while (!log.readAsStringSync().contains('print')) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await ejected.unmount();
+      expect(await open, isFalse);
+      expect(starts(), 0);
+      expect(log.readAsLinesSync(), contains('bootout'));
+    });
+
+    test('that failed is reported early and started again', () async {
+      state.writeAsStringSync('state = not running');
+      final clock = Stopwatch()..start();
+      expect((await c.startOrRestartMount()).error, isNotNull);
+      expect(clock.elapsed, lessThan(const Duration(seconds: 20)));
+      expect((await c.startOrRestartMount()).error, isNotNull);
+      expect(starts(), 2);
+    });
+  });
+
   test('ensureMounted sees a mount made through a symlinked folder', () async {
     final real = Directory('${home.path}/real')..createSync();
     final link = Link('${home.path}/link')..createSync(real.path);
