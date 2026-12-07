@@ -745,11 +745,19 @@ void main() {
         ),
       ),
     );
-    Finder dim(String key) => find.descendant(
-      of: find.byKey(Key(key)),
-      matching: find.byType(Opacity),
-    );
-    expect(tester.widget<Opacity>(dim('off')).opacity, 0.45);
-    expect(dim('on'), findsNothing);
+    double alphaOf(String key) => tester
+        .widget<DefaultTextStyle>(
+          find
+              .descendant(
+                of: find.byKey(Key(key)),
+                matching: find.byType(DefaultTextStyle),
+              )
+              .first,
+        )
+        .style
+        .color!
+        .a;
+    expect(alphaOf('off'), 0.45);
+    expect(alphaOf('on'), 1.0);
   });
 }
