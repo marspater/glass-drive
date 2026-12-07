@@ -38,6 +38,7 @@ void main() {
     'Tab aligns selected card focus without discarding multiselection',
     (tester) async {
       final selection = FileSelection()..order = ['f', 'v'];
+      addTearDown(selection.dispose);
       selection.selectAll();
       selection.focusItem('v');
       var opened = '';
@@ -97,6 +98,7 @@ void main() {
     tester,
   ) async {
     final selection = FileSelection()..order = ['v', 'other'];
+    addTearDown(selection.dispose);
     selection.restore(['v', 'other'], focus: 'other');
     await tester.pumpWidget(
       MaterialApp(
@@ -125,6 +127,8 @@ void main() {
       for (var i = 0; i < 3; i++) BrowserTabState(id: 't$i', title: 'Tab $i'),
     ];
     var selected = 0;
+    final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -133,7 +137,7 @@ void main() {
               tabs: tabs,
               activeTabIndex: selected,
               canReopenClosedTab: false,
-              hostBridge: FakeHostPlatformBridge(),
+              hostBridge: host,
               onSelectTab: (i) => setState(() => selected = i),
               onNewTab: () {},
               onCloseTab: (_) {},

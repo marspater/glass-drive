@@ -19,7 +19,11 @@ void main() {
         ),
         home: Scaffold(
           body: ShareSheet(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             itemName: 'Trip.mov',
             linkUrl: 'https://x',
             onCopyLink: () => copied++,
@@ -79,7 +83,11 @@ void main() {
           ),
           home: Scaffold(
             body: ShareSheet(
-              hostBridge: FakeHostPlatformBridge(),
+              hostBridge: (() {
+                final h = FakeHostPlatformBridge();
+                addTearDown(h.dispose);
+                return h;
+              })(),
               itemName: 'Trip.mov',
               people: <SharePerson>[
                 const SharePerson(

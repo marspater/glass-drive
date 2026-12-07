@@ -18,6 +18,15 @@ import 'package:material_ui/material_ui.dart';
 const _w = 720, _h = 420;
 const _rect = Rect.fromLTWH(140, 110, 440, 200);
 
+Future<ui.Image> _recordToImage(ui.PictureRecorder rec) async {
+  final picture = rec.endRecording();
+  try {
+    return await picture.toImage(_w, _h);
+  } finally {
+    picture.dispose();
+  }
+}
+
 Future<ui.Image> _backdrop({double blur = 0}) async {
   final rec = ui.PictureRecorder();
   final c = Canvas(rec);
@@ -46,7 +55,7 @@ Future<ui.Image> _backdrop({double blur = 0}) async {
       Paint()..color = const Color(0xCCFFFFFF),
     );
   }
-  final sharp = await rec.endRecording().toImage(_w, _h);
+  final sharp = await _recordToImage(rec);
   if (blur == 0) return sharp;
   final rec2 = ui.PictureRecorder();
   Canvas(rec2).drawImage(
@@ -59,7 +68,7 @@ Future<ui.Image> _backdrop({double blur = 0}) async {
         tileMode: TileMode.clamp,
       ),
   );
-  final soft = await rec2.endRecording().toImage(_w, _h);
+  final soft = await _recordToImage(rec2);
   sharp.dispose();
   return soft;
 }
@@ -78,7 +87,7 @@ Future<ui.Image> _filterInput(ui.Image sharp, {double sigma = 14}) async {
         tileMode: TileMode.clamp,
       ),
   );
-  return rec.endRecording().toImage(_w, _h);
+  return _recordToImage(rec);
 }
 
 /// Every uniform both shaders declare, in declaration order: `u_size` (0-1),
@@ -164,7 +173,7 @@ Future<ByteData> _render(
       Paint()..shader = shader,
     );
   }
-  final out = await rec.endRecording().toImage(_w, _h);
+  final out = await _recordToImage(rec);
   final dir = Platform.environment['GLASS_PNG'];
   if (dir != null) {
     final png = await out.toByteData(format: ui.ImageByteFormat.png);
@@ -190,7 +199,7 @@ Future<Uint8List> _rawOutput(ui.FragmentShader shader, ui.Image input) async {
       ..blendMode = BlendMode.src
       ..shader = shader,
   );
-  final out = await rec.endRecording().toImage(_w, _h);
+  final out = await _recordToImage(rec);
   final data = (await out.toByteData())!;
   out.dispose();
   shader.dispose();
@@ -212,7 +221,7 @@ Future<ui.Image> _translucentBackdrop() async {
         ..blendMode = BlendMode.clear
         ..color = const Color(0x00000000),
     );
-  final out = await rec.endRecording().toImage(_w, _h);
+  final out = await _recordToImage(rec);
   sharp.dispose();
   return out;
 }
@@ -374,7 +383,7 @@ void main() {
           Paint()..color = const Color(0xFFFFFFFF),
         );
       }
-      final sharp = await rec.endRecording().toImage(_w, _h);
+      final sharp = await _recordToImage(rec);
       final input = await _filterInput(sharp);
       for (final dark in <bool>[false, true]) {
         final px = await _rawOutput(_configure(program, dark: dark), input);
@@ -444,7 +453,7 @@ void main() {
         const Rect.fromLTWH(0, 0, 720, 420),
         Paint()..color = const Color(0xFF808080),
       );
-      final input = await rec.endRecording().toImage(_w, _h);
+      final input = await _recordToImage(rec);
       double sd(double x, double y, Rect r, double radius) {
         final qx = (x - r.center.dx).abs() - r.width / 2 + radius;
         final qy = (y - r.center.dy).abs() - r.height / 2 + radius;
@@ -543,7 +552,7 @@ void main() {
               const Rect.fromLTWH(0, 0, 720, 420),
               Paint()..color = backdrop,
             );
-            final input = await rec.endRecording().toImage(_w, _h);
+            final input = await _recordToImage(rec);
             final px = await _rawOutput(
               _configure(
                 program,
@@ -735,6 +744,7 @@ void main() {
       messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
     });
     final bridge = MacosHostBridge();
+    addTearDown(bridge.dispose);
 
     for (final highContrast in <bool>[false, true]) {
       created.clear();
@@ -861,7 +871,7 @@ void main() {
             const Rect.fromLTWH(0, 0, 720, 420),
             Paint()..color = const Color(0xFFFFFFFF),
           );
-          final whiteBackdrop = await rec.endRecording().toImage(_w, _h);
+          final whiteBackdrop = await _recordToImage(rec);
           const buttonRect = Rect.fromLTWH(314, 164, 92, 92);
           final px = await _rawOutput(
             configurePlayButton(program),

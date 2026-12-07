@@ -40,7 +40,13 @@ void main() {
         home: Scaffold(
           body: SingleChildScrollView(
             child: ConflictDialog(
-              hostBridge: hostBridge ?? FakeHostPlatformBridge(),
+              hostBridge:
+                  hostBridge ??
+                  (() {
+                    final h = FakeHostPlatformBridge();
+                    addTearDown(h.dispose);
+                    return h;
+                  })(),
               name: 'report.pdf',
               existingIsFolder: existingIsFolder,
               incomingIsFolder: incomingIsFolder,
@@ -126,6 +132,7 @@ void main() {
     tester,
   ) async {
     final bridge = FakeHostPlatformBridge();
+    addTearDown(bridge.dispose);
     final now = DateTime(2026, 12, 6, 15);
     await pump(
       tester,
@@ -188,6 +195,7 @@ void main() {
     String? renamed;
     bool? applyAll;
     final bridge = FakeHostPlatformBridge();
+    addTearDown(bridge.dispose);
     await pump(
       tester,
       hostBridge: bridge,
@@ -412,7 +420,11 @@ void main() {
             home: Scaffold(
               body: SingleChildScrollView(
                 child: ConflictDialog(
-                  hostBridge: FakeHostPlatformBridge(),
+                  hostBridge: (() {
+                    final h = FakeHostPlatformBridge();
+                    addTearDown(h.dispose);
+                    return h;
+                  })(),
                   name: 'extremely_long_filename_without_spaces_final_render_2026.mp4',
                   remaining: 5,
                   isIdentical: true,

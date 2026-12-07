@@ -12,6 +12,8 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final opened = <String>[];
+    final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
     await tester.pumpWidget(
       MaterialApp(
         theme: DriveGlassTheme.build(
@@ -20,7 +22,7 @@ void main() {
         ),
         home: Scaffold(
           body: DuplicatesView(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: host,
             groups: const <DuplicateGroupItem>[
               DuplicateGroupItem(
                 id: 'g',

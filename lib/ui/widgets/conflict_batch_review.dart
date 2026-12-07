@@ -176,7 +176,6 @@ class _ConflictBatchReviewSectionState
                 ),
               ),
               child: ListView.separated(
-                shrinkWrap: true,
                 padding: const EdgeInsets.all(GlassSpace.xsPlus),
                 itemCount: widget.items.length,
                 separatorBuilder: (_, _) => Divider(

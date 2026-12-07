@@ -202,6 +202,85 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
     });
   }
 
+  Widget _buildPreviewRow(
+    BulkRenamePreviewItem item,
+    DriveGlassPalette palette,
+  ) {
+    final hasErr = !item.isValid;
+    return Container(
+      key: Key('bulk_rename_preview_row_${item.file.id}'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.sm,
+        vertical: GlassSpace.xsPlus,
+      ),
+      decoration: BoxDecoration(
+        color: hasErr
+            ? palette.statusRed.withValues(alpha: 0.12)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(GlassRadii.small),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  item.oldName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GlassText.callout(
+                    color: palette.textSecondary,
+                    tabular: true,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
+                child: ExcludeSemantics(
+                  child: Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 13,
+                    color: hasErr
+                        ? palette.statusRed
+                        : (item.hasChanged
+                              ? palette.accentText
+                              : palette.textTertiary),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  item.newName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GlassText.callout(
+                    weight: item.hasChanged || hasErr
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                    color: hasErr
+                        ? palette.statusRed
+                        : (item.hasChanged
+                              ? palette.textPrimary
+                              : palette.textTertiary),
+                    tabular: true,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (hasErr) ...<Widget>[
+            const SizedBox(height: GlassSpace.xxs),
+            Text(
+              item.error!,
+              style: GlassText.caption(color: palette.statusRed),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
@@ -582,95 +661,39 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           width: GlassControl.hairline,
                         ),
                       ),
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        padding: const EdgeInsets.all(GlassSpace.sm),
-                        itemCount: previewItems.length,
-                        separatorBuilder: (_, _) =>
-                            Divider(height: 1, color: palette.hairlineBorder),
-                        itemBuilder: (context, index) {
-                          final item = previewItems[index];
-                          final hasErr = !item.isValid;
-                          return Container(
-                            key: Key('bulk_rename_preview_row_${item.file.id}'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: GlassSpace.sm,
-                              vertical: GlassSpace.xsPlus,
-                            ),
-                            decoration: BoxDecoration(
-                              color: hasErr
-                                  ? palette.statusRed.withValues(alpha: 0.12)
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(
-                                GlassRadii.small,
+                      child: previewItems.length <= 5
+                          ? SingleChildScrollView(
+                              padding: const EdgeInsets.all(GlassSpace.sm),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  for (
+                                    var i = 0;
+                                    i < previewItems.length;
+                                    i++
+                                  ) ...<Widget>[
+                                    if (i > 0)
+                                      Divider(
+                                        height: 1,
+                                        color: palette.hairlineBorder,
+                                      ),
+                                    _buildPreviewRow(previewItems[i], palette),
+                                  ],
+                                ],
+                              ),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.all(GlassSpace.sm),
+                              itemCount: previewItems.length,
+                              separatorBuilder: (_, _) => Divider(
+                                height: 1,
+                                color: palette.hairlineBorder,
+                              ),
+                              itemBuilder: (context, index) => _buildPreviewRow(
+                                previewItems[index],
+                                palette,
                               ),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Row(
-                                  children: <Widget>[
-                                    Expanded(
-                                      child: Text(
-                                        item.oldName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: GlassText.callout(
-                                          color: palette.textSecondary,
-                                          tabular: true,
-                                        ),
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: GlassSpace.sm,
-                                      ),
-                                      child: ExcludeSemantics(
-                                        child: Icon(
-                                          Icons.arrow_forward_rounded,
-                                          size: 13,
-                                          color: hasErr
-                                              ? palette.statusRed
-                                              : (item.hasChanged
-                                                    ? palette.accentText
-                                                    : palette.textTertiary),
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: Text(
-                                        item.newName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: GlassText.callout(
-                                          weight: item.hasChanged || hasErr
-                                              ? FontWeight.w600
-                                              : FontWeight.w400,
-                                          color: hasErr
-                                              ? palette.statusRed
-                                              : (item.hasChanged
-                                                    ? palette.textPrimary
-                                                    : palette.textTertiary),
-                                          tabular: true,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                if (hasErr) ...<Widget>[
-                                  const SizedBox(height: GlassSpace.xxs),
-                                  Text(
-                                    item.error!,
-                                    style: GlassText.caption(
-                                      color: palette.statusRed,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          );
-                        },
-                      ),
                     ),
                   ),
                   if (_statusMessage != null) ...<Widget>[

@@ -1654,12 +1654,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                             reduced
                                             ? child
                                             : FadeTransition(
-                                                opacity: CurvedAnimation(
-                                                  parent: animation,
-                                                  curve:
-                                                      GlassMotion.surfaceFade,
-                                                  reverseCurve:
-                                                      GlassMotion.exit,
+                                                opacity: animation.drive(
+                                                  CurveTween(
+                                                    curve:
+                                                        GlassMotion.surfaceFade,
+                                                  ),
                                                 ),
                                                 child: SlideTransition(
                                                   position:
@@ -1670,12 +1669,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                         ),
                                                         end: Offset.zero,
                                                       ).animate(
-                                                        CurvedAnimation(
-                                                          parent: animation,
-                                                          curve: GlassMotion
-                                                              .springSoft,
-                                                          reverseCurve:
-                                                              GlassMotion.exit,
+                                                        animation.drive(
+                                                          CurveTween(
+                                                            curve: GlassMotion
+                                                                .springSoft,
+                                                          ),
                                                         ),
                                                       ),
                                                   child: child,
@@ -1883,14 +1881,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                         // the glass draws tint
                                                         // only and pops in when
                                                         // the fade ends.
-                                                        opacity: CurvedAnimation(
-                                                          parent: animation,
-                                                          curve:
-                                                              const Threshold(
-                                                                0,
-                                                              ),
-                                                          reverseCurve: Curves
-                                                              .easeInCubic,
+                                                        opacity: animation.drive(
+                                                          CurveTween(
+                                                            curve:
+                                                                const Threshold(
+                                                                  0,
+                                                                ),
+                                                          ),
                                                         ),
                                                         child: SlideTransition(
                                                           position:
@@ -1903,14 +1900,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                                 end:
                                                                     Offset.zero,
                                                               ).animate(
-                                                                CurvedAnimation(
-                                                                  parent:
-                                                                      animation,
-                                                                  curve: Curves
-                                                                      .easeOutCubic,
-                                                                  reverseCurve:
-                                                                      Curves
-                                                                          .easeInCubic,
+                                                                animation.drive(
+                                                                  CurveTween(
+                                                                    curve: Curves
+                                                                        .easeOutCubic,
+                                                                  ),
                                                                 ),
                                                               ),
                                                           child: ScaleTransition(
@@ -1921,14 +1915,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                                   begin: 0.97,
                                                                   end: 1.0,
                                                                 ).animate(
-                                                                  CurvedAnimation(
-                                                                    parent:
-                                                                        animation,
-                                                                    curve: Curves
-                                                                        .easeOutCubic,
-                                                                    reverseCurve:
-                                                                        Curves
-                                                                            .easeInCubic,
+                                                                  animation.drive(
+                                                                    CurveTween(
+                                                                      curve: Curves
+                                                                          .easeOutCubic,
+                                                                    ),
                                                                   ),
                                                                 ),
                                                             child: child,
@@ -3325,8 +3316,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                   ? Duration.zero
                                   : GlassMotion.base,
                               curve: GlassMotion.standard,
-                              builder: (context, t, child) => Opacity(
-                                opacity: t,
+                              builder: (context, t, child) => FadeTransition(
+                                opacity: AlwaysStoppedAnimation<double>(t),
                                 child: Transform.translate(
                                   offset: Offset(0, (1.0 - t) * GlassSpace.sm),
                                   child: child,
@@ -4212,7 +4203,10 @@ class _ToastStackState extends State<_ToastStack> {
               duration: GlassMotion.base,
               curve: GlassMotion.exit,
               onEnd: () => _gone(toast.id),
-              builder: (context, t, child) => Opacity(opacity: t, child: child),
+              builder: (context, t, child) => FadeTransition(
+                opacity: AlwaysStoppedAnimation<double>(t),
+                child: child,
+              ),
               child: IgnorePointer(
                 child: ExcludeFocus(
                   child: ExcludeSemantics(
@@ -4376,8 +4370,8 @@ class _AnimatedToastItem extends StatelessWidget {
               tween: Tween<double>(begin: 0.0, end: 1.0),
               duration: GlassMotion.surface,
               curve: GlassMotion.spring,
-              builder: (context, t, child) => Opacity(
-                opacity: t.clamp(0.0, 1.0),
+              builder: (context, t, child) => FadeTransition(
+                opacity: AlwaysStoppedAnimation<double>(t.clamp(0.0, 1.0)),
                 child: Transform.translate(
                   offset: Offset(0, (1.0 - t) * GlassSpace.section),
                   child: Transform.scale(
@@ -4523,7 +4517,10 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
           child: Align(
             alignment: AlignmentDirectional.centerEnd,
             widthFactor: curved.clamp(0.0, 1.0),
-            child: Opacity(opacity: opacity, child: child),
+            child: FadeTransition(
+              opacity: AlwaysStoppedAnimation<double>(opacity),
+              child: child,
+            ),
           ),
         );
       },

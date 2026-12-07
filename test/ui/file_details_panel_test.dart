@@ -25,27 +25,31 @@ void main() {
     ValueChanged<String>? onRename,
     VoidCallback? onTrash,
     VoidCallback? onRestore,
-  }) => tester.pumpWidget(
-    MaterialApp(
-      theme: DriveGlassTheme.build(
-        brightness: Brightness.dark,
-        accentColor: const Color(0xFF007AFF),
-      ),
-      home: Scaffold(
-        body: FileDetailsPanel(
-          hostBridge: FakeHostPlatformBridge(),
-          preview: const SizedBox(),
-          item: data,
-          count: count,
-          totalBytes: 3072,
-          inTrash: inTrash,
-          onRename: onRename,
-          onTrash: onTrash,
-          onRestore: onRestore,
+  }) {
+    final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
+    return tester.pumpWidget(
+      MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF007AFF),
+        ),
+        home: Scaffold(
+          body: FileDetailsPanel(
+            hostBridge: host,
+            preview: const SizedBox(),
+            item: data,
+            count: count,
+            totalBytes: 3072,
+            inTrash: inTrash,
+            onRename: onRename,
+            onTrash: onTrash,
+            onRestore: onRestore,
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   testWidgets('shows rows and upload status', (tester) async {
     await pump(tester);

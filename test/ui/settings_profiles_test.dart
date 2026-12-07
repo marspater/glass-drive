@@ -27,13 +27,19 @@ void main() {
     mount = FakeMountController();
     rc = FakeRcClient();
     final host = FakeHostPlatformBridge();
+    final tasks = TaskCentre(runners: const []);
     c = GalleryController(
       libraryService: FakeDriveLibraryService(),
       hostBridge: host,
       mountController: mount,
-      taskCentre: TaskCentre(runners: const []),
+      taskCentre: tasks,
       transfers: TransferRunner(rc: withRc ? rc : null),
     );
+    addTearDown(() async {
+      c.dispose();
+      tasks.dispose();
+      await host.dispose();
+    });
     await c.app.loadBackendSettings();
     await c.app.refreshMountStatus();
     await tester.pumpWidget(
@@ -85,7 +91,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(mount.startOrRestartCalls, 0);
     expect(tester.widget<GlassPill>(button).onTap, isNotNull);
-    c.dispose();
   });
 
   testWidgets('picker copies a preset; any edit flips it to Custom', (
@@ -121,7 +126,6 @@ void main() {
     expect(mount.appliedSettings.single.maxConcurrentDownloads, 3);
     expect(mount.appliedSettings.single.driveChunkSize, '16M');
     expect(rc.calls, isEmpty);
-    c.dispose();
   });
 
   testWidgets('a live-only change says Apply and goes through rc', (
@@ -152,7 +156,6 @@ void main() {
     });
     expect(c.app.toasts.value.where((t) => t.isError), isEmpty);
     expect(c.app.settingsNeedRemount(c.backendSettings), isFalse);
-    c.dispose();
   });
 
   test('when the controller says the deployed script needs a remount, a '
@@ -254,14 +257,16 @@ void main() {
     'dispose writes a view-prefs change still inside the debounce',
     () async {
       final lib = FakeDriveLibraryService();
+      final tasks = TaskCentre(runners: const []);
       final c = GalleryController(
         libraryService: lib,
         hostBridge: FakeHostPlatformBridge(),
         mountController: FakeMountController(),
-        taskCentre: TaskCentre(runners: const []),
+        taskCentre: tasks,
       );
       c.app.setDensity(GlassDensity.compact);
       c.dispose();
+      tasks.dispose();
       await Future<void>.delayed(Duration.zero);
       expect(lib.viewPrefs['density'], GlassDensity.compact.name);
     },
@@ -271,18 +276,24 @@ void main() {
     tester,
   ) async {
     final lib = FakeDriveLibraryService();
+    final host = FakeHostPlatformBridge();
+    final tasks = TaskCentre(runners: const []);
     final c = GalleryController(
       libraryService: lib,
-      hostBridge: FakeHostPlatformBridge(),
+      hostBridge: host,
       mountController: FakeMountController(),
-      taskCentre: TaskCentre(runners: const []),
+      taskCentre: tasks,
     );
+    addTearDown(() async {
+      c.dispose();
+      tasks.dispose();
+      await host.dispose();
+    });
     await tester.runAsync(c.initialize);
     c.app.setDensity(GlassDensity.compact);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await tester.pump();
     expect(lib.viewPrefs['density'], GlassDensity.compact.name);
-    c.dispose();
   });
 
   testWidgets('the mount log keeps its own scroll offset apart from the tab', (
@@ -324,7 +335,6 @@ void main() {
 
     expect(position(surface).pixels, 300);
     expect(position(logs).pixels, 50);
-    c.dispose();
   });
 
   testWidgets('Settings replaces tab bodies without moving the sheet', (
@@ -363,7 +373,6 @@ void main() {
       outgoing = heading;
     }
     await tester.pumpAndSettle();
-    c.dispose();
   });
 
   testWidgets(
@@ -401,7 +410,6 @@ void main() {
       }
       await tester.pumpAndSettle();
       expect(x(), closeTo(tab.left, 2));
-      c.dispose();
     },
   );
 
@@ -419,7 +427,6 @@ void main() {
     await c.app.refreshMountStatus();
     await tester.pumpAndSettle();
     expect(applyLabel('Apply & Remount'), findsOneWidget);
-    c.dispose();
   });
 
   testWidgets('a failed rc call warns that the change waits for a remount', (
@@ -434,7 +441,6 @@ void main() {
     expect(c.backendSettings.bwLimit, '8M');
     expect(c.app.toasts.value.last.isError, isTrue);
     expect(c.app.toasts.value.last.message, contains('next remount'));
-    c.dispose();
   });
 
   testWidgets('without rc, an app-only change applies with no warning', (
@@ -447,7 +453,6 @@ void main() {
     );
     expect(c.app.toasts.value.last.isError, isFalse);
     expect(rc.calls, isEmpty);
-    c.dispose();
   });
 
   testWidgets('several warnings show at once and never block Apply', (
@@ -465,7 +470,6 @@ void main() {
       find.byKey(const Key('settings_apply_remount_button')),
     );
     expect(apply.onTap, isNotNull);
-    c.dispose();
   });
 
   test('warnings: chunk streams, HTTP/2, upload chunk x cap over 256M', () {

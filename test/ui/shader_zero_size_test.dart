@@ -13,6 +13,7 @@ void main() {
     (tester) async {
       await LiquidGlass.load();
       final bridge = MacosHostBridge();
+      addTearDown(bridge.dispose);
 
       for (final size in <Size>[
         Size.zero,
