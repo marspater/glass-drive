@@ -52,6 +52,7 @@ void main() {
     tester,
   ) async {
     final sel = FileSelection()..order = <String>['a', 'b', 'c'];
+    addTearDown(sel.dispose);
     final opened = <String>[];
     await tester.pumpWidget(
       host(
@@ -111,6 +112,7 @@ void main() {
   testWidgets('a quick ⌘-click toggles; a press on a selected row keeps the '
       'selection for a drag', (tester) async {
     final sel = FileSelection()..order = <String>['a', 'b', 'c'];
+    addTearDown(sel.dispose);
     await tester.pumpWidget(
       host(
         FileListView(
@@ -142,6 +144,8 @@ void main() {
   });
 
   testWidgets('header click toggles sort direction', (tester) async {
+    final sel = FileSelection();
+    addTearDown(sel.dispose);
     final calls = <VideoSort>[];
     var sort = VideoSort.modifiedDesc;
     await tester.pumpWidget(
@@ -149,7 +153,7 @@ void main() {
         StatefulBuilder(
           builder: (context, set) => FileListView(
             files: files,
-            selection: FileSelection(),
+            selection: sel,
             sort: sort,
             onSortChanged: (s) => set(() {
               calls.add(s);
@@ -179,6 +183,7 @@ void main() {
     tester,
   ) async {
     final sel = FileSelection()..order = <String>['a', 'b', 'c'];
+    addTearDown(sel.dispose);
     final menus = <String>[];
     await tester.pumpWidget(
       host(
@@ -208,12 +213,14 @@ void main() {
   });
 
   testWidgets('header cells are buttons that sort', (tester) async {
+    final sel = FileSelection();
+    addTearDown(sel.dispose);
     VideoSort? sorted;
     await tester.pumpWidget(
       host(
         FileListView(
           files: files,
-          selection: FileSelection(),
+          selection: sel,
           sort: VideoSort.nameAsc,
           onSortChanged: (s) => sorted = s,
           onOpen: (_) {},
@@ -232,6 +239,7 @@ void main() {
 
   testWidgets('rubber band reports the built rows it touches', (tester) async {
     final sel = FileSelection()..order = <String>['a', 'b', 'c'];
+    addTearDown(sel.dispose);
     await tester.pumpWidget(
       host(
         RubberBandArea(
@@ -264,8 +272,11 @@ void main() {
     final many = <DriveFile>[
       for (var i = 0; i < 60; i++) file('f$i', 'file $i.mp4'),
     ];
-    FileSelection sel() =>
-        FileSelection()..order = <String>[for (final f in many) f.id];
+    FileSelection sel() {
+      final s = FileSelection()..order = <String>[for (final f in many) f.id];
+      addTearDown(s.dispose);
+      return s;
+    }
 
     // The gallery's scope, as the shell provides it.
     late KeyboardReveal reveal;

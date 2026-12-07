@@ -61,7 +61,7 @@ DiagnosticTone diagnosticTone(String key, Object? value) {
 }
 
 /// Stands in when there is no network watch; built once, never in build().
-final Listenable _noWatch = ValueNotifier<int>(0);
+final Listenable _noWatch = Listenable.merge(const <Listenable>[]);
 
 /// Network, remote, auth, mount health and config checks, plus the redacted
 /// export. The remote test (three small Drive requests and a token refresh)
@@ -129,20 +129,21 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
       transitionBuilder: (ctx, animation, _, child) {
         if (MotionScope.isReduced(ctx)) return child;
         final isEntering = animation.status != AnimationStatus.reverse;
-        final fade = CurvedAnimation(
-          parent: animation,
-          curve: isEntering ? GlassMotion.surfaceFade : GlassMotion.exit,
+        final fade = animation.drive(
+          CurveTween(
+            curve: isEntering ? GlassMotion.surfaceFade : GlassMotion.exit,
+          ),
         );
-        final scale =
-            Tween<double>(
-              begin: isEntering ? GlassMotion.enterScale : 0.94,
-              end: 1.0,
-            ).animate(
-              CurvedAnimation(
-                parent: animation,
-                curve: isEntering ? GlassMotion.springSoft : GlassMotion.exit,
-              ),
-            );
+        final scale = animation.drive(
+          Tween<double>(
+            begin: isEntering ? GlassMotion.enterScale : 0.94,
+            end: 1.0,
+          ).chain(
+            CurveTween(
+              curve: isEntering ? GlassMotion.springSoft : GlassMotion.exit,
+            ),
+          ),
+        );
         return FadeTransition(
           opacity: fade,
           child: ScaleTransition(scale: scale, child: child),

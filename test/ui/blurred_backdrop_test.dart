@@ -20,23 +20,27 @@ void main() {
           const Rect.fromLTWH(200, 0, 200, 200),
           Paint()..color = const Color(0xFF000000),
         );
-      final src = await rec.endRecording().toImage(400, 200);
+      final picture = rec.endRecording();
+      final src = await picture.toImage(400, 200);
+      picture.dispose();
       final png = await src.toByteData(format: ui.ImageByteFormat.png);
+      src.dispose();
       final dir = Directory.systemTemp.createTempSync('backdrop');
       addTearDown(() => dir.deleteSync(recursive: true));
       final file = File('${dir.path}/t.png')
         ..writeAsBytesSync(png!.buffer.asUint8List());
 
-      final done = Completer<ui.Image>();
-      BlurredBackdropImage(file)
-          .resolve(ImageConfiguration.empty)
-          .addListener(
-            ImageStreamListener(
-              (info, _) => done.complete(info.image),
-              onError: done.completeError,
-            ),
-          );
-      final out = await done.future;
+      final done = Completer<ImageInfo>();
+      final stream = BlurredBackdropImage(file)
+          .resolve(ImageConfiguration.empty);
+      final listener = ImageStreamListener(
+        (info, _) => done.complete(info),
+        onError: done.completeError,
+      );
+      stream.addListener(listener);
+      final info = await done.future;
+      stream.removeListener(listener);
+      final out = info.image;
       expect(out.width, 128);
       final px = (await out.toByteData())!;
       final midY = out.height ~/ 2;
@@ -47,6 +51,10 @@ void main() {
       // away from the edge has already recovered toward the white side.
       expect(red(out.width ~/ 2), inInclusiveRange(40, 140));
       expect(red((out.width ~/ 2) - 16), greaterThan(140));
+      info.dispose();
+      PaintingBinding.instance.imageCache.evict(BlurredBackdropImage(file));
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
     });
   });
 }
