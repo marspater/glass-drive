@@ -338,4 +338,121 @@ void main() {
     await tester.pump();
     expect(cancelled, isTrue);
   });
+
+  testWidgets('snaps hairline borders to 1px physical on 1x and 2x displays', (
+    tester,
+  ) async {
+    for (final dpr in <double>[1.0, 2.0]) {
+      tester.view.devicePixelRatio = dpr;
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await pump(
+        tester,
+        isIdentical: true,
+        isReadOnlyDestination: true,
+        incoming: const ConflictSideMetadata(sizeBytes: 1024),
+        existing: const ConflictSideMetadata(sizeBytes: 512),
+      );
+
+      final badge = tester.widget<Container>(
+        find.byKey(const Key('conflict_identical_badge')),
+      );
+      final decoration = badge.decoration! as BoxDecoration;
+      expect(decoration.border!.top.width, 1.0 / dpr);
+
+      final sideCard = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byKey(const Key('conflict_side_incoming')),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      final sideDecoration = sideCard.decoration! as BoxDecoration;
+      expect(sideDecoration.border!.top.width, 1.0 / dpr);
+    }
+  });
+
+  testWidgets(
+    'long filenames, deep breadcrumbs, and 5+ batch rows fit narrow width without overflow',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final now = DateTime(2026, 12, 6, 15);
+      final items = List<ConflictBatchItem>.generate(
+        5,
+        (i) => ConflictBatchItem(
+          id: 'long_$i',
+          name:
+              'very_long_project_deliverable_archive_final_v${i}_2026_edited.mov',
+          isFolder: i == 0,
+          canResumePartial: i == 1,
+          isIdentical: i == 2,
+          incoming: ConflictSideMetadata(sizeBytes: 1024 * (i + 1)),
+          existing: const ConflictSideMetadata(sizeBytes: 512),
+        ),
+      );
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            textScaler: TextScaler.linear(1.5),
+            highContrast: true,
+          ),
+          child: MaterialApp(
+            theme: DriveGlassTheme.build(
+              brightness: Brightness.light,
+              accentColor: const Color(0xFF007AFF),
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ConflictDialog(
+                  hostBridge: FakeHostPlatformBridge(),
+                  name: 'extremely_long_filename_without_spaces_final_render_2026.mp4',
+                  remaining: 5,
+                  isIdentical: true,
+                  isReadOnlyDestination: true,
+                  destPathBreadcrumb: const <String>[
+                    'My Drive',
+                    'Client Deliverables',
+                    '2026 Q4',
+                    'Marketing Campaigns',
+                    'Final Masters',
+                  ],
+                  incoming: ConflictSideMetadata(
+                    sizeBytes: 25 * 1024 * 1024,
+                    modifiedAt: now,
+                    isCloudOnly: false,
+                  ),
+                  existing: ConflictSideMetadata(
+                    sizeBytes: 10 * 1024 * 1024,
+                    modifiedAt: now.subtract(const Duration(days: 2)),
+                    isCloudOnly: true,
+                  ),
+                  batchItems: items,
+                  onChoose: (_, _) {},
+                  onCancel: () {},
+                  onBulkRule: (_) {},
+                  onResolveBatch: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final toggle = find.byKey(const Key('conflict_review_table_toggle'));
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('conflict_review_table')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

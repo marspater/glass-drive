@@ -197,6 +197,8 @@ class _ConflictDialogState extends State<ConflictDialog> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final hairline = GlassControl.hairlineOf(context);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final kind = widget.existingIsFolder ? 'folder' : 'file';
     final primaryAction = _safePrimaryAction;
     final hasComparison = widget.incoming != null || widget.existing != null;
@@ -237,6 +239,8 @@ class _ConflictDialogState extends State<ConflictDialog> {
                         header: true,
                         child: Text(
                           '"${widget.name}" already exists',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: GlassText.title(color: palette.textPrimary),
                         ),
                       ),
@@ -246,20 +250,32 @@ class _ConflictDialogState extends State<ConflictDialog> {
                       Container(
                         key: const Key('conflict_identical_badge'),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
+                          horizontal: GlassSpace.sm,
+                          vertical: GlassSpace.xxs,
                         ),
                         decoration: BoxDecoration(
-                          color: palette.statusGreen.withValues(alpha: 0.16),
+                          color: palette.statusGreen.withValues(
+                            alpha: highContrast
+                                ? GlassAlpha.badgeFillHighContrast
+                                : GlassAlpha.badgeFill,
+                          ),
                           borderRadius: BorderRadius.circular(GlassRadii.pill),
                           border: Border.all(
-                            color: palette.statusGreen.withValues(alpha: 0.45),
-                            width: GlassControl.hairline,
+                            color: palette.statusGreen.withValues(
+                              alpha: highContrast
+                                  ? GlassAlpha.badgeRimHighContrast
+                                  : GlassAlpha.badgeRim,
+                            ),
+                            width: hairline,
                           ),
                         ),
                         child: Text(
                           'Identical file',
-                          style: GlassText.caption(color: palette.statusGreen),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GlassText.captionStrong(
+                            color: palette.statusGreen,
+                          ),
                         ),
                       ),
                     ],
@@ -272,7 +288,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
                     children: <Widget>[
                       Icon(
                         Icons.folder_open_rounded,
-                        size: 14,
+                        size: GlassControl.iconSmall,
                         color: palette.textTertiary,
                       ),
                       const SizedBox(width: GlassSpace.xs),
@@ -535,6 +551,8 @@ class _WarningBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hairline = GlassControl.hairlineOf(context);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     return Padding(
       padding: const EdgeInsets.only(top: GlassSpace.sm),
       child: Container(
@@ -543,16 +561,24 @@ class _WarningBanner extends StatelessWidget {
           vertical: GlassSpace.xsPlus,
         ),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
+          color: color.withValues(
+            alpha: highContrast
+                ? GlassAlpha.statusFillHighContrast
+                : GlassAlpha.statusFill,
+          ),
           borderRadius: BorderRadius.circular(GlassRadii.small),
           border: Border.all(
-            color: color.withValues(alpha: 0.35),
-            width: GlassControl.hairline,
+            color: color.withValues(
+              alpha: highContrast
+                  ? GlassAlpha.statusRimHighContrast
+                  : GlassAlpha.statusRim,
+            ),
+            width: hairline,
           ),
         ),
         child: Row(
           children: <Widget>[
-            Icon(icon, size: 15, color: color),
+            Icon(icon, size: GlassControl.iconBody, color: color),
             const SizedBox(width: GlassSpace.xsPlus),
             Expanded(
               child: Text(message, style: GlassText.caption(color: color)),

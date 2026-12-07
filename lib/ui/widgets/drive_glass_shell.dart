@@ -2667,7 +2667,14 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                           ),
                                           decoration: ShapeDecoration(
                                             color: palette.statusRed.withValues(
-                                              alpha: GlassAlpha.statusFill,
+                                              alpha:
+                                                  (MediaQuery.maybeHighContrastOf(
+                                                        context,
+                                                      ) ??
+                                                      false)
+                                                  ? GlassAlpha
+                                                        .statusFillHighContrast
+                                                  : GlassAlpha.statusFill,
                                             ),
                                             shape: RoundedSuperellipseBorder(
                                               borderRadius:
@@ -2675,12 +2682,19 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                                     GlassRadii.menu,
                                                   ),
                                               side: BorderSide(
-                                                color: palette.statusRed
-                                                    .withValues(
-                                                      alpha:
-                                                          GlassAlpha.statusRim,
-                                                    ),
-                                                width: GlassControl.hairline,
+                                                color: palette.statusRed.withValues(
+                                                  alpha:
+                                                      (MediaQuery.maybeHighContrastOf(
+                                                            context,
+                                                          ) ??
+                                                          false)
+                                                      ? GlassAlpha
+                                                            .statusRimHighContrast
+                                                      : GlassAlpha.statusRim,
+                                                ),
+                                                width: GlassControl.hairlineOf(
+                                                  context,
+                                                ),
                                               ),
                                             ),
                                           ),
@@ -2898,7 +2912,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                             ),
                                             border: Border.all(
                                               color: palette.hairlineBorder,
-                                              width: GlassControl.hairline,
+                                              width: GlassControl.hairlineOf(
+                                                context,
+                                              ),
                                             ),
                                           ),
                                           child: Text(
@@ -3360,7 +3376,7 @@ class _SkeletonCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(GlassRadii.card),
             side: BorderSide(
               color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassControl.hairlineOf(context),
             ),
           ),
         ),
@@ -3755,12 +3771,20 @@ class _RecoveryBanner extends StatelessWidget {
         key: Key(isOauth ? 'oauth_recovery_banner' : 'sync_recovery_banner'),
         padding: const EdgeInsets.all(GlassSpace.mdPlus),
         decoration: ShapeDecoration(
-          color: color.withValues(alpha: GlassAlpha.statusFill),
+          color: color.withValues(
+            alpha: (MediaQuery.maybeHighContrastOf(context) ?? false)
+                ? GlassAlpha.statusFillHighContrast
+                : GlassAlpha.statusFill,
+          ),
           shape: RoundedSuperellipseBorder(
             borderRadius: BorderRadius.circular(GlassRadii.card),
             side: BorderSide(
-              color: color.withValues(alpha: GlassAlpha.statusBannerRim),
-              width: GlassControl.hairline,
+              color: color.withValues(
+                alpha: (MediaQuery.maybeHighContrastOf(context) ?? false)
+                    ? GlassAlpha.statusRimHighContrast
+                    : GlassAlpha.statusBannerRim,
+              ),
+              width: GlassControl.hairlineOf(context),
             ),
           ),
         ),
@@ -3958,7 +3982,7 @@ class _FilterChipPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
           color: palette.accentBorder,
-          width: GlassControl.hairline,
+          width: GlassControl.hairlineOf(context),
         ),
       ),
       child: Row(
@@ -4059,7 +4083,7 @@ class _EmptyGalleryState extends StatelessWidget {
                   borderRadius: BorderRadius.circular(GlassRadii.panel),
                   border: Border.all(
                     color: palette.strongHairline,
-                    width: GlassControl.hairline,
+                    width: GlassControl.hairlineOf(context),
                   ),
                 ),
                 child: Icon(icon, size: 28, color: palette.textSecondary),
@@ -4283,7 +4307,10 @@ class _AnimatedToastItem extends StatelessWidget {
         color: palette.overlaySurface,
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(GlassRadii.control),
-          side: BorderSide(color: borderColor),
+          side: BorderSide(
+            color: borderColor,
+            width: GlassControl.hairlineOf(context),
+          ),
         ),
         shadows: GlassElevation.floating,
       ),

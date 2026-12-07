@@ -413,6 +413,14 @@ abstract final class GlassAlpha {
   static const double statusFill = 0.12;
   static const double statusRim = 0.35;
   static const double statusBannerRim = 0.42;
+  static const double statusFillHighContrast = 0.22;
+  static const double statusRimHighContrast = 0.72;
+
+  /// Compact status/diff badge tint and rim (normal and High Contrast).
+  static const double badgeFill = 0.14;
+  static const double badgeRim = 0.38;
+  static const double badgeFillHighContrast = 0.24;
+  static const double badgeRimHighContrast = 0.72;
 
   /// A toast's severity rim: error and warning, info, success.
   static const double toastRimStrong = 0.72;
