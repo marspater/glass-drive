@@ -198,76 +198,37 @@ class TrashConfirmationDialog extends StatelessWidget {
                             width: GlassControl.hairline,
                           ),
                         ),
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.symmetric(
-                            vertical: GlassSpace.xs,
-                          ),
-                          itemCount: items.length,
-                          separatorBuilder: (_, _) =>
-                              Divider(height: 1, color: palette.hairlineBorder),
-                          itemBuilder: (context, index) {
-                            final item = items[index];
-                            return Padding(
-                              key: Key('trash_confirm_item_${item.id}'),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: GlassSpace.md,
-                                vertical: GlassSpace.xsPlus,
-                              ),
-                              child: Row(
-                                children: <Widget>[
-                                  ExcludeSemantics(
-                                    child: Icon(
-                                      item.isFolder
-                                          ? Icons.folder_outlined
-                                          : Icons.insert_drive_file_outlined,
-                                      size: 15,
-                                      color: palette.textSecondary,
-                                    ),
-                                  ),
-                                  const SizedBox(width: GlassSpace.sm),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Text(
-                                          item.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: GlassText.callout(
-                                            weight: FontWeight.w500,
-                                            color: palette.textPrimary,
-                                          ),
+                        child: items.length <= 4
+                            ? SingleChildScrollView(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: GlassSpace.xs,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    for (var i = 0; i < items.length; i++) ...[
+                                      if (i > 0)
+                                        Divider(
+                                          height: 1,
+                                          color: palette.hairlineBorder,
                                         ),
-                                        if (item.path.isNotEmpty)
-                                          Text(
-                                            item.path,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: GlassText.micro(
-                                              weight: FontWeight.w400,
-                                              color: palette.textTertiary,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (!item.isFolder && item.sizeBytes > 0) ...[
-                                    const SizedBox(width: GlassSpace.sm),
-                                    Text(
-                                      formatBytes(item.sizeBytes),
-                                      style: GlassText.caption(
-                                        color: palette.textSecondary,
-                                        tabular: true,
-                                      ),
-                                    ),
+                                      _buildTrashItemRow(items[i], palette),
+                                    ],
                                   ],
-                                ],
+                                ),
+                              )
+                            : ListView.separated(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: GlassSpace.xs,
+                                ),
+                                itemCount: items.length,
+                                separatorBuilder: (_, _) => Divider(
+                                  height: 1,
+                                  color: palette.hairlineBorder,
+                                ),
+                                itemBuilder: (context, index) =>
+                                    _buildTrashItemRow(items[index], palette),
                               ),
-                            );
-                          },
-                        ),
                       ),
                     ),
                     if (totalBytes > 0) ...<Widget>[
@@ -310,6 +271,66 @@ class TrashConfirmationDialog extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildTrashItemRow(TrashConfirmItem item, DriveGlassPalette palette) {
+    return Padding(
+      key: Key('trash_confirm_item_${item.id}'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.md,
+        vertical: GlassSpace.xsPlus,
+      ),
+      child: Row(
+        children: <Widget>[
+          ExcludeSemantics(
+            child: Icon(
+              item.isFolder
+                  ? Icons.folder_outlined
+                  : Icons.insert_drive_file_outlined,
+              size: 15,
+              color: palette.textSecondary,
+            ),
+          ),
+          const SizedBox(width: GlassSpace.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  item.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GlassText.callout(
+                    weight: FontWeight.w500,
+                    color: palette.textPrimary,
+                  ),
+                ),
+                if (item.path.isNotEmpty)
+                  Text(
+                    item.path,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GlassText.micro(
+                      weight: FontWeight.w400,
+                      color: palette.textTertiary,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (!item.isFolder && item.sizeBytes > 0) ...[
+            const SizedBox(width: GlassSpace.sm),
+            Text(
+              formatBytes(item.sizeBytes),
+              style: GlassText.caption(
+                color: palette.textSecondary,
+                tabular: true,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
