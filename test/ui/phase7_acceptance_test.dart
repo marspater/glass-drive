@@ -305,7 +305,7 @@ void main() {
       centre: centre,
       videos: const <DriveFile>[keepFile, dupFile, probA, probB, visA, visB],
     );
-    final quota = await api.getStorageQuota();
+    final quota = (await tester.runAsync(api.getStorageQuota))!;
     fakeDrive.log.clear(); // Baseline after initial quota load.
     lib.driveQuota = quota;
     lib.duplicateScanOverride = const DuplicateScanResult(
