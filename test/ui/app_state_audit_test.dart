@@ -276,7 +276,7 @@ void main() {
     tester,
   ) async {
     await start(tester);
-    expect(await c.pickCustomThumbnailImage(), isNull);
+    expect(await tester.runAsync(c.pickCustomThumbnailImage), isNull);
     expect(
       c.app.toasts.value.map((t) => t.message),
       contains('Choose a JPEG, PNG or HEIC image under 20 MB'),
@@ -288,9 +288,9 @@ void main() {
     final big = File('${dir.path}/huge.jpg')
       ..writeAsBytesSync(List<int>.filled(21 * 1024 * 1024, 0));
     picked = <String>[png.path, big.path];
-    expect(await c.pickCustomThumbnailImage(), png.path);
+    expect(await tester.runAsync(c.pickCustomThumbnailImage), png.path);
     picked = <String>[big.path];
-    expect(await c.pickCustomThumbnailImage(), isNull);
+    expect(await tester.runAsync(c.pickCustomThumbnailImage), isNull);
   });
 
   testWidgets('V-02: grid lists are cached; a count-only selection change '
