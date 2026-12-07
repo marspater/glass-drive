@@ -1654,12 +1654,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                             reduced
                                             ? child
                                             : FadeTransition(
-                                                opacity: CurvedAnimation(
-                                                  parent: animation,
-                                                  curve:
-                                                      GlassMotion.surfaceFade,
-                                                  reverseCurve:
-                                                      GlassMotion.exit,
+                                                opacity: animation.drive(
+                                                  CurveTween(
+                                                    curve:
+                                                        GlassMotion.surfaceFade,
+                                                  ),
                                                 ),
                                                 child: SlideTransition(
                                                   position:
@@ -1670,12 +1669,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                         ),
                                                         end: Offset.zero,
                                                       ).animate(
-                                                        CurvedAnimation(
-                                                          parent: animation,
-                                                          curve: GlassMotion
-                                                              .springSoft,
-                                                          reverseCurve:
-                                                              GlassMotion.exit,
+                                                        animation.drive(
+                                                          CurveTween(
+                                                            curve: GlassMotion
+                                                                .springSoft,
+                                                          ),
                                                         ),
                                                       ),
                                                   child: child,
@@ -1883,14 +1881,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                         // the glass draws tint
                                                         // only and pops in when
                                                         // the fade ends.
-                                                        opacity: CurvedAnimation(
-                                                          parent: animation,
-                                                          curve:
-                                                              const Threshold(
-                                                                0,
-                                                              ),
-                                                          reverseCurve: Curves
-                                                              .easeInCubic,
+                                                        opacity: animation.drive(
+                                                          CurveTween(
+                                                            curve:
+                                                                const Threshold(
+                                                                  0,
+                                                                ),
+                                                          ),
                                                         ),
                                                         child: SlideTransition(
                                                           position:
@@ -1903,14 +1900,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                                 end:
                                                                     Offset.zero,
                                                               ).animate(
-                                                                CurvedAnimation(
-                                                                  parent:
-                                                                      animation,
-                                                                  curve: Curves
-                                                                      .easeOutCubic,
-                                                                  reverseCurve:
-                                                                      Curves
-                                                                          .easeInCubic,
+                                                                animation.drive(
+                                                                  CurveTween(
+                                                                    curve: Curves
+                                                                        .easeOutCubic,
+                                                                  ),
                                                                 ),
                                                               ),
                                                           child: ScaleTransition(
@@ -1921,14 +1915,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                                   begin: 0.97,
                                                                   end: 1.0,
                                                                 ).animate(
-                                                                  CurvedAnimation(
-                                                                    parent:
-                                                                        animation,
-                                                                    curve: Curves
-                                                                        .easeOutCubic,
-                                                                    reverseCurve:
-                                                                        Curves
-                                                                            .easeInCubic,
+                                                                  animation.drive(
+                                                                    CurveTween(
+                                                                      curve: Curves
+                                                                          .easeOutCubic,
+                                                                    ),
                                                                   ),
                                                                 ),
                                                             child: child,
