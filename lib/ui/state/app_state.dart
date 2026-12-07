@@ -91,7 +91,11 @@ typedef FileServices = ({
   DriveApiClient? drive,
 });
 
-typedef ConflictPromptAnswer = ({ConflictDialogAction action, bool applyToAll});
+typedef ConflictPromptAnswer = ({
+  ConflictDialogAction action,
+  bool applyToAll,
+  String? customName,
+});
 
 /// Asks the user about one name conflict; null cancels the whole operation.
 typedef ConflictPrompt = Future<ConflictPromptAnswer?> Function(
@@ -225,7 +229,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<P3ColorData>? _accentP3Sub;
   StreamSubscription<int>? _accentArgbSub;
   StreamSubscription<SyncStatus>? _syncSub;
-  StreamSubscription<List<String>>? _droppedFilesSub;
+  StreamSubscription<DroppedFilesEvent>? _droppedFilesSub;
 
   Timer? _syncAutoDismissTimer;
   final Map<int, Timer> _toastTimers = <int, Timer>{};
@@ -693,6 +697,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     removed.dispose();
   }
 
+  /// Closes the active window while keeping the macOS app alive.
+  Future<void> closeWindow() => hostBridge.closeWindow();
+
   void duplicateTab(int index) {
     if (index < 0 || index >= _browsers.length) return;
     final source = _browsers[index];
@@ -841,8 +848,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     } on FlutterError {
       // Plain unit tests run without a widgets binding.
-    } catch (_) {
+    } catch (e) {
       // Safe fallback when invoked without a WidgetsBinding in pure unit tests.
+      AppLogger.instance.info(
+        'GalleryController',
+        'Skipping WidgetsBinding observer setup: $e',
+      );
     }
     _accentP3Sub = hostBridge.accentColorP3Changes.listen((p3) {
       _applyAccentColor(colorFromP3Data(p3));
@@ -855,11 +866,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
     _syncSub = libraryService.syncStatusStream.listen(_handleSyncStatus);
     taskCentre.addListener(_onTasksChanged);
-    _droppedFilesSub = hostBridge.droppedFilesStream.listen((paths) {
+    _droppedFilesSub = hostBridge.droppedFilesEvents.listen((drop) {
       if (_disposed) return;
       unawaited(
-        // A drop moves: each source goes to the Trash once Drive has it.
-        handleDroppedFiles(paths, move: true).catchError((Object e) {
+        // A drop copies. Only a Command-drag moves: each source then goes to
+        // the Trash once Drive has it.
+        handleDroppedFiles(drop.filePaths, move: drop.isMove).catchError((
+          Object e,
+        ) {
           if (!_disposed) {
             showToast('Could not add the dropped files: $e', isError: true);
           }
@@ -2583,8 +2597,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         if (apps.isNotEmpty) {
           _openWithByExt[ext] = apps;
         }
-      } catch (_) {
+      } catch (e) {
         // Best-effort warmup.
+        AppLogger.instance.warn(
+          'GalleryController',
+          'Failed to prewarm Open With apps for $ext',
+          e,
+        );
       }
     }
   }
@@ -2630,7 +2649,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         if (_disposed) return const <OpenWithApp>[];
         if (apps.isNotEmpty) _openWithByExt[cacheKey] = apps;
         return apps;
-      } catch (_) {
+      } catch (e) {
+        AppLogger.instance.warn(
+          'GalleryController',
+          'Failed to resolve Open With apps for ${file.name}',
+          e,
+        );
         return const <OpenWithApp>[];
       } finally {
         final _ = _openWithInFlight.remove(cacheKey);
@@ -4116,46 +4140,88 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// The file-ops resolver: asks [conflictPrompt], keeps both without one.
-  Future<ConflictChoice?> resolveConflict(NameConflict c) async {
+  Future<ConflictResolution?> resolveConflict(NameConflict c) async {
     final prompt = conflictPrompt;
     if (prompt == null) {
-      return (action: ConflictAction.keepBoth, applyToAll: true);
+      return const ConflictResolution(
+        action: ConflictAction.keepBoth,
+        applyToAll: true,
+      );
     }
     final answer = await prompt(c);
-    if (answer == null) return null;
-    return (
+    if (answer == null || answer.action == ConflictDialogAction.stop) {
+      return null;
+    }
+    return ConflictResolution(
       action: switch (answer.action) {
         ConflictDialogAction.keepBoth => ConflictAction.keepBoth,
         ConflictDialogAction.replace => ConflictAction.replace,
         ConflictDialogAction.skip => ConflictAction.skip,
+        ConflictDialogAction.rename => ConflictAction.rename,
+        ConflictDialogAction.merge => ConflictAction.merge,
+        ConflictDialogAction.resume => ConflictAction.resume,
+        ConflictDialogAction.stop => ConflictAction.stop,
       },
       applyToAll: answer.applyToAll,
+      customName: answer.customName,
     );
   }
 
   /// The upload resolver, through the same prompt.
-  Future<UploadConflictChoice?> resolveUploadConflict(
+  Future<UploadConflictResolution?> resolveUploadConflict(
     UploadConflict c,
     String destFolderId,
   ) async {
     final choice = await resolveConflict(
       NameConflict(
+        id: c.id,
         name: c.name,
+        existingName: c.existingName,
         destFolderId: destFolderId,
+        destPathBreadcrumb: c.destPathBreadcrumb,
         existingId: c.existingId,
         existingIsFolder: c.existingIsFolder,
         incomingIsFolder: c.incomingIsFolder,
+        existingIsNonEmptyFolder: c.existingIsNonEmptyFolder,
+        isCaseOnlyCollision: c.isCaseOnlyCollision,
+        isReadOnlyDestination: c.isReadOnlyDestination,
+        canResumePartial: c.canResumePartial,
+        isIdentical: c.isIdentical,
+        remainingQuotaBytes: c.remainingQuotaBytes,
+        incomingSize: c.incomingSize,
+        existingSize: c.existingSize,
+        incomingModifiedTime: c.incomingModifiedTime,
+        existingModifiedTime: c.existingModifiedTime,
+        incomingWidth: c.incomingWidth,
+        incomingHeight: c.incomingHeight,
+        incomingDurationMs: c.incomingDurationMs,
+        existingWidth: c.existingWidth,
+        existingHeight: c.existingHeight,
+        existingDurationMs: c.existingDurationMs,
+        incomingIsLocal: c.incomingIsLocal,
+        existingIsLocal: c.existingIsLocal,
+        incomingPath: c.incomingPath,
+        existingPath: c.existingPath,
+        incomingMimeType: c.incomingMimeType,
+        existingMimeType: c.existingMimeType,
         remaining: c.remaining,
+        remainingFiles: c.remainingFiles,
+        remainingFolders: c.remainingFolders,
       ),
     );
     if (choice == null) return null;
-    return (
+    return UploadConflictResolution(
       action: switch (choice.action) {
         ConflictAction.keepBoth => UploadConflictAction.keepBoth,
         ConflictAction.replace => UploadConflictAction.replace,
         ConflictAction.skip => UploadConflictAction.skip,
+        ConflictAction.stop => UploadConflictAction.stop,
+        ConflictAction.rename => UploadConflictAction.rename,
+        ConflictAction.merge => UploadConflictAction.merge,
+        ConflictAction.resume => UploadConflictAction.resume,
       },
       applyToAll: choice.applyToAll,
+      customName: choice.customName,
     );
   }
 
@@ -4361,8 +4427,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         try {
           PaintingBinding.instance.imageCache.clear();
           PaintingBinding.instance.imageCache.clearLiveImages();
-        } catch (_) {
+        } catch (e) {
           // Headless tests without an initialized PaintingBinding.
+          AppLogger.instance.info(
+            'GalleryController',
+            'Skipping imageCache clear: $e',
+          );
         }
       }
       await Future.wait<void>(<Future<void>>[
@@ -4537,7 +4607,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       return null;
     }
     if (path == null || _disposed) return null;
-    final stat = File(path).statSync();
+    final stat = await File(path).stat();
+    if (_disposed) return null;
     // The native picker hands back the original JPEG (any of its extensions)
     // or a transcoded `.jpg`; setCustomThumbnail refuses non-JPEG bytes.
     const types = <String>{'.jpg', '.jpeg', '.jpe', '.png'};
@@ -4727,8 +4798,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (_observerRegistered) {
       try {
         WidgetsBinding.instance.removeObserver(this);
-      } catch (_) {
+      } catch (e) {
         // Ignore if binding is unavailable.
+        AppLogger.instance.info(
+          'GalleryController',
+          'Skipping WidgetsBinding observer removal: $e',
+        );
       }
       _observerRegistered = false;
     }

@@ -107,34 +107,20 @@ class _FloatingHudState extends State<FloatingHud> {
     return AnimatedSwitcher(
       duration: reduced ? Duration.zero : GlassMotion.surface,
       reverseDuration: reduced ? Duration.zero : GlassMotion.base,
+      switchInCurve: GlassMotion.spring,
+      switchOutCurve: GlassMotion.exit,
       transitionBuilder: (child, animation) {
         if (reduced) return child;
-        final opacity = CurvedAnimation(
-          parent: animation,
-          curve: GlassMotion.surfaceFade,
-          reverseCurve: GlassMotion.exit,
-        );
-        final slide =
-            Tween<Offset>(
-              begin: const Offset(0, GlassMotion.hudSlideOffset),
-              end: Offset.zero,
-            ).animate(
-              CurvedAnimation(
-                parent: animation,
-                curve: GlassMotion.spring,
-                reverseCurve: GlassMotion.exit,
-              ),
-            );
-        final scale = Tween<double>(begin: GlassMotion.enterScale, end: 1.0)
-            .animate(
-              CurvedAnimation(
-                parent: animation,
-                curve: GlassMotion.spring,
-                reverseCurve: GlassMotion.exit,
-              ),
-            );
+        final slide = Tween<Offset>(
+          begin: const Offset(0, GlassMotion.hudSlideOffset),
+          end: Offset.zero,
+        ).animate(animation);
+        final scale = Tween<double>(
+          begin: GlassMotion.enterScale,
+          end: 1.0,
+        ).animate(animation);
         return FadeTransition(
-          opacity: opacity,
+          opacity: animation,
           child: SlideTransition(
             position: slide,
             child: ScaleTransition(

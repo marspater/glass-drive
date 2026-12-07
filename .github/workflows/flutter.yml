@@ -1,7 +1,7 @@
 name: Flutter
 
 # Same gate as tool/hooks/pre-push on a Linux runner, then a SonarCloud scan
-# with the test coverage. The macOS build runs in codeql.yml.
+# with the test coverage. The native macOS tests run in their own job.
 on:
   push:
     branches: [main]
@@ -45,3 +45,25 @@ jobs:
       # Settings come from sonar-project.properties.
       - if: env.SONAR_TOKEN != ''
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+
+  native-tests:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+
+      - run: flutter pub get --enforce-lockfile
+
+      # Writes the Xcode config the workspace needs.
+      - run: flutter build macos --debug --config-only
+
+      - run: |
+          xcodebuild test -workspace macos/Runner.xcworkspace -scheme Runner \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO

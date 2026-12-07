@@ -554,7 +554,11 @@ void main() {
               ),
               Expanded(
                 child: FileDetailsPanel(
-                  hostBridge: FakeHostPlatformBridge(),
+                  hostBridge: (() {
+                    final h = FakeHostPlatformBridge();
+                    addTearDown(h.dispose);
+                    return h;
+                  })(),
                   preview: const SizedBox(),
                   item: const FileDetailsData(
                     id: 'a',

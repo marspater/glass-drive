@@ -1405,7 +1405,7 @@ wait "\${RCLONE_PID}"
       '${target.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.${_tmpCounter++}.tmp',
     );
     try {
-      await tmp.writeAsString(contents);
+      await tmp.writeAsString(contents, flush: true);
       if (executable) {
         final chmod = await _runWithTimeout('/bin/chmod', <String>[
           '0755',

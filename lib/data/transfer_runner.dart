@@ -73,7 +73,7 @@ Map<String, Object?> uploadArgs({
   'destRelPath': destRelPath,
   'remote': _remoteOf(settings),
   'size': size,
-  // Dropped items move: the source goes to the Trash once Drive has it.
+  // A move (Command-drag): the source goes to the Trash once Drive has it.
   if (moveSource) 'moveSource': true,
 };
 
@@ -191,15 +191,58 @@ String driveFolderFs(String remote, String folderId) {
 }
 
 /// `name (2).ext`, `name (3).ext`, ... for the first name not taken.
+/// If [name] already ends with ` (k)` before the extension (e.g.
+/// `report (2).pdf`), increments from `k + 1` instead of producing
+/// `report (2) (2).pdf`.
 String freeName(String name, bool Function(String candidate) taken) {
   if (!taken(name)) return name;
   final ext = p.extension(name);
-  final stem = p.basenameWithoutExtension(name);
-  for (var n = 2; ; n++) {
+  final rawStem = p.basenameWithoutExtension(name);
+  final numbered = RegExp(r'^(.*) \((\d+)\)$').firstMatch(rawStem);
+  final stem = numbered != null ? numbered.group(1)! : rawStem;
+  final start = numbered != null
+      ? (int.tryParse(numbered.group(2)!) ?? 1) + 1
+      : 2;
+  for (var n = start; ; n++) {
     final c = '$stem ($n)$ext';
     if (!taken(c)) return c;
   }
 }
+
+/// Writes [bytes] atomically to [path] via a same-directory temp file,
+/// flushing to disk before renaming over [path].
+void atomicWriteBytesSync(String path, List<int> bytes) {
+  final dir = p.dirname(path);
+  final tmp = File(
+    p.join(
+      dir,
+      '.${p.basename(path)}.${pid}_${DateTime.now().microsecondsSinceEpoch}.tmp',
+    ),
+  );
+  try {
+    final raf = tmp.openSync(mode: FileMode.write);
+    try {
+      raf.writeFromSync(bytes);
+      raf.flushSync();
+    } finally {
+      raf.closeSync();
+    }
+    tmp.renameSync(path);
+  } catch (_) {
+    if (tmp.existsSync()) {
+      try {
+        tmp.deleteSync();
+      } on FileSystemException {
+        // Best-effort cleanup of temp file.
+      }
+    }
+    rethrow;
+  }
+}
+
+/// Offloads [atomicWriteBytesSync] to a background isolate.
+Future<void> atomicWriteBytes(String path, List<int> bytes) =>
+    Isolate.run(() => atomicWriteBytesSync(path, bytes));
 
 /// Runs transfer tasks on the mount's rc channel. The job comes from
 /// `args['op']`: none (a file download, with the per-process
@@ -221,10 +264,10 @@ class TransferRunner implements TaskRunner {
   final DriveLibraryService? legacy;
   final Duration pollInterval;
 
-  /// Moves a dropped upload's verified source to the Trash. Set by the app.
+  /// Moves a moved upload's verified source to the Trash. Set by the app.
   Future<void> Function(String path)? trashSource;
 
-  /// Told when a dropped upload's source stays because Drive's copy could
+  /// Told when a moved upload's source stays because Drive's copy could
   /// not be proven identical: the move became a copy. Set by the app.
   void Function(String path)? sourceKept;
 
@@ -409,7 +452,10 @@ class TransferRunner implements TaskRunner {
     await _stopStale(t);
     // A later attempt would find its own earlier upload; IgnoreExisting
     // already keeps that from being overwritten.
-    final retry = t.resume['jobId'] != null;
+    final retry =
+        t.resume['jobId'] != null ||
+        a['resumeUpload'] == true ||
+        a['mergeFolder'] == true;
     if (ctx.isCancelled) throw const TaskError('Stopped');
     // Cancel abandons a stalled step below instead of holding the task slot
     // until it returns or times out.
@@ -486,7 +532,7 @@ class TransferRunner implements TaskRunner {
     'opt': ?opt,
   }, const Duration(minutes: 2));
 
-  /// Checks an upload landed and, for a dropped item, moves the source to the
+  /// Checks an upload landed and, for a moved item, moves the source to the
   /// Trash. The source stays put unless [_sameContentOnDrive] proves it.
   Future<void> _finishUpload(
     RcloneRcClient client,

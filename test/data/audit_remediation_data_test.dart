@@ -172,7 +172,7 @@ void main() {
     }
 
     test('a second plan waits for the first to finish resolving', () async {
-      final answer = Completer<UploadConflictChoice?>();
+      final answer = Completer<UploadConflictResolution?>();
       final first = svc.plan([local('a.mov')], 'F1', (_) => answer.future);
       final second = svc.plan(
         [local('z.mov')],
@@ -185,10 +185,9 @@ void main() {
       expect(secondDone, isFalse);
       expect(tasks.live, isEmpty);
 
-      answer.complete((
-        action: UploadConflictAction.keepBoth,
-        applyToAll: false,
-      ));
+      answer.complete(
+        const UploadConflictResolution(action: UploadConflictAction.keepBoth),
+      );
       expect((await first).single.args['name'], 'a (2).mov');
       expect((await second).single.args['name'], 'z.mov');
     });
@@ -210,8 +209,9 @@ void main() {
         final out = await svc.plan(
           [local('a.mov')],
           'F1',
-          (_) async =>
-              (action: UploadConflictAction.replace, applyToAll: false),
+          (_) async => const UploadConflictResolution(
+            action: UploadConflictAction.replace,
+          ),
         );
         expect(out, hasLength(1));
         expect(out.single.args['replacementTxId'], isNull);
@@ -225,7 +225,9 @@ void main() {
       final out = await svc.plan(
         [local('a.mov')],
         'F1',
-        (_) async => (action: UploadConflictAction.replace, applyToAll: false),
+        (_) async => const UploadConflictResolution(
+          action: UploadConflictAction.replace,
+        ),
       );
       final tx = out.single.args['replacementTxId'];
       expect(tx, isNotNull);
@@ -243,8 +245,9 @@ void main() {
         final out = await svc.plan(
           [local('a.mov')],
           'F1',
-          (_) async =>
-              (action: UploadConflictAction.replace, applyToAll: false),
+          (_) async => const UploadConflictResolution(
+            action: UploadConflictAction.replace,
+          ),
         );
         expect(out.single.args['replaced'], ['A1']);
         expect(pending().single['ids'], ['A1']);

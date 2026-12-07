@@ -639,17 +639,13 @@ class _VideoGridCardState extends State<VideoGridCard> {
           onPointerDown: _handlePointerDown,
           onPointerMove: _handlePointerMove,
           onPointerCancel: _handlePointerCancel,
-          child: MouseRegion(
-            onEnter: (_) {
-              setState(() => _hovered = true);
-              widget.onHoverChanged?.call(true);
-            },
-            onExit: (_) {
+          child: ScrollHoverRegion(
+            onHoverChanged: (hovered) {
               setState(() {
-                _hovered = false;
-                _pressed = false;
+                _hovered = hovered;
+                if (!hovered) _pressed = false;
               });
-              widget.onHoverChanged?.call(false);
+              widget.onHoverChanged?.call(hovered);
             },
             child: GestureDetector(
               onTapDown: (_) => setState(() => _pressed = true),
@@ -719,13 +715,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                 GlassRadii.card - GlassControl.hairline,
                           )
                         : null,
-                    child: ClipPath(
-                      clipper: ShapeBorderClipper(
-                        shape: RoundedSuperellipseBorder(
-                          borderRadius: BorderRadius.circular(
-                            GlassRadii.card - GlassControl.hairline,
-                          ),
-                        ),
+                    child: ClipRSuperellipse(
+                      borderRadius: BorderRadius.circular(
+                        GlassRadii.card - GlassControl.hairline,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -821,28 +813,34 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                 if (video.isVideo)
                                   ExcludeSemantics(
                                     child: IgnorePointer(
-                                      child: AnimatedOpacity(
-                                        opacity: showOverlays ? 1.0 : 0.0,
-                                        duration: reduced
-                                            ? Duration.zero
-                                            : GlassMotion.base,
-                                        curve: GlassMotion.standard,
-                                        child: DecoratedBox(
-                                          decoration: const BoxDecoration(
-                                            color: GlassMedia.scrimFaint,
-                                          ),
-                                          child: Center(
-                                            child: SpringScale(
-                                              scale: (showOverlays || reduced)
-                                                  ? 1.0
-                                                  : 0.7,
-                                              spring: GlassSprings.release,
-                                              child: _FrostedPlayPill(
-                                                inMyDrive: video.inMyDrive,
+                                      child: RevealOnDemand(
+                                        shown: showOverlays,
+                                        builder: (context, shown) =>
+                                            AnimatedOpacity(
+                                              opacity: shown ? 1.0 : 0.0,
+                                              duration: reduced
+                                                  ? Duration.zero
+                                                  : GlassMotion.base,
+                                              curve: GlassMotion.standard,
+                                              child: DecoratedBox(
+                                                decoration: const BoxDecoration(
+                                                  color: GlassMedia.scrimFaint,
+                                                ),
+                                                child: Center(
+                                                  child: SpringScale(
+                                                    scale: (shown || reduced)
+                                                        ? 1.0
+                                                        : 0.7,
+                                                    spring:
+                                                        GlassSprings.release,
+                                                    child: _FrostedPlayPill(
+                                                      inMyDrive:
+                                                          video.inMyDrive,
+                                                    ),
+                                                  ),
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                        ),
                                       ),
                                     ),
                                   ),
@@ -895,51 +893,56 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                     children: <Widget>[
                                       ExcludeSemantics(
                                         excluding: !showOverlays,
-                                        child: AnimatedOpacity(
-                                          opacity: showOverlays ? 1.0 : 0.0,
-                                          duration: reduced
-                                              ? Duration.zero
-                                              : GlassMotion.fast,
-                                          child: IgnorePointer(
-                                            ignoring: !showOverlays,
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: <Widget>[
-                                                if (video
-                                                    .inMyDrive) ...<Widget>[
+                                        child: RevealOnDemand(
+                                          shown: showOverlays,
+                                          builder: (context, shown) => AnimatedOpacity(
+                                            opacity: shown ? 1.0 : 0.0,
+                                            duration: reduced
+                                                ? Duration.zero
+                                                : GlassMotion.fast,
+                                            child: IgnorePointer(
+                                              ignoring: !showOverlays,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: <Widget>[
+                                                  if (video
+                                                      .inMyDrive) ...<Widget>[
+                                                    _CardQuickActionButton(
+                                                      key: Key(
+                                                        'video_download_${video.id}',
+                                                      ),
+                                                      semanticLabel:
+                                                          'Fast download ${video.name}',
+                                                      tooltip: 'Fast multi-stream download to ~/Downloads',
+                                                      icon: Icons
+                                                          .download_rounded,
+                                                      accentColor:
+                                                          palette.accent,
+                                                      borderRadius:
+                                                          quickActionRadius,
+                                                      onTap: widget.onDownload,
+                                                    ),
+                                                    const SizedBox(
+                                                      width: GlassSpace.xsPlus,
+                                                    ),
+                                                  ],
                                                   _CardQuickActionButton(
                                                     key: Key(
-                                                      'video_download_${video.id}',
+                                                      'video_quicklook_${video.id}',
                                                     ),
                                                     semanticLabel:
-                                                        'Fast download ${video.name}',
-                                                    tooltip: 'Fast multi-stream download to ~/Downloads',
-                                                    icon:
-                                                        Icons.download_rounded,
+                                                        'Quick Look ${video.name}',
+                                                    tooltip:
+                                                        'Quick Look (Space)',
+                                                    icon: Icons
+                                                        .visibility_outlined,
                                                     accentColor: palette.accent,
                                                     borderRadius:
                                                         quickActionRadius,
-                                                    onTap: widget.onDownload,
-                                                  ),
-                                                  const SizedBox(
-                                                    width: GlassSpace.xsPlus,
+                                                    onTap: widget.onQuickLook,
                                                   ),
                                                 ],
-                                                _CardQuickActionButton(
-                                                  key: Key(
-                                                    'video_quicklook_${video.id}',
-                                                  ),
-                                                  semanticLabel:
-                                                      'Quick Look ${video.name}',
-                                                  tooltip: 'Quick Look (Space)',
-                                                  icon:
-                                                      Icons.visibility_outlined,
-                                                  accentColor: palette.accent,
-                                                  borderRadius:
-                                                      quickActionRadius,
-                                                  onTap: widget.onQuickLook,
-                                                ),
-                                              ],
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -952,24 +955,31 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                           ),
                                         ExcludeSemantics(
                                           excluding: !showStar,
-                                          child: AnimatedOpacity(
-                                            opacity: showStar ? 1.0 : 0.0,
-                                            duration: reduced
-                                                ? Duration.zero
-                                                : GlassMotion.fast,
-                                            child: IgnorePointer(
-                                              ignoring: !showStar,
-                                              child: _CardStarButton(
-                                                key: Key(
-                                                  'video_star_${video.id}',
+                                          child: RevealOnDemand(
+                                            shown: showStar,
+                                            builder: (context, shown) =>
+                                                AnimatedOpacity(
+                                                  opacity: shown ? 1.0 : 0.0,
+                                                  duration: reduced
+                                                      ? Duration.zero
+                                                      : GlassMotion.fast,
+                                                  child: IgnorePointer(
+                                                    ignoring: !showStar,
+                                                    child: _CardStarButton(
+                                                      key: Key(
+                                                        'video_star_${video.id}',
+                                                      ),
+                                                      starred: video.starred,
+                                                      videoName: video.name,
+                                                      heartColor:
+                                                          palette.statusRed,
+                                                      borderRadius:
+                                                          quickActionRadius,
+                                                      onTap:
+                                                          widget.onToggleStar,
+                                                    ),
+                                                  ),
                                                 ),
-                                                starred: video.starred,
-                                                videoName: video.name,
-                                                heartColor: palette.statusRed,
-                                                borderRadius: quickActionRadius,
-                                                onTap: widget.onToggleStar,
-                                              ),
-                                            ),
                                           ),
                                         ),
                                       ],

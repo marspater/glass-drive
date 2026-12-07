@@ -62,7 +62,11 @@ void main() {
       await tester.pumpWidget(
         wrap(
           SmartFolderDialog(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             existingFolder: existing,
             onSave: (f) async => saved.add(f),
             onDelete: onDelete,
@@ -170,7 +174,11 @@ void main() {
         wrap(
           BulkRenameDialog(
             files: files ?? <DriveFile>[fileA],
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             onPreview: preview,
             onExecute: (_) async => true,
             onUndo: onUndo ?? () async => true,
@@ -229,7 +237,11 @@ void main() {
     await tester.pumpWidget(
       wrap(
         CustomThumbnailSheet(
-          hostBridge: FakeHostPlatformBridge(),
+          hostBridge: (() {
+            final h = FakeHostPlatformBridge();
+            addTearDown(h.dispose);
+            return h;
+          })(),
           file: file('v', 'v.mov', durationMs: 60000),
           thumbsDirPath: '/tmp',
           onSampleCandidates: () async {
@@ -266,7 +278,11 @@ void main() {
     await tester.pumpWidget(
       wrap(
         CustomThumbnailSheet(
-          hostBridge: FakeHostPlatformBridge(),
+          hostBridge: (() {
+            final h = FakeHostPlatformBridge();
+            addTearDown(h.dispose);
+            return h;
+          })(),
           file: file('v', 'v.mov', durationMs: 60000),
           thumbsDirPath: '/tmp',
           onExtractFrameAt: (_) => extract.future,
@@ -407,7 +423,11 @@ void main() {
       await tester.pumpWidget(
         wrap(
           DuplicatesView(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             groups: <DuplicateGroupItem>[group(verified: false)],
             onMoveToTrash: (_) async {},
           ),
@@ -430,7 +450,11 @@ void main() {
       await tester.pumpWidget(
         wrap(
           DuplicatesView(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             groups: <DuplicateGroupItem>[group(verified: true)],
             onMoveToTrash: (_) async {
               if (fail) throw const DuplicateTrashFailed();
@@ -467,7 +491,11 @@ void main() {
       await tester.pumpWidget(
         wrap(
           DuplicatesView(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             groups: <DuplicateGroupItem>[group(verified: true)],
             onMoveToTrash: (_) {
               calls++;
@@ -499,7 +527,11 @@ void main() {
       await tester.pumpWidget(
         wrap(
           CleanupView(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             data: const CleanupAssistantData(
               duplicateGroupCount: 0,
               duplicateRedundantCount: 0,
@@ -545,7 +577,11 @@ void main() {
           tabs: tabs,
           activeTabIndex: active,
           canReopenClosedTab: false,
-          hostBridge: FakeHostPlatformBridge(),
+          hostBridge: (() {
+            final h = FakeHostPlatformBridge();
+            addTearDown(h.dispose);
+            return h;
+          })(),
           onSelectTab: (_) {},
           onNewTab: () {},
           onCloseTab: (_) {},
@@ -594,6 +630,7 @@ void main() {
     tester,
   ) async {
     final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
     final calls = <String>[];
     await tester.pumpWidget(
       wrap(
@@ -643,6 +680,7 @@ void main() {
     tester,
   ) async {
     final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
     final selects = <String>[];
     await tester.pumpWidget(
       wrap(
@@ -707,11 +745,19 @@ void main() {
         ),
       ),
     );
-    Finder dim(String key) => find.descendant(
-      of: find.byKey(Key(key)),
-      matching: find.byType(Opacity),
-    );
-    expect(tester.widget<Opacity>(dim('off')).opacity, 0.45);
-    expect(dim('on'), findsNothing);
+    double alphaOf(String key) => tester
+        .widget<DefaultTextStyle>(
+          find
+              .descendant(
+                of: find.byKey(Key(key)),
+                matching: find.byType(DefaultTextStyle),
+              )
+              .first,
+        )
+        .style
+        .color!
+        .a;
+    expect(alphaOf('off'), 0.45);
+    expect(alphaOf('on'), 1.0);
   });
 }

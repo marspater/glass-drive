@@ -164,7 +164,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   final ValueNotifier<int> _keyboardFocusEpoch = ValueNotifier<int>(0);
 
   late CommandRegistry _commandRegistry;
-  StreamSubscription<List<String>>? _droppedFilesSub;
+  StreamSubscription<DroppedFilesEvent>? _droppedFilesSub;
   Timer? _dropOverlayTimer;
   int _droppedFileCount = 0;
   bool _dropHighlightVisible = false;
@@ -308,7 +308,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   }
 
   void _subscribeDroppedFiles() {
-    _droppedFilesSub = widget.hostBridge.droppedFilesStream.listen((paths) {
+    _droppedFilesSub = widget.hostBridge.droppedFilesEvents.listen((drop) {
+      final paths = drop.filePaths;
       if (!mounted || paths.isEmpty) return;
       _dropOverlayTimer?.cancel();
       setState(() {
@@ -424,6 +425,82 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     pending.answer.complete(a);
     // The modal underneath, if any, takes focus back through its scope.
     if (_conflicts.isEmpty && !_modalOpen) _workspaceFocusNode.requestFocus();
+  }
+
+  ConflictDialog _buildConflictDialog(
+    NameConflict c,
+    Completer<ConflictPromptAnswer?> request,
+  ) {
+    final hasRichMetadata =
+        c.incomingSize != null ||
+        c.existingSize != null ||
+        c.incomingModifiedTime != null ||
+        c.existingModifiedTime != null ||
+        c.incomingPath != null ||
+        c.existingPath != null;
+
+    return ConflictDialog(
+      hostBridge: widget.hostBridge,
+      thumbsDirPath: widget.controller.libraryService.thumbsDirPath,
+      name: c.name,
+      existingIsFolder: c.existingIsFolder,
+      incomingIsFolder: c.incomingIsFolder,
+      existingIsNonEmptyFolder: c.existingIsNonEmptyFolder,
+      remaining: c.remaining,
+      remainingFiles: (c.remainingFiles > 0 || c.remainingFolders > 0)
+          ? c.remainingFiles
+          : null,
+      remainingFolders: (c.remainingFiles > 0 || c.remainingFolders > 0)
+          ? c.remainingFolders
+          : null,
+      destPathBreadcrumb: c.destPathBreadcrumb,
+      isIdentical: c.isIdentical,
+      canResumePartial: c.canResumePartial,
+      isReadOnlyDestination: c.isReadOnlyDestination,
+      isCaseOnlyCollision: c.isCaseOnlyCollision,
+      remainingQuotaBytes: c.remainingQuotaBytes,
+      incoming: hasRichMetadata
+          ? ConflictSideMetadata(
+              displayName: c.name,
+              localPath: c.incomingPath,
+              sizeBytes: c.incomingSize,
+              modifiedAt: c.incomingModifiedTime,
+              widthPx: c.incomingWidth,
+              heightPx: c.incomingHeight,
+              durationMs: c.incomingDurationMs,
+              isCloudOnly: !c.incomingIsLocal,
+              isFolder: c.incomingIsFolder,
+              mimeType: c.incomingMimeType,
+            )
+          : null,
+      existing: hasRichMetadata
+          ? ConflictSideMetadata(
+              displayName: c.existingName,
+              localPath: c.existingPath,
+              fileId: c.existingId,
+              sizeBytes: c.existingSize,
+              modifiedAt: c.existingModifiedTime,
+              widthPx: c.existingWidth,
+              heightPx: c.existingHeight,
+              durationMs: c.existingDurationMs,
+              isCloudOnly: !c.existingIsLocal,
+              isFolder: c.existingIsFolder,
+              mimeType: c.existingMimeType,
+            )
+          : null,
+      onChoose: (action, all) => _answerConflict((
+        action: action,
+        applyToAll: all,
+        customName: null,
+      ), request: request),
+      // A typed name fits one item, so "Apply to all" never carries it over.
+      onRename: (name, _) => _answerConflict((
+        action: ConflictDialogAction.rename,
+        applyToAll: false,
+        customName: name,
+      ), request: request),
+      onCancel: () => _answerConflict(null, request: request),
+    );
   }
 
   void _closeSheets() {
@@ -992,7 +1069,12 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         }
         return false;
       },
-      child: _buildShell(controller),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: widget.hostBridge.windowActive,
+        child: _buildShell(controller),
+        builder: (context, windowActive, shell) =>
+            MotionScope(isWindowActive: windowActive, child: shell!),
+      ),
     );
   }
 
@@ -1583,12 +1665,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                             reduced
                                             ? child
                                             : FadeTransition(
-                                                opacity: CurvedAnimation(
-                                                  parent: animation,
-                                                  curve:
-                                                      GlassMotion.surfaceFade,
-                                                  reverseCurve:
-                                                      GlassMotion.exit,
+                                                opacity: animation.drive(
+                                                  CurveTween(
+                                                    curve:
+                                                        GlassMotion.surfaceFade,
+                                                  ),
                                                 ),
                                                 child: SlideTransition(
                                                   position:
@@ -1599,12 +1680,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                         ),
                                                         end: Offset.zero,
                                                       ).animate(
-                                                        CurvedAnimation(
-                                                          parent: animation,
-                                                          curve: GlassMotion
-                                                              .springSoft,
-                                                          reverseCurve:
-                                                              GlassMotion.exit,
+                                                        animation.drive(
+                                                          CurveTween(
+                                                            curve: GlassMotion
+                                                                .springSoft,
+                                                          ),
                                                         ),
                                                       ),
                                                   child: child,
@@ -1633,42 +1713,58 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                     right: 0,
                                     height: topChromeHeight + GlassSpace.xxl,
                                     child: IgnorePointer(
-                                      child: DecoratedBox(
-                                        key: const Key(
-                                          'content_top_scroll_scrim',
-                                        ),
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                            colors: <Color>[
-                                              palette.canvasBackground
-                                                  .withValues(
-                                                    alpha: GlassAlpha
-                                                        .chromeScrim
-                                                        .top,
-                                                  ),
-                                              palette.canvasBackground
-                                                  .withValues(
-                                                    alpha: GlassAlpha
-                                                        .chromeScrim
-                                                        .upper,
-                                                  ),
-                                              palette.canvasBackground
-                                                  .withValues(
-                                                    alpha: GlassAlpha
-                                                        .chromeScrim
-                                                        .lower,
-                                                  ),
-                                              palette.canvasBackground
-                                                  .withValues(alpha: 0.0),
-                                            ],
-                                            stops: const <double>[
-                                              0.0,
-                                              0.48,
-                                              0.78,
-                                              1.0,
-                                            ],
+                                      child: ValueListenableBuilder<bool>(
+                                        valueListenable:
+                                            widget.hostBridge.windowActive,
+                                        builder: (context, windowActive, _) => DecoratedBox(
+                                          key: Key(
+                                            windowActive
+                                                ? 'content_top_scroll_scrim'
+                                                : 'inactive_window_chrome',
+                                          ),
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment.topCenter,
+                                              end: Alignment.bottomCenter,
+                                              colors: <Color>[
+                                                palette.canvasBackground.withValues(
+                                                  alpha: windowActive
+                                                      ? GlassAlpha
+                                                            .chromeScrim
+                                                            .top
+                                                      : (GlassAlpha
+                                                                    .chromeScrim
+                                                                    .top +
+                                                                0.18)
+                                                            .clamp(0.0, 1.0),
+                                                ),
+                                                palette.canvasBackground.withValues(
+                                                  alpha: windowActive
+                                                      ? GlassAlpha
+                                                            .chromeScrim
+                                                            .upper
+                                                      : (GlassAlpha
+                                                                    .chromeScrim
+                                                                    .upper +
+                                                                0.12)
+                                                            .clamp(0.0, 1.0),
+                                                ),
+                                                palette.canvasBackground
+                                                    .withValues(
+                                                      alpha: GlassAlpha
+                                                          .chromeScrim
+                                                          .lower,
+                                                    ),
+                                                palette.canvasBackground
+                                                    .withValues(alpha: 0.0),
+                                              ],
+                                              stops: const <double>[
+                                                0.0,
+                                                0.48,
+                                                0.78,
+                                                1.0,
+                                              ],
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -1796,14 +1892,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                         // the glass draws tint
                                                         // only and pops in when
                                                         // the fade ends.
-                                                        opacity: CurvedAnimation(
-                                                          parent: animation,
-                                                          curve:
-                                                              const Threshold(
-                                                                0,
-                                                              ),
-                                                          reverseCurve: Curves
-                                                              .easeInCubic,
+                                                        opacity: animation.drive(
+                                                          CurveTween(
+                                                            curve:
+                                                                const Threshold(
+                                                                  0,
+                                                                ),
+                                                          ),
                                                         ),
                                                         child: SlideTransition(
                                                           position:
@@ -1816,14 +1911,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                                 end:
                                                                     Offset.zero,
                                                               ).animate(
-                                                                CurvedAnimation(
-                                                                  parent:
-                                                                      animation,
-                                                                  curve: Curves
-                                                                      .easeOutCubic,
-                                                                  reverseCurve:
-                                                                      Curves
-                                                                          .easeInCubic,
+                                                                animation.drive(
+                                                                  CurveTween(
+                                                                    curve: Curves
+                                                                        .easeOutCubic,
+                                                                  ),
                                                                 ),
                                                               ),
                                                           child: ScaleTransition(
@@ -1834,14 +1926,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                                   begin: 0.97,
                                                                   end: 1.0,
                                                                 ).animate(
-                                                                  CurvedAnimation(
-                                                                    parent:
-                                                                        animation,
-                                                                    curve: Curves
-                                                                        .easeOutCubic,
-                                                                    reverseCurve:
-                                                                        Curves
-                                                                            .easeInCubic,
+                                                                  animation.drive(
+                                                                    CurveTween(
+                                                                      curve: Curves
+                                                                          .easeOutCubic,
+                                                                    ),
                                                                   ),
                                                                 ),
                                                             child: child,
@@ -1977,20 +2066,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                 null,
                                 request: pendingConflict.answer,
                               ),
-                              child: ConflictDialog(
-                                hostBridge: widget.hostBridge,
-                                name: pendingConflict.conflict.name,
-                                existingIsFolder:
-                                    pendingConflict.conflict.existingIsFolder,
-                                remaining: pendingConflict.conflict.remaining,
-                                onChoose: (action, all) => _answerConflict((
-                                  action: action,
-                                  applyToAll: all,
-                                ), request: pendingConflict.answer),
-                                onCancel: () => _answerConflict(
-                                  null,
-                                  request: pendingConflict.answer,
-                                ),
+                              child: _buildConflictDialog(
+                                pendingConflict.conflict,
+                                pendingConflict.answer,
                               ),
                             )
                           : null,
@@ -2489,7 +2567,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
               key: const Key('main_overlay_scrollbar'),
               controller: _scrollController,
               padding: chrome.copyWith(right: GlassSpace.xs),
-              child: scroll!,
+              child: ScrollMotionScope(child: scroll!),
             );
           },
           child: RubberBandArea(
@@ -2591,7 +2669,14 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                           ),
                                           decoration: ShapeDecoration(
                                             color: palette.statusRed.withValues(
-                                              alpha: GlassAlpha.statusFill,
+                                              alpha:
+                                                  (MediaQuery.maybeHighContrastOf(
+                                                        context,
+                                                      ) ??
+                                                      false)
+                                                  ? GlassAlpha
+                                                        .statusFillHighContrast
+                                                  : GlassAlpha.statusFill,
                                             ),
                                             shape: RoundedSuperellipseBorder(
                                               borderRadius:
@@ -2599,12 +2684,19 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                                     GlassRadii.menu,
                                                   ),
                                               side: BorderSide(
-                                                color: palette.statusRed
-                                                    .withValues(
-                                                      alpha:
-                                                          GlassAlpha.statusRim,
-                                                    ),
-                                                width: GlassControl.hairline,
+                                                color: palette.statusRed.withValues(
+                                                  alpha:
+                                                      (MediaQuery.maybeHighContrastOf(
+                                                            context,
+                                                          ) ??
+                                                          false)
+                                                      ? GlassAlpha
+                                                            .statusRimHighContrast
+                                                      : GlassAlpha.statusRim,
+                                                ),
+                                                width: GlassControl.hairlineOf(
+                                                  context,
+                                                ),
                                               ),
                                             ),
                                           ),
@@ -2822,7 +2914,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                             ),
                                             border: Border.all(
                                               color: palette.hairlineBorder,
-                                              width: GlassControl.hairline,
+                                              width: GlassControl.hairlineOf(
+                                                context,
+                                              ),
                                             ),
                                           ),
                                           child: Text(
@@ -3233,8 +3327,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                   ? Duration.zero
                                   : GlassMotion.base,
                               curve: GlassMotion.standard,
-                              builder: (context, t, child) => Opacity(
-                                opacity: t,
+                              builder: (context, t, child) => FadeTransition(
+                                opacity: AlwaysStoppedAnimation<double>(t),
                                 child: Transform.translate(
                                   offset: Offset(0, (1.0 - t) * GlassSpace.sm),
                                   child: child,
@@ -3284,7 +3378,7 @@ class _SkeletonCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(GlassRadii.card),
             side: BorderSide(
               color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassControl.hairlineOf(context),
             ),
           ),
         ),
@@ -3679,12 +3773,20 @@ class _RecoveryBanner extends StatelessWidget {
         key: Key(isOauth ? 'oauth_recovery_banner' : 'sync_recovery_banner'),
         padding: const EdgeInsets.all(GlassSpace.mdPlus),
         decoration: ShapeDecoration(
-          color: color.withValues(alpha: GlassAlpha.statusFill),
+          color: color.withValues(
+            alpha: (MediaQuery.maybeHighContrastOf(context) ?? false)
+                ? GlassAlpha.statusFillHighContrast
+                : GlassAlpha.statusFill,
+          ),
           shape: RoundedSuperellipseBorder(
             borderRadius: BorderRadius.circular(GlassRadii.card),
             side: BorderSide(
-              color: color.withValues(alpha: GlassAlpha.statusBannerRim),
-              width: GlassControl.hairline,
+              color: color.withValues(
+                alpha: (MediaQuery.maybeHighContrastOf(context) ?? false)
+                    ? GlassAlpha.statusRimHighContrast
+                    : GlassAlpha.statusBannerRim,
+              ),
+              width: GlassControl.hairlineOf(context),
             ),
           ),
         ),
@@ -3882,7 +3984,7 @@ class _FilterChipPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
           color: palette.accentBorder,
-          width: GlassControl.hairline,
+          width: GlassControl.hairlineOf(context),
         ),
       ),
       child: Row(
@@ -3983,7 +4085,7 @@ class _EmptyGalleryState extends StatelessWidget {
                   borderRadius: BorderRadius.circular(GlassRadii.panel),
                   border: Border.all(
                     color: palette.strongHairline,
-                    width: GlassControl.hairline,
+                    width: GlassControl.hairlineOf(context),
                   ),
                 ),
                 child: Icon(icon, size: 28, color: palette.textSecondary),
@@ -4112,7 +4214,10 @@ class _ToastStackState extends State<_ToastStack> {
               duration: GlassMotion.base,
               curve: GlassMotion.exit,
               onEnd: () => _gone(toast.id),
-              builder: (context, t, child) => Opacity(opacity: t, child: child),
+              builder: (context, t, child) => FadeTransition(
+                opacity: AlwaysStoppedAnimation<double>(t),
+                child: child,
+              ),
               child: IgnorePointer(
                 child: ExcludeFocus(
                   child: ExcludeSemantics(
@@ -4207,7 +4312,10 @@ class _AnimatedToastItem extends StatelessWidget {
         color: palette.overlaySurface,
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(GlassRadii.control),
-          side: BorderSide(color: borderColor),
+          side: BorderSide(
+            color: borderColor,
+            width: GlassControl.hairlineOf(context),
+          ),
         ),
         shadows: GlassElevation.floating,
       ),
@@ -4273,8 +4381,8 @@ class _AnimatedToastItem extends StatelessWidget {
               tween: Tween<double>(begin: 0.0, end: 1.0),
               duration: GlassMotion.surface,
               curve: GlassMotion.spring,
-              builder: (context, t, child) => Opacity(
-                opacity: t.clamp(0.0, 1.0),
+              builder: (context, t, child) => FadeTransition(
+                opacity: AlwaysStoppedAnimation<double>(t.clamp(0.0, 1.0)),
                 child: Transform.translate(
                   offset: Offset(0, (1.0 - t) * GlassSpace.section),
                   child: Transform.scale(
@@ -4420,7 +4528,10 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
           child: Align(
             alignment: AlignmentDirectional.centerEnd,
             widthFactor: curved.clamp(0.0, 1.0),
-            child: Opacity(opacity: opacity, child: child),
+            child: FadeTransition(
+              opacity: AlwaysStoppedAnimation<double>(opacity),
+              child: child,
+            ),
           ),
         );
       },

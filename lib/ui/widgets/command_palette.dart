@@ -138,6 +138,29 @@ class _CommandPaletteState extends State<CommandPalette> {
     return KeyEventResult.ignored;
   }
 
+  Widget _buildCommandRow(
+    AppCommand cmd, {
+    required int index,
+    required int safeIndex,
+    required String query,
+    required DriveGlassPalette palette,
+  }) {
+    final selected = index == safeIndex;
+    return _CommandPaletteRow(
+      key: Key('command_palette_item_${cmd.id}'),
+      command: cmd,
+      query: query,
+      selected: selected,
+      palette: palette,
+      onHover: () {
+        if (_selectedIndex != index) {
+          setState(() => _selectedIndex = index);
+        }
+      },
+      onTap: () => _executeCommand(cmd),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
@@ -281,32 +304,43 @@ class _CommandPaletteState extends State<CommandPalette> {
                               ),
                             ),
                           )
+                        : items.length <= 6
+                        ? SingleChildScrollView(
+                            key: const Key('command_palette_list'),
+                            controller: _scrollController,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: GlassSpace.sm,
+                              vertical: GlassSpace.sm,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                for (var i = 0; i < items.length; i++)
+                                  _buildCommandRow(
+                                    items[i],
+                                    index: i,
+                                    safeIndex: safeIndex,
+                                    query: query,
+                                    palette: palette,
+                                  ),
+                              ],
+                            ),
+                          )
                         : ListView.builder(
                             key: const Key('command_palette_list'),
                             controller: _scrollController,
-                            shrinkWrap: true,
                             padding: const EdgeInsets.symmetric(
                               horizontal: GlassSpace.sm,
                               vertical: GlassSpace.sm,
                             ),
                             itemCount: items.length,
-                            itemBuilder: (context, index) {
-                              final cmd = items[index];
-                              final selected = index == safeIndex;
-                              return _CommandPaletteRow(
-                                key: Key('command_palette_item_${cmd.id}'),
-                                command: cmd,
-                                query: query,
-                                selected: selected,
-                                palette: palette,
-                                onHover: () {
-                                  if (_selectedIndex != index) {
-                                    setState(() => _selectedIndex = index);
-                                  }
-                                },
-                                onTap: () => _executeCommand(cmd),
-                              );
-                            },
+                            itemBuilder: (context, index) => _buildCommandRow(
+                              items[index],
+                              index: index,
+                              safeIndex: safeIndex,
+                              query: query,
+                              palette: palette,
+                            ),
                           ),
                   ),
                   Divider(

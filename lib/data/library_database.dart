@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import 'index_writer.dart' as iw;
 import 'migrations.dart';
@@ -169,6 +172,9 @@ bool needsFuzzy(FileQuery query) {
 }
 
 /// Counts the `.jpg` thumbnails in [dirPath] and their total size.
+///
+/// Synchronous; call from a background isolate (e.g. [Isolate.run]) or use
+/// [scanThumbsDirAsync] from the UI isolate.
 ({int files, int bytes}) scanThumbsDir(String dirPath) {
   var files = 0;
   var bytes = 0;
@@ -182,14 +188,58 @@ bool needsFuzzy(FileQuery query) {
             files++;
             try {
               bytes += entity.lengthSync();
-            } on FileSystemException {
-              // Ignore transient file stat error.
+            } on FileSystemException catch (e) {
+              AppLogger.instance.warn(
+                'LibraryDatabase',
+                'Failed to stat thumbnail ${entity.path}',
+                e,
+              );
             }
           }
         }
       }
-    } on FileSystemException {
-      // Ignore directory scan error.
+    } on FileSystemException catch (e) {
+      AppLogger.instance.warn(
+        'LibraryDatabase',
+        'Failed to scan thumbnails directory $dirPath',
+        e,
+      );
+    }
+  }
+  return (files: files, bytes: bytes);
+}
+
+/// Counts the `.jpg` thumbnails in [dirPath] and their total size off the UI
+/// isolate.
+Future<({int files, int bytes})> scanThumbsDirAsync(String dirPath) async {
+  var files = 0;
+  var bytes = 0;
+  final dir = Directory(dirPath);
+  if (await dir.exists()) {
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          final name = p.basename(entity.path);
+          if (!name.startsWith('.') && name.endsWith('.jpg')) {
+            files++;
+            try {
+              bytes += await entity.length();
+            } on FileSystemException catch (e) {
+              AppLogger.instance.warn(
+                'LibraryDatabase',
+                'Failed to stat thumbnail ${entity.path}',
+                e,
+              );
+            }
+          }
+        }
+      }
+    } on FileSystemException catch (e) {
+      AppLogger.instance.warn(
+        'LibraryDatabase',
+        'Failed to scan thumbnails directory $dirPath',
+        e,
+      );
     }
   }
   return (files: files, bytes: bytes);
@@ -1214,6 +1264,14 @@ class LibraryDatabase {
     });
   }
 
+  /// Async variant of [getLibraryStats] that scans [thumbsDirPath] off the UI
+  /// isolate via [Isolate.run].
+  Future<LibraryStats> getLibraryStatsAsync() async {
+    final dir = thumbsDirPath;
+    final scan = await Isolate.run(() => scanThumbsDir(dir));
+    return getLibraryStats(thumbScan: scan);
+  }
+
   void markFileOpened(String videoId) {
     withSqliteBusyRetry(() {
       final epochSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -1234,8 +1292,16 @@ class LibraryDatabase {
         if (decoded is List) {
           return decoded.whereType<String>().toList();
         }
-      } catch (_) {
-        // Ignore malformed JSON.
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Unexpected recent_searches JSON type: ${decoded.runtimeType}',
+        );
+      } catch (e) {
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Corrupt recent_searches JSON in meta table',
+          e,
+        );
       }
       return const <String>[];
     });
@@ -1278,8 +1344,16 @@ class LibraryDatabase {
       try {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, Object?>) return decoded;
-      } catch (_) {
-        // Ignore malformed JSON.
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Unexpected view_prefs JSON type: ${decoded.runtimeType}',
+        );
+      } catch (e) {
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Corrupt view_prefs JSON in meta table',
+          e,
+        );
       }
       return const <String, Object?>{};
     });
@@ -1397,8 +1471,16 @@ class LibraryDatabase {
         if (decoded is Map<String, dynamic>) {
           return UiPreferences.fromJson(decoded);
         }
-      } catch (_) {
-        // Ignore malformed JSON and fall back to defaults.
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Unexpected ui_preferences JSON type: ${decoded.runtimeType}',
+        );
+      } catch (e) {
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Corrupt ui_preferences JSON in meta table',
+          e,
+        );
       }
       return const UiPreferences();
     });
@@ -1631,9 +1713,19 @@ class LibraryDatabase {
       final decoded = jsonDecode(rawQuery);
       if (decoded is Map<String, dynamic>) {
         group = SmartFolderGroup.fromJson(decoded);
+      } else {
+        AppLogger.instance.warn(
+          'LibraryDatabase',
+          'Unexpected smart folder query JSON type for folder ${r['id']}: '
+              '${decoded.runtimeType}',
+        );
       }
-    } catch (_) {
-      // Keep empty group on malformed JSON.
+    } catch (e) {
+      AppLogger.instance.warn(
+        'LibraryDatabase',
+        'Corrupt smart folder query JSON for folder ${r['id']}',
+        e,
+      );
     }
     return SmartFolder(
       id: r['id'] as int,
@@ -1904,4 +1996,164 @@ class _FolderStub {
   final String? parentId;
   final String relPath;
   final int directCount;
+}
+
+typedef _DbWorkerInitArgs = ({
+  String dbPath,
+  String thumbsDirPath,
+  SendPort port,
+});
+
+typedef _DbWorkerRequest = ({
+  int id,
+  String op,
+  FileQuery? query,
+  SendPort replyTo,
+});
+
+typedef _DbWorkerReply = ({int id, Object? result, Object? error});
+
+/// Persistent background isolate hosting a [LibraryDatabase] connection for
+/// non-blocking [initialize], [getFolderTree], and [queryFiles] calls.
+class LibraryDbWorker {
+  LibraryDbWorker._(this._isolate, this._workerPort, this._responses) {
+    _responses.listen(_handleResponse);
+  }
+
+  final Isolate _isolate;
+  final SendPort _workerPort;
+  final ReceivePort _responses;
+  final _pending = <int, Completer<Object?>>{};
+  int _nextId = 0;
+  bool _closed = false;
+
+  static Future<LibraryDbWorker> spawn({
+    required String dbPath,
+    required String thumbsDirPath,
+  }) async {
+    final handshake = ReceivePort();
+    final isolate = await Isolate.spawn<_DbWorkerInitArgs>(_workerMain, (
+      dbPath: dbPath,
+      thumbsDirPath: thumbsDirPath,
+      port: handshake.sendPort,
+    ));
+    final workerPort = await handshake.first as SendPort;
+    handshake.close();
+    return LibraryDbWorker._(isolate, workerPort, ReceivePort());
+  }
+
+  void _handleResponse(Object? message) {
+    if (message is! ({int id, Object? result, Object? error})) return;
+    final completer = _pending.remove(message.id);
+    if (completer == null || completer.isCompleted) return;
+    if (message.error != null) {
+      completer.completeError(message.error!);
+    } else {
+      completer.complete(message.result);
+    }
+  }
+
+  Future<T> _request<T>(String op, {FileQuery? query}) async {
+    if (_closed) {
+      throw StateError('LibraryDbWorker is closed');
+    }
+    final id = _nextId++;
+    final completer = Completer<Object?>();
+    _pending[id] = completer;
+    _workerPort.send((
+      id: id,
+      op: op,
+      query: query,
+      replyTo: _responses.sendPort,
+    ));
+    final result = await completer.future;
+    return result as T;
+  }
+
+  Future<void> initialize() => _request<void>('initialize');
+
+  Future<FolderTreeResult> getFolderTree() =>
+      _request<FolderTreeResult>('getFolderTree');
+
+  Future<FileQueryResult> queryFiles(FileQuery query) =>
+      _request<FileQueryResult>('queryFiles', query: query);
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    final id = _nextId++;
+    final completer = Completer<Object?>();
+    _pending[id] = completer;
+    _workerPort.send((
+      id: id,
+      op: 'close',
+      query: null,
+      replyTo: _responses.sendPort,
+    ));
+    try {
+      await completer.future.timeout(const Duration(seconds: 2));
+    } on TimeoutException {
+      _isolate.kill(priority: Isolate.immediate);
+    } on Object {
+      _isolate.kill(priority: Isolate.immediate);
+    }
+    for (final pending in _pending.values) {
+      if (!pending.isCompleted) {
+        pending.completeError(StateError('LibraryDbWorker closed'));
+      }
+    }
+    _pending.clear();
+    _responses.close();
+  }
+
+  static Future<void> _workerMain(_DbWorkerInitArgs args) async {
+    final requests = ReceivePort();
+    args.port.send(requests.sendPort);
+    final db = LibraryDatabase(
+      dbPath: args.dbPath,
+      thumbsDirPath: args.thumbsDirPath,
+    );
+    await for (final message in requests) {
+      if (message
+          is! ({int id, String op, FileQuery? query, SendPort replyTo})) {
+        continue;
+      }
+      final _DbWorkerRequest req = message;
+      try {
+        switch (req.op) {
+          case 'initialize':
+            db.initialize();
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'getFolderTree':
+            final tree = db.getFolderTree();
+            req.replyTo.send((id: req.id, result: tree, error: null));
+          case 'queryFiles':
+            final result = db.queryFiles(req.query!);
+            req.replyTo.send((id: req.id, result: result, error: null));
+          case 'close':
+            db.close();
+            requests.close();
+            req.replyTo.send((id: req.id, result: null, error: null));
+            return;
+          default:
+            req.replyTo.send((
+              id: req.id,
+              result: null,
+              error: ArgumentError('Unknown DB worker op: ${req.op}'),
+            ));
+        }
+      } on Object catch (e) {
+        final _DbWorkerReply reply = (id: req.id, result: null, error: e);
+        try {
+          req.replyTo.send(reply);
+        } on ArgumentError {
+          req.replyTo.send((
+            id: req.id,
+            result: null,
+            error: StateError(e.toString()),
+          ));
+        }
+      }
+    }
+  }
 }

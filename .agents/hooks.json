@@ -1,0 +1,35 @@
+{
+  "glass-drive-dart-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/opt/homebrew/bin/python3 ./scripts/pre_edit_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/zsh ./scripts/post_edit_check.zsh",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "/bin/zsh ./scripts/stop_gate.zsh",
+        "timeout": 45
+      }
+    ]
+  }
+}

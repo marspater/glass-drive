@@ -574,6 +574,8 @@ class CommandRegistry {
   void _closeActiveTab() {
     if (controller.tabs.length > 1) {
       controller.closeTab(controller.activeTabIndex);
+    } else {
+      unawaited(controller.closeWindow());
     }
   }
 
@@ -1080,13 +1082,12 @@ class CommandRegistry {
       ),
       AppCommand(
         id: 'window.closeTab',
-        label: 'Close Tab',
+        label: canCloseTab ? 'Close Tab' : 'Close Window',
         category: CommandCategory.window,
-        keywords: const <String>['tab', 'close'],
+        keywords: const <String>['tab', 'window', 'close'],
         shortcut: const SingleActivator(LogicalKeyboardKey.keyW, meta: true),
         shortcutLabel: '⌘W',
-        enabled: canCloseTab,
-        execute: canCloseTab ? _closeActiveTab : null,
+        execute: _closeActiveTab,
       ),
       AppCommand(
         id: 'window.reopenClosedTab',
@@ -1220,12 +1221,12 @@ class CommandRegistry {
                 onSelected: _m(_duplicateActiveTab),
               ),
               PlatformMenuItem(
-                label: 'Close Tab',
+                label: canCloseTab ? 'Close Tab' : 'Close Window',
                 shortcut: const SingleActivator(
                   LogicalKeyboardKey.keyW,
                   meta: true,
                 ),
-                onSelected: _m(canCloseTab ? _closeActiveTab : null),
+                onSelected: _m(_closeActiveTab),
               ),
               PlatformMenuItem(
                 label: 'Reopen Closed Tab',

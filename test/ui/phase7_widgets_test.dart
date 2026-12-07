@@ -114,7 +114,11 @@ void main() {
         await tester.pumpWidget(
           wrap(
             DuplicatesView(
-              hostBridge: FakeHostPlatformBridge(),
+              hostBridge: (() {
+                final h = FakeHostPlatformBridge();
+                addTearDown(h.dispose);
+                return h;
+              })(),
               groups: groups,
               lastSynced: '2026-11-26T18:30:00Z',
               scanElapsedMs: 42,
@@ -371,7 +375,11 @@ void main() {
         await tester.pumpWidget(
           wrap(
             CleanupView(
-              hostBridge: FakeHostPlatformBridge(),
+              hostBridge: (() {
+                final h = FakeHostPlatformBridge();
+                addTearDown(h.dispose);
+                return h;
+              })(),
               data: data,
               onReviewDuplicates: () => reviewedDups++,
               onClearVfsCache: () => clearedVfs++,
@@ -482,7 +490,11 @@ void main() {
           wrap(
             Center(
               child: CustomThumbnailSheet(
-                hostBridge: FakeHostPlatformBridge(),
+                hostBridge: (() {
+                  final h = FakeHostPlatformBridge();
+                  addTearDown(h.dispose);
+                  return h;
+                })(),
                 file: video,
                 thumbsDirPath: '',
                 currentScore: 0.22,
@@ -570,7 +582,11 @@ void main() {
       await tester.pumpWidget(
         wrap(
           FileDetailsPanel(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             preview: const SizedBox(),
             item: const FileDetailsData(
               id: 'v1',

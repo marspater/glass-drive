@@ -34,7 +34,11 @@ void main() {
         ),
         home: Scaffold(
           body: MoveToSheet(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             root: root,
             currentFolderId: 'root',
             movingFolderIds: const <String>{'a'},
@@ -73,7 +77,11 @@ void main() {
           ),
           home: Scaffold(
             body: MoveToSheet(
-              hostBridge: FakeHostPlatformBridge(),
+              hostBridge: (() {
+                final h = FakeHostPlatformBridge();
+                addTearDown(h.dispose);
+                return h;
+              })(),
               root: root,
               currentFolderId: currentFolderId,
               onMove: (_) {},
@@ -90,7 +98,11 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: MoveToSheet(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             root: FolderNode(
               id: 'root',
               name: 'My Drive',

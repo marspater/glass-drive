@@ -125,7 +125,11 @@ void main() {
       await tester.pumpWidget(
         wrap(
           FileDetailsPanel(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             preview: const SizedBox.expand(),
             item: const FileDetailsData(
               id: 'f1',
@@ -175,7 +179,11 @@ void main() {
         await tester.pumpWidget(
           wrap(
             CleanupView(
-              hostBridge: FakeHostPlatformBridge(),
+              hostBridge: (() {
+                final h = FakeHostPlatformBridge();
+                addTearDown(h.dispose);
+                return h;
+              })(),
               data: const CleanupAssistantData(
                 duplicateGroupCount: 0,
                 duplicateRedundantCount: 0,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection' show Queue;
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
@@ -10,6 +11,7 @@ import 'package:sqlite3/sqlite3.dart';
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/tasks/task_models.dart';
+import 'file_operations_service.dart' show ConflictBulkRule;
 import 'index_writer.dart';
 import 'library_database.dart' show withSqliteBusyRetry;
 import '../core/platform/rclone_rc_client.dart';
@@ -18,9 +20,75 @@ import 'transfer_runner.dart';
 
 // Upload-prefixed so they never clash with file_operations_service.dart's
 // conflict types; the controller maps one onto the other.
-enum UploadConflictAction { keepBoth, replace, skip }
+enum UploadConflictAction {
+  keepBoth,
+  replace,
+  skip,
+  stop,
+  rename,
+  merge,
+  resume,
+}
 
-typedef UploadConflictChoice = ({UploadConflictAction action, bool applyToAll});
+class UploadConflictResolution {
+  const UploadConflictResolution({
+    required this.action,
+    this.applyToAll = false,
+    this.customName,
+  });
+
+  final UploadConflictAction action;
+  final bool applyToAll;
+  final String? customName;
+}
+
+class UploadConflictBatchResolution {
+  const UploadConflictBatchResolution({
+    this.perConflict = const <String, UploadConflictResolution>{},
+    this.bulkRule,
+    this.fileDefault,
+    this.folderDefault,
+    this.cancelled = false,
+  });
+
+  final Map<String, UploadConflictResolution> perConflict;
+  final ConflictBulkRule? bulkRule;
+  final UploadConflictResolution? fileDefault;
+  final UploadConflictResolution? folderDefault;
+  final bool cancelled;
+}
+
+/// Evaluates [rule] for [conflict], returning null when the rule does not
+/// decide.
+UploadConflictResolution? resolveUploadConflictWithBulkRule(
+  ConflictBulkRule rule,
+  UploadConflict conflict,
+) {
+  switch (rule) {
+    case ConflictBulkRule.skipIdentical:
+      return conflict.isIdentical
+          ? const UploadConflictResolution(action: UploadConflictAction.skip)
+          : null;
+    case ConflictBulkRule.keepNewer:
+      final inc = conflict.incomingModifiedTime;
+      final ext = conflict.existingModifiedTime;
+      if (inc == null || ext == null) return null;
+      return UploadConflictResolution(
+        action: inc.isAfter(ext)
+            ? UploadConflictAction.replace
+            : UploadConflictAction.skip,
+      );
+    case ConflictBulkRule.keepLarger:
+      final inc = conflict.incomingSize;
+      final ext = conflict.existingSize;
+      if (inc == null || ext == null) return null;
+      return UploadConflictResolution(
+        action: inc > ext
+            ? UploadConflictAction.replace
+            : UploadConflictAction.skip,
+      );
+  }
+}
 
 /// What `trashExisting` throws when the trash certainly never reached Drive,
 /// so a replace may drop that id from its recovery record. Any other error
@@ -40,21 +108,214 @@ class UploadConflict {
     required this.existingIsFolder,
     required this.incomingIsFolder,
     required this.remaining,
-  });
+    this.id = '',
+    String? existingName,
+    this.destFolderId = '',
+    this.destPathBreadcrumb = const <String>[],
+    this.incomingSize,
+    this.existingSize,
+    this.incomingModifiedTime,
+    this.existingModifiedTime,
+    this.incomingWidth,
+    this.incomingHeight,
+    this.incomingDurationMs,
+    this.existingWidth,
+    this.existingHeight,
+    this.existingDurationMs,
+    this.incomingIsLocal = true,
+    this.existingIsLocal = false,
+    this.existingIsNonEmptyFolder = false,
+    this.isCaseOnlyCollision = false,
+    this.isReadOnlyDestination = false,
+    this.canResumePartial = false,
+    this.remainingQuotaBytes,
+    this.isIdentical = false,
+    this.incomingPath,
+    this.existingPath,
+    this.incomingMimeType,
+    this.existingMimeType,
+    this.remainingFiles = 0,
+    this.remainingFolders = 0,
+  }) : existingName = existingName ?? name;
 
+  final String id;
   final String name;
+  final String existingName;
+  final String destFolderId;
+  final List<String> destPathBreadcrumb;
   final String existingId;
   final bool existingIsFolder;
   final bool incomingIsFolder;
 
+  bool get isDirectory => existingIsFolder || incomingIsFolder;
+
+  final int? incomingSize;
+  final int? existingSize;
+  final DateTime? incomingModifiedTime;
+  final DateTime? existingModifiedTime;
+  final int? incomingWidth;
+  final int? incomingHeight;
+  final int? incomingDurationMs;
+  final int? existingWidth;
+  final int? existingHeight;
+  final int? existingDurationMs;
+  final bool incomingIsLocal;
+  final bool existingIsLocal;
+  final bool existingIsNonEmptyFolder;
+  final bool isCaseOnlyCollision;
+  final bool isReadOnlyDestination;
+  final bool canResumePartial;
+  final int? remainingQuotaBytes;
+  final bool isIdentical;
+  final String? incomingPath;
+  final String? existingPath;
+  final String? incomingMimeType;
+  final String? existingMimeType;
+
   /// Items after this one that may still conflict.
   final int remaining;
+  final int remainingFiles;
+  final int remainingFolders;
 }
 
 /// null cancels the whole upload.
-typedef UploadConflictResolver = Future<UploadConflictChoice?> Function(
+typedef UploadConflictResolver = Future<UploadConflictResolution?> Function(
   UploadConflict c,
 );
+
+/// Batch conflict resolver for 1-pass review tables and bulk rules.
+typedef BatchUploadConflictResolver =
+    Future<UploadConflictBatchResolution?> Function(
+      List<UploadConflict> conflicts,
+    );
+
+bool _isProbeableImagePath(String path) {
+  final ext = p.extension(path).toLowerCase();
+  return ext == '.jpg' ||
+      ext == '.jpeg' ||
+      ext == '.png' ||
+      ext == '.webp' ||
+      ext == '.gif';
+}
+
+({int width, int height})? _readImageDimensionsSync(String path) {
+  try {
+    final f = File(path);
+    if (!f.existsSync()) return null;
+    final raf = f.openSync();
+    try {
+      final h = raf.readSync(32);
+      if (h.length >= 24 &&
+          h[0] == 0x89 &&
+          h[1] == 0x50 &&
+          h[2] == 0x4E &&
+          h[3] == 0x47 &&
+          h[4] == 0x0D &&
+          h[5] == 0x0A &&
+          h[6] == 0x1A &&
+          h[7] == 0x0A &&
+          h[12] == 0x49 &&
+          h[13] == 0x48 &&
+          h[14] == 0x44 &&
+          h[15] == 0x52) {
+        final w = (h[16] << 24) | (h[17] << 16) | (h[18] << 8) | h[19];
+        final hPx = (h[20] << 24) | (h[21] << 16) | (h[22] << 8) | h[23];
+        return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+      }
+      if (h.length >= 10 &&
+          h[0] == 0x47 &&
+          h[1] == 0x49 &&
+          h[2] == 0x46 &&
+          h[3] == 0x38 &&
+          (h[4] == 0x37 || h[4] == 0x39) &&
+          h[5] == 0x61) {
+        final w = h[6] | (h[7] << 8);
+        final hPx = h[8] | (h[9] << 8);
+        return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+      }
+      if (h.length >= 30 &&
+          h[0] == 0x52 &&
+          h[1] == 0x49 &&
+          h[2] == 0x46 &&
+          h[3] == 0x46 &&
+          h[8] == 0x57 &&
+          h[9] == 0x45 &&
+          h[10] == 0x42 &&
+          h[11] == 0x50 &&
+          h[12] == 0x56 &&
+          h[13] == 0x50 &&
+          h[14] == 0x38) {
+        if (h[15] == 0x20 && h[23] == 0x9D && h[24] == 0x01 && h[25] == 0x2A) {
+          final w = (h[26] | (h[27] << 8)) & 0x3FFF;
+          final hPx = (h[28] | (h[29] << 8)) & 0x3FFF;
+          return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+        }
+        if (h[15] == 0x4C && h[20] == 0x2F) {
+          final bits = h[21] | (h[22] << 8) | (h[23] << 16) | (h[24] << 24);
+          final w = (bits & 0x3FFF) + 1;
+          final hPx = ((bits >> 14) & 0x3FFF) + 1;
+          return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+        }
+        if (h[15] == 0x58) {
+          final w = (h[24] | (h[25] << 8) | (h[26] << 16)) + 1;
+          final hPx = (h[27] | (h[28] << 8) | (h[29] << 16)) + 1;
+          return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+        }
+        return null;
+      }
+      if (h.length >= 2 && h[0] == 0xFF && h[1] == 0xD8) {
+        raf.setPositionSync(2);
+        for (var i = 0; i < 512; i++) {
+          var marker = raf.readByteSync();
+          if (marker != 0xFF) return null;
+          while (marker == 0xFF) {
+            marker = raf.readByteSync();
+            if (marker == -1) return null;
+          }
+          if (marker == 0x00 || marker == 0xD9 || marker == 0xDA) return null;
+          if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) continue;
+          final lenBuf = raf.readSync(2);
+          if (lenBuf.length < 2) return null;
+          final segLen = (lenBuf[0] << 8) | lenBuf[1];
+          if (segLen < 2) return null;
+          final isSof =
+              (marker >= 0xC0 && marker <= 0xC3) ||
+              (marker >= 0xC5 && marker <= 0xC7) ||
+              (marker >= 0xC9 && marker <= 0xCB) ||
+              (marker >= 0xCD && marker <= 0xCF);
+          if (isSof) {
+            if (segLen < 7) return null;
+            final sof = raf.readSync(5);
+            if (sof.length < 5) return null;
+            final hPx = (sof[1] << 8) | sof[2];
+            final w = (sof[3] << 8) | sof[4];
+            return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+          }
+          raf.setPositionSync(raf.positionSync() + segLen - 2);
+        }
+      }
+      return null;
+    } finally {
+      raf.closeSync();
+    }
+  } on FileSystemException {
+    return null;
+  }
+}
+
+typedef _ExistingEntry = ({
+  String id,
+  String name,
+  bool isFolder,
+  int? size,
+  DateTime? modifiedTime,
+  String? md5,
+  int? width,
+  int? height,
+  int? durationMs,
+  String? mimeType,
+  bool isNonEmptyFolder,
+});
 
 /// An upload shown in its destination folder before the synced row exists
 /// (rclone returns no file id).
@@ -232,42 +493,41 @@ class UploadService {
   /// Returns [] when the resolver cancels; throws [StateError] when uploads
   /// into the folder are refused. With [moveSources], each source goes to the
   /// Trash once its upload is verified.
+  ///
+  /// When [nonBlocking] is true, non-conflicting items are enqueued
+  /// immediately before prompting on conflicts so transfers start at once.
   Future<List<TaskRecord>> plan(
     List<String> localPaths,
     String destFolderId,
     UploadConflictResolver resolver, {
     bool moveSources = false,
+  }) => planBatch(
+    localPaths,
+    destFolderId,
+    resolver: resolver,
+    moveSources: moveSources,
+    nonBlocking: false,
+  );
+
+  /// Non-blocking batch upload planner with rich conflict metadata,
+  /// separated file/folder apply-to-all, recursive folder merge, partial
+  /// upload resume, and bulk rules.
+  Future<List<TaskRecord>> planBatch(
+    List<String> localPaths,
+    String destFolderId, {
+    UploadConflictResolver? resolver,
+    bool moveSources = false,
+    bool nonBlocking = true,
+    BatchUploadConflictResolver? batchResolver,
+    void Function(List<TaskRecord> enqueued)? onNonConflictingEnqueued,
+    int? remainingQuotaBytes,
   }) => _serializePlan<List<TaskRecord>>(const <TaskRecord>[], () async {
     final refused = refusal(destFolderId);
     if (refused != null) throw StateError(refused);
-    final destRel = destFolderId == _rootId
-        ? ''
-        : (_db.select('SELECT rel_path FROM folders WHERE id = ?', [
-                    destFolderId,
-                  ]).first['rel_path']
-                  as String? ??
-              '');
-    final existing = <String, (String id, bool isFolder)>{
-      for (final r in _db.select(
-        'SELECT id, name, 0 AS d FROM files WHERE parent_id = ? AND trashed = 0 '
-        'UNION ALL '
-        'SELECT id, name, 1 FROM folders WHERE parent_id = ? AND trashed = 0',
-        [destFolderId, destFolderId],
-      ))
-        (r['name'] as String).toLowerCase(): (r['id'] as String, r['d'] == 1),
-    };
-    // Drive allows several items of one name: Replace must clear them all.
-    final idsByName = <String, List<String>>{};
-    for (final r in _db.select(
-      'SELECT id, name FROM files WHERE parent_id = ? AND trashed = 0 '
-      'UNION ALL '
-      'SELECT id, name FROM folders WHERE parent_id = ? AND trashed = 0',
-      [destFolderId, destFolderId],
-    )) {
-      (idsByName[(r['name'] as String).toLowerCase()] ??= []).add(
-        r['id'] as String,
-      );
-    }
+    final destRel = _folderRelPath(destFolderId);
+    final breadcrumb = _destBreadcrumb(destFolderId);
+    final existing = _loadFolderEntries(destFolderId);
+    final idsByName = _loadIdsByName(destFolderId);
     final claimed = {
       for (final u in placeholders(destFolderId)) u.name.toLowerCase(),
     };
@@ -275,12 +535,38 @@ class UploadService {
         existing.containsKey(c.toLowerCase()) ||
         claimed.contains(c.toLowerCase());
 
-    final planned = <(String src, String name, FileStat st)>[];
-    // Upload name (lowercased) -> ids Replace moves to Trash for it.
-    final toTrash = <String, List<String>>{};
-    UploadConflictChoice? forAll;
+    final immediatePlanned =
+        <
+          ({
+            int origIndex,
+            String src,
+            String name,
+            FileStat st,
+            String destId,
+            String destRel,
+            bool resume,
+            bool merge,
+          })
+        >[];
+    final conflictingItems =
+        <
+          ({
+            String src,
+            String name,
+            FileStat st,
+            _ExistingEntry hit,
+            int origIndex,
+          })
+        >[];
+
     for (var i = 0; i < localPaths.length; i++) {
       final src = localPaths[i];
+      // A link is never followed: its target lies outside what was dropped,
+      // and a move would send that target's files to the Trash.
+      if (FileSystemEntity.isLinkSync(src)) {
+        _onMessage?.call('Skipped “${p.basename(src)}” because it is a link.');
+        continue;
+      }
       final st = FileStat.statSync(src);
       if (st.type == FileSystemEntityType.notFound) {
         _onMessage?.call(
@@ -288,41 +574,308 @@ class UploadService {
         );
         continue;
       }
-      final isFolder = st.type == FileSystemEntityType.directory;
       var name = p.basename(src);
-      final hit = existing[name.toLowerCase()];
-      if (hit != null && !claimed.contains(name.toLowerCase())) {
-        final choice =
-            forAll ??
-            await resolver(
-              UploadConflict(
-                name: name,
-                existingId: hit.$1,
-                existingIsFolder: hit.$2,
-                incomingIsFolder: isFolder,
-                remaining: localPaths.length - i - 1,
-              ),
-            );
-        if (_disposed || choice == null) return const [];
-        if (choice.applyToAll) forAll = choice;
-        switch (choice.action) {
-          case UploadConflictAction.skip:
-            continue;
-          case UploadConflictAction.replace:
-            toTrash[name.toLowerCase()] =
-                idsByName[name.toLowerCase()] ?? [hit.$1];
-            existing.remove(name.toLowerCase());
-          case UploadConflictAction.keepBoth:
-            name = freeName(name, taken);
-        }
-      } else if (taken(name)) {
-        // Same name as an upload in flight or earlier in this batch.
+      final lower = name.toLowerCase();
+      final hit = existing[lower];
+      if (hit != null &&
+          (!claimed.contains(lower) ||
+              _hasPartialUpload(destFolderId, name, src))) {
+        conflictingItems.add((
+          src: src,
+          name: name,
+          st: st,
+          hit: hit,
+          origIndex: i,
+        ));
+        continue;
+      }
+      if (taken(name)) {
         name = freeName(name, taken);
       }
       claimed.add(name.toLowerCase());
-      planned.add((src, name, st));
+      immediatePlanned.add((
+        origIndex: i,
+        src: src,
+        name: name,
+        st: st,
+        destId: destFolderId,
+        destRel: destRel,
+        resume: false,
+        merge: false,
+      ));
     }
-    if (planned.isEmpty || _disposed) return const [];
+
+    final immediateOut = <TaskRecord>[];
+    if (nonBlocking && immediatePlanned.isNotEmpty && !_disposed) {
+      immediateOut.addAll(
+        _enqueueSimplePlanned(immediatePlanned, moveSources: moveSources),
+      );
+      onNonConflictingEnqueued?.call(List.unmodifiable(immediateOut));
+    }
+
+    final conflictPlanned =
+        <
+          ({
+            int origIndex,
+            String src,
+            String name,
+            FileStat st,
+            String destId,
+            String destRel,
+            bool resume,
+            bool merge,
+          })
+        >[if (!nonBlocking) ...immediatePlanned];
+    // Upload key ('destFolderId/lowercasedName') -> ids Replace moves to Trash.
+    final toTrash =
+        <String, ({String destId, String nameKey, List<String> ids})>{};
+
+    if (conflictingItems.isNotEmpty) {
+      Map<String, UploadConflictResolution>? batchMap;
+      if (batchResolver != null) {
+        final built = <UploadConflict>[];
+        for (var k = 0; k < conflictingItems.length; k++) {
+          final item = conflictingItems[k];
+          built.add(
+            await _buildUploadConflict(
+              id: '$destFolderId:${item.name.toLowerCase()}:$k',
+              src: item.src,
+              name: item.name,
+              st: item.st,
+              hit: item.hit,
+              destFolderId: destFolderId,
+              breadcrumb: breadcrumb,
+              remaining: conflictingItems.length - k - 1,
+              remainingFiles: conflictingItems
+                  .skip(k + 1)
+                  .where(
+                    (e) =>
+                        e.st.type != FileSystemEntityType.directory &&
+                        !e.hit.isFolder,
+                  )
+                  .length,
+              remainingFolders: conflictingItems
+                  .skip(k + 1)
+                  .where(
+                    (e) =>
+                        e.st.type == FileSystemEntityType.directory ||
+                        e.hit.isFolder,
+                  )
+                  .length,
+              remainingQuotaBytes: remainingQuotaBytes,
+            ),
+          );
+        }
+        final batchRes = await batchResolver(built);
+        if (_disposed || batchRes == null || batchRes.cancelled) {
+          return nonBlocking ? immediateOut : const [];
+        }
+        batchMap = <String, UploadConflictResolution>{};
+        for (final c in built) {
+          final explicit = batchRes.perConflict[c.id];
+          if (explicit != null) {
+            batchMap[c.id] = explicit;
+            continue;
+          }
+          if (batchRes.bulkRule != null) {
+            final ruled = resolveUploadConflictWithBulkRule(
+              batchRes.bulkRule!,
+              c,
+            );
+            if (ruled != null) {
+              batchMap[c.id] = ruled;
+              continue;
+            }
+          }
+          final def = c.isDirectory
+              ? batchRes.folderDefault
+              : batchRes.fileDefault;
+          batchMap[c.id] =
+              def ??
+              const UploadConflictResolution(action: UploadConflictAction.skip);
+        }
+      }
+
+      UploadConflictResolution? forAllFile;
+      UploadConflictResolution? forAllFolder;
+
+      Future<UploadConflictResolution?> resolveOne({
+        required String id,
+        required String src,
+        required String name,
+        required FileStat st,
+        required _ExistingEntry hit,
+        required String folderId,
+        required List<String> folderBreadcrumb,
+        required int remaining,
+        required int remainingFiles,
+        required int remainingFolders,
+      }) async {
+        final isDir = st.type == FileSystemEntityType.directory || hit.isFolder;
+        final cached = isDir ? forAllFolder : forAllFile;
+        if (cached != null) return cached;
+        if (batchMap != null && batchMap.containsKey(id)) {
+          return batchMap[id];
+        }
+        final conflict = await _buildUploadConflict(
+          id: id,
+          src: src,
+          name: name,
+          st: st,
+          hit: hit,
+          destFolderId: folderId,
+          breadcrumb: folderBreadcrumb,
+          remaining: remaining,
+          remainingFiles: remainingFiles,
+          remainingFolders: remainingFolders,
+          remainingQuotaBytes: remainingQuotaBytes,
+        );
+        final res = resolver != null
+            ? await resolver(conflict)
+            : const UploadConflictResolution(
+                action: UploadConflictAction.keepBoth,
+                applyToAll: true,
+              );
+        if (_disposed ||
+            res == null ||
+            res.action == UploadConflictAction.stop) {
+          return null;
+        }
+        if (res.applyToAll) {
+          if (isDir) {
+            forAllFolder = res;
+          } else {
+            forAllFile = res;
+          }
+        }
+        return res;
+      }
+
+      // Names an earlier item of this batch replaced, resumed or merged into.
+      // A second source of that name gets a free one, or it would share the
+      // first one's task key and never upload.
+      final used = <String>{};
+      for (var k = 0; k < conflictingItems.length; k++) {
+        final item = conflictingItems[k];
+        var name = item.name;
+        final isFolder = item.st.type == FileSystemEntityType.directory;
+        if (used.contains(name.toLowerCase())) {
+          name = freeName(name, taken);
+          claimed.add(name.toLowerCase());
+          conflictPlanned.add((
+            origIndex: item.origIndex,
+            src: item.src,
+            name: name,
+            st: item.st,
+            destId: destFolderId,
+            destRel: destRel,
+            resume: false,
+            merge: false,
+          ));
+          continue;
+        }
+        final res = await resolveOne(
+          id: '$destFolderId:${name.toLowerCase()}:$k',
+          src: item.src,
+          name: name,
+          st: item.st,
+          hit: item.hit,
+          folderId: destFolderId,
+          folderBreadcrumb: breadcrumb,
+          remaining: conflictingItems.length - k - 1,
+          remainingFiles: conflictingItems
+              .skip(k + 1)
+              .where(
+                (e) =>
+                    e.st.type != FileSystemEntityType.directory &&
+                    !e.hit.isFolder,
+              )
+              .length,
+          remainingFolders: conflictingItems
+              .skip(k + 1)
+              .where(
+                (e) =>
+                    e.st.type == FileSystemEntityType.directory ||
+                    e.hit.isFolder,
+              )
+              .length,
+        );
+        if (_disposed || res == null) {
+          return nonBlocking ? immediateOut : const [];
+        }
+        switch (res.action) {
+          case UploadConflictAction.stop:
+            return nonBlocking ? immediateOut : const [];
+          case UploadConflictAction.skip:
+            continue;
+          case UploadConflictAction.replace:
+            _checkNotUploading(destFolderId, name);
+            final key = name.toLowerCase();
+            used.add(key);
+            toTrash['$destFolderId/$key'] = (
+              destId: destFolderId,
+              nameKey: key,
+              ids: idsByName[key] ?? [item.hit.id],
+            );
+            existing.remove(key);
+          case UploadConflictAction.keepBoth:
+            name = freeName(name, taken);
+          case UploadConflictAction.rename:
+            name = _customName(res, taken);
+          case UploadConflictAction.resume:
+            used.add(name.toLowerCase());
+            claimed.add(name.toLowerCase());
+            conflictPlanned.add((
+              origIndex: item.origIndex,
+              src: item.src,
+              name: name,
+              st: item.st,
+              destId: destFolderId,
+              destRel: destRel,
+              resume: true,
+              merge: false,
+            ));
+            continue;
+          case UploadConflictAction.merge:
+            if (isFolder && item.hit.isFolder) {
+              _checkNotUploading(destFolderId, name);
+              used.add(name.toLowerCase());
+              final mergedOk = await _planMergeFolder(
+                origIndex: item.origIndex,
+                localDir: item.src,
+                destFolderId: item.hit.id,
+                destRel: _folderRelPath(item.hit.id),
+                resolveOne: resolveOne,
+                planned: conflictPlanned,
+                toTrash: toTrash,
+              );
+              if (!mergedOk) {
+                return nonBlocking ? immediateOut : const [];
+              }
+              continue;
+            }
+            name = freeName(name, taken);
+        }
+        claimed.add(name.toLowerCase());
+        conflictPlanned.add((
+          origIndex: item.origIndex,
+          src: item.src,
+          name: name,
+          st: item.st,
+          destId: destFolderId,
+          destRel: destRel,
+          resume: false,
+          merge: false,
+        ));
+      }
+    }
+
+    if (conflictPlanned.isEmpty || _disposed) {
+      return immediateOut;
+    }
+    if (!nonBlocking) {
+      conflictPlanned.sort((a, b) => a.origIndex.compareTo(b.origIndex));
+    }
 
     // Persist every replacement transaction before trashing anything so a crash
     // between _trashExisting and _tasks.enqueue can still restore originals.
@@ -335,11 +888,11 @@ class UploadService {
         txIds[key] = txId;
         pending.add(<String, Object?>{
           'txId': txId,
-          'destFolderId': destFolderId,
-          'name': key,
-          'taskKey': 'upload:$destFolderId/$key',
-          'ids': value,
-          'originalIds': value,
+          'destFolderId': value.destId,
+          'name': value.nameKey,
+          'taskKey': 'upload:$key',
+          'ids': value.ids,
+          'originalIds': value.ids,
           'phase': 'trashing',
         });
       }
@@ -350,7 +903,7 @@ class UploadService {
     try {
       final replaced = <String, List<String>>{};
       for (final MapEntry(:key, :value) in toTrash.entries) {
-        for (final id in value) {
+        for (final id in value.ids) {
           try {
             await _trashExisting(id);
             (replaced[key] ??= []).add(id);
@@ -395,30 +948,55 @@ class UploadService {
       }
 
       final s = _settings();
-      final out = <TaskRecord>[];
+      final out = <TaskRecord>[...immediateOut];
       try {
         _tasks.batch(() {
-          for (final (src, name, st) in planned) {
-            final isFolder = st.type == FileSystemEntityType.directory;
+          for (final item in conflictPlanned) {
+            final isFolder = item.st.type == FileSystemEntityType.directory;
+            final trashKey = '${item.destId}/${item.name.toLowerCase()}';
+            final taskKey = 'upload:$trashKey';
+            if (item.resume) {
+              final existingTask = _tasks.live
+                  .where(
+                    (t) =>
+                        t.kind == TransferRunner.uploadKind &&
+                        (t.key == taskKey ||
+                            (t.args['destFolderId'] == item.destId &&
+                                t.args['src'] == item.src)),
+                  )
+                  .firstOrNull;
+              if (existingTask != null) {
+                existingTask.args['resumeUpload'] = true;
+                if (existingTask.state == TaskState.paused) {
+                  _tasks.resume(existingTask.id);
+                } else if (existingTask.state == TaskState.failed) {
+                  _tasks.retry(existingTask.id);
+                }
+                out.add(existingTask);
+                continue;
+              }
+            }
             out.add(
               _tasks.enqueue(
                 TransferRunner.uploadKind,
-                key: 'upload:$destFolderId/${name.toLowerCase()}',
+                key: taskKey,
                 cls: TaskClass.transfer,
                 args: {
                   ...uploadArgs(
-                    src: src,
-                    name: name,
+                    src: item.src,
+                    name: item.name,
                     isFolder: isFolder,
-                    destFolderId: destFolderId,
-                    destRelPath: destRel,
+                    destFolderId: item.destId,
+                    destRelPath: item.destRel,
                     settings: s,
-                    size: isFolder || st.size < 0 ? 0 : st.size,
+                    size: isFolder || item.st.size < 0 ? 0 : item.st.size,
                     moveSource: moveSources,
                   ),
+                  if (item.resume) 'resumeUpload': true,
+                  if (item.merge) 'mergeFolder': true,
                   // In the args so a restart still knows what to put back.
-                  'replaced': ?replaced[name.toLowerCase()],
-                  'replacementTxId': ?txIds[name.toLowerCase()],
+                  'replaced': ?replaced[trashKey],
+                  'replacementTxId': ?txIds[trashKey],
                 },
               ),
             );
@@ -459,6 +1037,413 @@ class UploadService {
       _planningTxIds.removeAll(txIds.values);
     }
   });
+
+  List<TaskRecord> _enqueueSimplePlanned(
+    List<
+      ({
+        int origIndex,
+        String src,
+        String name,
+        FileStat st,
+        String destId,
+        String destRel,
+        bool resume,
+        bool merge,
+      })
+    >
+    items, {
+    required bool moveSources,
+  }) {
+    final s = _settings();
+    final out = <TaskRecord>[];
+    _tasks.batch(() {
+      for (final item in items) {
+        final isFolder = item.st.type == FileSystemEntityType.directory;
+        out.add(
+          _tasks.enqueue(
+            TransferRunner.uploadKind,
+            key: 'upload:${item.destId}/${item.name.toLowerCase()}',
+            cls: TaskClass.transfer,
+            args: {
+              ...uploadArgs(
+                src: item.src,
+                name: item.name,
+                isFolder: isFolder,
+                destFolderId: item.destId,
+                destRelPath: item.destRel,
+                settings: s,
+                size: isFolder || item.st.size < 0 ? 0 : item.st.size,
+                moveSource: moveSources,
+              ),
+              if (item.resume) 'resumeUpload': true,
+              if (item.merge) 'mergeFolder': true,
+            },
+          ),
+        );
+      }
+    });
+    return out;
+  }
+
+  Future<bool> _planMergeFolder({
+    required int origIndex,
+    required String localDir,
+    required String destFolderId,
+    required String destRel,
+    required Future<UploadConflictResolution?> Function({
+      required String id,
+      required String src,
+      required String name,
+      required FileStat st,
+      required _ExistingEntry hit,
+      required String folderId,
+      required List<String> folderBreadcrumb,
+      required int remaining,
+      required int remainingFiles,
+      required int remainingFolders,
+    })
+    resolveOne,
+    required List<
+      ({
+        int origIndex,
+        String src,
+        String name,
+        FileStat st,
+        String destId,
+        String destRel,
+        bool resume,
+        bool merge,
+      })
+    >
+    planned,
+    required Map<String, ({String destId, String nameKey, List<String> ids})>
+    toTrash,
+  }) async {
+    final children = await Isolate.run(() {
+      final dir = Directory(localDir);
+      if (!dir.existsSync()) {
+        return <({String path, String name, FileStat st})>[];
+      }
+      return [
+        // Links are skipped unread, as rclone skips them. With none
+        // followed the walk stays inside one real tree, so it cannot loop.
+        for (final e in dir.listSync(followLinks: false))
+          if (e is! Link)
+            (path: e.path, name: p.basename(e.path), st: e.statSync()),
+      ];
+    });
+    final existing = _loadFolderEntries(destFolderId);
+    final idsByName = _loadIdsByName(destFolderId);
+    final claimed = {
+      for (final u in placeholders(destFolderId)) u.name.toLowerCase(),
+    };
+    final breadcrumb = _destBreadcrumb(destFolderId);
+    bool taken(String c) =>
+        existing.containsKey(c.toLowerCase()) ||
+        claimed.contains(c.toLowerCase());
+    // As in planBatch: a case-sensitive volume can hold both `A` and `a`.
+    final used = <String>{};
+
+    for (var k = 0; k < children.length; k++) {
+      final child = children[k];
+      if (child.st.type == FileSystemEntityType.notFound) continue;
+      final isFolder = child.st.type == FileSystemEntityType.directory;
+      var name = child.name;
+      final lower = name.toLowerCase();
+      // A name in use by this merge or a running upload gets a free one below.
+      final hit =
+          used.contains(lower) ||
+              (claimed.contains(lower) &&
+                  !_hasPartialUpload(destFolderId, name, child.path))
+          ? null
+          : existing[lower];
+      if (hit == null && !taken(name)) {
+        claimed.add(name.toLowerCase());
+        planned.add((
+          origIndex: origIndex,
+          src: child.path,
+          name: name,
+          st: child.st,
+          destId: destFolderId,
+          destRel: destRel,
+          resume: false,
+          merge: false,
+        ));
+        continue;
+      }
+      if (hit != null && isFolder && hit.isFolder) {
+        _checkNotUploading(destFolderId, name);
+        used.add(lower);
+        final ok = await _planMergeFolder(
+          origIndex: origIndex,
+          localDir: child.path,
+          destFolderId: hit.id,
+          destRel: _folderRelPath(hit.id),
+          resolveOne: resolveOne,
+          planned: planned,
+          toTrash: toTrash,
+        );
+        if (!ok) return false;
+        continue;
+      }
+      if (hit != null) {
+        final res = await resolveOne(
+          id: '$destFolderId:${name.toLowerCase()}:$k',
+          src: child.path,
+          name: name,
+          st: child.st,
+          hit: hit,
+          folderId: destFolderId,
+          folderBreadcrumb: breadcrumb,
+          remaining: children
+              .skip(k + 1)
+              .where((e) => existing.containsKey(e.name.toLowerCase()))
+              .length,
+          remainingFiles: children
+              .skip(k + 1)
+              .where(
+                (e) =>
+                    e.st.type != FileSystemEntityType.directory &&
+                    existing.containsKey(e.name.toLowerCase()),
+              )
+              .length,
+          remainingFolders: children
+              .skip(k + 1)
+              .where(
+                (e) =>
+                    e.st.type == FileSystemEntityType.directory &&
+                    existing.containsKey(e.name.toLowerCase()),
+              )
+              .length,
+        );
+        if (res == null) return false;
+        switch (res.action) {
+          case UploadConflictAction.stop:
+            return false;
+          case UploadConflictAction.skip:
+            continue;
+          case UploadConflictAction.replace:
+            _checkNotUploading(destFolderId, name);
+            used.add(lower);
+            toTrash['$destFolderId/$lower'] = (
+              destId: destFolderId,
+              nameKey: lower,
+              ids: idsByName[lower] ?? [hit.id],
+            );
+            existing.remove(lower);
+          case UploadConflictAction.keepBoth:
+          case UploadConflictAction.merge:
+            name = freeName(name, taken);
+          case UploadConflictAction.rename:
+            name = _customName(res, taken);
+          case UploadConflictAction.resume:
+            used.add(lower);
+            claimed.add(lower);
+            planned.add((
+              origIndex: origIndex,
+              src: child.path,
+              name: name,
+              st: child.st,
+              destId: destFolderId,
+              destRel: destRel,
+              resume: true,
+              merge: false,
+            ));
+            continue;
+        }
+      } else {
+        name = freeName(name, taken);
+      }
+      claimed.add(name.toLowerCase());
+      planned.add((
+        origIndex: origIndex,
+        src: child.path,
+        name: name,
+        st: child.st,
+        destId: destFolderId,
+        destRel: destRel,
+        resume: false,
+        merge: false,
+      ));
+    }
+    return true;
+  }
+
+  String _folderRelPath(String folderId) => folderId == _rootId
+      ? ''
+      : (_db.select('SELECT rel_path FROM folders WHERE id = ?', [
+                  folderId,
+                ]).firstOrNull?['rel_path']
+                as String? ??
+            '');
+
+  List<String> _destBreadcrumb(String destFolderId) {
+    if (destFolderId == _rootId) return const ['My Drive'];
+    final rel = _folderRelPath(destFolderId);
+    if (rel.isEmpty) return const ['My Drive'];
+    return ['My Drive', ...rel.split('/').where((s) => s.isNotEmpty)];
+  }
+
+  Map<String, _ExistingEntry> _loadFolderEntries(String folderId) {
+    final out = <String, _ExistingEntry>{};
+    for (final r in _db.select(
+      'SELECT id, name, size, modified_time, md5, width, height, '
+      'duration_ms, mime_type, 0 AS d '
+      'FROM files WHERE parent_id = ? AND trashed = 0 '
+      'UNION ALL '
+      'SELECT id, name, NULL, modified_time, NULL, NULL, NULL, NULL, NULL, 1 '
+      'FROM folders WHERE parent_id = ? AND trashed = 0',
+      [folderId, folderId],
+    )) {
+      final id = r['id'] as String;
+      final isFolder = r['d'] == 1;
+      final w = r['width'] as int?;
+      final h = r['height'] as int?;
+      final d = r['duration_ms'] as int?;
+      var nonEmpty = false;
+      if (isFolder) {
+        nonEmpty = _db.select(
+          'SELECT 1 FROM files WHERE parent_id = ?1 AND trashed = 0 '
+          'UNION ALL '
+          'SELECT 1 FROM folders WHERE parent_id = ?1 AND trashed = 0 LIMIT 1',
+          [id],
+        ).isNotEmpty;
+      }
+      out[(r['name'] as String).toLowerCase()] = (
+        id: id,
+        name: r['name'] as String,
+        isFolder: isFolder,
+        size: r['size'] as int?,
+        modifiedTime: DateTime.tryParse(r['modified_time'] as String? ?? ''),
+        md5: r['md5'] as String?,
+        width: w != null && w > 0 ? w : null,
+        height: h != null && h > 0 ? h : null,
+        durationMs: d != null && d > 0 ? d : null,
+        mimeType: isFolder
+            ? 'application/vnd.google-apps.folder'
+            : r['mime_type'] as String?,
+        isNonEmptyFolder: nonEmpty,
+      );
+    }
+    return out;
+  }
+
+  Map<String, List<String>> _loadIdsByName(String folderId) {
+    final idsByName = <String, List<String>>{};
+    for (final r in _db.select(
+      'SELECT id, name FROM files WHERE parent_id = ? AND trashed = 0 '
+      'UNION ALL '
+      'SELECT id, name FROM folders WHERE parent_id = ? AND trashed = 0',
+      [folderId, folderId],
+    )) {
+      (idsByName[(r['name'] as String).toLowerCase()] ??= []).add(
+        r['id'] as String,
+      );
+    }
+    return idsByName;
+  }
+
+  /// Throws while an upload to this name is unfinished: [TaskCentre.enqueue]
+  /// would return that task, so a Replace would trash the Drive item and
+  /// upload nothing, and a Merge would race it.
+  void _checkNotUploading(String destFolderId, String name) {
+    final key = 'upload:$destFolderId/${name.toLowerCase()}';
+    if (_tasks.live.any((t) => t.key == key && !t.state.isTerminal)) {
+      throw StateError(
+        '“$name” is still uploading. Finish or cancel that upload first.',
+      );
+    }
+  }
+
+  static String _customName(
+    UploadConflictResolution res,
+    bool Function(String) taken,
+  ) {
+    final name = res.customName?.trim() ?? '';
+    if (name.isEmpty) throw StateError('A name can’t be empty.');
+    // rclone takes the name as a path.
+    if (name.contains('/') || name == '.' || name == '..') {
+      throw StateError('“$name” can’t be used as a name.');
+    }
+    if (taken(name)) throw StateError('The name “$name” is already taken.');
+    return name;
+  }
+
+  /// A paused or failed upload the user may want to resume. A running one is
+  /// not: its name is simply in use.
+  bool _hasPartialUpload(String destFolderId, String name, String src) {
+    final key = 'upload:$destFolderId/${name.toLowerCase()}';
+    for (final t in _tasks.live) {
+      if (t.kind != TransferRunner.uploadKind) continue;
+      if (t.key == key ||
+          (t.args['destFolderId'] == destFolderId && t.args['src'] == src)) {
+        if (t.state == TaskState.paused || t.state == TaskState.failed) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  Future<UploadConflict> _buildUploadConflict({
+    required String id,
+    required String src,
+    required String name,
+    required FileStat st,
+    required _ExistingEntry hit,
+    required String destFolderId,
+    required List<String> breadcrumb,
+    required int remaining,
+    required int remainingFiles,
+    required int remainingFolders,
+    int? remainingQuotaBytes,
+  }) async {
+    final isFolder = st.type == FileSystemEntityType.directory;
+    final incomingSize = isFolder || st.size < 0 ? null : st.size;
+    var isIdentical = false;
+    if (!isFolder &&
+        !hit.isFolder &&
+        incomingSize != null &&
+        incomingSize == hit.size &&
+        (hit.md5 ?? '').isNotEmpty) {
+      final localMd5 = await Isolate.run(() => localDigests(src)?['']?.md5);
+      isIdentical = localMd5 != null && localMd5 == hit.md5!.toLowerCase();
+    }
+    final incomingDims = !isFolder && _isProbeableImagePath(src)
+        ? await Isolate.run(() => _readImageDimensionsSync(src))
+        : null;
+    return UploadConflict(
+      id: id,
+      name: name,
+      existingName: hit.name,
+      destFolderId: destFolderId,
+      destPathBreadcrumb: breadcrumb,
+      existingId: hit.id,
+      existingIsFolder: hit.isFolder,
+      incomingIsFolder: isFolder,
+      incomingSize: incomingSize,
+      existingSize: hit.size,
+      incomingModifiedTime: st.modified,
+      existingModifiedTime: hit.modifiedTime,
+      incomingWidth: incomingDims?.width,
+      incomingHeight: incomingDims?.height,
+      existingWidth: hit.width,
+      existingHeight: hit.height,
+      existingDurationMs: hit.durationMs,
+      existingIsNonEmptyFolder: hit.isNonEmptyFolder,
+      isCaseOnlyCollision:
+          name != hit.name && name.toLowerCase() == hit.name.toLowerCase(),
+      isReadOnlyDestination: refusal(destFolderId) != null,
+      canResumePartial: _hasPartialUpload(destFolderId, name, src),
+      remainingQuotaBytes: remainingQuotaBytes,
+      isIdentical: isIdentical,
+      incomingPath: src,
+      existingMimeType: hit.mimeType,
+      remaining: remaining,
+      remainingFiles: remainingFiles,
+      remainingFolders: remainingFolders,
+    );
+  }
 
   /// Queues a download of [folder] into the downloads folder.
   TaskRecord downloadFolder(SubfolderCard folder) => _tasks.enqueue(

@@ -316,26 +316,29 @@ void main() {
     );
 
     test('dialog answers map to op and upload actions', () async {
-      expect(await c.resolveConflict(conflict), (
-        action: ConflictAction.keepBoth,
-        applyToAll: true,
-      ));
+      final unprompted = await c.resolveConflict(conflict);
+      expect(unprompted?.action, ConflictAction.keepBoth);
+      expect(unprompted?.applyToAll, isTrue);
 
       NameConflict? asked;
       ConflictPromptAnswer? answer = (
         action: ConflictDialogAction.replace,
         applyToAll: true,
+        customName: null,
       );
       c.conflictPrompt = (n) async {
         asked = n;
         return answer;
       };
-      expect(await c.resolveConflict(conflict), (
-        action: ConflictAction.replace,
-        applyToAll: true,
-      ));
+      final replace = await c.resolveConflict(conflict);
+      expect(replace?.action, ConflictAction.replace);
+      expect(replace?.applyToAll, isTrue);
 
-      answer = (action: ConflictDialogAction.skip, applyToAll: false);
+      answer = (
+        action: ConflictDialogAction.rename,
+        applyToAll: false,
+        customName: 'b2',
+      );
       final up = await c.resolveUploadConflict(
         const UploadConflict(
           name: 'b',
@@ -346,7 +349,9 @@ void main() {
         ),
         'folder_trips',
       );
-      expect(up, (action: UploadConflictAction.skip, applyToAll: false));
+      expect(up?.action, UploadConflictAction.rename);
+      expect(up?.applyToAll, isFalse);
+      expect(up?.customName, 'b2');
       expect(asked?.destFolderId, 'folder_trips');
       expect(asked?.existingIsFolder, isTrue);
 

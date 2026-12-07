@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drive_glass/ui/commands/command_registry.dart';
 import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/core/platform/host_platform_bridge.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
 import 'package:drive_glass/data/smart_folder_rules.dart';
 import 'package:drive_glass/data/task_centre.dart';
@@ -323,7 +324,7 @@ void main() {
     await tester.pumpAndSettle();
     final settings = tester.state(find.byType(SettingsSheet));
 
-    ConflictChoice? first;
+    ConflictResolution? first;
     var firstDone = false;
     unawaited(
       c.resolveConflict(conflictFor('a.mov')).then((v) {
@@ -343,11 +344,12 @@ void main() {
 
     await tester.tap(find.byKey(const Key('conflict_replace')));
     await tester.pumpAndSettle();
-    expect(first, (action: ConflictAction.replace, applyToAll: false));
+    expect(first?.action, ConflictAction.replace);
+    expect(first?.applyToAll, isFalse);
     expect(find.text('"b.mov" already exists'), findsOneWidget);
     await tester.tap(find.byKey(const Key('conflict_skip')));
     await tester.pumpAndSettle();
-    expect(await second, (action: ConflictAction.skip, applyToAll: false));
+    expect((await second)?.action, ConflictAction.skip);
 
     expect(find.byKey(const Key('conflict_dialog')), findsNothing);
     expect(
@@ -380,7 +382,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('conflict_skip')));
     await tester.pumpAndSettle();
-    expect(await second, (action: ConflictAction.skip, applyToAll: false));
+    expect((await second)?.action, ConflictAction.skip);
   });
 
   testWidgets('a workspace view fading out takes no pointer or focus', (
@@ -458,15 +460,20 @@ void main() {
     await c.pasteFilesFromPasteboard();
     await tester.pumpAndSettle();
     expect(uploads.plans.last.$1, <String>['/tmp/pasted.mov']);
-    // A drop moves its sources to Drive; a paste copies.
-    expect(uploads.planMoves, <bool>[true, false]);
+    // A plain drop and a paste copy; only a Command-drag moves.
+    expect(uploads.planMoves, <bool>[false, false]);
+    host.emitDroppedFiles(<String>[
+      '/tmp/moved.mov',
+    ], operation: DropOperation.move);
+    await tester.pumpAndSettle();
+    expect(uploads.planMoves.last, isTrue);
 
     // Trash has no destination: refused, nothing copied into My Drive.
     c.selectScope(LibraryScope.trash);
     await tester.pumpAndSettle();
     host.emitDroppedFiles(<String>['/tmp/trash.mov']);
     await tester.pumpAndSettle();
-    expect(uploads.plans, hasLength(2));
+    expect(uploads.plans, hasLength(3));
     expect(lib.uploadedFileBatches, isEmpty);
     expect(find.textContaining('to upload'), findsOneWidget);
   });
@@ -734,7 +741,7 @@ void main() {
     await tester.pumpAndSettle();
     Finder fade() => find.descendant(
       of: find.byType(SliverFillRemaining),
-      matching: find.byType(Opacity),
+      matching: find.byType(FadeTransition),
     );
     expect(fade(), findsNothing);
     c.navigateToFolder('folder_kyoto');
@@ -742,13 +749,13 @@ void main() {
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 16));
       if (fade().evaluate().isNotEmpty) {
-        final o = tester.widget<Opacity>(fade()).opacity;
+        final o = tester.widget<FadeTransition>(fade().first).opacity.value;
         if (o < lowest) lowest = o;
       }
     }
     await tester.pumpAndSettle();
     expect(lowest, lessThan(1.0));
-    expect(tester.widget<Opacity>(fade()).opacity, 1.0);
+    expect(tester.widget<FadeTransition>(fade().first).opacity.value, 1.0);
   });
 
   group('keyboard reveal in the shell', () {

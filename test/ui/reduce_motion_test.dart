@@ -35,4 +35,33 @@ void main() {
     expect(GlassMotion.reduced, isFalse);
     expect(GlassMotion.base, const Duration(milliseconds: 220));
   });
+
+  testWidgets('MotionScope pauses only ambient motion when inactive', (
+    tester,
+  ) async {
+    bool? ambient;
+    bool? tickerEnabled;
+
+    Widget buildProbe(bool active) => MaterialApp(
+      home: MotionScope(
+        allowAmbientInTests: true,
+        isWindowActive: active,
+        child: Builder(
+          builder: (context) {
+            ambient = MotionScope.isAmbientEnabled(context);
+            tickerEnabled = TickerMode.valuesOf(context).enabled;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(buildProbe(true));
+    expect(ambient, isTrue);
+    expect(tickerEnabled, isTrue);
+
+    await tester.pumpWidget(buildProbe(false));
+    expect(ambient, isFalse);
+    expect(tickerEnabled, isTrue);
+  });
 }

@@ -371,7 +371,11 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     return KeyEventResult.ignored;
   }
 
-  Widget _buildPillBody(BuildContext context, {bool isFeedback = false}) {
+  Widget _buildPillBody(
+    BuildContext context, {
+    bool isFeedback = false,
+    double alphaScale = 1.0,
+  }) {
     final palette = widget.palette;
     final reduced = MotionScope.isReduced(context);
     final active = widget.isActive;
@@ -380,6 +384,26 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         ? '⌘${widget.index + 1}'
         : (widget.index == widget.totalTabs - 1 ? '⌘9' : null);
     final innerRadius = GlassRadii.inner(GlassRadii.toolbar, GlassSpace.xs);
+    final baseFill = isFeedback
+        ? palette.cardHoverSurface
+        : (_dragOver
+              ? palette.accentSoft
+              : (active
+                    ? palette.accentSoft
+                    : (_hovered
+                          ? palette.controlHoverSurface
+                          : palette.controlSurface.withValues(
+                              alpha:
+                                  palette.controlSurface.a *
+                                  GlassControl.tabInactiveFill,
+                            ))));
+    final baseBorder = _dragOver || _focused
+        ? palette.accent
+        : (active
+              ? palette.accentBorderActive
+              : (_hovered ? palette.strongHairline : palette.hairlineBorder));
+    final baseIconColor = active ? palette.accentText : palette.textSecondary;
+    final baseTextColor = active ? palette.textPrimary : palette.textSecondary;
 
     // One fixed size and no motion: hover, focus or the close button never
     // resize a tab.
@@ -391,29 +415,11 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         vertical: GlassSpace.xxs,
       ),
       decoration: ShapeDecoration(
-        color: isFeedback
-            ? palette.cardHoverSurface
-            : (_dragOver
-                  ? palette.accentSoft
-                  : (active
-                        ? palette.accentSoft
-                        : (_hovered
-                              ? palette.controlHoverSurface
-                              : palette.controlSurface.withValues(
-                                  alpha:
-                                      palette.controlSurface.a *
-                                      GlassControl.tabInactiveFill,
-                                )))),
+        color: baseFill.withValues(alpha: baseFill.a * alphaScale),
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(innerRadius),
           side: BorderSide(
-            color: _dragOver || _focused
-                ? palette.accent
-                : (active
-                      ? palette.accentBorderActive
-                      : (_hovered
-                            ? palette.strongHairline
-                            : palette.hairlineBorder)),
+            color: baseBorder.withValues(alpha: baseBorder.a * alphaScale),
             width: _dragOver || _focused
                 ? GlassControl.focusRing
                 : GlassControl.hairline,
@@ -434,7 +440,9 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                   child: Icon(
                     _tabIcon(),
                     size: GlassControl.iconCaption,
-                    color: active ? palette.accentText : palette.textSecondary,
+                    color: baseIconColor.withValues(
+                      alpha: baseIconColor.a * alphaScale,
+                    ),
                   ),
                 ),
                 const SizedBox(width: GlassSpace.xsPlus),
@@ -445,9 +453,9 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                     overflow: TextOverflow.ellipsis,
                     style: GlassText.callout(
                       weight: active ? FontWeight.w600 : FontWeight.w500,
-                      color: active
-                          ? palette.textPrimary
-                          : palette.textSecondary,
+                      color: baseTextColor.withValues(
+                        alpha: baseTextColor.a * alphaScale,
+                      ),
                     ),
                   ),
                 ),
@@ -575,7 +583,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
             color: Colors.transparent,
             child: _buildPillBody(context, isFeedback: true),
           ),
-          childWhenDragging: Opacity(opacity: 0.45, child: pill),
+          childWhenDragging: _buildPillBody(context, alphaScale: 0.45),
           child: pill,
         );
       },

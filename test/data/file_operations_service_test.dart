@@ -217,7 +217,7 @@ void main() {
   final asked = <NameConflict>[];
   ConflictResolver answer(ConflictAction a, {bool all = false}) => (c) async {
     asked.add(c);
-    return (action: a, applyToAll: all);
+    return ConflictResolution(action: a, applyToAll: all);
   };
   setUp(asked.clear);
 
@@ -397,7 +397,8 @@ void main() {
         'p2',
         onConflict: answer(ConflictAction.replace),
       );
-      for (var i = 0; i < maxTaskAttempts; i++) {
+      for (var i = 0; i < maxTaskAttempts - 1; i++) {
+        await until(() => timers.any((t) => t.active));
         await advance(const Duration(minutes: 10));
       }
       expect(await r.settled, isFalse);
@@ -582,7 +583,7 @@ void main() {
     test('a batch on the same file waits for the unsettled one', () async {
       drive.failNext(500);
       final first = await svc.rename('a', 'one.mp4');
-      await pumpEventQueue();
+      await until(() => centre.live.single.state == TaskState.retrying);
       expect(centre.live.single.state, TaskState.retrying);
       expect(svc.pendingIds, {'a'});
 
@@ -609,7 +610,8 @@ void main() {
       drive.failNext(500, times: maxTaskAttempts);
       final r = await svc.trash(['a', 'b']);
       expect(file('a')['trashed'], 1);
-      for (var i = 0; i < maxTaskAttempts; i++) {
+      for (var i = 0; i < maxTaskAttempts - 1; i++) {
+        await until(() => timers.any((t) => t.active));
         await advance(const Duration(minutes: 10));
       }
       expect(await r.settled, isFalse);
@@ -639,7 +641,7 @@ void main() {
     test('cancel while backing off reverts', () async {
       drive.failNext(500);
       final r = await svc.trash(['a']);
-      await pumpEventQueue();
+      await until(() => centre.live.single.state == TaskState.retrying);
       final t = centre.live.single;
       expect(t.state, TaskState.retrying);
       centre.cancel(t.id);
@@ -675,7 +677,7 @@ void main() {
       centre.pause(t.id);
       gate.hold!.complete();
       gate.hold = null;
-      await pumpEventQueue();
+      await until(() => t.state == TaskState.paused);
       expect(t.state, TaskState.paused);
       expect(file('b')['trashed'], 1);
       centre.resume(t.id);

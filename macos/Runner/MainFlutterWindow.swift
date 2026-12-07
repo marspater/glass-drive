@@ -64,9 +64,19 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
     self.contentViewController = flutterViewController
     let restoredSavedFrame = self.setFrameUsingName(Self.windowAutosaveName)
+    let visibleFrames = NSScreen.screens.map(\.visibleFrame)
     if !restoredSavedFrame || !isFrameSane(self.frame) {
       let initialFrame = initialWindowFrame(current: self.frame)
       self.setFrame(initialFrame, display: true)
+    } else {
+      let clamped = Self.clampedWindowFrame(
+        self.frame,
+        visibleFrames: visibleFrames,
+        minSize: self.minSize
+      )
+      if clamped != self.frame {
+        self.setFrame(clamped, display: true)
+      }
     }
     self.setFrameAutosaveName(Self.windowAutosaveName)
     self.delegate = self
@@ -87,6 +97,34 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
       return false
     }
     return NSScreen.screens.contains { $0.visibleFrame.intersects(frame) }
+  }
+
+  static func clampedWindowFrame(
+    _ frame: NSRect,
+    visibleFrames: [NSRect],
+    minSize: NSSize
+  ) -> NSRect {
+    guard !visibleFrames.isEmpty else {
+      return NSRect(
+        x: frame.origin.x,
+        y: frame.origin.y,
+        width: max(frame.width, minSize.width),
+        height: max(frame.height, minSize.height)
+      )
+    }
+    let targetVisible = visibleFrames.max { lhs, rhs in
+      let lhsArea = lhs.intersection(frame).width * lhs.intersection(frame).height
+      let rhsArea = rhs.intersection(frame).width * rhs.intersection(frame).height
+      return lhsArea < rhsArea
+    } ?? visibleFrames[0]
+
+    let minWidth = min(minSize.width, targetVisible.width)
+    let minHeight = min(minSize.height, targetVisible.height)
+    let width = min(max(frame.width, minWidth), targetVisible.width)
+    let height = min(max(frame.height, minHeight), targetVisible.height)
+    let x = min(max(frame.origin.x, targetVisible.minX), targetVisible.maxX - width)
+    let y = min(max(frame.origin.y, targetVisible.minY), targetVisible.maxY - height)
+    return NSRect(x: x, y: y, width: width, height: height)
   }
 
   deinit {
@@ -322,31 +360,70 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   // MARK: - NSDraggingDestination
 
-  private func droppedFilePaths(from sender: NSDraggingInfo) -> [String] {
-    if let source = sender.draggingSource as? AnyObject,
-       let bridge = hostBridgePlugin,
-       source === bridge {
-      return []
+  private func isOwnDrag(_ sender: NSDraggingInfo) -> Bool {
+    guard let source = sender.draggingSource as? AnyObject, let bridge = hostBridgePlugin else {
+      return false
     }
-    let objects = sender.draggingPasteboard.readObjects(
-      forClasses: [NSURL.self],
-      options: [.urlReadingFileURLsOnly: true]
-    ) as? [URL] ?? []
-    return objects.map(\.path).filter { !$0.isEmpty }
+    return source === bridge
+  }
+
+  /// What a drop does (`intent`, sent to Dart) and what AppKit is told.
+  ///
+  /// The destination is the cloud, so a drop copies. Only a Command-drag
+  /// moves: Dart then trashes each original once Drive holds the same bytes.
+  ///
+  /// AppKit is never told `.move`: that lets the drag source delete its
+  /// originals as soon as the drop is accepted, before anything is uploaded.
+  /// A source that allows nothing else is refused (`[]`).
+  static func negotiateDragOperations(
+    sourceMask: NSDragOperation,
+    modifierFlags: NSEvent.ModifierFlags
+  ) -> (intent: NSDragOperation, appKitOperation: NSDragOperation) {
+    // AppKit can narrow the mask to `.generic` while Command is held.
+    let wantsMove = modifierFlags.contains(.command)
+      && !modifierFlags.contains(.option)
+      && !sourceMask.isDisjoint(with: [.move, .generic])
+    let safe: [NSDragOperation] = [.copy, .generic]
+    guard let appKitOperation = safe.first(where: { sourceMask.contains($0) }) else {
+      return ([], [])
+    }
+    return (wantsMove ? .move : .copy, appKitOperation)
+  }
+
+  // Runs on every pointer move: it reads neither the pasteboard nor the disk.
+  private func negotiatedDragOperation(
+    for sender: NSDraggingInfo
+  ) -> (intent: NSDragOperation, appKitOperation: NSDragOperation) {
+    guard !isOwnDrag(sender) else { return ([], []) }
+    return Self.negotiateDragOperations(
+      sourceMask: sender.draggingSourceOperationMask,
+      // The keys held now. `NSApp.currentEvent` can be an old event while the
+      // drag comes from another app, and a stale Command would mean a move.
+      modifierFlags: NSEvent.modifierFlags
+    )
   }
 
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    return droppedFilePaths(from: sender).isEmpty ? [] : .copy
+    return negotiatedDragOperation(for: sender).appKitOperation
   }
 
   func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    return droppedFilePaths(from: sender).isEmpty ? [] : .copy
+    return negotiatedDragOperation(for: sender).appKitOperation
   }
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    let paths = droppedFilePaths(from: sender)
+    let negotiated = negotiatedDragOperation(for: sender)
+    guard negotiated.appKitOperation != [] else { return false }
+    let urls = sender.draggingPasteboard.readObjects(
+      forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]
+    ) as? [URL] ?? []
+    let paths = urls.map(\.path).filter { !$0.isEmpty }
     guard !paths.isEmpty else { return false }
-    hostBridgePlugin?.notifyFilesDropped(paths)
+    hostBridgePlugin?.notifyFilesDropped(
+      paths,
+      operation: negotiated.intent == .move ? "move" : "copy"
+    )
     return true
   }
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../models/drive_models.dart';
@@ -5,6 +6,80 @@ import '../models/drive_models.dart';
 export '../models/drive_models.dart' show NativeMenuEntry, OpenWithApp;
 
 enum GlassVariant { sidebar, toolbar, hud, popover }
+
+enum DropOperation { copy, move }
+
+/// What [HostPlatformBridge.recoverableReplace] did.
+enum ReplaceOutcome {
+  /// The destination does not hold the new content. What it held is still
+  /// there, or in the Trash if the final rename failed.
+  failed,
+
+  /// The destination holds the new content.
+  replaced,
+
+  /// The destination holds the new content, but the source of a move could
+  /// not be removed. The replacement is good and must not be rolled back.
+  replacedSourceKept,
+}
+
+@immutable
+class DroppedFilesEvent {
+  const DroppedFilesEvent({required this.filePaths, required this.operation});
+
+  final List<String> filePaths;
+  final DropOperation operation;
+
+  bool get isMove => operation == DropOperation.move;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DroppedFilesEvent &&
+      other.operation == operation &&
+      listEquals(other.filePaths, filePaths);
+
+  @override
+  int get hashCode => Object.hash(operation, Object.hashAll(filePaths));
+}
+
+@immutable
+class DestinationCapabilities {
+  const DestinationCapabilities({
+    required this.exists,
+    required this.isWritable,
+    required this.isCaseSensitiveVolume,
+    required this.hasCaseOnlyCollision,
+    this.collidingName,
+    this.availableBytes,
+  });
+
+  final bool exists;
+  final bool isWritable;
+  final bool isCaseSensitiveVolume;
+  final bool hasCaseOnlyCollision;
+  final String? collidingName;
+  final int? availableBytes;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DestinationCapabilities &&
+      other.exists == exists &&
+      other.isWritable == isWritable &&
+      other.isCaseSensitiveVolume == isCaseSensitiveVolume &&
+      other.hasCaseOnlyCollision == hasCaseOnlyCollision &&
+      other.collidingName == collidingName &&
+      other.availableBytes == availableBytes;
+
+  @override
+  int get hashCode => Object.hash(
+    exists,
+    isWritable,
+    isCaseSensitiveVolume,
+    hasCaseOnlyCollision,
+    collidingName,
+    availableBytes,
+  );
+}
 
 abstract class HostPlatformBridge {
   Future<int> getAccentColorArgb();
@@ -36,7 +111,10 @@ abstract class HostPlatformBridge {
     List<OpenWithApp> openWithApps = const <OpenWithApp>[],
   });
   Future<bool> startFileDrag(List<String> filePaths);
-  Stream<List<String>> get droppedFilesStream;
+  Stream<DroppedFilesEvent> get droppedFilesEvents;
+  ValueListenable<bool> get windowActive;
+  Stream<bool> get windowActiveChanges;
+  Future<void> closeWindow();
   Future<bool> copyFilesToPasteboard(List<String> filePaths);
   Future<List<String>> readFilesFromPasteboard();
   Future<List<String>> pickFilesForUpload({
@@ -53,13 +131,40 @@ abstract class HostPlatformBridge {
 
   /// Moves a local file or folder to the Trash; false when it could not.
   Future<bool> moveToTrash(String path);
+
+  /// Atomically writes [bytes] to [destinationPath] via temp file + fsync + rename.
+  Future<bool> atomicWriteBytes({
+    required String destinationPath,
+    required Uint8List bytes,
+    bool trashExisting = false,
+  });
+
+  /// Replaces [destinationPath] with [sourcePath] recoverably (moving existing item to Trash first)
+  /// using an atomic temp + fsync + rename write.
+  Future<ReplaceOutcome> recoverableReplace({
+    required String sourcePath,
+    required String destinationPath,
+    bool moveSource = false,
+  });
+
+  /// Inspects [destinationPath] for existence, write permissions, APFS case-only collisions,
+  /// and available volume space.
+  Future<DestinationCapabilities> inspectPathCapabilities(
+    String destinationPath,
+  );
   Future<bool> openUrl(String url);
   Future<bool> openTerminalWithCommand(String command);
   Future<void> copyToClipboard(String text);
   Future<void> setWindowTitle(String title);
   Future<void> performWindowDrag();
 
-  Future<ThumbnailScoreResult?> scoreThumbnail(String path);
+  /// Set [waitForTextModel] for background scans only: the first use after an
+  /// install or OS update can take minutes. Without it, the studio-intro check
+  /// is skipped until the model is ready.
+  Future<ThumbnailScoreResult?> scoreThumbnail(
+    String path, {
+    bool waitForTextModel = false,
+  });
 
   Future<VideoFrameSampleResult> sampleVideoFrames({
     required String videoPath,

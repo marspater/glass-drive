@@ -241,7 +241,11 @@ void main() {
       scaledApp(
         Scaffold(
           body: ShareSheet(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             itemName: 'VeryLongVideoFileNameThatShouldEllipsize.mov',
             linkUrl: 'https://example.com',
             onCopyLink: () {},
@@ -279,7 +283,11 @@ void main() {
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: ConflictDialog(
-                      hostBridge: FakeHostPlatformBridge(),
+                      hostBridge: (() {
+                        final h = FakeHostPlatformBridge();
+                        addTearDown(h.dispose);
+                        return h;
+                      })(),
                       name: 'very_long_conflict_filename.mov',
                       remaining: 3,
                       onChoose: (_, _) {},
@@ -313,7 +321,11 @@ void main() {
       scaledApp(
         Scaffold(
           body: MoveToSheet(
-            hostBridge: FakeHostPlatformBridge(),
+            hostBridge: (() {
+              final h = FakeHostPlatformBridge();
+              addTearDown(h.dispose);
+              return h;
+            })(),
             root: const FolderNode(id: '', name: 'My Drive'),
             currentFolderId: '',
             onMove: (_) {},

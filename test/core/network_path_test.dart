@@ -1,4 +1,5 @@
 import 'package:drive_glass/core/platform/network_path.dart';
+import 'package:drive_glass/core/platform/power_source.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -98,6 +99,68 @@ void main() {
         ['utun4', 'en0'],
         ['en0'],
       ]);
+      source.dispose();
+    });
+  });
+
+  test(
+    'NetworkPathSource gates polling on window activity and polls on resume',
+    () {
+      fakeAsync((async) {
+        var polls = 0;
+        final source = NetworkPathSource(
+          readNwi: () async {
+            polls++;
+            return polls.isEven ? _vpn : _wifi;
+          },
+        );
+        source.start();
+        async.flushMicrotasks();
+        expect(polls, 1);
+
+        source.setWindowActive(false);
+        async.elapse(const Duration(seconds: 20));
+        expect(polls, 1);
+
+        source.setWindowActive(true);
+        async.flushMicrotasks();
+        expect(polls, 2);
+
+        async.elapse(const Duration(seconds: 5));
+        expect(polls, 3);
+        source.dispose();
+      });
+    },
+  );
+
+  test('PowerSource gates polling on window activity and polls on resume', () {
+    fakeAsync((async) {
+      var polls = 0;
+      final states = <bool>[];
+      final source = PowerSource(
+        readPmset: () async {
+          polls++;
+          return polls.isEven ? "'Battery Power'" : "'AC Power'";
+        },
+        interval: const Duration(seconds: 10),
+      );
+      source.start(states.add);
+      async.flushMicrotasks();
+      expect(polls, 1);
+      expect(states, [false]);
+
+      source.setWindowActive(false);
+      async.elapse(const Duration(seconds: 30));
+      expect(polls, 1);
+
+      source.setWindowActive(true);
+      async.flushMicrotasks();
+      expect(polls, 2);
+      expect(states, [false, true]);
+
+      async.elapse(const Duration(seconds: 10));
+      expect(polls, 3);
+      expect(states, [false, true, false]);
       source.dispose();
     });
   });

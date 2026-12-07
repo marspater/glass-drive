@@ -59,9 +59,26 @@ double opacityOf(WidgetTester tester, Key key) {
     of: find.byKey(key),
     matching: find.byType(Opacity),
   );
-  return dimmed.evaluate().isEmpty
-      ? 1.0
-      : tester.widget<Opacity>(dimmed.first).opacity;
+  if (dimmed.evaluate().isNotEmpty) {
+    return tester.widget<Opacity>(dimmed.first).opacity;
+  }
+  final dropdown = find.descendant(
+    of: find.byKey(key),
+    matching: find.byType(DropdownButton<int>),
+  );
+  if (dropdown.evaluate().isNotEmpty) {
+    return tester.widget<DropdownButton<int>>(dropdown.first).style?.color?.a ??
+        1.0;
+  }
+  final textStyle = find.descendant(
+    of: find.byKey(key),
+    matching: find.byType(DefaultTextStyle),
+  );
+  if (textStyle.evaluate().isNotEmpty) {
+    return tester.widget<DefaultTextStyle>(textStyle.first).style.color?.a ??
+        1.0;
+  }
+  return 1.0;
 }
 
 void main() {
@@ -290,6 +307,35 @@ void main() {
     final hover = find.byKey(const Key('glass_segment_hover'));
     expect(hover, findsOneWidget);
     expect(tester.getSize(hover), tester.getSize(find.byKey(const Key('s0'))));
+  });
+
+  testWidgets('a modal ramps its backdrop blur outside any fading layer', (
+    tester,
+  ) async {
+    Widget at(Widget? modal) =>
+        host(SizedBox.expand(child: GlassModalHost(modal: modal)));
+    await tester.pumpWidget(at(null));
+    await tester.pumpWidget(
+      at(GlassModalScrim(onDismiss: () {}, child: const SizedBox())),
+    );
+    final blur = find.byType(BackdropFilter);
+    final seen = <String>{};
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      seen.add('${tester.widget<BackdropFilter>(blur).filter}');
+    }
+    expect(seen.length, greaterThan(3), reason: 'the blur grows per frame');
+    expect(
+      find.ancestor(
+        of: blur,
+        matching: find.descendant(
+          of: find.byType(GlassModalHost),
+          matching: find.byType(FadeTransition),
+        ),
+      ),
+      findsNothing,
+    );
+    await tester.pumpAndSettle();
   });
 
   testWidgets('a closing modal plays the exit scale', (tester) async {
@@ -535,17 +581,21 @@ void main() {
           ),
           reduced: reduced,
         );
-    const modal = SizedBox(key: Key('m'), width: 50, height: 50);
+    final modal = GlassModalScrim(
+      onDismiss: () {},
+      child: const SizedBox(key: Key('m'), width: 50, height: 50),
+    );
     double modalOpacity() => tester
-        .widget<Opacity>(
+        .widget<FadeTransition>(
           find
               .ancestor(
                 of: find.byKey(const Key('m')),
-                matching: find.byType(Opacity),
+                matching: find.byType(FadeTransition),
               )
               .first,
         )
-        .opacity;
+        .opacity
+        .value;
 
     await tester.pumpWidget(at(on: false, reduced: false));
     await tester.pumpWidget(at(on: true, reduced: false, modal: modal));

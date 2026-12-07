@@ -205,6 +205,37 @@ abstract final class GlassControl {
   static const double height = 32.0;
   static const double chipHeight = 26.0;
   static const double hairline = 0.75;
+
+  /// One physical pixel in logical points for [devicePixelRatio] (falls back to
+  /// [hairline] for non-positive or non-finite values).
+  static double hairlineForDpr(double devicePixelRatio) {
+    if (!devicePixelRatio.isFinite || devicePixelRatio <= 0) {
+      return hairline;
+    }
+    return 1.0 / devicePixelRatio;
+  }
+
+  /// One physical pixel in logical points for [context]'s device pixel ratio.
+  static double hairlineOf(BuildContext context) =>
+      hairlineForDpr(MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0);
+
+  /// Snaps [logicalWidth] to the nearest physical pixel for [devicePixelRatio]
+  /// (at least 1 physical pixel when [logicalWidth] > 0).
+  static double snapToPhysicalPixel(
+    double logicalWidth,
+    double devicePixelRatio,
+  ) {
+    if (!devicePixelRatio.isFinite || devicePixelRatio <= 0) {
+      return logicalWidth;
+    }
+    if (logicalWidth <= 0) return 0.0;
+    final pixels = math.max(
+      1.0,
+      (logicalWidth * devicePixelRatio).roundToDouble(),
+    );
+    return pixels / devicePixelRatio;
+  }
+
   static const double borderHover = 1.0;
   static const double focusedField = 1.8;
   static const double focusRing = 2.0;
@@ -382,6 +413,14 @@ abstract final class GlassAlpha {
   static const double statusFill = 0.12;
   static const double statusRim = 0.35;
   static const double statusBannerRim = 0.42;
+  static const double statusFillHighContrast = 0.22;
+  static const double statusRimHighContrast = 0.72;
+
+  /// Compact status/diff badge tint and rim (normal and High Contrast).
+  static const double badgeFill = 0.14;
+  static const double badgeRim = 0.38;
+  static const double badgeFillHighContrast = 0.24;
+  static const double badgeRimHighContrast = 0.72;
 
   /// A toast's severity rim: error and warning, info, success.
   static const double toastRimStrong = 0.72;

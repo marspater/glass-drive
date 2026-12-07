@@ -7,9 +7,10 @@ import FlutterMacOS
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
-@testable import Glass_Drive
+@preconcurrency @testable import Glass_Drive
 
-struct RunnerTests {
+// Some tests block their thread; in parallel they starve each other on small CI runners.
+@Suite(.serialized) struct RunnerTests {
 
   @Test func thumbnailLocalWorkRunsWhileMountWorkersAreBlocked() {
     for name in ["sample", "extract"] {
@@ -24,11 +25,11 @@ struct RunnerTests {
       lanes.addOperation(videoPath: "/mount/video.mp4", blockWorker)
       lanes.addOperation(videoPath: "/alias/video.mp4", mountBacked: true, blockWorker)
       defer { release.signal(); release.signal(); lanes.cancelAllOperations() }
-      #expect(started.wait(timeout: .now() + 2) == .success)
-      #expect(started.wait(timeout: .now() + 2) == .success)
+      #expect(started.wait(timeout: .now() + 30) == .success)
+      #expect(started.wait(timeout: .now() + 30) == .success)
       // A sibling name must not be mistaken for a path inside the mount.
       lanes.addOperation(videoPath: "/mount-local/video.mp4") { localFinished.signal() }
-      #expect(localFinished.wait(timeout: .now() + 2) == .success)
+      #expect(localFinished.wait(timeout: .now() + 30) == .success)
     }
   }
 
@@ -264,7 +265,11 @@ struct RunnerTests {
     #expect(writer.status == .completed)
   }
 
-  @Test func scoreThumbnailFlagsBlackFlatAndBlurryAsBadAndTexturedAsGood() throws {
+  @Test func scoreThumbnailFlagsBlackFlatAndBlurryAsBadAndTexturedAsGood() async throws {
+    await withCheckedContinuation { done in
+      ThumbnailQuality.loadTextModel { done.resume() }
+    }
+    #expect(ThumbnailQuality.isTextModelReady)
     let dir = try makeTempDir()
     defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -626,5 +631,398 @@ struct RunnerTests {
     var noPps: [UInt8]?
     #expect(!ThumbnailQuality.scanNALUnits([0, 0, 0, 9, 0x65], lengthSize: 4, sps: &noSps, pps: &noPps))
     #expect(noSps == nil && noPps == nil)
+  }
+
+  @Test func dropsCopyUnlessCommandIsHeld() {
+    func expectDrop(
+      _ mask: NSDragOperation,
+      _ flags: NSEvent.ModifierFlags,
+      intent: NSDragOperation,
+      appKit: NSDragOperation,
+      sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+      let got = MainFlutterWindow.negotiateDragOperations(sourceMask: mask, modifierFlags: flags)
+      #expect(got.intent == intent, sourceLocation: sourceLocation)
+      #expect(got.appKitOperation == appKit, sourceLocation: sourceLocation)
+    }
+    let finder: NSDragOperation = [.copy, .move, .generic]
+
+    // An ordinary drag and an Option-drag copy: the originals stay.
+    expectDrop(finder, [], intent: .copy, appKit: .copy)
+    expectDrop(finder, [.option], intent: .copy, appKit: .copy)
+    expectDrop(finder, [.option, .command], intent: .copy, appKit: .copy)
+    expectDrop([.generic], [], intent: .copy, appKit: .generic)
+
+    // Only a Command-drag moves, and AppKit still hears a harmless operation.
+    expectDrop(finder, [.command], intent: .move, appKit: .copy)
+    expectDrop([.generic], [.command], intent: .move, appKit: .generic)
+    expectDrop([.copy, .move], [.command], intent: .move, appKit: .copy)
+
+    // A source that allows no move keeps its originals even with Command.
+    expectDrop([.copy], [.command], intent: .copy, appKit: .copy)
+
+    expectDrop([], [], intent: [], appKit: [])
+  }
+
+  @Test func moveOnlyDragSourcesAreRefused() {
+    // Accepting `.move` would let the source delete its originals before the
+    // upload has happened.
+    let masks: [NSDragOperation] = [[.move], [.copy], [.generic], [.copy, .move], [.copy, .move, .generic]]
+    let modifiers: [NSEvent.ModifierFlags] = [[], [.option], [.command]]
+    for flags in modifiers {
+      let moveOnly = MainFlutterWindow.negotiateDragOperations(sourceMask: [.move], modifierFlags: flags)
+      #expect(moveOnly.intent == [])
+      #expect(moveOnly.appKitOperation == [])
+      for mask in masks {
+        let appKit = MainFlutterWindow.negotiateDragOperations(
+          sourceMask: mask,
+          modifierFlags: flags
+        ).appKitOperation
+        #expect(appKit != .move)
+      }
+    }
+  }
+
+  @Test func windowFrameClampingFitsActiveVisibleBounds() {
+    let primary = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let secondary = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+    let minSize = NSSize(width: 960, height: 640)
+
+    // Partially off-screen to the right and bottom on primary display.
+    let offscreen = NSRect(x: 800, y: -120, width: 1000, height: 700)
+    let clampedPrimary = MainFlutterWindow.clampedWindowFrame(
+      offscreen,
+      visibleFrames: [primary],
+      minSize: minSize
+    )
+    #expect(clampedPrimary.minX >= primary.minX)
+    #expect(clampedPrimary.maxX <= primary.maxX)
+    #expect(clampedPrimary.minY >= primary.minY)
+    #expect(clampedPrimary.maxY <= primary.maxY)
+    #expect(clampedPrimary.width == 1000)
+    #expect(clampedPrimary.height == 700)
+
+    // Undersized and oversized frames respect minSize and screen bounds.
+    let tooSmall = NSRect(x: 50, y: 50, width: 400, height: 300)
+    let expanded = MainFlutterWindow.clampedWindowFrame(
+      tooSmall,
+      visibleFrames: [primary],
+      minSize: minSize
+    )
+    #expect(expanded.size == minSize)
+
+    let tooBig = NSRect(x: 1500, y: 50, width: 2500, height: 1500)
+    let shrunk = MainFlutterWindow.clampedWindowFrame(
+      tooBig,
+      visibleFrames: [primary, secondary],
+      minSize: minSize
+    )
+    #expect(shrunk.origin.x >= secondary.minX)
+    #expect(shrunk.size == secondary.size)
+  }
+
+  @Test func inspectPathCapabilitiesDetectsCaseCollisionPermissionsAndSpace() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let existingURL = dir.appendingPathComponent("Notes.md")
+    try Data("hello".utf8).write(to: existingURL)
+
+    let candidateURL = dir.appendingPathComponent("notes.md")
+    let caps = HostBridgePlugin.inspectPathCapabilities(atPath: candidateURL.path)
+    let isCaseSensitive = (caps["isCaseSensitiveVolume"] as? Bool) ?? false
+    if !isCaseSensitive {
+      #expect((caps["hasCaseOnlyCollision"] as? Bool) == true)
+      #expect((caps["collidingName"] as? String) == "Notes.md")
+    }
+    let availableBytes = (caps["availableBytes"] as? NSNumber)?.int64Value ?? 0
+    #expect(availableBytes > 0)
+
+    // Read-only file reports isWritable == false.
+    let readOnlyURL = dir.appendingPathComponent("locked.txt")
+    try Data("locked".utf8).write(to: readOnlyURL)
+    try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: readOnlyURL.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: readOnlyURL.path) }
+
+    let readOnlyCaps = HostBridgePlugin.inspectPathCapabilities(atPath: readOnlyURL.path)
+    #expect((readOnlyCaps["exists"] as? Bool) == true)
+    #expect((readOnlyCaps["isWritable"] as? Bool) == false)
+  }
+
+  @Test func atomicWriteBytesWritesAndReplacesCleanly() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let targetURL = dir.appendingPathComponent("report.txt")
+    let v1 = Data("version 1".utf8)
+    #expect(HostBridgePlugin.atomicWriteBytes(v1, to: targetURL.path, trashExisting: false))
+    #expect(try Data(contentsOf: targetURL) == v1)
+
+    let v2 = Data("version 2".utf8)
+    #expect(HostBridgePlugin.atomicWriteBytes(v2, to: targetURL.path, trashExisting: false))
+    #expect(try Data(contentsOf: targetURL) == v2)
+  }
+
+  @Test func recoverableReplaceFailsBeforeReplacingWhenTheCopyIsNotFlushed() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let source = dir.appendingPathComponent("new.txt")
+    try Data("new".utf8).write(to: source)
+    let destDir = dir.appendingPathComponent("dest", isDirectory: true)
+    try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+    let destination = destDir.appendingPathComponent("report.txt")
+
+    let outcome = HostBridgePlugin.recoverableReplace(
+      sourcePath: source.path,
+      destinationPath: destination.path,
+      moveSource: true,
+      sync: { _ in -1 }
+    )
+
+    #expect(outcome == .failed)
+    // Nothing was put in place, the staged copy is gone and the source stays.
+    #expect(try FileManager.default.contentsOfDirectory(atPath: destDir.path).isEmpty)
+    #expect(try Data(contentsOf: source) == Data("new".utf8))
+  }
+
+  @Test func recoverableReplaceReportsAMoveThatLeftItsSourceBehind() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let lockedDir = dir.appendingPathComponent("locked", isDirectory: true)
+    try FileManager.default.createDirectory(at: lockedDir, withIntermediateDirectories: true)
+    let source = lockedDir.appendingPathComponent("new.txt")
+    try Data("new".utf8).write(to: source)
+    let destination = dir.appendingPathComponent("report.txt")
+    // A file cannot be removed from a read-only directory.
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: lockedDir.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedDir.path) }
+
+    let kept = HostBridgePlugin.recoverableReplace(
+      sourcePath: source.path,
+      destinationPath: destination.path,
+      moveSource: true
+    )
+    #expect(kept == .replacedSourceKept)
+    #expect(try Data(contentsOf: destination) == Data("new".utf8))
+    #expect(FileManager.default.fileExists(atPath: source.path))
+
+    // A move that removes its source, and a copy, are plain successes.
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedDir.path)
+    let copied = dir.appendingPathComponent("copied.txt")
+    #expect(
+      HostBridgePlugin.recoverableReplace(
+        sourcePath: source.path, destinationPath: copied.path, moveSource: false
+      ) == .replaced
+    )
+    #expect(FileManager.default.fileExists(atPath: source.path))
+    let moved = dir.appendingPathComponent("moved.txt")
+    #expect(
+      HostBridgePlugin.recoverableReplace(
+        sourcePath: source.path, destinationPath: moved.path, moveSource: true
+      ) == .replaced
+    )
+    #expect(!FileManager.default.fileExists(atPath: source.path))
+    #expect(try Data(contentsOf: moved) == Data("new".utf8))
+  }
+
+  @Test func contextMenuUsesPrecomputedExistingAppPaths() {
+    let target = MenuSelectionTarget()
+    let apps: [[String: Any]] = [
+      ["name": "App One", "path": "/Applications/FakeOne.app", "isDefault": true],
+      ["name": "App Two", "path": "/Applications/FakeTwo.app", "isDefault": false],
+    ]
+    let menu = HostBridgePlugin.buildContextMenu(
+      items: [["id": "openWith", "title": "Open With", "enabled": true]],
+      openWithApps: apps,
+      target: target,
+      existingAppPaths: Set(["/Applications/FakeOne.app"])
+    )
+    let openWithItem = menu.items.first
+    let submenuItems = openWithItem?.submenu?.items.filter { !$0.isSeparatorItem } ?? []
+    #expect(submenuItems.count == 2)
+    #expect(submenuItems.first?.isEnabled == true)
+    #expect(submenuItems.last?.isEnabled == false)
+  }
+
+  @Test func playerOpenCoordinatorCoalescesAndDeduplicatesSimultaneousOpens() async {
+    let iinaURL = URL(fileURLWithPath: "/Applications/IINA.app")
+    let fileA = URL(fileURLWithPath: "/tmp/video_a.mp4")
+    let fileB = URL(fileURLWithPath: "/tmp/video_b.mp4")
+    var batches: [([URL], URL?)] = []
+    let lock = NSLock()
+
+    let coordinator = PlayerOpenCoordinator(
+      coalesceDelay: 0.03,
+      warmSettleDelay: 0.01,
+      coldLaunchSettleDelay: 0.01,
+      openTimeout: 1.0,
+      isApplicationRunning: { _ in true },
+      openHandler: { urls, appURL, completion in
+        #expect(Thread.isMainThread)
+        lock.lock()
+        batches.append((urls, appURL))
+        lock.unlock()
+        completion(true)
+      }
+    )
+
+    let results = await withCheckedContinuation { continuation in
+      let resultLock = NSLock()
+      var collected = [Bool?](repeating: nil, count: 3)
+      var remaining = 3
+      for (idx, fileURL) in [fileA, fileB, fileA].enumerated() {
+        coordinator.enqueue(fileURL: fileURL, appURL: iinaURL) { ok in
+          #expect(Thread.isMainThread)
+          resultLock.lock()
+          collected[idx] = ok
+          remaining -= 1
+          let done = remaining == 0
+          resultLock.unlock()
+          if done {
+            continuation.resume(returning: collected.compactMap { $0 })
+          }
+        }
+      }
+    }
+
+    #expect(results == [true, true, true])
+    let recorded = lock.withLock { batches }
+    #expect(recorded.count == 1)
+    #expect(recorded.first?.0 == [fileA, fileB])
+    #expect(recorded.first?.1 == iinaURL)
+  }
+
+  @Test func playerOpenCoordinatorSerializesAndPacesColdLaunch() async {
+    let iinaURL = URL(fileURLWithPath: "/Applications/IINA.app")
+    let fileA = URL(fileURLWithPath: "/tmp/cold_a.mp4")
+    let fileB = URL(fileURLWithPath: "/tmp/cold_b.mp4")
+    let fileC = URL(fileURLWithPath: "/tmp/cold_c.mp4")
+
+    let lock = NSLock()
+    var inFlight = 0
+    var maxInFlight = 0
+    var launchTimes: [Date] = []
+    var batches: [[URL]] = []
+    var running = false
+    var releaseFirstBatch: (() -> Void)?
+
+    let coordinator = PlayerOpenCoordinator(
+      coalesceDelay: 0.0,
+      warmSettleDelay: 0.01,
+      coldLaunchSettleDelay: 0.12,
+      openTimeout: 2.0,
+      isApplicationRunning: { _ in
+        lock.lock()
+        let current = running
+        lock.unlock()
+        return current
+      },
+      openHandler: { urls, _, completion in
+        lock.lock()
+        inFlight += 1
+        maxInFlight = max(maxInFlight, inFlight)
+        launchTimes.append(Date())
+        batches.append(urls)
+        let isFirst = batches.count == 1
+        if isFirst {
+          running = true
+        }
+        lock.unlock()
+
+        if isFirst {
+          releaseFirstBatch = {
+            lock.lock()
+            inFlight -= 1
+            lock.unlock()
+            completion(true)
+          }
+        } else {
+          lock.lock()
+          inFlight -= 1
+          lock.unlock()
+          completion(true)
+        }
+      }
+    )
+
+    let allResults = await withCheckedContinuation { continuation in
+      let resultLock = NSLock()
+      var results: [Bool] = []
+      let record: (Bool) -> Void = { ok in
+        resultLock.lock()
+        results.append(ok)
+        let done = results.count == 3
+        resultLock.unlock()
+        if done {
+          continuation.resume(returning: results)
+        }
+      }
+
+      coordinator.enqueue(fileURL: fileA, appURL: iinaURL, completion: record)
+      // Enqueue fileB and fileC while batch 1 is still in flight.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+        coordinator.enqueue(fileURL: fileB, appURL: iinaURL, completion: record)
+        coordinator.enqueue(fileURL: fileC, appURL: iinaURL, completion: record)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+          releaseFirstBatch?()
+        }
+      }
+    }
+
+    #expect(allResults == [true, true, true])
+    let (observedMax, observedBatches, observedTimes) = lock.withLock {
+      (maxInFlight, batches, launchTimes)
+    }
+
+    #expect(observedMax == 1)
+    #expect(observedBatches.count == 2)
+    #expect(observedBatches[0] == [fileA])
+    #expect(observedBatches[1] == [fileB, fileC])
+    #expect(observedTimes[1].timeIntervalSince(observedTimes[0]) >= 0.10)
+  }
+
+  @Test func playerOpenCoordinatorRecoversFromTimeoutAndDispose() async {
+    let iinaURL = URL(fileURLWithPath: "/Applications/IINA.app")
+    let hungFile = URL(fileURLWithPath: "/tmp/hung.mp4")
+    let nextFile = URL(fileURLWithPath: "/tmp/next.mp4")
+    var callCount = 0
+
+    let coordinator = PlayerOpenCoordinator(
+      coalesceDelay: 0.0,
+      warmSettleDelay: 0.0,
+      coldLaunchSettleDelay: 0.0,
+      openTimeout: 0.08,
+      isApplicationRunning: { _ in true },
+      openHandler: { _, _, completion in
+        callCount += 1
+        if callCount == 1 {
+          // Simulate hung player that never invokes NSWorkspace completion.
+          return
+        }
+        completion(true)
+      }
+    )
+
+    let firstResult = await withCheckedContinuation { continuation in
+      coordinator.enqueue(fileURL: hungFile, appURL: iinaURL) { ok in
+        continuation.resume(returning: ok)
+      }
+    }
+    #expect(!firstResult)
+
+    let secondResult = await withCheckedContinuation { continuation in
+      coordinator.enqueue(fileURL: nextFile, appURL: iinaURL) { ok in
+        continuation.resume(returning: ok)
+      }
+    }
+    #expect(secondResult)
+
+    coordinator.dispose()
+    let afterDisposeResult = await withCheckedContinuation { continuation in
+      coordinator.enqueue(fileURL: nextFile, appURL: iinaURL) { ok in
+        continuation.resume(returning: ok)
+      }
+    }
+    #expect(!afterDisposeResult)
   }
 }

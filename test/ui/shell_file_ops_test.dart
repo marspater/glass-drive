@@ -391,8 +391,27 @@ void main() {
     expect(find.byKey(const Key('conflict_dialog')), findsOneWidget);
     await tester.tap(find.byKey(const Key('conflict_replace')));
     await tester.pumpAndSettle();
-    expect(await answer, (action: ConflictAction.replace, applyToAll: false));
+    final replace = await answer;
+    expect(replace?.action, ConflictAction.replace);
+    expect(replace?.applyToAll, isFalse);
     expect(find.byKey(const Key('conflict_dialog')), findsNothing);
+
+    // Rename: the typed name reaches the resolver, for this item only.
+    answer = c.resolveConflict(conflict);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('conflict_apply_all')));
+    await tester.tap(find.byKey(const Key('conflict_rename_toggle')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('conflict_rename_field')),
+      'Sunrise.mov',
+    );
+    await tester.tap(find.byKey(const Key('conflict_rename_submit')));
+    await tester.pumpAndSettle();
+    final rename = await answer;
+    expect(rename?.action, ConflictAction.rename);
+    expect(rename?.customName, 'Sunrise.mov');
+    expect(rename?.applyToAll, isFalse);
 
     answer = c.resolveConflict(conflict);
     await tester.pumpAndSettle();

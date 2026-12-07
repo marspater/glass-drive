@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -662,15 +663,30 @@ class GlassPill extends StatelessWidget {
               tint?.withValues(alpha: hovered ? 0.6 : 0.4) ??
               (hovered ? palette.strongHairline : palette.hairlineBorder);
         }
+        final alphaScale = disabled ? GlassControl.disabledOpacity : 1.0;
+        final scaledFill = fill.withValues(alpha: fill.a * alphaScale);
+        final scaledBorder = border.withValues(alpha: border.a * alphaScale);
+        final scaledForeground = foreground.withValues(
+          alpha: foreground.a * alphaScale,
+        );
+        final scaledIconColor = iconColor.withValues(
+          alpha: iconColor.a * alphaScale,
+        );
         final ShapeBorder shape = radius >= GlassRadii.pill
             ? StadiumBorder(
-                side: BorderSide(color: border, width: GlassControl.hairline),
+                side: BorderSide(
+                  color: scaledBorder,
+                  width: GlassControl.hairline,
+                ),
               )
             : RoundedSuperellipseBorder(
                 borderRadius: BorderRadius.circular(radius),
-                side: BorderSide(color: border, width: GlassControl.hairline),
+                side: BorderSide(
+                  color: scaledBorder,
+                  width: GlassControl.hairline,
+                ),
               );
-        final body = AnimatedContainer(
+        return AnimatedContainer(
           duration: reduced ? Duration.zero : GlassMotion.fast,
           curve: GlassMotion.standard,
           constraints: BoxConstraints(
@@ -688,14 +704,14 @@ class GlassPill extends StatelessWidget {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: <Color>[
-                _lit(fill, prominent ? 0.20 : 0.07),
-                fill,
-                _lit(fill, prominent ? -0.12 : -0.05),
+                _lit(scaledFill, prominent ? 0.20 : 0.07),
+                scaledFill,
+                _lit(scaledFill, prominent ? -0.12 : -0.05),
               ],
               stops: const <double>[0.0, 0.5, 1.0],
             ),
             shape: shape,
-            shadows: (prominent && hovered)
+            shadows: (!disabled && prominent && hovered)
                 ? GlassElevation.glow(fillColor)
                 : null,
           ),
@@ -703,18 +719,18 @@ class GlassPill extends StatelessWidget {
             widthFactor: 1,
             heightFactor: 1,
             child: IconTheme.merge(
-              data: IconThemeData(size: iconSize, color: iconColor),
+              data: IconThemeData(size: iconSize, color: scaledIconColor),
               child: DefaultTextStyle.merge(
                 style: chip
                     ? GlassText.caption(
-                        color: foreground,
+                        color: scaledForeground,
                         weight: (isActive || prominent)
                             ? FontWeight.w600
                             : FontWeight.w500,
                         tabular: true,
                       )
                     : GlassText.callout(
-                        color: foreground,
+                        color: scaledForeground,
                         weight: (isActive || prominent)
                             ? FontWeight.w600
                             : FontWeight.w500,
@@ -725,11 +741,6 @@ class GlassPill extends StatelessWidget {
             ),
           ),
         );
-        // Dimmed inside the pressable so its Semantics stays the pill's
-        // outermost node.
-        return disabled
-            ? Opacity(opacity: GlassControl.disabledOpacity, child: body)
-            : body;
       },
     );
   }
@@ -860,90 +871,101 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
         ? 0.0
         : -1.0 + (2.0 * selectedIndex / (options.length - 1));
 
-    final segments = Stack(
-      alignment: Alignment.center,
-      children: <Widget>[
-        // One surface per state, each the full slot: hover never stacks a
-        // second, content-sized capsule inside the selection.
-        Positioned.fill(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              for (var i = 0; i < options.length; i++)
-                Expanded(
-                  child: _hovered == i && i != selectedIndex
-                      ? DecoratedBox(
-                          key: const Key('glass_segment_hover'),
-                          decoration: ShapeDecoration(
-                            color: palette.controlHoverSurface,
-                            shape: RoundedSuperellipseBorder(
-                              borderRadius: BorderRadius.circular(innerRadius),
-                            ),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-            ],
-          ),
-        ),
-        if (selectedIndex >= 0)
+    Widget slot(int i) => MouseRegion(
+      onEnter: (_) => setState(() => _hovered = i),
+      onExit: (_) {
+        if (_hovered == i) setState(() => _hovered = null);
+      },
+      child: GlassPill(
+        key: options[i].key,
+        icon: options[i].icon,
+        label: options[i].label,
+        tooltip: options[i].tooltip,
+        semanticLabel: options[i].semanticLabel,
+        active: i == selectedIndex,
+        activeFill: false,
+        borderless: true,
+        chip: widget.compact,
+        radius: innerRadius,
+        focusNode: _nodes[i],
+        skipTraversal: i != tabStop,
+        onTap: () => widget.onChanged(options[i].value),
+      ),
+    );
+
+    Widget buildSegments({required bool canExpand}) {
+      return Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          // One surface per state, each the full slot: hover never stacks a
+          // second, content-sized capsule inside the selection.
           Positioned.fill(
-            child: AnimatedAlign(
-              // A new key when Reduce Motion flips remounts it at the target,
-              // settling a slide already running.
-              key: ValueKey<bool>(reduced),
-              duration: reduced ? Duration.zero : GlassMotion.slow,
-              // Keep the full-width highlight within the strip at either end.
-              curve: GlassMotion.standard,
-              alignment: Alignment(alignX, 0),
-              child: FractionallySizedBox(
-                widthFactor: 1 / options.length,
-                heightFactor: 1,
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: palette.accentSoft,
-                    shape: RoundedSuperellipseBorder(
-                      borderRadius: BorderRadius.circular(innerRadius),
-                      side: BorderSide(
-                        color: palette.accentBorder,
-                        width: GlassControl.hairline,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (var i = 0; i < options.length; i++)
+                  Expanded(
+                    child: _hovered == i && i != selectedIndex
+                        ? DecoratedBox(
+                            key: const Key('glass_segment_hover'),
+                            decoration: ShapeDecoration(
+                              color: palette.controlHoverSurface,
+                              shape: RoundedSuperellipseBorder(
+                                borderRadius: BorderRadius.circular(
+                                  innerRadius,
+                                ),
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
+          ),
+          if (selectedIndex >= 0)
+            Positioned.fill(
+              child: AnimatedAlign(
+                // A new key when Reduce Motion flips remounts it at the target,
+                // settling a slide already running.
+                key: ValueKey<bool>(reduced),
+                duration: reduced ? Duration.zero : GlassMotion.slow,
+                // Keep the full-width highlight within the strip at either end.
+                curve: GlassMotion.standard,
+                alignment: Alignment(alignX, 0),
+                child: FractionallySizedBox(
+                  widthFactor: 1 / options.length,
+                  heightFactor: 1,
+                  child: DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: palette.accentSoft,
+                      shape: RoundedSuperellipseBorder(
+                        borderRadius: BorderRadius.circular(innerRadius),
+                        side: BorderSide(
+                          color: palette.accentBorder,
+                          width: GlassControl.hairline,
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        Row(
-          children: <Widget>[
-            for (var i = 0; i < options.length; i++)
-              Expanded(
-                child: MouseRegion(
-                  onEnter: (_) => setState(() => _hovered = i),
-                  onExit: (_) {
-                    if (_hovered == i) setState(() => _hovered = null);
-                  },
-                  child: GlassPill(
-                    key: options[i].key,
-                    icon: options[i].icon,
-                    label: options[i].label,
-                    tooltip: options[i].tooltip,
-                    semanticLabel: options[i].semanticLabel,
-                    active: i == selectedIndex,
-                    activeFill: false,
-                    borderless: true,
-                    chip: widget.compact,
-                    radius: innerRadius,
-                    focusNode: _nodes[i],
-                    skipTraversal: i != tabStop,
-                    onTap: () => widget.onChanged(options[i].value),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ],
-    );
+          if (canExpand)
+            Row(
+              children: <Widget>[
+                for (var i = 0; i < options.length; i++)
+                  Expanded(child: slot(i)),
+              ],
+            )
+          else
+            _EqualSlotRow(
+              children: <Widget>[
+                for (var i = 0; i < options.length; i++) slot(i),
+              ],
+            ),
+        ],
+      );
+    }
 
     return Semantics(
       container: true,
@@ -968,13 +990,10 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
               ),
             ),
           ),
-          // Equal slots need a bounded width; without one (or when not
-          // expanding) the widest segment sets the slot.
           child: LayoutBuilder(
-            builder: (context, constraints) =>
-                widget.expand && constraints.maxWidth.isFinite
-                ? segments
-                : IntrinsicWidth(child: segments),
+            builder: (context, constraints) => buildSegments(
+              canExpand: widget.expand && constraints.maxWidth.isFinite,
+            ),
           ),
         ),
       ),
@@ -1091,7 +1110,7 @@ class GlassSwitch extends StatelessWidget {
     final enabled = onChanged != null;
     const thumb = GlassControl.switchHeight - 2 * GlassControl.switchThumbInset;
 
-    final control = GlassPressable(
+    return GlassPressable(
       onTap: enabled ? () => onChanged!(!value) : null,
       disabled: !enabled,
       focusable: focusable,
@@ -1105,12 +1124,21 @@ class GlassSwitch extends StatelessWidget {
       focusRingOutset: GlassControl.focusRingOutset,
       builder: (context, hovered, _) {
         hovered = hovered && enabled;
-        final track = value
+        final alphaScale = enabled ? 1.0 : GlassControl.disabledOpacity;
+        final baseTrack = value
             ? palette.accentFill
             : (hovered ? palette.controlHoverSurface : palette.controlSurface);
-        final border = value
+        final baseBorder = value
             ? palette.accentFill
             : (hovered ? palette.strongHairline : palette.hairlineBorder);
+        final track = baseTrack.withValues(alpha: baseTrack.a * alphaScale);
+        final border = baseBorder.withValues(alpha: baseBorder.a * alphaScale);
+        final thumbColor = palette.onAccent.withValues(
+          alpha: palette.onAccent.a * alphaScale,
+        );
+        final thumbBorder = palette.hairlineBorder.withValues(
+          alpha: palette.hairlineBorder.a * alphaScale,
+        );
         return AnimatedContainer(
           // A new key when Reduce Motion flips remounts track and thumb at
           // their targets, settling a slide already running.
@@ -1132,10 +1160,10 @@ class GlassSwitch extends StatelessWidget {
             alignment: value ? Alignment.centerRight : Alignment.centerLeft,
             child: DecoratedBox(
               decoration: ShapeDecoration(
-                color: palette.onAccent,
+                color: thumbColor,
                 shape: CircleBorder(
                   side: BorderSide(
-                    color: palette.hairlineBorder,
+                    color: thumbBorder,
                     width: GlassControl.hairline,
                   ),
                 ),
@@ -1146,9 +1174,6 @@ class GlassSwitch extends StatelessWidget {
         );
       },
     );
-    return enabled
-        ? control
-        : Opacity(opacity: GlassControl.disabledOpacity, child: control);
   }
 }
 
@@ -1234,7 +1259,14 @@ class GlassDropdown<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final field = GlassFieldBox(
+    final alphaScale = onChanged == null ? GlassControl.disabledOpacity : 1.0;
+    final textColor = palette.textPrimary.withValues(
+      alpha: palette.textPrimary.a * alphaScale,
+    );
+    final iconColor = palette.textSecondary.withValues(
+      alpha: palette.textSecondary.a * alphaScale,
+    );
+    return GlassFieldBox(
       child: MergeSemantics(
         child: Semantics(
           label: semanticLabel,
@@ -1251,21 +1283,17 @@ class GlassDropdown<T> extends StatelessWidget {
               focusColor: Colors.transparent,
               dropdownColor: palette.menuSurface,
               borderRadius: BorderRadius.circular(GlassRadii.menu),
-              style: GlassText.body(color: palette.textPrimary),
+              style: GlassText.body(color: textColor),
               icon: Icon(
                 Icons.unfold_more_rounded,
                 size: GlassControl.pillIcon,
-                color: palette.textSecondary,
+                color: iconColor,
               ),
             ),
           ),
         ),
       ),
     );
-    // DropdownButton keeps the explicit text colour when disabled.
-    return onChanged == null
-        ? Opacity(opacity: GlassControl.disabledOpacity, child: field)
-        : field;
   }
 }
 
@@ -1706,20 +1734,17 @@ class _GlassModalHostState extends State<GlassModalHost> {
                 GlassMotion.springSoft.transform(t),
               )!;
             }
-            // Only the dialog scales (GlassModalScrim reads the scale); the
-            // barrier stays full size, so it blocks the window from the
-            // first frame. A leaving modal takes no pointer or key input.
+            // GlassModalScrim reads both: only the dialog scales and fades. The
+            // barrier stays full size, so it blocks the window from the first
+            // frame, and ramps its blur, which cannot see the window from
+            // inside a fading layer and would pop in at the end.
+            // A leaving modal takes no pointer or key input.
             return _ModalTransitionScope(
               scale: scale,
+              opacity: opacity.clamp(0.0, 1.0),
               child: IgnorePointer(
                 ignoring: exiting,
-                child: ExcludeFocus(
-                  excluding: exiting,
-                  child: Opacity(
-                    opacity: opacity.clamp(0.0, 1.0),
-                    child: child,
-                  ),
-                ),
+                child: ExcludeFocus(excluding: exiting, child: child!),
               ),
             );
           },
@@ -1730,22 +1755,28 @@ class _GlassModalHostState extends State<GlassModalHost> {
   }
 }
 
-/// The dialog scale of the modal transition in [GlassModalHost].
+/// The modal transition in [GlassModalHost]: the dialog's scale, and the
+/// opacity of the dialog and its barrier.
 class _ModalTransitionScope extends InheritedWidget {
-  const _ModalTransitionScope({required this.scale, required super.child});
+  const _ModalTransitionScope({
+    required this.scale,
+    required this.opacity,
+    required super.child,
+  });
 
   final double scale;
+  final double opacity;
 
-  /// 1 outside a [GlassModalHost] (e.g. a scrim pushed as a route).
-  static double scaleOf(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<_ModalTransitionScope>()
-          ?.scale ??
-      1.0;
+  /// Fully shown outside a [GlassModalHost] (e.g. a scrim pushed as a route).
+  static ({double scale, double opacity}) of(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<_ModalTransitionScope>();
+    return (scale: scope?.scale ?? 1.0, opacity: scope?.opacity ?? 1.0);
+  }
 
   @override
   bool updateShouldNotify(_ModalTransitionScope oldWidget) =>
-      oldWidget.scale != scale;
+      oldWidget.scale != scale || oldWidget.opacity != opacity;
 }
 
 /// Blurred modal scrim with `BlockSemantics`, closed-loop `FocusScope`,
@@ -1792,6 +1823,8 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
 
   @override
   Widget build(BuildContext context) {
+    final (:scale, :opacity) = _ModalTransitionScope.of(context);
+    final sigma = GlassControl.scrimBlurSigma * opacity;
     return BlockSemantics(
       // Above the scope, so Escape arrives whether the scope itself or a
       // control inside it holds focus.
@@ -1820,22 +1853,30 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                     onTap: widget.dismissOnBarrierTap ? widget.onDismiss : null,
                     child: ClipRect(
                       child: BackdropFilter(
+                        enabled: sigma > 0,
                         filter: ui.ImageFilter.blur(
-                          sigmaX: GlassControl.scrimBlurSigma,
-                          sigmaY: GlassControl.scrimBlurSigma,
+                          sigmaX: sigma,
+                          sigmaY: sigma,
                           tileMode: ui.TileMode.clamp,
                         ),
-                        child: const ColoredBox(color: GlassMedia.scrimSoft),
+                        child: ColoredBox(
+                          color: GlassMedia.scrimSoft.withValues(
+                            alpha: GlassMedia.scrimSoft.a * opacity,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
                 Center(
-                  child: Transform.scale(
-                    scale: _ModalTransitionScope.scaleOf(context),
-                    child: Padding(
-                      padding: const EdgeInsets.all(GlassSpace.xl),
-                      child: widget.child,
+                  child: FadeTransition(
+                    opacity: AlwaysStoppedAnimation<double>(opacity),
+                    child: Transform.scale(
+                      scale: scale,
+                      child: Padding(
+                        padding: const EdgeInsets.all(GlassSpace.xl),
+                        child: widget.child,
+                      ),
                     ),
                   ),
                 ),
@@ -2224,4 +2265,70 @@ class _FavoriteBurstPainter extends CustomPainter {
   @override
   bool shouldRepaint(_FavoriteBurstPainter old) =>
       old.progress != progress || old.color != color;
+}
+
+class _EqualSlotRow extends MultiChildRenderObjectWidget {
+  const _EqualSlotRow({required super.children});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderEqualSlotRow();
+}
+
+class _EqualSlotParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderEqualSlotRow extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _EqualSlotParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _EqualSlotParentData> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _EqualSlotParentData) {
+      child.parentData = _EqualSlotParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    if (childCount == 0) {
+      size = constraints.smallest;
+      return;
+    }
+    final loose = BoxConstraints(maxHeight: constraints.maxHeight);
+    var maxSlotWidth = 0.0;
+    var maxHeight = 0.0;
+    var child = firstChild;
+    while (child != null) {
+      child.layout(loose, parentUsesSize: true);
+      maxSlotWidth = math.max(maxSlotWidth, child.size.width);
+      maxHeight = math.max(maxHeight, child.size.height);
+      child = childAfter(child);
+    }
+    if (constraints.maxWidth.isFinite) {
+      maxSlotWidth = math.min(maxSlotWidth, constraints.maxWidth / childCount);
+    }
+    final slotConstraints = BoxConstraints.tightFor(
+      width: maxSlotWidth,
+      height: maxHeight,
+    );
+    var x = 0.0;
+    child = firstChild;
+    while (child != null) {
+      child.layout(slotConstraints, parentUsesSize: true);
+      final parentData = child.parentData! as _EqualSlotParentData;
+      parentData.offset = Offset(x, 0);
+      x += maxSlotWidth;
+      child = childAfter(child);
+    }
+    size = constraints.constrain(Size(maxSlotWidth * childCount, maxHeight));
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    defaultPaint(context, offset);
+  }
 }

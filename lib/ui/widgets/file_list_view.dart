@@ -607,9 +607,8 @@ class _RowState extends State<_Row> {
         child: Listener(
           onPointerDown: _pointerDown,
           onPointerMove: _pointerMove,
-          child: MouseRegion(
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() => _hovered = false),
+          child: ScrollHoverRegion(
+            onHoverChanged: (hovered) => setState(() => _hovered = hovered),
             child: GestureDetector(
               key: Key('list_row_${f.id}'),
               behavior: HitTestBehavior.opaque,

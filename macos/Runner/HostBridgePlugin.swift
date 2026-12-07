@@ -79,6 +79,73 @@ final class MenuSelectionTarget: NSObject {
   }
 }
 
+final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
+  private weak var window: NSWindow?
+  private var eventSink: FlutterEventSink?
+  private var becomeKeyObserver: NSObjectProtocol?
+  private var resignKeyObserver: NSObjectProtocol?
+
+  init(window: NSWindow?) {
+    self.window = window
+    super.init()
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    removeObservers()
+    self.eventSink = events
+    let center = NotificationCenter.default
+    becomeKeyObserver = center.addObserver(
+      forName: NSWindow.didBecomeKeyNotification,
+      object: window,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.eventSink?(true)
+      }
+    }
+    resignKeyObserver = center.addObserver(
+      forName: NSWindow.didResignKeyNotification,
+      object: window,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.eventSink?(false)
+      }
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.eventSink?(self.window?.isKeyWindow ?? true)
+    }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    dispose()
+    return nil
+  }
+
+  func dispose() {
+    removeObservers()
+    eventSink = nil
+  }
+
+  private func removeObservers() {
+    let center = NotificationCenter.default
+    if let observer = becomeKeyObserver {
+      center.removeObserver(observer)
+      becomeKeyObserver = nil
+    }
+    if let observer = resignKeyObserver {
+      center.removeObserver(observer)
+      resignKeyObserver = nil
+    }
+  }
+
+  deinit {
+    dispose()
+  }
+}
+
 final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
   private let useDisplayP3: Bool
   private var eventSink: FlutterEventSink?
@@ -185,18 +252,264 @@ final class ThumbnailVideoLanes {
   }
 }
 
+/// Serializes and coalesces `NSWorkspace.shared.open` calls for external media
+/// players (such as IINA) so concurrent `odoc` AppleEvents cannot deadlock the
+/// target player's main thread during cold launch or simultaneous opens.
+final class PlayerOpenCoordinator {
+  typealias OpenHandler = (
+    _ urls: [URL],
+    _ appURL: URL?,
+    _ completion: @escaping (Bool) -> Void
+  ) -> Void
+  typealias RunningCheck = (_ appURL: URL) -> Bool
+
+  private struct PendingRequest {
+    let fileURL: URL
+    let appURL: URL?
+    let completion: (Bool) -> Void
+  }
+
+  private let lock = NSLock()
+  private let queue = DispatchQueue(label: "com.driveglass.player_open", qos: .userInitiated)
+  private let coalesceDelay: TimeInterval
+  private let warmSettleDelay: TimeInterval
+  private let coldLaunchSettleDelay: TimeInterval
+  private let openTimeout: TimeInterval
+  private let isApplicationRunning: RunningCheck
+  private let openHandler: OpenHandler
+
+  private var pending: [PendingRequest] = []
+  private var isProcessing = false
+  private var coalesceScheduled = false
+  private var isDisposed = false
+
+  init(
+    coalesceDelay: TimeInterval = 0.04,
+    warmSettleDelay: TimeInterval = 0.15,
+    coldLaunchSettleDelay: TimeInterval = 0.6,
+    openTimeout: TimeInterval = 10.0,
+    isApplicationRunning: @escaping RunningCheck = PlayerOpenCoordinator.defaultIsApplicationRunning,
+    openHandler: @escaping OpenHandler = PlayerOpenCoordinator.defaultOpen
+  ) {
+    self.coalesceDelay = max(0, coalesceDelay)
+    self.warmSettleDelay = max(0, warmSettleDelay)
+    self.coldLaunchSettleDelay = max(0, coldLaunchSettleDelay)
+    self.openTimeout = max(0.05, openTimeout)
+    self.isApplicationRunning = isApplicationRunning
+    self.openHandler = openHandler
+  }
+
+  func enqueue(
+    fileURL: URL,
+    appURL: URL?,
+    completion: @escaping (Bool) -> Void
+  ) {
+    lock.lock()
+    if isDisposed {
+      lock.unlock()
+      DispatchQueue.main.async { completion(false) }
+      return
+    }
+    pending.append(PendingRequest(fileURL: fileURL, appURL: appURL, completion: completion))
+    let shouldSchedule = !isProcessing && !coalesceScheduled
+    if shouldSchedule {
+      coalesceScheduled = true
+    }
+    lock.unlock()
+
+    guard shouldSchedule else { return }
+    if coalesceDelay > 0 {
+      queue.asyncAfter(deadline: .now() + coalesceDelay) { [weak self] in
+        self?.drainNextBatch()
+      }
+    } else {
+      queue.async { [weak self] in
+        self?.drainNextBatch()
+      }
+    }
+  }
+
+  func dispose() {
+    lock.lock()
+    guard !isDisposed else {
+      lock.unlock()
+      return
+    }
+    isDisposed = true
+    let remaining = pending
+    pending.removeAll()
+    lock.unlock()
+
+    guard !remaining.isEmpty else { return }
+    DispatchQueue.main.async {
+      for request in remaining {
+        request.completion(false)
+      }
+    }
+  }
+
+  private func drainNextBatch() {
+    lock.lock()
+    coalesceScheduled = false
+    if isDisposed {
+      let remaining = pending
+      pending.removeAll()
+      lock.unlock()
+      if !remaining.isEmpty {
+        DispatchQueue.main.async {
+          for request in remaining {
+            request.completion(false)
+          }
+        }
+      }
+      return
+    }
+    guard !isProcessing, !pending.isEmpty else {
+      lock.unlock()
+      return
+    }
+    isProcessing = true
+
+    let targetAppKey = pending[0].appURL?.standardizedFileURL
+    var splitIndex = 1
+    while splitIndex < pending.count,
+          pending[splitIndex].appURL?.standardizedFileURL == targetAppKey {
+      splitIndex += 1
+    }
+    let batch = Array(pending[..<splitIndex])
+    pending.removeFirst(splitIndex)
+    lock.unlock()
+
+    var seenPaths = Set<String>()
+    var uniqueURLs: [URL] = []
+    uniqueURLs.reserveCapacity(batch.count)
+    for request in batch {
+      let standardizedPath = request.fileURL.standardizedFileURL.path
+      if seenPaths.insert(standardizedPath).inserted {
+        uniqueURLs.append(request.fileURL)
+      }
+    }
+
+    let appURL = batch[0].appURL
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else {
+        for request in batch {
+          request.completion(false)
+        }
+        return
+      }
+      let wasRunning = appURL.map { self.isApplicationRunning($0) } ?? true
+      let stateLock = NSLock()
+      var finished = false
+      var timeoutWorkItem: DispatchWorkItem?
+
+      let finishBatch: (Bool) -> Void = { [weak self] success in
+        stateLock.lock()
+        guard !finished else {
+          stateLock.unlock()
+          return
+        }
+        finished = true
+        let timer = timeoutWorkItem
+        timeoutWorkItem = nil
+        stateLock.unlock()
+        timer?.cancel()
+
+        DispatchQueue.main.async {
+          for request in batch {
+            request.completion(success)
+          }
+        }
+
+        guard let self = self else { return }
+        let settleDelay = (!success || wasRunning) ? self.warmSettleDelay : self.coldLaunchSettleDelay
+        let finishProcessing = { [weak self] in
+          guard let self = self else { return }
+          self.lock.lock()
+          self.isProcessing = false
+          let hasMore = !self.pending.isEmpty && !self.isDisposed
+          self.lock.unlock()
+          if hasMore {
+            self.drainNextBatch()
+          }
+        }
+        if settleDelay > 0 {
+          self.queue.asyncAfter(deadline: .now() + settleDelay, execute: finishProcessing)
+        } else {
+          self.queue.async(execute: finishProcessing)
+        }
+      }
+
+      let timer = DispatchWorkItem {
+        NSLog(
+          "Glass Drive: openInPlayer timed out after %.1fs for %@",
+          self.openTimeout,
+          appURL?.path ?? "default handler"
+        )
+        finishBatch(false)
+      }
+      stateLock.lock()
+      if !finished {
+        timeoutWorkItem = timer
+      }
+      stateLock.unlock()
+      self.queue.asyncAfter(deadline: .now() + self.openTimeout, execute: timer)
+
+      self.openHandler(uniqueURLs, appURL) { success in
+        finishBatch(success)
+      }
+    }
+  }
+
+  private static func defaultIsApplicationRunning(at appURL: URL) -> Bool {
+    let targetPath = appURL.standardizedFileURL.path
+    if let bundleId = Bundle(url: appURL)?.bundleIdentifier,
+       !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty {
+      return true
+    }
+    return NSWorkspace.shared.runningApplications.contains { app in
+      app.bundleURL?.standardizedFileURL.path == targetPath
+    }
+  }
+
+  private static func defaultOpen(
+    urls: [URL],
+    appURL: URL?,
+    completion: @escaping (Bool) -> Void
+  ) {
+    guard let firstURL = urls.first else {
+      completion(false)
+      return
+    }
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = true
+    if let resolvedAppURL = appURL ?? NSWorkspace.shared.urlForApplication(toOpen: firstURL) {
+      NSWorkspace.shared.open(urls, withApplicationAt: resolvedAppURL, configuration: config) { app, error in
+        completion(error == nil && app != nil)
+      }
+    } else {
+      NSWorkspace.shared.open(firstURL, configuration: config) { app, error in
+        completion(error == nil && app != nil)
+      }
+    }
+  }
+}
+
 final class HostBridgePlugin: NSObject {
   static let methodChannelName = "drive_glass/host_bridge"
   static let accentEventChannelName = "drive_glass/accent_color"
   static let accentP3EventChannelName = "drive_glass/accent_color_p3"
+  static let windowActiveEventChannelName = "drive_glass/window_active"
   static let glassViewType = "drive_glass/glass_surface"
 
   private weak var window: NSWindow?
   private let methodChannel: FlutterMethodChannel
   private let accentEventChannel: FlutterEventChannel
   private let accentP3EventChannel: FlutterEventChannel
+  private let windowActiveEventChannel: FlutterEventChannel
   private let accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
   private let accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
+  private let windowActiveStreamHandler: WindowActiveStreamHandler
   let quickLookController = QuickLookPreviewController()
   static func makeLane(_ name: String, width: Int) -> OperationQueue {
     let queue = OperationQueue()
@@ -208,6 +521,7 @@ final class HostBridgePlugin: NSObject {
   let thumbnailQueue = ThumbnailVideoLanes(name: "com.driveglass.thumbnail_quality")
   let frameExtractQueue = ThumbnailVideoLanes(name: "com.driveglass.thumbnail_extract")
   let scoreQueue = makeLane("com.driveglass.thumbnail_score", width: 2)
+  let playerOpenCoordinator = PlayerOpenCoordinator()
   private var isDisposed = false
 
   init(registrar: any FlutterPluginRegistrar, window: NSWindow) {
@@ -224,11 +538,17 @@ final class HostBridgePlugin: NSObject {
       name: Self.accentP3EventChannelName,
       binaryMessenger: registrar.messenger
     )
+    self.windowActiveEventChannel = FlutterEventChannel(
+      name: Self.windowActiveEventChannelName,
+      binaryMessenger: registrar.messenger
+    )
+    self.windowActiveStreamHandler = WindowActiveStreamHandler(window: window)
     super.init()
 
     registrar.register(DriveGlassSurfaceFactory(), withId: Self.glassViewType)
     accentEventChannel.setStreamHandler(accentStreamHandler)
     accentP3EventChannel.setStreamHandler(accentP3StreamHandler)
+    windowActiveEventChannel.setStreamHandler(windowActiveStreamHandler)
     methodChannel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
     }
@@ -244,11 +564,14 @@ final class HostBridgePlugin: NSObject {
     thumbnailQueue.cancelAllOperations()
     frameExtractQueue.cancelAllOperations()
     scoreQueue.cancelAllOperations()
+    playerOpenCoordinator.dispose()
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
     accentP3EventChannel.setStreamHandler(nil)
+    windowActiveEventChannel.setStreamHandler(nil)
     accentStreamHandler.dispose()
     accentP3StreamHandler.dispose()
+    windowActiveStreamHandler.dispose()
     quickLookController.updatePreviewURLs([], initialIndex: 0)
     if QLPreviewPanel.sharedPreviewPanelExists(),
        let panel = QLPreviewPanel.shared() {
@@ -635,11 +958,20 @@ final class HostBridgePlugin: NSObject {
         result(FlutterError(code: "INVALID_ARGS", message: "Missing path", details: nil))
         return
       }
-      scoreQueue.addOperation {
-        let scored = ThumbnailQuality.scoreThumbnail(atPath: path).toDictionary()
-        DispatchQueue.main.async {
-          result(scored)
+      let score = { [scoreQueue] in
+        scoreQueue.addOperation {
+          let scored = ThumbnailQuality.scoreThumbnail(atPath: path).toDictionary()
+          DispatchQueue.main.async {
+            result(scored)
+          }
         }
+      }
+      // A background scan stores its score for good, so it waits for the
+      // intro check, outside the queue that user requests share.
+      if args["waitForTextModel"] as? Bool ?? false {
+        ThumbnailQuality.loadTextModel(then: score)
+      } else {
+        score()
       }
 
     case "sampleVideoFrames":
@@ -694,17 +1026,338 @@ final class HostBridgePlugin: NSObject {
         }
       }
 
+    case "isWindowActive":
+      DispatchQueue.main.async { [weak self] in
+        result(self?.window?.isKeyWindow ?? true)
+      }
+
+    case "closeWindow":
+      DispatchQueue.main.async { [weak self] in
+        guard let window = self?.window else {
+          result(nil)
+          return
+        }
+        window.performClose(nil)
+        result(nil)
+      }
+
+    case "atomicWriteBytes":
+      guard
+        let args = call.arguments as? [String: Any],
+        let destinationPath = args["destinationPath"] as? String,
+        let typedData = args["bytes"] as? FlutterStandardTypedData,
+        !destinationPath.isEmpty
+      else {
+        result(false)
+        return
+      }
+      let trashExisting = (args["trashExisting"] as? Bool) ?? false
+      let data = typedData.data
+      DispatchQueue.global(qos: .userInitiated).async {
+        let ok = Self.atomicWriteBytes(data, to: destinationPath, trashExisting: trashExisting)
+        DispatchQueue.main.async { result(ok) }
+      }
+
+    case "recoverableReplace":
+      guard
+        let args = call.arguments as? [String: Any],
+        let sourcePath = args["sourcePath"] as? String,
+        let destinationPath = args["destinationPath"] as? String,
+        !sourcePath.isEmpty,
+        !destinationPath.isEmpty
+      else {
+        result(ReplaceOutcome.failed.rawValue)
+        return
+      }
+      let moveSource = (args["moveSource"] as? Bool) ?? false
+      DispatchQueue.global(qos: .userInitiated).async {
+        let outcome = Self.recoverableReplace(
+          sourcePath: sourcePath,
+          destinationPath: destinationPath,
+          moveSource: moveSource
+        )
+        DispatchQueue.main.async { result(outcome.rawValue) }
+      }
+
+    case "inspectPathCapabilities":
+      guard
+        let args = call.arguments as? [String: Any],
+        let destinationPath = args["destinationPath"] as? String,
+        !destinationPath.isEmpty
+      else {
+        result([
+          "exists": false,
+          "isWritable": false,
+          "isCaseSensitiveVolume": false,
+          "hasCaseOnlyCollision": false,
+        ])
+        return
+      }
+      DispatchQueue.global(qos: .userInitiated).async {
+        let info = Self.inspectPathCapabilities(atPath: destinationPath)
+        DispatchQueue.main.async { result(info) }
+      }
+
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  func notifyFilesDropped(_ filePaths: [String]) {
+  func notifyFilesDropped(_ filePaths: [String], operation: String = "copy") {
     guard !isDisposed, !filePaths.isEmpty else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self = self, !self.isDisposed else { return }
-      self.methodChannel.invokeMethod("onFilesDropped", arguments: filePaths)
+      self.methodChannel.invokeMethod(
+        "onFilesDropped",
+        arguments: [
+          "filePaths": filePaths,
+          "operation": operation,
+        ]
+      )
     }
+  }
+
+  // MARK: - Safety Rails & Filesystem Helpers
+
+  static func atomicWriteBytes(
+    _ data: Data,
+    to destinationPath: String,
+    trashExisting: Bool
+  ) -> Bool {
+    let fm = FileManager.default
+    let destURL = URL(fileURLWithPath: destinationPath)
+    let parentURL = destURL.deletingLastPathComponent()
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: parentURL.path, isDirectory: &isDir), isDir.boolValue else {
+      return false
+    }
+
+    let tempURL = parentURL.appendingPathComponent(
+      ".\(destURL.lastPathComponent).tmp.\(UUID().uuidString)"
+    )
+    let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode_t(0o644))
+    guard fd >= 0 else { return false }
+
+    var wroteAll = false
+    defer {
+      if !wroteAll {
+        do {
+          try fm.removeItem(at: tempURL)
+        } catch {
+          NSLog("Glass Drive: atomicWriteBytes cleanup failed for %@: %@", tempURL.path, error.localizedDescription)
+        }
+      }
+    }
+
+    let writeSucceeded = data.withUnsafeBytes { rawBuffer -> Bool in
+      guard let baseAddress = rawBuffer.baseAddress else { return true }
+      var remaining = rawBuffer.count
+      var offset = 0
+      while remaining > 0 {
+        let written = Darwin.write(fd, baseAddress.advanced(by: offset), remaining)
+        if written < 0 {
+          if errno == EINTR { continue }
+          return false
+        }
+        remaining -= written
+        offset += written
+      }
+      return true
+    }
+
+    let syncSucceeded = writeSucceeded && (Darwin.fsync(fd) == 0)
+    let closeSucceeded = Darwin.close(fd) == 0
+    guard writeSucceeded && syncSucceeded && closeSucceeded else {
+      return false
+    }
+
+    if trashExisting && fm.fileExists(atPath: destinationPath) {
+      do {
+        try fm.trashItem(at: destURL, resultingItemURL: nil)
+      } catch {
+        NSLog("Glass Drive: atomicWriteBytes trashItem failed for %@: %@", destinationPath, error.localizedDescription)
+        return false
+      }
+    }
+
+    guard Darwin.rename(tempURL.path, destURL.path) == 0 else {
+      return false
+    }
+    wroteAll = true
+    return true
+  }
+
+  /// Sent to Dart by name.
+  enum ReplaceOutcome: String {
+    /// The destination does not hold the new content. What it held is still
+    /// there, or in the Trash if the final rename failed.
+    case failed
+    case replaced
+    /// The destination holds the new content, but the source of a move could
+    /// not be removed.
+    case replacedSourceKept
+  }
+
+  static func recoverableReplace(
+    sourcePath: String,
+    destinationPath: String,
+    moveSource: Bool,
+    sync: (Int32) -> Int32 = { Darwin.fsync($0) }
+  ) -> ReplaceOutcome {
+    let fm = FileManager.default
+    guard sourcePath != destinationPath, fm.fileExists(atPath: sourcePath) else {
+      return .failed
+    }
+    let sourceURL = URL(fileURLWithPath: sourcePath)
+    let destURL = URL(fileURLWithPath: destinationPath)
+    let parentURL = destURL.deletingLastPathComponent()
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: parentURL.path, isDirectory: &isDir), isDir.boolValue else {
+      return .failed
+    }
+
+    let tempURL = parentURL.appendingPathComponent(
+      ".\(destURL.lastPathComponent).tmp.\(UUID().uuidString)"
+    )
+    var committed = false
+    defer {
+      if !committed && fm.fileExists(atPath: tempURL.path) {
+        do {
+          try fm.removeItem(at: tempURL)
+        } catch {
+          NSLog("Glass Drive: recoverableReplace cleanup failed for %@: %@", tempURL.path, error.localizedDescription)
+        }
+      }
+    }
+
+    do {
+      try fm.copyItem(at: sourceURL, to: tempURL)
+    } catch {
+      NSLog("Glass Drive: recoverableReplace copyItem failed: %@", error.localizedDescription)
+      return .failed
+    }
+
+    // The copy must be on disk before the destination goes to the Trash.
+    let fd = Darwin.open(tempURL.path, O_RDONLY | O_CLOEXEC)
+    guard fd >= 0 else {
+      NSLog("Glass Drive: recoverableReplace open failed for %@: errno %d", tempURL.path, errno)
+      return .failed
+    }
+    let synced = sync(fd) == 0
+    let syncErrno = errno
+    let closed = Darwin.close(fd) == 0
+    guard synced && closed else {
+      NSLog("Glass Drive: recoverableReplace flush failed for %@: errno %d", tempURL.path, synced ? errno : syncErrno)
+      return .failed
+    }
+
+    if fm.fileExists(atPath: destinationPath) {
+      do {
+        try fm.trashItem(at: destURL, resultingItemURL: nil)
+      } catch {
+        NSLog("Glass Drive: recoverableReplace trashItem failed for %@: %@", destinationPath, error.localizedDescription)
+        return .failed
+      }
+    }
+
+    guard Darwin.rename(tempURL.path, destURL.path) == 0 else {
+      return .failed
+    }
+    committed = true
+
+    if moveSource {
+      do {
+        try fm.removeItem(at: sourceURL)
+      } catch {
+        NSLog("Glass Drive: recoverableReplace removeItem failed for %@: %@", sourcePath, error.localizedDescription)
+        return .replacedSourceKept
+      }
+    }
+    return .replaced
+  }
+
+  static func inspectPathCapabilities(atPath destinationPath: String) -> [String: Any] {
+    let fm = FileManager.default
+    let targetURL = URL(fileURLWithPath: destinationPath)
+    let parentURL = targetURL.deletingLastPathComponent()
+    let targetName = targetURL.lastPathComponent
+    let exists = fm.fileExists(atPath: destinationPath)
+
+    var existingAncestor = parentURL
+    while !fm.fileExists(atPath: existingAncestor.path) {
+      let next = existingAncestor.deletingLastPathComponent()
+      if next.path == existingAncestor.path { break }
+      existingAncestor = next
+    }
+
+    func isImmutable(_ url: URL) -> Bool {
+      do {
+        let values = try url.resourceValues(forKeys: [.isUserImmutableKey, .isSystemImmutableKey])
+        return (values.isUserImmutable == true) || (values.isSystemImmutable == true)
+      } catch {
+        NSLog("Glass Drive: inspectPathCapabilities immutable check failed for %@: %@", url.path, error.localizedDescription)
+        return false
+      }
+    }
+
+    let isWritable: Bool
+    if exists {
+      isWritable = fm.isWritableFile(atPath: destinationPath) && !isImmutable(targetURL)
+    } else {
+      isWritable = fm.isWritableFile(atPath: existingAncestor.path) && !isImmutable(existingAncestor)
+    }
+
+    var volumeValues: URLResourceValues?
+    do {
+      volumeValues = try existingAncestor.resourceValues(forKeys: [
+        .volumeSupportsCaseSensitiveNamesKey,
+        .volumeAvailableCapacityForImportantUsageKey,
+        .volumeAvailableCapacityKey,
+      ])
+    } catch {
+      NSLog("Glass Drive: inspectPathCapabilities volume resourceValues failed for %@: %@", existingAncestor.path, error.localizedDescription)
+    }
+    let isCaseSensitiveVolume = volumeValues?.volumeSupportsCaseSensitiveNames ?? false
+
+    var hasCaseOnlyCollision = false
+    var collidingName: String?
+    if !targetName.isEmpty, fm.fileExists(atPath: parentURL.path) {
+      do {
+        let entries = try fm.contentsOfDirectory(atPath: parentURL.path)
+        for entry in entries where entry != targetName {
+          if entry.caseInsensitiveCompare(targetName) == .orderedSame {
+            hasCaseOnlyCollision = true
+            collidingName = entry
+            break
+          }
+        }
+      } catch {
+        NSLog("Glass Drive: inspectPathCapabilities contentsOfDirectory failed for %@: %@", parentURL.path, error.localizedDescription)
+      }
+    }
+
+    let availableBytes: Int64?
+    if let important = volumeValues?.volumeAvailableCapacityForImportantUsage, important > 0 {
+      availableBytes = important
+    } else if let standard = volumeValues?.volumeAvailableCapacity {
+      availableBytes = Int64(standard)
+    } else {
+      availableBytes = nil
+    }
+
+    var payload: [String: Any] = [
+      "exists": exists,
+      "isWritable": isWritable,
+      "isCaseSensitiveVolume": isCaseSensitiveVolume,
+      "hasCaseOnlyCollision": hasCaseOnlyCollision,
+    ]
+    if let collidingName {
+      payload["collidingName"] = collidingName
+    }
+    if let availableBytes {
+      payload["availableBytes"] = NSNumber(value: availableBytes)
+    }
+    return payload
   }
 
   private func presentQuickLook(
@@ -869,27 +1522,25 @@ final class HostBridgePlugin: NSObject {
     alreadyVerified: Bool = false,
     result: @escaping FlutterResult
   ) {
-    let launchWithApp: (URL?) -> Void = { appURL in
-      guard let appURL = appURL else {
-        result(false)
-        return
-      }
-      let fileURL = URL(fileURLWithPath: filePath)
-      let config = NSWorkspace.OpenConfiguration()
-      config.activates = true
-      NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { app, error in
-        DispatchQueue.main.async {
-          result(error == nil && app != nil)
-        }
-      }
-    }
     // Both checks stat the disk, so neither may run on main. A caller that
     // already verified the file skips the second, NFS-bound, stat.
-    DispatchQueue.global(qos: .userInitiated).async {
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(false) }
+        return
+      }
       let appURL = alreadyVerified || FileManager.default.fileExists(atPath: filePath)
         ? Self.resolveExistingApplicationURL(atPath: appPath)
         : nil
-      DispatchQueue.main.async { launchWithApp(appURL) }
+      guard let appURL = appURL else {
+        DispatchQueue.main.async { result(false) }
+        return
+      }
+      self.playerOpenCoordinator.enqueue(
+        fileURL: URL(fileURLWithPath: filePath),
+        appURL: appURL,
+        completion: result
+      )
     }
   }
 
@@ -902,33 +1553,48 @@ final class HostBridgePlugin: NSObject {
     openWithApps: [[String: Any]],
     result: @escaping FlutterResult
   ) {
-    DispatchQueue.main.async { [weak self] in
-      guard let self = self,
-            let window = self.window,
-            let contentView = window.contentView else {
-        result(nil)
-        return
+    let showMenu: (Set<String>) -> Void = { [weak self] existingAppPaths in
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self,
+              let window = self.window,
+              let contentView = window.contentView else {
+          result(nil)
+          return
+        }
+        let target = MenuSelectionTarget()
+        let menu = Self.buildContextMenu(
+          items: items,
+          openWithApps: openWithApps,
+          target: target,
+          existingAppPaths: existingAppPaths
+        )
+        let localY = contentView.isFlipped ? CGFloat(y) : (contentView.bounds.height - CGFloat(y))
+        let location = NSPoint(x: CGFloat(x), y: localY)
+        let didSelect = withExtendedLifetime(target) {
+          menu.popUp(positioning: nil, at: location, in: contentView)
+        }
+        (self.window as? MainFlutterWindow)?.resyncFlutterMouseButtons()
+        result(didSelect ? target.selectedValue : nil)
       }
-      let target = MenuSelectionTarget()
-      let menu = Self.buildContextMenu(
-        items: items,
-        openWithApps: openWithApps,
-        target: target
-      )
-      let localY = contentView.isFlipped ? CGFloat(y) : (contentView.bounds.height - CGFloat(y))
-      let location = NSPoint(x: CGFloat(x), y: localY)
-      let didSelect = withExtendedLifetime(target) {
-        menu.popUp(positioning: nil, at: location, in: contentView)
-      }
-      (self.window as? MainFlutterWindow)?.resyncFlutterMouseButtons()
-      result(didSelect ? target.selectedValue : nil)
+    }
+
+    if openWithApps.isEmpty {
+      showMenu([])
+      return
+    }
+
+    DispatchQueue.global(qos: .userInitiated).async {
+      let appPaths = openWithApps.compactMap { $0["path"] as? String }.filter { !$0.isEmpty }
+      let existingAppPaths = Set(Self.filterExistingPaths(appPaths))
+      showMenu(existingAppPaths)
     }
   }
 
   static func buildContextMenu(
     items: [[String: Any]],
     openWithApps: [[String: Any]],
-    target: MenuSelectionTarget
+    target: MenuSelectionTarget,
+    existingAppPaths: Set<String>? = nil
   ) -> NSMenu {
     let menu = NSMenu()
     menu.autoenablesItems = false
@@ -954,7 +1620,11 @@ final class HostBridgePlugin: NSObject {
           keyEquivalent: ""
         )
         openWithItem.isEnabled = enabled && !openWithApps.isEmpty
-        openWithItem.submenu = buildOpenWithSubmenu(openWithApps: openWithApps, target: target)
+        openWithItem.submenu = buildOpenWithSubmenu(
+          openWithApps: openWithApps,
+          target: target,
+          existingAppPaths: existingAppPaths
+        )
         menu.addItem(openWithItem)
         continue
       }
@@ -974,7 +1644,11 @@ final class HostBridgePlugin: NSObject {
     if !attachedOpenWith && !openWithApps.isEmpty {
       let openWithItem = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
       openWithItem.isEnabled = true
-      openWithItem.submenu = buildOpenWithSubmenu(openWithApps: openWithApps, target: target)
+      openWithItem.submenu = buildOpenWithSubmenu(
+        openWithApps: openWithApps,
+        target: target,
+        existingAppPaths: existingAppPaths
+      )
       let insertIndex = menu.items.first.map {
         (($0.representedObject as? String) == "open" || ($0.representedObject as? String) == "play") ? 1 : 0
       } ?? 0
@@ -986,7 +1660,8 @@ final class HostBridgePlugin: NSObject {
 
   private static func buildOpenWithSubmenu(
     openWithApps: [[String: Any]],
-    target: MenuSelectionTarget
+    target: MenuSelectionTarget,
+    existingAppPaths: Set<String>? = nil
   ) -> NSMenu {
     let submenu = NSMenu(title: "Open With")
     submenu.autoenablesItems = false
@@ -1019,7 +1694,8 @@ final class HostBridgePlugin: NSObject {
       )
       subItem.target = target
       subItem.representedObject = "openWith:\(appPath)"
-      subItem.isEnabled = FileManager.default.fileExists(atPath: appPath)
+      subItem.isEnabled = existingAppPaths?.contains(appPath)
+        ?? FileManager.default.fileExists(atPath: appPath)
 
       let icon = NSWorkspace.shared.icon(forFile: appPath)
       icon.size = NSSize(width: 16, height: 16)
@@ -1114,15 +1790,23 @@ final class HostBridgePlugin: NSObject {
     DispatchQueue.global(qos: .userInitiated).async {
       let fm = FileManager.default
       let maxBytes = 20 * 1024 * 1024
-      if let attrs = try? fm.attributesOfItem(atPath: url.path),
-         let size = (attrs[.size] as? NSNumber)?.intValue,
-         size > maxBytes {
-        DispatchQueue.main.async { result(url.path) }
-        return
+      do {
+        let attrs = try fm.attributesOfItem(atPath: url.path)
+        if let size = (attrs[.size] as? NSNumber)?.intValue, size > maxBytes {
+          DispatchQueue.main.async { result(url.path) }
+          return
+        }
+      } catch {
+        NSLog("Glass Drive: resolvePickedThumbnailImage attributesOfItem failed for %@: %@", url.path, error.localizedDescription)
       }
 
-      let utType = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType)
-        ?? UTType(filenameExtension: url.pathExtension)
+      var resolvedContentType: UTType?
+      do {
+        resolvedContentType = try url.resourceValues(forKeys: [.contentTypeKey]).contentType
+      } catch {
+        NSLog("Glass Drive: resolvePickedThumbnailImage resourceValues(contentType) failed for %@: %@", url.path, error.localizedDescription)
+      }
+      let utType = resolvedContentType ?? UTType(filenameExtension: url.pathExtension)
       if utType?.conforms(to: .jpeg) == true {
         DispatchQueue.main.async { result(url.path) }
         return
@@ -1130,19 +1814,34 @@ final class HostBridgePlugin: NSObject {
 
       let tempDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         .appendingPathComponent("glass_drive_custom_thumbs", isDirectory: true)
-      try? fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+      do {
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+      } catch {
+        NSLog("Glass Drive: resolvePickedThumbnailImage createDirectory failed for %@: %@", tempDir.path, error.localizedDescription)
+      }
       let cutoff = Date().addingTimeInterval(-86400)
-      if let entries = try? fm.contentsOfDirectory(
-        at: tempDir,
-        includingPropertiesForKeys: [.contentModificationDateKey],
-        options: .skipsHiddenFiles
-      ) {
+      do {
+        let entries = try fm.contentsOfDirectory(
+          at: tempDir,
+          includingPropertiesForKeys: [.contentModificationDateKey],
+          options: .skipsHiddenFiles
+        )
         for entry in entries {
-          if let mdate = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-             mdate < cutoff {
-            try? fm.removeItem(at: entry)
+          do {
+            if let mdate = try entry.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               mdate < cutoff {
+              do {
+                try fm.removeItem(at: entry)
+              } catch {
+                NSLog("Glass Drive: resolvePickedThumbnailImage removeItem failed for %@: %@", entry.path, error.localizedDescription)
+              }
+            }
+          } catch {
+            NSLog("Glass Drive: resolvePickedThumbnailImage resourceValues(mdate) failed for %@: %@", entry.path, error.localizedDescription)
           }
         }
+      } catch {
+        NSLog("Glass Drive: resolvePickedThumbnailImage contentsOfDirectory failed for %@: %@", tempDir.path, error.localizedDescription)
       }
 
       let outURL = tempDir.appendingPathComponent("custom_\(UUID().uuidString).jpg")
@@ -1297,32 +1996,43 @@ final class HostBridgePlugin: NSObject {
     initialDirectory: String?,
     result: @escaping FlutterResult
   ) {
-    DispatchQueue.main.async { [weak self] in
-      let panel = NSOpenPanel()
-      panel.canChooseFiles = false
-      panel.canChooseDirectories = true
-      panel.allowsMultipleSelection = false
-      panel.canCreateDirectories = true
-      panel.prompt = "Choose"
-      if let initial = initialDirectory,
-         !initial.isEmpty,
-         FileManager.default.fileExists(atPath: initial) {
-        panel.directoryURL = URL(fileURLWithPath: initial, isDirectory: true)
-      }
-
-      let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
-        guard response == .OK else {
-          result(nil)
-          return
+    let showPanel: (URL?) -> Void = { [weak self] resolvedDirectoryURL in
+      DispatchQueue.main.async { [weak self] in
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        if let resolvedDirectoryURL {
+          panel.directoryURL = resolvedDirectoryURL
         }
-        result(panel.url?.path)
-      }
 
-      if let window = self?.window {
-        panel.beginSheetModal(for: window, completionHandler: handleResponse)
-      } else {
-        panel.begin(completionHandler: handleResponse)
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+          guard response == .OK else {
+            result(nil)
+            return
+          }
+          result(panel.url?.path)
+        }
+
+        if let window = self?.window {
+          panel.beginSheetModal(for: window, completionHandler: handleResponse)
+        } else {
+          panel.begin(completionHandler: handleResponse)
+        }
       }
+    }
+
+    if let initial = initialDirectory, !initial.isEmpty {
+      DispatchQueue.global(qos: .userInitiated).async {
+        let resolvedURL = FileManager.default.fileExists(atPath: initial)
+          ? URL(fileURLWithPath: initial, isDirectory: true)
+          : nil
+        showPanel(resolvedURL)
+      }
+    } else {
+      showPanel(nil)
     }
   }
 
@@ -1436,55 +2146,25 @@ final class HostBridgePlugin: NSObject {
     alreadyVerified: Bool = false,
     result: @escaping FlutterResult
   ) {
-    if alreadyVerified {
-      // Caller already resolved & verified the mounted file in an isolate;
-      // skip a redundant NFS stat before launching the player.
-      DispatchQueue.main.async { [weak self] in
-        guard let self = self else {
-          result(false)
-          return
-        }
-        self.openExistingFile(filePath, inPlayer: playerAppPath, result: result)
-      }
-      return
-    }
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let exists = FileManager.default.fileExists(atPath: filePath)
-      DispatchQueue.main.async {
-        guard exists, let self = self else {
-          result(false)
-          return
-        }
-        self.openExistingFile(filePath, inPlayer: playerAppPath, result: result)
+      guard let self = self else {
+        DispatchQueue.main.async { result(false) }
+        return
       }
-    }
-  }
-
-  private func openExistingFile(
-    _ filePath: String,
-    inPlayer playerAppPath: String?,
-    result: @escaping FlutterResult
-  ) {
-    let fileURL = URL(fileURLWithPath: filePath)
-    let config = NSWorkspace.OpenConfiguration()
-    config.activates = true
-
-    if let appURL = resolvePlayerAppURL(playerAppPath) {
-      NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { app, error in
-        DispatchQueue.main.async {
-          if error == nil && app != nil {
-            result(true)
-          } else {
-            // Fall back to system default player if preferred player launch fails.
-            result(NSWorkspace.shared.open(fileURL))
-          }
-        }
+      // Caller with alreadyVerified == true already resolved & verified the
+      // mounted file in an isolate; skip a redundant NFS stat before launching.
+      let exists = alreadyVerified || FileManager.default.fileExists(atPath: filePath)
+      guard exists else {
+        DispatchQueue.main.async { result(false) }
+        return
       }
-      return
+      let appURL = self.resolvePlayerAppURL(playerAppPath)
+      self.playerOpenCoordinator.enqueue(
+        fileURL: URL(fileURLWithPath: filePath),
+        appURL: appURL,
+        completion: result
+      )
     }
-
-    // Preferred player missing or unspecified -> graceful fallback to system default handler.
-    result(NSWorkspace.shared.open(fileURL))
   }
 
   private func openTerminalWithCommand(
@@ -1499,8 +2179,6 @@ final class HostBridgePlugin: NSObject {
       result(false)
       return
     }
-    let fm = FileManager.default
-
     let scriptName = "glass_drive_cmd_\(UUID().uuidString.prefix(8)).command"
     let scriptURL = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent(scriptName)
@@ -1511,26 +2189,44 @@ final class HostBridgePlugin: NSObject {
     exec /bin/zsh -i
     """
 
-    do {
-      try scriptBody.write(to: scriptURL, atomically: true, encoding: .utf8)
-      try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
-      let config = NSWorkspace.OpenConfiguration()
-      config.activates = true
-      NSWorkspace.shared.open([scriptURL], withApplicationAt: appURL, configuration: config) { app, error in
-        DispatchQueue.main.async {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let fm = FileManager.default
+      do {
+        try scriptBody.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+      } catch {
+        // No script, no command: report failure so the caller's clipboard
+        // fallback runs instead of an empty Terminal.
+        NSLog("Glass Drive: launchCommandInTerminal failed for %@: %@", scriptURL.path, error.localizedDescription)
+        if fm.fileExists(atPath: scriptURL.path) {
+          do {
+            try fm.removeItem(at: scriptURL)
+          } catch {
+            NSLog("Glass Drive: launchCommandInTerminal error cleanup failed for %@: %@", scriptURL.path, error.localizedDescription)
+          }
+        }
+        DispatchQueue.main.async { result(false) }
+        return
+      }
+
+      DispatchQueue.main.async {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open([scriptURL], withApplicationAt: appURL, configuration: config) { app, error in
           if error == nil && app != nil {
-            result(true)
+            DispatchQueue.main.async { result(true) }
           } else {
-            try? fm.removeItem(at: scriptURL)
-            result(false)
+            DispatchQueue.global(qos: .utility).async {
+              do {
+                try FileManager.default.removeItem(at: scriptURL)
+              } catch {
+                NSLog("Glass Drive: launchCommandInTerminal cleanup failed for %@: %@", scriptURL.path, error.localizedDescription)
+              }
+              DispatchQueue.main.async { result(false) }
+            }
           }
         }
       }
-    } catch {
-      // No script, no command: report failure so the caller's clipboard
-      // fallback runs instead of an empty Terminal.
-      try? fm.removeItem(at: scriptURL)
-      result(false)
     }
   }
 }

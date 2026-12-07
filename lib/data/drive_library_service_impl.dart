@@ -84,6 +84,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   bool _settingsApplied = false;
 
   late final LibraryDatabase _db;
+  Future<LibraryDbWorker>? _dbWorkerFuture;
   final RcloneDownloader _downloader;
   final _externalEditDigests = <String, _LocalFileSnapshot>{};
   int _externalEditDigestComputations = 0;
@@ -205,9 +206,20 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   String get mountDirPath => _mountDirPath;
 
+  Future<LibraryDbWorker> _ensureDbWorker() {
+    if (_disposed) {
+      throw StateError('DriveLibraryServiceImpl is disposed');
+    }
+    return _dbWorkerFuture ??= LibraryDbWorker.spawn(
+      dbPath: _dbPath,
+      thumbsDirPath: _thumbsDirPath,
+    );
+  }
+
   @override
   Future<void> initialize() async {
-    _db.initialize();
+    final worker = await _ensureDbWorker();
+    await worker.initialize();
   }
 
   @override
@@ -254,25 +266,14 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   @override
   Future<FolderTreeResult> getFolderTree() async {
-    return _db.getFolderTree();
+    final worker = await _ensureDbWorker();
+    return worker.getFolderTree();
   }
 
   @override
   Future<FileQueryResult> queryFiles(FileQuery query) async {
-    if (!needsFuzzy(query)) return _db.queryFiles(query);
-    // FTS hits are cheap here; only an empty result needs the full-table fuzzy
-    // scan, which runs in an isolate with its own connection.
-    final fast = _db.queryFiles(query, fuzzy: false);
-    if (fast.total > 0) return fast;
-    final dbPath = _dbPath, thumbsDir = _thumbsDirPath;
-    return Isolate.run(() {
-      final db = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbsDir);
-      try {
-        return db.queryFiles(query);
-      } finally {
-        db.close();
-      }
-    });
+    final worker = await _ensureDbWorker();
+    return worker.queryFiles(query);
   }
 
   @override
@@ -1061,6 +1062,20 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     _ownedWriteClient = null;
     _ownedDriveApiClient?.close();
     _ownedDriveApiClient = null;
+    final workerFuture = _dbWorkerFuture;
+    _dbWorkerFuture = null;
+    if (workerFuture != null) {
+      try {
+        final worker = await workerFuture;
+        await worker.close();
+      } on Object catch (e) {
+        AppLogger.instance.warn(
+          'DriveLibraryServiceImpl',
+          'Failed to close DB worker during dispose',
+          e,
+        );
+      }
+    }
     _db.close();
     _thumbnails?.close();
     _contentHashes?.close();
