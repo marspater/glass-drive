@@ -1205,6 +1205,10 @@ class FakeDriveLibraryService implements DriveLibraryService {
   }
 
   @override
+  Future<DriveFile?> getFile(String fileId) async =>
+      _videos.where((v) => v.id == fileId).firstOrNull;
+
+  @override
   Future<void> markFileOpened(String videoId) async {
     markedOpenedIds.add(videoId);
     final idx = _videos.indexWhere((v) => v.id == videoId);
@@ -2204,6 +2208,24 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
   Future<OpResult> renameAll(Map<String, String> names) =>
       _result('renameAll $names', names.length);
   @override
+  Future<OpResult> moveBatch(
+    List<String> ids,
+    String destFolderId, {
+    ConflictResolver? onConflict,
+    BatchConflictResolver? onBatchConflict,
+    bool nonBlocking = true,
+    int? remainingQuotaBytes,
+  }) => move(ids, destFolderId);
+  @override
+  Future<OpResult> copyBatch(
+    List<String> fileIds, {
+    String? destFolderId,
+    ConflictResolver? onConflict,
+    BatchConflictResolver? onBatchConflict,
+    bool nonBlocking = true,
+    int? remainingQuotaBytes,
+  }) => copy(fileIds, destFolderId: destFolderId);
+  @override
   Future<OpResult> move(
     List<String> ids,
     String destFolderId, {
@@ -2276,6 +2298,23 @@ class FakeUploads implements UploadService {
 
   @override
   String? refusal(String destFolderId) => refusalText;
+
+  @override
+  Future<List<TaskRecord>> planBatch(
+    List<String> localPaths,
+    String destFolderId, {
+    UploadConflictResolver? resolver,
+    bool moveSources = false,
+    bool nonBlocking = true,
+    BatchUploadConflictResolver? batchResolver,
+    void Function(List<TaskRecord> enqueued)? onNonConflictingEnqueued,
+    int? remainingQuotaBytes,
+  }) => plan(
+    localPaths,
+    destFolderId,
+    resolver ?? (_) async => null,
+    moveSources: moveSources,
+  );
 
   @override
   Future<List<TaskRecord>> plan(

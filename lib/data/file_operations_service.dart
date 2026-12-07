@@ -53,14 +53,22 @@ class ConflictBatchResolution {
 
   /// True when the user chose Stop / Cancel for the whole batch.
   final bool cancelled;
+
+  /// The answer for [c], also inside merged folders; null when undecided.
+  ConflictResolution? decide(NameConflict c) =>
+      perConflict[c.id] ??
+      (bulkRule == null ? null : resolveConflictWithBulkRule(bulkRule!, c)) ??
+      (c.isDirectory ? folderDefault : fileDefault);
 }
 
 /// Evaluates [rule] for [conflict], returning null when the rule does not
 /// decide (e.g. `skipIdentical` on a non-identical pair or missing metadata).
+/// Rules compare files only: a newer date must not replace a whole folder.
 ConflictResolution? resolveConflictWithBulkRule(
   ConflictBulkRule rule,
   NameConflict conflict,
 ) {
+  if (conflict.isDirectory) return null;
   switch (rule) {
     case ConflictBulkRule.skipIdentical:
       return conflict.isIdentical
@@ -94,6 +102,8 @@ class NameConflict {
     required this.incomingIsFolder,
     required this.remaining,
     this.id = '',
+    this.incomingId,
+    this.children = const <NameConflict>[],
     String? existingName,
     this.destPathBreadcrumb = const <String>[],
     this.incomingSize,
@@ -125,6 +135,12 @@ class NameConflict {
   /// Stable identifier for batch/per-row resolution mapping.
   final String id;
 
+  /// The moved or copied Drive item; null for an upload.
+  final String? incomingId;
+
+  /// Conflicts inside, if this folder merges. Only a batch review fills it.
+  final List<NameConflict> children;
+
   /// Incoming item name.
   final String name;
 
@@ -138,6 +154,7 @@ class NameConflict {
   final bool incomingIsFolder;
 
   bool get isDirectory => existingIsFolder || incomingIsFolder;
+  bool get canMerge => existingIsFolder && incomingIsFolder;
 
   final int? incomingSize;
   final int? existingSize;
@@ -245,7 +262,14 @@ typedef _Item = ({
 
 typedef _Intent = ({OpKind kind, String id, Map<String, Object?> after});
 
-typedef _Entry = ({String batchId, String label, Set<String> ids});
+/// `earlier` holds the batches of the same user action committed before
+/// `batchId`; one Undo reverses them all.
+typedef _Entry = ({
+  String batchId,
+  List<String> earlier,
+  String label,
+  Set<String> ids,
+});
 
 class _Batch {
   _Batch(this.id, this.ids, this.label);
@@ -627,7 +651,7 @@ class FileOperationsService extends ChangeNotifier {
           'Copy',
           placed.intents,
           applied: placed.applied,
-          skipped: conflicting.length - placed.applied,
+          joins: firstResult?.batchId,
           newIds: [
             for (final i in placed.intents)
               if (i.kind == OpKind.copy) i.after['newId']! as String,
@@ -822,7 +846,7 @@ class FileOperationsService extends ChangeNotifier {
     await _claim(b); // waits for e's own batch and any later one
     final List<int> opIds;
     try {
-      opIds = _journal.undoBatch(e.batchId);
+      opIds = _journal.undoBatch(e.batchId, earlier: e.earlier);
     } catch (_) {
       _settle(b, false);
       from.add(e); // keep the entry so the user can retry
@@ -840,7 +864,12 @@ class FileOperationsService extends ChangeNotifier {
     }
     _applyAndEnqueue(
       b,
-      () => _push(to, (batchId: b.id, label: e.label, ids: e.ids)),
+      () => _push(to, (
+        batchId: b.id,
+        earlier: const [],
+        label: e.label,
+        ids: e.ids,
+      )),
     );
     return waitForSettlement ? await b.done.future : true;
   }
@@ -1000,7 +1029,7 @@ class FileOperationsService extends ChangeNotifier {
       label,
       placed.intents,
       applied: placed.applied,
-      skipped: conflicting.length - placed.applied,
+      joins: firstResult?.batchId,
     );
     final totalApplied = (firstResult?.applied ?? 0) + secondResult.applied;
     return OpResult(
@@ -1032,17 +1061,20 @@ class FileOperationsService extends ChangeNotifier {
     final intents = <_Intent>[];
     var applied = 0;
 
-    Map<String, ConflictResolution>? batchMap;
+    ConflictBatchResolution? batch;
+    final batchMap = <String, ConflictResolution>{};
     if (onBatchConflict != null) {
       final conflicts = <NameConflict>[];
       final previewTaken = Map<String, String>.from(names);
+      final previewNames = <String, Map<String, String>>{};
+      final slice = Stopwatch()..start();
       for (var k = 0; k < incoming.length; k++) {
         final (:item, :incomingId) = incoming[k];
         final existing = previewTaken[item.name.toLowerCase()];
         if (existing != null) {
           conflicts.add(
             _buildNameConflict(
-              id: '$dest:${item.id}:$k',
+              id: _conflictId(dest, item, existing),
               item: item,
               existingId: existing,
               dest: dest,
@@ -1050,6 +1082,14 @@ class FileOperationsService extends ChangeNotifier {
               remainingFiles: 0,
               remainingFolders: 0,
               remainingQuotaBytes: remainingQuotaBytes,
+              children: item.isFolder && (_find(existing)?.isFolder ?? false)
+                  ? await _nestedConflicts(
+                      item.id,
+                      existing,
+                      slice,
+                      previewNames,
+                    )
+                  : const [],
             ),
           );
         } else {
@@ -1057,48 +1097,46 @@ class FileOperationsService extends ChangeNotifier {
         }
       }
       if (conflicts.isNotEmpty) {
-        final batchRes = await onBatchConflict(conflicts);
-        if (batchRes == null || batchRes.cancelled) return null;
-        batchMap = <String, ConflictResolution>{};
+        batch = await onBatchConflict(conflicts);
+        if (batch == null || batch.cancelled) return null;
         for (final c in conflicts) {
-          final explicit = batchRes.perConflict[c.id];
-          if (explicit != null) {
-            batchMap[c.id] = explicit;
-            continue;
-          }
-          if (batchRes.bulkRule != null) {
-            final ruled = resolveConflictWithBulkRule(batchRes.bulkRule!, c);
-            if (ruled != null) {
-              batchMap[c.id] = ruled;
-              continue;
-            }
-          }
-          final def = c.isDirectory
-              ? batchRes.folderDefault
-              : batchRes.fileDefault;
           batchMap[c.id] =
-              def ?? const ConflictResolution(action: ConflictAction.skip);
+              batch.decide(c) ??
+              const ConflictResolution(action: ConflictAction.skip);
         }
       }
     }
+    final ask =
+        resolve ??
+        (NameConflict c) async {
+          if (onBatchConflict == null) {
+            return const ConflictResolution(
+              action: ConflictAction.keepBoth,
+              applyToAll: true,
+            );
+          }
+          // A pair the review could not list: its rival arrived since.
+          final again = await onBatchConflict([c]);
+          if (again == null || again.cancelled) return null;
+          return again.decide(c) ??
+              const ConflictResolution(action: ConflictAction.skip);
+        };
+    final mergedNames = <String, Map<String, String>>{};
 
     Future<ConflictResolution?> resolveOne(
       _Item item,
       String existing,
-      int index,
       int remTotal,
       int remFiles,
       int remFolders,
     ) async {
+      // Another item of this batch may have taken the name since the review.
+      final id = _conflictId(dest, item, existing);
+      final reviewed = batchMap[id];
+      if (reviewed != null) return reviewed;
       final isDir = item.isFolder || (_find(existing)?.isFolder ?? false);
-      final cached = isDir ? forAllFolder : forAllFile;
-      if (cached != null) return cached;
-
-      if (batchMap != null) {
-        return batchMap['$dest:${item.id}:$index'];
-      }
-      final conflict = _buildNameConflict(
-        id: '$dest:${item.id}:$index',
+      late final conflict = _buildNameConflict(
+        id: id,
         item: item,
         existingId: existing,
         dest: dest,
@@ -1107,12 +1145,10 @@ class FileOperationsService extends ChangeNotifier {
         remainingFolders: remFolders,
         remainingQuotaBytes: remainingQuotaBytes,
       );
-      final resolution = resolve != null
-          ? await resolve(conflict)
-          : const ConflictResolution(
-              action: ConflictAction.keepBoth,
-              applyToAll: true,
-            );
+      final known =
+          batch?.decide(conflict) ?? (isDir ? forAllFolder : forAllFile);
+      if (known != null) return known;
+      final resolution = await ask(conflict);
       if (resolution == null || resolution.action == ConflictAction.stop) {
         return null;
       }
@@ -1150,7 +1186,6 @@ class FileOperationsService extends ChangeNotifier {
         final choice = await resolveOne(
           item,
           existing,
-          k,
           remTotal,
           remFiles,
           remFolders,
@@ -1190,7 +1225,9 @@ class FileOperationsService extends ChangeNotifier {
               final merged = await _mergeFolder(
                 srcFolderId: item.id,
                 destFolderId: existing,
-                onConflict: resolve,
+                namesIn: mergedNames,
+                onConflict: ask,
+                batch: batch,
                 forAllFile: () => forAllFile,
                 setForAllFile: (r) => forAllFile = r,
                 forAllFolder: () => forAllFolder,
@@ -1198,8 +1235,9 @@ class FileOperationsService extends ChangeNotifier {
                 remainingQuotaBytes: remainingQuotaBytes,
               );
               if (merged == null) return null;
+              // One selected item, however many children it moved.
+              if (merged.intents.isNotEmpty) applied++;
               intents.addAll(merged.intents);
-              applied += merged.applied;
               continue;
             }
             // Fallback for non-folder merge: keepBoth.
@@ -1213,40 +1251,89 @@ class FileOperationsService extends ChangeNotifier {
     return (intents: intents, applied: applied);
   }
 
+  List<_Item> _childrenOf(String folderId) => [
+    for (final r in _db.select(
+      'SELECT id, name, parent_id, trashed, starred, 0 AS folder '
+      'FROM files WHERE parent_id = ?1 AND trashed = 0 '
+      'UNION ALL '
+      'SELECT id, name, parent_id, trashed, 0, 1 AS folder '
+      'FROM folders WHERE parent_id = ?1 AND trashed = 0',
+      [folderId],
+    ))
+      (
+        id: r['id'] as String,
+        name: r['name'] as String,
+        parentId: r['parent_id'] as String?,
+        isFolder: r['folder'] == 1,
+        trashed: r['trashed'] == 1,
+        starred: r['starred'] == 1,
+      ),
+  ];
+
+  /// Holds the rival's id, so an answer never applies to an item that took
+  /// its place while the review was open.
+  static String _conflictId(String dest, _Item child, String existingId) =>
+      '$dest:${child.id}:$existingId';
+
+  /// What [_mergeFolder] would ask about, for a review up front. Yields to
+  /// the event loop once [slice] has run for half a frame. [namesIn] is
+  /// shared as it is there.
+  Future<List<NameConflict>> _nestedConflicts(
+    String srcFolderId,
+    String destFolderId,
+    Stopwatch slice,
+    Map<String, Map<String, String>> namesIn,
+  ) async {
+    final names = namesIn[destFolderId] ??= _names(destFolderId);
+    final out = <NameConflict>[];
+    for (final child in _childrenOf(srcFolderId)) {
+      if (slice.elapsedMilliseconds >= 8) {
+        await Future<void>.delayed(Duration.zero);
+        slice.reset();
+      }
+      final lower = child.name.toLowerCase();
+      final existingId = names[lower];
+      if (existingId == null) {
+        names[lower] = child.id;
+        continue;
+      }
+      out.add(
+        _buildNameConflict(
+          id: _conflictId(destFolderId, child, existingId),
+          item: child,
+          existingId: existingId,
+          dest: destFolderId,
+          remaining: 0,
+          remainingFiles: 0,
+          remainingFolders: 0,
+          children: child.isFolder && (_find(existingId)?.isFolder ?? false)
+              ? await _nestedConflicts(child.id, existingId, slice, namesIn)
+              : const [],
+        ),
+      );
+    }
+    return out;
+  }
+
   /// Recursively merges [srcFolderId] into [destFolderId], moving unique
-  /// children, merging clashing subfolders, and resolving clashing files.
-  Future<({List<_Intent> intents, int applied, bool hasSkipped})?>
-  _mergeFolder({
+  /// children and resolving clashes. A clashing subfolder merges too, unless
+  /// a batch or apply-to-all answer says otherwise. [namesIn] holds the names
+  /// planned per folder, so two merges into one folder see each other's items.
+  Future<({List<_Intent> intents, bool hasSkipped})?> _mergeFolder({
     required String srcFolderId,
     required String destFolderId,
-    required ConflictResolver? onConflict,
+    required Map<String, Map<String, String>> namesIn,
+    required ConflictResolver onConflict,
+    required ConflictBatchResolution? batch,
     required ConflictResolution? Function() forAllFile,
     required void Function(ConflictResolution?) setForAllFile,
     required ConflictResolution? Function() forAllFolder,
     required void Function(ConflictResolution?) setForAllFolder,
     int? remainingQuotaBytes,
   }) async {
-    final children = [
-      for (final r in _db.select(
-        'SELECT id, name, parent_id, trashed, starred, 0 AS folder '
-        'FROM files WHERE parent_id = ?1 AND trashed = 0 '
-        'UNION ALL '
-        'SELECT id, name, parent_id, trashed, 0, 1 AS folder '
-        'FROM folders WHERE parent_id = ?1 AND trashed = 0',
-        [srcFolderId],
-      ))
-        (
-          id: r['id'] as String,
-          name: r['name'] as String,
-          parentId: r['parent_id'] as String?,
-          isFolder: r['folder'] == 1,
-          trashed: r['trashed'] == 1,
-          starred: r['starred'] == 1,
-        ),
-    ];
-    final destNames = _names(destFolderId);
+    final children = _childrenOf(srcFolderId);
+    final destNames = namesIn[destFolderId] ??= _names(destFolderId);
     final intents = <_Intent>[];
-    var applied = 0;
     var hasSkipped = false;
 
     for (var k = 0; k < children.length; k++) {
@@ -1259,65 +1346,46 @@ class FileOperationsService extends ChangeNotifier {
           id: child.id,
           after: {'parent_id': destFolderId},
         ));
-        applied++;
         continue;
       }
 
       final existingItem = _find(existingId);
       final existingIsFolder = existingItem?.isFolder ?? false;
-      if (child.isFolder && existingIsFolder) {
-        final sub = await _mergeFolder(
-          srcFolderId: child.id,
-          destFolderId: existingId,
-          onConflict: onConflict,
-          forAllFile: forAllFile,
-          setForAllFile: setForAllFile,
-          forAllFolder: forAllFolder,
-          setForAllFolder: setForAllFolder,
-          remainingQuotaBytes: remainingQuotaBytes,
-        );
-        if (sub == null) return null;
-        intents.addAll(sub.intents);
-        applied += sub.applied;
-        if (sub.hasSkipped) hasSkipped = true;
-        continue;
-      }
-
-      // Per-file conflict resolution inside the merged folder.
+      final bothFolders = child.isFolder && existingIsFolder;
       final isDir = child.isFolder || existingIsFolder;
-      var choice = isDir ? forAllFolder() : forAllFile();
+      final id = _conflictId(destFolderId, child, existingId);
+      late final conflict = _buildNameConflict(
+        id: id,
+        item: child,
+        existingId: existingId,
+        dest: destFolderId,
+        remaining: children
+            .skip(k + 1)
+            .where((e) => destNames.containsKey(e.name.toLowerCase()))
+            .length,
+        remainingFiles: children
+            .skip(k + 1)
+            .where(
+              (e) => !e.isFolder && destNames.containsKey(e.name.toLowerCase()),
+            )
+            .length,
+        remainingFolders: children
+            .skip(k + 1)
+            .where(
+              (e) => e.isFolder && destNames.containsKey(e.name.toLowerCase()),
+            )
+            .length,
+        remainingQuotaBytes: remainingQuotaBytes,
+      );
+      var choice =
+          batch?.perConflict[id] ??
+          batch?.decide(conflict) ??
+          (isDir ? forAllFolder() : forAllFile());
+      if (choice == null && bothFolders) {
+        choice = const ConflictResolution(action: ConflictAction.merge);
+      }
       if (choice == null) {
-        final conflict = _buildNameConflict(
-          id: '$destFolderId:${child.id}:$k',
-          item: child,
-          existingId: existingId,
-          dest: destFolderId,
-          remaining: children
-              .skip(k + 1)
-              .where((e) => destNames.containsKey(e.name.toLowerCase()))
-              .length,
-          remainingFiles: children
-              .skip(k + 1)
-              .where(
-                (e) =>
-                    !e.isFolder && destNames.containsKey(e.name.toLowerCase()),
-              )
-              .length,
-          remainingFolders: children
-              .skip(k + 1)
-              .where(
-                (e) =>
-                    e.isFolder && destNames.containsKey(e.name.toLowerCase()),
-              )
-              .length,
-          remainingQuotaBytes: remainingQuotaBytes,
-        );
-        choice = onConflict != null
-            ? await onConflict(conflict)
-            : const ConflictResolution(
-                action: ConflictAction.keepBoth,
-                applyToAll: true,
-              );
+        choice = await onConflict(conflict);
         if (choice == null || choice.action == ConflictAction.stop) {
           return null;
         }
@@ -1344,6 +1412,23 @@ class FileOperationsService extends ChangeNotifier {
             id: existingId,
             after: {'trashed': 1, 'replacedBy': child.id},
           ));
+        case ConflictAction.merge when bothFolders:
+          final sub = await _mergeFolder(
+            srcFolderId: child.id,
+            destFolderId: existingId,
+            namesIn: namesIn,
+            onConflict: onConflict,
+            batch: batch,
+            forAllFile: forAllFile,
+            setForAllFile: setForAllFile,
+            forAllFolder: forAllFolder,
+            setForAllFolder: setForAllFolder,
+            remainingQuotaBytes: remainingQuotaBytes,
+          );
+          if (sub == null) return null;
+          intents.addAll(sub.intents);
+          if (sub.hasSkipped) hasSkipped = true;
+          continue;
         case ConflictAction.keepBoth:
         case ConflictAction.merge:
           targetName = freeName(
@@ -1376,7 +1461,6 @@ class FileOperationsService extends ChangeNotifier {
         id: child.id,
         after: {'parent_id': destFolderId},
       ));
-      applied++;
     }
 
     if (!hasSkipped) {
@@ -1387,7 +1471,7 @@ class FileOperationsService extends ChangeNotifier {
         after: const {'trashed': 1, 'requireEmptyFolder': true},
       ));
     }
-    return (intents: intents, applied: applied, hasSkipped: hasSkipped);
+    return (intents: intents, hasSkipped: hasSkipped);
   }
 
   /// Runs [body] after every earlier one has finished, failed or not. Waits
@@ -1424,6 +1508,8 @@ class FileOperationsService extends ChangeNotifier {
         );
 
   /// The ordering rule, then record, apply locally, refresh the UI, enqueue.
+  /// Shares one Undo with batch [joins], unless a later change touched the
+  /// same items or a folder Undo puts them back in, and must be undone first.
   Future<OpResult> _commit(
     String label,
     List<_Intent> intents, {
@@ -1431,6 +1517,7 @@ class FileOperationsService extends ChangeNotifier {
     int skipped = 0,
     List<String> newIds = const [],
     bool undoable = true,
+    String? joins,
   }) async {
     if (intents.isEmpty) return _cancelled(skipped);
     final b = _Batch(_newBatchId(), {
@@ -1453,7 +1540,18 @@ class FileOperationsService extends ChangeNotifier {
     }
     _applyAndEnqueue(b, () {
       if (!undoable) return;
-      _push(_undo, (batchId: b.id, label: label, ids: b.ids));
+      final at = _undo.indexWhere((e) => e.batchId == joins);
+      final needed = at < 0 ? const <String>{} : _undoNeeds(_undo[at]);
+      final first =
+          at >= 0 && !_undo.skip(at + 1).any((e) => e.ids.any(needed.contains))
+          ? _undo.removeAt(at)
+          : null;
+      _push(_undo, (
+        batchId: b.id,
+        earlier: [?first?.batchId],
+        label: label,
+        ids: {...?first?.ids, ...b.ids},
+      ));
       _redo.clear();
     });
     return OpResult(
@@ -1463,6 +1561,22 @@ class FileOperationsService extends ChangeNotifier {
       newIds: newIds,
       settled: b.done.future,
     );
+  }
+
+  /// The items of [e] and every folder above where they are or were.
+  Set<String> _undoNeeds(_Entry e) {
+    final out = {...e.ids};
+    final seen = <String>{};
+    for (final op in _journal.batchOps(e.batchId)) {
+      for (final state in [op.before, op.after]) {
+        var folder = state['parent_id'] as String?;
+        while (folder != null && seen.add(folder)) {
+          out.add(folder);
+          folder = _find(folder)?.parentId;
+        }
+      }
+    }
+    return out;
   }
 
   void _applyAndEnqueue(_Batch b, void Function() stacks) {
@@ -2001,6 +2115,7 @@ class FileOperationsService extends ChangeNotifier {
     required int remainingFiles,
     required int remainingFolders,
     int? remainingQuotaBytes,
+    List<NameConflict> children = const [],
   }) {
     final incMeta = _conflictMeta(item.id);
     final extMeta = _conflictMeta(existingId);
@@ -2018,6 +2133,8 @@ class FileOperationsService extends ChangeNotifier {
                 incMeta.sha256 == extMeta.sha256));
     return NameConflict(
       id: id,
+      incomingId: item.id,
+      children: children,
       name: item.name,
       existingName: existingName,
       destFolderId: dest,

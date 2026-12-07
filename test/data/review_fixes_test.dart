@@ -259,12 +259,11 @@ void main() {
     });
   });
 
-  test('hover-out and a cache clear drop the queued prewarm', () async {
+  test('cancelling and a cache clear drop the queued prewarm', () async {
     final calls = <String>[];
     var gate = Completer<void>();
     final prewarmer = VideoStreamPrewarmer(
       debounce: const Duration(milliseconds: 10),
-      hoverDebounce: const Duration(milliseconds: 10),
       enabledOverride: true,
       runnerOverride: (_, relPath) async {
         calls.add(relPath);
@@ -277,9 +276,9 @@ void main() {
 
     prewarmer.schedule(video: _clip('a'), mountDir: '/mnt');
     await Future<void>.delayed(tick); // a running
-    prewarmer.scheduleHover(video: _clip('h'), mountDir: '/mnt');
+    prewarmer.schedule(video: _clip('h'), mountDir: '/mnt');
     await Future<void>.delayed(tick); // h queued
-    prewarmer.cancelHover();
+    prewarmer.cancelPending();
     gate.complete();
     await Future<void>.delayed(tick);
     expect(calls, <String>['a.mp4']);

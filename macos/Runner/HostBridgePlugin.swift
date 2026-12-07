@@ -1119,6 +1119,34 @@ final class HostBridgePlugin: NSObject {
 
   // MARK: - Safety Rails & Filesystem Helpers
 
+  /// `fsync` alone leaves data in the drive's own cache on macOS. Volumes
+  /// without F_FULLFSYNC fall back to it.
+  static func flushToDisk(_ fd: Int32) -> Int32 {
+    Darwin.fcntl(fd, F_FULLFSYNC) == 0 ? 0 : Darwin.fsync(fd)
+  }
+
+  /// Makes a rename or removal inside [url] survive a power loss.
+  private static func syncDirectory(_ url: URL, sync: (Int32) -> Int32 = flushToDisk) -> Bool {
+    let fd = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard fd >= 0 else {
+      NSLog("Glass Drive: directory open failed for %@: errno %d", url.path, errno)
+      return false
+    }
+    defer { Darwin.close(fd) }
+    guard sync(fd) == 0 else {
+      NSLog("Glass Drive: directory flush failed for %@: errno %d", url.path, errno)
+      return false
+    }
+    return true
+  }
+
+  /// True when both paths lead to one file: through `..`, a link or letter case.
+  private static func isSameFile(_ a: String, _ b: String) -> Bool {
+    var x = stat()
+    var y = stat()
+    return stat(a, &x) == 0 && stat(b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino
+  }
+
   static func atomicWriteBytes(
     _ data: Data,
     to destinationPath: String,
@@ -1165,7 +1193,7 @@ final class HostBridgePlugin: NSObject {
       return true
     }
 
-    let syncSucceeded = writeSucceeded && (Darwin.fsync(fd) == 0)
+    let syncSucceeded = writeSucceeded && (flushToDisk(fd) == 0)
     let closeSucceeded = Darwin.close(fd) == 0
     guard writeSucceeded && syncSucceeded && closeSucceeded else {
       return false
@@ -1184,6 +1212,8 @@ final class HostBridgePlugin: NSObject {
       return false
     }
     wroteAll = true
+    // The new bytes are in place either way; a failed flush is only logged.
+    _ = syncDirectory(parentURL)
     return true
   }
 
@@ -1194,7 +1224,7 @@ final class HostBridgePlugin: NSObject {
     case failed
     case replaced
     /// The destination holds the new content, but the source of a move could
-    /// not be removed.
+    /// not be removed, or was kept because the rename could not be flushed.
     case replacedSourceKept
   }
 
@@ -1202,10 +1232,10 @@ final class HostBridgePlugin: NSObject {
     sourcePath: String,
     destinationPath: String,
     moveSource: Bool,
-    sync: (Int32) -> Int32 = { Darwin.fsync($0) }
+    sync: (Int32) -> Int32 = flushToDisk
   ) -> ReplaceOutcome {
     let fm = FileManager.default
-    guard sourcePath != destinationPath, fm.fileExists(atPath: sourcePath) else {
+    guard fm.fileExists(atPath: sourcePath), !isSameFile(sourcePath, destinationPath) else {
       return .failed
     }
     let sourceURL = URL(fileURLWithPath: sourcePath)
@@ -1265,13 +1295,16 @@ final class HostBridgePlugin: NSObject {
     }
     committed = true
 
+    let renameSynced = syncDirectory(parentURL, sync: sync)
     if moveSource {
+      guard renameSynced else { return .replacedSourceKept }
       do {
         try fm.removeItem(at: sourceURL)
       } catch {
         NSLog("Glass Drive: recoverableReplace removeItem failed for %@: %@", sourcePath, error.localizedDescription)
         return .replacedSourceKept
       }
+      _ = syncDirectory(sourceURL.deletingLastPathComponent(), sync: sync)
     }
     return .replaced
   }

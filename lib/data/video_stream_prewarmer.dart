@@ -130,10 +130,13 @@ PrewarmOutcome prewarmVideoPathSync(
 /// selecting a video warms the cold NFS directory `stat` + first 64 KiB chunk,
 /// and for index-at-end MP4/MKV files also pre-reads the trailing 1 MiB so the
 /// `moov`/Cues index is already cached in rclone's VFS before IINA opens it.
+///
+/// Selection only, never hover: rclone answers each small read by fetching about
+/// 35 MB (`--vfs-read-ahead` plus `--buffer-size`), so warming every card that
+/// stops under the pointer starves the video being played.
 class VideoStreamPrewarmer {
   VideoStreamPrewarmer({
     this.debounce = const Duration(milliseconds: 350),
-    this.hoverDebounce = const Duration(milliseconds: 450),
     this.maxRemembered = 32,
     this.timeout = const Duration(seconds: 10),
     @visibleForTesting bool? enabledOverride,
@@ -145,7 +148,6 @@ class VideoStreamPrewarmer {
        _runner = runnerOverride ?? _defaultRunner;
 
   final Duration debounce;
-  final Duration hoverDebounce;
   final int maxRemembered;
   final Duration timeout;
   final bool _enabled;
@@ -153,12 +155,11 @@ class VideoStreamPrewarmer {
   _runner;
 
   Timer? _debounceTimer;
-  Timer? _hoverTimer;
   final LinkedHashSet<String> _warmedKeys = LinkedHashSet<String>();
   int _cacheGeneration = 0;
   bool _inFlight = false;
   bool _disposed = false;
-  ({String key, String mountDir, String relPath, bool hover})? _pending;
+  ({String key, String mountDir, String relPath})? _pending;
 
   static Future<PrewarmOutcome> _defaultRunner(
     String mountDir,
@@ -182,46 +183,8 @@ class VideoStreamPrewarmer {
 
     _debounceTimer = Timer(debounce, () {
       if (_disposed) return;
-      _enqueue(
-        key: key,
-        mountDir: mountDir,
-        relPath: video.relPath,
-        hover: false,
-      );
+      _enqueue(key: key, mountDir: mountDir, relPath: video.relPath);
     });
-  }
-
-  /// Schedules a slightly longer debounced (~450ms) hover prewarm so pausing
-  /// the pointer over a video card warms its NFS stat + header/moov atom
-  /// before the user double-clicks, while sweeping across cards causes zero
-  /// Drive traffic.
-  void scheduleHover({required DriveFile video, required String mountDir}) {
-    _hoverTimer?.cancel();
-    _hoverTimer = null;
-    if (_disposed || !_enabled) return;
-    if (!video.inMyDrive || !video.isVideo || video.relPath.isEmpty) return;
-    if (mountDir.isEmpty) return;
-
-    final key = '${video.id}:${video.modifiedTime}:${video.size}';
-    if (_warmedKeys.contains(key)) return;
-
-    _hoverTimer = Timer(hoverDebounce, () {
-      if (_disposed) return;
-      _enqueue(
-        key: key,
-        mountDir: mountDir,
-        relPath: video.relPath,
-        hover: true,
-      );
-    });
-  }
-
-  /// Cancels any pending hover debounce when the pointer leaves a card, and
-  /// a hover prewarm still queued behind the running pass.
-  void cancelHover() {
-    _hoverTimer?.cancel();
-    _hoverTimer = null;
-    if (_pending?.hover ?? false) _pending = null;
   }
 
   /// Cancels any pending debounce timer (e.g. when selection clears or mount goes
@@ -229,7 +192,6 @@ class VideoStreamPrewarmer {
   void cancelPending() {
     _debounceTimer?.cancel();
     _debounceTimer = null;
-    cancelHover();
     _pending = null;
   }
 
@@ -245,12 +207,11 @@ class VideoStreamPrewarmer {
     required String key,
     required String mountDir,
     required String relPath,
-    required bool hover,
   }) {
     if (_warmedKeys.contains(key)) return;
     if (_inFlight) {
       // Coalesce: keep only the latest target to run after the current pass.
-      _pending = (key: key, mountDir: mountDir, relPath: relPath, hover: hover);
+      _pending = (key: key, mountDir: mountDir, relPath: relPath);
       return;
     }
     unawaited(_run(key: key, mountDir: mountDir, relPath: relPath));

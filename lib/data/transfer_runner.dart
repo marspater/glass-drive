@@ -86,28 +86,35 @@ bool _isRegular(File f) => FileSystemEntity.isFileSync(f.path);
 /// mtime was set back, cannot keep it.
 typedef LocalDigest = ({int size, int modifiedMs, int changedUs, String md5});
 
+/// The MD5 of [f], or null once it holds more than [maxBytes] or [deadline]
+/// passes while reading.
+String? fileMd5(File f, {int? maxBytes, DateTime? deadline}) {
+  final sink = _DigestSink();
+  final input = md5.startChunkedConversion(sink);
+  final raf = f.openSync();
+  try {
+    final buf = Uint8List(1 << 20);
+    var total = 0;
+    for (var n = raf.readIntoSync(buf); n > 0; n = raf.readIntoSync(buf)) {
+      total += n;
+      if (maxBytes != null && total > maxBytes) return null;
+      if (deadline != null && DateTime.now().isAfter(deadline)) return null;
+      input.add(Uint8List.sublistView(buf, 0, n));
+    }
+  } finally {
+    raf.closeSync();
+  }
+  input.close();
+  return sink.value.toString();
+}
+
 /// Size, modification time and (with [hash]) MD5 of [src], keyed '' for a
 /// file or by relative path under a folder. Null when [src] is gone or holds
 /// a link, which an upload skips and a move therefore cannot prove.
 Map<String, LocalDigest>? localDigests(String src, {bool hash = true}) {
   LocalDigest digest(File f) {
     final st = f.statSync();
-    var md5Hex = '';
-    if (hash) {
-      final sink = _DigestSink();
-      final input = md5.startChunkedConversion(sink);
-      final raf = f.openSync();
-      try {
-        final buf = Uint8List(1 << 20);
-        for (var n = raf.readIntoSync(buf); n > 0; n = raf.readIntoSync(buf)) {
-          input.add(Uint8List.sublistView(buf, 0, n));
-        }
-      } finally {
-        raf.closeSync();
-      }
-      input.close();
-      md5Hex = sink.value.toString();
-    }
+    final md5Hex = hash ? fileMd5(f)! : '';
     return (
       size: st.size,
       modifiedMs: st.modified.millisecondsSinceEpoch,

@@ -363,9 +363,11 @@ class ScrollHoverRegion extends StatefulWidget {
     super.key,
     required this.onHoverChanged,
     required this.child,
+    this.cursor = MouseCursor.defer,
   });
 
   final ValueChanged<bool> onHoverChanged;
+  final MouseCursor cursor;
   final Widget child;
 
   @override
@@ -416,8 +418,12 @@ class _ScrollHoverRegionState extends State<ScrollHoverRegion> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      MouseRegion(onEnter: _enter, onExit: _exit, child: widget.child);
+  Widget build(BuildContext context) => MouseRegion(
+    cursor: widget.cursor,
+    onEnter: _enter,
+    onExit: _exit,
+    child: widget.child,
+  );
 }
 
 /// Builds hover-only content the first time it is [shown], so items that just

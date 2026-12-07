@@ -303,11 +303,10 @@ class _GlassPressableState extends State<GlassPressable>
     }
     final isButton = widget.isButton ?? interactive;
     final tooltip = widget.tooltip;
-    child = MouseRegion(
+    child = ScrollHoverRegion(
       // macOS buttons keep the arrow; only links opt in to the hand.
       cursor: widget.cursor ?? SystemMouseCursors.basic,
-      onEnter: (_) => _setHovered(true),
-      onExit: (_) => _setHovered(false),
+      onHoverChanged: _setHovered,
       child: child,
     );
     if (tooltip != null) {
