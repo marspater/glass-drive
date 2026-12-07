@@ -734,7 +734,7 @@ void main() {
     await tester.pumpAndSettle();
     Finder fade() => find.descendant(
       of: find.byType(SliverFillRemaining),
-      matching: find.byType(Opacity),
+      matching: find.byType(FadeTransition),
     );
     expect(fade(), findsNothing);
     c.navigateToFolder('folder_kyoto');
@@ -742,13 +742,13 @@ void main() {
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 16));
       if (fade().evaluate().isNotEmpty) {
-        final o = tester.widget<Opacity>(fade()).opacity;
+        final o = tester.widget<FadeTransition>(fade().first).opacity.value;
         if (o < lowest) lowest = o;
       }
     }
     await tester.pumpAndSettle();
     expect(lowest, lessThan(1.0));
-    expect(tester.widget<Opacity>(fade()).opacity, 1.0);
+    expect(tester.widget<FadeTransition>(fade().first).opacity.value, 1.0);
   });
 
   group('keyboard reveal in the shell', () {
