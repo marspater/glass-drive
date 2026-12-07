@@ -675,6 +675,95 @@ struct RunnerTests {
     )
   }
 
+  @Test func dragNegotiationNeverReturnsMoveToAppKitWhenNonDestructiveOptionExists() {
+    // Same-volume default move with [.copy, .move]: Dart gets .move intent,
+    // AppKit gets .copy so the external source cannot delete the file prematurely.
+    let copyMove = MainFlutterWindow.negotiateDragOperations(
+      sourceMask: [.copy, .move],
+      modifierFlags: [],
+      isSameVolume: true
+    )
+    #expect(copyMove.intent == .move)
+    #expect(copyMove.appKitOperation == .copy)
+
+    // With .generic available, AppKit gets .generic (no '+' badge, non-destructive)
+    // while Dart still receives .move intent (including Command-forced cross-volume).
+    let withGeneric = MainFlutterWindow.negotiateDragOperations(
+      sourceMask: [.copy, .move, .generic],
+      modifierFlags: [.command],
+      isSameVolume: false
+    )
+    #expect(withGeneric.intent == .move)
+    #expect(withGeneric.appKitOperation == .generic)
+
+    // Generic-only source keeps .move intent and reports .generic to AppKit.
+    let genericOnly = MainFlutterWindow.negotiateDragOperations(
+      sourceMask: [.generic],
+      modifierFlags: [],
+      isSameVolume: true
+    )
+    #expect(genericOnly.intent == .move)
+    #expect(genericOnly.appKitOperation == .generic)
+
+    // Option-forced copy preserves .copy for both intent and AppKit.
+    let optionCopy = MainFlutterWindow.negotiateDragOperations(
+      sourceMask: [.copy, .move, .generic],
+      modifierFlags: [.option],
+      isSameVolume: true
+    )
+    #expect(optionCopy.intent == .copy)
+    #expect(optionCopy.appKitOperation == .copy)
+
+    // Move-only source falls back to .move (which performDragOperation stages).
+    let moveOnly = MainFlutterWindow.negotiateDragOperations(
+      sourceMask: [.move],
+      modifierFlags: [],
+      isSameVolume: true
+    )
+    #expect(moveOnly.intent == .move)
+    #expect(moveOnly.appKitOperation == .move)
+
+    // Empty mask rejects the drag.
+    let empty = MainFlutterWindow.negotiateDragOperations(
+      sourceMask: [],
+      modifierFlags: [],
+      isSameVolume: true
+    )
+    #expect(empty.intent == [])
+    #expect(empty.appKitOperation == [])
+  }
+
+  @Test func stageDroppedFilesCopiesBytesAndCleansUpOnFailure() throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let subA = dir.appendingPathComponent("a", isDirectory: true)
+    let subB = dir.appendingPathComponent("b", isDirectory: true)
+    let stageBase = dir.appendingPathComponent("stage", isDirectory: true)
+    try FileManager.default.createDirectory(at: subA, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: subB, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: stageBase, withIntermediateDirectories: true)
+
+    let fileA = subA.appendingPathComponent("dup.txt")
+    let fileB = subB.appendingPathComponent("dup.txt")
+    try Data("alpha".utf8).write(to: fileA)
+    try Data("beta".utf8).write(to: fileB)
+
+    let staged = try #require(MainFlutterWindow.stageDroppedFiles([fileA, fileB], in: stageBase))
+    #expect(staged.count == 2)
+    #expect(staged[0] != staged[1])
+    #expect(try Data(contentsOf: URL(fileURLWithPath: staged[0])) == Data("alpha".utf8))
+    #expect(try Data(contentsOf: URL(fileURLWithPath: staged[1])) == Data("beta".utf8))
+
+    // Failure on a missing file returns nil and leaves no partial stage directory.
+    let failBase = dir.appendingPathComponent("fail_stage", isDirectory: true)
+    try FileManager.default.createDirectory(at: failBase, withIntermediateDirectories: true)
+    let missing = dir.appendingPathComponent("missing.txt")
+    #expect(MainFlutterWindow.stageDroppedFiles([fileA, missing], in: failBase) == nil)
+    let leftovers = try FileManager.default.contentsOfDirectory(atPath: failBase.path)
+    #expect(leftovers.isEmpty)
+  }
+
   @Test func windowFrameClampingFitsActiveVisibleBounds() {
     let primary = NSRect(x: 0, y: 0, width: 1440, height: 900)
     let secondary = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
