@@ -371,11 +371,10 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
           if (keyboard && !fromNav) widget.onFocusSelect?.call();
         },
         onKeyEvent: _handleKeyEvent,
-        child: MouseRegion(
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() {
-            _hovered = false;
-            _pressed = false;
+        child: ScrollHoverRegion(
+          onHoverChanged: (hovered) => setState(() {
+            _hovered = hovered;
+            if (!hovered) _pressed = false;
           }),
           // Finder-style: a click selects at once (modifiers read on the press),
           // a double-click opens.
@@ -458,13 +457,9 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                   GlassRadii.card - GlassControl.hairline,
                             )
                           : null,
-                      child: ClipPath(
-                        clipper: ShapeBorderClipper(
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: BorderRadius.circular(
-                              GlassRadii.card - GlassControl.hairline,
-                            ),
-                          ),
+                      child: ClipRSuperellipse(
+                        borderRadius: BorderRadius.circular(
+                          GlassRadii.card - GlassControl.hairline,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,

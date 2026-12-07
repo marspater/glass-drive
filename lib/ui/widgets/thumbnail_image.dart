@@ -177,7 +177,10 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
         else
           AnimatedOpacity(
             opacity: loaded ? 1.0 : 0.0,
-            duration: MotionScope.isReduced(context)
+            // A card crossing the window in a fling would never finish fading.
+            duration:
+                MotionScope.isReduced(context) ||
+                    ScrollMotionScope.isMoving(context)
                 ? Duration.zero
                 : GlassMotion.base,
             curve: GlassMotion.standard,

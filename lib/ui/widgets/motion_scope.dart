@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -45,8 +46,9 @@ class MotionScope extends StatelessWidget {
   /// animations and verify they stop immediately when Reduce Motion toggles.
   final bool allowAmbientInTests;
 
-  /// Whether the host window is currently active/focused. When `false`,
-  /// ambient animations and descendant [TickerMode] tickers are paused.
+  /// Whether the host window is currently active/focused. When `false`, only
+  /// ambient animations pause: a dialog or toast opened by a Finder drop must
+  /// still fade in, so tickers keep running.
   final bool isWindowActive;
 
   /// Subscribes [context] to the nearest [MotionScope] (or falls back to
@@ -80,12 +82,9 @@ class MotionScope extends StatelessWidget {
     final inTest = Platform.environment.containsKey('FLUTTER_TEST');
     final ambientEnabled =
         !reduced && isWindowActive && (!inTest || allowAmbientInTests);
-    return TickerMode(
-      enabled: isWindowActive,
-      child: _InheritedMotionScope(
-        data: MotionData(reduced: reduced, ambientEnabled: ambientEnabled),
-        child: GlassShimmerScope(child: child),
-      ),
+    return _InheritedMotionScope(
+      data: MotionData(reduced: reduced, ambientEnabled: ambientEnabled),
+      child: GlassShimmerScope(child: child),
     );
   }
 }
@@ -298,6 +297,161 @@ class _GlassShimmerBoxState extends State<GlassShimmerBox> {
       builder: (context, _) => paintBox(clock.value),
     );
   }
+}
+
+/// Tells the items of the scroll view below it when the content is moving, so
+/// hover effects and fades can wait until it settles.
+class ScrollMotionScope extends StatefulWidget {
+  const ScrollMotionScope({super.key, required this.child});
+
+  final Widget child;
+
+  /// Outlasts the gap between wheel ticks, which each start and end a scroll.
+  static const Duration settle = Duration(milliseconds: 100);
+
+  static ValueNotifier<bool>? _moving(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_InheritedScrollMotion>()?.moving;
+
+  static bool isMoving(BuildContext context) =>
+      _moving(context)?.value ?? false;
+
+  @override
+  State<ScrollMotionScope> createState() => _ScrollMotionScopeState();
+}
+
+class _ScrollMotionScopeState extends State<ScrollMotionScope> {
+  final ValueNotifier<bool> _moving = ValueNotifier<bool>(false);
+  Timer? _settle;
+
+  bool _onScroll(ScrollUpdateNotification _) {
+    _moving.value = true;
+    _settle?.cancel();
+    _settle = Timer(ScrollMotionScope.settle, () => _moving.value = false);
+    return false;
+  }
+
+  @override
+  void dispose() {
+    _settle?.cancel();
+    _moving.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _InheritedScrollMotion(
+    moving: _moving,
+    child: NotificationListener<ScrollUpdateNotification>(
+      onNotification: _onScroll,
+      child: widget.child,
+    ),
+  );
+}
+
+class _InheritedScrollMotion extends InheritedWidget {
+  const _InheritedScrollMotion({required this.moving, required super.child});
+
+  final ValueNotifier<bool> moving;
+
+  @override
+  bool updateShouldNotify(_InheritedScrollMotion oldWidget) => false;
+}
+
+/// A [MouseRegion] for scrolling items: content sliding under a still pointer
+/// hovers nothing until the [ScrollMotionScope] settles. Clicks still land.
+class ScrollHoverRegion extends StatefulWidget {
+  const ScrollHoverRegion({
+    super.key,
+    required this.onHoverChanged,
+    required this.child,
+  });
+
+  final ValueChanged<bool> onHoverChanged;
+  final Widget child;
+
+  @override
+  State<ScrollHoverRegion> createState() => _ScrollHoverRegionState();
+}
+
+class _ScrollHoverRegionState extends State<ScrollHoverRegion> {
+  /// Non-null while the pointer is inside but the hover is held back.
+  ValueNotifier<bool>? _waitingOn;
+  bool _hovered = false;
+
+  void _enter(PointerEnterEvent _) {
+    final moving = ScrollMotionScope._moving(context);
+    if (moving == null || !moving.value) {
+      _hover();
+    } else {
+      _waitingOn = moving..addListener(_settled);
+    }
+  }
+
+  void _settled() {
+    if (_waitingOn?.value ?? true) return;
+    _stopWaiting();
+    _hover();
+  }
+
+  void _hover() {
+    _hovered = true;
+    widget.onHoverChanged(true);
+  }
+
+  void _exit(PointerExitEvent _) {
+    _stopWaiting();
+    if (!_hovered) return;
+    _hovered = false;
+    widget.onHoverChanged(false);
+  }
+
+  void _stopWaiting() {
+    _waitingOn?.removeListener(_settled);
+    _waitingOn = null;
+  }
+
+  @override
+  void dispose() {
+    _stopWaiting();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      MouseRegion(onEnter: _enter, onExit: _exit, child: widget.child);
+}
+
+/// Builds hover-only content the first time it is [shown], so items that just
+/// scroll past never pay for it. The first build gets `false` for one frame,
+/// which gives implicit animations a start to animate from.
+class RevealOnDemand extends StatefulWidget {
+  const RevealOnDemand({super.key, required this.shown, required this.builder});
+
+  final bool shown;
+  final Widget Function(BuildContext context, bool shown) builder;
+
+  @override
+  State<RevealOnDemand> createState() => _RevealOnDemandState();
+}
+
+class _RevealOnDemandState extends State<RevealOnDemand> {
+  late bool _built = widget.shown;
+  bool _firstFrame = false;
+
+  @override
+  void didUpdateWidget(RevealOnDemand oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_built || !widget.shown) return;
+    _built = true;
+    _firstFrame = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _firstFrame = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => _built
+      ? widget.builder(context, widget.shown && !_firstFrame)
+      : const SizedBox.shrink();
 }
 
 /// Scales [child] to [scale] on a physical spring. Changing [scale] mid-flight

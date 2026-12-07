@@ -1734,22 +1734,17 @@ class _GlassModalHostState extends State<GlassModalHost> {
                 GlassMotion.springSoft.transform(t),
               )!;
             }
-            // Only the dialog scales (GlassModalScrim reads the scale); the
-            // barrier stays full size, so it blocks the window from the
-            // first frame. A leaving modal takes no pointer or key input.
+            // GlassModalScrim reads both: only the dialog scales and fades. The
+            // barrier stays full size, so it blocks the window from the first
+            // frame, and ramps its blur, which cannot see the window from
+            // inside a fading layer and would pop in at the end.
+            // A leaving modal takes no pointer or key input.
             return _ModalTransitionScope(
               scale: scale,
+              opacity: opacity.clamp(0.0, 1.0),
               child: IgnorePointer(
                 ignoring: exiting,
-                child: ExcludeFocus(
-                  excluding: exiting,
-                  child: FadeTransition(
-                    opacity: AlwaysStoppedAnimation<double>(
-                      opacity.clamp(0.0, 1.0),
-                    ),
-                    child: child,
-                  ),
-                ),
+                child: ExcludeFocus(excluding: exiting, child: child!),
               ),
             );
           },
@@ -1760,22 +1755,28 @@ class _GlassModalHostState extends State<GlassModalHost> {
   }
 }
 
-/// The dialog scale of the modal transition in [GlassModalHost].
+/// The modal transition in [GlassModalHost]: the dialog's scale, and the
+/// opacity of the dialog and its barrier.
 class _ModalTransitionScope extends InheritedWidget {
-  const _ModalTransitionScope({required this.scale, required super.child});
+  const _ModalTransitionScope({
+    required this.scale,
+    required this.opacity,
+    required super.child,
+  });
 
   final double scale;
+  final double opacity;
 
-  /// 1 outside a [GlassModalHost] (e.g. a scrim pushed as a route).
-  static double scaleOf(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<_ModalTransitionScope>()
-          ?.scale ??
-      1.0;
+  /// Fully shown outside a [GlassModalHost] (e.g. a scrim pushed as a route).
+  static ({double scale, double opacity}) of(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<_ModalTransitionScope>();
+    return (scale: scope?.scale ?? 1.0, opacity: scope?.opacity ?? 1.0);
+  }
 
   @override
   bool updateShouldNotify(_ModalTransitionScope oldWidget) =>
-      oldWidget.scale != scale;
+      oldWidget.scale != scale || oldWidget.opacity != opacity;
 }
 
 /// Blurred modal scrim with `BlockSemantics`, closed-loop `FocusScope`,
@@ -1822,6 +1823,8 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
 
   @override
   Widget build(BuildContext context) {
+    final (:scale, :opacity) = _ModalTransitionScope.of(context);
+    final sigma = GlassControl.scrimBlurSigma * opacity;
     return BlockSemantics(
       // Above the scope, so Escape arrives whether the scope itself or a
       // control inside it holds focus.
@@ -1850,22 +1853,30 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                     onTap: widget.dismissOnBarrierTap ? widget.onDismiss : null,
                     child: ClipRect(
                       child: BackdropFilter(
+                        enabled: sigma > 0,
                         filter: ui.ImageFilter.blur(
-                          sigmaX: GlassControl.scrimBlurSigma,
-                          sigmaY: GlassControl.scrimBlurSigma,
+                          sigmaX: sigma,
+                          sigmaY: sigma,
                           tileMode: ui.TileMode.clamp,
                         ),
-                        child: const ColoredBox(color: GlassMedia.scrimSoft),
+                        child: ColoredBox(
+                          color: GlassMedia.scrimSoft.withValues(
+                            alpha: GlassMedia.scrimSoft.a * opacity,
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
                 Center(
-                  child: Transform.scale(
-                    scale: _ModalTransitionScope.scaleOf(context),
-                    child: Padding(
-                      padding: const EdgeInsets.all(GlassSpace.xl),
-                      child: widget.child,
+                  child: FadeTransition(
+                    opacity: AlwaysStoppedAnimation<double>(opacity),
+                    child: Transform.scale(
+                      scale: scale,
+                      child: Padding(
+                        padding: const EdgeInsets.all(GlassSpace.xl),
+                        child: widget.child,
+                      ),
                     ),
                   ),
                 ),

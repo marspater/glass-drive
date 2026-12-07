@@ -36,7 +36,7 @@ void main() {
     expect(GlassMotion.base, const Duration(milliseconds: 220));
   });
 
-  testWidgets('MotionScope pauses ambient motion and tickers when inactive', (
+  testWidgets('MotionScope pauses only ambient motion when inactive', (
     tester,
   ) async {
     bool? ambient;
@@ -62,6 +62,6 @@ void main() {
 
     await tester.pumpWidget(buildProbe(false));
     expect(ambient, isFalse);
-    expect(tickerEnabled, isFalse);
+    expect(tickerEnabled, isTrue);
   });
 }

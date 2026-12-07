@@ -8,6 +8,7 @@ import 'core/logging/app_logger.dart';
 import 'core/platform/liquid_glass.dart';
 import 'core/perf/perf_marks.dart';
 import 'ui/drive_glass_app.dart';
+import 'ui/pan_smoother.dart';
 
 export 'ui/drive_glass_app.dart'
     show DriveGlassApp, configureDriveGlassImageCache;
@@ -51,7 +52,7 @@ class _ReleaseErrorFallback extends StatelessWidget {
 void main() {
   runZonedGuarded<void>(
     () {
-      WidgetsFlutterBinding.ensureInitialized();
+      SmoothPanBinding.ensureInitialized();
       AppLogger.instance.initialize();
       PerfMarks.mark('main');
 
