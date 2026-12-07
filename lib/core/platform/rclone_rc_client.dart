@@ -142,7 +142,7 @@ class RcloneRcClient {
       throw ArgumentError.value(params, 'params', 'only main.LogLevel allowed');
     }
     try {
-      return await _post(method, params).timeout(timeout ?? this.timeout);
+      return await _post(method, params, timeout ?? this.timeout);
     } on RcException {
       rethrow;
     } on TimeoutException {
@@ -157,11 +157,27 @@ class RcloneRcClient {
   Future<Map<String, dynamic>> _post(
     String method,
     Map<String, Object?> params,
+    Duration limit,
   ) async {
-    final req = await _http.postUrl(Uri.parse('http://rc/$method'));
-    req.headers.contentType = ContentType.json;
-    req.write(jsonEncode(params));
-    final res = await req.close();
+    HttpClientRequest? req;
+    final Map<String, dynamic> map;
+    try {
+      map = await (() async {
+        req = await _http.postUrl(Uri.parse('http://rc/$method'));
+        req!.headers.contentType = ContentType.json;
+        req!.write(jsonEncode(params));
+        final res = await req!.close();
+        return _readReply(res);
+      })().timeout(limit);
+    } on TimeoutException {
+      // A bare Future.timeout leaves the socket open on a hung rclone.
+      req?.abort();
+      rethrow;
+    }
+    return map;
+  }
+
+  Future<Map<String, dynamic>> _readReply(HttpClientResponse res) async {
     final body = await res.transform(utf8.decoder).join();
     final decoded = body.isEmpty ? const <String, dynamic>{} : jsonDecode(body);
     final map = decoded is Map<String, dynamic>

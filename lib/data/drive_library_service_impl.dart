@@ -295,7 +295,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<String?> resolveLocalFilePath(String relPath) async {
     // The mount can be an NFS share that stalls, so never stat it on the UI isolate.
     final mount = _mountDirPath;
-    return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
+    // A file is being opened: keep mounted-video sampling off rclone for now.
+    _thumbQualityRunner?.holdFor(const Duration(seconds: 10));
+    // A stalled lookup falls through to the caller's missing-file path; the
+    // isolate ends when the stuck stat returns.
+    return Isolate.run(() => resolveLocalFilePathSync(mount, relPath))
+        .timeout(const Duration(seconds: 15), onTimeout: () => null);
   }
 
   @override

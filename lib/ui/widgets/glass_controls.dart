@@ -432,7 +432,9 @@ class _GlassFieldBoxState extends State<GlassFieldBox> {
     final borderColor = _focused ? palette.accent : palette.strongHairline;
     final borderWidth = _focused
         ? GlassControl.focusedField
-        : (_hovered ? GlassControl.borderHover : GlassControl.hairline);
+        : (_hovered
+              ? GlassControl.borderHover
+              : GlassControl.hairlineOf(context));
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -675,14 +677,14 @@ class GlassPill extends StatelessWidget {
             ? StadiumBorder(
                 side: BorderSide(
                   color: scaledBorder,
-                  width: GlassControl.hairline,
+                  width: GlassControl.hairlineOf(context),
                 ),
               )
             : RoundedSuperellipseBorder(
                 borderRadius: BorderRadius.circular(radius),
                 side: BorderSide(
                   color: scaledBorder,
-                  width: GlassControl.hairline,
+                  width: GlassControl.hairlineOf(context),
                 ),
               );
         return AnimatedContainer(
@@ -941,7 +943,7 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
                         borderRadius: BorderRadius.circular(innerRadius),
                         side: BorderSide(
                           color: palette.accentBorder,
-                          width: GlassControl.hairline,
+                          width: GlassControl.hairlineOf(context),
                         ),
                       ),
                     ),
@@ -985,7 +987,7 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
               borderRadius: BorderRadius.circular(outerRadius),
               side: BorderSide(
                 color: palette.hairlineBorder,
-                width: GlassControl.hairline,
+                width: GlassControl.hairlineOf(context),
               ),
             ),
           ),
@@ -1061,7 +1063,7 @@ class GlassCheckbox extends StatelessWidget {
                   color: border,
                   width: hovered
                       ? GlassControl.borderHover
-                      : GlassControl.hairline,
+                      : GlassControl.hairlineOf(context),
                 ),
               ),
             ),
@@ -1150,7 +1152,10 @@ class GlassSwitch extends StatelessWidget {
           decoration: ShapeDecoration(
             color: track,
             shape: StadiumBorder(
-              side: BorderSide(color: border, width: GlassControl.hairline),
+              side: BorderSide(
+                color: border,
+                width: GlassControl.hairlineOf(context),
+              ),
             ),
           ),
           child: AnimatedAlign(
@@ -1163,7 +1168,7 @@ class GlassSwitch extends StatelessWidget {
                 shape: CircleBorder(
                   side: BorderSide(
                     color: thumbBorder,
-                    width: GlassControl.hairline,
+                    width: GlassControl.hairlineOf(context),
                   ),
                 ),
               ),
@@ -1573,7 +1578,7 @@ class GlassProgressStrip extends StatelessWidget {
                       borderRadius: BorderRadius.circular(radius),
                       side: BorderSide(
                         color: tint.withValues(alpha: 0.32),
-                        width: GlassControl.hairline,
+                        width: GlassControl.hairlineOf(context),
                       ),
                     ),
                   ),

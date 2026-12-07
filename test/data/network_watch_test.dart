@@ -157,6 +157,20 @@ void main() {
     );
   });
 
+  test('a hung token refresh times out and later probes still run', () {
+    _withWatch(
+      refreshToken: () => Completer<void>().future,
+      (async, watch, centre, runner, paths, results, probes, _) {
+        paths.add(_vpn);
+        async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 1));
+        expect(watch.state, NetworkState.online);
+        paths.add(_wifi);
+        async.elapse(Duration.zero);
+        expect(probes.length, 2);
+      },
+    );
+  });
+
   test('a file that keeps failing on the network while probes succeed ends '
       'failed', () {
     _withWatch((async, watch, centre, runner, paths, results, probes, _) {

@@ -149,4 +149,15 @@ void main() {
     c.removeListener(onCoarse);
     c.app.transferTicks.removeListener(onTick);
   });
+
+  test('a burst of scroll saves writes the tabs session once', () async {
+    final before = lib.savedTabsSessionCalls.length;
+    final b = c.browser;
+    for (var i = 1; i <= 20; i++) {
+      b.saveActiveScrollOffset(i * 10.0);
+    }
+    expect(lib.savedTabsSessionCalls.length, before);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(lib.savedTabsSessionCalls.length, before + 1);
+  });
 }

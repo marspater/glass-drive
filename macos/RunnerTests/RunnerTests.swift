@@ -1069,4 +1069,42 @@ import UniformTypeIdentifiers
     }
     #expect(!afterDisposeResult)
   }
+
+  @Test func playerOpenCoordinatorKeepsQueueBusyUntilTimedOutOpenReturns() async {
+    let iinaURL = URL(fileURLWithPath: "/Applications/IINA.app")
+    let lock = NSLock()
+    var calls: [String] = []
+    var firstCompletion: ((Bool) -> Void)?
+    let coordinator = PlayerOpenCoordinator(
+      coalesceDelay: 0.0,
+      warmSettleDelay: 0.0,
+      coldLaunchSettleDelay: 0.0,
+      openTimeout: 0.1,
+      isApplicationRunning: { _ in true },
+      openHandler: { urls, _, completion in
+        lock.lock()
+        calls.append(urls[0].lastPathComponent)
+        let isFirst = calls.count == 1
+        if isFirst { firstCompletion = completion }
+        lock.unlock()
+        if !isFirst { completion(true) }
+      }
+    )
+    let first = await withCheckedContinuation { continuation in
+      coordinator.enqueue(fileURL: URL(fileURLWithPath: "/tmp/a.mp4"), appURL: iinaURL) { continuation.resume(returning: $0) }
+    }
+    #expect(!first)
+    coordinator.enqueue(fileURL: URL(fileURLWithPath: "/tmp/b.mp4"), appURL: iinaURL) { _ in }
+    try? await Task.sleep(nanoseconds: 400_000_000)
+    lock.lock()
+    #expect(calls == ["a.mp4"])
+    let release = firstCompletion
+    lock.unlock()
+    release?(true)
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    lock.lock()
+    #expect(calls == ["a.mp4", "b.mp4"])
+    lock.unlock()
+    coordinator.dispose()
+  }
 }

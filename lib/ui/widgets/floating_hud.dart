@@ -301,7 +301,7 @@ class _FloatingHudCard extends StatelessWidget {
                     ),
                     child: Divider(
                       height: 1,
-                      thickness: GlassControl.hairline,
+                      thickness: GlassControl.hairlineOf(context),
                       color: palette.hairlineBorder,
                     ),
                   ),
@@ -610,7 +610,7 @@ class _DownloadJobRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(_hudRowRadius),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairline,
+          width: GlassControl.hairlineOf(context),
         ),
       ),
       child: Column(

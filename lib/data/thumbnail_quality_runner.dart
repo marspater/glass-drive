@@ -82,6 +82,11 @@ class ThumbnailQualityRunner implements TaskRunner {
 
   Database? _db;
   bool _closed = false;
+  DateTime _holdUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Background scans (not a user's Fix Thumbnail) wait out [d] before they
+  /// start, so mounted-video seeks do not compete with a video that is opening.
+  void holdFor(Duration d) => _holdUntil = DateTime.now().add(d);
 
   @override
   String get kind => thumbQualityKind;
@@ -89,6 +94,11 @@ class ThumbnailQualityRunner implements TaskRunner {
   @override
   Future<void> run(TaskRecord t, TaskContext ctx) async {
     final force = t.args['force'] == true;
+    while (!force && !ctx.isCancelled && !_closed) {
+      final left = _holdUntil.difference(DateTime.now());
+      if (left <= Duration.zero) break;
+      await Future<void>.delayed(left);
+    }
     await _run(t, ctx, force);
     // Fix Thumbnail was asked for while the background scan ran.
     if (!force && t.args['force'] == true) await _run(t, ctx, true);

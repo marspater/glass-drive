@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -2032,17 +2033,52 @@ class LibraryDbWorker {
     required String thumbsDirPath,
   }) async {
     final handshake = ReceivePort();
-    final isolate = await Isolate.spawn<_DbWorkerInitArgs>(_workerMain, (
-      dbPath: dbPath,
-      thumbsDirPath: thumbsDirPath,
-      port: handshake.sendPort,
-    ));
-    final workerPort = await handshake.first as SendPort;
-    handshake.close();
-    return LibraryDbWorker._(isolate, workerPort, ReceivePort());
+    final responses = ReceivePort();
+    final Isolate isolate;
+    try {
+      isolate = await Isolate.spawn<_DbWorkerInitArgs>(
+        _workerMain,
+        (
+          dbPath: dbPath,
+          thumbsDirPath: thumbsDirPath,
+          port: handshake.sendPort,
+        ),
+        // A null message on [responses] means the worker is gone.
+        onExit: responses.sendPort,
+      );
+    } catch (_) {
+      handshake.close();
+      responses.close();
+      rethrow;
+    }
+    try {
+      // Without a timeout a worker that dies before it answers hangs this.
+      final workerPort = await handshake.first.timeout(
+        const Duration(seconds: 10),
+      ) as SendPort;
+      return LibraryDbWorker._(isolate, workerPort, responses);
+    } catch (_) {
+      isolate.kill(priority: Isolate.immediate);
+      responses.close();
+      rethrow;
+    } finally {
+      handshake.close();
+    }
   }
 
+  @visibleForTesting
+  void killForTest() => _isolate.kill(priority: Isolate.immediate);
+
   void _handleResponse(Object? message) {
+    // The worker exited: fail every pending request instead of hanging it.
+    if (message == null) {
+      for (final c in _pending.values) {
+        if (!c.isCompleted) c.completeError(StateError('LibraryDbWorker died'));
+      }
+      _pending.clear();
+      _closed = true;
+      return;
+    }
     if (message is! ({int id, Object? result, Object? error})) return;
     final completer = _pending.remove(message.id);
     if (completer == null || completer.isCompleted) return;

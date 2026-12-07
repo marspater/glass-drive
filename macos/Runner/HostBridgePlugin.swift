@@ -401,7 +401,24 @@ final class PlayerOpenCoordinator {
       let wasRunning = appURL.map { self.isApplicationRunning($0) } ?? true
       let stateLock = NSLock()
       var finished = false
+      var timedOut = false
       var timeoutWorkItem: DispatchWorkItem?
+
+      // The Dart result is sent once; on timeout it goes out early (false) but the queue
+      // stays busy until the open handler really returns, so a second open never overlaps.
+      var completed = false
+      let complete: (Bool) -> Void = { success in
+        stateLock.lock()
+        let already = completed
+        completed = true
+        stateLock.unlock()
+        if already { return }
+        DispatchQueue.main.async {
+          for request in batch {
+            request.completion(success)
+          }
+        }
+      }
 
       let finishBatch: (Bool) -> Void = { [weak self] success in
         stateLock.lock()
@@ -410,19 +427,16 @@ final class PlayerOpenCoordinator {
           return
         }
         finished = true
+        let late = timedOut
         let timer = timeoutWorkItem
         timeoutWorkItem = nil
         stateLock.unlock()
         timer?.cancel()
 
-        DispatchQueue.main.async {
-          for request in batch {
-            request.completion(success)
-          }
-        }
+        complete(success)
 
         guard let self = self else { return }
-        let settleDelay = (!success || wasRunning) ? self.warmSettleDelay : self.coldLaunchSettleDelay
+        let settleDelay = (!success || (wasRunning && !late)) ? self.warmSettleDelay : self.coldLaunchSettleDelay
         let finishProcessing = { [weak self] in
           guard let self = self else { return }
           self.lock.lock()
@@ -446,7 +460,15 @@ final class PlayerOpenCoordinator {
           self.openTimeout,
           appURL?.path ?? "default handler"
         )
-        finishBatch(false)
+        // Hard cap (~AppleEvent timeout) so a handler that never returns cannot wedge the queue.
+        let hard = DispatchWorkItem { finishBatch(false) }
+        stateLock.lock()
+        timedOut = true
+        let armHard = !finished
+        if armHard { timeoutWorkItem = hard }
+        stateLock.unlock()
+        complete(false)
+        if armHard { self.queue.asyncAfter(deadline: .now() + self.openTimeout * 5, execute: hard) }
       }
       stateLock.lock()
       if !finished {

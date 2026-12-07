@@ -263,7 +263,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                                 ),
                                 border: Border.all(
                                   color: palette.hairlineBorder,
-                                  width: GlassControl.hairline,
+                                  width: GlassControl.hairlineOf(context),
                                 ),
                               ),
                               child: Text(
@@ -280,7 +280,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   ),
                   Divider(
                     height: 1,
-                    thickness: GlassControl.hairline,
+                    thickness: GlassControl.hairlineOf(context),
                     color: palette.hairlineBorder,
                   ),
                   Flexible(
@@ -345,7 +345,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   ),
                   Divider(
                     height: 1,
-                    thickness: GlassControl.hairline,
+                    thickness: GlassControl.hairlineOf(context),
                     color: palette.hairlineBorder,
                   ),
                   Padding(
@@ -500,7 +500,7 @@ class _CommandPaletteRow extends StatelessWidget {
                 color: selected
                     ? palette.accentBorder.withValues(alpha: 0.55)
                     : Colors.transparent,
-                width: GlassControl.hairline,
+                width: GlassControl.hairlineOf(context),
               ),
             ),
             child: ExcludeSemantics(
@@ -579,7 +579,7 @@ class _CommandPaletteRow extends StatelessWidget {
                           color: selected
                               ? palette.accentBorder.withValues(alpha: 0.45)
                               : palette.hairlineBorder,
-                          width: GlassControl.hairline,
+                          width: GlassControl.hairlineOf(context),
                         ),
                       ),
                       child: Text(
@@ -629,7 +629,7 @@ class _FooterHint extends StatelessWidget {
             borderRadius: BorderRadius.circular(GlassRadii.badge),
             border: Border.all(
               color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassControl.hairlineOf(context),
             ),
           ),
           child: Text(

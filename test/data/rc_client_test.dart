@@ -218,4 +218,25 @@ void main() {
       throwsA(isA<RcException>().having((e) => e.status, 'status', 0)),
     );
   });
+
+  test('a hung reply times out as status 0 and frees the connection', () async {
+    final sock = '${dir.path}/hang.sock';
+    final hung = await HttpServer.bind(
+      InternetAddress(sock, type: InternetAddressType.unix),
+      0,
+    );
+    final reqs = <HttpRequest>[];
+    hung.listen(reqs.add); // never answers
+    final c = RcloneRcClient(sock);
+    await expectLater(
+      c.call(
+        'rc/noop',
+        const <String, Object?>{},
+        const Duration(milliseconds: 200),
+      ),
+      throwsA(isA<RcException>().having((e) => e.status, 'status', 0)),
+    );
+    c.close();
+    await hung.close(force: true);
+  });
 }

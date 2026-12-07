@@ -185,7 +185,8 @@ class NetworkWatch extends ChangeNotifier {
   /// (anything else, such as a DNS blip, is left to the next probe).
   Future<NetworkState> _tokenState() async {
     try {
-      await _refreshToken?.call();
+      // A hung refresh would leave _probing set and end all later probes.
+      await _refreshToken?.call().timeout(probeTimeout);
     } on Object catch (e) {
       if (classifyProbeError(e) == ProbeFailure.auth) {
         return NetworkState.authError;

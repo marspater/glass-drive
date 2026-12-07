@@ -338,7 +338,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                               color: palette.accentBorder.withValues(
                                 alpha: 0.45,
                               ),
-                              width: GlassControl.hairline,
+                              width: GlassControl.hairlineOf(context),
                             ),
                           ),
                           child: Icon(
@@ -429,7 +429,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                 ),
                 Divider(
                   height: 1,
-                  thickness: GlassControl.hairline,
+                  thickness: GlassControl.hairlineOf(context),
                   color: palette.hairlineBorder,
                 ),
                 // Replace the body in a fixed viewport. Cross-fading panes
@@ -471,7 +471,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                 ),
                 Divider(
                   height: 1,
-                  thickness: GlassControl.hairline,
+                  thickness: GlassControl.hairlineOf(context),
                   color: palette.hairlineBorder,
                 ),
                 // Persistent validation / rollback & Apply / Reset footer
@@ -603,7 +603,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                                         color: palette.statusAmber.withValues(
                                           alpha: 0.30,
                                         ),
-                                        width: GlassControl.hairline,
+                                        width: GlassControl.hairlineOf(context),
                                       ),
                                     ),
                                     child: Row(
@@ -941,7 +941,7 @@ class SettingsSheetState extends State<SettingsSheet> {
               const SizedBox(height: GlassSpace.smPlus),
               Divider(
                 height: 1,
-                thickness: GlassControl.hairline,
+                thickness: GlassControl.hairlineOf(context),
                 color: palette.hairlineBorder,
               ),
               const SizedBox(height: GlassSpace.smPlus),
@@ -1205,7 +1205,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                         borderRadius: BorderRadius.circular(GlassRadii.control),
                         border: Border.all(
                           color: palette.statusRed.withValues(alpha: 0.35),
-                          width: GlassControl.hairline,
+                          width: GlassControl.hairlineOf(context),
                         ),
                       ),
                       child: Column(
@@ -1771,7 +1771,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                       borderRadius: BorderRadius.circular(GlassRadii.control),
                       border: Border.all(
                         color: palette.hairlineBorder,
-                        width: GlassControl.hairline,
+                        width: GlassControl.hairlineOf(context),
                       ),
                     ),
                     child: SelectableText(
@@ -1810,7 +1810,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                   borderRadius: BorderRadius.circular(GlassRadii.control),
                   border: Border.all(
                     color: palette.hairlineBorder,
-                    width: GlassControl.hairline,
+                    width: GlassControl.hairlineOf(context),
                   ),
                 ),
                 child: SingleChildScrollView(
@@ -2127,7 +2127,7 @@ class _InlineNoticeBanner extends StatelessWidget {
           borderRadius: BorderRadius.circular(GlassRadii.control),
           border: Border.all(
             color: color.withValues(alpha: 0.40),
-            width: GlassControl.hairline,
+            width: GlassControl.hairlineOf(context),
           ),
         ),
         child: Row(
@@ -2177,7 +2177,7 @@ class _SegmentedStorageBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.card),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairline,
+          width: GlassControl.hairlineOf(context),
         ),
       ),
       child: Column(
@@ -2362,7 +2362,7 @@ class _SettingsSectionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.card),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairline,
+          width: GlassControl.hairlineOf(context),
         ),
       ),
       child: Column(
@@ -2408,7 +2408,7 @@ class _StatusBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
           color: color.withValues(alpha: 0.35),
-          width: GlassControl.hairline,
+          width: GlassControl.hairlineOf(context),
         ),
       ),
       child: Text(label, style: GlassText.captionStrong(color: color)),

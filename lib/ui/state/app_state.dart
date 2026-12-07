@@ -771,9 +771,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(created.requery());
   }
 
+  Timer? _tabsSessionTimer;
+
+  /// Debounced: scroll ticks and every requery call this, so a burst writes
+  /// the session once. [dispose] flushes a pending write.
   void persistTabsSessionSoon() {
     if (_disposed || _isInitializing) return;
-    unawaited(_persistTabsSession());
+    _tabsSessionTimer?.cancel();
+    _tabsSessionTimer = Timer(const Duration(milliseconds: 400), () {
+      _tabsSessionTimer = null;
+      unawaited(_persistTabsSession());
+    });
   }
 
   Future<void> _loadTabsSession() async {
@@ -2351,9 +2359,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
     final mounted = await mountController.ensureMounted();
     if (_disposed) return;
-    if (mounted == (_mountStatus?.mounted ?? false)) {
-      // Mount state is unchanged: refresh VFS/disk metrics in the background
-      // instead of blocking IINA launch on subprocesses and cache scans.
+    if (mounted) {
+      // Never block the player launch on the status collection (subprocesses
+      // and cache scans): refresh metrics in the background.
       unawaited(refreshMountStatus());
     } else {
       await refreshMountStatus();
@@ -4917,6 +4925,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     flushViewPrefs();
+    if (_tabsSessionTimer?.isActive ?? false) {
+      _tabsSessionTimer!.cancel();
+      unawaited(_persistTabsSession());
+    }
     _lifecycle?.dispose();
     _disposed = true;
     if (_observerRegistered) {

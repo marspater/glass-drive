@@ -1674,16 +1674,25 @@ wait "\${RCLONE_PID}"
       );
       if (kb != null) return kb * 1024;
     }
-    return _computeDirectoryBytes(dir);
+    return computeDirectoryBytes(dir);
   }
 
-  Future<int> _computeDirectoryBytes(Directory dir) async {
+  @visibleForTesting
+  Future<int> computeDirectoryBytes(
+    Directory dir, {
+    Duration budget = const Duration(seconds: 5),
+    int maxEntries = 20000,
+  }) async {
     var total = 0;
+    var seen = 0;
+    final stop = DateTime.now().add(budget);
     try {
       await for (final entity in dir.list(
         recursive: true,
         followLinks: false,
       )) {
+        // A partial size beats a status that waits minutes on a loaded disk.
+        if (++seen > maxEntries || DateTime.now().isAfter(stop)) return total;
         if (entity is File) {
           try {
             final stat = await entity.stat();

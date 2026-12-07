@@ -3,10 +3,14 @@ import 'dart:io';
 
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
+import 'package:drive_glass/core/platform/macos_mount_controller.dart';
 import 'package:drive_glass/data/library_database.dart';
+import 'package:drive_glass/data/thumbnail_quality_runner.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+
+import '../ui/fakes.dart' show FakeHostPlatformBridge;
 
 class _FailingCancelRunner implements TaskRunner {
   bool cancelCalled = false;
@@ -156,4 +160,68 @@ void main() {
       },
     );
   });
+
+  test('a dead DB worker fails pending requests instead of hanging', () async {
+    final tmp = Directory.systemTemp.createTempSync('gd_worker_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final worker = await LibraryDbWorker.spawn(
+      dbPath: p.join(tmp.path, 'library.db'),
+      thumbsDirPath: p.join(tmp.path, 'thumbs'),
+    );
+    await worker.initialize();
+    worker.killForTest();
+    await expectLater(
+      worker.getFolderTree().timeout(const Duration(seconds: 5)),
+      throwsA(isA<StateError>()),
+    );
+    await worker.close();
+  });
+
+  test('the VFS cache size scan stops at its entry cap', () async {
+    final tmp = Directory.systemTemp.createTempSync('gd_vfs_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    for (var i = 0; i < 10; i++) {
+      File(p.join(tmp.path, 'f$i')).writeAsBytesSync(List.filled(100, 1));
+    }
+    final c = MacosMountController(homeDir: tmp.path);
+    expect(await c.computeDirectoryBytes(tmp), 1000);
+    expect(await c.computeDirectoryBytes(tmp, maxEntries: 3), lessThan(1000));
+  });
+
+  test('a held thumbnail-quality run waits, a forced one does not', () async {
+    final tmp = Directory.systemTemp.createTempSync('gd_hold_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final runner = ThumbnailQualityRunner(
+      dbPath: p.join(tmp.path, 'x.db'),
+      thumbsDirPath: tmp.path,
+      mountDir: () => tmp.path,
+      hostBridge: FakeHostPlatformBridge(),
+    );
+    addTearDown(runner.close);
+    final ctx = _NeverCancelled();
+    TaskRecord task({bool force = false}) => TaskRecord(
+      kind: thumbQualityKind,
+      key: 'k',
+      cls: TaskClass.maintenance,
+      args: {if (force) 'force': true},
+      persistent: false,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+    runner.holdFor(const Duration(milliseconds: 300));
+    final sw = Stopwatch()..start();
+    await runner.run(task(force: true), ctx);
+    expect(sw.elapsedMilliseconds, lessThan(200));
+    await runner.run(task(), ctx);
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(290));
+  });
+}
+
+class _NeverCancelled implements TaskContext {
+  @override
+  bool get isCancelled => false;
+  @override
+  void progress(double fraction) {}
+  @override
+  void saveResume(Map<String, Object?> resume) {}
 }

@@ -150,7 +150,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
         );
       },
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
     await _model.export();
   }
 

@@ -215,7 +215,7 @@ class _TabStripState extends State<TabStrip> {
                             color: hovered
                                 ? palette.strongHairline
                                 : palette.hairlineBorder,
-                            width: GlassControl.hairline,
+                            width: GlassControl.hairlineOf(context),
                           ),
                         ),
                         child: Icon(
@@ -422,7 +422,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
             color: baseBorder.withValues(alpha: baseBorder.a * alphaScale),
             width: _dragOver || _focused
                 ? GlassControl.focusRing
-                : GlassControl.hairline,
+                : GlassControl.hairlineOf(context),
           ),
         ),
         shadows: isFeedback ? GlassElevation.floating : null,

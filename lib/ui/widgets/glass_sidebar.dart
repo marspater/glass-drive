@@ -998,7 +998,7 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
                         : (_hovered
                               ? palette.hairlineBorder
                               : Colors.transparent),
-                    width: GlassControl.hairline,
+                    width: GlassControl.hairlineOf(context),
                   ),
                 ),
                 child: Row(
@@ -1221,7 +1221,7 @@ class _ScopeTile extends StatelessWidget {
               color: selected
                   ? palette.accentBorder
                   : (hovered ? palette.hairlineBorder : Colors.transparent),
-              width: GlassControl.hairline,
+              width: GlassControl.hairlineOf(context),
             ),
           ),
           child: Row(
@@ -1413,7 +1413,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                           : (_hovered
                                 ? palette.hairlineBorder
                                 : Colors.transparent),
-                      width: GlassControl.hairline,
+                      width: GlassControl.hairlineOf(context),
                     ),
                   ),
                   child: Row(
@@ -1650,7 +1650,7 @@ class _SidebarFooter extends StatelessWidget {
         border: Border(
           top: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassControl.hairlineOf(context),
           ),
         ),
       ),
@@ -1778,7 +1778,7 @@ class _SidebarFooter extends StatelessWidget {
                         color: hovered
                             ? palette.strongHairline
                             : palette.hairlineBorder,
-                        width: GlassControl.hairline,
+                        width: GlassControl.hairlineOf(context),
                       ),
                     ),
                     child: Row(
@@ -1831,7 +1831,7 @@ class _SidebarFooter extends StatelessWidget {
                       color: hovered
                           ? palette.accentBorderHover
                           : palette.hairlineBorder,
-                      width: GlassControl.hairline,
+                      width: GlassControl.hairlineOf(context),
                     ),
                   ),
                   child: Icon(
@@ -1907,7 +1907,7 @@ class _SidebarStorageMeter extends StatelessWidget {
           borderRadius: BorderRadius.circular(GlassRadii.control),
           border: Border.all(
             color: hovered ? palette.strongHairline : palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassControl.hairlineOf(context),
           ),
         ),
         child: Column(
