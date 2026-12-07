@@ -59,9 +59,26 @@ double opacityOf(WidgetTester tester, Key key) {
     of: find.byKey(key),
     matching: find.byType(Opacity),
   );
-  return dimmed.evaluate().isEmpty
-      ? 1.0
-      : tester.widget<Opacity>(dimmed.first).opacity;
+  if (dimmed.evaluate().isNotEmpty) {
+    return tester.widget<Opacity>(dimmed.first).opacity;
+  }
+  final dropdown = find.descendant(
+    of: find.byKey(key),
+    matching: find.byType(DropdownButton<int>),
+  );
+  if (dropdown.evaluate().isNotEmpty) {
+    return tester.widget<DropdownButton<int>>(dropdown.first).style?.color?.a ??
+        1.0;
+  }
+  final textStyle = find.descendant(
+    of: find.byKey(key),
+    matching: find.byType(DefaultTextStyle),
+  );
+  if (textStyle.evaluate().isNotEmpty) {
+    return tester.widget<DefaultTextStyle>(textStyle.first).style.color?.a ??
+        1.0;
+  }
+  return 1.0;
 }
 
 void main() {
@@ -537,15 +554,16 @@ void main() {
         );
     const modal = SizedBox(key: Key('m'), width: 50, height: 50);
     double modalOpacity() => tester
-        .widget<Opacity>(
+        .widget<FadeTransition>(
           find
               .ancestor(
                 of: find.byKey(const Key('m')),
-                matching: find.byType(Opacity),
+                matching: find.byType(FadeTransition),
               )
               .first,
         )
-        .opacity;
+        .opacity
+        .value;
 
     await tester.pumpWidget(at(on: false, reduced: false));
     await tester.pumpWidget(at(on: true, reduced: false, modal: modal));

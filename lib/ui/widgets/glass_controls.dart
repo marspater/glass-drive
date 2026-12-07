@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -892,10 +893,7 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
       ),
     );
 
-    Widget buildSegments({
-      required bool canExpand,
-      required bool hasBoundedWidth,
-    }) {
+    Widget buildSegments({required bool canExpand}) {
       return Stack(
         alignment: Alignment.center,
         children: <Widget>[
@@ -952,18 +950,19 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
                 ),
               ),
             ),
-          Row(
-            mainAxisSize: canExpand ? MainAxisSize.max : MainAxisSize.min,
-            children: <Widget>[
-              for (var i = 0; i < options.length; i++)
-                if (canExpand)
-                  Expanded(child: slot(i))
-                else if (hasBoundedWidth)
-                  Flexible(child: slot(i))
-                else
-                  slot(i),
-            ],
-          ),
+          if (canExpand)
+            Row(
+              children: <Widget>[
+                for (var i = 0; i < options.length; i++)
+                  Expanded(child: slot(i)),
+              ],
+            )
+          else
+            _EqualSlotRow(
+              children: <Widget>[
+                for (var i = 0; i < options.length; i++) slot(i),
+              ],
+            ),
         ],
       );
     }
@@ -994,7 +993,6 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
           child: LayoutBuilder(
             builder: (context, constraints) => buildSegments(
               canExpand: widget.expand && constraints.maxWidth.isFinite,
-              hasBoundedWidth: constraints.maxWidth.isFinite,
             ),
           ),
         ),
@@ -2256,4 +2254,70 @@ class _FavoriteBurstPainter extends CustomPainter {
   @override
   bool shouldRepaint(_FavoriteBurstPainter old) =>
       old.progress != progress || old.color != color;
+}
+
+class _EqualSlotRow extends MultiChildRenderObjectWidget {
+  const _EqualSlotRow({required super.children});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderEqualSlotRow();
+}
+
+class _EqualSlotParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderEqualSlotRow extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _EqualSlotParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _EqualSlotParentData> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _EqualSlotParentData) {
+      child.parentData = _EqualSlotParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    if (childCount == 0) {
+      size = constraints.smallest;
+      return;
+    }
+    final loose = BoxConstraints(maxHeight: constraints.maxHeight);
+    var maxSlotWidth = 0.0;
+    var maxHeight = 0.0;
+    var child = firstChild;
+    while (child != null) {
+      child.layout(loose, parentUsesSize: true);
+      maxSlotWidth = math.max(maxSlotWidth, child.size.width);
+      maxHeight = math.max(maxHeight, child.size.height);
+      child = childAfter(child);
+    }
+    if (constraints.maxWidth.isFinite) {
+      maxSlotWidth = math.min(maxSlotWidth, constraints.maxWidth / childCount);
+    }
+    final slotConstraints = BoxConstraints.tightFor(
+      width: maxSlotWidth,
+      height: maxHeight,
+    );
+    var x = 0.0;
+    child = firstChild;
+    while (child != null) {
+      child.layout(slotConstraints, parentUsesSize: true);
+      final parentData = child.parentData! as _EqualSlotParentData;
+      parentData.offset = Offset(x, 0);
+      x += maxSlotWidth;
+      child = childAfter(child);
+    }
+    size = constraints.constrain(Size(maxSlotWidth * childCount, maxHeight));
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    defaultPaint(context, offset);
+  }
 }
