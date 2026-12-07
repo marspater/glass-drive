@@ -37,7 +37,9 @@ fi
 # Scope Stop check strictly to modified/untracked .dart files so parallel workers stay fast
 typeset -a MODIFIED_DART
 MODIFIED_DART=()
-if [[ -d "$TARGET_DIR/.git" ]]; then
+# rev-parse, not a `.git` directory test: in a linked worktree `.git` is a file.
+REPO_ROOT="$(git -C "$TARGET_DIR" rev-parse --show-toplevel 2>/dev/null)"
+if [[ -n "$REPO_ROOT" ]]; then
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
     rel="${line[4,-1]}"
@@ -45,8 +47,9 @@ if [[ -d "$TARGET_DIR/.git" ]]; then
     if [[ "$rel" == *" -> "* ]]; then
       rel="${rel##* -> }"
     fi
-    if [[ "$rel" == *.dart && -f "$TARGET_DIR/$rel" ]]; then
-      MODIFIED_DART+=("$rel")
+    # Status paths are relative to the repository root.
+    if [[ "$rel" == *.dart && -f "$REPO_ROOT/$rel" ]]; then
+      MODIFIED_DART+=("$REPO_ROOT/$rel")
     fi
   done < <(git -C "$TARGET_DIR" status --porcelain 2>/dev/null)
 fi
