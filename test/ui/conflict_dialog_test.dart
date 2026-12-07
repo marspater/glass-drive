@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/conflict_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import 'fakes.dart';
 
@@ -23,6 +26,7 @@ void main() {
     List<String> destPathBreadcrumb = const <String>[],
     ConflictSideMetadata? incoming,
     ConflictSideMetadata? existing,
+    String? thumbsDirPath,
     List<ConflictBatchItem> batchItems = const <ConflictBatchItem>[],
     FakeHostPlatformBridge? hostBridge,
     VoidCallback? onCancel,
@@ -57,6 +61,7 @@ void main() {
               destPathBreadcrumb: destPathBreadcrumb,
               incoming: incoming,
               existing: existing,
+              thumbsDirPath: thumbsDirPath,
               isIdentical: isIdentical,
               canResumePartial: canResumePartial,
               isReadOnlyDestination: isReadOnlyDestination,
@@ -465,6 +470,87 @@ void main() {
 
       expect(find.byKey(const Key('conflict_review_table')), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'existing cloud-only item renders cached thumbnail from thumbsDirPath',
+    (tester) async {
+      final tmpDir = Directory.systemTemp.createTempSync('conflict_thumb_');
+      addTearDown(() => tmpDir.deleteSync(recursive: true));
+      final thumbPath = p.join(tmpDir.path, 'drive_cloud_1.jpg');
+      // Minimal valid 1x1 PNG bytes (Image.file decodes by header, not extension).
+      File(thumbPath).writeAsBytesSync(const <int>[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+        0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+      ]);
+
+      await pump(
+        tester,
+        thumbsDirPath: tmpDir.path,
+        incoming: const ConflictSideMetadata(
+          localPath: '/tmp/incoming/photo.jpg',
+          sizeBytes: 2048,
+          isCloudOnly: false,
+        ),
+        existing: const ConflictSideMetadata(
+          fileId: 'drive_cloud_1',
+          sizeBytes: 2048,
+          isCloudOnly: true,
+        ),
+      );
+
+      final existingCard = find.byKey(const Key('conflict_side_existing'));
+      final existingImage = find.descendant(
+        of: existingCard,
+        matching: find.byType(Image),
+      );
+      expect(existingImage, findsOneWidget);
+      final imgWidget = tester.widget<Image>(existingImage);
+      final provider = imgWidget.image as ResizeImage;
+      final fileProvider = provider.imageProvider as FileImage;
+      expect(fileProvider.file.path, thumbPath);
+    },
+  );
+
+  testWidgets(
+    'incoming and existing cards have identical height when metadata lines differ',
+    (tester) async {
+      final now = DateTime(2026, 12, 6, 15);
+      await pump(
+        tester,
+        incoming: ConflictSideMetadata(
+          localPath: '/tmp/incoming/photo.jpg',
+          sizeBytes: 1024 * 1024,
+          modifiedAt: now,
+          isCloudOnly: false,
+        ),
+        existing: ConflictSideMetadata(
+          fileId: 'drive_1',
+          sizeBytes: 2 * 1024 * 1024,
+          modifiedAt: now.subtract(const Duration(hours: 2)),
+          widthPx: 760,
+          heightPx: 1292,
+          durationMs: 42000,
+          isCloudOnly: true,
+        ),
+      );
+
+      final incomingSize = tester.getSize(
+        find.byKey(const Key('conflict_side_incoming')),
+      );
+      final existingSize = tester.getSize(
+        find.byKey(const Key('conflict_side_existing')),
+      );
+      expect(incomingSize.height, equals(existingSize.height));
+      expect(incomingSize.height, greaterThan(0));
     },
   );
 }

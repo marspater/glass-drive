@@ -440,6 +440,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
     return ConflictDialog(
       hostBridge: widget.hostBridge,
+      thumbsDirPath: widget.controller.libraryService.thumbsDirPath,
       name: c.name,
       existingIsFolder: c.existingIsFolder,
       incomingIsFolder: c.incomingIsFolder,

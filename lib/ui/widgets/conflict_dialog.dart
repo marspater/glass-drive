@@ -33,6 +33,7 @@ class ConflictDialog extends StatefulWidget {
     this.destPathBreadcrumb = const <String>[],
     this.incoming,
     this.existing,
+    this.thumbsDirPath,
     this.isIdentical = false,
     this.canResumePartial = false,
     this.isReadOnlyDestination = false,
@@ -57,6 +58,7 @@ class ConflictDialog extends StatefulWidget {
   final List<String> destPathBreadcrumb;
   final ConflictSideMetadata? incoming;
   final ConflictSideMetadata? existing;
+  final String? thumbsDirPath;
   final bool isIdentical;
   final bool canResumePartial;
   final bool isReadOnlyDestination;
@@ -310,6 +312,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
                     fileName: widget.name,
                     incoming: widget.incoming ?? const ConflictSideMetadata(),
                     existing: widget.existing ?? const ConflictSideMetadata(),
+                    thumbsDirPath: widget.thumbsDirPath,
                     isIdentical: widget.isIdentical,
                   ),
                   const SizedBox(height: GlassSpace.sm),

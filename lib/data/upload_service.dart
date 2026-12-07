@@ -228,6 +228,120 @@ String? _computeFileMd5Sync(String path) {
   }
 }
 
+bool _isProbeableImagePath(String path) {
+  final ext = p.extension(path).toLowerCase();
+  return ext == '.jpg' ||
+      ext == '.jpeg' ||
+      ext == '.png' ||
+      ext == '.webp' ||
+      ext == '.gif';
+}
+
+({int width, int height})? _readImageDimensionsSync(String path) {
+  try {
+    final f = File(path);
+    if (!f.existsSync()) return null;
+    final raf = f.openSync();
+    try {
+      final h = raf.readSync(32);
+      if (h.length >= 24 &&
+          h[0] == 0x89 &&
+          h[1] == 0x50 &&
+          h[2] == 0x4E &&
+          h[3] == 0x47 &&
+          h[4] == 0x0D &&
+          h[5] == 0x0A &&
+          h[6] == 0x1A &&
+          h[7] == 0x0A &&
+          h[12] == 0x49 &&
+          h[13] == 0x48 &&
+          h[14] == 0x44 &&
+          h[15] == 0x52) {
+        final w = (h[16] << 24) | (h[17] << 16) | (h[18] << 8) | h[19];
+        final hPx = (h[20] << 24) | (h[21] << 16) | (h[22] << 8) | h[23];
+        return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+      }
+      if (h.length >= 10 &&
+          h[0] == 0x47 &&
+          h[1] == 0x49 &&
+          h[2] == 0x46 &&
+          h[3] == 0x38 &&
+          (h[4] == 0x37 || h[4] == 0x39) &&
+          h[5] == 0x61) {
+        final w = h[6] | (h[7] << 8);
+        final hPx = h[8] | (h[9] << 8);
+        return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+      }
+      if (h.length >= 30 &&
+          h[0] == 0x52 &&
+          h[1] == 0x49 &&
+          h[2] == 0x46 &&
+          h[3] == 0x46 &&
+          h[8] == 0x57 &&
+          h[9] == 0x45 &&
+          h[10] == 0x42 &&
+          h[11] == 0x50 &&
+          h[12] == 0x56 &&
+          h[13] == 0x50 &&
+          h[14] == 0x38) {
+        if (h[15] == 0x20 && h[23] == 0x9D && h[24] == 0x01 && h[25] == 0x2A) {
+          final w = (h[26] | (h[27] << 8)) & 0x3FFF;
+          final hPx = (h[28] | (h[29] << 8)) & 0x3FFF;
+          return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+        }
+        if (h[15] == 0x4C && h[20] == 0x2F) {
+          final bits = h[21] | (h[22] << 8) | (h[23] << 16) | (h[24] << 24);
+          final w = (bits & 0x3FFF) + 1;
+          final hPx = ((bits >> 14) & 0x3FFF) + 1;
+          return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+        }
+        if (h[15] == 0x58) {
+          final w = (h[24] | (h[25] << 8) | (h[26] << 16)) + 1;
+          final hPx = (h[27] | (h[28] << 8) | (h[29] << 16)) + 1;
+          return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+        }
+        return null;
+      }
+      if (h.length >= 2 && h[0] == 0xFF && h[1] == 0xD8) {
+        raf.setPositionSync(2);
+        for (var i = 0; i < 512; i++) {
+          var marker = raf.readByteSync();
+          if (marker != 0xFF) return null;
+          while (marker == 0xFF) {
+            marker = raf.readByteSync();
+            if (marker == -1) return null;
+          }
+          if (marker == 0x00 || marker == 0xD9 || marker == 0xDA) return null;
+          if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) continue;
+          final lenBuf = raf.readSync(2);
+          if (lenBuf.length < 2) return null;
+          final segLen = (lenBuf[0] << 8) | lenBuf[1];
+          if (segLen < 2) return null;
+          final isSof =
+              (marker >= 0xC0 && marker <= 0xC3) ||
+              (marker >= 0xC5 && marker <= 0xC7) ||
+              (marker >= 0xC9 && marker <= 0xCB) ||
+              (marker >= 0xCD && marker <= 0xCF);
+          if (isSof) {
+            if (segLen < 7) return null;
+            final sof = raf.readSync(5);
+            if (sof.length < 5) return null;
+            final hPx = (sof[1] << 8) | sof[2];
+            final w = (sof[3] << 8) | sof[4];
+            return w > 0 && hPx > 0 ? (width: w, height: hPx) : null;
+          }
+          raf.setPositionSync(raf.positionSync() + segLen - 2);
+        }
+      }
+      return null;
+    } finally {
+      raf.closeSync();
+    }
+  } on FileSystemException {
+    return null;
+  }
+}
+
 typedef _ExistingEntry = ({
   String id,
   String name,
@@ -1299,6 +1413,9 @@ class UploadService {
       final localMd5 = await Isolate.run(() => _computeFileMd5Sync(src));
       isIdentical = localMd5 != null && localMd5 == hit.md5!.toLowerCase();
     }
+    final incomingDims = !isFolder && _isProbeableImagePath(src)
+        ? await Isolate.run(() => _readImageDimensionsSync(src))
+        : null;
     return UploadConflict(
       id: id,
       name: name,
@@ -1312,6 +1429,8 @@ class UploadService {
       existingSize: hit.size,
       incomingModifiedTime: st.modified,
       existingModifiedTime: hit.modifiedTime,
+      incomingWidth: incomingDims?.width,
+      incomingHeight: incomingDims?.height,
       existingWidth: hit.width,
       existingHeight: hit.height,
       existingDurationMs: hit.durationMs,

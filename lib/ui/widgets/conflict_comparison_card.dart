@@ -1,6 +1,9 @@
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/models/drive_models.dart' show formatBytes;
 import '../../core/platform/host_platform_bridge.dart';
@@ -120,6 +123,7 @@ class ConflictComparisonPanel extends StatelessWidget {
     required this.fileName,
     required this.incoming,
     required this.existing,
+    this.thumbsDirPath,
     this.isIdentical = false,
   });
 
@@ -127,6 +131,7 @@ class ConflictComparisonPanel extends StatelessWidget {
   final String fileName;
   final ConflictSideMetadata incoming;
   final ConflictSideMetadata existing;
+  final String? thumbsDirPath;
   final bool isIdentical;
 
   @override
@@ -141,6 +146,7 @@ class ConflictComparisonPanel extends StatelessWidget {
           side: incoming,
           other: existing,
           hostBridge: hostBridge,
+          thumbsDirPath: thumbsDirPath,
           quickLookKey: const Key('conflict_quick_look_incoming'),
           isIdentical: isIdentical,
         );
@@ -151,6 +157,7 @@ class ConflictComparisonPanel extends StatelessWidget {
           side: existing,
           other: incoming,
           hostBridge: hostBridge,
+          thumbsDirPath: thumbsDirPath,
           quickLookKey: const Key('conflict_quick_look_existing'),
           isIdentical: isIdentical,
         );
@@ -165,17 +172,138 @@ class ConflictComparisonPanel extends StatelessWidget {
             ],
           );
         }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(child: incomingCard),
-            const SizedBox(width: GlassSpace.smPlus),
-            Expanded(child: existingCard),
-          ],
+        return _EqualHeightRow(
+          spacing: GlassSpace.smPlus,
+          children: <Widget>[incomingCard, existingCard],
         );
       },
     );
   }
+}
+
+/// Lays out two side-by-side cards at equal width and forces both to the
+/// taller card's height without using [IntrinsicHeight].
+class _EqualHeightRow extends MultiChildRenderObjectWidget {
+  const _EqualHeightRow({required this.spacing, required super.children});
+
+  final double spacing;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderEqualHeightRow(spacing);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderEqualHeightRow renderObject,
+  ) {
+    renderObject.spacing = spacing;
+  }
+}
+
+class _EqualHeightRowParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderEqualHeightRow extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _EqualHeightRowParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _EqualHeightRowParentData> {
+  _RenderEqualHeightRow(this._spacing);
+
+  double _spacing;
+  double get spacing => _spacing;
+  set spacing(double value) {
+    if (_spacing == value) return;
+    _spacing = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _EqualHeightRowParentData) {
+      child.parentData = _EqualHeightRowParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final first = firstChild;
+    final second = first == null ? null : childAfter(first);
+    if (first == null || second == null) {
+      size = constraints.smallest;
+      return;
+    }
+    final maxWidth = constraints.maxWidth.isFinite ? constraints.maxWidth : 0.0;
+    final colWidth = math.max(0.0, (maxWidth - _spacing) / 2);
+    final measureConstraints = BoxConstraints(
+      minWidth: colWidth,
+      maxWidth: colWidth,
+    );
+    first.layout(measureConstraints, parentUsesSize: true);
+    second.layout(measureConstraints, parentUsesSize: true);
+    final rowHeight = math.max(first.size.height, second.size.height);
+    final fillConstraints = BoxConstraints.tightFor(
+      width: colWidth,
+      height: rowHeight,
+    );
+    if (first.size.height != rowHeight) {
+      first.layout(fillConstraints, parentUsesSize: true);
+    }
+    if (second.size.height != rowHeight) {
+      second.layout(fillConstraints, parentUsesSize: true);
+    }
+    (first.parentData! as _EqualHeightRowParentData).offset = Offset.zero;
+    (second.parentData! as _EqualHeightRowParentData).offset = Offset(
+      colWidth + _spacing,
+      0,
+    );
+    size = constraints.constrain(Size(maxWidth, rowHeight));
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) {
+    final first = firstChild;
+    final second = first == null ? null : childAfter(first);
+    if (first == null || second == null) return 0.0;
+    return first.getMinIntrinsicWidth(height) +
+        second.getMinIntrinsicWidth(height) +
+        _spacing;
+  }
+
+  @override
+  double computeMaxIntrinsicWidth(double height) {
+    final first = firstChild;
+    final second = first == null ? null : childAfter(first);
+    if (first == null || second == null) return 0.0;
+    return first.getMaxIntrinsicWidth(height) +
+        second.getMaxIntrinsicWidth(height) +
+        _spacing;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) {
+    final first = firstChild;
+    final second = first == null ? null : childAfter(first);
+    if (first == null || second == null) return 0.0;
+    final colWidth = width.isFinite
+        ? math.max(0.0, (width - _spacing) / 2)
+        : width;
+    return math.max(
+      first.getMinIntrinsicHeight(colWidth),
+      second.getMinIntrinsicHeight(colWidth),
+    );
+  }
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      computeMinIntrinsicHeight(width);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
 }
 
 class _ConflictSideCard extends StatelessWidget {
@@ -186,6 +314,7 @@ class _ConflictSideCard extends StatelessWidget {
     required this.side,
     required this.other,
     required this.hostBridge,
+    this.thumbsDirPath,
     required this.quickLookKey,
     required this.isIdentical,
   });
@@ -195,6 +324,7 @@ class _ConflictSideCard extends StatelessWidget {
   final ConflictSideMetadata side;
   final ConflictSideMetadata other;
   final HostPlatformBridge hostBridge;
+  final String? thumbsDirPath;
   final Key quickLookKey;
   final bool isIdentical;
 
@@ -253,7 +383,11 @@ class _ConflictSideCard extends StatelessWidget {
           const SizedBox(height: GlassSpace.xsPlus),
           Row(
             children: <Widget>[
-              _ConflictThumbnail(fileName: fileName, side: side),
+              _ConflictThumbnail(
+                fileName: fileName,
+                side: side,
+                thumbsDirPath: thumbsDirPath,
+              ),
               const SizedBox(width: GlassSpace.sm),
               Expanded(
                 child: Column(
@@ -350,17 +484,32 @@ class _ConflictSideCard extends StatelessWidget {
 }
 
 class _ConflictThumbnail extends StatelessWidget {
-  const _ConflictThumbnail({required this.fileName, required this.side});
+  const _ConflictThumbnail({
+    required this.fileName,
+    required this.side,
+    this.thumbsDirPath,
+  });
 
   final String fileName;
   final ConflictSideMetadata side;
+  final String? thumbsDirPath;
 
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final hairline = GlassControl.hairlineOf(context);
+    final cachedThumbPath =
+        (!side.isFolder &&
+            side.fileId != null &&
+            side.fileId!.isNotEmpty &&
+            thumbsDirPath != null &&
+            thumbsDirPath!.isNotEmpty)
+        ? p.join(thumbsDirPath!, '${side.fileId!}.jpg')
+        : null;
     final imagePath =
-        side.thumbnailPath ?? (_isImageName(fileName) ? side.localPath : null);
+        side.thumbnailPath ??
+        (_isImageName(fileName) ? side.localPath : null) ??
+        cachedThumbPath;
     final hasFileImage = imagePath != null && imagePath.isNotEmpty;
 
     return Container(
