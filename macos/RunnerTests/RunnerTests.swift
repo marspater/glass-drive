@@ -7,7 +7,7 @@ import FlutterMacOS
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
-@testable import Glass_Drive
+@preconcurrency @testable import Glass_Drive
 
 struct RunnerTests {
 
@@ -869,5 +869,187 @@ struct RunnerTests {
     let tempDir = FileManager.default.temporaryDirectory
     #expect(!MainFlutterWindow.areAllURLsOnSameVolume([missingSrc], as: tempDir))
     #expect(!MainFlutterWindow.areAllURLsOnSameVolume([tempDir], as: missingDest))
+  }
+
+  @Test func playerOpenCoordinatorCoalescesAndDeduplicatesSimultaneousOpens() async {
+    let iinaURL = URL(fileURLWithPath: "/Applications/IINA.app")
+    let fileA = URL(fileURLWithPath: "/tmp/video_a.mp4")
+    let fileB = URL(fileURLWithPath: "/tmp/video_b.mp4")
+    var batches: [([URL], URL?)] = []
+    let lock = NSLock()
+
+    let coordinator = PlayerOpenCoordinator(
+      coalesceDelay: 0.03,
+      warmSettleDelay: 0.01,
+      coldLaunchSettleDelay: 0.01,
+      openTimeout: 1.0,
+      isApplicationRunning: { _ in true },
+      openHandler: { urls, appURL, completion in
+        #expect(Thread.isMainThread)
+        lock.lock()
+        batches.append((urls, appURL))
+        lock.unlock()
+        completion(true)
+      }
+    )
+
+    let results = await withCheckedContinuation { continuation in
+      let resultLock = NSLock()
+      var collected = [Bool?](repeating: nil, count: 3)
+      var remaining = 3
+      for (idx, fileURL) in [fileA, fileB, fileA].enumerated() {
+        coordinator.enqueue(fileURL: fileURL, appURL: iinaURL) { ok in
+          #expect(Thread.isMainThread)
+          resultLock.lock()
+          collected[idx] = ok
+          remaining -= 1
+          let done = remaining == 0
+          resultLock.unlock()
+          if done {
+            continuation.resume(returning: collected.compactMap { $0 })
+          }
+        }
+      }
+    }
+
+    #expect(results == [true, true, true])
+    let recorded = lock.withLock { batches }
+    #expect(recorded.count == 1)
+    #expect(recorded.first?.0 == [fileA, fileB])
+    #expect(recorded.first?.1 == iinaURL)
+  }
+
+  @Test func playerOpenCoordinatorSerializesAndPacesColdLaunch() async {
+    let iinaURL = URL(fileURLWithPath: "/Applications/IINA.app")
+    let fileA = URL(fileURLWithPath: "/tmp/cold_a.mp4")
+    let fileB = URL(fileURLWithPath: "/tmp/cold_b.mp4")
+    let fileC = URL(fileURLWithPath: "/tmp/cold_c.mp4")
+
+    let lock = NSLock()
+    var inFlight = 0
+    var maxInFlight = 0
+    var launchTimes: [Date] = []
+    var batches: [[URL]] = []
+    var running = false
+    var releaseFirstBatch: (() -> Void)?
+
+    let coordinator = PlayerOpenCoordinator(
+      coalesceDelay: 0.0,
+      warmSettleDelay: 0.01,
+      coldLaunchSettleDelay: 0.12,
+      openTimeout: 2.0,
+      isApplicationRunning: { _ in
+        lock.lock()
+        let current = running
+        lock.unlock()
+        return current
+      },
+      openHandler: { urls, _, completion in
+        lock.lock()
+        inFlight += 1
+        maxInFlight = max(maxInFlight, inFlight)
+        launchTimes.append(Date())
+        batches.append(urls)
+        let isFirst = batches.count == 1
+        if isFirst {
+          running = true
+        }
+        lock.unlock()
+
+        if isFirst {
+          releaseFirstBatch = {
+            lock.lock()
+            inFlight -= 1
+            lock.unlock()
+            completion(true)
+          }
+        } else {
+          lock.lock()
+          inFlight -= 1
+          lock.unlock()
+          completion(true)
+        }
+      }
+    )
+
+    let allResults = await withCheckedContinuation { continuation in
+      let resultLock = NSLock()
+      var results: [Bool] = []
+      let record: (Bool) -> Void = { ok in
+        resultLock.lock()
+        results.append(ok)
+        let done = results.count == 3
+        resultLock.unlock()
+        if done {
+          continuation.resume(returning: results)
+        }
+      }
+
+      coordinator.enqueue(fileURL: fileA, appURL: iinaURL, completion: record)
+      // Enqueue fileB and fileC while batch 1 is still in flight.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+        coordinator.enqueue(fileURL: fileB, appURL: iinaURL, completion: record)
+        coordinator.enqueue(fileURL: fileC, appURL: iinaURL, completion: record)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+          releaseFirstBatch?()
+        }
+      }
+    }
+
+    #expect(allResults == [true, true, true])
+    let (observedMax, observedBatches, observedTimes) = lock.withLock {
+      (maxInFlight, batches, launchTimes)
+    }
+
+    #expect(observedMax == 1)
+    #expect(observedBatches.count == 2)
+    #expect(observedBatches[0] == [fileA])
+    #expect(observedBatches[1] == [fileB, fileC])
+    #expect(observedTimes[1].timeIntervalSince(observedTimes[0]) >= 0.10)
+  }
+
+  @Test func playerOpenCoordinatorRecoversFromTimeoutAndDispose() async {
+    let iinaURL = URL(fileURLWithPath: "/Applications/IINA.app")
+    let hungFile = URL(fileURLWithPath: "/tmp/hung.mp4")
+    let nextFile = URL(fileURLWithPath: "/tmp/next.mp4")
+    var callCount = 0
+
+    let coordinator = PlayerOpenCoordinator(
+      coalesceDelay: 0.0,
+      warmSettleDelay: 0.0,
+      coldLaunchSettleDelay: 0.0,
+      openTimeout: 0.08,
+      isApplicationRunning: { _ in true },
+      openHandler: { _, _, completion in
+        callCount += 1
+        if callCount == 1 {
+          // Simulate hung player that never invokes NSWorkspace completion.
+          return
+        }
+        completion(true)
+      }
+    )
+
+    let firstResult = await withCheckedContinuation { continuation in
+      coordinator.enqueue(fileURL: hungFile, appURL: iinaURL) { ok in
+        continuation.resume(returning: ok)
+      }
+    }
+    #expect(!firstResult)
+
+    let secondResult = await withCheckedContinuation { continuation in
+      coordinator.enqueue(fileURL: nextFile, appURL: iinaURL) { ok in
+        continuation.resume(returning: ok)
+      }
+    }
+    #expect(secondResult)
+
+    coordinator.dispose()
+    let afterDisposeResult = await withCheckedContinuation { continuation in
+      coordinator.enqueue(fileURL: nextFile, appURL: iinaURL) { ok in
+        continuation.resume(returning: ok)
+      }
+    }
+    #expect(!afterDisposeResult)
   }
 }

@@ -252,6 +252,249 @@ final class ThumbnailVideoLanes {
   }
 }
 
+/// Serializes and coalesces `NSWorkspace.shared.open` calls for external media
+/// players (such as IINA) so concurrent `odoc` AppleEvents cannot deadlock the
+/// target player's main thread during cold launch or simultaneous opens.
+final class PlayerOpenCoordinator {
+  typealias OpenHandler = (
+    _ urls: [URL],
+    _ appURL: URL?,
+    _ completion: @escaping (Bool) -> Void
+  ) -> Void
+  typealias RunningCheck = (_ appURL: URL) -> Bool
+
+  private struct PendingRequest {
+    let fileURL: URL
+    let appURL: URL?
+    let completion: (Bool) -> Void
+  }
+
+  private let lock = NSLock()
+  private let queue = DispatchQueue(label: "com.driveglass.player_open", qos: .userInitiated)
+  private let coalesceDelay: TimeInterval
+  private let warmSettleDelay: TimeInterval
+  private let coldLaunchSettleDelay: TimeInterval
+  private let openTimeout: TimeInterval
+  private let isApplicationRunning: RunningCheck
+  private let openHandler: OpenHandler
+
+  private var pending: [PendingRequest] = []
+  private var isProcessing = false
+  private var coalesceScheduled = false
+  private var isDisposed = false
+
+  init(
+    coalesceDelay: TimeInterval = 0.04,
+    warmSettleDelay: TimeInterval = 0.15,
+    coldLaunchSettleDelay: TimeInterval = 0.6,
+    openTimeout: TimeInterval = 10.0,
+    isApplicationRunning: @escaping RunningCheck = PlayerOpenCoordinator.defaultIsApplicationRunning,
+    openHandler: @escaping OpenHandler = PlayerOpenCoordinator.defaultOpen
+  ) {
+    self.coalesceDelay = max(0, coalesceDelay)
+    self.warmSettleDelay = max(0, warmSettleDelay)
+    self.coldLaunchSettleDelay = max(0, coldLaunchSettleDelay)
+    self.openTimeout = max(0.05, openTimeout)
+    self.isApplicationRunning = isApplicationRunning
+    self.openHandler = openHandler
+  }
+
+  func enqueue(
+    fileURL: URL,
+    appURL: URL?,
+    completion: @escaping (Bool) -> Void
+  ) {
+    lock.lock()
+    if isDisposed {
+      lock.unlock()
+      DispatchQueue.main.async { completion(false) }
+      return
+    }
+    pending.append(PendingRequest(fileURL: fileURL, appURL: appURL, completion: completion))
+    let shouldSchedule = !isProcessing && !coalesceScheduled
+    if shouldSchedule {
+      coalesceScheduled = true
+    }
+    lock.unlock()
+
+    guard shouldSchedule else { return }
+    if coalesceDelay > 0 {
+      queue.asyncAfter(deadline: .now() + coalesceDelay) { [weak self] in
+        self?.drainNextBatch()
+      }
+    } else {
+      queue.async { [weak self] in
+        self?.drainNextBatch()
+      }
+    }
+  }
+
+  func dispose() {
+    lock.lock()
+    guard !isDisposed else {
+      lock.unlock()
+      return
+    }
+    isDisposed = true
+    let remaining = pending
+    pending.removeAll()
+    lock.unlock()
+
+    guard !remaining.isEmpty else { return }
+    DispatchQueue.main.async {
+      for request in remaining {
+        request.completion(false)
+      }
+    }
+  }
+
+  private func drainNextBatch() {
+    lock.lock()
+    coalesceScheduled = false
+    if isDisposed {
+      let remaining = pending
+      pending.removeAll()
+      lock.unlock()
+      if !remaining.isEmpty {
+        DispatchQueue.main.async {
+          for request in remaining {
+            request.completion(false)
+          }
+        }
+      }
+      return
+    }
+    guard !isProcessing, !pending.isEmpty else {
+      lock.unlock()
+      return
+    }
+    isProcessing = true
+
+    let targetAppKey = pending[0].appURL?.standardizedFileURL
+    var splitIndex = 1
+    while splitIndex < pending.count,
+          pending[splitIndex].appURL?.standardizedFileURL == targetAppKey {
+      splitIndex += 1
+    }
+    let batch = Array(pending[..<splitIndex])
+    pending.removeFirst(splitIndex)
+    lock.unlock()
+
+    var seenPaths = Set<String>()
+    var uniqueURLs: [URL] = []
+    uniqueURLs.reserveCapacity(batch.count)
+    for request in batch {
+      let standardizedPath = request.fileURL.standardizedFileURL.path
+      if seenPaths.insert(standardizedPath).inserted {
+        uniqueURLs.append(request.fileURL)
+      }
+    }
+
+    let appURL = batch[0].appURL
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else {
+        for request in batch {
+          request.completion(false)
+        }
+        return
+      }
+      let wasRunning = appURL.map { self.isApplicationRunning($0) } ?? true
+      let stateLock = NSLock()
+      var finished = false
+      var timeoutWorkItem: DispatchWorkItem?
+
+      let finishBatch: (Bool) -> Void = { [weak self] success in
+        stateLock.lock()
+        guard !finished else {
+          stateLock.unlock()
+          return
+        }
+        finished = true
+        let timer = timeoutWorkItem
+        timeoutWorkItem = nil
+        stateLock.unlock()
+        timer?.cancel()
+
+        DispatchQueue.main.async {
+          for request in batch {
+            request.completion(success)
+          }
+        }
+
+        guard let self = self else { return }
+        let settleDelay = (!success || wasRunning) ? self.warmSettleDelay : self.coldLaunchSettleDelay
+        let finishProcessing = { [weak self] in
+          guard let self = self else { return }
+          self.lock.lock()
+          self.isProcessing = false
+          let hasMore = !self.pending.isEmpty && !self.isDisposed
+          self.lock.unlock()
+          if hasMore {
+            self.drainNextBatch()
+          }
+        }
+        if settleDelay > 0 {
+          self.queue.asyncAfter(deadline: .now() + settleDelay, execute: finishProcessing)
+        } else {
+          self.queue.async(execute: finishProcessing)
+        }
+      }
+
+      let timer = DispatchWorkItem {
+        NSLog(
+          "Glass Drive: openInPlayer timed out after %.1fs for %@",
+          self.openTimeout,
+          appURL?.path ?? "default handler"
+        )
+        finishBatch(false)
+      }
+      stateLock.lock()
+      if !finished {
+        timeoutWorkItem = timer
+      }
+      stateLock.unlock()
+      self.queue.asyncAfter(deadline: .now() + self.openTimeout, execute: timer)
+
+      self.openHandler(uniqueURLs, appURL) { success in
+        finishBatch(success)
+      }
+    }
+  }
+
+  private static func defaultIsApplicationRunning(at appURL: URL) -> Bool {
+    let targetPath = appURL.standardizedFileURL.path
+    if let bundleId = Bundle(url: appURL)?.bundleIdentifier,
+       !NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).isEmpty {
+      return true
+    }
+    return NSWorkspace.shared.runningApplications.contains { app in
+      app.bundleURL?.standardizedFileURL.path == targetPath
+    }
+  }
+
+  private static func defaultOpen(
+    urls: [URL],
+    appURL: URL?,
+    completion: @escaping (Bool) -> Void
+  ) {
+    guard let firstURL = urls.first else {
+      completion(false)
+      return
+    }
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = true
+    if let resolvedAppURL = appURL ?? NSWorkspace.shared.urlForApplication(toOpen: firstURL) {
+      NSWorkspace.shared.open(urls, withApplicationAt: resolvedAppURL, configuration: config) { app, error in
+        completion(error == nil && app != nil)
+      }
+    } else {
+      NSWorkspace.shared.open(firstURL, configuration: config) { app, error in
+        completion(error == nil && app != nil)
+      }
+    }
+  }
+}
+
 final class HostBridgePlugin: NSObject {
   static let methodChannelName = "drive_glass/host_bridge"
   static let accentEventChannelName = "drive_glass/accent_color"
@@ -278,6 +521,7 @@ final class HostBridgePlugin: NSObject {
   let thumbnailQueue = ThumbnailVideoLanes(name: "com.driveglass.thumbnail_quality")
   let frameExtractQueue = ThumbnailVideoLanes(name: "com.driveglass.thumbnail_extract")
   let scoreQueue = makeLane("com.driveglass.thumbnail_score", width: 2)
+  let playerOpenCoordinator = PlayerOpenCoordinator()
   private var isDisposed = false
 
   init(registrar: any FlutterPluginRegistrar, window: NSWindow) {
@@ -320,6 +564,7 @@ final class HostBridgePlugin: NSObject {
     thumbnailQueue.cancelAllOperations()
     frameExtractQueue.cancelAllOperations()
     scoreQueue.cancelAllOperations()
+    playerOpenCoordinator.dispose()
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
     accentP3EventChannel.setStreamHandler(nil)
@@ -1248,27 +1493,25 @@ final class HostBridgePlugin: NSObject {
     alreadyVerified: Bool = false,
     result: @escaping FlutterResult
   ) {
-    let launchWithApp: (URL?) -> Void = { appURL in
-      guard let appURL = appURL else {
-        result(false)
-        return
-      }
-      let fileURL = URL(fileURLWithPath: filePath)
-      let config = NSWorkspace.OpenConfiguration()
-      config.activates = true
-      NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { app, error in
-        DispatchQueue.main.async {
-          result(error == nil && app != nil)
-        }
-      }
-    }
     // Both checks stat the disk, so neither may run on main. A caller that
     // already verified the file skips the second, NFS-bound, stat.
-    DispatchQueue.global(qos: .userInitiated).async {
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(false) }
+        return
+      }
       let appURL = alreadyVerified || FileManager.default.fileExists(atPath: filePath)
         ? Self.resolveExistingApplicationURL(atPath: appPath)
         : nil
-      DispatchQueue.main.async { launchWithApp(appURL) }
+      guard let appURL = appURL else {
+        DispatchQueue.main.async { result(false) }
+        return
+      }
+      self.playerOpenCoordinator.enqueue(
+        fileURL: URL(fileURLWithPath: filePath),
+        appURL: appURL,
+        completion: result
+      )
     }
   }
 
@@ -1887,41 +2130,12 @@ final class HostBridgePlugin: NSObject {
         return
       }
       let appURL = self.resolvePlayerAppURL(playerAppPath)
-      DispatchQueue.main.async { [weak self] in
-        guard let self = self else {
-          result(false)
-          return
-        }
-        self.openExistingFile(filePath, inPlayerAppURL: appURL, result: result)
-      }
+      self.playerOpenCoordinator.enqueue(
+        fileURL: URL(fileURLWithPath: filePath),
+        appURL: appURL,
+        completion: result
+      )
     }
-  }
-
-  private func openExistingFile(
-    _ filePath: String,
-    inPlayerAppURL appURL: URL?,
-    result: @escaping FlutterResult
-  ) {
-    let fileURL = URL(fileURLWithPath: filePath)
-    let config = NSWorkspace.OpenConfiguration()
-    config.activates = true
-
-    if let appURL {
-      NSWorkspace.shared.open([fileURL], withApplicationAt: appURL, configuration: config) { app, error in
-        DispatchQueue.main.async {
-          if error == nil && app != nil {
-            result(true)
-          } else {
-            // Fall back to system default player if preferred player launch fails.
-            result(NSWorkspace.shared.open(fileURL))
-          }
-        }
-      }
-      return
-    }
-
-    // Preferred player missing or unspecified -> graceful fallback to system default handler.
-    result(NSWorkspace.shared.open(fileURL))
   }
 
   private func openTerminalWithCommand(
