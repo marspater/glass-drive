@@ -102,6 +102,8 @@ class _ConflictBatchReviewSectionState
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final hairline = GlassControl.hairlineOf(context);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final hasReviewTable = widget.items.length >= 5;
     if (widget.onBulkRule == null && !hasReviewTable) {
       return const SizedBox.shrink();
@@ -167,16 +169,21 @@ class _ConflictBatchReviewSectionState
                 color: palette.fieldSurface,
                 borderRadius: BorderRadius.circular(GlassRadii.control),
                 border: Border.all(
-                  color: palette.strongHairline,
-                  width: GlassControl.hairline,
+                  color: highContrast
+                      ? palette.textTertiary
+                      : palette.strongHairline,
+                  width: hairline,
                 ),
               ),
               child: ListView.separated(
                 shrinkWrap: true,
                 padding: const EdgeInsets.all(GlassSpace.xsPlus),
                 itemCount: widget.items.length,
-                separatorBuilder: (_, _) =>
-                    Divider(height: 1, color: palette.hairlineBorder),
+                separatorBuilder: (_, _) => Divider(
+                  height: 1,
+                  thickness: hairline,
+                  color: palette.hairlineBorder,
+                ),
                 itemBuilder: (context, index) {
                   final item = widget.items[index];
                   final selected =
@@ -247,45 +254,50 @@ class _ConflictBatchRow extends StatelessWidget {
         horizontal: GlassSpace.xs,
         vertical: GlassSpace.xs,
       ),
-      child: Row(
-        children: <Widget>[
-          Icon(
-            item.isFolder
-                ? Icons.folder_rounded
-                : Icons.insert_drive_file_rounded,
-            size: 16,
-            color: palette.textSecondary,
-          ),
-          const SizedBox(width: GlassSpace.xsPlus),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Text(
-                  item.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GlassText.caption(color: palette.textPrimary),
-                ),
-                if (subtitleParts.isNotEmpty)
-                  Text(
-                    subtitleParts.join(' • '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GlassText.caption(
-                      color: item.isIdentical
-                          ? palette.statusGreen
-                          : palette.textTertiary,
-                      tabular: true,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final infoRow = Row(
+            children: <Widget>[
+              Icon(
+                item.isFolder
+                    ? Icons.folder_rounded
+                    : Icons.insert_drive_file_rounded,
+                size: GlassControl.iconLarge,
+                color: palette.textSecondary,
+              ),
+              const SizedBox(width: GlassSpace.xsPlus),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      item.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GlassText.caption(color: palette.textPrimary),
                     ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: GlassSpace.xsPlus),
-          Wrap(
-            spacing: 4,
+                    if (subtitleParts.isNotEmpty)
+                      Text(
+                        subtitleParts.join(' • '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GlassText.caption(
+                          color: item.isIdentical
+                              ? palette.statusGreen
+                              : palette.textTertiary,
+                          tabular: true,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+
+          final pills = Wrap(
+            spacing: GlassSpace.xs,
+            runSpacing: GlassSpace.xs,
             children: <Widget>[
               for (final action in choices)
                 GlassPill(
@@ -299,8 +311,36 @@ class _ConflictBatchRow extends StatelessWidget {
                   onTap: () => onSelect(action),
                 ),
             ],
-          ),
-        ],
+          );
+
+          if (constraints.maxWidth < 440) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                infoRow,
+                const SizedBox(height: GlassSpace.xs),
+                Padding(
+                  padding: const EdgeInsets.only(
+                    left: GlassControl.iconLarge + GlassSpace.xsPlus,
+                  ),
+                  child: pills,
+                ),
+              ],
+            );
+          }
+
+          return Row(
+            children: <Widget>[
+              Expanded(flex: 3, child: infoRow),
+              const SizedBox(width: GlassSpace.sm),
+              Flexible(
+                flex: 4,
+                child: Align(alignment: Alignment.centerRight, child: pills),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

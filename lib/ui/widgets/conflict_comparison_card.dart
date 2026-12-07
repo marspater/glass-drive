@@ -201,6 +201,8 @@ class _ConflictSideCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final hairline = GlassControl.hairlineOf(context);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final sizeDiff = formatSizeDiffBadge(side.sizeBytes, other.sizeBytes);
     final timeDiff = formatTimeDiffBadge(side.modifiedAt, other.modifiedAt);
     final mediaSpecs = formatMediaSpecs(
@@ -223,8 +225,8 @@ class _ConflictSideCard extends StatelessWidget {
         color: palette.fieldSurface,
         borderRadius: BorderRadius.circular(GlassRadii.control),
         border: Border.all(
-          color: palette.strongHairline,
-          width: GlassControl.hairline,
+          color: highContrast ? palette.textTertiary : palette.strongHairline,
+          width: hairline,
         ),
       ),
       child: Column(
@@ -236,16 +238,15 @@ class _ConflictSideCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   label,
-                  style: GlassText.caption(color: palette.textSecondary)
-                      .copyWith(fontWeight: FontWeight.w600),
+                  style: GlassText.captionStrong(color: palette.textSecondary),
                 ),
               ),
               if (side.isCloudOnly != null)
                 _StatusBadge(
                   label: side.isCloudOnly! ? 'Cloud-only' : 'Local',
                   color: side.isCloudOnly!
-                      ? palette.textTertiary
-                      : palette.accent,
+                      ? palette.textSecondary
+                      : palette.accentText,
                 ),
             ],
           ),
@@ -266,10 +267,12 @@ class _ConflictSideCard extends StatelessWidget {
                       style: GlassText.callout(color: palette.textPrimary),
                     ),
                     if (side.sizeBytes != null) ...<Widget>[
-                      const SizedBox(height: 2),
+                      const SizedBox(height: GlassSpace.xxs),
                       Text(
                         '${formatBytes(side.sizeBytes!)} '
                         '(${formatIntWithCommas(side.sizeBytes!)} B)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: GlassText.caption(
                           color: palette.textSecondary,
                           tabular: true,
@@ -277,9 +280,11 @@ class _ConflictSideCard extends StatelessWidget {
                       ),
                     ],
                     if (side.modifiedAt != null) ...<Widget>[
-                      const SizedBox(height: 2),
+                      const SizedBox(height: GlassSpace.xxs),
                       Text(
                         formatIsoDateTime(side.modifiedAt!.toIso8601String()),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: GlassText.caption(
                           color: palette.textTertiary,
                           tabular: true,
@@ -287,9 +292,11 @@ class _ConflictSideCard extends StatelessWidget {
                       ),
                     ],
                     if (mediaSpecs != null) ...<Widget>[
-                      const SizedBox(height: 2),
+                      const SizedBox(height: GlassSpace.xxs),
                       Text(
                         mediaSpecs,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: GlassText.caption(
                           color: palette.textTertiary,
                           tabular: true,
@@ -324,14 +331,14 @@ class _ConflictSideCard extends StatelessWidget {
                     label: timeDiff,
                     color: (isNewer ?? false)
                         ? palette.statusGreen
-                        : palette.textTertiary,
+                        : palette.textSecondary,
                   ),
                 if (sizeDiff != null)
                   _StatusBadge(
                     label: sizeDiff,
                     color: (isLarger ?? false)
-                        ? palette.accent
-                        : palette.textTertiary,
+                        ? palette.accentText
+                        : palette.textSecondary,
                   ),
               ],
             ),
@@ -351,21 +358,19 @@ class _ConflictThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final hairline = GlassControl.hairlineOf(context);
     final imagePath =
         side.thumbnailPath ?? (_isImageName(fileName) ? side.localPath : null);
     final hasFileImage = imagePath != null && imagePath.isNotEmpty;
 
     return Container(
-      width: 44,
-      height: 44,
+      width: GlassControl.iconPreview,
+      height: GlassControl.iconPreview,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: palette.cardInsetSurface,
         borderRadius: BorderRadius.circular(GlassRadii.small),
-        border: Border.all(
-          color: palette.hairlineBorder,
-          width: GlassControl.hairline,
-        ),
+        border: Border.all(color: palette.hairlineBorder, width: hairline),
       ),
       child: hasFileImage
           ? Image.file(
@@ -375,13 +380,13 @@ class _ConflictThumbnail extends StatelessWidget {
               errorBuilder: (_, _, _) => Icon(
                 _iconForItem(fileName, side),
                 color: palette.textSecondary,
-                size: 22,
+                size: GlassControl.iconStar,
               ),
             )
           : Icon(
               _iconForItem(fileName, side),
               color: palette.textSecondary,
-              size: 22,
+              size: GlassControl.iconStar,
             ),
     );
   }
@@ -424,17 +429,35 @@ class _StatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hairline = GlassControl.hairlineOf(context);
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.xsPlus,
+        vertical: GlassSpace.xxs,
+      ),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
+        color: color.withValues(
+          alpha: highContrast
+              ? GlassAlpha.badgeFillHighContrast
+              : GlassAlpha.badgeFill,
+        ),
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
-          color: color.withValues(alpha: 0.35),
-          width: GlassControl.hairline,
+          color: color.withValues(
+            alpha: highContrast
+                ? GlassAlpha.badgeRimHighContrast
+                : GlassAlpha.badgeRim,
+          ),
+          width: hairline,
         ),
       ),
-      child: Text(label, style: GlassText.caption(color: color, tabular: true)),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: GlassText.captionStrong(color: color, tabular: true),
+      ),
     );
   }
 }
