@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:drive_glass/data/drive_library_service_impl.dart';
 import 'package:drive_glass/data/library_database.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,7 +36,11 @@ void main() {
         modified_time, md5
       ) VALUES('f1', 'a.mp4', 'd1', 'dir/a.mp4', 1, 'video/mp4', 64, ?, ?)
       ''',
-      [DateTime.utc(2026).toIso8601String(), md5.convert(bytes).toString()],
+      // Drive's checksum of the 64 bytes above, as its API reports it.
+      [
+        DateTime.utc(2026).toIso8601String(),
+        'c4b225676e9b7649158450d0af65e642',
+      ],
     );
     db.close();
 
