@@ -1086,7 +1086,7 @@ private func playerTestFile(_ name: String) -> URL {
       warmSettleDelay: 0.0,
       coldLaunchSettleDelay: 0.0,
       openTimeout: 0.1,
-      hardCap: 60,  // far off, so only the first open's completion can release the queue
+      hardCap: .infinity,  // never armed, so only the first open's completion can release the queue
       isApplicationRunning: { _ in true },
       openHandler: { urls, _, completion in
         lock.lock()

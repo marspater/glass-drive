@@ -453,7 +453,10 @@ final class PlayerOpenCoordinator {
         if armHard { timeoutWorkItem = hard }
         stateLock.unlock()
         complete(false)
-        if armHard { self.queue.asyncAfter(deadline: .now() + self.hardCap, execute: hard) }
+        // An infinite cap is never armed: only the open's own completion releases.
+        if armHard, self.hardCap.isFinite {
+          self.queue.asyncAfter(deadline: .now() + self.hardCap, execute: hard)
+        }
       }
       stateLock.lock()
       if !finished {
