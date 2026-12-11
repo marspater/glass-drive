@@ -557,25 +557,8 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
   bool _focused = false;
   final _drag = ResizeDrag();
 
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    if (HardwareKeyboard.instance.isMetaPressed ||
-        HardwareKeyboard.instance.isControlPressed ||
-        HardwareKeyboard.instance.isAltPressed) {
-      return KeyEventResult.ignored;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      widget.onResizeDelta(GlassControl.resizeKeyStep);
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      widget.onResizeDelta(-GlassControl.resizeKeyStep);
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) =>
+      handleResizeKey(event, widget.onResizeDelta);
 
   @override
   Widget build(BuildContext context) {
@@ -624,7 +607,12 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
               _drag.begin(widget.currentWidth);
             }),
             onHorizontalDragUpdate: (details) => widget.onResizeDelta(
-              _drag.update(details.delta.dx, widget.currentWidth),
+              _drag.update(
+                details.delta.dx,
+                widget.currentWidth,
+                minWidth: GalleryController.minSidebarWidth,
+                maxWidth: GalleryController.maxSidebarWidth,
+              ),
             ),
             onHorizontalDragEnd: (_) => setState(() => _dragging = false),
             onHorizontalDragCancel: () => setState(() => _dragging = false),

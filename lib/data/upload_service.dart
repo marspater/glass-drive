@@ -526,16 +526,43 @@ class UploadService {
       )
       .isNotEmpty;
 
-  /// [path] absolute, through any links and lowercased: the Mac volume is
-  /// case-insensitive.
+  /// [path] absolute and through any links: the identity two paths are
+  /// compared by. Lowercased only on a case-insensitive volume, where two
+  /// spellings are one file; a case-sensitive one keeps `Drive` and `drive`
+  /// apart.
   Future<String> _realPathKey(String path) async {
     final abs = p.normalize(p.absolute(path));
+    String real;
     try {
-      return (await resolveLinks(abs)).toLowerCase();
+      real = await resolveLinks(abs);
     } on FileSystemException {
-      return abs.toLowerCase(); // not there: the path as given
+      real = abs; // not there: the path as given
+    }
+    return await _foldsCase(real) ? real.toLowerCase() : real;
+  }
+
+  /// Whether the volume holding [real] treats a path in another case as the
+  /// same file: the swapped spelling then resolves back to [real] as stored.
+  Future<bool> _foldsCase(String real) async {
+    final name = p.basename(real);
+    final swapped = name == name.toLowerCase()
+        ? name.toUpperCase()
+        : name.toLowerCase();
+    if (swapped == name) return false;
+    try {
+      return await resolveLinks(p.join(p.dirname(real), swapped)) == real;
+    } on FileSystemException {
+      return false;
     }
   }
+
+  /// [_realPathKey], except a link itself is not followed: it is skipped
+  /// later, and its target may be a stalled share that would fail the whole
+  /// batch.
+  Future<String> _sourceKey(String path) async =>
+      await FileSystemEntity.isLink(path)
+      ? p.normalize(p.absolute(path))
+      : _realPathKey(path);
 
   /// Resolves name conflicts in [destFolderId] (case-insensitive, against the
   /// index, in-flight uploads and earlier items of this batch), trashes what
@@ -589,7 +616,7 @@ class UploadService {
           home,
         ),
       ).timeout(_resolveWait);
-      reals = await Future.wait(localPaths.map(_realPathKey))
+      reals = await Future.wait(localPaths.map(_sourceKey))
           .timeout(_resolveWait);
     } on TimeoutException {
       throw StateError(

@@ -302,6 +302,25 @@ void _uploadPlannerGroup() {
       });
     }
 
+    test('a link to a stalled share is skipped without resolving it', () async {
+      final ok = local(_okMov);
+      final target = p.join(dir.path, 'nas', 'movie.mov');
+      File(target).createSync(recursive: true);
+      final link = p.join(dir.path, 'src', 'link.mov');
+      Link(link).createSync(target);
+      final resolved = <String>[];
+      svc.resolveLinks = (path) {
+        resolved.add(path);
+        return p.equals(path, target)
+            ? Completer<String>()
+                  .future // the share never answers
+            : Future.value(path);
+      };
+      final out = await svc.planBatch([ok, link], _folderF1);
+      expect(out.map((t) => t.args['name']), [_okMov]);
+      expect(resolved, isNot(contains(target)));
+    });
+
     test('a healthy mount still skips sources inside it', () async {
       Directory(p.join(mount(), _sub)).createSync(recursive: true);
       final out = await svc.planBatch([

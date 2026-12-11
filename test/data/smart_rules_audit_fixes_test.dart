@@ -238,6 +238,9 @@ void _groupS33() {
         ]);
         _expectBoth(_F.durationMs, _O.equals, '1000.4', []);
         _expectBoth(_F.durationMs, _O.equals, '1000.0', [_inoil]);
+        // Trailing zeros are no extra precision.
+        _expectBoth(_F.durationMs, _O.equals, '1000.000000ms', [_inoil]);
+        _expectBoth(_F.durationMs, _O.equals, '1000.400000', []);
       },
     );
 

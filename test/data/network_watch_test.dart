@@ -227,6 +227,30 @@ void main() {
     },
   );
 
+  test('a skipped probe leaves an older probe\'s late rejection standing', () {
+    Completer<void>? late; // made inside the fake zone, so microtasks flush
+    _withWatch(refreshToken: () => (late = Completer<void>()).future, (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 2));
+      results.add(const ProbeSkipped());
+      paths.add(_wifi);
+      async.elapse(Duration.zero);
+      expect(probes.length, 2);
+      late!.completeError(StateError(_revoked));
+      async.flushMicrotasks();
+      expect(watch.state, NetworkState.authError);
+    });
+  });
+
   test('a file that keeps failing on the network while probes succeed ends '
       'failed', () {
     _withWatch((async, watch, centre, runner, paths, results, probes, _) {

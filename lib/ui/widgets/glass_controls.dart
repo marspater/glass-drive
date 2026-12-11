@@ -26,17 +26,48 @@ class ResizeDrag {
   /// Adds [dx] and returns the change from [currentWidth] that puts the panel
   /// where the whole drag so far leads. [fromTrailingEdge] is for a handle
   /// whose panel grows as the drag goes left, so the change comes back in
-  /// the drag's own direction.
+  /// the drag's own direction. Movement past [minWidth] or [maxWidth] is
+  /// dropped, so reversing the drag resizes the panel at once instead of
+  /// first winding back the discarded distance.
   double update(
     double dx,
     double currentWidth, {
     bool fromTrailingEdge = false,
+    double minWidth = double.negativeInfinity,
+    double maxWidth = double.infinity,
   }) {
-    _dx += dx;
-    return fromTrailingEdge
-        ? currentWidth - _startWidth + _dx
-        : _startWidth + _dx - currentWidth;
+    final sign = fromTrailingEdge ? -1.0 : 1.0;
+    final target = (_startWidth + sign * (_dx + dx)).clamp(minWidth, maxWidth);
+    _dx = sign * (target - _startWidth);
+    return sign * (target - currentWidth);
   }
+}
+
+/// Left and Right Arrow on a focused resize handle: steps the panel by
+/// [GlassControl.resizeKeyStep] through [onResizeDelta], and leaves keys
+/// with a modifier to the shortcuts that own them.
+KeyEventResult handleResizeKey(
+  KeyEvent event,
+  ValueChanged<double> onResizeDelta,
+) {
+  if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+    return KeyEventResult.ignored;
+  }
+  final keyboard = HardwareKeyboard.instance;
+  if (keyboard.isMetaPressed ||
+      keyboard.isControlPressed ||
+      keyboard.isAltPressed) {
+    return KeyEventResult.ignored;
+  }
+  if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+    onResizeDelta(-GlassControl.resizeKeyStep);
+    return KeyEventResult.handled;
+  }
+  if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+    onResizeDelta(GlassControl.resizeKeyStep);
+    return KeyEventResult.handled;
+  }
+  return KeyEventResult.ignored;
 }
 
 /// Native Liquid Glass material plus the specular rim, with the corner radius

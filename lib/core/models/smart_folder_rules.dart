@@ -1113,7 +1113,13 @@ const _maxDurationSeconds = _maxDurationMs ~/ 1000 - 1;
     _ => 1,
   };
   final ms = numVal * mult;
-  final step = mult / math.pow(10, _decimals(match[1]!));
+  // Trailing zeros add no precision; counting them would shrink the step
+  // down to the epsilon below and cancel the interval of "1000.000000ms".
+  final typed = match[1]!;
+  final significant = typed.contains('.')
+      ? typed.replaceFirst(RegExp(r'\.?0+$'), '')
+      : typed;
+  final step = mult / math.pow(10, _decimals(significant));
   if (!(ms + step).isFinite || ms + step >= _maxDurationMs.toDouble()) {
     return null;
   }

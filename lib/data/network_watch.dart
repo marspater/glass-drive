@@ -133,7 +133,6 @@ class NetworkWatch extends ChangeNotifier {
       return;
     }
     _probing = true;
-    final gen = ++_probeGen;
     final before = _state;
     if (_state != NetworkState.offline) _set(NetworkState.checking);
     _lastProbe = _now();
@@ -146,6 +145,7 @@ class NetworkWatch extends ChangeNotifier {
     if (_disposed) return;
     switch (failure) {
       case ProbeFailure.transport:
+        _probeGen++;
         _tasks.setOffline(true);
         _set(NetworkState.offline);
         _probeAfterBackoff();
@@ -155,11 +155,13 @@ class NetworkWatch extends ChangeNotifier {
         _set(before);
         if (before == NetworkState.offline) _probeAfterBackoff();
       case ProbeFailure.auth:
+        _probeGen++;
         _tasks.setOffline(false);
         _set(NetworkState.authError);
       case null || ProbeFailure.other:
         _step = 0;
         _tasks.setOffline(false);
+        final gen = ++_probeGen;
         final next = await _tokenState(gen);
         if (_disposed) return;
         _set(next);
@@ -192,7 +194,8 @@ class NetworkWatch extends ChangeNotifier {
       await refresh?.timeout(probeTimeout);
     } on TimeoutException {
       // The real refresh may take longer: a late auth rejection still counts,
-      // unless a newer probe has given its own verdict since.
+      // unless a newer probe has given its own verdict since (a skipped probe
+      // gives none, so it leaves the rejection pending).
       unawaited(
         refresh!.then<void>(
           (_) {},

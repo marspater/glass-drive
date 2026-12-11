@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
@@ -1014,25 +1013,8 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
   bool _focused = false;
   final _drag = ResizeDrag();
 
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    if (HardwareKeyboard.instance.isMetaPressed ||
-        HardwareKeyboard.instance.isControlPressed ||
-        HardwareKeyboard.instance.isAltPressed) {
-      return KeyEventResult.ignored;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      widget.onResizeDelta(-GlassControl.resizeKeyStep);
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      widget.onResizeDelta(GlassControl.resizeKeyStep);
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) =>
+      handleResizeKey(event, widget.onResizeDelta);
 
   @override
   Widget build(BuildContext context) {
@@ -1086,6 +1068,8 @@ class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
                 details.delta.dx,
                 widget.currentWidth,
                 fromTrailingEdge: true,
+                minWidth: GalleryController.minPreviewPanelWidth,
+                maxWidth: GalleryController.maxPreviewPanelWidth,
               ),
             ),
             onHorizontalDragEnd: (_) => setState(() => _dragging = false),
