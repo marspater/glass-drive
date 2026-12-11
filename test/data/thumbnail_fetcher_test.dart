@@ -280,7 +280,7 @@ void main() {
       link: 'https://lh3.googleusercontent.com/v1=s220',
       modTime: 'm-v1',
     );
-    await pumpEventQueue();
+    await until(() => t.state.isTerminal);
     expect(t.state, TaskState.failed);
     expect(t.attempts, 1);
     expect(state('v1'), ('failed', 'm-v1'));
@@ -426,5 +426,57 @@ void main() {
     expect(ThumbnailImage.hasLanded('wp1'), isTrue);
     await tester.pump();
     expect(requested, ['wp1']); // no repeat request
+  });
+
+  group('mayGetThumbnailLink', () {
+    String ago(Duration d) =>
+        DateTime.now().subtract(d).toUtc().toIso8601String();
+
+    test('a video from the last day may still get a link', () {
+      expect(
+        mayGetThumbnailLink('video/mp4', ago(const Duration(hours: 1)), null),
+        isTrue,
+      );
+      expect(
+        mayGetThumbnailLink(
+          'video/mp4',
+          ago(const Duration(days: 30)),
+          ago(const Duration(hours: 2)),
+        ),
+        isTrue,
+        reason: 'a recent modification counts too',
+      );
+    });
+
+    test('an older video, a non-video and unknown times may not', () {
+      expect(
+        mayGetThumbnailLink(
+          'video/mp4',
+          ago(const Duration(days: 2)),
+          ago(const Duration(days: 2)),
+        ),
+        isFalse,
+      );
+      expect(
+        mayGetThumbnailLink('image/jpeg', ago(const Duration(hours: 1)), null),
+        isFalse,
+      );
+      expect(mayGetThumbnailLink('video/mp4', null, null), isFalse);
+      expect(mayGetThumbnailLink(null, null, null), isFalse);
+    });
+
+    test('a created time in the future still counts as fresh', () {
+      expect(
+        mayGetThumbnailLink(
+          'video/mp4',
+          DateTime.now()
+              .add(const Duration(hours: 1))
+              .toUtc()
+              .toIso8601String(),
+          null,
+        ),
+        isTrue,
+      );
+    });
   });
 }

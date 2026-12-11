@@ -631,7 +631,9 @@ class SmartFolderSqlCompiler {
     return _compileNumericExpr('MAX(f.width, f.height)', op, px, args);
   }
 
-  static String _compileNumericExpr(
+  /// A comparison on [col], or null for an operator a number has no meaning
+  /// for: the editor then reports the rule instead of comparing for equality.
+  static String? _compileNumericExpr(
     String col,
     SmartRuleOperator op,
     int value,
@@ -644,16 +646,26 @@ class SmartFolderSqlCompiler {
       final inRange = '($col >= ? AND $col < ?)';
       return op == SmartRuleOperator.equals ? inRange : 'NOT $inRange';
     }
-    args.add(value);
-    return switch (op) {
+    final expr = switch (op) {
       SmartRuleOperator.equals => '$col = ?',
       SmartRuleOperator.notEquals => '$col != ?',
       SmartRuleOperator.greaterThan => '$col > ?',
       SmartRuleOperator.greaterOrEqual => '$col >= ?',
       SmartRuleOperator.lessThan => '$col < ?',
       SmartRuleOperator.lessOrEqual => '$col <= ?',
-      _ => '$col = ?',
+      SmartRuleOperator.isEmpty ||
+      SmartRuleOperator.isNotEmpty ||
+      SmartRuleOperator.contains ||
+      SmartRuleOperator.notContains ||
+      SmartRuleOperator.startsWith ||
+      SmartRuleOperator.endsWith ||
+      SmartRuleOperator.isTrue ||
+      SmartRuleOperator.isFalse ||
+      SmartRuleOperator.inLastDays => null,
     };
+    // A refused operator leaves no argument behind to shift the rest.
+    if (expr != null) args.add(value);
+    return expr;
   }
 
   static String? _compileBoolExpr(
@@ -959,7 +971,9 @@ bool? _evalText(String actual, SmartRuleOperator op, String raw) {
   }
 }
 
-bool _evalNum(int actual, SmartRuleOperator op, int target, [_Range? range]) {
+/// A comparison of two numbers, or null for an operator a number has no
+/// meaning for: the compiler rejects those, so nothing may match them here.
+bool? _evalNum(int actual, SmartRuleOperator op, int target, [_Range? range]) {
   if (range != null &&
       (op == SmartRuleOperator.equals || op == SmartRuleOperator.notEquals)) {
     final inRange = actual >= range.lo && actual < range.hi;
@@ -972,7 +986,7 @@ bool _evalNum(int actual, SmartRuleOperator op, int target, [_Range? range]) {
     SmartRuleOperator.greaterOrEqual => actual >= target,
     SmartRuleOperator.lessThan => actual < target,
     SmartRuleOperator.lessOrEqual => actual <= target,
-    _ => actual == target,
+    _ => null,
   };
 }
 

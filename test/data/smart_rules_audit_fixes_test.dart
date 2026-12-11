@@ -255,6 +255,54 @@ void _groupS33() {
         _uhd,
       ]);
     });
+
+    test(
+      'an operator a number has no meaning for is refused, not compared',
+      () {
+        const rule = SmartFolderRule(
+          field: _F.sizeBytes,
+          operator: _O.contains,
+          value: '5mb',
+        );
+        expect(SmartFolderSqlCompiler.validateRule(rule), isNotNull);
+        const group = SmartFolderGroup(rules: [rule]);
+        expect(SmartFolderSqlCompiler.compile(group).whereClause, '0');
+        final files = {
+          for (final q in [_all, _shared])
+            for (final f in _lib.queryFiles(q).files) f.id: f,
+        }.values;
+        expect(files.where((f) => matchesSmartFolderGroup(f, group)), isEmpty);
+      },
+    );
+
+    test(
+      'a refused rule leaves no argument to shift the rest of the group',
+      () {
+        // Refused alone, but in an OR group it must not take the name's `?`.
+        const group = SmartFolderGroup(
+          combinator: SmartRuleCombinator.or,
+          rules: [
+            SmartFolderRule(
+              field: _F.sizeBytes,
+              operator: _O.contains,
+              value: '5mb',
+            ),
+            SmartFolderRule(
+              field: _F.name,
+              operator: _O.equals,
+              value: 'beach.mp4',
+            ),
+          ],
+        );
+        final c = SmartFolderSqlCompiler.compile(group);
+        final rows = _lib.database.select(
+          'SELECT f.id FROM files f LEFT JOIN file_local l ON l.file_id = f.id '
+          'WHERE ${c.whereClause}',
+          c.args,
+        );
+        expect(rows.map((r) => r[_idCol]), [_beach]);
+      },
+    );
   });
 }
 
