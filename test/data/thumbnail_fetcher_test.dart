@@ -98,6 +98,14 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
+  /// Waits for [done], which a loaded CI runner reaches after many turns.
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 100 && !done(); i++) {
+      await pumpEventQueue();
+    }
+    expect(done(), isTrue);
+  }
+
   TaskRecord task(String id, {bool link = true, int attempts = 1}) =>
       TaskRecord(
           kind: thumbnailKind,
@@ -326,14 +334,16 @@ void main() {
           modTime: 'm',
         );
       }
-      await pumpEventQueue();
+      // Starting a task opens its DB and reads its row, so a loaded runner
+      // needs more than one event-queue pump; the bound is the assertion.
+      await until(() => started.length >= 2);
       expect(started, ['b0', 'b1']); // maintenance cap 2
 
       // The card for b499 is built: same key, promoted to Interactive.
       final t = enqueueThumbnail(centre, 'b499', TaskClass.interactive);
       expect(t.cls, TaskClass.interactive);
       expect(t.args['link'], isNotNull); // keeps the queued link
-      await pumpEventQueue();
+      await until(() => started.length >= 3);
       expect(started, ['b0', 'b1', 'b499']);
       expect(t.state, TaskState.running);
       expect(fileGets(), isEmpty);

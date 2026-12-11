@@ -202,9 +202,14 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   bottom: GlassRadii.panel,
                   left: 0,
                   width: GlassControl.resizeHandleWidth,
-                  child: _PreviewResizeHandle(
+                  child: GlassResizeHandle(
+                    handleKey: const Key('preview_panel_resize_handle'),
                     palette: palette,
                     currentWidth: panelWidth,
+                    label: 'Resize preview panel width',
+                    minWidth: GalleryController.minPreviewPanelWidth,
+                    maxWidth: GalleryController.maxPreviewPanelWidth,
+                    fromTrailingEdge: true,
                     // From the width shown, not the stored one: a capped
                     // panel would otherwise ignore the first part of a drag.
                     onResizeDelta: (delta) =>
@@ -984,115 +989,6 @@ class _MetaRow extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PreviewResizeHandle extends StatefulWidget {
-  const _PreviewResizeHandle({
-    required this.palette,
-    required this.currentWidth,
-    required this.onResizeDelta,
-    required this.onResetWidth,
-  });
-
-  final DriveGlassPalette palette;
-  final double currentWidth;
-  final ValueChanged<double> onResizeDelta;
-  final VoidCallback onResetWidth;
-
-  @override
-  State<_PreviewResizeHandle> createState() => _PreviewResizeHandleState();
-}
-
-class _PreviewResizeHandleState extends State<_PreviewResizeHandle> {
-  bool _hovered = false;
-  bool _dragging = false;
-  bool _focused = false;
-  final _drag = ResizeDrag();
-
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) =>
-      handleResizeKey(event, widget.onResizeDelta);
-
-  @override
-  Widget build(BuildContext context) {
-    final reduced = MotionScope.isReduced(context);
-    final active = _hovered || _dragging || _focused;
-    final currentPx = widget.currentWidth.round();
-    final increasedPx =
-        (widget.currentWidth + GlassControl.resizeAccessibilityStep)
-            .clamp(
-              GalleryController.minPreviewPanelWidth,
-              GalleryController.maxPreviewPanelWidth,
-            )
-            .round();
-    final decreasedPx =
-        (widget.currentWidth - GlassControl.resizeAccessibilityStep)
-            .clamp(
-              GalleryController.minPreviewPanelWidth,
-              GalleryController.maxPreviewPanelWidth,
-            )
-            .round();
-
-    return Semantics(
-      slider: true,
-      label: 'Resize preview panel width',
-      value: '$currentPx pixels',
-      increasedValue: '$increasedPx pixels',
-      decreasedValue: '$decreasedPx pixels',
-      hint: 'Drag horizontally or press Left and Right Arrow keys to resize',
-      onIncrease: () =>
-          widget.onResizeDelta(-GlassControl.resizeAccessibilityStep),
-      onDecrease: () =>
-          widget.onResizeDelta(GlassControl.resizeAccessibilityStep),
-      child: Focus(
-        onFocusChange: (focused) {
-          if (_focused != focused) setState(() => _focused = focused);
-        },
-        onKeyEvent: _handleKeyEvent,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.resizeColumn,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            key: const Key('preview_panel_resize_handle'),
-            behavior: HitTestBehavior.translucent,
-            onHorizontalDragStart: (_) => setState(() {
-              _dragging = true;
-              _drag.begin(widget.currentWidth);
-            }),
-            onHorizontalDragUpdate: (details) => widget.onResizeDelta(
-              _drag.update(
-                details.delta.dx,
-                widget.currentWidth,
-                fromTrailingEdge: true,
-                minWidth: GalleryController.minPreviewPanelWidth,
-                maxWidth: GalleryController.maxPreviewPanelWidth,
-              ),
-            ),
-            onHorizontalDragEnd: (_) => setState(() => _dragging = false),
-            onHorizontalDragCancel: () => setState(() => _dragging = false),
-            onDoubleTap: widget.onResetWidth,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: AnimatedContainer(
-                duration: reduced ? Duration.zero : GlassMotion.fast,
-                width: _dragging || _focused
-                    ? GlassControl.resizeGripActive
-                    : GlassControl.resizeGrip,
-                height: active ? GlassControl.resizeGripLength : 0.0,
-                margin: const EdgeInsets.only(left: GlassSpace.xxs),
-                decoration: BoxDecoration(
-                  color: _dragging || _focused
-                      ? widget.palette.accent
-                      : widget.palette.strongHairline,
-                  borderRadius: BorderRadius.circular(GlassRadii.pill),
-                ),
-              ),
-            ),
-          ),
         ),
       ),
     );

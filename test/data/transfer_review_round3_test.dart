@@ -165,16 +165,16 @@ void _cancelledMoveGroup() {
 void _keptJobSweepGroup() {
   group('the kept-job sweep observes cancellation', () {
     /// A download of [name] whose cancel rclone never confirms.
-    Future<File> keep(TaskCentre c, String name) async {
+    Future<File> keep(TaskCentre c, String name) {
       final copies = rc.copies;
-      final t = download(c, name);
-      await waitFor(() => rc.copies == copies + 1);
-      await waitFor(() => rc.calls.any((x) => x.$1 == 'core/stats'));
-      rc.deaf = true;
-      c.cancel(t.id);
-      await waitFor(() => t.state == TaskState.cancelled);
-      return File(p.join(dir.path, '$name.deadbeef.partial'))
-        ..writeAsStringSync('p');
+      return cancelKeepingPartial(
+        c,
+        name,
+        ready: () async {
+          await waitFor(() => rc.copies == copies + 1);
+          await waitFor(() => rc.calls.any((x) => x.$1 == 'core/stats'));
+        },
+      );
     }
 
     test('Cancel during the sweep ends the new download at once', () async {
@@ -268,10 +268,19 @@ void _uploadPlannerGroup() {
 
     String mount() => p.join(dir.path, 'RcloneDrive');
 
-    for (final (label, hangs) in [
-      ('the mount folder', (String path) => path == mount()),
-      ('a source inside the mount', (String path) => p.isWithin(mount(), path)),
-    ]) {
+    for (final (label, hangs, blamed)
+        in <(String, bool Function(String), String)>[
+          (
+            'the mount folder',
+            (String path) => path == mount(),
+            'Google Drive folder is not responding',
+          ),
+          (
+            'a source inside the mount',
+            (String path) => p.isWithin(mount(), path),
+            'folder holding these items is not responding',
+          ),
+        ]) {
       test('a hung lookup of $label refuses the whole plan', () {
         final ok = local(_okMov);
         final inside = p.join(mount(), _sub, _bMov);
@@ -293,10 +302,7 @@ void _uploadPlannerGroup() {
           async.elapse(const Duration(minutes: 1));
           expect(done, isFalse);
           expect(error, isA<StateError>());
-          expect(
-            (error! as StateError).message,
-            contains('Google Drive folder is not responding'),
-          );
+          expect((error! as StateError).message, contains(blamed));
         });
         expect(tasks.live, isEmpty);
       });

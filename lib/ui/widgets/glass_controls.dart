@@ -70,6 +70,127 @@ KeyEventResult handleResizeKey(
   return KeyEventResult.ignored;
 }
 
+/// A panel's resize splitter: a grab area that drags, a grip that lights up,
+/// and slider semantics for VoiceOver and the arrow keys. [fromTrailingEdge]
+/// is for a panel on the right that grows as the drag goes left.
+class GlassResizeHandle extends StatefulWidget {
+  const GlassResizeHandle({
+    super.key,
+    required this.handleKey,
+    required this.palette,
+    required this.currentWidth,
+    required this.onResizeDelta,
+    required this.onResetWidth,
+    required this.label,
+    required this.minWidth,
+    required this.maxWidth,
+    this.fromTrailingEdge = false,
+  });
+
+  /// Key on the gesture area, so a test can drag the handle.
+  final Key handleKey;
+  final DriveGlassPalette palette;
+  final double currentWidth;
+  final ValueChanged<double> onResizeDelta;
+  final VoidCallback onResetWidth;
+  final String label;
+  final double minWidth;
+  final double maxWidth;
+  final bool fromTrailingEdge;
+
+  @override
+  State<GlassResizeHandle> createState() => _GlassResizeHandleState();
+}
+
+class _GlassResizeHandleState extends State<GlassResizeHandle> {
+  bool _hovered = false;
+  bool _dragging = false;
+  bool _focused = false;
+  final _drag = ResizeDrag();
+
+  /// The change that widens the panel, which the drag applies itself.
+  double get _widenStep => widget.fromTrailingEdge
+      ? -GlassControl.resizeAccessibilityStep
+      : GlassControl.resizeAccessibilityStep;
+
+  int _widthAt(double delta) => (widget.currentWidth + delta)
+      .clamp(widget.minWidth, widget.maxWidth)
+      .round();
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) =>
+      handleResizeKey(event, widget.onResizeDelta);
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
+    final active = _hovered || _dragging || _focused;
+    return Semantics(
+      slider: true,
+      label: widget.label,
+      value: '${widget.currentWidth.round()} pixels',
+      increasedValue:
+          '${_widthAt(GlassControl.resizeAccessibilityStep)} pixels',
+      decreasedValue:
+          '${_widthAt(-GlassControl.resizeAccessibilityStep)} pixels',
+      hint: 'Drag horizontally or press Left and Right Arrow keys to resize',
+      onIncrease: () => widget.onResizeDelta(_widenStep),
+      onDecrease: () => widget.onResizeDelta(-_widenStep),
+      child: Focus(
+        onFocusChange: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+        },
+        onKeyEvent: _handleKeyEvent,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.resizeColumn,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            key: widget.handleKey,
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragStart: (_) => setState(() {
+              _dragging = true;
+              _drag.begin(widget.currentWidth);
+            }),
+            onHorizontalDragUpdate: (details) => widget.onResizeDelta(
+              _drag.update(
+                details.delta.dx,
+                widget.currentWidth,
+                fromTrailingEdge: widget.fromTrailingEdge,
+                minWidth: widget.minWidth,
+                maxWidth: widget.maxWidth,
+              ),
+            ),
+            onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+            onHorizontalDragCancel: () => setState(() => _dragging = false),
+            onDoubleTap: widget.onResetWidth,
+            child: Align(
+              alignment: widget.fromTrailingEdge
+                  ? Alignment.centerLeft
+                  : Alignment.centerRight,
+              child: AnimatedContainer(
+                duration: reduced ? Duration.zero : GlassMotion.fast,
+                width: _dragging || _focused
+                    ? GlassControl.resizeGripActive
+                    : GlassControl.resizeGrip,
+                height: active ? GlassControl.resizeGripLength : 0.0,
+                margin: widget.fromTrailingEdge
+                    ? const EdgeInsets.only(left: GlassSpace.xxs)
+                    : const EdgeInsets.only(right: GlassSpace.xxs),
+                decoration: BoxDecoration(
+                  color: _dragging || _focused
+                      ? widget.palette.accent
+                      : widget.palette.strongHairline,
+                  borderRadius: BorderRadius.circular(GlassRadii.pill),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Native Liquid Glass material plus the specular rim, with the corner radius
 /// that belongs to its [variant]. Every floating chrome surface uses this.
 class GlassSurface extends StatelessWidget {

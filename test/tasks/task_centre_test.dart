@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drive_glass/core/platform/power_source.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/drive_rate_gate.dart';
@@ -306,6 +308,39 @@ void main() {
       centre.holdTransfers(false);
       async.flushMicrotasks();
       expect(runner.started, [tr.id, md.id, tr.id, waiting.id]);
+    });
+  });
+
+  test('whenStopped completes only after the task left running', () {
+    _withCentre((async, centre, runner) {
+      final tr = _add(centre, 'tr', TaskClass.transfer);
+      async.flushMicrotasks();
+      expect(tr.state, TaskState.running);
+      var settledState = TaskState.running;
+      var done = false;
+      unawaited(
+        centre.whenStopped([tr.id]).then((_) {
+          done = true;
+          settledState = tr.state;
+        }),
+      );
+      centre.pause(tr.id);
+      async.flushMicrotasks();
+      expect(done, isTrue);
+      expect(settledState, TaskState.paused);
+    });
+  });
+
+  test('a new run clears canRetry left by an earlier failure', () {
+    _withCentre((async, centre, runner) {
+      final t = _add(centre, 'md', TaskClass.metadata);
+      async.flushMicrotasks();
+      runner.fail(t.id, const TaskError('refused', canRetry: false));
+      async.flushMicrotasks();
+      expect((t.state, t.canRetry), (TaskState.failed, false));
+      centre.retry(t.id);
+      async.flushMicrotasks();
+      expect((t.state, t.canRetry), (TaskState.running, true));
     });
   });
 

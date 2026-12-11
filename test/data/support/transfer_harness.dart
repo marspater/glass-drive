@@ -8,7 +8,7 @@ import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../transfer_runner_test.dart' show FakeRc;
+import '../transfer_runner_test.dart' show FakeRc, waitFor;
 
 const jobStop = 'job/stop';
 const aMov = 'a.mov';
@@ -119,6 +119,25 @@ TaskRecord download(TaskCentre c, String name, {String? id}) => c.enqueue(
 );
 
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 30));
+
+/// Cancels [name]'s download once [ready] holds, with rclone deaf to the stop,
+/// and returns the partial file that must then stay on disk.
+Future<File> cancelKeepingPartial(
+  TaskCentre c,
+  String name, {
+  required Future<void> Function() ready,
+  String? id,
+  String body = 'p',
+}) async {
+  final t = download(c, name, id: id);
+  await ready();
+  final partial = File('${dir.path}/$name.deadbeef.partial')
+    ..writeAsStringSync(body);
+  rc.deaf = true;
+  c.cancel(t.id);
+  await waitFor(() => t.state == TaskState.cancelled);
+  return partial;
+}
 
 /// Registers the per-test temp folder and [GatedRc], and their clean-up.
 void useTransferHarness(String tempPrefix) {

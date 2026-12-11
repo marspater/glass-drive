@@ -152,15 +152,9 @@ void _newFolderTests() {
     final folder = (await fx.svc.newFolder('e', name: 'Sub')).newIds.single;
     await fx.until(() => fx.centre.live.single.state == TaskState.retrying);
 
-    final moving = fx.svc.move(['m'], 'p2', onConflict: mergeConflict);
-    await pumpEventQueue();
-    var renamed = false;
-    unawaited(fx.svc.rename('b', 'free.mp4').then((_) => renamed = true));
-    await pumpEventQueue();
-    expect(renamed, isTrue);
-
-    await fx.advance(const Duration(minutes: 10));
-    expect(await (await moving).settled, isTrue);
+    await fx.expectRenameLandsWhileMoveWaits(
+      () => fx.svc.move(['m'], 'p2', onConflict: mergeConflict),
+    );
     expect(fx.drive.items['f']!.parents, [folder]);
   });
 

@@ -616,12 +616,19 @@ class UploadService {
           home,
         ),
       ).timeout(_resolveWait);
-      reals = await Future.wait(localPaths.map(_sourceKey))
-          .timeout(_resolveWait);
     } on TimeoutException {
       throw StateError(
         'Nothing was uploaded: the Google Drive folder is not responding. '
         'Try again once it is.',
+      );
+    }
+    try {
+      reals = await Future.wait(localPaths.map(_sourceKey))
+          .timeout(_resolveWait);
+    } on TimeoutException {
+      throw StateError(
+        'Nothing was uploaded: a folder holding these items is not '
+        'responding. Try again once it is.',
       );
     }
     if (_disposed) return const <TaskRecord>[];
@@ -1851,8 +1858,10 @@ class UploadService {
   /// so a restore retry does not repeat it.
   void _announcePartialFolder(Map<String, Object?> entry) {
     final name = (entry['partialFolder']! as Map<Object?, Object?>)['name'];
+    // An older entry may have no folder: then only the name can be given.
+    final dest = entry['destFolderId'];
     final where = p.posix.join(
-      _folderRelPath('${entry['destFolderId']}'),
+      dest is String ? _folderRelPath(dest) : '',
       '$name',
     );
     _onMessage?.call(

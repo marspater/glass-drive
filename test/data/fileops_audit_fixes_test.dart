@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
 import 'package:drive_glass/data/operation_journal.dart';
@@ -125,16 +123,11 @@ void _namingTests() {
     final folderId = f.newIds.single;
     await fx.until(() => fx.centre.live.single.state == TaskState.retrying);
 
-    final moving = fx.svc.move(['a'], folderId);
-    await pumpEventQueue();
-    expect(_ops(), 1); // not recorded until the folder is on Drive
-    var renamed = false;
-    unawaited(fx.svc.rename('b', 'free.mp4').then((_) => renamed = true));
-    await pumpEventQueue();
-    expect(renamed, isTrue);
-
-    await fx.advance(const Duration(minutes: 10));
-    expect(await (await moving).settled, isTrue);
+    await fx.expectRenameLandsWhileMoveWaits(
+      () => fx.svc.move(['a'], folderId),
+      // Not recorded until the folder is on Drive.
+      whileWaiting: () => expect(_ops(), 1),
+    );
     expect(fx.drive.items['a']!.parents, [folderId]);
     final log = [for (final r in fx.drive.log) '${r.method} ${r.url.path}'];
     expect(

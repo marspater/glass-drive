@@ -78,6 +78,40 @@ void main() {
     expect(await api.isFolderEmpty(_p2), isFalse);
   });
 
+  test('side files after the first page are asked for in bulk', () async {
+    final sizes = <String>[];
+    final bulk = DriveApiClient(
+      tokens: drive.tokens(tmp),
+      gate: SpyGate(),
+      client: MockClient((req) async {
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        final res = await http.Response.fromStream(
+          await drive.client.send(copy),
+        );
+        if (req.method != 'GET' || !req.url.path.endsWith('/files')) {
+          return res;
+        }
+        sizes.add(req.url.queryParameters['pageSize'] ?? '');
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        for (final f in body['files'] as List) {
+          final item = drive.items[(f as Map)['id']]!;
+          f['name'] = item.name;
+          f['mimeType'] = item.mimeType;
+        }
+        return http.Response(jsonEncode(body), 200, headers: res.headers);
+      }),
+    );
+    // One side file per page: the walk must not ask for one file at a time.
+    drive.maxPageSize = 1;
+    for (var i = 0; i < 3; i++) {
+      drive.items['s$i'] = FakeItem(name: '._f$i', parents: [_p2]);
+    }
+    expect(await bulk.isFolderEmpty(_p2), isTrue);
+    expect(sizes, ['1', '1000', '1000']);
+  });
+
   test('the cleanup trash goes through with a side file inside', () async {
     drive.items[_dsKey] = FakeItem(name: _dsStore, parents: [_p2]);
     final db = openLibraryDatabase(p.join(tmp.path, 'library.db'));

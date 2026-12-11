@@ -50,6 +50,10 @@ const _folderMime = 'application/vnd.google-apps.folder';
 const _permissionFields =
     'id,type,role,emailAddress,displayName,domain,deleted';
 
+/// Page size for the children listings that skip Finder side files: enough
+/// that a folder of `._` files is a handful of calls, not one per file.
+const _sidecarPageSize = 1000;
+
 /// The app's own Drive v3 calls: the journal's executor, the probe for
 /// recovery, and sharing. There is no file delete and no empty-trash call:
 /// [_send] refuses every DELETE except removing a permission.
@@ -350,6 +354,9 @@ class DriveApiClient implements DriveItemProbe {
   Future<bool> _hasLiveChildren(String folderId) async {
     final escaped = folderId.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
     String? page;
+    // One item answers the common case; a page of side files only pays for
+    // the next one in bulk, so a folder full of `._` files costs few calls.
+    var pageSize = 1;
     do {
       final result = await _send(
         'GET',
@@ -357,7 +364,7 @@ class DriveApiClient implements DriveItemProbe {
         query: {
           'q': "'$escaped' in parents and trashed = false",
           'fields': 'nextPageToken,incompleteSearch,files(id,name,mimeType)',
-          'pageSize': '1',
+          'pageSize': '$pageSize',
           'spaces': 'drive',
           'includeItemsFromAllDrives': 'true',
           'pageToken': ?page,
@@ -370,6 +377,7 @@ class DriveApiClient implements DriveItemProbe {
         return true;
       }
       page = result['nextPageToken'] as String?;
+      pageSize = _sidecarPageSize;
     } while (page != null && page.isNotEmpty);
     return false;
   }
@@ -379,6 +387,8 @@ class DriveApiClient implements DriveItemProbe {
   Future<bool> _trashedWithFolder(String folderId) async {
     final escaped = folderId.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
     String? page;
+    // As in [_hasLiveChildren]: one item first, then side files in bulk.
+    var pageSize = 1;
     do {
       final result = await _send(
         'GET',
@@ -388,6 +398,7 @@ class DriveApiClient implements DriveItemProbe {
           'fields':
               'nextPageToken,incompleteSearch,'
               'files(id,name,mimeType,explicitlyTrashed)',
+          'pageSize': '$pageSize',
           'spaces': 'drive',
           'includeItemsFromAllDrives': 'true',
           'pageToken': ?page,
@@ -403,6 +414,7 @@ class DriveApiClient implements DriveItemProbe {
         return true;
       }
       page = result['nextPageToken'] as String?;
+      pageSize = _sidecarPageSize;
     } while (page != null && page.isNotEmpty);
     return false;
   }

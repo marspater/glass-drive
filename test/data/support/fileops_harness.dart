@@ -104,6 +104,25 @@ class FileOpsFixture {
     expect(done(), isTrue);
   }
 
+  /// Starts [move] while a folder is held off Drive, proves a rename queued
+  /// meanwhile lands instead of waiting behind it, then lets the move finish.
+  /// [whileWaiting] runs before the rename, for what each caller asserts
+  /// about the move that has not been recorded yet.
+  Future<void> expectRenameLandsWhileMoveWaits(
+    Future<OpResult> Function() move, {
+    void Function()? whileWaiting,
+  }) async {
+    final moving = move();
+    await pumpEventQueue();
+    whileWaiting?.call();
+    var renamed = false;
+    unawaited(svc.rename('b', 'free.mp4').then((_) => renamed = true));
+    await pumpEventQueue();
+    expect(renamed, isTrue);
+    await advance(const Duration(minutes: 10));
+    expect(await (await moving).settled, isTrue);
+  }
+
   /// Lets every retry run until no op task is left unfinished.
   Future<void> settleAll() async {
     for (var i = 0; i < 20; i++) {

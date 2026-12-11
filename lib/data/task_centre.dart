@@ -504,7 +504,8 @@ class TaskCentre extends ChangeNotifier {
       ..attempts += 1
       ..state = TaskState.running
       ..notBefore = null
-      ..error = null;
+      ..error = null
+      ..canRetry = true; // a new run may fail in a way Retry can follow
     _persist(t);
     _launch(t, runner);
     _changed();
@@ -544,8 +545,10 @@ class TaskCentre extends ChangeNotifier {
     }
     _runs.remove(t.id);
     _running[run.cls] = _running[run.cls]! - 1;
-    run.settled.complete();
-    if (_disposed) return;
+    if (_disposed) {
+      run.settled.complete();
+      return;
+    }
 
     final stopAs = run.stopAs;
     if (ok) {
@@ -584,6 +587,8 @@ class TaskCentre extends ChangeNotifier {
       }
       if (f.network) onNetworkError?.call();
     }
+    // After the state is final, as [whenStopped] promises.
+    run.settled.complete();
     _changed();
     _pump();
   }

@@ -1887,7 +1887,9 @@ class FileOperationsService extends ChangeNotifier {
       (id) => _journal.get(id).after['restoreOf'] != null,
     );
     // A put-back's Retry hands over to the fresh one it started.
-    if (await _finish(b, _replaceOps(opIds)) && putBack) return;
+    if (await _finish(b, opIds, alsoOps: _replaceOps(opIds)) && putBack) {
+      return;
+    }
     final owed = _owesPutBack(opIds);
     throw TaskError(
       owed ? _notRestored : 'The change was undone. Make it again.',
@@ -1965,10 +1967,15 @@ class FileOperationsService extends ChangeNotifier {
   }
 
   /// Ends a batch: settle, refresh the UI and the mount, kick a quiet sync.
-  /// True if it started a put-back.
-  Future<bool> _finish(_Batch? b, List<int> opIds) async {
-    final fullOpIds = b != null && b.opIds.isNotEmpty ? b.opIds : opIds;
-    final putBack = _putBackReplaced(fullOpIds, b);
+  /// True if it started a put-back. [alsoOps] adds ops outside the batch, such
+  /// as the Replace ops a put-back among [opIds] undoes.
+  Future<bool> _finish(
+    _Batch? b,
+    List<int> opIds, {
+    List<int> alsoOps = const [],
+  }) async {
+    final own = b != null && b.opIds.isNotEmpty ? b.opIds : opIds;
+    final putBack = _putBackReplaced({...own, ...alsoOps}.toList(), b);
     if (b != null) {
       _queued.remove(b.id);
       var ok = false;

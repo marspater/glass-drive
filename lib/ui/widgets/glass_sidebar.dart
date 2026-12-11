@@ -516,9 +516,13 @@ class _GlassSidebarState extends State<GlassSidebar> {
                   bottom: GlassRadii.panel,
                   right: 0,
                   width: GlassControl.resizeHandleWidth,
-                  child: _SidebarResizeHandle(
+                  child: GlassResizeHandle(
+                    handleKey: const Key('sidebar_resize_handle'),
                     palette: palette,
                     currentWidth: sidebarWidth,
+                    label: 'Resize sidebar width',
+                    minWidth: GalleryController.minSidebarWidth,
+                    maxWidth: GalleryController.maxSidebarWidth,
                     onResizeDelta: (delta) =>
                         controller.setSidebarWidth(sidebarWidth + delta),
                     onResetWidth: () =>
@@ -526,113 +530,6 @@ class _GlassSidebarState extends State<GlassSidebar> {
                   ),
                 ),
               ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SidebarResizeHandle extends StatefulWidget {
-  const _SidebarResizeHandle({
-    required this.palette,
-    required this.currentWidth,
-    required this.onResizeDelta,
-    required this.onResetWidth,
-  });
-
-  final DriveGlassPalette palette;
-  final double currentWidth;
-  final ValueChanged<double> onResizeDelta;
-  final VoidCallback onResetWidth;
-
-  @override
-  State<_SidebarResizeHandle> createState() => _SidebarResizeHandleState();
-}
-
-class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
-  bool _hovered = false;
-  bool _dragging = false;
-  bool _focused = false;
-  final _drag = ResizeDrag();
-
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) =>
-      handleResizeKey(event, widget.onResizeDelta);
-
-  @override
-  Widget build(BuildContext context) {
-    final reduced = MotionScope.isReduced(context);
-    final active = _hovered || _dragging || _focused;
-    final currentPx = widget.currentWidth.round();
-    final increasedPx =
-        (widget.currentWidth + GlassControl.resizeAccessibilityStep)
-            .clamp(
-              GalleryController.minSidebarWidth,
-              GalleryController.maxSidebarWidth,
-            )
-            .round();
-    final decreasedPx =
-        (widget.currentWidth - GlassControl.resizeAccessibilityStep)
-            .clamp(
-              GalleryController.minSidebarWidth,
-              GalleryController.maxSidebarWidth,
-            )
-            .round();
-    return Semantics(
-      slider: true,
-      label: 'Resize sidebar width',
-      value: '$currentPx pixels',
-      increasedValue: '$increasedPx pixels',
-      decreasedValue: '$decreasedPx pixels',
-      hint: 'Drag horizontally or press Left and Right Arrow keys to resize',
-      onIncrease: () =>
-          widget.onResizeDelta(GlassControl.resizeAccessibilityStep),
-      onDecrease: () =>
-          widget.onResizeDelta(-GlassControl.resizeAccessibilityStep),
-      child: Focus(
-        onFocusChange: (focused) {
-          if (_focused != focused) setState(() => _focused = focused);
-        },
-        onKeyEvent: _handleKeyEvent,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.resizeColumn,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            key: const Key('sidebar_resize_handle'),
-            behavior: HitTestBehavior.translucent,
-            onHorizontalDragStart: (_) => setState(() {
-              _dragging = true;
-              _drag.begin(widget.currentWidth);
-            }),
-            onHorizontalDragUpdate: (details) => widget.onResizeDelta(
-              _drag.update(
-                details.delta.dx,
-                widget.currentWidth,
-                minWidth: GalleryController.minSidebarWidth,
-                maxWidth: GalleryController.maxSidebarWidth,
-              ),
-            ),
-            onHorizontalDragEnd: (_) => setState(() => _dragging = false),
-            onHorizontalDragCancel: () => setState(() => _dragging = false),
-            onDoubleTap: widget.onResetWidth,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: AnimatedContainer(
-                duration: reduced ? Duration.zero : GlassMotion.fast,
-                width: _dragging || _focused
-                    ? GlassControl.resizeGripActive
-                    : GlassControl.resizeGrip,
-                height: active ? GlassControl.resizeGripLength : 0.0,
-                margin: const EdgeInsets.only(right: GlassSpace.xxs),
-                decoration: BoxDecoration(
-                  color: _dragging || _focused
-                      ? widget.palette.accent
-                      : widget.palette.strongHairline,
-                  borderRadius: BorderRadius.circular(GlassRadii.pill),
-                ),
-              ),
             ),
           ),
         ),

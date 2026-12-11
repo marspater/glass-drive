@@ -184,6 +184,26 @@ void main() {
     });
   });
 
+  test('a refresh callback that throws before its future lets probes run', () {
+    _withWatch(refreshToken: () => throw StateError('boom'), (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(Duration.zero);
+      expect(probes, hasLength(1));
+      paths.add(_wifi);
+      async.elapse(Duration.zero);
+      expect(probes, hasLength(2));
+    });
+  });
+
   test('an auth rejection after the refresh wait still shows authError', () {
     Completer<void>? late; // made inside the fake zone, so microtasks flush
     _withWatch(refreshToken: () => (late = Completer<void>()).future, (

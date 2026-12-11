@@ -137,12 +137,11 @@ void main() {
 
     test('cancel keeps the partial file, and the name stays taken', () async {
       final (c, _) = centre();
-      final t = download(c, aMov);
-      await waitFor(polling);
-      final partial = partialOf(aMov);
-      rc.deaf = true;
-      c.cancel(t.id);
-      await waitFor(() => t.state == TaskState.cancelled);
+      final partial = await cancelKeepingPartial(
+        c,
+        aMov,
+        ready: () => waitFor(polling),
+      );
       expect(partial.existsSync(), isTrue);
 
       download(c, aMov, id: _otherId);
@@ -165,12 +164,11 @@ void main() {
     test('once the job lets go, the next download frees the name and '
         'removes the partial file', () async {
       final (c, _) = centre();
-      final t = download(c, aMov);
-      await waitFor(polling);
-      final partial = partialOf(aMov);
-      rc.deaf = true;
-      c.cancel(t.id);
-      await waitFor(() => t.state == TaskState.cancelled);
+      final partial = await cancelKeepingPartial(
+        c,
+        aMov,
+        ready: () => waitFor(polling),
+      );
       rc.finish(1, success: false, error: 'context canceled');
 
       download(c, aMov, id: _otherId);

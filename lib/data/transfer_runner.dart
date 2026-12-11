@@ -332,9 +332,18 @@ class TransferRunner implements TaskRunner {
       final client = rc;
       if (_reattached.remove(t.id)) {
         final path = _dstPath(t);
+        if (client == null) {
+          // rclone quit between the reattach probe and this run; its job went
+          // with it, so the leftover partial file can go too.
+          _cleanup(path);
+          throw const TaskError(
+            'rclone control channel is not available',
+            retryable: true,
+          );
+        }
         if (path != null) _claimed.add(path);
         try {
-          await _poll(client!, t, ctx);
+          await _poll(client, t, ctx);
           return await _finishUpload(client, t, ctx);
         } catch (_) {
           if (!_kept.containsKey(path)) _claimed.remove(path);
