@@ -9,7 +9,8 @@ import Testing
 import UniformTypeIdentifiers
 @preconcurrency @testable import Glass_Drive
 
-private let playerTestAppURL = URL(fileURLWithPath: "/Applications/IINA.app")
+private let playerTestAppURL = FileManager.default.temporaryDirectory
+  .appendingPathComponent("IINA.app", isDirectory: true)
 
 private func playerTestFile(_ name: String) -> URL {
   FileManager.default.temporaryDirectory.appendingPathComponent(name)

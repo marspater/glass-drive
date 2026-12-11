@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../tasks/fakes.dart';
 
 const NetworkPath _wifi = (reachable: true, interfaces: ['en0']);
+const _revoked = 'invalid_grant: revoked';
 const NetworkPath _vpn = (reachable: true, interfaces: ['utun4', 'en0']);
 
 final _t0 = DateTime.utc(2026);
@@ -135,14 +136,20 @@ void main() {
   );
 
   test('on recovery a failed token refresh shows authError', () {
-    _withWatch(
-      refreshToken: () async => throw StateError('invalid_grant: revoked'),
-      (async, watch, centre, runner, paths, results, probes, _) {
-        paths.add(_vpn);
-        async.elapse(Duration.zero);
-        expect(watch.state, NetworkState.authError);
-      },
-    );
+    _withWatch(refreshToken: () async => throw StateError(_revoked), (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(Duration.zero);
+      expect(watch.state, NetworkState.authError);
+    });
   });
 
   test('a DNS blip during the token refresh stays online', () {
@@ -192,7 +199,7 @@ void main() {
       paths.add(_vpn);
       async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 2));
       expect(watch.state, NetworkState.online);
-      late!.completeError(StateError('invalid_grant: revoked'));
+      late!.completeError(StateError(_revoked));
       async.flushMicrotasks();
       expect(watch.state, NetworkState.authError);
     });
@@ -212,7 +219,7 @@ void main() {
           paths.add(_wifi);
           async.elapse(Duration.zero);
           expect(probes.length, 2);
-          late!.completeError(StateError('invalid_grant: revoked'));
+          late!.completeError(StateError(_revoked));
           async.flushMicrotasks();
           expect(watch.state, NetworkState.online);
         },

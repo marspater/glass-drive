@@ -11,6 +11,34 @@ import '../../core/platform/liquid_glass.dart';
 import '../theme/drive_glass_theme.dart';
 import 'motion_scope.dart';
 
+/// One horizontal resize drag of a panel, measured from the width shown when
+/// it started: the width can lag a rebuild behind fast updates, and tiny
+/// steps would be dropped if each update were applied on its own.
+class ResizeDrag {
+  double _startWidth = 0;
+  double _dx = 0;
+
+  void begin(double currentWidth) {
+    _startWidth = currentWidth;
+    _dx = 0;
+  }
+
+  /// Adds [dx] and returns the change from [currentWidth] that puts the panel
+  /// where the whole drag so far leads. [fromTrailingEdge] is for a handle
+  /// whose panel grows as the drag goes left, so the change comes back in
+  /// the drag's own direction.
+  double update(
+    double dx,
+    double currentWidth, {
+    bool fromTrailingEdge = false,
+  }) {
+    _dx += dx;
+    return fromTrailingEdge
+        ? currentWidth - _startWidth + _dx
+        : _startWidth + _dx - currentWidth;
+  }
+}
+
 /// Native Liquid Glass material plus the specular rim, with the corner radius
 /// that belongs to its [variant]. Every floating chrome surface uses this.
 class GlassSurface extends StatelessWidget {

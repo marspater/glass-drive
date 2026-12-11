@@ -31,6 +31,8 @@ const bool _perfNoShadow = bool.fromEnvironment('GD_PERF_NO_SHADOW');
 /// shader/frost filters so runs can isolate their cost.
 const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
 
+const _openInDriveWeb = 'Open in Google Drive Web';
+
 /// What a file's context menu needs. [VideoGridCard] implements it, and the
 /// list view builds one per row, so both show the same menu.
 class FileMenuSpec {
@@ -118,7 +120,7 @@ Future<void> showFileContextMenu(
   if (!isMounted()) return;
 
   final openLabel = video.isVideo && !video.inMyDrive
-      ? 'Open in Google Drive Web'
+      ? _openInDriveWeb
       : 'Open';
 
   // An unselected item's menu replaced the selection with just this item.
@@ -168,10 +170,7 @@ Future<void> showFileContextMenu(
       title: 'Reveal in Finder',
       enabled: video.inMyDrive,
     ),
-    const NativeMenuEntry(
-      id: 'open_in_drive_web',
-      title: 'Open in Google Drive Web',
-    ),
+    const NativeMenuEntry(id: 'open_in_drive_web', title: _openInDriveWeb),
     if (widget.onBulkRename != null && many) ...<NativeMenuEntry>[
       const NativeMenuEntry.separator(),
       NativeMenuEntry(id: 'bulk_rename', title: 'Bulk Rename ($count items)…'),
@@ -590,7 +589,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
       if (video.inMyDrive)
         const CustomSemanticsAction(label: 'Reveal in Finder'):
             widget.onRevealInFinder,
-      const CustomSemanticsAction(label: 'Open in Google Drive Web'):
+      const CustomSemanticsAction(label: _openInDriveWeb):
           widget.onOpenInDriveWeb,
       if (widget.onToggleStar != null)
         CustomSemanticsAction(

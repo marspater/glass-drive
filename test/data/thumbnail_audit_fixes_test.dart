@@ -43,260 +43,254 @@ class _Ctx implements TaskContext {
   void saveResume(Map<String, Object?> r) {}
 }
 
-void main() {
-  late Directory tmp;
-  late String dbPath;
-  late Database db;
-  late String thumbs;
-  late String conf;
+late Directory _tmp;
+late String _dbPath;
+late Database _db;
+late String _thumbs;
+late String _conf;
 
+final _fresh = DateTime.now()
+    .toUtc()
+    .subtract(const Duration(hours: 1))
+    .toIso8601String();
+const _old = '2020-01-01T00:00:00Z';
+
+String _status(String id) =>
+    _db.select('SELECT thumb_status FROM file_local WHERE file_id = ?', [
+          id,
+        ]).single['thumb_status']
+        as String;
+
+/// Answers the OAuth refresh itself, and every other request with [other].
+http.Client _client(http.Response Function(http.BaseRequest req) other) =>
+    MockClient(
+      (req) async => req.url.host == _oauthHost
+          ? http.Response(
+              jsonEncode({_accessToken: _accessVal, _expiresIn: 3600}),
+              200,
+            )
+          : other(req),
+    );
+
+Map<String, Object?> _item(String id, String mime, String created) => {
+  _idKey: id,
+  _nameKey: '$id.bin',
+  'mimeType': mime,
+  'parents': ['root'],
+  'createdTime': created,
+  // rclone keeps the local mtime: only createdTime is fresh.
+  'modifiedTime': _old,
+};
+
+http.Response _driveReply(http.BaseRequest req) {
+  final Object body = switch (req.url.path) {
+    '/drive/v3/files/root' => {_idKey: 'root'},
+    '/drive/v3/about' => {
+      'user': {'permissionId': 'acct'},
+    },
+    '/drive/v3/changes/startPageToken' => {'startPageToken': 't1'},
+    '/drive/v3/files' => {
+      'files': [
+        _item(_newId, _mp4Mime, _fresh),
+        _item(_oldId, _mp4Mime, _old),
+        _item('zip', 'application/zip', _fresh),
+      ],
+    },
+    _ => 'unexpected',
+  };
+  return http.Response(jsonEncode(body), 200);
+}
+
+Future<void> _syncKeepsFreshPending() async {
+  final s = await runDriveSync(
+    db: _db,
+    client: _client(_driveReply),
+    rcloneConfPath: _conf,
+    thumbsDirPath: _thumbs,
+    fetchThumbnails: false,
+  );
+  expect(s.phase, SyncPhase.done, reason: s.message);
+  expect(_status(_newId), _pending);
+  expect(_status(_oldId), _none);
+  expect(_status('zip'), _none);
+  expect(s.pendingThumbs.map((t) => t.id), [_newId]);
+}
+
+ThumbnailRunner _thumbnailRunner(http.Client client) => ThumbnailRunner(
+  dbPath: _dbPath,
+  thumbsDirPath: _thumbs,
+  auth: () => (_conf, 'gdrive'),
+  client: client,
+);
+
+TaskRecord _task(String id, int attempts) => TaskRecord(
+  kind: thumbnailKind,
+  key: thumbnailKey(id),
+  cls: TaskClass.maintenance,
+  createdAt: DateTime(2026),
+  persistent: false,
+  args: {'fileId': id},
+)..attempts = attempts;
+
+void _runnerGroup() {
+  group('runner', () {
+    late List<http.BaseRequest> fileGets;
+    late ThumbnailRunner runner;
+
+    setUp(() {
+      fileGets = [];
+      runner = _thumbnailRunner(
+        _client((req) {
+          fileGets.add(req);
+          return http.Response('{}', 200); // no thumbnailLink yet
+        }),
+      );
+      upsertFiles(_db, [
+        {
+          _idKey: _newId,
+          _nameKey: 'new.mp4',
+          _mimeKey: _mp4Mime,
+          'created_time': _fresh,
+          _modifiedKey: _old,
+        },
+        {
+          _idKey: _oldId,
+          _nameKey: 'old.mp4',
+          _mimeKey: _mp4Mime,
+          'created_time': _old,
+          _modifiedKey: _old,
+        },
+      ]);
+      upsertThumbStates(_db, [(_newId, _pending, ''), (_oldId, _pending, '')]);
+    });
+    tearDown(() => runner.close());
+
+    test('retries a fresh video with backoff and leaves it pending', () async {
+      await expectLater(
+        runner.run(_task(_newId, 1), _Ctx()),
+        throwsA(isA<TaskError>().having((e) => e.retryable, 'retryable', true)),
+      );
+      expect(_status(_newId), _pending);
+      // The last attempt ends quietly: no failed task left listed, and
+      // the row stays pending so the next sync asks again.
+      await runner.run(_task(_newId, maxTaskAttempts), _Ctx());
+      expect(_status(_newId), _pending);
+      expect(fileGets, hasLength(2));
+    });
+
+    test('a transient error on the last attempt keeps a fresh video pending, '
+        'an old one failed', () async {
+      final failing = _thumbnailRunner(
+        _client((_) => http.Response('oops', 500)),
+      );
+      addTearDown(failing.close);
+      await failing.run(_task(_newId, maxTaskAttempts), _Ctx());
+      expect(_status(_newId), _pending);
+      await expectLater(
+        failing.run(_task(_oldId, maxTaskAttempts), _Ctx()),
+        throwsA(isA<TaskError>()),
+      );
+      expect(_status(_oldId), 'failed');
+    });
+
+    test('an old video without a link is settled as none', () async {
+      await runner.run(_task(_oldId, 1), _Ctx());
+      expect(_status(_oldId), _none);
+    });
+  });
+}
+
+Future<void> _customPickKeepsScore() async {
+  upsertFiles(_db, [
+    {
+      _idKey: 'v1',
+      _nameKey: _v1Mp4,
+      _mimeKey: _mp4Mime,
+      'rel_path': _v1Mp4,
+      _modifiedKey: _old,
+    },
+  ]);
+  _db.execute(
+    "INSERT INTO file_local(file_id, thumb_status, thumb_modified, "
+    "thumb_score, phash) VALUES ('v1', 'ok', ?, 0.5, 1)",
+    [_old],
+  );
+  final thumb = File(p.join(_thumbs, 'v1.jpg'))..writeAsBytesSync(_jpeg);
+  final video = File(p.join(_tmp.path, _v1Mp4))..writeAsBytesSync([1]);
+  final bridge = FakeHostPlatformBridge()
+    ..onScoreThumbnail = (path) {
+      // The user applies a custom thumbnail while the score runs.
+      thumb.writeAsBytesSync([..._jpeg, 9]);
+      _db.execute(
+        'UPDATE file_local SET is_custom_thumb = 1, thumb_score = 0.99, '
+        "phash = 42 WHERE file_id = 'v1'",
+      );
+      return const ThumbnailScoreResult(
+        score: 0.1,
+        isBad: true,
+        phash: 7,
+        reason: 'dark',
+      );
+    };
+  final runner = ThumbnailQualityRunner(
+    dbPath: _dbPath,
+    thumbsDirPath: _thumbs,
+    mountDir: () => _tmp.path,
+    hostBridge: bridge,
+    resolveLocalPath: (_, _) async => video.path,
+  );
+  addTearDown(runner.close);
+  await runner.run(
+    TaskRecord(
+      kind: thumbQualityKind,
+      key: 'q',
+      cls: TaskClass.maintenance,
+      createdAt: DateTime(2026),
+      persistent: false,
+      args: {'fileId': 'v1'},
+    ),
+    _Ctx(),
+  );
+  final row = _db
+      .select("SELECT thumb_score, phash FROM file_local WHERE file_id = 'v1'")
+      .single;
+  expect(row['thumb_score'], 0.99);
+  expect(row['phash'], 42);
+  expect(bridge.sampledVideoFrameCalls, isEmpty);
+}
+
+void main() {
   setUp(() {
-    tmp = Directory.systemTemp.createTempSync('gd_thumbfix_');
-    dbPath = p.join(tmp.path, 'library.db');
-    db = openLibraryDatabase(dbPath);
-    ensureLibrarySchema(db);
-    thumbs = p.join(tmp.path, 'thumbs');
-    Directory(thumbs).createSync();
-    conf = p.join(tmp.path, 'rclone.conf');
-    File(conf).writeAsStringSync(
+    _tmp = Directory.systemTemp.createTempSync('gd_thumbfix_');
+    _dbPath = p.join(_tmp.path, 'library.db');
+    _db = openLibraryDatabase(_dbPath);
+    ensureLibrarySchema(_db);
+    _thumbs = p.join(_tmp.path, 'thumbs');
+    Directory(_thumbs).createSync();
+    _conf = p.join(_tmp.path, 'rclone.conf');
+    File(_conf).writeAsStringSync(
       '[gdrive]\ntype = drive\nclient_id = cid\nclient_secret = cs\n'
       'token = {"access_token":"a","refresh_token":"r"}\n',
     );
-    Process.runSync('/bin/chmod', ['600', conf]);
+    Process.runSync('/bin/chmod', ['600', _conf]);
   });
   tearDown(() {
-    db.close();
-    tmp.deleteSync(recursive: true);
+    _db.close();
+    _tmp.deleteSync(recursive: true);
   });
-
-  String status(String id) =>
-      db.select('SELECT thumb_status FROM file_local WHERE file_id = ?', [
-            id,
-          ]).single['thumb_status']
-          as String;
-
-  final fresh = DateTime.now()
-      .toUtc()
-      .subtract(const Duration(hours: 1))
-      .toIso8601String();
-  const old = '2020-01-01T00:00:00Z';
 
   group('U20 a video Drive has not rendered yet', () {
     test(
       'sync keeps a fresh video without a link pending, an old one none',
-      () async {
-        Map<String, Object?> item(String id, String mime, String created) => {
-          _idKey: id,
-          _nameKey: '$id.bin',
-          'mimeType': mime,
-          'parents': ['root'],
-          'createdTime': created,
-          // rclone keeps the local mtime: only createdTime is fresh.
-          'modifiedTime': old,
-        };
-        final client = MockClient((req) async {
-          if (req.url.host == _oauthHost) {
-            return http.Response(
-              jsonEncode({_accessToken: _accessVal, _expiresIn: 3600}),
-              200,
-            );
-          }
-          final Object body = switch (req.url.path) {
-            '/drive/v3/files/root' => {_idKey: 'root'},
-            '/drive/v3/about' => {
-              'user': {'permissionId': 'acct'},
-            },
-            '/drive/v3/changes/startPageToken' => {'startPageToken': 't1'},
-            '/drive/v3/files' => {
-              'files': [
-                item(_newId, _mp4Mime, fresh),
-                item(_oldId, _mp4Mime, old),
-                item('zip', 'application/zip', fresh),
-              ],
-            },
-            _ => 'unexpected',
-          };
-          return http.Response(jsonEncode(body), 200);
-        });
-        final s = await runDriveSync(
-          db: db,
-          client: client,
-          rcloneConfPath: conf,
-          thumbsDirPath: thumbs,
-          fetchThumbnails: false,
-        );
-        expect(s.phase, SyncPhase.done, reason: s.message);
-        expect(status(_newId), _pending);
-        expect(status(_oldId), _none);
-        expect(status('zip'), _none);
-        expect(s.pendingThumbs.map((t) => t.id), [_newId]);
-      },
+      _syncKeepsFreshPending,
     );
-
-    group('runner', () {
-      late List<http.BaseRequest> fileGets;
-      late ThumbnailRunner runner;
-
-      setUp(() {
-        fileGets = [];
-        final client = MockClient((req) async {
-          if (req.url.host == _oauthHost) {
-            return http.Response(
-              jsonEncode({_accessToken: _accessVal, _expiresIn: 3600}),
-              200,
-            );
-          }
-          fileGets.add(req);
-          return http.Response('{}', 200); // no thumbnailLink yet
-        });
-        runner = ThumbnailRunner(
-          dbPath: dbPath,
-          thumbsDirPath: thumbs,
-          auth: () => (conf, 'gdrive'),
-          client: client,
-        );
-        upsertFiles(db, [
-          {
-            _idKey: _newId,
-            _nameKey: 'new.mp4',
-            _mimeKey: _mp4Mime,
-            'created_time': fresh,
-            _modifiedKey: old,
-          },
-          {
-            _idKey: _oldId,
-            _nameKey: 'old.mp4',
-            _mimeKey: _mp4Mime,
-            'created_time': old,
-            _modifiedKey: old,
-          },
-        ]);
-        upsertThumbStates(db, [(_newId, _pending, ''), (_oldId, _pending, '')]);
-      });
-      tearDown(() => runner.close());
-
-      TaskRecord task(String id, int attempts) => TaskRecord(
-        kind: thumbnailKind,
-        key: thumbnailKey(id),
-        cls: TaskClass.maintenance,
-        createdAt: DateTime(2026),
-        persistent: false,
-        args: {'fileId': id},
-      )..attempts = attempts;
-
-      test(
-        'retries a fresh video with backoff and leaves it pending',
-        () async {
-          await expectLater(
-            runner.run(task(_newId, 1), _Ctx()),
-            throwsA(
-              isA<TaskError>().having((e) => e.retryable, 'retryable', true),
-            ),
-          );
-          expect(status(_newId), _pending);
-          // The last attempt ends quietly: no failed task left listed, and
-          // the row stays pending so the next sync asks again.
-          await runner.run(task(_newId, maxTaskAttempts), _Ctx());
-          expect(status(_newId), _pending);
-          expect(fileGets, hasLength(2));
-        },
-      );
-
-      test('a transient error on the last attempt keeps a fresh video pending, '
-          'an old one failed', () async {
-        final failing = ThumbnailRunner(
-          dbPath: dbPath,
-          thumbsDirPath: thumbs,
-          auth: () => (conf, 'gdrive'),
-          client: MockClient(
-            (req) async => req.url.host == _oauthHost
-                ? http.Response(
-                    jsonEncode({_accessToken: _accessVal, _expiresIn: 3600}),
-                    200,
-                  )
-                : http.Response('oops', 500),
-          ),
-        );
-        addTearDown(failing.close);
-        await failing.run(task(_newId, maxTaskAttempts), _Ctx());
-        expect(status(_newId), _pending);
-        await expectLater(
-          failing.run(task(_oldId, maxTaskAttempts), _Ctx()),
-          throwsA(isA<TaskError>()),
-        );
-        expect(status(_oldId), 'failed');
-      });
-
-      test('an old video without a link is settled as none', () async {
-        await runner.run(task(_oldId, 1), _Ctx());
-        expect(status(_oldId), _none);
-      });
-    });
+    _runnerGroup();
   });
 
   group('U25 quality score after the thumbnail changed', () {
     test(
       'a custom pick during scoring keeps its score and skips sampling',
-      () async {
-        upsertFiles(db, [
-          {
-            _idKey: 'v1',
-            _nameKey: _v1Mp4,
-            _mimeKey: _mp4Mime,
-            'rel_path': _v1Mp4,
-            _modifiedKey: old,
-          },
-        ]);
-        db.execute(
-          "INSERT INTO file_local(file_id, thumb_status, thumb_modified, "
-          "thumb_score, phash) VALUES ('v1', 'ok', ?, 0.5, 1)",
-          [old],
-        );
-        final thumb = File(p.join(thumbs, 'v1.jpg'))..writeAsBytesSync(_jpeg);
-        final video = File(p.join(tmp.path, _v1Mp4))..writeAsBytesSync([1]);
-        final bridge = FakeHostPlatformBridge()
-          ..onScoreThumbnail = (path) {
-            // The user applies a custom thumbnail while the score runs.
-            thumb.writeAsBytesSync([..._jpeg, 9]);
-            db.execute(
-              'UPDATE file_local SET is_custom_thumb = 1, thumb_score = 0.99, '
-              "phash = 42 WHERE file_id = 'v1'",
-            );
-            return const ThumbnailScoreResult(
-              score: 0.1,
-              isBad: true,
-              phash: 7,
-              reason: 'dark',
-            );
-          };
-        final runner = ThumbnailQualityRunner(
-          dbPath: dbPath,
-          thumbsDirPath: thumbs,
-          mountDir: () => tmp.path,
-          hostBridge: bridge,
-          resolveLocalPath: (_, _) async => video.path,
-        );
-        addTearDown(runner.close);
-        await runner.run(
-          TaskRecord(
-            kind: thumbQualityKind,
-            key: 'q',
-            cls: TaskClass.maintenance,
-            createdAt: DateTime(2026),
-            persistent: false,
-            args: {'fileId': 'v1'},
-          ),
-          _Ctx(),
-        );
-        final row = db
-            .select(
-              "SELECT thumb_score, phash FROM file_local WHERE file_id = 'v1'",
-            )
-            .single;
-        expect(row['thumb_score'], 0.99);
-        expect(row['phash'], 42);
-        expect(bridge.sampledVideoFrameCalls, isEmpty);
-      },
+      _customPickKeepsScore,
     );
   });
 }

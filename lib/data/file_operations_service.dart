@@ -481,21 +481,25 @@ class FileOperationsService extends ChangeNotifier {
   /// Waited for before the names lock, so no other change waits behind it.
   Set<String> _moveWaits(List<String> ids, String dest) {
     final out = {...ids, if (_unmade(dest)) dest};
-    void walk(Iterable<String> sources, String into) {
-      final names = _names(into);
-      for (final s in sources.map(_find)) {
-        final match = _mergeTarget(names, s);
-        if (match == null) continue;
-        if (_unmade(match)) out.add(match);
-        walk([
-          for (final c in _childrenOf(s!.id))
-            if (c.isFolder) c.id,
-        ], match);
-      }
-    }
-
-    walk(ids, dest);
+    _collectMergeWaits(out, ids, dest);
     return out;
+  }
+
+  void _collectMergeWaits(
+    Set<String> out,
+    Iterable<String> sources,
+    String into,
+  ) {
+    final names = _names(into);
+    for (final s in sources.map(_find)) {
+      final match = _mergeTarget(names, s);
+      if (match == null) continue;
+      if (_unmade(match)) out.add(match);
+      _collectMergeWaits(out, [
+        for (final c in _childrenOf(s!.id))
+          if (c.isFolder) c.id,
+      ], match);
+    }
   }
 
   /// The id of the folder in [names] that folder [s] would merge into.
@@ -961,42 +965,49 @@ class FileOperationsService extends ChangeNotifier {
   /// loading complete journal batches (including already-settled ops) so
   /// Replace rollbacks retain completed trash ops across restarts.
   void _holdUnfinished() {
-    final open = _journal.unfinished(upTo: _upTo);
     final seenBatches = <String>{};
-    for (final op in open) {
+    for (final op in _journal.unfinished(upTo: _upTo)) {
       final batchId = op.batchId;
       final id = batchId ?? 'op${op.id}';
       final b = _held.putIfAbsent(id, () => _Batch(id, {}, 'Saving changes'));
       b.ids.addAll(_touched(op.kind, op.fileId, op.newId));
       if (batchId == null) {
-        b.opIds = [...b.opIds, op.id];
-        _capture(
-          b,
-          op.kind,
-          op.fileId,
-          op.after,
-          oldParent: op.before['parent_id'] as String?,
-        );
+        _holdSingleOp(b, op);
       } else if (seenBatches.add(batchId)) {
-        final fullBatch = _journal.batchOps(batchId, upTo: _upTo);
-        b.opIds = [for (final member in fullBatch) member.id];
-        for (final member in fullBatch) {
-          // A Replace's original, even trashed already: it may be put back.
-          if (member.after['replacedBy'] != null) b.ids.add(member.fileId);
-          _capture(
-            b,
-            member.kind,
-            member.fileId,
-            member.after,
-            oldParent: member.before['parent_id'] as String?,
-          );
-        }
+        _holdFullBatch(b, batchId);
       }
     }
     for (final b in _held.values) {
       for (final id in b.ids) {
         _latest[id] = b;
       }
+    }
+  }
+
+  void _holdSingleOp(_Batch b, OpRow op) {
+    b.opIds = [...b.opIds, op.id];
+    _capture(
+      b,
+      op.kind,
+      op.fileId,
+      op.after,
+      oldParent: op.before['parent_id'] as String?,
+    );
+  }
+
+  void _holdFullBatch(_Batch b, String batchId) {
+    final fullBatch = _journal.batchOps(batchId, upTo: _upTo);
+    b.opIds = [for (final member in fullBatch) member.id];
+    for (final member in fullBatch) {
+      // A Replace's original, even trashed already: it may be put back.
+      if (member.after['replacedBy'] != null) b.ids.add(member.fileId);
+      _capture(
+        b,
+        member.kind,
+        member.fileId,
+        member.after,
+        oldParent: member.before['parent_id'] as String?,
+      );
     }
   }
 
@@ -1969,51 +1980,54 @@ class FileOperationsService extends ChangeNotifier {
     }
     _onIndexChanged();
     final rc = _rc;
-    if (rc != null && b != null) {
-      // rc errors are non-fatal: the next sync catches the mount up anyway.
-      if (b.forget.isNotEmpty) {
-        try {
-          await rc.forget(dirs: [...b.forget]);
-        } catch (e) {
-          AppLogger.instance.warn(
-            'FileOperationsService',
-            'rc.forget failed for batch ${b.id}',
-            e,
-          );
-        }
-      }
-      if (b.refresh.isNotEmpty) {
-        final dirs = [...b.refresh];
-        try {
-          await rc.call('vfs/refresh', {
-            for (var k = 0; k < dirs.length; k++)
-              'dir${k == 0 ? '' : k + 1}': dirs[k],
-            'recursive': 'false', // rclone rc wants a string here
-          });
-        } catch (e) {
-          AppLogger.instance.warn(
-            'FileOperationsService',
-            'rc vfs/refresh failed for batch ${b.id}',
-            e,
-          );
-        }
-      }
-    }
-    unawaited(
-      _kickSync().then(
-        (_) {},
-        onError: (Object e, StackTrace st) {
-          AppLogger.instance.error(
-            'FileOperationsService',
-            'Post-batch sync kick failed',
-            e,
-            st,
-          );
-        },
-      ),
-    );
+    if (rc != null && b != null) await _refreshMount(rc, b);
+    unawaited(_kickSyncLogged());
     return putBack;
   }
+
+  /// Tells the mount what [b] changed. rc errors are non-fatal: the next
+  /// sync catches the mount up anyway.
+  Future<void> _refreshMount(RcloneRcClient rc, _Batch b) async {
+    if (b.forget.isNotEmpty) {
+      try {
+        await rc.forget(dirs: [...b.forget]);
+      } catch (e) {
+        AppLogger.instance.warn(
+          'FileOperationsService',
+          'rc.forget failed for batch ${b.id}',
+          e,
+        );
+      }
+    }
+    if (b.refresh.isNotEmpty) {
+      final dirs = [...b.refresh];
+      try {
+        await rc.call('vfs/refresh', {
+          for (var k = 0; k < dirs.length; k++)
+            'dir${k == 0 ? '' : k + 1}': dirs[k],
+          'recursive': 'false', // rclone rc wants a string here
+        });
+      } catch (e) {
+        AppLogger.instance.warn(
+          'FileOperationsService',
+          'rc vfs/refresh failed for batch ${b.id}',
+          e,
+        );
+      }
+    }
+  }
+
+  Future<void> _kickSyncLogged() => _kickSync().then(
+    (_) {},
+    onError: (Object e, StackTrace st) {
+      AppLogger.instance.error(
+        'FileOperationsService',
+        'Post-batch sync kick failed',
+        e,
+        st,
+      );
+    },
+  );
 
   /// Trash ops among [ops] whose Replace never landed its replacement, with
   /// the original still owed back from the Trash.

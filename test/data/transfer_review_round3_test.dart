@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/migrations.dart';
 import 'package:drive_glass/data/rclone_rc_client.dart';
@@ -16,45 +14,14 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../tasks/fakes.dart';
-import 'job_stop_guarantee_test.dart' show GatedRc;
+import 'support/transfer_harness.dart';
 import 'transfer_runner_test.dart' show waitFor;
 
-/// [GatedRc] whose rc calls matching [hold] never answer until the test
-/// completes them from [held].
-class HoldRc extends GatedRc {
-  bool Function(String method, Map<String, Object?> params)? hold;
-  final held = <Completer<Map<String, dynamic>>>[];
-
-  @override
-  Future<Map<String, dynamic>> call(
-    String method, [
-    Map<String, Object?> params = const {},
-    Duration? timeout,
-  ]) {
-    if (hold?.call(method, params) ?? false) {
-      calls.add((method, params));
-      final c = Completer<Map<String, dynamic>>();
-      held.add(c);
-      return c.future;
-    }
-    return super.call(method, params, timeout);
-  }
-}
-
 const _opt = 'opt';
-const _aMov = 'a.mov';
 const _folderF1 = 'F1';
 const _bMov = 'b.mov';
 const _okMov = 'ok.mov';
 const _sub = 'Sub';
-
-late Directory dir;
-late HoldRc rc;
-final centres = <TaskCentre>[];
-
-RcloneBackendSettings settings() =>
-    RcloneBackendSettings.defaults(homeDir: dir.path)
-        .copyWith(downloadsDir: dir.path);
 
 (TaskCentre, TransferRunner) centre(String kind) {
   final r = TransferRunner(
@@ -67,115 +34,127 @@ RcloneBackendSettings settings() =>
   return (c, r);
 }
 
-Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 30));
+typedef _Held = bool Function(String method, Map<String, Object?> params);
+
+final _bytes = List.filled(5, 1);
+
+// Drive's MD5 checksum of [_bytes].
+const _bytesMd5 = '2f4401f2ce3be3d8b3624f9c7aa806d9';
+
+final _verifyChecks = <(String, bool, _Held)>[
+  (
+    'file, landing check',
+    false,
+    (m, q) => m == 'operations/stat' && q[_opt] == null,
+  ),
+  (
+    'file, MD5 check',
+    false,
+    (m, q) => m == 'operations/stat' && q[_opt] != null,
+  ),
+  (
+    'folder, landing check',
+    true,
+    (m, q) => m == 'operations/list' && (q[_opt]! as Map)['showHash'] == null,
+  ),
+  (
+    'folder, MD5 check',
+    true,
+    (m, q) => m == 'operations/list' && (q[_opt]! as Map)['showHash'] == true,
+  ),
+];
+
+String _makeSource({required bool folder}) {
+  if (folder) {
+    final d = Directory(p.join(dir.path, 'Pics'))..createSync();
+    File(p.join(d.path, 'x.jpg')).writeAsBytesSync(_bytes);
+    return d.path;
+  }
+  return (File(p.join(dir.path, aMov))..writeAsBytesSync(_bytes)).path;
+}
+
+/// Everything Drive will answer proves the copy: only the cancel may keep
+/// the source from the Trash.
+Map<String, Object?> _driveMatch(String src, {required bool folder}) {
+  final hash = {'md5': _bytesMd5};
+  if (folder) {
+    return {
+      'list': [
+        {'Path': 'x.jpg', 'Size': 5, 'Hashes': hash},
+      ],
+    };
+  }
+  return {
+    'item': {
+      'Name': aMov,
+      'Size': 5,
+      'ModTime': File(src).lastModifiedSync().toUtc().toIso8601String(),
+      'Hashes': hash,
+    },
+  };
+}
+
+Future<void> _cancelDuringVerification({
+  required bool folder,
+  required _Held isHeld,
+  required bool lateError,
+}) async {
+  final src = _makeSource(folder: folder);
+  final (c, r) = centre(TransferRunner.uploadKind);
+  final trashed = <String>[], kept = <String>[];
+  r.trashSource = (path) async => trashed.add(path);
+  r.sourceKept = kept.add;
+  final t = c.enqueue(
+    TransferRunner.uploadKind,
+    key: 'upload:F1/${p.basename(src)}',
+    cls: TaskClass.transfer,
+    args: uploadArgs(
+      src: src,
+      name: p.basename(src),
+      isFolder: folder,
+      destFolderId: _folderF1,
+      destRelPath: 'Work',
+      settings: settings(),
+      size: 5,
+      moveSource: true,
+    ),
+  );
+  await waitFor(
+    () => rc.of(folder ? 'sync/copy' : 'operations/copyfile').length == 1,
+  );
+  final match = _driveMatch(src, folder: folder);
+  rc
+    ..statReply = match
+    ..listReply = match
+    ..hold = isHeld;
+  rc.finish(1);
+  await waitFor(() => rc.held.isNotEmpty);
+  c.cancel(t.id);
+  await waitFor(() => t.state.isTerminal);
+  expect(t.state, TaskState.cancelled);
+
+  final late = rc.held.single;
+  lateError
+      ? late.completeError(RcException(0, 'timed out'))
+      : late.complete(match);
+  await settle();
+  expect(trashed, isEmpty);
+  expect(kept, isEmpty);
+  expect(t.resume['verified'], isNot(true));
+  expect(FileSystemEntity.typeSync(src), isNot(FileSystemEntityType.notFound));
+}
 
 void _cancelledMoveGroup() {
   group('a cancelled move stops during verification', () {
-    String md5Hex(List<int> bytes) => md5.convert(bytes).toString();
-    final bytes = List.filled(5, 1);
-
-    for (final (label, folder, isHeld) in [
-      (
-        'file, landing check',
-        false,
-        (String m, Map<String, Object?> q) =>
-            m == 'operations/stat' && q[_opt] == null,
-      ),
-      (
-        'file, MD5 check',
-        false,
-        (String m, Map<String, Object?> q) =>
-            m == 'operations/stat' && q[_opt] != null,
-      ),
-      (
-        'folder, landing check',
-        true,
-        (String m, Map<String, Object?> q) =>
-            m == 'operations/list' && (q[_opt]! as Map)['showHash'] == null,
-      ),
-      (
-        'folder, MD5 check',
-        true,
-        (String m, Map<String, Object?> q) =>
-            m == 'operations/list' && (q[_opt]! as Map)['showHash'] == true,
-      ),
-    ]) {
+    for (final (label, folder, isHeld) in _verifyChecks) {
       for (final lateError in [false, true]) {
         test('$label: Cancel ends the run at once, and a late '
             '${lateError ? 'error' : 'match'} neither trashes nor keeps '
-            'the source', () async {
-          final String src;
-          if (folder) {
-            final d = Directory(p.join(dir.path, 'Pics'))..createSync();
-            File(p.join(d.path, 'x.jpg')).writeAsBytesSync(bytes);
-            src = d.path;
-          } else {
-            src = (File(p.join(dir.path, _aMov))..writeAsBytesSync(bytes)).path;
-          }
-          final (c, r) = centre(TransferRunner.uploadKind);
-          final trashed = <String>[], kept = <String>[];
-          r.trashSource = (path) async => trashed.add(path);
-          r.sourceKept = kept.add;
-          final t = c.enqueue(
-            TransferRunner.uploadKind,
-            key: 'upload:F1/${p.basename(src)}',
-            cls: TaskClass.transfer,
-            args: uploadArgs(
-              src: src,
-              name: p.basename(src),
-              isFolder: folder,
-              destFolderId: _folderF1,
-              destRelPath: 'Work',
-              settings: settings(),
-              size: 5,
-              moveSource: true,
-            ),
-          );
-          await waitFor(
-            () =>
-                rc.of(folder ? 'sync/copy' : 'operations/copyfile').length == 1,
-          );
-          // Everything Drive will answer proves the copy: only the cancel
-          // may keep the source from the Trash.
-          final hash = {'md5': md5Hex(bytes)};
-          final match = folder
-              ? {
-                  'list': [
-                    {'Path': 'x.jpg', 'Size': 5, 'Hashes': hash},
-                  ],
-                }
-              : {
-                  'item': {
-                    'Name': _aMov,
-                    'Size': 5,
-                    'ModTime': File(src)
-                        .lastModifiedSync()
-                        .toUtc()
-                        .toIso8601String(),
-                    'Hashes': hash,
-                  },
-                };
-          rc
-            ..statReply = match
-            ..listReply = match
-            ..hold = isHeld;
-          rc.finish(1);
-          await waitFor(() => rc.held.isNotEmpty);
-          c.cancel(t.id);
-          await waitFor(() => t.state.isTerminal);
-          expect(t.state, TaskState.cancelled);
-
-          final late = rc.held.single;
-          lateError
-              ? late.completeError(RcException(0, 'timed out'))
-              : late.complete(match);
-          await settle();
-          expect(trashed, isEmpty);
-          expect(kept, isEmpty);
-          expect(t.resume['verified'], isNot(true));
-          expect(
-            FileSystemEntity.typeSync(src),
-            isNot(FileSystemEntityType.notFound),
+            'the source', () {
+          return _cancelDuringVerification(
+            folder: folder,
+            isHeld: isHeld,
+            lateError: lateError,
           );
         });
       }
@@ -185,30 +164,6 @@ void _cancelledMoveGroup() {
 
 void _keptJobSweepGroup() {
   group('the kept-job sweep observes cancellation', () {
-    TaskRecord download(TaskCentre c, String name, {String? id}) => c.enqueue(
-      TransferRunner.kindName,
-      key: 'download:${id ?? 'id-$name'}',
-      cls: TaskClass.transfer,
-      args: downloadArgs(
-        DriveFile(
-          id: id ?? 'id-$name',
-          name: name,
-          parentId: null,
-          relPath: 'Videos/$name',
-          inMyDrive: true,
-          mimeType: 'video/mp4',
-          size: 100,
-          modifiedTime: '',
-          durationMs: 0,
-          width: 0,
-          height: 0,
-          thumbStatus: 'ok',
-          lastOpened: 0,
-        ),
-        settings(),
-      ),
-    );
-
     /// A download of [name] whose cancel rclone never confirms.
     Future<File> keep(TaskCentre c, String name) async {
       final copies = rc.copies;
@@ -224,7 +179,7 @@ void _keptJobSweepGroup() {
 
     test('Cancel during the sweep ends the new download at once', () async {
       final (c, _) = centre(TransferRunner.kindName);
-      final partial = await keep(c, _aMov);
+      final partial = await keep(c, aMov);
       rc.stopGate = Completer<void>();
       final stops = rc.stopsStarted;
       final b = download(c, _bMov);
@@ -238,7 +193,7 @@ void _keptJobSweepGroup() {
       expect(rc.copies, 1);
       // The old job never let go: its name and partial file stay kept.
       expect(partial.existsSync(), isTrue);
-      download(c, _aMov, id: 'other');
+      download(c, aMov, id: 'other');
       await waitFor(() => rc.copies == 2);
       expect(rc.lastCopy['dstRemote'], 'a (2).mov');
     });
@@ -247,7 +202,7 @@ void _keptJobSweepGroup() {
       'a download cancelled before its copy starts never sends one',
       () async {
         final (c, _) = centre(TransferRunner.kindName);
-        await keep(c, _aMov);
+        await keep(c, aMov);
         rc.stopGate = Completer<void>();
         final stops = rc.stopsStarted;
         final b = download(c, _bMov);
@@ -263,7 +218,7 @@ void _keptJobSweepGroup() {
 
     test('kept jobs are stopped together, not one after another', () async {
       final (c, _) = centre(TransferRunner.kindName);
-      await keep(c, _aMov);
+      await keep(c, aMov);
       await keep(c, _bMov);
       rc.stopGate = Completer<void>();
       final stops = rc.stopsStarted;
@@ -360,22 +315,7 @@ void _uploadPlannerGroup() {
 }
 
 void main() {
-  setUp(() {
-    dir = Directory.systemTemp.createTempSync('round3');
-    rc = HoldRc();
-  });
-  tearDown(() {
-    for (final c in centres) {
-      c.dispose();
-    }
-    centres.clear();
-    for (final h in rc.held) {
-      if (!h.isCompleted) h.complete({});
-    }
-    if (rc.stopGate?.isCompleted == false) rc.stopGate!.complete();
-    rc.close();
-    dir.deleteSync(recursive: true);
-  });
+  useTransferHarness('round3');
   _cancelledMoveGroup();
   _keptJobSweepGroup();
   _uploadPlannerGroup();

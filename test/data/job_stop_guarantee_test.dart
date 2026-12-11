@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/services/drive_library_service.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
-import 'package:drive_glass/data/rclone_rc_client.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
 // fake_async ships with flutter_test but is not listed in dev_dependencies.
@@ -13,71 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../tasks/fakes.dart';
 import '../ui/fakes.dart' show FakeDriveLibraryService;
-import 'transfer_runner_test.dart' show FakeRc, waitFor;
-
-/// What the real client throws when rclone's socket is gone.
-RcException refused(String method) =>
-    RcException(0, '$method: SocketException: Connection refused');
-
-/// [FakeRc] whose `job/stop` can be held, and whose calls can be refused
-/// like a dead rclone.
-class GatedRc extends FakeRc {
-  Completer<void>? stopGate;
-  var stopsStarted = 0;
-  var down = false, statsDown = false, stopDown = false, stopTimesOut = false;
-
-  /// The job takes the stop but never reports finished.
-  var deaf = false;
-
-  @override
-  Future<bool> isAvailable({
-    Duration within = const Duration(seconds: 1),
-  }) async => !down && available;
-
-  @override
-  Future<RcJob> startJob(
-    String method,
-    Map<String, Object?> params, {
-    required String group,
-    Map<String, Object?>? config,
-  }) {
-    if (down) throw refused(method);
-    return super.startJob(method, params, group: group, config: config);
-  }
-
-  @override
-  Future<RcJobStatus?> jobStatus(int id) async {
-    if (down) throw refused('job/status');
-    return super.jobStatus(id);
-  }
-
-  @override
-  Future<RcStats> stats(String group) async {
-    if (down || statsDown) throw refused('core/stats');
-    return super.stats(group);
-  }
-
-  @override
-  Future<void> stopJob(int id) async {
-    if (down) throw refused(_jobStop);
-    stopsStarted++;
-    await stopGate?.future;
-    if (stopDown) throw refused(_jobStop);
-    if (stopTimesOut) throw RcException(0, 'job/stop timed out');
-    if (deaf) return calls.add((_jobStop, {'jobid': id}));
-    return super.stopJob(id);
-  }
-
-  @override
-  Future<Map<String, dynamic>> call(
-    String method, [
-    Map<String, Object?> params = const {},
-    Duration? timeout,
-  ]) {
-    if (down) throw refused(method);
-    return super.call(method, params, timeout);
-  }
-}
+import 'support/transfer_harness.dart';
+import 'transfer_runner_test.dart' show waitFor;
 
 /// A runner whose cancel never returns, like a hung rc socket.
 class _StuckCancelRunner extends FakeRunner {
@@ -88,21 +23,11 @@ class _StuckCancelRunner extends FakeRunner {
   }
 }
 
-const _jobStop = 'job/stop';
-const _aMov = 'a.mov';
 const _statsRefused = 'core/stats: SocketException: Connection refused';
 const _rcloneRestarted = 'rclone restarted';
 const _otherId = 'other';
 const _dstRemote = 'dstRemote';
 const _partialBody = 'p';
-
-late Directory dir;
-late GatedRc rc;
-final centres = <TaskCentre>[];
-
-RcloneBackendSettings settings() =>
-    RcloneBackendSettings.defaults(homeDir: dir.path)
-        .copyWith(downloadsDir: dir.path);
 
 /// The centre and its upload runner. [fastRetries] moves the centre's
 /// clock to each timer's due time and fires it at once, so retries run to
@@ -138,30 +63,6 @@ RcloneBackendSettings settings() =>
   return (c, up);
 }
 
-TaskRecord download(TaskCentre c, String name, {String? id}) => c.enqueue(
-  TransferRunner.kindName,
-  key: 'download:${id ?? 'id-$name'}',
-  cls: TaskClass.transfer,
-  args: downloadArgs(
-    DriveFile(
-      id: id ?? 'id-$name',
-      name: name,
-      parentId: null,
-      relPath: 'Videos/$name',
-      inMyDrive: true,
-      mimeType: 'video/mp4',
-      size: 100,
-      modifiedTime: '',
-      durationMs: 0,
-      width: 0,
-      height: 0,
-      thumbStatus: 'ok',
-      lastOpened: 0,
-    ),
-    settings(),
-  ),
-);
-
 TaskRecord moveUpload(TaskCentre c, File src) => c.enqueue(
   TransferRunner.uploadKind,
   key: 'upload:F1/src.mov',
@@ -188,24 +89,10 @@ List<(TaskState, String?, int)> track(TaskCentre c, TaskRecord t) {
   return seen;
 }
 
-Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 30));
-
 bool polling() => rc.calls.any((c) => c.$1 == 'core/stats');
 
 void main() {
-  setUp(() {
-    dir = Directory.systemTemp.createTempSync('jobstop');
-    rc = GatedRc();
-  });
-  tearDown(() {
-    for (final c in centres) {
-      c.dispose();
-    }
-    centres.clear();
-    if (rc.stopGate?.isCompleted == false) rc.stopGate!.complete();
-    rc.close();
-    dir.deleteSync(recursive: true);
-  });
+  useTransferHarness('jobstop');
 
   for (final (stop, end) in [
     ('cancel', TaskState.cancelled),
@@ -214,7 +101,7 @@ void main() {
     test('$stop: the task becomes ${end.name} and the partial file goes only '
         'once job/stop has returned', () async {
       final (c, _) = centre();
-      final t = download(c, _aMov);
+      final t = download(c, aMov);
       await waitFor(polling);
       final partial = File('${dir.path}/a.mov.deadbeef.partial')
         ..writeAsStringSync(_partialBody);
@@ -234,13 +121,13 @@ void main() {
   test('a stop is followed by status checks, and a job that never '
       'finishes still lets the task settle', () async {
     final (c, _) = centre();
-    final t = download(c, _aMov);
+    final t = download(c, aMov);
     await waitFor(polling);
     rc.deaf = true;
     c.cancel(t.id);
     await waitFor(() => t.state == TaskState.cancelled);
     final names = [for (final call in rc.calls) call.$1];
-    expect(names.sublist(names.lastIndexOf(_jobStop)), contains('job/status'));
+    expect(names.sublist(names.lastIndexOf(jobStop)), contains('job/status'));
   });
 
   group('a stop rclone does not confirm', () {
@@ -250,15 +137,15 @@ void main() {
 
     test('cancel keeps the partial file, and the name stays taken', () async {
       final (c, _) = centre();
-      final t = download(c, _aMov);
+      final t = download(c, aMov);
       await waitFor(polling);
-      final partial = partialOf(_aMov);
+      final partial = partialOf(aMov);
       rc.deaf = true;
       c.cancel(t.id);
       await waitFor(() => t.state == TaskState.cancelled);
       expect(partial.existsSync(), isTrue);
 
-      download(c, _aMov, id: _otherId);
+      download(c, aMov, id: _otherId);
       await waitFor(() => rc.copies == 2);
       expect(rc.lastCopy[_dstRemote], 'a (2).mov');
       expect(partial.existsSync(), isTrue);
@@ -266,9 +153,9 @@ void main() {
 
     test('a timed-out job/stop is not taken as rclone gone', () async {
       final (c, _) = centre();
-      final t = download(c, _aMov);
+      final t = download(c, aMov);
       await waitFor(polling);
-      final partial = partialOf(_aMov);
+      final partial = partialOf(aMov);
       rc.stopTimesOut = true;
       c.cancel(t.id);
       await waitFor(() => t.state == TaskState.cancelled);
@@ -278,26 +165,26 @@ void main() {
     test('once the job lets go, the next download frees the name and '
         'removes the partial file', () async {
       final (c, _) = centre();
-      final t = download(c, _aMov);
+      final t = download(c, aMov);
       await waitFor(polling);
-      final partial = partialOf(_aMov);
+      final partial = partialOf(aMov);
       rc.deaf = true;
       c.cancel(t.id);
       await waitFor(() => t.state == TaskState.cancelled);
       rc.finish(1, success: false, error: 'context canceled');
 
-      download(c, _aMov, id: _otherId);
+      download(c, aMov, id: _otherId);
       await waitFor(() => rc.copies == 2);
-      expect(rc.lastCopy[_dstRemote], _aMov);
+      expect(rc.lastCopy[_dstRemote], aMov);
       expect(partial.existsSync(), isFalse);
     });
 
     test('a resumed task still unconfirmed takes a new name; the old one '
         'is freed once its job lets go', () async {
       final (c, _) = centre();
-      final t = download(c, _aMov);
+      final t = download(c, aMov);
       await waitFor(polling);
-      final partial = partialOf(_aMov);
+      final partial = partialOf(aMov);
       rc.deaf = true;
       c.pause(t.id);
       await waitFor(() => t.state == TaskState.paused);
@@ -307,24 +194,24 @@ void main() {
       expect(partial.existsSync(), isTrue);
 
       rc.deaf = false;
-      download(c, _aMov, id: _otherId);
+      download(c, aMov, id: _otherId);
       await waitFor(() => rc.copies == 3);
-      expect(rc.lastCopy[_dstRemote], _aMov);
+      expect(rc.lastCopy[_dstRemote], aMov);
       expect(partial.existsSync(), isFalse);
     });
 
     test('a confirmed cancel frees the name at once', () async {
       final (c, _) = centre();
-      final t = download(c, _aMov);
+      final t = download(c, aMov);
       await waitFor(polling);
-      final partial = partialOf(_aMov);
+      final partial = partialOf(aMov);
       c.cancel(t.id);
       await waitFor(() => t.state == TaskState.cancelled);
       expect(partial.existsSync(), isFalse);
 
-      download(c, _aMov, id: _otherId);
+      download(c, aMov, id: _otherId);
       await waitFor(() => rc.copies == 2);
-      expect(rc.lastCopy[_dstRemote], _aMov);
+      expect(rc.lastCopy[_dstRemote], aMov);
     });
   });
 
@@ -354,11 +241,11 @@ void main() {
   test('poll gives up after 6 rc failures: stops the job, stays '
       'retryable', () async {
     final (c, _) = centre();
-    final t = download(c, _aMov);
+    final t = download(c, aMov);
     await waitFor(polling);
     rc.statsDown = true;
     await waitFor(() => t.state == TaskState.retrying);
-    expect(rc.of(_jobStop), [
+    expect(rc.of(jobStop), [
       {'jobid': 1},
     ]);
     expect(t.error, _statsRefused);
@@ -366,7 +253,7 @@ void main() {
 
   test('poll give-up whose stop attempt throws is still retrying', () async {
     final (c, _) = centre();
-    final t = download(c, _aMov);
+    final t = download(c, aMov);
     await waitFor(polling);
     rc
       ..statsDown = true
@@ -382,7 +269,7 @@ void main() {
       'a download retries, then fails; its partial file is removed',
       () async {
         final (c, _) = centre(fastRetries: true);
-        final t = download(c, _aMov);
+        final t = download(c, aMov);
         final seen = track(c, t);
         await waitFor(polling);
         final partial = File('${dir.path}/a.mov.deadbeef.partial')
@@ -408,7 +295,7 @@ void main() {
       final lib = FakeDriveLibraryService();
       addTearDown(lib.dispose);
       final (c, _) = centre(fastRetries: true, legacy: lib);
-      final t = download(c, _aMov);
+      final t = download(c, aMov);
       final seen = track(c, t);
       await waitFor(polling);
       rc.down = true;
@@ -452,7 +339,7 @@ void main() {
     test('job gone: the download retries as a fresh copy, never stopping '
         'the new process\'s jobs', () async {
       final (c, _) = centre(fastRetries: true);
-      final t = download(c, _aMov);
+      final t = download(c, aMov);
       final seen = track(c, t);
       await waitFor(polling);
       rc.restart();
@@ -464,8 +351,8 @@ void main() {
       ));
       rc.finish(1);
       await waitFor(() => t.state == TaskState.done);
-      expect(rc.lastCopy[_dstRemote], _aMov);
-      expect(rc.of(_jobStop), isEmpty);
+      expect(rc.lastCopy[_dstRemote], aMov);
+      expect(rc.of(jobStop), isEmpty);
     });
 
     test('a moved upload retries and keeps its source', () async {
@@ -487,14 +374,14 @@ void main() {
     test('job id reused by an unrelated job: retrying, that job is never '
         'stopped', () async {
       final (c, _) = centre();
-      final t = download(c, _aMov);
+      final t = download(c, aMov);
       await waitFor(polling);
       rc
         ..restart()
         ..jobs[1] = {'executeId': rc.executeIdNow, 'finished': false};
       await waitFor(() => t.state == TaskState.retrying);
       expect((t.error, t.attempts), (_rcloneRestarted, 1));
-      expect(rc.of(_jobStop), isEmpty);
+      expect(rc.of(jobStop), isEmpty);
     });
   });
 }

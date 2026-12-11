@@ -9,6 +9,37 @@ import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/macos_mount_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+typedef _Rig = ({MacosMountController c, RcloneBackendSettings s, File marker});
+
+/// An unmounted mount whose LaunchAgent is a fake launchctl that records its
+/// call in `marker`, sleeps [launchctlPause] and fails.
+Future<_Rig> _rig(Directory home, {String launchctlPause = ''}) async {
+  final base = RcloneBackendSettings.defaults(homeDir: home.path)
+      .copyWith(enableRc: false);
+  final fakeMount = File('${home.path}/fake-mount')
+    ..writeAsStringSync('#!/bin/sh\n'); // unmounted: apply restarts
+  final fakeRclone = File('${home.path}/rclone')..writeAsStringSync('');
+  final marker = File('${home.path}/launchctl-called');
+  final fakeLaunchctl = File('${home.path}/launchctl')
+    ..writeAsStringSync(
+      '#!/bin/sh\ntouch "${marker.path}"\n${launchctlPause}exit 1\n',
+    );
+  await Process.run('/bin/chmod', ['0755', fakeMount.path, fakeLaunchctl.path]);
+  final c = MacosMountController(
+    homeDir: home.path,
+    mountBinary: fakeMount.path,
+    launchctlBinary: fakeLaunchctl.path,
+  );
+  final s = base.copyWith(rcloneBinaryPath: fakeRclone.path);
+  File(c.mountScriptPath)
+    ..createSync(recursive: true)
+    ..writeAsStringSync(c.renderMountScript(s));
+  File(c.launchAgentPlistPath)
+    ..createSync(recursive: true)
+    ..writeAsStringSync('');
+  return (c: c, s: s, marker: marker);
+}
+
 void main() {
   late Directory home;
 
@@ -18,31 +49,7 @@ void main() {
   test(
     'apply waits for beforeRemount before it touches the LaunchAgent',
     () async {
-      final base = RcloneBackendSettings.defaults(homeDir: home.path)
-          .copyWith(enableRc: false);
-      final fakeMount = File('${home.path}/fake-mount')
-        ..writeAsStringSync('#!/bin/sh\n'); // unmounted: apply restarts
-      final fakeRclone = File('${home.path}/rclone')..writeAsStringSync('');
-      final marker = File('${home.path}/launchctl-called');
-      final fakeLaunchctl = File('${home.path}/launchctl')
-        ..writeAsStringSync('#!/bin/sh\ntouch "${marker.path}"\nexit 1\n');
-      await Process.run('/bin/chmod', [
-        '0755',
-        fakeMount.path,
-        fakeLaunchctl.path,
-      ]);
-      final c = MacosMountController(
-        homeDir: home.path,
-        mountBinary: fakeMount.path,
-        launchctlBinary: fakeLaunchctl.path,
-      );
-      final s = base.copyWith(rcloneBinaryPath: fakeRclone.path);
-      File(c.mountScriptPath)
-        ..createSync(recursive: true)
-        ..writeAsStringSync(c.renderMountScript(s));
-      File(c.launchAgentPlistPath)
-        ..createSync(recursive: true)
-        ..writeAsStringSync('');
+      final (:c, :s, :marker) = await _rig(home);
 
       final gate = Completer<void>();
       var entered = false;
@@ -65,34 +72,8 @@ void main() {
 
   test('a caller joining mid-restart gets its result only after its own '
       'beforeRemount', () async {
-    final base = RcloneBackendSettings.defaults(homeDir: home.path)
-        .copyWith(enableRc: false);
-    final fakeMount = File('${home.path}/fake-mount')
-      ..writeAsStringSync('#!/bin/sh\n');
-    final fakeRclone = File('${home.path}/rclone')..writeAsStringSync('');
-    final marker = File('${home.path}/launchctl-called');
     // Slow enough for a second caller to join after the restart began.
-    final fakeLaunchctl = File('${home.path}/launchctl')
-      ..writeAsStringSync(
-        '#!/bin/sh\ntouch "${marker.path}"\nsleep 0.3\nexit 1\n',
-      );
-    await Process.run('/bin/chmod', [
-      '0755',
-      fakeMount.path,
-      fakeLaunchctl.path,
-    ]);
-    final c = MacosMountController(
-      homeDir: home.path,
-      mountBinary: fakeMount.path,
-      launchctlBinary: fakeLaunchctl.path,
-    );
-    final s = base.copyWith(rcloneBinaryPath: fakeRclone.path);
-    File(c.mountScriptPath)
-      ..createSync(recursive: true)
-      ..writeAsStringSync(c.renderMountScript(s));
-    File(c.launchAgentPlistPath)
-      ..createSync(recursive: true)
-      ..writeAsStringSync('');
+    final (:c, :s, :marker) = await _rig(home, launchctlPause: 'sleep 0.3\n');
 
     final next = s.copyWith(bwLimit: '5M');
     final first = c.applySettingsAndRemount(next, beforeRemount: () async {});

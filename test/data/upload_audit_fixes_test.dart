@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../tasks/fakes.dart';
+import 'support/upload_fixtures.dart';
 import 'transfer_runner_test.dart' show FakeRc, waitFor;
 
 const _sub = 'Sub';
@@ -37,21 +38,28 @@ void main() {
   late List<String> messages;
   late Future<void> Function(String id) trash;
 
+  UploadService newService([
+    Future<void> Function(List<String> ids)? restore,
+  ]) => UploadService(
+    db: db,
+    tasks: tasks,
+    settings: () => settings,
+    trashExisting: (id) => trash(id),
+    restoreExisting:
+        restore ?? (ids) async => events.add('restore ${ids.join(',')}'),
+    kickSync: () async => true,
+    onMessage: messages.add,
+    rc: rc,
+  );
+
   setUp(() {
     dir = Directory.systemTemp.createTempSync('upfix');
     db = sqlite3.openInMemory();
     runLibraryMigrations(db);
-    db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'ROOT')");
-    db.execute('''
-      INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES
-        ('F1', 'Work', 'ROOT', 'Work', 1, 0),
-        ('TR', 'Old', 'ROOT', 'Old', 1, 1),
-        ('IN', 'Inner', 'TR', 'Old/Inner', 1, 0),
-        ('DEEP', 'Deep', 'IN', 'Old/Inner/Deep', 1, 0),
-        ('CA', 'A', 'CB', 'A', 1, 0),
-        ('CB', 'B', 'CA', 'B', 1, 0),
-        ('E2', 'Pics', 'F1', 'Work/Pics', 1, 0)
-    ''');
+    seedUploadFolders(
+      db,
+      extraRows: ["('E2', 'Pics', 'F1', 'Work/Pics', 1, 0)"],
+    );
     db.execute('''
       INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES
         ('E1', 'A.mov', 'F1', 'Work/A.mov', 1, 0)
@@ -64,16 +72,7 @@ void main() {
     events = [];
     messages = [];
     trash = (id) async => events.add('trash $id');
-    svc = UploadService(
-      db: db,
-      tasks: tasks,
-      settings: () => settings,
-      trashExisting: (id) => trash(id),
-      restoreExisting: (ids) async => events.add('restore ${ids.join(',')}'),
-      kickSync: () async => true,
-      onMessage: messages.add,
-      rc: rc,
-    );
+    svc = newService();
   });
   tearDown(() {
     svc.dispose();
@@ -192,18 +191,7 @@ void main() {
         tasks.dispose();
         final store = TaskStore(db);
         tasks = TaskCentre(runners: [runner], store: store);
-        UploadService open() => UploadService(
-          db: db,
-          tasks: tasks,
-          settings: () => settings,
-          trashExisting: (id) => trash(id),
-          restoreExisting: (ids) async =>
-              events.add('restore ${ids.join(',')}'),
-          kickSync: () async => true,
-          onMessage: messages.add,
-          rc: rc,
-        );
-        svc = open();
+        svc = newService();
         final t = (await svc.plan(
           [local(_pics, folder: true)],
           _folderF1,
@@ -219,7 +207,7 @@ void main() {
         final resumed = FakeRunner(TransferRunner.uploadKind)
           ..reattachResults[t.id] = TaskState.failed;
         tasks = TaskCentre(runners: [resumed], store: store);
-        svc = open();
+        svc = newService();
         rc.listReply = {
           _listKey: [dirItem(_pics, _newFolderId)],
         };
@@ -235,19 +223,10 @@ void main() {
     test('a failed restore is retried without repeating the message', () async {
       var fail = true;
       svc.dispose();
-      svc = UploadService(
-        db: db,
-        tasks: tasks,
-        settings: () => settings,
-        trashExisting: (id) => trash(id),
-        restoreExisting: (ids) async {
-          if (fail) throw StateError('offline');
-          events.add('restore ${ids.join(',')}');
-        },
-        kickSync: () async => true,
-        onMessage: messages.add,
-        rc: rc,
-      );
+      svc = newService((ids) async {
+        if (fail) throw StateError('offline');
+        events.add('restore ${ids.join(',')}');
+      });
       await failFolderReplace();
       await waitFor(() => svc.pendingRestorationIds.isNotEmpty);
       await svc.retryPendingRestorations();

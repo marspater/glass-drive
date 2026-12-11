@@ -2,64 +2,23 @@ import 'dart:async';
 
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
-import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
-import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
-import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
+import 'shell_harness.dart';
 
 void main() {
-  late FakeDriveLibraryService lib;
-  late FakeHostPlatformBridge host;
-  late TaskCentre centre;
   late FakeFileOps ops;
   late FakeUploads uploads;
   late GalleryController c;
 
   Future<void> pumpShell(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1440, 900);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-    lib = FakeDriveLibraryService();
-    host = FakeHostPlatformBridge();
-    centre = TaskCentre(runners: const []);
-    ops = FakeFileOps();
-    uploads = FakeUploads();
-    c = GalleryController(
-      libraryService: lib,
-      hostBridge: host,
-      mountController: FakeMountController(),
-      taskCentre: centre,
-      createFileServices: () =>
-          (ops: ops, uploads: uploads, drive: FakeShareDrive()),
-    );
-    addTearDown(() async {
-      c.dispose();
-      centre.dispose();
-      await lib.dispose();
-      await host.dispose();
-    });
-    unawaited(c.initialize());
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: DriveGlassTheme.build(
-          brightness: Brightness.dark,
-          accentColor: const Color(0xFF007AFF),
-        ),
-        home: ListenableBuilder(
-          listenable: c,
-          builder: (context, _) =>
-              DriveGlassShell(controller: c, hostBridge: host),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
+    final rig = await pumpGalleryShell(tester);
+    ops = rig.ops;
+    uploads = rig.uploads;
+    c = rig.c;
   }
 
   testWidgets('rename in the conflict dialog rejects a name the destination '
