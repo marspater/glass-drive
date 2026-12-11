@@ -508,7 +508,7 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
 
     final live = await c.applySettingsAndRemount(
       s.copyWith(bwLimit: '5M'),
-      beforeRemount: () => calls++,
+      beforeRemount: () async => calls++,
     );
     expect((live.success, live.remounted, calls), (true, false, 0));
 
@@ -518,7 +518,7 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
     final jsonBefore = File(c.settingsFilePath).readAsStringSync();
     final restart = await c.applySettingsAndRemount(
       s.copyWith(bwLimit: '6M'),
-      beforeRemount: () => calls++,
+      beforeRemount: () async => calls++,
     );
     expect((restart.rolledBack, calls), (true, 1));
     expect(File(c.mountScriptPath).readAsStringSync(), scriptBefore);
@@ -567,11 +567,11 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
       var first = 0, joiner = 0;
       final a = c.applySettingsAndRemount(
         s.copyWith(bwLimit: '5M'),
-        beforeRemount: () => first++,
+        beforeRemount: () async => first++,
       );
       final b = c.applySettingsAndRemount(
         s.copyWith(bwLimit: '5M'),
-        beforeRemount: () => joiner++,
+        beforeRemount: () async => joiner++,
       );
       expect(identical(await a, await b), isTrue);
       expect((first, joiner), (1, 1));

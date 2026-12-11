@@ -733,6 +733,8 @@ class SettingsSheetState extends State<SettingsSheet> {
     final remotes = controller.availableRemotes.contains(_draft.remoteName)
         ? controller.availableRemotes
         : <String>[_draft.remoteName, ...controller.availableRemotes];
+    final identityLocked = controller.backendIdentityLocked;
+    const lockedHelp = 'Fixed while file services are running.';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -985,11 +987,16 @@ class SettingsSheetState extends State<SettingsSheet> {
                               ),
                             )
                             .toList(growable: false),
-                        onChanged: (value) {
-                          if (value == null) return;
-                          _updateDraft(_draft.copyWith(remoteName: value));
-                        },
+                        onChanged: identityLocked
+                            ? null
+                            : (value) {
+                                if (value == null) return;
+                                _updateDraft(
+                                  _draft.copyWith(remoteName: value),
+                                );
+                              },
                       ),
+                      if (identityLocked) _HelpText(lockedHelp, palette),
                     ],
                   ),
                   _LabeledTextField(
@@ -1035,6 +1042,8 @@ class SettingsSheetState extends State<SettingsSheet> {
                   label: 'rclone.conf Path',
                   controller: _rcloneConfCtrl,
                   palette: palette,
+                  enabled: !identityLocked,
+                  help: identityLocked ? lockedHelp : null,
                   onChanged: (v) =>
                       _updateDraft(_draft.copyWith(rcloneConfigPath: v.trim())),
                 ),
@@ -1878,9 +1887,11 @@ class _LabeledTextField extends StatelessWidget {
     this.hintText,
     this.live,
     this.help,
+    this.enabled = true,
   });
 
   final Key? fieldKey;
+  final bool enabled;
   final String label;
   final TextEditingController controller;
   final DriveGlassPalette palette;
@@ -1907,9 +1918,18 @@ class _LabeledTextField extends StatelessWidget {
             child: TextField(
               key: fieldKey,
               controller: controller,
+              enabled: enabled,
               onChanged: onChanged,
               cursorColor: palette.accent,
-              style: GlassText.body(color: palette.textPrimary),
+              style: GlassText.body(
+                color: enabled
+                    ? palette.textPrimary
+                    : palette.textPrimary.withValues(
+                        alpha:
+                            palette.textPrimary.a *
+                            GlassControl.disabledOpacity,
+                      ),
+              ),
               decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,

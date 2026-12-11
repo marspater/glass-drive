@@ -267,6 +267,18 @@ class GalleryController extends ChangeNotifier {
   /// Why New Folder is disabled here, or null when it is allowed.
   String? get newFolderRefusal => app.newFolderRefusal;
 
+  /// True once file services are attached: remote and config path are fixed.
+  bool get backendIdentityLocked => app.backendIdentityLocked;
+
+  /// Whether [folderId] already holds [name] (any case), uploads included.
+  bool nameTaken(String folderId, String name) => app.nameTaken(folderId, name);
+
+  /// The parent folder of each item; null when it can't be told.
+  Set<String?> parentFolderIdsOf(
+    List<DriveFile> files,
+    List<SubfolderCard> folders,
+  ) => app.parentFolderIdsOf(files, folders);
+
   /// Byte progress of a running download or upload task.
   TransferProgress? progressOf(TaskRecord t) => app.progressOf(t);
 

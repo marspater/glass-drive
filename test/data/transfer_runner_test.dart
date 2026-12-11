@@ -355,7 +355,8 @@ void main() {
       ..writeAsStringSync('p');
     c.cancel(t.id);
     await waitFor(() => t.state == TaskState.cancelled);
-    expect(rc.calls.where((c) => c.$1 == 'job/stop').single.$2, {'jobid': 1});
+    // cancel() and the poll loop may both stop it.
+    expect(rc.of('job/stop'), allOf(isNotEmpty, everyElement({'jobid': 1})));
     expect(partial.existsSync(), isFalse);
   });
 

@@ -109,8 +109,14 @@ class _RubberBandAreaState extends State<RubberBandArea> {
   void _move(PointerMoveEvent e) {
     final start = _start;
     if (start == null) return;
-    final p = _box.globalToLocal(e.position);
-    if (_band == null && (p - start).distance < _slop) return;
+    final box = _box;
+    final raw = box.globalToLocal(e.position);
+    if (_band == null && (raw - start).distance < _slop) return;
+    // Clamp to the pane so cards in the off-screen cache extent can't be hit.
+    final p = Offset(
+      raw.dx.clamp(0, box.size.width),
+      raw.dy.clamp(0, box.size.height),
+    );
     final band = Rect.fromPoints(start, p);
     final hits = <String>{
       for (final i in _itemRects())

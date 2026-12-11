@@ -28,8 +28,20 @@ Database openLibraryDatabase(String dbPath) {
   db.execute('PRAGMA journal_mode=WAL;');
   db.execute('PRAGMA synchronous=NORMAL;');
   db.execute('PRAGMA foreign_keys=ON;');
+  registerSqlFold(db);
   return db;
 }
+
+/// Installs [sqlFoldFunction], which smart folder and search SQL call.
+void registerSqlFold(Database db) => db.createFunction(
+  functionName: sqlFoldFunction,
+  argumentCount: const AllowedArgumentCount(1),
+  deterministic: true,
+  function: (args) => switch (args[0]) {
+    final String s => s.toLowerCase(),
+    final other => other,
+  },
+);
 
 /// Returns true if [error] represents `SQLITE_BUSY` (5) or `SQLITE_LOCKED` (6).
 bool isSqliteBusyError(Object error) {
@@ -972,26 +984,8 @@ class LibraryDatabase {
     if (parsed.resolutions.isNotEmpty) {
       final resClauses = <String>[];
       for (final res in parsed.resolutions) {
-        switch (res) {
-          case '4k':
-            resClauses.add(
-              '(MAX(f.width, f.height) >= 3840 OR MIN(f.width, f.height) >= 2160)',
-            );
-          case '1080p':
-            resClauses.add(
-              '((MAX(f.width, f.height) >= 1920 OR MIN(f.width, f.height) >= 1080) '
-              'AND MAX(f.width, f.height) < 3840 AND MIN(f.width, f.height) < 2160)',
-            );
-          case '720p':
-            resClauses.add(
-              '((MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720) '
-              'AND MAX(f.width, f.height) < 1920 AND MIN(f.width, f.height) < 1080)',
-            );
-          case 'hd':
-            resClauses.add(
-              '(MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720)',
-            );
-        }
+        final sql = resolutionTierSql(res, exact: true);
+        if (sql != null) resClauses.add(sql);
       }
       if (resClauses.isNotEmpty) {
         where.add('(${resClauses.join(' OR ')})');
@@ -1025,8 +1019,8 @@ class LibraryDatabase {
     }
 
     for (final folder in parsed.folderFilters) {
-      where.add("f.rel_path LIKE ? ESCAPE '\\'");
-      args.add('%${escapeSqlLike(folder)}%');
+      where.add("${sqlFold(sqlParentPath)} LIKE ? ESCAPE '\\'");
+      args.add('%${escapeSqlLike(folder.toLowerCase())}%');
     }
 
     if (parsed.extensions.isNotEmpty) {
@@ -1098,18 +1092,20 @@ class LibraryDatabase {
       }
     }
 
+    final name = sqlFold('f.name');
+    final path = sqlFold("COALESCE(f.rel_path, '')");
     for (final phrase in parsed.exactPhrases) {
-      where.add("(f.name LIKE ? ESCAPE '\\' OR f.rel_path LIKE ? ESCAPE '\\')");
-      final like = '%${escapeSqlLike(phrase)}%';
+      where.add("($name LIKE ? ESCAPE '\\' OR $path LIKE ? ESCAPE '\\')");
+      final like = '%${escapeSqlLike(phrase.toLowerCase())}%';
       args.add(like);
       args.add(like);
     }
 
     for (final neg in parsed.negatedTerms) {
       where.add(
-        "(f.name NOT LIKE ? ESCAPE '\\' AND COALESCE(f.rel_path, '') NOT LIKE ? ESCAPE '\\')",
+        "($name NOT LIKE ? ESCAPE '\\' AND $path NOT LIKE ? ESCAPE '\\')",
       );
-      final like = '%${escapeSqlLike(neg)}%';
+      final like = '%${escapeSqlLike(neg.toLowerCase())}%';
       args.add(like);
       args.add(like);
     }

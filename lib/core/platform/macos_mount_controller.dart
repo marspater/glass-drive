@@ -52,7 +52,8 @@ class MacosMountController implements MountController {
   Future<MountApplyResult>? _applyInFlight;
   String? _applyInFlightJson;
   // Every caller's beforeRemount for the apply in flight, joiners included.
-  final List<void Function()> _beforeRemount = <void Function()>[];
+  final List<Future<void> Function()> _beforeRemount =
+      <Future<void> Function()>[];
   bool _remountStarted = false;
   Future<int>? _clearCacheInFlight;
 
@@ -740,7 +741,7 @@ class MacosMountController implements MountController {
   @override
   Future<MountApplyResult> applySettingsAndRemount(
     RcloneBackendSettings settings, {
-    void Function()? beforeRemount,
+    Future<void> Function()? beforeRemount,
   }) {
     final existing = _applyInFlight;
     final json = jsonEncode(settings.toJson());
@@ -760,12 +761,23 @@ class MacosMountController implements MountController {
       _beforeRemount.clear();
       _remountStarted = false;
     }
+    Future<void>? ownPause;
     if (beforeRemount != null) {
-      // A joiner that arrives mid-restart still pauses its transfers at once.
-      _remountStarted ? beforeRemount() : _beforeRemount.add(beforeRemount);
+      // A joiner that arrives mid-restart still pauses its transfers at once,
+      // without holding the restart; its result waits for that pause.
+      if (_remountStarted) {
+        ownPause = Future<void>.sync(beforeRemount).catchError((
+          Object e,
+          StackTrace st,
+        ) {
+          AppLogger.instance.error('MountController', 'beforeRemount', e, st);
+        });
+      } else {
+        _beforeRemount.add(beforeRemount);
+      }
     }
     if (existing != null) {
-      return existing;
+      return ownPause == null ? existing : ownPause.then((_) => existing);
     }
     final future = _performApplySettingsAndRemount(settings);
     _applyInFlight = future;
@@ -868,11 +880,14 @@ class MacosMountController implements MountController {
         );
       }
 
-      _remountStarted = true;
-      for (final callback in List.of(_beforeRemount)) {
-        callback();
+      // Callbacks may await; one that joins meanwhile is picked up by the next
+      // pass. _remountStarted flips only once none is left.
+      while (_beforeRemount.isNotEmpty) {
+        final callbacks = List.of(_beforeRemount);
+        _beforeRemount.clear();
+        await Future.wait(<Future<void>>[for (final f in callbacks) f()]);
       }
-      _beforeRemount.clear();
+      _remountStarted = true;
       var mountErr = await _restartLaunchAgentAndWait(
         mountDir: normalizedSettings.mountDir,
       );
@@ -1348,7 +1363,7 @@ MOUNT_HOST=$escapedHost
 mkdir -p "\$MOUNT_DIR"
 
 # Clean up a stale mount if one was left behind
-if /sbin/mount | grep -Fq " on \${MOUNT_DIR} "; then
+if /sbin/mount | grep -Fq " on \${MOUNT_DIR} ("; then
   /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
 fi
 
@@ -1381,7 +1396,7 @@ log_lines() {
 
 RCLONE_PID=""
 cleanup() {
-  if /sbin/mount | grep -Fq " on \${MOUNT_DIR} "; then
+  if /sbin/mount | grep -Fq " on \${MOUNT_DIR} ("; then
     /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
   fi
   if [[ -n "\${RCLONE_PID}" ]] && kill -0 "\${RCLONE_PID}" 2>/dev/null; then
@@ -1632,10 +1647,11 @@ wait "\${RCLONE_PID}"
       );
       if (res == null || res.exitCode != 0) return null;
       final out = res.stdout as String? ?? '';
-      if (out.contains(' on $mountDir ')) return true;
+      // The " (" ends the path: " on /x/Drive Archive (" must not match /x/Drive.
+      if (out.contains(' on $mountDir (')) return true;
       // The mount table shows the real path of a symlinked folder.
       final real = await Directory(mountDir).resolveSymbolicLinks();
-      return real != mountDir && out.contains(' on $real ');
+      return real != mountDir && out.contains(' on $real (');
     } on FileSystemException {
       return false;
     }

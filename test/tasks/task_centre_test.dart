@@ -287,6 +287,28 @@ void main() {
     });
   });
 
+  test('holdTransfers holds Transfer starts only, even a resume that '
+      'requeues a settling run, and leaves the user pause alone', () {
+    _withCentre((async, centre, runner) {
+      final tr = _add(centre, 'tr', TaskClass.transfer);
+      async.flushMicrotasks();
+      centre.holdTransfers(true);
+      expect(centre.pause(tr.id), isTrue);
+      expect(centre.pause(tr.id), isFalse, reason: 'already stopping');
+      centre.resume(tr.id);
+      final waiting = _add(centre, 'w', TaskClass.transfer);
+      final md = _add(centre, 'md', TaskClass.metadata);
+      async.flushMicrotasks();
+      expect(tr.state, TaskState.queued);
+      expect(runner.started, [tr.id, md.id]);
+      expect(centre.queuePaused, isFalse);
+
+      centre.holdTransfers(false);
+      async.flushMicrotasks();
+      expect(runner.started, [tr.id, md.id, tr.id, waiting.id]);
+    });
+  });
+
   test('offline holds all but Interactive; the user pause is kept', () {
     _withCentre((async, centre, runner) {
       centre.setOffline(true);

@@ -45,6 +45,11 @@ class TaskCentre extends ChangeNotifier {
 
   static const scrollSettle = Duration(milliseconds: 250);
   static const scrollHoldMax = Duration(seconds: 10);
+
+  /// How long a stopped run waits for its runner's cancel before it settles
+  /// anyway. Above two rc requests (`job/status`, `job/stop`) at the client's
+  /// 5 s timeout.
+  static const stopWait = Duration(seconds: 12);
   static final _serveOrder = [...TaskClass.values]
     ..sort((a, b) => a.rank.compareTo(b.rank));
 
@@ -64,6 +69,7 @@ class TaskCentre extends ChangeNotifier {
   var _nextSeq = 0;
   var _nextLocalId = -1;
   var _queuePaused = false;
+  var _transfersHeld = false;
   var _scrolling = false;
   var _onBattery = false;
   var _transferCap = TaskClass.transfer.cap;
@@ -186,6 +192,13 @@ class TaskCentre extends ChangeNotifier {
     }
   }
 
+  /// Completes once each run [ids] had at the call has settled. Stops
+  /// nothing itself: a run nobody stopped is awaited until it ends; a stopped
+  /// one settles when its runner let go or [stopWait] ran out. A task requeued
+  /// as it settles can start a new run at once unless [holdTransfers] holds it.
+  Future<void> whenStopped(Iterable<int> ids) =>
+      Future.wait([for (final id in ids) ?_runs[id]?.settled.future]);
+
   void cancel(int id) {
     final t = _all[id];
     if (t == null) return;
@@ -200,26 +213,31 @@ class TaskCentre extends ChangeNotifier {
   }
 
   /// Pauses a queued or retrying task, or stops a running one (it becomes
-  /// `paused` once its run settles).
-  void pause(int id) {
+  /// `paused` once its run settles). False when this call paused nothing,
+  /// e.g. its run is already stopping for an earlier pause or a cancel.
+  bool pause(int id) {
     final t = _all[id];
-    if (t == null) return;
+    if (t == null) return false;
     final run = _runs[id];
     if (run != null) {
       if (run.stopAs == null) {
         _stop(t, run, TaskState.paused);
-      } else if (run.stopAs == TaskState.queued) {
-        run.stopAs = TaskState.paused; // undoes a resume while settling
+        return true;
       }
-      return;
+      if (run.stopAs != TaskState.queued) return false;
+      run.stopAs = TaskState.paused; // undoes a resume while settling
+      return true;
     }
-    if (t.state != TaskState.queued && t.state != TaskState.retrying) return;
+    if (t.state != TaskState.queued && t.state != TaskState.retrying) {
+      return false;
+    }
     _queues[t.cls]!.remove(t);
     t
       ..state = TaskState.paused
       ..notBefore = null;
     _persist(t);
     _changed();
+    return true;
   }
 
   /// Requeues a paused task with a fresh attempt budget.
@@ -257,6 +275,14 @@ class TaskCentre extends ChangeNotifier {
     _queuePaused = false;
     _changed();
     _pump();
+  }
+
+  /// Holds new Transfer starts while rclone is going down, apart from the
+  /// user's [pauseQueue]. Held tasks stay queued and start on release.
+  void holdTransfers(bool v) {
+    if (_transfersHeld == v) return;
+    _transfersHeld = v;
+    if (!v) _pump();
   }
 
   /// Maintenance gets no new starts while scrolling, and resumes
@@ -378,6 +404,7 @@ class TaskCentre extends ChangeNotifier {
   int _cap(TaskClass c) => switch (c) {
     TaskClass.interactive => c.cap,
     _ when _queuePaused || _offline => 0,
+    TaskClass.transfer when _transfersHeld => 0,
     TaskClass.maintenance when _scrolling => 0,
     TaskClass.maintenance when _onBattery => 1,
     TaskClass.transfer => _transferCap,
@@ -500,8 +527,23 @@ class TaskCentre extends ChangeNotifier {
     } catch (e) {
       failure = TaskError('$e');
     }
+    // Still registered while waiting, so pause/cancel/resume keep settling.
+    final stopping = run.stopping;
+    if (stopping != null) {
+      final expired = Completer<void>();
+      final timer = _timer(stopWait, expired.complete);
+      await Future.any([stopping, expired.future]);
+      timer.cancel();
+      if (expired.isCompleted) {
+        AppLogger.instance.warn(
+          'TaskCentre',
+          'Task ${t.id} (${t.kind}) settled before its stop was confirmed',
+        );
+      }
+    }
     _runs.remove(t.id);
     _running[run.cls] = _running[run.cls]! - 1;
+    run.settled.complete();
     if (_disposed) return;
 
     final stopAs = run.stopAs;
@@ -557,17 +599,16 @@ class TaskCentre extends ChangeNotifier {
   void _stop(TaskRecord t, _Run run, TaskState as) {
     run.stopAs = as;
     final runner = _runners[t.kind];
+    // One cancel per run: a cancel after a pause only changes the end state.
     if (runner != null) {
-      unawaited(
-        runner.cancel(t).catchError((Object e, StackTrace st) {
-          AppLogger.instance.error(
-            'TaskCentre',
-            'Failed to cancel task ${t.id} (${t.kind})',
-            e,
-            st,
-          );
-        }),
-      );
+      run.stopping ??= runner.cancel(t).catchError((Object e, StackTrace st) {
+        AppLogger.instance.error(
+          'TaskCentre',
+          'Failed to cancel task ${t.id} (${t.kind})',
+          e,
+          st,
+        );
+      });
     }
     _changed();
   }
@@ -645,6 +686,12 @@ class _Run {
   /// Set once a stop was requested: the state to take when the run settles
   /// without success (`queued` means resume was asked during a pause).
   TaskState? stopAs;
+
+  /// The runner's cancel, awaited before the run settles.
+  Future<void>? stopping;
+
+  /// Completes when the run has settled and its task has left `running`.
+  final settled = Completer<void>();
 }
 
 class _Context implements TaskContext {

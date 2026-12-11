@@ -289,12 +289,35 @@ class TransferRunner implements TaskRunner {
   final _preparing = <int, Completer<void>>{};
   final _jobs = <int, RcJob>{};
   final _reattached = <int>{};
-  // dst paths of runs in flight. Case-insensitive like the default APFS
-  // volume, so `Clip.mp4` and `clip.mp4` never share one file.
+  // dst paths of runs in flight. Case- and form-insensitive like the default
+  // APFS volume, so `Clip.mp4`, `clip.mp4` and NFC/NFD `Café` never share
+  // one file.
   final _claimed = HashSet<String>(
-    equals: (a, b) => a.toLowerCase() == b.toLowerCase(),
-    hashCode: (s) => s.toLowerCase().hashCode,
+    equals: (a, b) => _claimKey(a) == _claimKey(b),
+    hashCode: (s) => _claimKey(s).hashCode,
   );
+  // Claimed dst paths whose job never confirmed its stop: rclone may still
+  // write there, so the name and partial file stay until it lets go.
+  // shortcut: checked only when a download starts, and in memory only (a
+  // partial kept at quit stays on disk); add a timer or persist if needed.
+  final _kept = <String, RcJob>{};
+
+  /// Lowercased, with combining marks dropped and Latin letters folded to
+  /// their base, so both Unicode forms of a name give one key.
+  // shortcut: folds only U+00C0–U+017F and drops marks, so `Café` also
+  // claims `Cafe` (a harmless " (2)"); use a real NFD if names outside
+  // Latin-1/Extended-A (e.g. Vietnamese) collide.
+  static String _claimKey(String s) => String.fromCharCodes([
+    for (final r in s.toLowerCase().runes)
+      if (r < 0x300 || r > 0x36F)
+        r >= 0xC0 && r <= 0x17F ? _latinBase.codeUnitAt(r - 0xC0) : r,
+  ]);
+
+  // Generated: the first code point of each one's NFD.
+  static const _latinBase =
+      'AAAAAAÆCEEEEIIIIÐNOOOOO×ØUUUUYÞßaaaaaaæceeeeiiiiðnooooo÷øuuuuyþy'
+      'AaAaAaCcCcCcCcDdĐđEeEeEeEeEeGgGgGgGgHhĦħIiIiIiIiIıĲĳJjKkĸLlLlLlĿŀŁł'
+      'NnNnNnŉŊŋOoOoOoŒœRrRrRrSsSsSsSsTtTtŦŧUuUuUuUuUuUuWwYyYZzZzZzſ';
 
   @override
   final String kind;
@@ -312,11 +335,11 @@ class TransferRunner implements TaskRunner {
           await _poll(client!, t, ctx);
           return await _finishUpload(client, t, ctx);
         } catch (_) {
-          _claimed.remove(path);
-          _cleanup(t);
+          if (!_kept.containsKey(path)) _claimed.remove(path);
+          _cleanup(path);
           rethrow;
         } finally {
-          _claimed.remove(path);
+          if (!_kept.containsKey(path)) _claimed.remove(path);
         }
       }
       if (client != null && await client.isAvailable()) {
@@ -378,12 +401,12 @@ class TransferRunner implements TaskRunner {
           }
         }
         t.error = st.error;
-        _cleanup(t);
+        _cleanup(_dstPath(t));
         return TaskState.failed;
       }
     }
     if (_looksComplete(t)) return TaskState.done;
-    _cleanup(t);
+    _cleanup(_dstPath(t));
     return TaskState.paused;
   }
 
@@ -755,14 +778,15 @@ class TransferRunner implements TaskRunner {
       'dst': ?dst,
     });
     if (ctx.isCancelled) {
-      await _stop(job);
+      await _stopOrKeep(t, job);
       throw const TaskError('Stopped');
     }
     await _poll(client, t, ctx);
   }
 
-  /// Picks a non-colliding name and holds it until [body] settles; clears
-  /// this run's leftovers if it fails.
+  /// Picks a non-colliding name and holds it until [body] settles (longer
+  /// if its job's stop is unconfirmed); clears this run's leftovers if it
+  /// fails.
   Future<void> _withFreshDst(
     TaskRecord t,
     String dir,
@@ -770,6 +794,15 @@ class TransferRunner implements TaskRunner {
     bool reusePrevious = false,
   }) async {
     await _stopStale(t);
+    // Before the name pick, so a retry can reuse its own kept folder.
+    for (final MapEntry<String, RcJob>(key: kept, value: job)
+        in _kept.entries.toList()) {
+      if (await _stop(job) && _kept[kept] == job) {
+        _kept.remove(kept);
+        _claimed.remove(kept);
+        _cleanup(kept);
+      }
+    }
     final prev = t.resume['dst'];
     final dst =
         reusePrevious && prev is String && !_claimed.contains(p.join(dir, prev))
@@ -791,8 +824,8 @@ class TransferRunner implements TaskRunner {
       await body(dst);
       ok = true;
     } finally {
-      _claimed.remove(path);
-      if (!ok) _cleanup(t);
+      if (!_kept.containsKey(path)) _claimed.remove(path);
+      if (!ok) _cleanup(_dstPath(t));
     }
   }
 
@@ -808,7 +841,11 @@ class TransferRunner implements TaskRunner {
     _jobs[t.id] = job;
     var failures = 0;
     for (var tick = 0; ; tick++) {
-      if (ctx.isCancelled) throw const TaskError('Stopped');
+      if (ctx.isCancelled) {
+        // The caller removes the partial file next, once the job is stopped.
+        await _stopOrKeep(t, job);
+        throw const TaskError('Stopped');
+      }
       try {
         final s = await client.stats(group);
         final total = s.totalBytes > 0 ? s.totalBytes : size;
@@ -839,7 +876,10 @@ class TransferRunner implements TaskRunner {
         failures = 0;
       } on RcException catch (e) {
         // A busy socket is not a lost job; give up after ~3 s of silence.
-        if (++failures >= 6) throw _rcError(e);
+        if (++failures >= 6) {
+          await _stopOrKeep(t, job);
+          throw _rcError(e);
+        }
       }
       await Future<void>.delayed(pollInterval);
     }
@@ -930,14 +970,41 @@ class TransferRunner implements TaskRunner {
     }
   }
 
-  Future<void> _stop(RcJob job) async {
+  /// Stops [job]; true once it is known to have let go: finished, unknown to
+  /// this rclone, or rclone gone. Never throws, so callers keep their own
+  /// error.
+  Future<bool> _stop(RcJob job) async {
     final client = rc;
-    if (client == null) return;
+    if (client == null) return true;
     // Ids restart at 1 with each rclone process: stop only our own job.
-    final st = await client.jobStatus(job.id);
-    if (st != null && st.executeId == job.executeId && !st.finished) {
+    bool over(RcJobStatus? s) =>
+        s == null || s.executeId != job.executeId || s.finished;
+    try {
+      if (over(await client.jobStatus(job.id))) return true;
       await client.stopJob(job.id);
+      // job/stop only signals: wait (about 3 s) for the job to let go.
+      for (var i = 0; i < 6; i++) {
+        if (over(await client.jobStatus(job.id))) return true;
+        await Future<void>.delayed(pollInterval);
+      }
+    } on RcException catch (e) {
+      // Refused: rclone is gone, and its job with it. A timeout, a broken
+      // reply or a missing socket (the mount script removes it at start)
+      // proves nothing.
+      if (e.status == 0 && e.message.contains('Connection refused')) {
+        return true;
+      }
+      AppLogger.instance.warn('TransferRunner', 'Could not stop job', e);
+    } on FormatException {
+      // A job/status reply without an id: nothing to tell by.
     }
+    return false;
+  }
+
+  /// Stops [job]; if that is unconfirmed, [t]'s dst stays claimed in [_kept].
+  Future<void> _stopOrKeep(TaskRecord t, RcJob job) async {
+    final path = _dstPath(t);
+    if (!await _stop(job) && path != null) _kept[path] = job;
   }
 
   Future<void> _forgetStats(RcloneRcClient client, String group) async {
@@ -963,8 +1030,7 @@ class TransferRunner implements TaskRunner {
   /// Removes `<dst>.<8 hex>.partial`, which rclone leaves for an unfinished
   /// copy into a local folder (it renames to `<dst>` only on success, so the
   /// file at `<dst>` itself is never touched).
-  void _cleanup(TaskRecord t) {
-    final path = _dstPath(t);
+  void _cleanup(String? path) {
     if (path == null || _claimed.contains(path)) return;
     final partial = RegExp(
       '^${RegExp.escape(p.basename(path))}\\.[0-9a-f]{8}\\.partial\$',

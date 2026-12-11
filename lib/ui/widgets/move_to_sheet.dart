@@ -19,7 +19,7 @@ class FolderNode {
 }
 
 /// Folder-tree destination picker. Folders being moved (and everything under
-/// them) and the folder the items already sit in cannot be chosen.
+/// them) and the folder every moved item already sits in cannot be chosen.
 class MoveToSheet extends StatefulWidget {
   const MoveToSheet({
     super.key,
@@ -28,14 +28,16 @@ class MoveToSheet extends StatefulWidget {
     required this.onMove,
     required this.onCancel,
     this.title = 'Move to…',
-    this.currentFolderId,
+    this.parentFolderIds = const <String?>{},
     this.movingFolderIds = const <String>{},
   });
 
   final HostPlatformBridge hostBridge;
   final FolderNode root;
   final String title;
-  final String? currentFolderId;
+
+  /// Where the moved items sit now; null stands for a parent not known.
+  final Set<String?> parentFolderIds;
   final Set<String> movingFolderIds;
   final ValueChanged<String> onMove;
   final VoidCallback onCancel;
@@ -58,6 +60,9 @@ class _MoveToSheetState extends State<MoveToSheet> {
     super.dispose();
   }
 
+  String? get _sharedParentId =>
+      widget.parentFolderIds.length == 1 ? widget.parentFolderIds.single : null;
+
   FocusNode _focusNodeFor(String id) =>
       _focusNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'move_to_$id'));
 
@@ -69,7 +74,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
       final disabled =
           blocked ||
           widget.movingFolderIds.contains(n.id) ||
-          n.id == widget.currentFolderId;
+          n.id == _sharedParentId;
       final subtreeBlocked = blocked || widget.movingFolderIds.contains(n.id);
       result.add((
         node: n,
@@ -161,7 +166,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
     final disabled =
         blocked ||
         widget.movingFolderIds.contains(n.id) ||
-        n.id == widget.currentFolderId;
+        n.id == _sharedParentId;
     // A moving folder blocks its whole subtree.
     final subtreeBlocked = blocked || widget.movingFolderIds.contains(n.id);
     final open = _open.contains(n.id);

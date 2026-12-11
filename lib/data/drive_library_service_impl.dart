@@ -938,11 +938,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     );
     if (match == null) return null;
 
-    // The fallback match is loose (md5 / name+size); only repair a row that
-    // moved or whose old path is gone, never one that lives elsewhere.
+    // The fallback match is loose (md5 / name+size); only repair a row whose
+    // old path is gone, never one that still lives there (a Finder duplicate
+    // in the same folder included).
     if (relPathInMount != null &&
         match.relPath.isNotEmpty &&
-        p.posix.dirname(match.relPath) != p.posix.dirname(relPathInMount)) {
+        match.relPath != relPathInMount) {
       // Off the UI isolate: a stalled mount must not freeze the window.
       final oldPath = p.join(mountAbs, match.relPath);
       if (await Isolate.run(() => File(oldPath).existsSync())) return null;

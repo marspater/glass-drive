@@ -160,6 +160,7 @@ class RcloneRcClient {
     Duration limit,
   ) async {
     HttpClientRequest? req;
+    StreamSubscription<String>? reading;
     final Map<String, dynamic> map;
     try {
       map = await (() async {
@@ -167,18 +168,22 @@ class RcloneRcClient {
         req!.headers.contentType = ContentType.json;
         req!.write(jsonEncode(params));
         final res = await req!.close();
-        return _readReply(res);
+        final body = StringBuffer();
+        reading = res.transform(utf8.decoder).listen(body.write);
+        await reading!.asFuture<void>();
+        return _readReply(res, '$body');
       })().timeout(limit);
     } on TimeoutException {
-      // A bare Future.timeout leaves the socket open on a hung rclone.
+      // A bare Future.timeout leaves the socket open on a hung rclone; abort
+      // is a no-op once headers are in, so a stalled body is cancelled too.
       req?.abort();
+      unawaited(reading?.cancel());
       rethrow;
     }
     return map;
   }
 
-  Future<Map<String, dynamic>> _readReply(HttpClientResponse res) async {
-    final body = await res.transform(utf8.decoder).join();
+  Map<String, dynamic> _readReply(HttpClientResponse res, String body) {
     final decoded = body.isEmpty ? const <String, dynamic>{} : jsonDecode(body);
     final map = decoded is Map<String, dynamic>
         ? decoded

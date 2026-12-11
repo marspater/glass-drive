@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -238,5 +239,66 @@ void main() {
     );
     c.close();
     await hung.close(force: true);
+  });
+
+  test('a reply that stalls mid-body times out and closes its socket; a '
+      'concurrent call still gets its reply', () async {
+    final sock = '${dir.path}/body.sock';
+    final srv = await ServerSocket.bind(
+      InternetAddress(sock, type: InternetAddressType.unix),
+      0,
+    );
+    final stalledClosed = Completer<void>();
+    srv.listen((s) {
+      var stalled = false, seen = false;
+      s.listen(
+        (data) async {
+          if (seen) return;
+          seen = true;
+          if (latin1.decode(data).contains('/rc/noop')) {
+            // Headers and part of the body, then nothing.
+            stalled = true;
+            s.write(
+              'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n'
+              'content-length: 100\r\n\r\n{',
+            );
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          s.write(
+            'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n'
+            'content-length: 7\r\nconnection: close\r\n\r\n{"v":1}',
+          );
+          await s.close();
+        },
+        // The client closed its end.
+        onDone: () {
+          if (stalled) stalledClosed.complete();
+        },
+        onError: (_) {},
+      );
+    });
+    final c = RcloneRcClient(sock);
+    final other = c.call(
+      'core/version',
+      const <String, Object?>{},
+      const Duration(seconds: 2),
+    );
+    await expectLater(
+      c.call(
+        'rc/noop',
+        const <String, Object?>{},
+        const Duration(milliseconds: 200),
+      ),
+      throwsA(
+        isA<RcException>()
+            .having((e) => e.status, 'status', 0)
+            .having((e) => e.message, 'message', contains('timed out')),
+      ),
+    );
+    await stalledClosed.future.timeout(const Duration(seconds: 1));
+    expect(await other, {'v': 1});
+    c.close();
+    await srv.close();
   });
 }

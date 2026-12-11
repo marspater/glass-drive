@@ -555,6 +555,8 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
   bool _hovered = false;
   bool _dragging = false;
   bool _focused = false;
+  double _dragStartWidth = 0;
+  double _dragDx = 0;
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -618,9 +620,19 @@ class _SidebarResizeHandleState extends State<_SidebarResizeHandle> {
           child: GestureDetector(
             key: const Key('sidebar_resize_handle'),
             behavior: HitTestBehavior.translucent,
-            onHorizontalDragStart: (_) => setState(() => _dragging = true),
-            onHorizontalDragUpdate: (details) =>
-                widget.onResizeDelta(details.delta.dx),
+            onHorizontalDragStart: (_) => setState(() {
+              _dragging = true;
+              _dragStartWidth = widget.currentWidth;
+              _dragDx = 0;
+            }),
+            // Total drag from the start width: the width shown can lag a
+            // rebuild behind fast updates, and tiny steps would be dropped.
+            onHorizontalDragUpdate: (details) {
+              _dragDx += details.delta.dx;
+              widget.onResizeDelta(
+                _dragStartWidth + _dragDx - widget.currentWidth,
+              );
+            },
             onHorizontalDragEnd: (_) => setState(() => _dragging = false),
             onHorizontalDragCancel: () => setState(() => _dragging = false),
             onDoubleTap: widget.onResetWidth,

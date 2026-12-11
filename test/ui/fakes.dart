@@ -569,6 +569,9 @@ class FakeMountController implements MountController {
 
   int unmountCalls = 0;
 
+  /// Applies that got past [applySettingsAndRemount]'s `beforeRemount`.
+  int remountsProceeded = 0;
+
   /// When set, [unmount] refuses with it, as the real one does when it
   /// cannot confirm the mount state.
   String? unmountError;
@@ -592,11 +595,22 @@ class FakeMountController implements MountController {
     return status;
   }
 
+  /// When set, [startOrRestartMount] waits for it.
+  Completer<void>? restartGate;
+
+  /// When set, [startOrRestartMount] throws it.
+  Object? restartError;
+
+  /// False makes [startOrRestartMount] come back unmounted.
+  bool restartConnects = true;
+
   @override
   Future<MountStatus> startOrRestartMount() async {
     startOrRestartCalls++;
+    await restartGate?.future;
+    if (restartError case final e?) throw e;
     status = MountStatus(
-      mounted: true,
+      mounted: restartConnects,
       mountDir: status.mountDir,
       mountHost: status.mountHost,
       vfsCacheBytes: status.vfsCacheBytes,
@@ -606,7 +620,7 @@ class FakeMountController implements MountController {
       availableRemotes: status.availableRemotes,
       recentLogTail: status.recentLogTail,
     );
-    ensureMountedResult = true;
+    ensureMountedResult = restartConnects;
     return status;
   }
 
@@ -656,11 +670,12 @@ class FakeMountController implements MountController {
   @override
   Future<MountApplyResult> applySettingsAndRemount(
     RcloneBackendSettings nextSettings, {
-    void Function()? beforeRemount,
+    Future<void> Function()? beforeRemount,
   }) async {
     appliedSettings.add(nextSettings);
     await applyGate?.future;
-    if (remountOnApply || simulateRollbackOnApply) beforeRemount?.call();
+    if (remountOnApply || simulateRollbackOnApply) await beforeRemount?.call();
+    remountsProceeded++;
     if (simulateRollbackOnApply) {
       return MountApplyResult(
         success: false,
@@ -2138,6 +2153,13 @@ class FakeFileOps extends ChangeNotifier implements FileOperationsService {
   final List<String> calls = <String>[];
   FileOpException? failNext;
 
+  /// Lowercased names [nameTaken] answers true for.
+  final Set<String> takenNames = <String>{};
+
+  @override
+  bool nameTaken(String folderId, String name) =>
+      takenNames.contains(name.toLowerCase());
+
   /// Runs while an op is in flight, and caps how many items it reports.
   Future<void> Function()? onCall;
   int? appliedOverride;
@@ -2298,6 +2320,12 @@ class FakeUploads implements UploadService {
 
   @override
   String? refusal(String destFolderId) => refusalText;
+
+  /// Folders [inTrash] answers true for.
+  final Set<String> trashedFolders = <String>{};
+
+  @override
+  bool inTrash(String folderId) => trashedFolders.contains(folderId);
 
   @override
   Future<List<TaskRecord>> planBatch(

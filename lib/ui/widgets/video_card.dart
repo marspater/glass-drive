@@ -57,11 +57,15 @@ class FileMenuSpec {
     this.onTrash,
     this.onContextSelect,
     this.selectedItemCount,
+    this.selectedVideoCount,
   });
 
   final DriveFile video;
   final bool selected;
   final int selectedCount;
+
+  /// Selected videos, which Fix Thumbnail acts on; null means [selectedCount].
+  final int? selectedVideoCount;
 
   /// Selected files and folders, which Move and Trash act on; null means
   /// [selectedCount].
@@ -121,6 +125,9 @@ Future<void> showFileContextMenu(
   final count = widget.selected ? widget.selectedCount : 1;
   final many = count > 1;
   final itemCount = widget.selected ? (widget.selectedItemCount ?? count) : 1;
+  final videoCount = widget.selected
+      ? (widget.selectedVideoCount ?? count)
+      : (video.isVideo ? 1 : 0);
   final manyItems = itemCount > 1;
   final items = <NativeMenuEntry>[
     NativeMenuEntry(id: 'open', title: openLabel, shortcut: '⌘O'),
@@ -132,10 +139,12 @@ Future<void> showFileContextMenu(
     const NativeMenuEntry(id: 'get_info', title: 'Get Info', shortcut: '⌘I'),
     if (widget.onChooseThumbnail != null && (video.isVideo || video.isImage))
       const NativeMenuEntry(id: 'choose_thumbnail', title: 'Choose Thumbnail…'),
-    if (widget.onFixThumbnail != null && (many || video.isVideo))
+    if (widget.onFixThumbnail != null && videoCount > 0)
       NativeMenuEntry(
         id: 'fix_thumbnail',
-        title: many ? 'Fix Thumbnails ($count items)' : 'Fix Thumbnail',
+        title: videoCount > 1
+            ? 'Fix Thumbnails ($videoCount items)'
+            : 'Fix Thumbnail',
       ),
     const NativeMenuEntry.separator(),
     NativeMenuEntry(
@@ -249,6 +258,7 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
     this.onBulkRename,
     this.selectedCount = 1,
     this.selectedItemCount,
+    this.selectedVideoCount,
     required this.onPlay,
     required this.onDownload,
     required this.onQuickLook,
@@ -295,6 +305,8 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
   final int selectedCount;
   @override
   final int? selectedItemCount;
+  @override
+  final int? selectedVideoCount;
   @override
   final VoidCallback onPlay;
   @override

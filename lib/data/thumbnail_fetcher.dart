@@ -39,6 +39,26 @@ TaskRecord enqueueThumbnail(
   },
 );
 
+/// Whether Drive may still add a thumbnail link it has not got: it renders
+/// a video's after the upload, so a video created or modified within the
+/// last day stays `pending` (and is asked again) instead of settling `none`.
+/// Missing times count as old.
+// shortcut: a new video Drive never renders is asked about again after each
+// sync poll (a few files.get a minute) for a day; store a next-ask time if
+// that shows in the API quota.
+bool mayGetThumbnailLink(
+  String? mimeType,
+  String? createdTime,
+  String? modifiedTime,
+) {
+  if (!(mimeType ?? '').startsWith('video/')) return false;
+  final now = DateTime.now();
+  return [createdTime, modifiedTime].any((s) {
+    final t = DateTime.tryParse(s ?? '');
+    return t != null && now.difference(t).abs() < const Duration(hours: 24);
+  });
+}
+
 /// The 480 px variant of a Drive thumbnail link first, then the link itself.
 List<String> thumbnailUrls(String link) {
   final hi = link.replaceFirst(RegExp(r'=s\d+$'), '=s480');
@@ -298,14 +318,14 @@ class ThumbnailRunner implements TaskRunner {
         if (row == null || (row['s'] ?? 'pending') != 'pending') return;
         modTime = (row['m'] as String?) ?? '';
         link = await _link(id, modTime);
-        if (link.isEmpty) return _record(id, 'none', '');
+        if (link.isEmpty) return _noLink(id, t.attempts);
       }
       if (_hasProtectedCustomThumb(id)) return;
       var status = await _fetchAll(id, link, ctx);
       // A link queued a long time ago may have expired: ask for a fresh one.
       if (fromArgs && (status == 403 || status == 404)) {
         link = await _link(id, modTime);
-        if (link.isEmpty) return _record(id, 'none', '');
+        if (link.isEmpty) return _noLink(id, t.attempts);
         status = await _fetchAll(id, link, ctx);
       }
       if (status == 304) {
@@ -326,6 +346,32 @@ class ThumbnailRunner implements TaskRunner {
       }
       rethrow;
     }
+  }
+
+  /// No link from Drive: final, unless a new video may still get one. Then
+  /// the task centre's backoff asks again; after the last attempt the task
+  /// ends quietly with the row still `pending` for the next sync (`failed`
+  /// would block a later link, and a failed task would stay listed).
+  void _noLink(String id, int attempts) {
+    final r = withSqliteBusyRetry(
+      () => _conn().select(
+        'SELECT mime_type, created_time, modified_time FROM files WHERE id = ?',
+        [id],
+      ),
+    ).firstOrNull;
+    if (r != null &&
+        mayGetThumbnailLink(
+          r['mime_type'] as String?,
+          r['created_time'] as String?,
+          r['modified_time'] as String?,
+        )) {
+      if (attempts >= maxTaskAttempts) return;
+      throw const TaskError(
+        'Drive has not made a thumbnail yet',
+        retryable: true,
+      );
+    }
+    _record(id, 'none', '');
   }
 
   /// Nothing to abort: each step is short and the run checks for a stop

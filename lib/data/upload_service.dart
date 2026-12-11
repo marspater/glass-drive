@@ -497,7 +497,38 @@ class UploadService {
     if (row == null) return 'The folder is not in the library';
     if (row['in_my_drive'] != 1) return 'Uploads go to folders in My Drive';
     if (row['trashed'] == 1) return 'The folder is in the Trash';
+    if (inTrash(destFolderId)) {
+      return 'The folder is inside a folder in the Trash';
+    }
     return null;
+  }
+
+  /// Whether [folderId] or a folder above it is in the Trash: Drive puts
+  /// what lands there in the Trash too. UNION (not ALL) ends the walk on a
+  /// parent cycle.
+  bool inTrash(String folderId) => _db
+      .select(
+        '''
+      WITH RECURSIVE up(id) AS (
+        SELECT ?
+        UNION SELECT f.parent_id FROM folders f JOIN up ON f.id = up.id
+      )
+      SELECT 1 FROM folders f JOIN up ON f.id = up.id WHERE f.trashed = 1
+      LIMIT 1
+    ''',
+        [folderId],
+      )
+      .isNotEmpty;
+
+  /// [path] absolute, through any links and lowercased: the Mac volume is
+  /// case-insensitive.
+  static String _realPathKey(String path) {
+    final abs = p.normalize(p.absolute(path));
+    try {
+      return File(abs).resolveSymbolicLinksSync().toLowerCase();
+    } on FileSystemException {
+      return abs.toLowerCase(); // not there: the path as given
+    }
   }
 
   /// Resolves name conflicts in [destFolderId] (case-insensitive, against the
@@ -572,12 +603,34 @@ class UploadService {
           })
         >[];
 
+    final home = requireHomeDir();
+    final mountSetting = _settings().mountDir;
+    final mount = _realPathKey(
+      RcloneBackendSettings.expandHome(
+        mountSetting.trim().isEmpty
+            ? RcloneBackendSettings.defaults(homeDir: home).mountDir
+            : mountSetting,
+        home,
+      ),
+    );
     for (var i = 0; i < localPaths.length; i++) {
       final src = localPaths[i];
       // A link is never followed: its target lies outside what was dropped,
       // and a move would send that target's files to the Trash.
       if (FileSystemEntity.isLinkSync(src)) {
         _onMessage?.call('Skipped “${p.basename(src)}” because it is a link.');
+        continue;
+      }
+      // The Drive itself: it would upload into itself, and a move would
+      // trash the originals.
+      final real = _realPathKey(src);
+      if (p.equals(real, mount) ||
+          p.isWithin(mount, real) ||
+          p.isWithin(real, mount)) {
+        _onMessage?.call(
+          'Skipped “${p.basename(src)}” because it is the Google Drive '
+          'folder, inside it, or contains it.',
+        );
         continue;
       }
       final st = FileStat.statSync(src);
@@ -1703,6 +1756,9 @@ class UploadService {
         final txId =
             t.args['replacementTxId'] ??
             pending.where((e) => e['taskId'] == t.id).firstOrNull?['txId'];
+        final prior = pending
+            .where((e) => txId != null && e['txId'] == txId)
+            .firstOrNull;
         pending.removeWhere((e) => txId != null && e['txId'] == txId);
         pending.add(<String, Object?>{
           'txId':
@@ -1712,6 +1768,8 @@ class UploadService {
           'name': t.args['name'],
           'taskKey': t.key,
           'ids': idList,
+          'originalIds': ?prior?['originalIds'],
+          'partialFolder': ?_partialFolder(t.args, t.resume),
           'phase': 'restore_needed',
         });
         _savePending(pending);
@@ -1730,6 +1788,34 @@ class UploadService {
     unawaited(
       _refresh({for (final t in ended) t.args['destRelPath']! as String}),
     );
+  }
+
+  /// What a failed folder Replace may have left: once its rclone job
+  /// started, a new folder of that name holding part of the files.
+  static Map<String, Object?>? _partialFolder(
+    Map<String, Object?> args,
+    Map<String, Object?> resume,
+  ) => args['op'] == 'uploadFolder' && resume['jobId'] != null
+      ? {'name': args['name']}
+      : null;
+
+  /// Tells the user to clear a failed folder Replace's partial copy: nothing
+  /// proves which same-named folder it is, so none is trashed. Clears the flag
+  /// so a restore retry does not repeat it.
+  void _announcePartialFolder(Map<String, Object?> entry) {
+    final name = (entry['partialFolder']! as Map<Object?, Object?>)['name'];
+    final where = p.posix.join(
+      _folderRelPath('${entry['destFolderId']}'),
+      '$name',
+    );
+    _onMessage?.call(
+      '“$name” could not be replaced. Its original comes back from the '
+      'Trash: check “$where” and move the incomplete “$name” to the Trash.',
+    );
+    _savePending([
+      for (final e in _loadPending())
+        if (e['txId'] == entry['txId']) {...e}..remove('partialFolder') else e,
+    ]);
   }
 
   /// Reconciles replacement transactions left incomplete by a crash and
@@ -1761,21 +1847,22 @@ class UploadService {
         updated.add(entry);
         continue;
       }
-      final state = withSqliteBusyRetry(() {
+      final task = withSqliteBusyRetry(() {
         if (taskId is int) {
-          return _db.select('SELECT state FROM tasks WHERE id = ?', [
+          return _db.select('SELECT state, payload FROM tasks WHERE id = ?', [
             taskId,
-          ]).firstOrNull?['state'];
+          ]).firstOrNull;
         }
         // A crash can happen after enqueue persists the task but before its
         // id is written back to the replacement transaction.
         return _db.select(
-          "SELECT state FROM tasks WHERE kind = ? AND "
+          "SELECT state, payload FROM tasks WHERE kind = ? AND "
           "json_extract(payload, '\$.args.replacementTxId') = ? "
           'ORDER BY id DESC LIMIT 1',
           [TransferRunner.uploadKind, entry['txId']],
-        ).firstOrNull?['state'];
+        ).firstOrNull;
       });
+      final state = task?['state'];
       if (state == 'done') {
         changed = true;
         continue;
@@ -1808,7 +1895,21 @@ class UploadService {
         changed = true;
         continue;
       }
-      updated.add({...entry, 'phase': 'restore_needed'});
+      Object? payload;
+      try {
+        payload = jsonDecode(task?['payload'] as String? ?? '{}');
+      } on FormatException {
+        payload = null; // unreadable: no partial folder known
+      }
+      updated.add({
+        ...entry,
+        if (payload case {
+          'args': final Map<String, Object?> a,
+          'rc': final Map<String, Object?> r,
+        })
+          'partialFolder': ?_partialFolder(a, r),
+        'phase': 'restore_needed',
+      });
       recoveredFailure = true;
       changed = true;
     }
@@ -1856,6 +1957,7 @@ class UploadService {
           _removePendingTx(txId);
           continue;
         }
+        if (entry['partialFolder'] != null) _announcePartialFolder(entry);
         try {
           await restore(ids);
           if (!_disposed) _removePendingTx(txId);

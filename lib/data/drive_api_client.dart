@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import 'drive_rate_gate.dart';
+import 'drive_sync_isolate.dart' show isMacSidecar;
 import 'operation_journal.dart';
 import 'rclone_config.dart';
 
@@ -45,6 +46,7 @@ typedef DrivePermission = ({
 });
 
 const _folderMime = 'application/vnd.google-apps.folder';
+
 const _permissionFields =
     'id,type,role,emailAddress,displayName,domain,deleted';
 
@@ -343,8 +345,8 @@ class DriveApiClient implements DriveItemProbe {
     return !await _hasLiveChildren(folderId);
   }
 
-  /// Whether [folderId] currently has any non-trashed children. Fails closed
-  /// (returns true) on an incomplete listing.
+  /// Whether [folderId] currently has any non-trashed children other than
+  /// Finder side files. Fails closed (returns true) on an incomplete listing.
   Future<bool> _hasLiveChildren(String folderId) async {
     final escaped = folderId.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
     String? page;
@@ -354,16 +356,17 @@ class DriveApiClient implements DriveItemProbe {
         'files',
         query: {
           'q': "'$escaped' in parents and trashed = false",
-          'fields': 'nextPageToken,incompleteSearch,files(id)',
+          'fields': 'nextPageToken,incompleteSearch,files(id,name,mimeType)',
           'pageSize': '1',
           'spaces': 'drive',
           'includeItemsFromAllDrives': 'true',
           'pageToken': ?page,
         },
       );
+      final files = result['files'];
       if (result['incompleteSearch'] == true ||
-          result['files'] is! List ||
-          (result['files'] as List).isNotEmpty) {
+          files is! List ||
+          files.any((f) => !isMacSidecar(f))) {
         return true;
       }
       page = result['nextPageToken'] as String?;
@@ -383,7 +386,8 @@ class DriveApiClient implements DriveItemProbe {
         query: {
           'q': "'$escaped' in parents and trashed = true",
           'fields':
-              'nextPageToken,incompleteSearch,files(id,explicitlyTrashed)',
+              'nextPageToken,incompleteSearch,'
+              'files(id,name,mimeType,explicitlyTrashed)',
           'spaces': 'drive',
           'includeItemsFromAllDrives': 'true',
           'pageToken': ?page,
@@ -391,7 +395,11 @@ class DriveApiClient implements DriveItemProbe {
       );
       final files = result['files'];
       if (result['incompleteSearch'] == true || files is! List) return true;
-      if (files.any((f) => f is! Map || f['explicitlyTrashed'] != true)) {
+      // A side file went to the Trash with its folder; that is expected.
+      if (files.any(
+        (f) =>
+            f is! Map || (f['explicitlyTrashed'] != true && !isMacSidecar(f)),
+      )) {
         return true;
       }
       page = result['nextPageToken'] as String?;

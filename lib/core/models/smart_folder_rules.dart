@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 import 'drive_models.dart';
@@ -277,12 +279,67 @@ class CompiledSmartFolderSql {
   final List<Object?> args;
 }
 
+/// SQL function every library connection registers as Dart's `toLowerCase`,
+/// so SQL folds non-ASCII letters exactly like [matchesSmartFolderGroup].
+const sqlFoldFunction = 'dart_lower';
+
+/// [expr] case-folded by [sqlFoldFunction]; compare it with a lowercased value.
+String sqlFold(String expr) => '$sqlFoldFunction($expr)';
+
+/// Folder path of the file `f` ('' at the root and outside My Drive).
+// rtrim by the path's own non-'/' characters strips its last segment.
+const sqlParentPath =
+    "RTRIM(RTRIM(COALESCE(f.rel_path, ''), "
+    "REPLACE(COALESCE(f.rel_path, ''), '/', '')), '/')";
+
+/// [relPath] without its last segment, as [sqlParentPath] computes it.
+String parentRelPath(String relPath) {
+  final i = relPath.lastIndexOf('/');
+  return i < 0 ? '' : relPath.substring(0, i);
+}
+
+const _maxDim = 'MAX(COALESCE(f.width, 0), COALESCE(f.height, 0))';
+const _minDim = 'MIN(COALESCE(f.width, 0), COALESCE(f.height, 0))';
+const _resolutionTierSql =
+    '(CASE WHEN $_maxDim >= 3840 OR $_minDim >= 2160 THEN 3 '
+    'WHEN $_maxDim >= 1920 OR $_minDim >= 1080 THEN 2 '
+    'WHEN $_maxDim >= 1280 OR $_minDim >= 720 THEN 1 ELSE 0 END)';
+
+int _resolutionTier(int width, int height) {
+  final maxD = width > height ? width : height;
+  final minD = width < height ? width : height;
+  if (maxD >= 3840 || minD >= 2160) return 3;
+  if (maxD >= 1920 || minD >= 1080) return 2;
+  if (maxD >= 1280 || minD >= 720) return 1;
+  return 0;
+}
+
+int? _resolutionLevel(String keyword) => switch (keyword) {
+  '4k' => 3,
+  '1080p' => 2,
+  '720p' || 'hd' => 1,
+  _ => null,
+};
+
+/// SQL matching files in the [keyword] (4k, 1080p, 720p, hd) tier, or that
+/// tier and above when not [exact]; 'hd' always means HD or better.
+String? resolutionTierSql(String keyword, {required bool exact}) {
+  final level = _resolutionLevel(keyword);
+  if (level == null) return null;
+  return exact && keyword != 'hd'
+      ? '$_resolutionTierSql = $level'
+      : '$_resolutionTierSql >= $level';
+}
+
 /// Compiles [SmartFolderGroup] rules into parameterized SQLite `WHERE` clauses
 /// over `files f`, `file_local l`, and `file_tags`/`tags`.
 // A tag on the file whose name matches the LIKE pattern bound as `?`.
 const _tagNameLike =
     'EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id '
-    "WHERE ft.file_id = f.id AND t.name LIKE ? ESCAPE '\\' COLLATE NOCASE)";
+    "WHERE ft.file_id = f.id AND $sqlFoldFunction(t.name) LIKE ? ESCAPE '\\')";
+const _tagNameEquals =
+    'EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id '
+    'WHERE ft.file_id = f.id AND $sqlFoldFunction(t.name) = ?)';
 
 class SmartFolderSqlCompiler {
   /// Why [rule] cannot be evaluated, or null when it can. The editor should
@@ -379,12 +436,11 @@ class SmartFolderSqlCompiler {
       case SmartRuleField.name:
         return _compileTextExpr('f.name', rule.operator, raw, args);
       case SmartRuleField.path:
-        return _compileTextExpr(
-          "COALESCE(f.rel_path, '')",
-          rule.operator,
-          raw,
-          args,
-        );
+        if (rule.operator == SmartRuleOperator.isEmpty) {
+          // A root-level file, not one outside My Drive (which has no path).
+          return "(COALESCE(f.rel_path, '') != '' AND $sqlParentPath = '')";
+        }
+        return _compileTextExpr(sqlParentPath, rule.operator, raw, args);
       case SmartRuleField.mimeType:
         return _compileMimeRule(rule.operator, lower, args);
       case SmartRuleField.extension:
@@ -394,27 +450,29 @@ class SmartFolderSqlCompiler {
         if (rule.operator == SmartRuleOperator.notEquals ||
             rule.operator == SmartRuleOperator.notContains) {
           args.add(pat);
-          return "LOWER(f.name) NOT LIKE ? ESCAPE '\\'";
+          return "${sqlFold('f.name')} NOT LIKE ? ESCAPE '\\'";
         }
         args.add(pat);
-        return "LOWER(f.name) LIKE ? ESCAPE '\\'";
+        return "${sqlFold('f.name')} LIKE ? ESCAPE '\\'";
       case SmartRuleField.sizeBytes:
-        final bytes = _parseSizeBytes(raw);
-        if (bytes == null) return null;
+        final size = _parseSizeBytes(raw);
+        if (size == null) return null;
         return _compileNumericExpr(
           'COALESCE(f.size, 0)',
           rule.operator,
-          bytes,
+          size.$1,
           args,
+          size.$2,
         );
       case SmartRuleField.durationMs:
-        final ms = _parseDurationMs(raw);
-        if (ms == null) return null;
+        final duration = _parseDurationMs(raw);
+        if (duration == null) return null;
         return _compileNumericExpr(
           'COALESCE(f.duration_ms, 0)',
           rule.operator,
-          ms,
+          duration.$1,
           args,
+          duration.$2,
         );
       case SmartRuleField.resolution:
         return _compileResolutionRule(rule.operator, lower, args);
@@ -472,32 +530,34 @@ class SmartFolderSqlCompiler {
     String raw,
     List<Object?> args,
   ) {
+    final folded = sqlFold(col);
+    final lower = raw.toLowerCase();
     switch (op) {
       case SmartRuleOperator.isEmpty:
         return "TRIM($col) = ''";
       case SmartRuleOperator.isNotEmpty:
         return "TRIM($col) != ''";
       case SmartRuleOperator.equals:
-        args.add(raw);
-        return '$col = ? COLLATE NOCASE';
+        args.add(lower);
+        return '$folded = ?';
       case SmartRuleOperator.notEquals:
-        args.add(raw);
-        return '$col != ? COLLATE NOCASE';
+        args.add(lower);
+        return '$folded != ?';
       case SmartRuleOperator.startsWith:
-        args.add('${escapeSqlLike(raw)}%');
-        return "$col LIKE ? ESCAPE '\\' COLLATE NOCASE";
+        args.add('${escapeSqlLike(lower)}%');
+        return "$folded LIKE ? ESCAPE '\\'";
       case SmartRuleOperator.endsWith:
-        args.add('%${escapeSqlLike(raw)}');
-        return "$col LIKE ? ESCAPE '\\' COLLATE NOCASE";
+        args.add('%${escapeSqlLike(lower)}');
+        return "$folded LIKE ? ESCAPE '\\'";
       case SmartRuleOperator.notContains:
         if (raw.isEmpty) return null;
-        args.add('%${escapeSqlLike(raw)}%');
-        return "$col NOT LIKE ? ESCAPE '\\' COLLATE NOCASE";
+        args.add('%${escapeSqlLike(lower)}%');
+        return "$folded NOT LIKE ? ESCAPE '\\'";
       case SmartRuleOperator.contains:
       default:
         if (raw.isEmpty) return null;
-        args.add('%${escapeSqlLike(raw)}%');
-        return "$col LIKE ? ESCAPE '\\' COLLATE NOCASE";
+        args.add('%${escapeSqlLike(lower)}%');
+        return "$folded LIKE ? ESCAPE '\\'";
     }
   }
 
@@ -546,21 +606,17 @@ class SmartFolderSqlCompiler {
     final neg =
         op == SmartRuleOperator.notEquals ||
         op == SmartRuleOperator.notContains;
-    final expr = switch (lower) {
-      '4k' =>
-        '(MAX(f.width, f.height) >= 3840 OR MIN(f.width, f.height) >= 2160)',
-      '1080p' =>
-        '(MAX(f.width, f.height) >= 1920 OR MIN(f.width, f.height) >= 1080)',
-      '720p' =>
-        '(MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720)',
-      'hd' =>
-        '(MAX(f.width, f.height) >= 1280 OR MIN(f.width, f.height) >= 720)',
-      'portrait' || 'vertical' => '(f.height > f.width AND f.width > 0)',
-      'landscape' => '(f.width >= f.height AND f.width > 0)',
-      _ => null,
-    };
+    final exact =
+        op == SmartRuleOperator.equals || op == SmartRuleOperator.notEquals;
+    final expr =
+        resolutionTierSql(lower, exact: exact) ??
+        switch (lower) {
+          'portrait' || 'vertical' => '(f.height > f.width AND f.width > 0)',
+          'landscape' => '(f.width >= f.height AND f.width > 0)',
+          _ => null,
+        };
     if (expr != null) {
-      return neg ? 'NOT $expr' : expr;
+      return neg ? 'NOT ($expr)' : expr;
     }
     final px = int.tryParse(lower);
     if (px == null) return null;
@@ -571,8 +627,15 @@ class SmartFolderSqlCompiler {
     String col,
     SmartRuleOperator op,
     int value,
-    List<Object?> args,
-  ) {
+    List<Object?> args, [
+    _Range? range,
+  ]) {
+    if (range != null &&
+        (op == SmartRuleOperator.equals || op == SmartRuleOperator.notEquals)) {
+      args.addAll([range.lo, range.hi]);
+      final inRange = '($col >= ? AND $col < ?)';
+      return op == SmartRuleOperator.equals ? inRange : 'NOT $inRange';
+    }
     args.add(value);
     return switch (op) {
       SmartRuleOperator.equals => '$col = ?',
@@ -608,6 +671,7 @@ class SmartFolderSqlCompiler {
     String raw,
     List<Object?> args,
   ) {
+    final lower = raw.toLowerCase();
     switch (op) {
       case SmartRuleOperator.isEmpty:
         return 'NOT EXISTS (SELECT 1 FROM file_tags ft WHERE ft.file_id = f.id)';
@@ -615,31 +679,29 @@ class SmartFolderSqlCompiler {
         return 'EXISTS (SELECT 1 FROM file_tags ft WHERE ft.file_id = f.id)';
       case SmartRuleOperator.notEquals:
         if (raw.isEmpty) return null;
-        args.add(raw);
-        return 'NOT EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id '
-            'WHERE ft.file_id = f.id AND t.name = ? COLLATE NOCASE)';
+        args.add(lower);
+        return 'NOT $_tagNameEquals';
       case SmartRuleOperator.notContains:
         if (raw.isEmpty) return null;
-        args.add('%${escapeSqlLike(raw)}%');
+        args.add('%${escapeSqlLike(lower)}%');
         return 'NOT $_tagNameLike';
       case SmartRuleOperator.contains:
         if (raw.isEmpty) return null;
-        args.add('%${escapeSqlLike(raw)}%');
+        args.add('%${escapeSqlLike(lower)}%');
         return _tagNameLike;
       case SmartRuleOperator.startsWith:
         if (raw.isEmpty) return null;
-        args.add('${escapeSqlLike(raw)}%');
+        args.add('${escapeSqlLike(lower)}%');
         return _tagNameLike;
       case SmartRuleOperator.endsWith:
         if (raw.isEmpty) return null;
-        args.add('%${escapeSqlLike(raw)}');
+        args.add('%${escapeSqlLike(lower)}');
         return _tagNameLike;
       case SmartRuleOperator.equals:
       default:
         if (raw.isEmpty) return null;
-        args.add(raw);
-        return 'EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id '
-            'WHERE ft.file_id = f.id AND t.name = ? COLLATE NOCASE)';
+        args.add(lower);
+        return _tagNameEquals;
     }
   }
 
@@ -737,7 +799,11 @@ bool? _evalRule(
     case SmartRuleField.name:
       return _evalText(file.name, rule.operator, raw);
     case SmartRuleField.path:
-      return _evalText(file.relPath, rule.operator, raw);
+      final parent = parentRelPath(file.relPath);
+      if (rule.operator == SmartRuleOperator.isEmpty) {
+        return file.relPath.isNotEmpty && parent.isEmpty;
+      }
+      return _evalText(parent, rule.operator, raw);
     case SmartRuleField.mimeType:
       if (lower.isEmpty &&
           rule.operator != SmartRuleOperator.isEmpty &&
@@ -774,25 +840,29 @@ bool? _evalRule(
           ? !ends
           : ends;
     case SmartRuleField.sizeBytes:
-      final bytes = _parseSizeBytes(raw);
-      if (bytes == null) return null;
-      return _evalNum(file.size, rule.operator, bytes);
+      final size = _parseSizeBytes(raw);
+      if (size == null) return null;
+      return _evalNum(file.size, rule.operator, size.$1, size.$2);
     case SmartRuleField.durationMs:
-      final ms = _parseDurationMs(raw);
-      if (ms == null) return null;
-      return _evalNum(file.durationMs, rule.operator, ms);
+      final duration = _parseDurationMs(raw);
+      if (duration == null) return null;
+      return _evalNum(file.durationMs, rule.operator, duration.$1, duration.$2);
     case SmartRuleField.resolution:
       if (lower.isEmpty) return null;
       final maxD = file.width > file.height ? file.width : file.height;
-      final minD = file.width < file.height ? file.width : file.height;
-      final matched = switch (lower) {
-        '4k' => maxD >= 3840 || minD >= 2160,
-        '1080p' => maxD >= 1920 || minD >= 1080,
-        '720p' || 'hd' => maxD >= 1280 || minD >= 720,
-        'portrait' || 'vertical' => file.isPortrait,
-        'landscape' => file.width >= file.height && file.width > 0,
-        _ => null,
-      };
+      final level = _resolutionLevel(lower);
+      final tier = _resolutionTier(file.width, file.height);
+      final exact =
+          lower != 'hd' &&
+          (rule.operator == SmartRuleOperator.equals ||
+              rule.operator == SmartRuleOperator.notEquals);
+      final matched = level != null
+          ? (exact ? tier == level : tier >= level)
+          : switch (lower) {
+              'portrait' || 'vertical' => file.isPortrait,
+              'landscape' => file.width >= file.height && file.width > 0,
+              _ => null,
+            };
       if (matched != null) {
         final neg =
             rule.operator == SmartRuleOperator.notEquals ||
@@ -878,7 +948,12 @@ bool? _evalText(String actual, SmartRuleOperator op, String raw) {
   }
 }
 
-bool _evalNum(int actual, SmartRuleOperator op, int target) {
+bool _evalNum(int actual, SmartRuleOperator op, int target, [_Range? range]) {
+  if (range != null &&
+      (op == SmartRuleOperator.equals || op == SmartRuleOperator.notEquals)) {
+    final inRange = actual >= range.lo && actual < range.hi;
+    return op == SmartRuleOperator.equals ? inRange : !inRange;
+  }
   return switch (op) {
     SmartRuleOperator.equals => actual == target,
     SmartRuleOperator.notEquals => actual != target,
@@ -943,7 +1018,19 @@ final _dayRegex = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
   );
 }
 
-int? _parseSizeBytes(String raw) {
+/// `[lo, hi)` an equals rule accepts: the precision the user typed.
+typedef _Range = ({int lo, int hi});
+
+const _maxInt = 0x7FFFFFFFFFFFFFFF;
+
+/// Digits after the decimal point of [digits], e.g. 1 for "1.5".
+int _decimals(String digits) {
+  final dot = digits.indexOf('.');
+  return dot < 0 ? 0 : digits.length - dot - 1;
+}
+
+/// Bytes, and the range that rounds to the typed value ("500mb": 499.5–500.5 MB).
+(int, _Range)? _parseSizeBytes(String raw) {
   final match = RegExp(
     r'^\s*(\d+(?:\.\d+)?)\s*(b|kb|mb|gb|tb)?\s*$',
     caseSensitive: false,
@@ -959,15 +1046,25 @@ int? _parseSizeBytes(String raw) {
     'tb' => 1024 * 1024 * 1024 * 1024,
     _ => 1,
   };
-  return (numVal * mult).round();
+  final bytes = numVal * mult;
+  final half = math.max(mult * 0.5 / math.pow(10, _decimals(match[1]!)), 0.5);
+  if (!(bytes + half).isFinite || bytes + half >= _maxInt.toDouble()) {
+    return null;
+  }
+  return (
+    bytes.round(),
+    (lo: (bytes - half).ceil(), hi: (bytes + half).ceil()),
+  );
 }
 
 final _clockRegex = RegExp(r'^\s*(\d+):([0-5]?\d)(?::([0-5]?\d))?\s*$');
 
-const _maxDurationMs = 0x7FFFFFFFFFFFFFFF;
-const _maxDurationSeconds = _maxDurationMs ~/ 1000;
+const _maxDurationMs = _maxInt;
+// One second of headroom so the clock forms' range end cannot overflow.
+const _maxDurationSeconds = _maxDurationMs ~/ 1000 - 1;
 
-int? _parseDurationMs(String raw) {
+/// Milliseconds, and the whole typed unit from there ("10m": 10:00–10:59).
+(int, _Range)? _parseDurationMs(String raw) {
   // h:mm:ss, or m:ss with two parts.
   final clock = _clockRegex.firstMatch(raw);
   if (clock != null) {
@@ -975,15 +1072,18 @@ int? _parseDurationMs(String raw) {
     final b = int.tryParse(clock[2]!);
     if (a == null || b == null) return null;
     final cRaw = clock[3];
+    final int ms;
     if (cRaw == null) {
       if (a > (_maxDurationSeconds - b) ~/ 60) return null;
-      return (a * 60 + b) * 1000;
+      ms = (a * 60 + b) * 1000;
+    } else {
+      final c = int.tryParse(cRaw);
+      if (c == null || a > (_maxDurationSeconds - b * 60 - c) ~/ 3600) {
+        return null;
+      }
+      ms = ((a * 60 + b) * 60 + c) * 1000;
     }
-    final c = int.tryParse(cRaw);
-    if (c == null || a > (_maxDurationSeconds - b * 60 - c) ~/ 3600) {
-      return null;
-    }
-    return ((a * 60 + b) * 60 + c) * 1000;
+    return (ms, (lo: ms, hi: ms + 1000));
   }
   final match = RegExp(
     r'^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$',
@@ -1000,6 +1100,9 @@ int? _parseDurationMs(String raw) {
     _ => 1,
   };
   final ms = numVal * mult;
-  if (!ms.isFinite || ms > _maxDurationMs.toDouble()) return null;
-  return ms.round();
+  final step = math.max(mult / math.pow(10, _decimals(match[1]!)), 1);
+  if (!(ms + step).isFinite || ms + step >= _maxDurationMs.toDouble()) {
+    return null;
+  }
+  return (ms.round(), (lo: ms.round(), hi: (ms + step).round()));
 }

@@ -1095,13 +1095,21 @@ import UniformTypeIdentifiers
     }
     #expect(!first)
     coordinator.enqueue(fileURL: URL(fileURLWithPath: "/tmp/b.mp4"), appURL: iinaURL) { _ in }
-    try? await Task.sleep(nanoseconds: 400_000_000)
+    // Under the hard finish at openTimeout * 5 (0.5 s) so the queue is still held.
+    try? await Task.sleep(nanoseconds: 200_000_000)
     lock.lock()
     #expect(calls == ["a.mp4"])
     let release = firstCompletion
     lock.unlock()
     release?(true)
-    try? await Task.sleep(nanoseconds: 300_000_000)
+    let deadline = Date().addingTimeInterval(3)
+    while Date() < deadline {
+      lock.lock()
+      let n = calls.count
+      lock.unlock()
+      if n >= 2 { break }
+      try? await Task.sleep(nanoseconds: 20_000_000)
+    }
     lock.lock()
     #expect(calls == ["a.mp4", "b.mp4"])
     lock.unlock()

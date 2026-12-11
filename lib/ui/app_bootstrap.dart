@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart'
+    show ValueListenable, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -120,7 +122,14 @@ class AppBootstrap {
     this._power,
     this._netPath,
     this._netWatch,
-  });
+  }) {
+    _unwireGate = wirePollGate(
+      windowActive: hostBridge.windowActive,
+      tasks: _taskCentre,
+      power: _power,
+      netPath: _netPath,
+    );
+  }
 
   factory AppBootstrap.create({
     DriveLibraryService? libraryService,
@@ -373,11 +382,36 @@ class AppBootstrap {
 
   void Function(String fileId)? get requestThumbnail => _requestThumbnail;
 
+  late final VoidCallback _unwireGate;
+
   /// Gates background polling ([PowerSource], [NetworkPathSource]) on host
-  /// window activity.
-  void setWindowActive(bool active) {
-    _power?.setWindowActive(active);
-    _netPath?.setWindowActive(active);
+  /// window activity. The network poll stays on while a transfer is live so
+  /// [NetworkWatch] still sees changes in the background. Returns the unwire.
+  @visibleForTesting
+  static VoidCallback wirePollGate({
+    required ValueListenable<bool> windowActive,
+    required TaskCentre tasks,
+    PowerSource? power,
+    NetworkPathSource? netPath,
+  }) {
+    void update() {
+      final active = windowActive.value;
+      power?.setWindowActive(active);
+      netPath?.setWindowActive(
+        active ||
+            tasks.live.any(
+              (t) => GalleryController.isTransferTask(t) && !t.state.isTerminal,
+            ),
+      );
+    }
+
+    windowActive.addListener(update);
+    tasks.addListener(update);
+    update();
+    return () {
+      windowActive.removeListener(update);
+      tasks.removeListener(update);
+    };
   }
 
   /// One read-only Drive call through rclone's own network path and auth.
@@ -410,6 +444,7 @@ class AppBootstrap {
   }
 
   void dispose() {
+    _unwireGate();
     controller.dispose();
     _power?.dispose();
     _netWatch?.dispose();
