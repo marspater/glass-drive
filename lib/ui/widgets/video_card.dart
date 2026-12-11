@@ -117,17 +117,18 @@ Future<void> showFileContextMenu(
   }
   if (!isMounted()) return;
 
-  final openLabel = !video.isVideo
-      ? 'Open'
-      : (video.inMyDrive ? 'Open' : 'Open in Google Drive Web');
+  final openLabel = video.isVideo && !video.inMyDrive
+      ? 'Open in Google Drive Web'
+      : 'Open';
 
   // An unselected item's menu replaced the selection with just this item.
   final count = widget.selected ? widget.selectedCount : 1;
   final many = count > 1;
   final itemCount = widget.selected ? (widget.selectedItemCount ?? count) : 1;
+  final ownVideoCount = video.isVideo ? 1 : 0;
   final videoCount = widget.selected
       ? (widget.selectedVideoCount ?? count)
-      : (video.isVideo ? 1 : 0);
+      : ownVideoCount;
   final manyItems = itemCount > 1;
   final items = <NativeMenuEntry>[
     NativeMenuEntry(id: 'open', title: openLabel, shortcut: '⌘O'),

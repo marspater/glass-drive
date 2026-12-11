@@ -86,6 +86,7 @@ class NetworkWatch extends ChangeNotifier {
   var _taskAgain = false;
   var _step = 0;
   var _disposed = false;
+  var _probeGen = 0;
 
   NetworkState get state => _state;
   NetworkPath? get path => _path;
@@ -132,6 +133,7 @@ class NetworkWatch extends ChangeNotifier {
       return;
     }
     _probing = true;
+    final gen = ++_probeGen;
     final before = _state;
     if (_state != NetworkState.offline) _set(NetworkState.checking);
     _lastProbe = _now();
@@ -158,7 +160,7 @@ class NetworkWatch extends ChangeNotifier {
       case null || ProbeFailure.other:
         _step = 0;
         _tasks.setOffline(false);
-        final next = await _tokenState();
+        final next = await _tokenState(gen);
         if (_disposed) return;
         _set(next);
         if (next == NetworkState.online && before != NetworkState.online) {
@@ -183,10 +185,25 @@ class NetworkWatch extends ChangeNotifier {
 
   /// Online, unless the app's own token refresh fails with a clear auth error
   /// (anything else, such as a DNS blip, is left to the next probe).
-  Future<NetworkState> _tokenState() async {
+  Future<NetworkState> _tokenState(int gen) async {
+    final refresh = _refreshToken?.call();
     try {
       // A hung refresh would leave _probing set and end all later probes.
-      await _refreshToken?.call().timeout(probeTimeout);
+      await refresh?.timeout(probeTimeout);
+    } on TimeoutException {
+      // The real refresh may take longer: a late auth rejection still counts,
+      // unless a newer probe has given its own verdict since.
+      unawaited(
+        refresh!.then<void>(
+          (_) {},
+          onError: (Object e) {
+            if (_disposed || gen != _probeGen) return;
+            if (classifyProbeError(e) == ProbeFailure.auth) {
+              _set(NetworkState.authError);
+            }
+          },
+        ),
+      );
     } on Object catch (e) {
       if (classifyProbeError(e) == ProbeFailure.auth) {
         return NetworkState.authError;

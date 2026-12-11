@@ -317,7 +317,18 @@ class ThumbnailRunner implements TaskRunner {
         // Gone, or settled since the card saw it pending.
         if (row == null || (row['s'] ?? 'pending') != 'pending') return;
         modTime = (row['m'] as String?) ?? '';
-        link = await _link(id, modTime);
+        try {
+          link = await _link(id, modTime);
+        } on TaskError catch (e) {
+          // Out of attempts on a transient error, but a link may still come.
+          if ((e.retryable || e.rateLimited) &&
+              t.attempts >= maxTaskAttempts &&
+              !ctx.isCancelled &&
+              _mayGetLink(id)) {
+            return;
+          }
+          rethrow;
+        }
         if (link.isEmpty) return _noLink(id, t.attempts);
       }
       if (_hasProtectedCustomThumb(id)) return;
@@ -353,18 +364,7 @@ class ThumbnailRunner implements TaskRunner {
   /// ends quietly with the row still `pending` for the next sync (`failed`
   /// would block a later link, and a failed task would stay listed).
   void _noLink(String id, int attempts) {
-    final r = withSqliteBusyRetry(
-      () => _conn().select(
-        'SELECT mime_type, created_time, modified_time FROM files WHERE id = ?',
-        [id],
-      ),
-    ).firstOrNull;
-    if (r != null &&
-        mayGetThumbnailLink(
-          r['mime_type'] as String?,
-          r['created_time'] as String?,
-          r['modified_time'] as String?,
-        )) {
+    if (_mayGetLink(id)) {
       if (attempts >= maxTaskAttempts) return;
       throw const TaskError(
         'Drive has not made a thumbnail yet',
@@ -372,6 +372,21 @@ class ThumbnailRunner implements TaskRunner {
       );
     }
     _record(id, 'none', '');
+  }
+
+  bool _mayGetLink(String id) {
+    final r = withSqliteBusyRetry(
+      () => _conn().select(
+        'SELECT mime_type, created_time, modified_time FROM files WHERE id = ?',
+        [id],
+      ),
+    ).firstOrNull;
+    return r != null &&
+        mayGetThumbnailLink(
+          r['mime_type'] as String?,
+          r['created_time'] as String?,
+          r['modified_time'] as String?,
+        );
   }
 
   /// Nothing to abort: each step is short and the run checks for a stop

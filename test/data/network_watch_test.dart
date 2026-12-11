@@ -177,6 +177,49 @@ void main() {
     });
   });
 
+  test('an auth rejection after the refresh wait still shows authError', () {
+    Completer<void>? late; // made inside the fake zone, so microtasks flush
+    _withWatch(refreshToken: () => (late = Completer<void>()).future, (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 2));
+      expect(watch.state, NetworkState.online);
+      late!.completeError(StateError('invalid_grant: revoked'));
+      async.flushMicrotasks();
+      expect(watch.state, NetworkState.authError);
+    });
+  });
+
+  test(
+    'a late rejection from an older probe does not overwrite a newer one',
+    () {
+      Completer<void>? late; // made inside the fake zone, so microtasks flush
+      _withWatch(
+        refreshToken: () => late == null
+            ? (late = Completer<void>()).future
+            : Future<void>.value(),
+        (async, watch, centre, runner, paths, results, probes, _) {
+          paths.add(_vpn);
+          async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 2));
+          paths.add(_wifi);
+          async.elapse(Duration.zero);
+          expect(probes.length, 2);
+          late!.completeError(StateError('invalid_grant: revoked'));
+          async.flushMicrotasks();
+          expect(watch.state, NetworkState.online);
+        },
+      );
+    },
+  );
+
   test('a file that keeps failing on the network while probes succeed ends '
       'failed', () {
     _withWatch((async, watch, centre, runner, paths, results, probes, _) {

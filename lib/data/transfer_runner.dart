@@ -284,9 +284,10 @@ class TransferRunner implements TaskRunner {
       Isolate.run(() => materializeLocalSource(src));
 
   final _progress = <int, TransferProgress>{};
-  // Cancel signals for uploads still preparing: the destination name check
-  // and the cloud placeholder download, either of which can stall.
-  final _preparing = <int, Completer<void>>{};
+  // Cancel signal of each run: Cancel abandons a stalled step (a Drive
+  // lookup, a placeholder download, the move check, a kept job's stop)
+  // instead of holding the task slot until it returns or times out.
+  final _stops = <int, Completer<void>>{};
   final _jobs = <int, RcJob>{};
   final _reattached = <int>{};
   // dst paths of runs in flight. Case- and form-insensitive like the default
@@ -326,6 +327,7 @@ class TransferRunner implements TaskRunner {
 
   @override
   Future<void> run(TaskRecord t, TaskContext ctx) async {
+    final stop = _stops[t.id] = Completer<void>();
     try {
       final client = rc;
       if (_reattached.remove(t.id)) {
@@ -355,14 +357,29 @@ class TransferRunner implements TaskRunner {
       }
       await _runLegacy(lib, t, ctx);
     } finally {
+      if (_stops[t.id] == stop) _stops.remove(t.id);
       _progress.remove(t.id);
       _jobs.remove(t.id);
     }
   }
 
+  /// [work], or `Stopped` as soon as [t]'s run is cancelled; a late result
+  /// or error of [work] is dropped.
+  Future<T> _orStop<T>(TaskRecord t, Future<T> work) {
+    final stop = _stops[t.id];
+    if (stop == null) return work;
+    work.ignore();
+    if (stop.isCompleted) return Future.error(const TaskError('Stopped'));
+    return Future.any([
+      work,
+      stop.future.then<T>((_) => throw const TaskError('Stopped')),
+    ]);
+  }
+
   @override
   Future<void> cancel(TaskRecord t) async {
-    _preparing.remove(t.id)?.complete();
+    final stop = _stops[t.id];
+    if (stop != null && !stop.isCompleted) stop.complete();
     final job = _jobs[t.id];
     if (job != null) {
       await _stop(job);
@@ -479,7 +496,7 @@ class TransferRunner implements TaskRunner {
       a['remote']! as String,
       a['destFolderId']! as String,
     );
-    await _stopStale(t);
+    await _orStop(t, _stopStale(t));
     // A later attempt would find its own earlier upload; IgnoreExisting
     // already keeps that from being overwritten.
     final retry =
@@ -487,47 +504,33 @@ class TransferRunner implements TaskRunner {
         a['resumeUpload'] == true ||
         a['mergeFolder'] == true;
     if (ctx.isCancelled) throw const TaskError('Stopped');
-    // Cancel abandons a stalled step below instead of holding the task slot
-    // until it returns or times out.
-    final stopped = _preparing[t.id] = Completer<void>();
-    try {
-      if (!retry) {
-        final lookup = _stat(client, dstFs, name)..ignore();
-        final Map<String, dynamic> st;
-        try {
-          st = await Future.any([
-            lookup,
-            stopped.future.then((_) => const <String, dynamic>{}),
-          ]);
-        } on RcException catch (e) {
-          throw _rcError(e);
-        }
-        if (ctx.isCancelled) throw const TaskError('Stopped');
-        if (st['item'] != null) {
-          throw TaskError('"$name" already exists in the destination folder');
-        }
-      }
-      if (FileSystemEntity.typeSync(src) == FileSystemEntityType.notFound) {
-        // A move verified and trashed just before the app (and rclone) quit.
-        if (a['moveSource'] == true && t.resume['verified'] == true) return;
-        throw TaskError('"$name" no longer exists on this Mac');
-      }
+    if (!retry) {
+      final Map<String, dynamic> st;
       try {
-        // shortcut: a read stuck in File Provider cannot be interrupted, so
-        // Cancel abandons it (its isolate ends when the read returns).
-        final read = materialize(src)..ignore();
-        await Future.any([read, stopped.future]);
-      } on FileSystemException catch (e) {
-        throw TaskError(
-          'Could not read "$name" on this Mac'
-          '${e.osError == null ? '' : ': ${e.osError!.message}'}',
-          retryable: true,
-        );
+        st = await _orStop(t, _stat(client, dstFs, name));
+      } on RcException catch (e) {
+        throw _rcError(e);
       }
-    } finally {
-      _preparing.remove(t.id);
+      if (st['item'] != null) {
+        throw TaskError('"$name" already exists in the destination folder');
+      }
     }
-    if (ctx.isCancelled) throw const TaskError('Stopped');
+    if (FileSystemEntity.typeSync(src) == FileSystemEntityType.notFound) {
+      // A move verified and trashed just before the app (and rclone) quit.
+      if (a['moveSource'] == true && t.resume['verified'] == true) return;
+      throw TaskError('"$name" no longer exists on this Mac');
+    }
+    try {
+      // shortcut: a read stuck in File Provider cannot be interrupted, so
+      // Cancel abandons it (its isolate ends when the read returns).
+      await _orStop(t, materialize(src));
+    } on FileSystemException catch (e) {
+      throw TaskError(
+        'Could not read "$name" on this Mac'
+        '${e.osError == null ? '' : ': ${e.osError!.message}'}',
+        retryable: true,
+      );
+    }
     final folder = a['op'] == 'uploadFolder';
     await _start(
       client,
@@ -578,9 +581,10 @@ class TransferRunner implements TaskRunner {
         FileSystemEntity.typeSync(src) == FileSystemEntityType.notFound) {
       return;
     }
-    await _checkUploaded(client, t);
+    // Abandoned on Cancel: a late answer then never reaches the trash below.
+    await _orStop(t, _checkUploaded(client, t));
     if (!move) return;
-    if (!await _sameContentOnDrive(client, t)) {
+    if (!await _orStop(t, _sameContentOnDrive(client, t))) {
       AppLogger.instance.warn(
         'TransferRunner',
         'Kept "$src": Drive does not hold the same content for every file',
@@ -760,6 +764,7 @@ class TransferRunner implements TaskRunner {
     required Map<String, Object?> config,
     String? dst,
   }) async {
+    if (ctx.isCancelled) throw const TaskError('Stopped');
     final RcJob job;
     try {
       job = await client.startJob(
@@ -793,16 +798,23 @@ class TransferRunner implements TaskRunner {
     Future<void> Function(String dst) body, {
     bool reusePrevious = false,
   }) async {
-    await _stopStale(t);
-    // Before the name pick, so a retry can reuse its own kept folder.
-    for (final MapEntry<String, RcJob>(key: kept, value: job)
-        in _kept.entries.toList()) {
-      if (await _stop(job) && _kept[kept] == job) {
-        _kept.remove(kept);
-        _claimed.remove(kept);
-        _cleanup(kept);
-      }
-    }
+    await _orStop(t, _stopStale(t));
+    // Before the name pick, so a retry can reuse its own kept folder; all at
+    // once, so several hung jobs cost one wait.
+    await _orStop(
+      t,
+      Future.wait([
+        for (final MapEntry<String, RcJob>(key: kept, value: job)
+            in _kept.entries.toList())
+          _stop(job).then((gone) {
+            if (gone && _kept[kept] == job) {
+              _kept.remove(kept);
+              _claimed.remove(kept);
+              _cleanup(kept);
+            }
+          }),
+      ]),
+    );
     final prev = t.resume['dst'];
     final dst =
         reusePrevious && prev is String && !_claimed.contains(p.join(dir, prev))

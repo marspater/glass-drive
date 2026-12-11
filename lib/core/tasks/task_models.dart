@@ -76,6 +76,10 @@ class TaskRecord {
   DateTime? notBefore;
   String? error;
 
+  /// False when the last failure left nothing for Retry to do. In memory
+  /// only: op tasks, the only ones that clear it, are never persisted.
+  bool canRetry = true;
+
   /// Runner-owned recovery data, such as `{executeId, jobId, group}`.
   Map<String, Object?> resume;
   double? progress;
@@ -93,10 +97,14 @@ class TaskError implements Exception {
     this.retryable = false,
     this.rateLimited = false,
     this.network = false,
+    this.canRetry = true,
   });
 
   final String message;
   final bool retryable;
+
+  /// False when a manual Retry could do no more work; it is not offered.
+  final bool canRetry;
 
   /// A transport failure (VPN drop, no route, timeout). Implies retryable.
   final bool network;

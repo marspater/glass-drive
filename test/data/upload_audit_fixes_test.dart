@@ -14,6 +14,17 @@ import 'package:sqlite3/sqlite3.dart';
 import '../tasks/fakes.dart';
 import 'transfer_runner_test.dart' show FakeRc, waitFor;
 
+const _sub = 'Sub';
+const _folderF1 = 'F1';
+const _trash = 'Trash';
+const _pics = 'pics';
+const _trashE2 = 'trash E2';
+const _restoreE2 = 'restore E2';
+const _operationsList = 'operations/list';
+const _newFolderId = 'NEW1';
+const _listKey = 'list';
+const _restore = 'restore';
+
 void main() {
   late Directory dir;
   late Database db;
@@ -87,15 +98,15 @@ void main() {
   group('U1 mount folder as an upload source', () {
     test('skips the mount, anything in it and anything holding it', () async {
       final mount = p.join(dir.path, 'RcloneDrive');
-      Directory(p.join(mount, 'Sub')).createSync(recursive: true);
+      Directory(p.join(mount, _sub)).createSync(recursive: true);
       final out = await svc.planBatch([
         mount,
-        p.join(mount, 'Sub'),
+        p.join(mount, _sub),
         // The Mac volume is case-insensitive.
-        p.join(dir.path, 'rclonedrive', 'Sub'),
+        p.join(dir.path, 'rclonedrive', _sub),
         dir.path,
         local('ok.mov'),
-      ], 'F1');
+      ], _folderF1);
       expect(out.map((t) => t.args['name']), ['ok.mov']);
       expect(messages, hasLength(4));
       expect(messages.first, contains('RcloneDrive'));
@@ -104,9 +115,9 @@ void main() {
 
   group('U5 refusal walks the parent chain', () {
     test('refuses a folder under a trashed folder', () {
-      expect(svc.refusal('IN'), contains('Trash'));
-      expect(svc.refusal('DEEP'), contains('Trash'));
-      expect(svc.refusal('F1'), isNull);
+      expect(svc.refusal('IN'), contains(_trash));
+      expect(svc.refusal('DEEP'), contains(_trash));
+      expect(svc.refusal(_folderF1), isNull);
     });
 
     test('a parent cycle in the index terminates', () {
@@ -117,8 +128,8 @@ void main() {
   group('U4 failed folder Replace', () {
     Future<TaskRecord> failFolderReplace({bool started = true}) async {
       final t = (await svc.plan(
-        [local('pics', folder: true)],
-        'F1',
+        [local(_pics, folder: true)],
+        _folderF1,
         (c) async => const UploadConflictResolution(
           action: UploadConflictAction.replace,
         ),
@@ -139,39 +150,39 @@ void main() {
 
     void expectRolledBackWithMessage() {
       // Only the replaced original was trashed, never a folder of that name.
-      expect(events, ['trash E2', 'restore E2']);
-      expect(messages.single, allOf(contains('Work/pics'), contains('Trash')));
-      expect(rc.of('operations/list'), isEmpty);
+      expect(events, [_trashE2, _restoreE2]);
+      expect(messages.single, allOf(contains('Work/pics'), contains(_trash)));
+      expect(rc.of(_operationsList), isEmpty);
       expect(svc.pendingRestorationIds, isEmpty);
     }
 
     // Whatever the Drive folder holds, ownership of a same-named folder is
     // unproven: restore the original and leave the cleanup to the user.
     final listings = {
-      'one candidate': [dirItem('pics', 'NEW1')],
-      'two candidates': [dirItem('pics', 'NEW1'), dirItem('pics', 'NEW2')],
+      'one candidate': [dirItem(_pics, _newFolderId)],
+      'two candidates': [dirItem(_pics, _newFolderId), dirItem(_pics, 'NEW2')],
       'a candidate without an id': [
-        {'Name': 'pics', 'IsDir': true},
+        {'Name': _pics, 'IsDir': true},
       ],
     };
     for (final MapEntry(:key, :value) in listings.entries) {
       test('$key: trashes nothing, restores and names the folder', () async {
-        rc.listReply = {'list': value};
+        rc.listReply = {_listKey: value};
         await failFolderReplace();
-        await waitFor(() => events.any((e) => e.startsWith('restore')));
+        await waitFor(() => events.any((e) => e.startsWith(_restore)));
         expectRolledBackWithMessage();
       });
     }
 
     test('a job that never started restores silently', () async {
       rc.listReply = {
-        'list': [dirItem('pics', 'NEW1')],
+        _listKey: [dirItem(_pics, _newFolderId)],
       };
       await failFolderReplace(started: false);
-      await waitFor(() => events.any((e) => e.startsWith('restore')));
-      expect(events, ['trash E2', 'restore E2']);
+      await waitFor(() => events.any((e) => e.startsWith(_restore)));
+      expect(events, [_trashE2, _restoreE2]);
       expect(messages, isEmpty);
-      expect(rc.of('operations/list'), isEmpty);
+      expect(rc.of(_operationsList), isEmpty);
     });
 
     test(
@@ -194,8 +205,8 @@ void main() {
         );
         svc = open();
         final t = (await svc.plan(
-          [local('pics', folder: true)],
-          'F1',
+          [local(_pics, folder: true)],
+          _folderF1,
           (c) async => const UploadConflictResolution(
             action: UploadConflictAction.replace,
           ),
@@ -210,14 +221,14 @@ void main() {
         tasks = TaskCentre(runners: [resumed], store: store);
         svc = open();
         rc.listReply = {
-          'list': [dirItem('pics', 'NEW1')],
+          _listKey: [dirItem(_pics, _newFolderId)],
         };
         await tasks.restore();
         await svc.reconcilePendingReplacements();
         expect(messages.where((m) => m.contains('interrupted')), hasLength(1));
         expect(messages.where((m) => m.contains('incomplete')), hasLength(1));
-        expect(events, ['trash E2', 'restore E2']);
-        expect(rc.of('operations/list'), isEmpty);
+        expect(events, [_trashE2, _restoreE2]);
+        expect(rc.of(_operationsList), isEmpty);
       },
     );
 
@@ -242,7 +253,7 @@ void main() {
       await svc.retryPendingRestorations();
       fail = false;
       await svc.retryPendingRestorations();
-      expect(events, ['trash E2', 'restore E2']);
+      expect(events, [_trashE2, _restoreE2]);
       expect(messages.where((m) => m.contains('incomplete')), hasLength(1));
     });
 
@@ -250,7 +261,7 @@ void main() {
       'a Retry running into the partial does not hold the rollback',
       () async {
         final t = await failFolderReplace();
-        await waitFor(() => events.any((e) => e.startsWith('restore')));
+        await waitFor(() => events.any((e) => e.startsWith(_restore)));
         tasks.retry(t.id);
         await waitFor(
           () => runner.started.where((id) => id == t.id).length == 2,

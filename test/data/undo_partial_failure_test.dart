@@ -18,195 +18,208 @@ class _OpenGate extends DriveRateGate {
   Future<void> acquire({bool write = false}) async {}
 }
 
-/// Undo of a two-file rename where one inverse lands on Drive and the other
-/// is refused: the history must keep both directions usable.
-void main() {
-  late Directory tmp;
-  late FakeDrive drive;
-  late DriveApiClient api;
-  late Database db;
-  late TaskCentre centre;
-  late FileOperationsService svc;
+const _aMp4 = 'a.mp4';
+const _bMp4 = 'b.mp4';
+const _xMp4 = 'x.mp4';
+const _yMp4 = 'y.mp4';
+const _refused = 'insufficientFilePermissions';
 
-  setUp(() {
-    tmp = Directory.systemTemp.createTempSync('dg_undo_partial_');
-    drive = FakeDrive()
-      ..items['a'] = FakeItem(name: 'a.mp4')
-      ..items['b'] = FakeItem(name: 'b.mp4');
-    api = DriveApiClient(
-      tokens: drive.tokens(tmp),
-      gate: _OpenGate(),
-      client: drive.client,
-    );
-    db = openLibraryDatabase(p.join(tmp.path, 'library.db'));
-    ensureLibrarySchema(db);
-    upsertMeta(db, {'root_id': 'root'});
-    upsertFiles(db, [
-      for (final id in ['a', 'b'])
-        {'id': id, 'name': '$id.mp4', 'parent_id': 'root', 'in_my_drive': 1},
-    ]);
-    final runner = FileOpRunner();
-    centre = TaskCentre(runners: [runner]);
-    svc = FileOperationsService(
-      db: db,
-      journal: OperationJournal(db),
-      drive: api,
-      tasks: centre,
-      runner: runner,
-      onIndexChanged: () {},
-      kickSync: () async => true,
-    );
-  });
+late Directory _tmp;
+late FakeDrive _drive;
+late DriveApiClient _api;
+late Database _db;
+late TaskCentre _centre;
+late FileOperationsService _svc;
 
-  tearDown(() {
-    svc.dispose();
-    centre.dispose();
-    api.close();
-    db.close();
-    tmp.deleteSync(recursive: true);
-  });
-
-  /// (Drive name, index name) of a and b; they must always agree.
-  List<String> names() => [
+void _setUp() {
+  _tmp = Directory.systemTemp.createTempSync('dg_undo_partial_');
+  _drive = FakeDrive()
+    ..items['a'] = FakeItem(name: _aMp4)
+    ..items['b'] = FakeItem(name: _bMp4);
+  _api = DriveApiClient(
+    tokens: _drive.tokens(_tmp),
+    gate: _OpenGate(),
+    client: _drive.client,
+  );
+  _db = openLibraryDatabase(p.join(_tmp.path, 'library.db'));
+  ensureLibrarySchema(_db);
+  upsertMeta(_db, {'root_id': 'root'});
+  upsertFiles(_db, [
     for (final id in ['a', 'b'])
-      () {
-        final local =
-            db.select('SELECT name FROM files WHERE id = ?', [
-                  id,
-                ]).single['name']
-                as String;
-        expect(drive.items[id]!.name, local, reason: 'Drive vs index for $id');
-        return local;
-      }(),
-  ];
+      {'id': id, 'name': '$id.mp4', 'parent_id': 'root', 'in_my_drive': 1},
+  ]);
+  final runner = FileOpRunner();
+  _centre = TaskCentre(runners: [runner]);
+  _svc = FileOperationsService(
+    db: _db,
+    journal: OperationJournal(_db),
+    drive: _api,
+    tasks: _centre,
+    runner: runner,
+    onIndexChanged: () {},
+    kickSync: () async => true,
+  );
+}
 
-  Future<void> settle() async {
-    for (var i = 0; i < 50 && svc.pendingIds.isNotEmpty; i++) {
-      await pumpEventQueue();
-    }
-    expect(svc.pendingIds, isEmpty);
+void _tearDown() {
+  _svc.dispose();
+  _centre.dispose();
+  _api.close();
+  _db.close();
+  _tmp.deleteSync(recursive: true);
+}
+
+/// (Drive name, index name) of a and b; they must always agree.
+List<String> _names() => [
+  for (final id in ['a', 'b'])
+    () {
+      final local =
+          _db.select('SELECT name FROM files WHERE id = ?', [id]).single['name']
+              as String;
+      expect(_drive.items[id]!.name, local, reason: 'Drive vs index for $id');
+      return local;
+    }(),
+];
+
+Future<void> _settle() async {
+  for (var i = 0; i < 50 && _svc.pendingIds.isNotEmpty; i++) {
+    await pumpEventQueue();
   }
+  expect(_svc.pendingIds, isEmpty);
+}
 
-  /// Renames both, then undoes with b's inverse refused (it runs first:
-  /// inverses go newest first), so only a is undone.
-  Future<void> partialUndo() async {
-    final r = await svc.renameAll({'a': 'x.mp4', 'b': 'y.mp4'});
-    expect(await r.settled, isTrue);
-    drive.failNext(403, reason: 'insufficientFilePermissions');
-    expect(await svc.undoBatchIfLatest(r.batchId!), isFalse);
-    expect(names(), ['a.mp4', 'y.mp4']);
-  }
+/// Renames both, then undoes with b's inverse refused (it runs first:
+/// inverses go newest first), so only a is undone.
+Future<void> _partialUndo() async {
+  final r = await _svc.renameAll({'a': _xMp4, 'b': _yMp4});
+  expect(await r.settled, isTrue);
+  _drive.failNext(403, reason: _refused);
+  expect(await _svc.undoBatchIfLatest(r.batchId!), isFalse);
+  expect(_names(), [_aMp4, _yMp4]);
+}
 
+void _undoTests() {
   test('a partly failed undo leaves Redo for what it undid', () async {
-    await partialUndo();
-    expect((svc.canUndo, svc.canRedo), (true, true));
+    await _partialUndo();
+    expect((_svc.canUndo, _svc.canRedo), (true, true));
 
-    await svc.redo(); // a only: b was never undone
-    await settle();
-    expect(names(), ['x.mp4', 'y.mp4']);
+    await _svc.redo(); // a only: b was never undone
+    await _settle();
+    expect(_names(), [_xMp4, _yMp4]);
 
-    await svc.undo(); // the redo of a
-    await settle();
-    expect(names(), ['a.mp4', 'y.mp4']);
+    await _svc.undo(); // the redo of a
+    await _settle();
+    expect(_names(), [_aMp4, _yMp4]);
 
-    await svc.undo(); // the rest of the rename: b
-    await settle();
-    expect(names(), ['a.mp4', 'b.mp4']);
-    expect(svc.canUndo, isFalse);
+    await _svc.undo(); // the rest of the rename: b
+    await _settle();
+    expect(_names(), [_aMp4, _bMp4]);
+    expect(_svc.canUndo, isFalse);
 
-    await svc.redo();
-    await settle();
-    await svc.redo();
-    await settle();
-    expect(names(), ['x.mp4', 'y.mp4']);
-    expect(svc.canRedo, isFalse);
+    await _svc.redo();
+    await _settle();
+    await _svc.redo();
+    await _settle();
+    expect(_names(), [_xMp4, _yMp4]);
+    expect(_svc.canRedo, isFalse);
   });
 
   test('retrying a partly failed undo leaves one Redo for both', () async {
-    await partialUndo();
-    await svc.undo(); // b only: a is already undone
-    await settle();
-    expect(names(), ['a.mp4', 'b.mp4']);
-    expect(svc.canUndo, isFalse);
+    await _partialUndo();
+    await _svc.undo(); // b only: a is already undone
+    await _settle();
+    expect(_names(), [_aMp4, _bMp4]);
+    expect(_svc.canUndo, isFalse);
 
-    await svc.redo();
-    await settle();
-    expect(names(), ['x.mp4', 'y.mp4']);
-    expect(svc.canRedo, isFalse, reason: 'no empty Redo left behind');
+    await _svc.redo();
+    await _settle();
+    expect(_names(), [_xMp4, _yMp4]);
+    expect(_svc.canRedo, isFalse, reason: 'no empty Redo left behind');
   });
 
   test('a refused retry keeps the Redo of the earlier partial undo', () async {
-    await partialUndo();
-    drive.failNext(403, reason: 'insufficientFilePermissions');
-    await svc.undo();
-    await settle();
-    expect(names(), ['a.mp4', 'y.mp4']);
-    expect((svc.canUndo, svc.canRedo), (true, true));
+    await _partialUndo();
+    _drive.failNext(403, reason: _refused);
+    await _svc.undo();
+    await _settle();
+    expect(_names(), [_aMp4, _yMp4]);
+    expect((_svc.canUndo, _svc.canRedo), (true, true));
 
-    await svc.redo();
-    await settle();
-    expect(names(), ['x.mp4', 'y.mp4']);
+    await _svc.redo();
+    await _settle();
+    expect(_names(), [_xMp4, _yMp4]);
   });
+}
 
+void _redoTests() {
   test('a partly failed redo leaves Undo for what it redid', () async {
-    final r = await svc.renameAll({'a': 'x.mp4', 'b': 'y.mp4'});
+    final r = await _svc.renameAll({'a': _xMp4, 'b': _yMp4});
     expect(await r.settled, isTrue);
-    await svc.undo();
-    await settle();
-    expect(names(), ['a.mp4', 'b.mp4']);
-    drive.failNext(403, reason: 'insufficientFilePermissions');
-    await svc.redo(); // a refused (newest inverse runs first), b redone
-    await settle();
-    expect(names(), ['a.mp4', 'y.mp4']);
-    expect((svc.canUndo, svc.canRedo), (true, true));
+    await _svc.undo();
+    await _settle();
+    expect(_names(), [_aMp4, _bMp4]);
+    _drive.failNext(403, reason: _refused);
+    await _svc.redo(); // a refused (newest inverse runs first), b redone
+    await _settle();
+    expect(_names(), [_aMp4, _yMp4]);
+    expect((_svc.canUndo, _svc.canRedo), (true, true));
 
-    await svc.redo(); // the rest: a
-    await settle();
-    expect(names(), ['x.mp4', 'y.mp4']);
-    expect(svc.canRedo, isFalse);
-    await svc.undo();
-    await settle();
-    expect(names(), ['a.mp4', 'b.mp4']);
-    expect(svc.canUndo, isFalse);
+    await _svc.redo(); // the rest: a
+    await _settle();
+    expect(_names(), [_xMp4, _yMp4]);
+    expect(_svc.canRedo, isFalse);
+    await _svc.undo();
+    await _settle();
+    expect(_names(), [_aMp4, _bMp4]);
+    expect(_svc.canUndo, isFalse);
   });
 
   test('no empty Redo after the undone item was redone elsewhere', () async {
-    await partialUndo();
-    await svc.redo(); // a back to x
-    await settle();
-    await svc.undo(); // a to a again, through the redo's own entry
-    await settle();
-    drive.failNext(403, reason: 'insufficientFilePermissions');
-    await svc.undo(); // b refused again
-    await settle();
-    expect(names(), ['a.mp4', 'y.mp4']);
+    await _partialUndo();
+    await _svc.redo(); // a back to x
+    await _settle();
+    await _svc.undo(); // a to a again, through the redo's own entry
+    await _settle();
+    _drive.failNext(403, reason: _refused);
+    await _svc.undo(); // b refused again
+    await _settle();
+    expect(_names(), [_aMp4, _yMp4]);
     // One Redo (for a); the refused retry must not add an empty one.
-    await svc.redo();
-    await settle();
-    expect(names(), ['x.mp4', 'y.mp4']);
-    expect(svc.canRedo, isFalse);
+    await _svc.redo();
+    await _settle();
+    expect(_names(), [_xMp4, _yMp4]);
+    expect(_svc.canRedo, isFalse);
   });
 
   test('a failed undo goes back below a change committed meanwhile', () async {
-    drive.items['c'] = FakeItem(name: 'c.mp4');
-    upsertFiles(db, [
+    _drive.items['c'] = FakeItem(name: 'c.mp4');
+    upsertFiles(_db, [
       {'id': 'c', 'name': 'c.mp4', 'parent_id': 'root', 'in_my_drive': 1},
     ]);
-    expect(await (await svc.rename('a', 'x.mp4')).settled, isTrue);
-    expect(await (await svc.rename('b', 'y.mp4')).settled, isTrue);
-    drive.failNext(403, reason: 'insufficientFilePermissions');
-    final undoB = svc.undo(); // refused: b's rename stays owed
-    final undoA = svc.undo();
-    final c = await svc.rename('c', 'z.mp4');
+    expect(await (await _svc.rename('a', _xMp4)).settled, isTrue);
+    expect(await (await _svc.rename('b', _yMp4)).settled, isTrue);
+    _drive.failNext(403, reason: _refused);
+    final undoB = _svc.undo(); // refused: b's rename stays owed
+    final undoA = _svc.undo();
+    final c = await _svc.rename('c', 'z.mp4');
     await Future.wait([undoB, undoA]);
     expect(await c.settled, isTrue);
-    await settle();
-    expect(svc.latestUndoBatchId, c.batchId, reason: 'newest change on top');
+    await _settle();
+    expect(_svc.latestUndoBatchId, c.batchId, reason: 'newest change on top');
 
-    await svc.undo(); // c
-    await settle();
-    await svc.undo(); // b, retried
-    await settle();
-    expect(drive.items['b']!.name, 'b.mp4');
+    await _svc.undo(); // c
+    await _settle();
+    await _svc.undo(); // b, retried
+    await _settle();
+    expect(_drive.items['b']!.name, _bMp4);
   });
+}
+
+/// Undo of a two-file rename where one inverse lands on Drive and the other
+/// is refused: the history must keep both directions usable.
+void main() {
+  setUp(_setUp);
+  tearDown(_tearDown);
+  _undoTests();
+  _redoTests();
 }

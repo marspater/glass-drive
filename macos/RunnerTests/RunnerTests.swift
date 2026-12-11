@@ -9,6 +9,12 @@ import Testing
 import UniformTypeIdentifiers
 @preconcurrency @testable import Glass_Drive
 
+private let playerTestAppURL = URL(fileURLWithPath: "/Applications/IINA.app")
+
+private func playerTestFile(_ name: String) -> URL {
+  FileManager.default.temporaryDirectory.appendingPathComponent(name)
+}
+
 // Some tests block their thread; in parallel they starve each other on small CI runners.
 @Suite(.serialized) struct RunnerTests {
 
@@ -1071,7 +1077,7 @@ import UniformTypeIdentifiers
   }
 
   @Test func playerOpenCoordinatorKeepsQueueBusyUntilTimedOutOpenReturns() async {
-    let iinaURL = URL(fileURLWithPath: "/Applications/IINA.app")
+    let iinaURL = playerTestAppURL
     let lock = NSLock()
     var calls: [String] = []
     var firstCompletion: ((Bool) -> Void)?
@@ -1080,6 +1086,7 @@ import UniformTypeIdentifiers
       warmSettleDelay: 0.0,
       coldLaunchSettleDelay: 0.0,
       openTimeout: 0.1,
+      hardCap: 60,  // far off, so only the first open's completion can release the queue
       isApplicationRunning: { _ in true },
       openHandler: { urls, _, completion in
         lock.lock()
@@ -1091,11 +1098,12 @@ import UniformTypeIdentifiers
       }
     )
     let first = await withCheckedContinuation { continuation in
-      coordinator.enqueue(fileURL: URL(fileURLWithPath: "/tmp/a.mp4"), appURL: iinaURL) { continuation.resume(returning: $0) }
+      coordinator.enqueue(fileURL: playerTestFile("a.mp4"), appURL: iinaURL) { continuation.resume(returning: $0) }
     }
     #expect(!first)
-    coordinator.enqueue(fileURL: URL(fileURLWithPath: "/tmp/b.mp4"), appURL: iinaURL) { _ in }
-    // Under the hard finish at openTimeout * 5 (0.5 s) so the queue is still held.
+    coordinator.enqueue(fileURL: playerTestFile("b.mp4"), appURL: iinaURL) { _ in
+      // The queued open is never awaited here; its result is not checked.
+    }
     try? await Task.sleep(nanoseconds: 200_000_000)
     lock.lock()
     #expect(calls == ["a.mp4"])
@@ -1110,6 +1118,40 @@ import UniformTypeIdentifiers
       if n >= 2 { break }
       try? await Task.sleep(nanoseconds: 20_000_000)
     }
+    lock.lock()
+    #expect(calls == ["a.mp4", "b.mp4"])
+    lock.unlock()
+    coordinator.dispose()
+  }
+
+  @Test func playerOpenCoordinatorHardCapReleasesQueueWhenOpenNeverReturns() async {
+    let iinaURL = playerTestAppURL
+    let lock = NSLock()
+    var calls: [String] = []
+    let coordinator = PlayerOpenCoordinator(
+      coalesceDelay: 0.0,
+      warmSettleDelay: 0.0,
+      coldLaunchSettleDelay: 0.0,
+      openTimeout: 0.05,
+      hardCap: 0.2,
+      isApplicationRunning: { _ in true },
+      openHandler: { urls, _, completion in
+        lock.lock()
+        calls.append(urls[0].lastPathComponent)
+        let isFirst = calls.count == 1
+        lock.unlock()
+        // The first open never reports back.
+        if !isFirst { completion(true) }
+      }
+    )
+    let first = await withCheckedContinuation { continuation in
+      coordinator.enqueue(fileURL: playerTestFile("a.mp4"), appURL: iinaURL) { continuation.resume(returning: $0) }
+    }
+    #expect(!first)
+    let second = await withCheckedContinuation { continuation in
+      coordinator.enqueue(fileURL: playerTestFile("b.mp4"), appURL: iinaURL) { continuation.resume(returning: $0) }
+    }
+    #expect(second)
     lock.lock()
     #expect(calls == ["a.mp4", "b.mp4"])
     lock.unlock()

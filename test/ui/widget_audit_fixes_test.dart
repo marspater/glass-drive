@@ -15,6 +15,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'fakes.dart';
 
+const _mp4Mime = 'video/mp4';
+const _rootId = 'root';
+const _moveToConfirmKey = 'move_to_confirm';
+const _fixThumbnail = 'Fix Thumbnail';
+
 ThemeData _theme() => DriveGlassTheme.build(
   brightness: Brightness.dark,
   accentColor: const Color(0xFF007AFF),
@@ -25,7 +30,7 @@ Widget _host(Widget child) => MaterialApp(
   home: Scaffold(body: child),
 );
 
-DriveFile _file(String id, String mime, {String parent = 'root'}) => DriveFile(
+DriveFile _file(String id, String mime, {String parent = _rootId}) => DriveFile(
   id: id,
   name: '$id.${mime.split('/').last}',
   parentId: parent,
@@ -164,13 +169,13 @@ void main() {
 
     await tester.tap(find.byKey(const Key('move_to_node_folder_trips')));
     await tester.pump();
-    await tester.tap(find.byKey(const Key('move_to_confirm')));
+    await tester.tap(find.byKey(const Key(_moveToConfirmKey)));
     await tester.pumpAndSettle();
     expect(ops.calls.where((e) => e.startsWith('move')), isEmpty);
 
     await tester.tap(find.byKey(const Key('move_to_node_root')));
     await tester.pump();
-    await tester.tap(find.byKey(const Key('move_to_confirm')));
+    await tester.tap(find.byKey(const Key(_moveToConfirmKey)));
     await tester.pumpAndSettle();
     expect(ops.calls.last, 'move folder_kyoto root');
   });
@@ -186,11 +191,11 @@ void main() {
         MoveToSheet(
           hostBridge: h,
           root: const FolderNode(
-            id: 'root',
+            id: _rootId,
             name: 'My Drive',
             children: <FolderNode>[FolderNode(id: 'a', name: 'A')],
           ),
-          parentFolderIds: const <String?>{'a', 'root'},
+          parentFolderIds: const <String?>{'a', _rootId},
           onMove: moved.add,
           onCancel: () {},
         ),
@@ -198,7 +203,7 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('move_to_node_a')));
     await tester.pump();
-    await tester.tap(find.byKey(const Key('move_to_confirm')));
+    await tester.tap(find.byKey(const Key(_moveToConfirmKey)));
     expect(moved, <String>['a']);
   });
 
@@ -396,10 +401,10 @@ void main() {
     testWidgets('labels the videos, not every selected file', (tester) async {
       final titles = await menuTitles(
         tester,
-        file: _file('v', 'video/mp4'),
+        file: _file('v', _mp4Mime),
         selectedVideoCount: 1,
       );
-      expect(titles, contains('Fix Thumbnail'));
+      expect(titles, contains(_fixThumbnail));
       expect(titles.any((t) => t.startsWith('Fix Thumbnails')), isFalse);
     });
 
@@ -409,15 +414,32 @@ void main() {
         file: _file('d', 'application/pdf'),
         selectedVideoCount: 0,
       );
-      expect(titles.any((t) => t.startsWith('Fix Thumbnail')), isFalse);
+      expect(titles.any((t) => t.startsWith(_fixThumbnail)), isFalse);
     });
   });
 
+  testWidgets('the first right-click on an unselected list row offers Fix '
+      'Thumbnail', (tester) async {
+    await pumpShell(tester);
+    c.setViewMode(GalleryViewMode.list);
+    await tester.pumpAndSettle();
+    expect(c.selection.ids, isEmpty);
+    await tester.tap(
+      find.byKey(const Key('list_row_vid_root_4k')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    final titles = <String>[
+      for (final e in host.contextMenuCalls.last.items) e.title,
+    ];
+    expect(titles, contains(_fixThumbnail));
+  });
+
   testWidgets('Cleanup counts only confirmed duplicate groups', (tester) async {
-    final a = _file('a', 'video/mp4');
-    final b = _file('b', 'video/mp4');
-    final p = _file('p', 'video/mp4');
-    final q = _file('q', 'video/mp4');
+    final a = _file('a', _mp4Mime);
+    final b = _file('b', _mp4Mime);
+    final p = _file('p', _mp4Mime);
+    final q = _file('q', _mp4Mime);
     final dups = DuplicateScanResult(
       groups: <DuplicateGroup>[
         DuplicateGroup(

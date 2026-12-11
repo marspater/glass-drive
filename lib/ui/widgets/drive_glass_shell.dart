@@ -2572,7 +2572,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
           selected: selection.contains(file.id),
           selectedCount: controller.browser.selectedFileCount,
           selectedItemCount: selection.length,
-          selectedVideoCount: selectedVideoCount,
+          // Live: a right-click selects the row just before the spec is built.
+          selectedVideoCount: controller.browser.selectedVideoCount,
           hostBridge: hostBridge,
           onSelect: () => selection.click(file.id),
           onLoadOpenWithApps: () =>

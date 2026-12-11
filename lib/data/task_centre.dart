@@ -436,7 +436,8 @@ class TaskCentre extends ChangeNotifier {
       ..state = TaskState.queued
       ..attempts = 0
       ..notBefore = null
-      ..error = null;
+      ..error = null
+      ..canRetry = true;
     _queues[t.cls]!.add(t);
     _persist(t);
     _changed();
@@ -577,6 +578,7 @@ class TaskCentre extends ChangeNotifier {
         _persist(t);
         _queues[t.cls]!.add(t);
       } else {
+        t.canRetry = f.canRetry;
         _finish(t, TaskState.failed, f.message);
         if (f.network) _networkFailed.add(t.id);
       }

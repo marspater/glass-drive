@@ -5,6 +5,11 @@ import 'package:drive_glass/data/library_database.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+const _dirName = 'dir';
+
+// Drive's checksum of the fixture bytes; the real probe needs macOS's /sbin/md5.
+String? _driveChecksum(String path) => 'c4b225676e9b7649158450d0af65e642';
+
 void main() {
   late Directory tmp;
   late String dbPath;
@@ -15,15 +20,15 @@ void main() {
     dbPath = p.join(tmp.path, 'library.db');
     mountDir = p.join(tmp.path, 'mount');
     Directory(p.join(tmp.path, 'thumbs')).createSync();
-    Directory(p.join(mountDir, 'dir')).createSync(recursive: true);
+    Directory(p.join(mountDir, _dirName)).createSync(recursive: true);
   });
   tearDown(() => tmp.deleteSync(recursive: true));
 
   test('a Finder duplicate in the same folder does not take over the row '
       'of a file that is still there', () async {
     final bytes = List<int>.filled(64, 7);
-    File(p.join(mountDir, 'dir', 'a.mp4')).writeAsBytesSync(bytes);
-    final copy = File(p.join(mountDir, 'dir', 'a copy.mp4'))
+    File(p.join(mountDir, _dirName, 'a.mp4')).writeAsBytesSync(bytes);
+    final copy = File(p.join(mountDir, _dirName, 'a copy.mp4'))
       ..writeAsBytesSync(bytes);
 
     final db = openLibraryDatabase(dbPath);
@@ -48,6 +53,7 @@ void main() {
       dbPath: dbPath,
       thumbsDirPath: p.join(tmp.path, 'thumbs'),
       mountDirPath: mountDir,
+      localDigest: _driveChecksum,
     );
     await service.initialize();
     addTearDown(service.dispose);

@@ -9,6 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import '../tasks/fakes.dart' show FakeRunner;
 import 'fakes.dart';
 
+const _aMp4 = 'a.mp4';
+const _notSettled = 'the run has not settled';
+
 /// Takes [stopGate] to let go of a job, as rclone's `job/stop` can.
 class _SlowStopRunner extends FakeRunner {
   _SlowStopRunner() : super(TransferRunner.uploadKind);
@@ -64,7 +67,7 @@ void main() {
     tester,
   ) async {
     await start(tester, FakeRunner(TransferRunner.uploadKind));
-    final t = upload('a.mp4');
+    final t = upload(_aMp4);
     await tester.pump();
     expect(t.state, TaskState.running);
 
@@ -101,7 +104,7 @@ void main() {
       'resumes them', (tester) async {
     await start(tester, FakeRunner(TransferRunner.uploadKind));
     centre.pauseQueue(); // nothing runs, so nothing blocks the eject
-    final waiting = <TaskRecord>[upload('a.mp4'), upload('b.mp4')];
+    final waiting = <TaskRecord>[upload(_aMp4), upload('b.mp4')];
     final mine = upload('mine.mp4');
     centre.pause(mine.id);
     await tester.pump();
@@ -122,14 +125,14 @@ void main() {
   ) async {
     final runner = _SlowStopRunner();
     await start(tester, runner);
-    final t = upload('a.mp4');
+    final t = upload(_aMp4);
     await tester.pump();
     expect(t.state, TaskState.running);
 
     final restart = c.app.startOrRestartMount();
     await tester.pump();
     await tester.pump();
-    expect(mount.startOrRestartCalls, 0, reason: 'the run has not settled');
+    expect(mount.startOrRestartCalls, 0, reason: _notSettled);
 
     runner.stopGate.complete();
     await restart;
@@ -144,7 +147,7 @@ void main() {
   ) async {
     final runner = _SlowStopRunner();
     await start(tester, runner);
-    final t = upload('a.mp4');
+    final t = upload(_aMp4);
     await tester.pump();
 
     final apply = c.applyBackendSettingsAndRemount(
@@ -153,7 +156,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(mount.appliedSettings, hasLength(1));
-    expect(mount.remountsProceeded, 0, reason: 'the run has not settled');
+    expect(mount.remountsProceeded, 0, reason: _notSettled);
 
     runner.stopGate.complete();
     await apply;
@@ -227,7 +230,7 @@ void main() {
   ) async {
     final runner = _SlowStopRunner();
     await start(tester, runner);
-    final t = upload('a.mp4');
+    final t = upload(_aMp4);
     await tester.pump();
     centre.pause(t.id); // still settling: its job has not stopped yet
 
@@ -238,7 +241,7 @@ void main() {
     final restart = c.app.startOrRestartMount();
     await tester.pump();
     await tester.pump();
-    expect(mount.startOrRestartCalls, 0, reason: 'the run has not settled');
+    expect(mount.startOrRestartCalls, 0, reason: _notSettled);
 
     runner.stopGate.complete();
     await restart;
@@ -251,7 +254,7 @@ void main() {
       'restart', (tester) async {
     final runner = _SlowStopRunner();
     await start(tester, runner);
-    final t = upload('a.mp4');
+    final t = upload(_aMp4);
     await tester.pump();
     mount.restartGate = Completer<void>();
 

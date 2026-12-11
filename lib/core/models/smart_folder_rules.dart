@@ -298,6 +298,7 @@ String parentRelPath(String relPath) {
   return i < 0 ? '' : relPath.substring(0, i);
 }
 
+const _nameColumn = 'f.name';
 const _maxDim = 'MAX(COALESCE(f.width, 0), COALESCE(f.height, 0))';
 const _minDim = 'MIN(COALESCE(f.width, 0), COALESCE(f.height, 0))';
 const _resolutionTierSql =
@@ -434,7 +435,7 @@ class SmartFolderSqlCompiler {
 
     switch (rule.field) {
       case SmartRuleField.name:
-        return _compileTextExpr('f.name', rule.operator, raw, args);
+        return _compileTextExpr(_nameColumn, rule.operator, raw, args);
       case SmartRuleField.path:
         if (rule.operator == SmartRuleOperator.isEmpty) {
           // A root-level file, not one outside My Drive (which has no path).
@@ -444,16 +445,7 @@ class SmartFolderSqlCompiler {
       case SmartRuleField.mimeType:
         return _compileMimeRule(rule.operator, lower, args);
       case SmartRuleField.extension:
-        final ext = lower.replaceFirst(RegExp(r'^\.'), '');
-        if (ext.isEmpty) return null;
-        final pat = '%.${escapeSqlLike(ext)}';
-        if (rule.operator == SmartRuleOperator.notEquals ||
-            rule.operator == SmartRuleOperator.notContains) {
-          args.add(pat);
-          return "${sqlFold('f.name')} NOT LIKE ? ESCAPE '\\'";
-        }
-        args.add(pat);
-        return "${sqlFold('f.name')} LIKE ? ESCAPE '\\'";
+        return _compileExtensionRule(rule.operator, lower, args);
       case SmartRuleField.sizeBytes:
         final size = _parseSizeBytes(raw);
         if (size == null) return null;
@@ -522,6 +514,22 @@ class SmartFolderSqlCompiler {
         return _compileBoolExpr('f.in_my_drive', rule.operator, lower) ??
             'f.in_my_drive = 1';
     }
+  }
+
+  static String? _compileExtensionRule(
+    SmartRuleOperator op,
+    String lower,
+    List<Object?> args,
+  ) {
+    final ext = lower.replaceFirst(RegExp(r'^\.'), '');
+    if (ext.isEmpty) return null;
+    final pat = '%.${escapeSqlLike(ext)}';
+    args.add(pat);
+    if (op == SmartRuleOperator.notEquals ||
+        op == SmartRuleOperator.notContains) {
+      return "${sqlFold(_nameColumn)} NOT LIKE ? ESCAPE '\\'";
+    }
+    return "${sqlFold(_nameColumn)} LIKE ? ESCAPE '\\'";
   }
 
   static String? _compileTextExpr(
@@ -856,13 +864,16 @@ bool? _evalRule(
           lower != 'hd' &&
           (rule.operator == SmartRuleOperator.equals ||
               rule.operator == SmartRuleOperator.notEquals);
-      final matched = level != null
-          ? (exact ? tier == level : tier >= level)
-          : switch (lower) {
-              'portrait' || 'vertical' => file.isPortrait,
-              'landscape' => file.width >= file.height && file.width > 0,
-              _ => null,
-            };
+      final bool? matched;
+      if (level == null) {
+        matched = switch (lower) {
+          'portrait' || 'vertical' => file.isPortrait,
+          'landscape' => file.width >= file.height && file.width > 0,
+          _ => null,
+        };
+      } else {
+        matched = exact ? tier == level : tier >= level;
+      }
       if (matched != null) {
         final neg =
             rule.operator == SmartRuleOperator.notEquals ||
@@ -1047,7 +1058,7 @@ int _decimals(String digits) {
     _ => 1,
   };
   final bytes = numVal * mult;
-  final half = math.max(mult * 0.5 / math.pow(10, _decimals(match[1]!)), 0.5);
+  final half = mult * 0.5 / math.pow(10, _decimals(match[1]!));
   if (!(bytes + half).isFinite || bytes + half >= _maxInt.toDouble()) {
     return null;
   }
@@ -1063,28 +1074,30 @@ const _maxDurationMs = _maxInt;
 // One second of headroom so the clock forms' range end cannot overflow.
 const _maxDurationSeconds = _maxDurationMs ~/ 1000 - 1;
 
+/// The h:mm:ss, or m:ss with two parts, form; null when it would overflow.
+(int, _Range)? _parseClockMs(RegExpMatch clock) {
+  final a = int.tryParse(clock[1]!);
+  final b = int.tryParse(clock[2]!);
+  if (a == null || b == null) return null;
+  final cRaw = clock[3];
+  final int ms;
+  if (cRaw == null) {
+    if (a > (_maxDurationSeconds - b) ~/ 60) return null;
+    ms = (a * 60 + b) * 1000;
+  } else {
+    final c = int.tryParse(cRaw);
+    if (c == null || a > (_maxDurationSeconds - b * 60 - c) ~/ 3600) {
+      return null;
+    }
+    ms = ((a * 60 + b) * 60 + c) * 1000;
+  }
+  return (ms, (lo: ms, hi: ms + 1000));
+}
+
 /// Milliseconds, and the whole typed unit from there ("10m": 10:00–10:59).
 (int, _Range)? _parseDurationMs(String raw) {
-  // h:mm:ss, or m:ss with two parts.
   final clock = _clockRegex.firstMatch(raw);
-  if (clock != null) {
-    final a = int.tryParse(clock[1]!);
-    final b = int.tryParse(clock[2]!);
-    if (a == null || b == null) return null;
-    final cRaw = clock[3];
-    final int ms;
-    if (cRaw == null) {
-      if (a > (_maxDurationSeconds - b) ~/ 60) return null;
-      ms = (a * 60 + b) * 1000;
-    } else {
-      final c = int.tryParse(cRaw);
-      if (c == null || a > (_maxDurationSeconds - b * 60 - c) ~/ 3600) {
-        return null;
-      }
-      ms = ((a * 60 + b) * 60 + c) * 1000;
-    }
-    return (ms, (lo: ms, hi: ms + 1000));
-  }
+  if (clock != null) return _parseClockMs(clock);
   final match = RegExp(
     r'^\s*(\d+(?:\.\d+)?)\s*(ms|s|m|h)?\s*$',
     caseSensitive: false,
@@ -1100,9 +1113,11 @@ const _maxDurationSeconds = _maxDurationMs ~/ 1000 - 1;
     _ => 1,
   };
   final ms = numVal * mult;
-  final step = math.max(mult / math.pow(10, _decimals(match[1]!)), 1);
+  final step = mult / math.pow(10, _decimals(match[1]!));
   if (!(ms + step).isFinite || ms + step >= _maxDurationMs.toDouble()) {
     return null;
   }
-  return (ms.round(), (lo: ms.round(), hi: (ms + step).round()));
+  // The epsilon absorbs float noise (1.1 * 1000), so whole values stay whole.
+  int ceil(double x) => (x - 1e-6).ceil();
+  return (ms.round(), (lo: ceil(ms), hi: ceil(ms + step)));
 }

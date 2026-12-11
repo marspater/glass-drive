@@ -275,6 +275,7 @@ final class PlayerOpenCoordinator {
   private let warmSettleDelay: TimeInterval
   private let coldLaunchSettleDelay: TimeInterval
   private let openTimeout: TimeInterval
+  private let hardCap: TimeInterval
   private let isApplicationRunning: RunningCheck
   private let openHandler: OpenHandler
 
@@ -288,6 +289,7 @@ final class PlayerOpenCoordinator {
     warmSettleDelay: TimeInterval = 0.15,
     coldLaunchSettleDelay: TimeInterval = 0.6,
     openTimeout: TimeInterval = 10.0,
+    hardCap: TimeInterval? = nil,
     isApplicationRunning: @escaping RunningCheck = PlayerOpenCoordinator.defaultIsApplicationRunning,
     openHandler: @escaping OpenHandler = PlayerOpenCoordinator.defaultOpen
   ) {
@@ -295,6 +297,7 @@ final class PlayerOpenCoordinator {
     self.warmSettleDelay = max(0, warmSettleDelay)
     self.coldLaunchSettleDelay = max(0, coldLaunchSettleDelay)
     self.openTimeout = max(0.05, openTimeout)
+    self.hardCap = hardCap ?? self.openTimeout * 5
     self.isApplicationRunning = isApplicationRunning
     self.openHandler = openHandler
   }
@@ -413,11 +416,7 @@ final class PlayerOpenCoordinator {
         completed = true
         stateLock.unlock()
         if already { return }
-        DispatchQueue.main.async {
-          for request in batch {
-            request.completion(success)
-          }
-        }
+        Self.deliver(batch, success: success)
       }
 
       let finishBatch: (Bool) -> Void = { [weak self] success in
@@ -437,38 +436,24 @@ final class PlayerOpenCoordinator {
 
         guard let self = self else { return }
         let settleDelay = (!success || (wasRunning && !late)) ? self.warmSettleDelay : self.coldLaunchSettleDelay
-        let finishProcessing = { [weak self] in
-          guard let self = self else { return }
-          self.lock.lock()
-          self.isProcessing = false
-          let hasMore = !self.pending.isEmpty && !self.isDisposed
-          self.lock.unlock()
-          if hasMore {
-            self.drainNextBatch()
-          }
-        }
-        if settleDelay > 0 {
-          self.queue.asyncAfter(deadline: .now() + settleDelay, execute: finishProcessing)
-        } else {
-          self.queue.async(execute: finishProcessing)
-        }
+        self.scheduleFinishProcessing(after: settleDelay)
       }
 
+      // Hard cap (~AppleEvent timeout) so a handler that never returns cannot wedge the queue.
+      let hard = DispatchWorkItem { finishBatch(false) }
       let timer = DispatchWorkItem {
         NSLog(
           "Glass Drive: openInPlayer timed out after %.1fs for %@",
           self.openTimeout,
           appURL?.path ?? "default handler"
         )
-        // Hard cap (~AppleEvent timeout) so a handler that never returns cannot wedge the queue.
-        let hard = DispatchWorkItem { finishBatch(false) }
         stateLock.lock()
         timedOut = true
         let armHard = !finished
         if armHard { timeoutWorkItem = hard }
         stateLock.unlock()
         complete(false)
-        if armHard { self.queue.asyncAfter(deadline: .now() + self.openTimeout * 5, execute: hard) }
+        if armHard { self.queue.asyncAfter(deadline: .now() + self.hardCap, execute: hard) }
       }
       stateLock.lock()
       if !finished {
@@ -480,6 +465,32 @@ final class PlayerOpenCoordinator {
       self.openHandler(uniqueURLs, appURL) { success in
         finishBatch(success)
       }
+    }
+  }
+
+  private static func deliver(_ batch: [PendingRequest], success: Bool) {
+    DispatchQueue.main.async {
+      for request in batch {
+        request.completion(success)
+      }
+    }
+  }
+
+  private func scheduleFinishProcessing(after settleDelay: TimeInterval) {
+    let finishProcessing = { [weak self] in
+      guard let self = self else { return }
+      self.lock.lock()
+      self.isProcessing = false
+      let hasMore = !self.pending.isEmpty && !self.isDisposed
+      self.lock.unlock()
+      if hasMore {
+        self.drainNextBatch()
+      }
+    }
+    if settleDelay > 0 {
+      queue.asyncAfter(deadline: .now() + settleDelay, execute: finishProcessing)
+    } else {
+      queue.async(execute: finishProcessing)
     }
   }
 

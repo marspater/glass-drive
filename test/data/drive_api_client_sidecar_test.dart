@@ -12,6 +12,10 @@ import 'package:path/path.dart' as p;
 
 import 'fake_drive.dart';
 
+const _p2 = 'p2';
+const _dsStore = '.DS_Store';
+const _dsKey = 'ds';
+
 /// Cleanup lists a folder holding only Finder side files as empty (sync does
 /// not index them); Drive must agree, or the cleanup is refused.
 void main() {
@@ -22,7 +26,7 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('dg_sidecar_');
     drive = FakeDrive()
-      ..items['p2'] = FakeItem(
+      ..items[_p2] = FakeItem(
         name: 'P2',
         mimeType: 'application/vnd.google-apps.folder',
       );
@@ -53,43 +57,43 @@ void main() {
   tearDown(() => tmp.deleteSync(recursive: true));
 
   test('a folder holding only side files is empty', () async {
-    drive.items['ds'] = FakeItem(name: '.DS_Store', parents: ['p2']);
-    drive.items['ad'] = FakeItem(name: '._clip.mp4', parents: ['p2']);
-    expect(await api.isFolderEmpty('p2'), isTrue);
+    drive.items[_dsKey] = FakeItem(name: _dsStore, parents: [_p2]);
+    drive.items['ad'] = FakeItem(name: '._clip.mp4', parents: [_p2]);
+    expect(await api.isFolderEmpty(_p2), isTrue);
   });
 
   test('a real child after side files is still found', () async {
-    drive.items['ds'] = FakeItem(name: '.DS_Store', parents: ['p2']);
-    drive.items['ad'] = FakeItem(name: '._clip.mp4', parents: ['p2']);
-    drive.items['real'] = FakeItem(name: 'clip.mp4', parents: ['p2']);
-    expect(await api.isFolderEmpty('p2'), isFalse);
+    drive.items[_dsKey] = FakeItem(name: _dsStore, parents: [_p2]);
+    drive.items['ad'] = FakeItem(name: '._clip.mp4', parents: [_p2]);
+    drive.items['real'] = FakeItem(name: 'clip.mp4', parents: [_p2]);
+    expect(await api.isFolderEmpty(_p2), isFalse);
   });
 
   test('a folder named like a side file is a real child', () async {
     drive.items['dsdir'] = FakeItem(
-      name: '.DS_Store',
-      parents: ['p2'],
+      name: _dsStore,
+      parents: [_p2],
       mimeType: 'application/vnd.google-apps.folder',
     );
-    expect(await api.isFolderEmpty('p2'), isFalse);
+    expect(await api.isFolderEmpty(_p2), isFalse);
   });
 
   test('the cleanup trash goes through with a side file inside', () async {
-    drive.items['ds'] = FakeItem(name: '.DS_Store', parents: ['p2']);
+    drive.items[_dsKey] = FakeItem(name: _dsStore, parents: [_p2]);
     final db = openLibraryDatabase(p.join(tmp.path, 'library.db'));
     addTearDown(db.close);
     ensureLibrarySchema(db);
     upsertFolders(db, [
-      {'id': 'p2', 'name': 'P2'},
+      {'id': _p2, 'name': 'P2'},
     ]);
     final j = OperationJournal(db);
     final id = j.record(
       OpKind.trash,
-      'p2',
+      _p2,
       before: {'trashed': 0},
       after: {'trashed': 1, 'requireEmptyFolder': true},
     );
     expect(await j.execute(id, api.execute), OpState.done);
-    expect(drive.items['p2']!.trashed, isTrue);
+    expect(drive.items[_p2]!.trashed, isTrue);
   });
 }

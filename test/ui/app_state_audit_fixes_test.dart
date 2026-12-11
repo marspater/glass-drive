@@ -12,6 +12,10 @@ import 'package:path/path.dart' as p;
 import '../tasks/fakes.dart' show FakeRunner;
 import 'fakes.dart';
 
+const _busyId = 'busy';
+const _studioId = 'folder_studio';
+const _busyName = 'Now Busy';
+
 /// Drive answers per folder; unlisted folders are empty.
 class _CheckingDrive extends FakeShareDrive {
   final Set<String> notEmpty = <String>{};
@@ -114,7 +118,7 @@ void main() {
     tester,
   ) async {
     await start(tester);
-    c.navigateToFolder('folder_studio');
+    c.navigateToFolder(_studioId);
     await tester.pump();
     final mountDir = lib.mountDirPath;
     host.pasteboardFiles = <String>[
@@ -146,7 +150,7 @@ void main() {
     c.navigateToFolder('gone_folder');
     await tester.pump();
     expect(c.app.newFolderRefusal, isNotNull);
-    c.navigateToFolder('folder_studio');
+    c.navigateToFolder(_studioId);
     await tester.pump();
     expect(c.app.newFolderRefusal, isNull);
   });
@@ -189,18 +193,18 @@ void main() {
     c.app.selectWorkspaceSection(WorkspaceSection.cleanup);
     lib.cleanupOverride = _report(<DriveFolder>[
       _folder('e1', 'Empty One'),
-      _folder('busy', 'Now Busy'),
+      _folder(_busyId, _busyName),
     ]);
     await c.app.loadCleanupAssistant();
-    drive.notEmpty.add('busy');
+    drive.notEmpty.add(_busyId);
     final after = lib.cleanupOverride = _report(<DriveFolder>[
-      _folder('busy', 'Now Busy'),
+      _folder(_busyId, _busyName),
     ]);
 
-    await c.app.trashEmptyFolders(<String>['e1', 'busy']);
+    await c.app.trashEmptyFolders(<String>['e1', _busyId]);
     await tester.pump();
     expect(ops.calls, contains('trash e1'));
-    expect(toasts().any((m) => m.contains('Now Busy')), isTrue);
+    expect(toasts().any((m) => m.contains(_busyName)), isTrue);
     expect(c.app.cleanupReport, same(after));
   });
 
@@ -218,7 +222,7 @@ void main() {
       const BrowserTabState(
         id: 'tab_7',
         title: 'Studio',
-        query: FileQuery(folderId: 'folder_studio'),
+        query: FileQuery(folderId: _studioId),
       ),
     ], 0);
     build(library: FakeDriveLibraryService(initialTabsSessionJson: seeded));

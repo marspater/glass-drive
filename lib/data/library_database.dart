@@ -2014,7 +2014,7 @@ typedef _DbWorkerReply = ({int id, Object? result, Object? error});
 /// non-blocking [initialize], [getFolderTree], and [queryFiles] calls.
 class LibraryDbWorker {
   LibraryDbWorker._(this._isolate, this._workerPort, this._responses) {
-    _responses.listen(_handleResponse);
+    _responses.listen(_handleResponse, onDone: _responsesDone.complete);
   }
 
   final Isolate _isolate;
@@ -2022,6 +2022,7 @@ class LibraryDbWorker {
   final ReceivePort _responses;
   final _pending = <int, Completer<Object?>>{};
   int _nextId = 0;
+  final _responsesDone = Completer<void>();
   bool _closed = false;
 
   static Future<LibraryDbWorker> spawn({
@@ -2065,6 +2066,9 @@ class LibraryDbWorker {
   @visibleForTesting
   void killForTest() => _isolate.kill(priority: Isolate.immediate);
 
+  @visibleForTesting
+  Future<void> get responsesClosedForTest => _responsesDone.future;
+
   void _handleResponse(Object? message) {
     // The worker exited: fail every pending request instead of hanging it.
     if (message == null) {
@@ -2073,6 +2077,7 @@ class LibraryDbWorker {
       }
       _pending.clear();
       _closed = true;
+      _responses.close(); // close() returns early now, so it never gets here
       return;
     }
     if (message is! ({int id, Object? result, Object? error})) return;

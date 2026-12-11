@@ -374,6 +374,7 @@ class UploadService {
   }
 
   static const _pendingMetaKey = 'upload_replace_pending';
+  static const _resolveWait = Duration(seconds: 5);
 
   final Database _db;
   final TaskCentre _tasks;
@@ -398,6 +399,11 @@ class UploadService {
   bool _planLocked = false;
   final Queue<Completer<void>> _planWaiters = Queue<Completer<void>>();
   var _disposed = false;
+
+  /// Resolves links on the IO thread pool, so a hung mount never blocks
+  /// this isolate. Replaceable in tests.
+  Future<String> Function(String path) resolveLinks = (path) =>
+      File(path).resolveSymbolicLinks();
 
   Future<T> _serializePlan<T>(
     T disposedValue,
@@ -522,10 +528,10 @@ class UploadService {
 
   /// [path] absolute, through any links and lowercased: the Mac volume is
   /// case-insensitive.
-  static String _realPathKey(String path) {
+  Future<String> _realPathKey(String path) async {
     final abs = p.normalize(p.absolute(path));
     try {
-      return File(abs).resolveSymbolicLinksSync().toLowerCase();
+      return (await resolveLinks(abs)).toLowerCase();
     } on FileSystemException {
       return abs.toLowerCase(); // not there: the path as given
     }
@@ -568,6 +574,30 @@ class UploadService {
   }) => _serializePlan<List<TaskRecord>>(const <TaskRecord>[], () async {
     final refused = refusal(destFolderId);
     if (refused != null) throw StateError(refused);
+    // Resolved before any other look at a source, so nothing below touches
+    // a hung mount.
+    final home = requireHomeDir();
+    final mountSetting = _settings().mountDir;
+    final String mount;
+    final List<String> reals;
+    try {
+      mount = await _realPathKey(
+        RcloneBackendSettings.expandHome(
+          mountSetting.trim().isEmpty
+              ? RcloneBackendSettings.defaults(homeDir: home).mountDir
+              : mountSetting,
+          home,
+        ),
+      ).timeout(_resolveWait);
+      reals = await Future.wait(localPaths.map(_realPathKey))
+          .timeout(_resolveWait);
+    } on TimeoutException {
+      throw StateError(
+        'Nothing was uploaded: the Google Drive folder is not responding. '
+        'Try again once it is.',
+      );
+    }
+    if (_disposed) return const <TaskRecord>[];
     final destRel = _folderRelPath(destFolderId);
     final breadcrumb = _destBreadcrumb(destFolderId);
     final existing = _loadFolderEntries(destFolderId);
@@ -603,16 +633,6 @@ class UploadService {
           })
         >[];
 
-    final home = requireHomeDir();
-    final mountSetting = _settings().mountDir;
-    final mount = _realPathKey(
-      RcloneBackendSettings.expandHome(
-        mountSetting.trim().isEmpty
-            ? RcloneBackendSettings.defaults(homeDir: home).mountDir
-            : mountSetting,
-        home,
-      ),
-    );
     for (var i = 0; i < localPaths.length; i++) {
       final src = localPaths[i];
       // A link is never followed: its target lies outside what was dropped,
@@ -623,7 +643,7 @@ class UploadService {
       }
       // The Drive itself: it would upload into itself, and a move would
       // trash the originals.
-      final real = _realPathKey(src);
+      final real = reals[i];
       if (p.equals(real, mount) ||
           p.isWithin(mount, real) ||
           p.isWithin(real, mount)) {

@@ -61,6 +61,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     DriveWriteClient? writeClient,
     this._httpClient,
     DriveRateGate? rateGate,
+    @visibleForTesting this._localDigest,
   }) : _dbPath = dbPath ?? _defaultDbPath(),
        _thumbsDirPath = thumbsDirPath ?? _defaultThumbsDirPath(),
        _mountDirPath = mountDirPath ?? _defaultMountDirPath(),
@@ -74,6 +75,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
        ) {
     _db = LibraryDatabase(dbPath: _dbPath, thumbsDirPath: _thumbsDirPath);
   }
+
+  /// Replaces the `/sbin/md5` probe when relinking; it runs in an isolate, so
+  /// it must be a top-level or static function.
+  final String? Function(String path)? _localDigest;
 
   final String _dbPath;
   final String _thumbsDirPath;
@@ -922,8 +927,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       }
     }
 
+    final digest = _localDigest;
     final snap = await Isolate.run(
-      () => _probeLocalFile(targetAbs, computeMd5: true),
+      () => _probeLocalFile(targetAbs, computeMd5: true, digest: digest),
     );
     if (snap == null) return null;
 
@@ -1017,6 +1023,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     String path, {
     required bool computeMd5,
     _LocalFileSnapshot? previous,
+    String? Function(String path)? digest,
   }) {
     try {
       final file = File(path);
@@ -1031,6 +1038,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
           previous.changedUtc == stat.changed.toUtc();
       if (computeMd5 && unchanged) {
         md5 = previous.md5;
+      } else if (computeMd5 && digest != null) {
+        md5 = digest(path);
+        digestComputed = true;
       } else if (computeMd5 && stat.size <= 256 * 1024 * 1024) {
         final md5Bin = File('/sbin/md5');
         if (md5Bin.existsSync()) {

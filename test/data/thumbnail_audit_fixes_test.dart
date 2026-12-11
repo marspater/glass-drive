@@ -17,6 +17,21 @@ import 'package:sqlite3/sqlite3.dart' show Database;
 
 import '../ui/fakes.dart';
 
+const _newId = 'new';
+const _oldId = 'old';
+const _pending = 'pending';
+const _idKey = 'id';
+const _mp4Mime = 'video/mp4';
+const _nameKey = 'name';
+const _oauthHost = 'oauth2.googleapis.com';
+const _accessToken = 'access_token';
+const _accessVal = 'at';
+const _expiresIn = 'expires_in';
+const _none = 'none';
+const _mimeKey = 'mime_type';
+const _modifiedKey = 'modified_time';
+const _v1Mp4 = 'v1.mp4';
+
 final _jpeg = <int>[0xFF, 0xD8, ...List<int>.filled(300, 7), 0xFF, 0xD9];
 
 class _Ctx implements TaskContext {
@@ -71,8 +86,8 @@ void main() {
       'sync keeps a fresh video without a link pending, an old one none',
       () async {
         Map<String, Object?> item(String id, String mime, String created) => {
-          'id': id,
-          'name': '$id.bin',
+          _idKey: id,
+          _nameKey: '$id.bin',
           'mimeType': mime,
           'parents': ['root'],
           'createdTime': created,
@@ -80,22 +95,22 @@ void main() {
           'modifiedTime': old,
         };
         final client = MockClient((req) async {
-          if (req.url.host == 'oauth2.googleapis.com') {
+          if (req.url.host == _oauthHost) {
             return http.Response(
-              jsonEncode({'access_token': 'at', 'expires_in': 3600}),
+              jsonEncode({_accessToken: _accessVal, _expiresIn: 3600}),
               200,
             );
           }
           final Object body = switch (req.url.path) {
-            '/drive/v3/files/root' => {'id': 'root'},
+            '/drive/v3/files/root' => {_idKey: 'root'},
             '/drive/v3/about' => {
               'user': {'permissionId': 'acct'},
             },
             '/drive/v3/changes/startPageToken' => {'startPageToken': 't1'},
             '/drive/v3/files' => {
               'files': [
-                item('new', 'video/mp4', fresh),
-                item('old', 'video/mp4', old),
+                item(_newId, _mp4Mime, fresh),
+                item(_oldId, _mp4Mime, old),
                 item('zip', 'application/zip', fresh),
               ],
             },
@@ -111,10 +126,10 @@ void main() {
           fetchThumbnails: false,
         );
         expect(s.phase, SyncPhase.done, reason: s.message);
-        expect(status('new'), 'pending');
-        expect(status('old'), 'none');
-        expect(status('zip'), 'none');
-        expect(s.pendingThumbs.map((t) => t.id), ['new']);
+        expect(status(_newId), _pending);
+        expect(status(_oldId), _none);
+        expect(status('zip'), _none);
+        expect(s.pendingThumbs.map((t) => t.id), [_newId]);
       },
     );
 
@@ -125,9 +140,9 @@ void main() {
       setUp(() {
         fileGets = [];
         final client = MockClient((req) async {
-          if (req.url.host == 'oauth2.googleapis.com') {
+          if (req.url.host == _oauthHost) {
             return http.Response(
-              jsonEncode({'access_token': 'at', 'expires_in': 3600}),
+              jsonEncode({_accessToken: _accessVal, _expiresIn: 3600}),
               200,
             );
           }
@@ -142,21 +157,21 @@ void main() {
         );
         upsertFiles(db, [
           {
-            'id': 'new',
-            'name': 'new.mp4',
-            'mime_type': 'video/mp4',
+            _idKey: _newId,
+            _nameKey: 'new.mp4',
+            _mimeKey: _mp4Mime,
             'created_time': fresh,
-            'modified_time': old,
+            _modifiedKey: old,
           },
           {
-            'id': 'old',
-            'name': 'old.mp4',
-            'mime_type': 'video/mp4',
+            _idKey: _oldId,
+            _nameKey: 'old.mp4',
+            _mimeKey: _mp4Mime,
             'created_time': old,
-            'modified_time': old,
+            _modifiedKey: old,
           },
         ]);
-        upsertThumbStates(db, [('new', 'pending', ''), ('old', 'pending', '')]);
+        upsertThumbStates(db, [(_newId, _pending, ''), (_oldId, _pending, '')]);
       });
       tearDown(() => runner.close());
 
@@ -173,23 +188,48 @@ void main() {
         'retries a fresh video with backoff and leaves it pending',
         () async {
           await expectLater(
-            runner.run(task('new', 1), _Ctx()),
+            runner.run(task(_newId, 1), _Ctx()),
             throwsA(
               isA<TaskError>().having((e) => e.retryable, 'retryable', true),
             ),
           );
-          expect(status('new'), 'pending');
+          expect(status(_newId), _pending);
           // The last attempt ends quietly: no failed task left listed, and
           // the row stays pending so the next sync asks again.
-          await runner.run(task('new', maxTaskAttempts), _Ctx());
-          expect(status('new'), 'pending');
+          await runner.run(task(_newId, maxTaskAttempts), _Ctx());
+          expect(status(_newId), _pending);
           expect(fileGets, hasLength(2));
         },
       );
 
+      test('a transient error on the last attempt keeps a fresh video pending, '
+          'an old one failed', () async {
+        final failing = ThumbnailRunner(
+          dbPath: dbPath,
+          thumbsDirPath: thumbs,
+          auth: () => (conf, 'gdrive'),
+          client: MockClient(
+            (req) async => req.url.host == _oauthHost
+                ? http.Response(
+                    jsonEncode({_accessToken: _accessVal, _expiresIn: 3600}),
+                    200,
+                  )
+                : http.Response('oops', 500),
+          ),
+        );
+        addTearDown(failing.close);
+        await failing.run(task(_newId, maxTaskAttempts), _Ctx());
+        expect(status(_newId), _pending);
+        await expectLater(
+          failing.run(task(_oldId, maxTaskAttempts), _Ctx()),
+          throwsA(isA<TaskError>()),
+        );
+        expect(status(_oldId), 'failed');
+      });
+
       test('an old video without a link is settled as none', () async {
-        await runner.run(task('old', 1), _Ctx());
-        expect(status('old'), 'none');
+        await runner.run(task(_oldId, 1), _Ctx());
+        expect(status(_oldId), _none);
       });
     });
   });
@@ -200,11 +240,11 @@ void main() {
       () async {
         upsertFiles(db, [
           {
-            'id': 'v1',
-            'name': 'v1.mp4',
-            'mime_type': 'video/mp4',
-            'rel_path': 'v1.mp4',
-            'modified_time': old,
+            _idKey: 'v1',
+            _nameKey: _v1Mp4,
+            _mimeKey: _mp4Mime,
+            'rel_path': _v1Mp4,
+            _modifiedKey: old,
           },
         ]);
         db.execute(
@@ -213,7 +253,7 @@ void main() {
           [old],
         );
         final thumb = File(p.join(thumbs, 'v1.jpg'))..writeAsBytesSync(_jpeg);
-        final video = File(p.join(tmp.path, 'v1.mp4'))..writeAsBytesSync([1]);
+        final video = File(p.join(tmp.path, _v1Mp4))..writeAsBytesSync([1]);
         final bridge = FakeHostPlatformBridge()
           ..onScoreThumbnail = (path) {
             // The user applies a custom thumbnail while the score runs.

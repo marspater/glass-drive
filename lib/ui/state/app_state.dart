@@ -3585,22 +3585,43 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _pausedByEject.clear();
   }
 
-  /// Unmounts and stays unmounted until the user mounts again.
-  Future<void> ejectMount() => _runMountSettingsOp<void>(null, () async {
-    if (_isMountBusy) return;
+  /// Toasts and returns true when running transfers forbid an eject.
+  bool _refuseEjectForRunningTransfers() {
     // A running transfer is an rc job: unmounting would kill it mid-file.
     final running = taskCentre.live
         .where((t) => isTransferTask(t) && t.state == TaskState.running)
         .length;
-    if (running > 0) {
-      showToast(
-        running == 1
-            ? '1 transfer is still running. Pause it or wait, then eject.'
-            : '$running transfers are still running. Pause them or wait, then eject.',
-        isError: true,
-      );
+    if (running == 0) return false;
+    showToast(
+      running == 1
+          ? '1 transfer is still running. Pause it or wait, then eject.'
+          : '$running transfers are still running. Pause them or wait, then eject.',
+      isError: true,
+    );
+    return true;
+  }
+
+  void _applyEjectResult(MountStatus status, List<int> paused) {
+    _mountToken++; // a refresh already in flight must not overwrite this
+    _mountStatus = status;
+    // An error is a refusal (uploads pending, mount state unknown) even
+    // when the mount check could not tell it was still mounted.
+    if (status.mounted || status.error != null) {
+      paused.forEach(taskCentre.resume);
+      showToast(status.error ?? 'Could not eject RcloneDrive', isError: true);
       return;
     }
+    _videoPrewarmer
+      ..cancelPending()
+      ..clearCache();
+    _pausedByEject.addAll(paused);
+    _ejectHoldsTransfers = true;
+    showToast('RcloneDrive ejected');
+  }
+
+  /// Unmounts and stays unmounted until the user mounts again.
+  Future<void> ejectMount() => _runMountSettingsOp<void>(null, () async {
+    if (_isMountBusy || _refuseEjectForRunningTransfers()) return;
     _isMountBusy = true;
     _notify();
     final paused = <int>[];
@@ -3611,21 +3632,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_disposed) return;
       final status = await mountController.unmount();
       if (_disposed) return;
-      _mountToken++; // a refresh already in flight must not overwrite this
-      _mountStatus = status;
-      // An error is a refusal (uploads pending, mount state unknown) even
-      // when the mount check could not tell it was still mounted.
-      if (status.mounted || status.error != null) {
-        paused.forEach(taskCentre.resume);
-        showToast(status.error ?? 'Could not eject RcloneDrive', isError: true);
-      } else {
-        _videoPrewarmer
-          ..cancelPending()
-          ..clearCache();
-        _pausedByEject.addAll(paused);
-        _ejectHoldsTransfers = true;
-        showToast('RcloneDrive ejected');
-      }
+      _applyEjectResult(status, paused);
     } catch (e, st) {
       paused.forEach(taskCentre.resume);
       AppLogger.instance.error('GalleryController', 'Eject error', e, st);

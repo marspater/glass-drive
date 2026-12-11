@@ -10,6 +10,8 @@ import 'package:path/path.dart' as p;
 
 import '../ui/fakes.dart';
 
+const _v1 = 'v1.mp4';
+
 final _jpeg = <int>[0xFF, 0xD8, ...List<int>.filled(300, 7), 0xFF, 0xD9];
 
 class _Ctx implements TaskContext {
@@ -35,14 +37,14 @@ void main() {
     upsertFiles(db, [
       {
         'id': 'v1',
-        'name': 'v1.mp4',
+        'name': _v1,
         'mime_type': 'video/mp4',
-        'rel_path': 'v1.mp4',
+        'rel_path': _v1,
         'modified_time': '2020-01-01T00:00:00Z',
       },
     ]);
     final thumb = File(p.join(thumbs.path, 'v1.jpg'))..writeAsBytesSync(_jpeg);
-    final video = File(p.join(tmp.path, 'v1.mp4'))..writeAsBytesSync([1]);
+    final video = File(p.join(tmp.path, _v1))..writeAsBytesSync([1]);
     final bridge = FakeHostPlatformBridge()
       ..onScoreThumbnail = (_) {
         thumb.writeAsBytesSync([..._jpeg, 9]); // replaced while scoring

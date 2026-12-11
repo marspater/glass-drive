@@ -174,6 +174,10 @@ void main() {
       worker.getFolderTree().timeout(const Duration(seconds: 5)),
       throwsA(isA<StateError>()),
     );
+    await expectLater(
+      worker.responsesClosedForTest.timeout(const Duration(seconds: 5)),
+      completes,
+    );
     await worker.close();
   });
 
