@@ -1,6 +1,15 @@
 #!/bin/sh
-# Local pre-push gate: dart format check, flutter analyze, then flutter test. Bypass only with `git push --no-verify`.
+# Local pre-push gate: dart format and flutter analyze, fast enough to run on
+# every push. The full suite and the native gates are opt-in for the one push
+# before a PR is called ready: GLASS_DRIVE_FULL_GATE=1 git push
+# (the full gate also builds and tests the app when the push changes macos/).
+# Bypass everything with `git push --no-verify`.
 # Enable per clone (keeps any other hooks): ln -s ../../tool/hooks/pre-push .git/hooks/pre-push
+
+start=$(date +%s)
+# The refs being pushed, read before any gate so a slow tool cannot eat them:
+# "<local ref> <local sha> <remote ref> <remote sha>" per line.
+refs=$(cat 2>/dev/null || true)
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 # Git exports GIT_DIR to hooks; Flutter then reads its own SDK version from this
@@ -11,7 +20,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
 # PATH may be older. Prefer a binary that satisfies the pin, so a push never
 # ends in a solver trace; when none does, say which one to use and stop.
 PINNED_FLUTTER="${HOME}/flutter-3.50.3/bin/flutter"
-min_flutter=$(sed -n '/^[[:space:]]*flutter:/p' pubspec.yaml |
+min_flutter=$(sed -n '/^[[:space:]]*flutter:/p' pubspec.yaml 2>/dev/null |
   grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
 
 # True when version $1 is at least version $2.
@@ -51,23 +60,74 @@ case "$FLUTTER" in
   *) DART=dart ;;
 esac
 
+elapsed() {
+  printf 'pre-push: %ss\n' "$(($(date +%s) - start))"
+}
+
+die() {
+  elapsed
+  echo "pre-push: $1, push aborted. $2" >&2
+  exit 1
+}
+
+# Whether the push changes native sources, so the Swift build and tests run.
+native_changed() {
+  while read -r _local_ref local_sha _remote_ref remote_sha; do
+    case "$local_sha" in
+      *[!0]*) ;;
+      *) continue ;; # deleting a ref changes nothing to build
+    esac
+    case "$remote_sha" in
+      *[!0]*) base=$remote_sha ;;
+      *) base=$(git merge-base origin/main "$local_sha" 2>/dev/null) || base= ;;
+    esac
+    if [ -n "$base" ] && git diff --name-only "$base" "$local_sha" -- macos |
+      grep -q .; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 echo "pre-push: dart format ($("$DART" --version 2>&1 | head -1) via $FLUTTER)"
 if ! "$DART" format --output=none --set-exit-if-changed lib test tool; then
-  echo "pre-push: dart format found unformatted files, push aborted. Run: $DART format lib test tool, or bypass with: git push --no-verify" >&2
-  exit 1
+  die "dart format found unformatted files" "Run: $DART format lib test tool, or bypass with: git push --no-verify"
 fi
 
 echo "pre-push: flutter analyze"
 if ! "$FLUTTER" analyze; then
-  echo "pre-push: flutter analyze failed, push aborted. Fix the issues, or bypass with: git push --no-verify" >&2
-  exit 1
+  die "flutter analyze failed" "Fix the issues, or bypass with: git push --no-verify"
 fi
 
-echo "pre-push: flutter test"
-# The e2e file runs only its offline guard self-check without GLASS_DRIVE_E2E.
-if ! env -u GLASS_DRIVE_E2E -u E2E_MODE "$FLUTTER" test test tool/drive_e2e/drive_e2e_test.dart tool/perf/frame_stats_test.dart; then
-  echo "pre-push: flutter test failed, push aborted. Fix the tests, or bypass with: git push --no-verify" >&2
-  exit 1
+if [ "${GLASS_DRIVE_FULL_GATE:-}" = "1" ]; then
+  echo "pre-push: flutter test (full gate)"
+  # The e2e file runs only its offline guard self-check without GLASS_DRIVE_E2E.
+  if ! env -u GLASS_DRIVE_E2E -u E2E_MODE "$FLUTTER" test test \
+    tool/drive_e2e/drive_e2e_test.dart tool/perf/frame_stats_test.dart; then
+    die "flutter test failed" "Fix the tests, or bypass with: git push --no-verify"
+  fi
+
+  if native_changed <<EOF
+$refs
+EOF
+  then
+    echo "pre-push: native gates (this push changes macos/)"
+    if ! "$FLUTTER" build macos --release; then
+      die "flutter build macos --release failed" "Fix the native build, or bypass with: git push --no-verify"
+    fi
+    xctest_log="${TMPDIR:-/tmp}/glass-drive-xctest.log"
+    if ! xcodebuild test \
+      -workspace macos/Runner.xcworkspace \
+      -scheme Runner \
+      -destination 'platform=macOS,arch=arm64' \
+      -derivedDataPath "$(mktemp -d)" >"$xctest_log" 2>&1; then
+      echo "pre-push: native tests failed, last lines:" >&2
+      tail -30 "$xctest_log" >&2
+      die "xcodebuild test failed" "Full log: $xctest_log (bypass with: git push --no-verify)"
+    fi
+    echo "pre-push: native tests passed"
+  fi
 fi
 
-echo "pre-push: analyze and tests passed"
+elapsed
+echo "pre-push: gate passed"
