@@ -9,7 +9,6 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // phase starts so leak_tracker does not attribute them to the first test
   // that happens to touch LiquidGlass.
   LiquidGlass.ready;
-  LiquidGlass.playButtonReady;
 
   LeakTesting.enable();
   LeakTesting.settings = LeakTesting.settings.withIgnored(

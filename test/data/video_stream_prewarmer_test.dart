@@ -47,6 +47,9 @@ DriveFile _video(String id, String relPath, {int size = 1024 * 1024}) =>
       lastOpened: 0,
     );
 
+DriveFile _file(String id, String relPath, String mime, int size) =>
+    _video(id, relPath, size: size).copyWith(mimeType: mime);
+
 void main() {
   group('classifyMediaHeader', () {
     test('detects faststart MP4 when moov precedes mdat', () {
@@ -410,6 +413,41 @@ void main() {
       prewarmer.schedule(video: vid, mountDir: '/m');
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(calls, 2);
+    });
+
+    test('prewarms pictures up to the cap, not larger or non-media', () async {
+      final calls = <String>[];
+      final prewarmer = VideoStreamPrewarmer(
+        debounce: const Duration(milliseconds: 5),
+        enabledOverride: true,
+        runnerOverride: (_, relPath) async {
+          calls.add(relPath);
+          return (warmed: true, layout: MediaBoxLayout.unknown, bytesRead: 1);
+        },
+      );
+      addTearDown(prewarmer.dispose);
+
+      Future<void> select(DriveFile f) async {
+        prewarmer.schedule(video: f, mountDir: '/m');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+
+      await select(_file('i', 'a.jpg', 'image/jpeg', imagePrewarmMaxBytes));
+      expect(calls, <String>['a.jpg']);
+      await select(
+        _file('j', 'big.jpg', 'image/jpeg', imagePrewarmMaxBytes + 1),
+      );
+      await select(_file('d', 'doc.pdf', 'application/pdf', 1024));
+      expect(calls, <String>['a.jpg']);
+    });
+
+    test('prewarmImagePathSync reads the whole picture', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_img_');
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/a.png').writeAsBytes(Uint8List(2500000));
+      final outcome = prewarmImagePathSync(dir.path, 'a.png');
+      expect(outcome.warmed, isTrue);
+      expect(outcome.bytesRead, 2500000);
     });
   });
 }

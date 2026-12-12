@@ -1029,7 +1029,22 @@ class MacosHostBridge implements HostPlatformBridge {
                           ior: spec.ior,
                           specularAmbient: spec.specularAmbient,
                         ),
-                        child: content!,
+                        // High contrast keeps the spec border; the shader
+                        // draws only its own bevel.
+                        child: highContrast
+                            ? DecoratedBox(
+                                decoration: ShapeDecoration(
+                                  shape: RoundedSuperellipseBorder(
+                                    borderRadius: borderRadius,
+                                    side: BorderSide(
+                                      color: spec.borderColor,
+                                      width: spec.borderWidth,
+                                    ),
+                                  ),
+                                ),
+                                child: content!,
+                              )
+                            : content!,
                       ),
               );
       }
