@@ -901,11 +901,24 @@ class FileOperationsService extends ChangeNotifier {
       notifyListeners();
     }
 
+    // Kept, still owed, below the newer entries that touch its items.
+    void holdBack() {
+      final at = from.indexWhere((x) => x.ids.any(e.ids.contains));
+      from.insert(at < 0 ? from.length : at, e);
+      notifyListeners();
+    }
+
     final b = _Batch('undo:${e.batchId}', e.ids, e.label);
     await _claim(b); // waits for e's own batch and any later one
     final List<int> opIds;
     try {
-      opIds = _journal.undoBatch(e.batchId, earlier: e.earlier);
+      opIds = _journal.undoBatch(
+        e.batchId,
+        earlier: e.earlier,
+        // An inverse must not jump ahead of a newer change still owed its own
+        // undo: a retained entry would then replay that change forward.
+        keep: (id) => !_journal.owesNewer(_journal.get(id).fileId, id),
+      );
     } catch (_) {
       _settle(b, false);
       putBack();
@@ -913,6 +926,9 @@ class FileOperationsService extends ChangeNotifier {
     }
     if (opIds.isEmpty) {
       _settle(b, true);
+      // Nothing to run: either e is already undone, or its inverses are owed
+      // behind a newer change on the same items, which goes first.
+      if (_journal.canUndoBatch(e.batchId)) holdBack();
       return true;
     }
     b.opIds = opIds;
