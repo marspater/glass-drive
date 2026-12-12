@@ -155,9 +155,10 @@ class _TabStripState extends State<TabStrip> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: TabStrip.height),
               child: Padding(
+                // No vertical padding: the selected pill runs flush to the
+                // bar's own edges and reads as part of it.
                 padding: const EdgeInsets.symmetric(
                   horizontal: GlassSpace.xsPlus,
-                  vertical: GlassSpace.xs,
                 ),
                 child: Row(
                   children: <Widget>[
@@ -399,13 +400,19 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     final shortcutNumber = widget.index < 8
         ? '⌘${widget.index + 1}'
         : (widget.index == widget.totalTabs - 1 ? '⌘9' : null);
-    final innerRadius = GlassRadii.inner(GlassRadii.toolbar, GlassSpace.xs);
+    // The selected pill is glued to the bar's own edges, so it takes the bar's
+    // radius (concentric at zero inset) and fills the strip's height. The rest
+    // keep the inset radius they have always had.
+    final innerRadius = active
+        ? GlassRadii.toolbar
+        : GlassRadii.inner(GlassRadii.toolbar, GlassSpace.xs);
     final baseFill = isFeedback
         ? palette.cardHoverSurface
         : (_dragOver
               ? palette.accentSoft
               : (active
-                    ? palette.accentSoft
+                    // Opaque, so the bar's rim does not read through the pill.
+                    ? palette.accentSoft.withValues(alpha: 1)
                     : (_hovered
                           ? palette.controlHoverSurface
                           : palette.controlSurface.withValues(
@@ -425,10 +432,11 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     // resize a tab.
     return Container(
       width: GlassControl.tabWidth,
+      height: active ? TabStrip.height : null,
       constraints: const BoxConstraints(minHeight: GlassControl.tabMinHeight),
-      padding: const EdgeInsets.symmetric(
+      padding: EdgeInsets.symmetric(
         horizontal: GlassSpace.sm,
-        vertical: GlassSpace.xxs,
+        vertical: active ? 0 : GlassSpace.xxs,
       ),
       decoration: ShapeDecoration(
         color: baseFill.withValues(alpha: baseFill.a * alphaScale),

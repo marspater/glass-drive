@@ -389,22 +389,15 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     repositionTrafficLights()
   }
 
+  /// Only reached when no stored frame exists, so a user's own frame always
+  /// wins over the default.
   private func initialWindowFrame(current: NSRect) -> NSRect {
-    let targetWidth = max(Self.defaultWindowSize.width, current.width)
-    let targetHeight = max(Self.defaultWindowSize.height, current.height)
     guard let visible = (self.screen ?? NSScreen.main)?.visibleFrame else {
-      return NSRect(
-        x: current.origin.x,
-        y: current.origin.y,
-        width: max(targetWidth, minSize.width),
-        height: max(targetHeight, minSize.height)
-      )
+      let width = max(Self.defaultWindowSize.width, minSize.width)
+      let height = max(Self.defaultWindowSize.height, minSize.height)
+      return NSRect(x: current.origin.x, y: current.origin.y, width: width, height: height)
     }
-    let width = min(max(min(targetWidth, visible.width - 40), minSize.width), visible.width)
-    let height = min(max(min(targetHeight, visible.height - 40), minSize.height), visible.height)
-    let originX = visible.midX - width / 2.0
-    let originY = visible.midY - height / 2.0
-    return NSRect(x: originX, y: originY, width: width, height: height)
+    return WindowGeometry.defaultFrame(visible: visible, minimum: minSize)
   }
 
   private func installTitlebarFrameObserver() {

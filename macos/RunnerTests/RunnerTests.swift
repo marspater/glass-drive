@@ -1310,4 +1310,39 @@ private func playerTestFile(_ name: String) -> URL {
     #expect(WindowGeometry.titlebarDoubleClickAction(nil) == .maximize)
     #expect(WindowGeometry.titlebarDoubleClickAction("Collapse") == .maximize)
   }
+
+  @MainActor
+  @Test func defaultFrameDerivesItsSizeFromTheVisibleFrame() {
+    // A 1710x1080 visible frame: 70% is 1197x756, so both floors apply.
+    let laptop = NSRect(x: 0, y: 0, width: 1710, height: 1080)
+    let laptopFrame = WindowGeometry.defaultFrame(visible: laptop, minimum: NSSize(width: 843, height: 525))
+    #expect(laptopFrame.width == WindowGeometry.defaultWidthFloor)
+    #expect(laptopFrame.height == WindowGeometry.defaultHeightFloor)
+    #expect(laptopFrame.midX == laptop.midX)
+    #expect(laptopFrame.midY == laptop.midY)
+
+    // A 2560x1415 frame: 70% is 1792x990, above both floors.
+    let large = NSRect(x: 0, y: 0, width: 2560, height: 1415)
+    let largeFrame = WindowGeometry.defaultFrame(visible: large, minimum: NSSize(width: 843, height: 525))
+    #expect(largeFrame.width == 1792)
+    #expect(largeFrame.height == 990)
+
+    // Never larger than the frame it is centred in, minus the margin.
+    let small = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let smallFrame = WindowGeometry.defaultFrame(visible: small, minimum: NSSize(width: 843, height: 525))
+    #expect(smallFrame.width <= small.width - WindowGeometry.defaultFrameMargin)
+    #expect(smallFrame.height <= small.height - WindowGeometry.defaultFrameMargin)
+    #expect(smallFrame.width >= 843)
+    #expect(smallFrame.height >= 525)
+  }
+
+  @MainActor
+  @Test func defaultFrameRespectsATinyScreen() {
+    let tiny = NSRect(x: 0, y: 0, width: 900, height: 600)
+    let frame = WindowGeometry.defaultFrame(visible: tiny, minimum: NSSize(width: 843, height: 525))
+    #expect(frame.width == 860)
+    #expect(frame.height == 560)
+    #expect(frame.width <= tiny.width)
+    #expect(frame.height <= tiny.height)
+  }
 }

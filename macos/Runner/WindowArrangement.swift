@@ -76,6 +76,32 @@ enum WindowGeometry {
     )
   }
 
+  // MARK: - Default size
+
+  /// A new window takes this share of the visible frame rather than a fixed
+  /// size, so a 27-inch display and a 13-inch laptop both open sensibly wide.
+  /// The floor keeps the default generous on small screens; the ceiling keeps
+  /// the window off the screen edges and never lets it exceed the frame.
+  static let defaultWidthFraction: CGFloat = 0.70
+  static let defaultHeightFraction: CGFloat = 0.70
+  static let defaultWidthFloor: CGFloat = 1400
+  static let defaultHeightFloor: CGFloat = 840
+  static let defaultFrameMargin: CGFloat = 40
+
+  /// The frame a window without a stored one opens at, centred in [visible].
+  static func defaultFrame(visible: NSRect, minimum: NSSize) -> NSRect {
+    let maxWidth = max(minimum.width, visible.width - defaultFrameMargin)
+    let maxHeight = max(minimum.height, visible.height - defaultFrameMargin)
+    let width = min(max((visible.width * defaultWidthFraction).rounded(), defaultWidthFloor), maxWidth)
+    let height = min(max((visible.height * defaultHeightFraction).rounded(), defaultHeightFloor), maxHeight)
+    return NSRect(
+      x: (visible.midX - width / 2).rounded(),
+      y: (visible.midY - height / 2).rounded(),
+      width: width,
+      height: height
+    )
+  }
+
   // MARK: - Arrangements
 
   static func frame(
