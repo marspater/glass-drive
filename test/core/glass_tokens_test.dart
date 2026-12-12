@@ -32,7 +32,7 @@ void main() {
         expect(contrast.tintOpacity, greaterThanOrEqualTo(0.9));
         expect(contrast.fallbackTintOpacity, greaterThanOrEqualTo(0.94));
         expect(contrast.nativeTintOpacity, contrast.tintOpacity);
-        expect(contrast.borderWidth, GlassControl.borderHover);
+        expect(contrast.borderWidth, GlassControl.hairline * 2);
         expect(contrast.borderWidth, greaterThan(standard.borderWidth));
         expect(contrast.borderColor.a, greaterThan(standard.borderColor.a));
       }

@@ -12,6 +12,7 @@ import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Thumbnail work is shown as one aggregated row, never one row per file.
 bool isThumbnailTask(TaskRecord t) => t.key.startsWith('thumb:');
@@ -150,7 +151,10 @@ class _TaskPanelState extends State<TaskPanel> {
           );
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 520, maxHeight: 560),
+      constraints: BoxConstraints(
+        maxWidth: GlassSheet.tasks.width,
+        maxHeight: GlassSheet.tasks.height,
+      ),
       child: GlassSurface(
         key: const Key('task_panel'),
         hostBridge: widget.hostBridge,
@@ -498,7 +502,7 @@ class _TaskRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.control),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairline,
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Column(

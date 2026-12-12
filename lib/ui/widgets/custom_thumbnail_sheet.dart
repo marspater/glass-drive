@@ -10,6 +10,7 @@ import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
 import 'thumbnail_image.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// One candidate frame shown in the 5-frame strip of [CustomThumbnailSheet].
 class ThumbnailCandidateFrame {
@@ -382,7 +383,10 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
           explicitChildNodes: true,
           label: 'Choose thumbnail for ${file.name}',
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 580, maxHeight: 580),
+            constraints: BoxConstraints(
+              maxWidth: GlassSheet.thumbnail.width,
+              maxHeight: GlassSheet.thumbnail.height,
+            ),
             child: GlassSurface(
               key: const Key('custom_thumbnail_sheet'),
               hostBridge: widget.hostBridge,
@@ -452,9 +456,9 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                   child: AspectRatio(
                                     aspectRatio: 16 / 9,
                                     child: AnimatedSwitcher(
-                                      duration: reduced
-                                          ? Duration.zero
-                                          : GlassMotion.fast,
+                                      duration: GlassEnvironment.motionOf(
+                                        context,
+                                      ).fast,
                                       child: _buildPreviewImage(palette),
                                     ),
                                   ),
@@ -635,7 +639,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                 ),
                                 border: Border.all(
                                   color: palette.hairlineBorder,
-                                  width: GlassControl.hairline,
+                                  width: GlassEnvironment.hairlineOf(context),
                                 ),
                               ),
                               child: Row(
@@ -786,7 +790,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
           borderRadius: BorderRadius.circular(GlassRadii.control),
           border: Border.all(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
         child: Column(
@@ -834,15 +838,13 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                       ColoredBox(color: palette.controlHoverSurface),
                       TweenAnimationBuilder<double>(
                         tween: Tween<double>(end: score.clamp(0.0, 1.0)),
-                        duration: reduced ? Duration.zero : GlassMotion.slow,
+                        duration: GlassEnvironment.motionOf(context).slow,
                         curve: GlassMotion.standard,
                         builder: (context, value, _) => FractionallySizedBox(
                           alignment: Alignment.centerLeft,
                           widthFactor: value,
                           child: AnimatedContainer(
-                            duration: reduced
-                                ? Duration.zero
-                                : GlassMotion.base,
+                            duration: GlassEnvironment.motionOf(context).base,
                             color: color,
                           ),
                         ),
@@ -915,7 +917,7 @@ class _CandidateTile extends StatelessWidget {
           '${scorePct != null ? ', quality $scorePct percent' : ''}'
           '${candidate.isBest ? ', recommended' : ''}',
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: reduced ? Duration.zero : GlassMotion.fast,
+        duration: GlassEnvironment.motionOf(context).fast,
         decoration: BoxDecoration(
           color: palette.cardInsetSurface,
           borderRadius: BorderRadius.circular(GlassRadii.small),
@@ -923,7 +925,9 @@ class _CandidateTile extends StatelessWidget {
             color: selected
                 ? palette.accent
                 : (hovered ? palette.strongHairline : palette.hairlineBorder),
-            width: selected ? GlassControl.focusedField : GlassControl.hairline,
+            width: selected
+                ? GlassControl.focusedField
+                : GlassEnvironment.hairlineOf(context),
           ),
         ),
         child: ClipRRect(
@@ -948,7 +952,7 @@ class _CandidateTile extends StatelessWidget {
                           if (syncLoaded || reduced) return child;
                           return AnimatedOpacity(
                             opacity: frame == null ? 0.0 : 1.0,
-                            duration: GlassMotion.fast,
+                            duration: GlassEnvironment.motionOf(context).fast,
                             curve: GlassMotion.standard,
                             child: child,
                           );

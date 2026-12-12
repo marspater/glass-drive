@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
@@ -15,8 +14,6 @@ export 'glass_tokens.dart';
 /// Widgets with a [BuildContext] should prefer
 /// `MotionScope.isAmbientEnabled(context)` so live Reduce Motion toggles
 /// immediately start/stop ambient animations.
-bool get isAmbientMotionEnabled =>
-    !GlassMotion.reduced && !Platform.environment.containsKey('FLUTTER_TEST');
 
 /// Converts a bridged [P3ColorData] payload into a Display P3 (or sRGB) [Color].
 Color colorFromP3Data(P3ColorData data) {
@@ -651,6 +648,7 @@ abstract final class DriveGlassTheme {
     required Brightness brightness,
     required Color accentColor,
     bool highContrast = false,
+    double hairline = 1.0,
   }) {
     final palette = brightness == Brightness.dark
         ? DriveGlassPalette.dark(accentColor)
@@ -723,10 +721,7 @@ abstract final class DriveGlassTheme {
         decoration: BoxDecoration(
           color: palette.overlaySurface,
           borderRadius: BorderRadius.circular(GlassRadii.small),
-          border: Border.all(
-            color: GlassMedia.hairline,
-            width: GlassControl.hairline,
-          ),
+          border: Border.all(color: GlassMedia.hairline, width: hairline),
         ),
         textStyle: GlassText.caption(
           color: GlassMedia.onMedia,
@@ -744,9 +739,7 @@ abstract final class DriveGlassTheme {
           borderRadius: BorderRadius.circular(GlassRadii.menu),
           side: BorderSide(
             color: palette.strongHairline,
-            width: highContrast
-                ? GlassControl.borderHover
-                : GlassControl.hairline,
+            width: highContrast ? GlassControl.borderHover : hairline,
           ),
         ),
         textStyle: GlassText.body(color: palette.textPrimary),
@@ -762,10 +755,7 @@ abstract final class DriveGlassTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           foregroundColor: palette.textPrimary,
-          side: BorderSide(
-            color: palette.strongHairline,
-            width: GlassControl.hairline,
-          ),
+          side: BorderSide(color: palette.strongHairline, width: hairline),
           shape: controlShape,
           textStyle: buttonText,
         ),
@@ -787,7 +777,7 @@ abstract final class DriveGlassTheme {
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: accentColor,
-        strokeWidth: 2,
+        strokeWidth: GlassControl.spinnerStroke,
         strokeCap: StrokeCap.round,
       ),
       sliderTheme: SliderThemeData(

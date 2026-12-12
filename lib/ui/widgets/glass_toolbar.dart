@@ -10,6 +10,7 @@ import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Floating Liquid Glass top toolbar (`GlassVariant.toolbar`).
 ///
@@ -426,7 +427,6 @@ class _SearchPillState extends State<_SearchPill> {
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
-    final reduced = MotionScope.isReduced(context);
     final focused = widget.focusNode.hasFocus;
     final hasText = widget.controller.text.isNotEmpty;
     final capsuleFill = focused
@@ -437,7 +437,7 @@ class _SearchPillState extends State<_SearchPill> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
-        duration: reduced ? Duration.zero : GlassMotion.base,
+        duration: GlassEnvironment.motionOf(context).base,
         curve: GlassMotion.standard,
         width: math.max(
           focused ? widget.focusedWidth : widget.baseWidth,
@@ -457,7 +457,7 @@ class _SearchPillState extends State<_SearchPill> {
                 ? GlassControl.focusedField
                 : (_hovered
                       ? GlassControl.borderHoverOf(context)
-                      : GlassControl.hairlineOf(context)),
+                      : GlassEnvironment.hairlineOf(context)),
           ),
           boxShadow: focused
               ? GlassElevation.focusGlow(palette.accent)
@@ -540,7 +540,7 @@ class _SearchPillState extends State<_SearchPill> {
                           color: hovered
                               ? palette.strongHairline
                               : palette.hairlineBorder,
-                          width: GlassControl.hairlineOf(context),
+                          width: GlassEnvironment.hairlineOf(context),
                         ),
                       ),
                       child: Text(
@@ -761,7 +761,7 @@ class _ThumbnailSizeSlider extends StatelessWidget {
             borderRadius: BorderRadius.circular(GlassRadii.pill),
             border: Border.all(
               color: palette.hairlineBorder,
-              width: GlassControl.hairlineOf(context),
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
           child: Row(

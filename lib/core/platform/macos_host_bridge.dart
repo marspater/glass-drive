@@ -936,6 +936,7 @@ class MacosHostBridge implements HostPlatformBridge {
         brightness: resolvedBrightness,
         elevated: elevated,
         highContrast: highContrast,
+        hairline: GlassEnvironment.hairlineOf(context),
       );
       final reduceTransparency = GlassEnvironment.reduceTransparencyOf(context);
       if (!_useNativePlatformViews) {
@@ -1036,6 +1037,7 @@ class MacosHostBridge implements HostPlatformBridge {
                     : LiquidGlassBackdrop(
                         radius: cornerRadius,
                         dark: isDark,
+                        reduced: GlassEnvironment.motionOf(context).reduced,
                         style: LiquidGlassStyle(
                           tint: spec.tintOpacity,
                           tintColor: spec.tintColor,

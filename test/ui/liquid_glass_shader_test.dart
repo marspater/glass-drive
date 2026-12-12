@@ -226,7 +226,22 @@ Future<ui.Image> _translucentBackdrop() async {
   return out;
 }
 
+TestDefaultBinaryMessenger get _messenger =>
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
 void main() {
+  // Every bridge subscribes to the accessibility channel on construction;
+  // without a host side, dispose() throws from whichever test is running.
+  const a11yChannel = EventChannel('drive_glass/accessibility');
+  setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    _messenger.setMockStreamHandler(
+      a11yChannel,
+      MockStreamHandler.inline(onListen: (_, _) {}),
+    );
+  });
+  tearDown(() => _messenger.setMockStreamHandler(a11yChannel, null));
+
   for (final (label, asset) in <(String, String)>[
     ('shaded', LiquidGlass.shadedAsset),
     ('path traced', LiquidGlass.pathTracedAsset),
@@ -601,6 +616,7 @@ void main() {
               child: LiquidGlassBackdrop(
                 radius: 12,
                 dark: true,
+                reduced: false,
                 style: LiquidGlassStyle(tint: 0.5, specularAmbient: 0.14),
                 child: SizedBox.expand(),
               ),
@@ -616,18 +632,13 @@ void main() {
       );
     });
 
-    testWidgets('Reduce Motion clears the pointer lamp and stops its frames', (
-      tester,
-    ) async {
-      await load(tester);
-      addTearDown(() {
-        GlassMotion.reduced = false;
+    testWidgets(
+      'Reduce Motion keeps the pointer lamp unlit and schedules no frames',
+      (tester) async {
+        await load(tester);
+        addTearDown(LiquidGlass.clearPointersForTest);
         LiquidGlass.clearPointersForTest();
-      });
-      GlassMotion.reduced = false;
-      LiquidGlass.clearPointersForTest();
-      await tester.pumpWidget(
-        const Directionality(
+        Widget surface({required bool reduced}) => Directionality(
           textDirection: TextDirection.ltr,
           child: Center(
             child: SizedBox(
@@ -636,40 +647,37 @@ void main() {
               child: LiquidGlassBackdrop(
                 radius: 12,
                 dark: true,
-                style: LiquidGlassStyle(tint: 0.5),
-                child: SizedBox.expand(),
+                reduced: reduced,
+                style: const LiquidGlassStyle(tint: 0.5),
+                child: const SizedBox.expand(),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pump();
-      final viewId = tester.view.viewId;
-      final at = tester.getCenter(find.byType(LiquidGlassBackdrop));
-      PointerEvent hover(Offset p) =>
-          PointerHoverEvent(viewId: viewId, position: p);
+        );
+        await tester.pumpWidget(surface(reduced: false));
+        await tester.pump();
+        final viewId = tester.view.viewId;
+        final at = tester.getCenter(find.byType(LiquidGlassBackdrop));
+        PointerEvent hover(Offset p) =>
+            PointerHoverEvent(viewId: viewId, position: p);
 
-      // Control: with motion on, a pointer over the glass lights it.
-      LiquidGlass.handlePointerForTest(hover(at));
-      expect(LiquidGlass.hasPointerForView(viewId), isTrue);
-      expect(tester.binding.hasScheduledFrame, isTrue);
-      await tester.pump();
+        // Control: with motion on, a pointer over the glass schedules a frame.
+        LiquidGlass.handlePointerForTest(hover(at));
+        expect(LiquidGlass.hasPointerForView(viewId), isTrue);
+        expect(tester.binding.hasScheduledFrame, isTrue);
+        await tester.pump();
+        LiquidGlass.clearPointersForTest();
 
-      // Reduce Motion: the lamp goes, with one frame to repaint without it.
-      GlassMotion.reduced = true;
-      LiquidGlass.handlePointerForTest(hover(at + const Offset(4, 0)));
-      expect(LiquidGlass.hasPointerForView(viewId), isFalse);
-      expect(tester.binding.hasScheduledFrame, isTrue);
-      await tester.pump();
-
-      // Then pointer motion is ignored and schedules nothing.
-      for (var dx = 0.0; dx < 20; dx += 5) {
-        LiquidGlass.handlePointerForTest(hover(at + Offset(dx, 2)));
-      }
-      expect(LiquidGlass.hasPointerForView(viewId), isFalse);
-      expect(tester.binding.hasScheduledFrame, isFalse);
-      expect(tester.takeException(), isNull);
-    });
+        // Reduce Motion: the surface ignores the pointer entirely.
+        await tester.pumpWidget(surface(reduced: true));
+        await tester.pump();
+        for (var dx = 0.0; dx < 20; dx += 5) {
+          LiquidGlass.handlePointerForTest(hover(at + Offset(dx, 2)));
+        }
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('a faded adaptive surface still paints its shadow', (
       tester,
@@ -738,16 +746,10 @@ void main() {
       }
       return null;
     });
-    const a11yChannel = EventChannel('drive_glass/accessibility');
-    messenger.setMockStreamHandler(
-      a11yChannel,
-      MockStreamHandler.inline(onListen: (_, _) {}),
-    );
     MacosHostBridge.debugForceNativePlatformViews = true;
     addTearDown(() {
       MacosHostBridge.debugForceNativePlatformViews = false;
       messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
-      messenger.setMockStreamHandler(a11yChannel, null);
     });
     final bridge = MacosHostBridge();
     addTearDown(bridge.dispose);

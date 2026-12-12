@@ -10,6 +10,7 @@ import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Liquid Glass browser-style tab strip rendered in the top chrome of
 /// `DriveGlassShell`.
@@ -120,7 +121,6 @@ class _TabStripState extends State<TabStrip> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
 
     return Semantics(
       container: true,
@@ -201,11 +201,11 @@ class _TabStripState extends State<TabStrip> {
                         semanticHint: 'Shortcut Command T',
                         excludeChildSemantics: true,
                         borderRadius: GlassRadii.pill,
-                        pressScale: 0.9,
+                        pressScale: GlassMotion.pressScaleIcon,
                         hoverScale: 1.1,
                         onTap: onNewTab,
                         builder: (context, hovered, _) => AnimatedContainer(
-                          duration: reduced ? Duration.zero : GlassMotion.fast,
+                          duration: GlassEnvironment.motionOf(context).fast,
                           width: GlassControl.minIconTarget,
                           height: GlassControl.minIconTarget,
                           decoration: BoxDecoration(
@@ -331,7 +331,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
           alignment: alignment,
           duration: MotionScope.isReduced(context)
               ? Duration.zero
-              : GlassMotion.base,
+              : GlassEnvironment.motionOf(context).base,
           curve: GlassMotion.standard,
         ),
       );
@@ -383,7 +383,6 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     double alphaScale = 1.0,
   }) {
     final palette = widget.palette;
-    final reduced = MotionScope.isReduced(context);
     final active = widget.isActive;
     final showClose = widget.canClose && (active || _hovered || _focused);
     final shortcutNumber = widget.index < 8
@@ -428,7 +427,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
             color: baseBorder.withValues(alpha: baseBorder.a * alphaScale),
             width: _dragOver || _focused
                 ? GlassControl.focusRing
-                : GlassControl.hairlineOf(context),
+                : GlassEnvironment.hairlineOf(context),
           ),
         ),
         shadows: isFeedback ? GlassElevation.floating : null,
@@ -483,7 +482,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                 minHitTarget: GlassControl.minHitTarget,
                 onTap: widget.onClose,
                 builder: (context, closeHovered, _) => AnimatedContainer(
-                  duration: reduced ? Duration.zero : GlassMotion.fast,
+                  duration: GlassEnvironment.motionOf(context).fast,
                   width: GlassControl.swatch,
                   height: GlassControl.swatch,
                   decoration: BoxDecoration(

@@ -77,6 +77,18 @@ abstract final class GlassType {
   /// Letter spacing of the resolution badge and of media chips.
   static const double badgeTracking = 0.25;
   static const double chipTracking = 0.15;
+
+  /// Line height of multi-line body copy and caption detail.
+  static const double lineBody = 1.35;
+
+  /// Line height of dense one-or-two-line labels, such as toast messages.
+  static const double lineTight = 1.32;
+
+  /// Line height of a centred lede under a title, where the copy breathes.
+  static const double lineAiry = 1.4;
+
+  static const double trackingTight = -0.30;
+  static const double trackingDisplay = -0.45;
 }
 
 /// Interaction motion. Ambient loops (shimmer, breathing, spin) use
@@ -85,24 +97,15 @@ abstract final class GlassType {
 /// Transforms (scale, slide) use springs so they overshoot and settle;
 /// colour, opacity and size use [standard], which cannot leave its range.
 abstract final class GlassMotion {
-  /// True when the system asks for reduced motion; mirrored by `MotionScope`.
-  static bool reduced = false;
+  /// The interaction durations at full motion. `GlassEnvironment` resolves
+  /// them against Reduce Motion and hands them down as `GlassMotionData`.
+  static const Duration fastDuration = Duration(milliseconds: 140);
+  static const Duration baseDuration = Duration(milliseconds: 220);
+  static const Duration slowDuration = Duration(milliseconds: 320);
+  static const Duration surfaceDuration = Duration(milliseconds: 560);
 
-  /// Hover and press feedback.
-  static Duration get fast =>
-      reduced ? Duration.zero : const Duration(milliseconds: 140);
-
-  /// Selection and state changes.
-  static Duration get base =>
-      reduced ? Duration.zero : const Duration(milliseconds: 220);
-
-  /// Panels and layout changes.
-  static Duration get slow =>
-      reduced ? Duration.zero : const Duration(milliseconds: 320);
-
-  /// A surface entering on [spring]: long enough for the bounce to settle.
-  static Duration get surface =>
-      reduced ? Duration.zero : const Duration(milliseconds: 560);
+  // There is no process-wide Reduce Motion flag: `GlassEnvironment.motionOf`
+  // resolves these against the platform preference, once, above MaterialApp.
 
   static const Curve standard = Curves.easeOutCubic;
 
@@ -123,6 +126,13 @@ abstract final class GlassMotion {
   static const double exitScale = 0.94;
 
   static const double pressScale = 0.94;
+
+  /// Press feedback of a label-bearing control: the text must not scale.
+  static const double pressScaleLabel = 1.0;
+
+  /// Press feedback of a glyph-only control (tab close, hover actions), where
+  /// there is no text to blur.
+  static const double pressScaleIcon = 0.9;
 
   /// Hover lift of an icon-only control (text would blur when scaled).
   static const double iconHoverScale = 1.08;
@@ -146,6 +156,15 @@ abstract final class GlassAmbientMotion {
 
   /// Wait after the last keystroke before a live preview recomputes.
   static const Duration debounce = Duration(milliseconds: 150);
+
+  /// Wait before the open tab session is written back.
+  static const Duration tabsSessionDebounce = Duration(milliseconds: 400);
+
+  /// How long an informational toast stays.
+  static const Duration toastDwell = Duration(milliseconds: 3400);
+
+  /// How long a toast with an action button stays, so it can be read and used.
+  static const Duration toastDwellWithAction = Duration(milliseconds: 6000);
 }
 
 /// Springs for velocity-carrying animations (`SpringScale`, `GlassPressable`):
@@ -204,7 +223,11 @@ class SpringCurve extends Curve {
 abstract final class GlassControl {
   static const double height = 32.0;
   static const double chipHeight = 26.0;
-  static const double hairline = 0.75;
+
+  /// One physical pixel at 1x, for code that has no device pixel ratio: the
+  /// material spec's border, and the fallback when the ratio is unusable.
+  /// Widgets take `GlassEnvironment.hairlineOf(context)` instead.
+  static const double hairline = 1.0;
 
   /// One physical pixel in logical points for [devicePixelRatio] (falls back to
   /// [hairline] for non-positive or non-finite values).
@@ -405,6 +428,70 @@ abstract final class GlassControl {
   static const double spinnerStroke = 1.6;
 }
 
+/// Sheet sizes. Each sheet keeps the geometry it shipped with, so routing
+/// them through these tokens moves nothing on screen.
+abstract final class GlassSheet {
+  /// Move To: the narrow prompt.
+  static const Size prompt = Size(420, 520);
+
+  /// Share.
+  static const Size sharing = Size(460, 600);
+
+  /// Duplicates review.
+  static const Size duplicates = Size(480, 500);
+
+  /// Task centre panel.
+  static const Size tasks = Size(520, 560);
+
+  /// Custom thumbnail picker, square.
+  static const Size thumbnail = Size(580, 580);
+
+  /// Smart Folders editor.
+  static const Size smartFolder = Size(680, 640);
+
+  /// Conflict review.
+  static const Size conflictReview = Size(720, 680);
+
+  /// Settings, the tallest.
+  static const Size settings = Size(740, 740);
+
+  /// Bulk rename: the widest.
+  static const Size bulkRename = Size(780, 680);
+
+  /// Scrolling list inside a sheet (share, duplicates, move to).
+  static const double listMaxHeight = 240;
+
+  /// Nested list inside the Settings sheet and its sub-panels.
+  static const double shortListMaxHeight = 200;
+}
+
+/// Command palette metrics.
+abstract final class GlassPalette {
+  /// Height of one result row, and the extent the list scrolls by.
+  static const double itemExtent = 44;
+
+  /// Tallest the palette grows before it scrolls.
+  static const double maxHeight = 460;
+}
+
+/// Overlay scrollbar metrics.
+abstract final class GlassScrollbar {
+  /// Hit strip width; the visible thumb narrows inside it.
+  static const double hitStrip = 14;
+
+  /// Thumb width at rest and while hovered or dragged.
+  static const double thumbWidth = 5.5;
+  static const double thumbWidthExpanded = 8;
+
+  /// Shortest thumb, so a long list keeps a grabbable pill.
+  static const double minThumbLength = 34;
+
+  /// Thumb opacity at rest, hovered and while dragged.
+  static const double thumbAlpha = 0.22;
+  static const double thumbAlphaHover = 0.40;
+  static const double thumbAlphaDrag = 0.54;
+}
+
 /// Alphas a colour takes in a role, for tints and rims built from a palette
 /// or status colour.
 abstract final class GlassAlpha {
@@ -550,6 +637,7 @@ class GlassMaterialSpec {
     required Brightness brightness,
     bool elevated = false,
     bool highContrast = false,
+    double hairline = GlassControl.hairline,
   }) {
     final isDark = brightness == Brightness.dark;
     final tintBoost = elevated ? 0.06 : 0.0;
@@ -645,9 +733,8 @@ class GlassMaterialSpec {
       nativeTintOpacity: nativeTintOpacity,
       fallbackBlurSigma: fallbackBlurSigma,
       borderColor: borderColor,
-      borderWidth: highContrast
-          ? GlassControl.borderHover
-          : GlassControl.hairline,
+      // High contrast keeps a rim twice the standard weight.
+      borderWidth: highContrast ? hairline * 2 : hairline,
     );
   }
 }
@@ -821,6 +908,17 @@ abstract final class GlassFolderArtPalette {
   /// Light and shade the folder art paints over its tones.
   static const Color specular = Color(0xFFFFFFFF);
   static const Color shade = Color(0xFF000000);
+
+  /// Artwork line and emblem: paper on dark tones, ink on light ones.
+  static const Color docPaper = Color(0xFFFFFFFF);
+  static const Color docInk = Color(0xFF1A2030);
+
+  /// [docPaper] or [docInk] for [brightness].
+  static Color docMark(Brightness brightness) =>
+      docMarkFor(brightness == Brightness.dark);
+
+  /// [docPaper] on a dark surface, [docInk] on a light one.
+  static Color docMarkFor(bool isDark) => isDark ? docPaper : docInk;
 
   /// Opacities of the folder art layers in dark mode.
   static const FolderArtAlphas dark = (

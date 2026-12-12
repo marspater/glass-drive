@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/drive_glass_theme.dart';
-import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Single sleek macOS-style overlay scrollbar with zero `Scrollbar`/`RawScrollbar`
 /// duplication.
@@ -22,7 +22,7 @@ class GlassOverlayScrollbar extends StatefulWidget {
       bottom: GlassSpace.md,
       right: GlassSpace.xs,
     ),
-    this.minThumbLength = 34.0,
+    this.minThumbLength = GlassScrollbar.minThumbLength,
   });
 
   final ScrollController controller;
@@ -177,7 +177,6 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
     final hasTrack = _hasTrack(_maxScrollExtent, _viewportDimension);
     final expanded = _hovered || _dragging;
 
@@ -194,7 +193,7 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
               top: widget.padding.top,
               bottom: widget.padding.bottom,
               right: widget.padding.right,
-              width: 14,
+              width: GlassScrollbar.hitStrip,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final trackHeight = constraints.maxHeight;
@@ -220,7 +219,11 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                   final thumbTop = trackScrollable * fraction;
 
                   final thumbColor = palette.textPrimary.withValues(
-                    alpha: _dragging ? 0.54 : (_hovered ? 0.40 : 0.22),
+                    alpha: _dragging
+                        ? GlassScrollbar.thumbAlphaDrag
+                        : (_hovered
+                              ? GlassScrollbar.thumbAlphaHover
+                              : GlassScrollbar.thumbAlpha),
                   );
 
                   return MouseRegion(
@@ -237,7 +240,7 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                     },
                     child: AnimatedOpacity(
                       opacity: (_visible || expanded) ? 1.0 : 0.0,
-                      duration: reduced ? Duration.zero : GlassMotion.base,
+                      duration: GlassEnvironment.motionOf(context).base,
                       curve: GlassMotion.standard,
                       child: Stack(
                         children: <Widget>[
@@ -253,11 +256,12 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                               onVerticalDragEnd: _handleDragEnd,
                               child: Center(
                                 child: AnimatedContainer(
-                                  duration: reduced
-                                      ? Duration.zero
-                                      : GlassMotion.fast,
+                                  duration: GlassEnvironment.motionOf(context)
+                                      .fast,
                                   curve: GlassMotion.standard,
-                                  width: expanded ? 8.0 : 5.5,
+                                  width: expanded
+                                      ? GlassScrollbar.thumbWidthExpanded
+                                      : GlassScrollbar.thumbWidth,
                                   height: thumbHeight,
                                   decoration: BoxDecoration(
                                     color: thumbColor,
@@ -268,7 +272,7 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                                         ? Border.all(
                                             color: palette.textPrimary
                                                 .withValues(alpha: 0.2),
-                                            width: GlassControl.hairlineOf(
+                                            width: GlassEnvironment.hairlineOf(
                                               context,
                                             ),
                                           )

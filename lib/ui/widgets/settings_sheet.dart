@@ -11,6 +11,7 @@ import '../utils/formatters.dart';
 import 'diagnostics_panel.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 enum _SettingsTab {
   mountAndPaths('Mount & Paths', Icons.dns_rounded),
@@ -305,7 +306,10 @@ class SettingsSheetState extends State<SettingsSheet> {
       child: FocusTraversalGroup(
         policy: OrderedTraversalPolicy(),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 740, maxHeight: 740),
+          constraints: BoxConstraints(
+            maxWidth: GlassSheet.settings.width,
+            maxHeight: GlassSheet.settings.height,
+          ),
           child: GlassSurface(
             key: const Key('settings_sheet_surface'),
             hostBridge: widget.hostBridge,
@@ -338,7 +342,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                               color: palette.accentBorder.withValues(
                                 alpha: 0.45,
                               ),
-                              width: GlassControl.hairlineOf(context),
+                              width: GlassEnvironment.hairlineOf(context),
                             ),
                           ),
                           child: Icon(
@@ -429,7 +433,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                 ),
                 Divider(
                   height: 1,
-                  thickness: GlassControl.hairlineOf(context),
+                  thickness: GlassEnvironment.hairlineOf(context),
                   color: palette.hairlineBorder,
                 ),
                 // Replace the body in a fixed viewport. Cross-fading panes
@@ -471,7 +475,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                 ),
                 Divider(
                   height: 1,
-                  thickness: GlassControl.hairlineOf(context),
+                  thickness: GlassEnvironment.hairlineOf(context),
                   color: palette.hairlineBorder,
                 ),
                 // Persistent validation / rollback & Apply / Reset footer
@@ -514,7 +518,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                         const SizedBox(height: GlassSpace.smPlus),
                       ],
                       AnimatedSize(
-                        duration: reduced ? Duration.zero : GlassMotion.base,
+                        duration: GlassEnvironment.motionOf(context).base,
                         curve: GlassMotion.standard,
                         alignment: Alignment.topCenter,
                         child: _confirmingDiscard
@@ -603,7 +607,9 @@ class SettingsSheetState extends State<SettingsSheet> {
                                         color: palette.statusAmber.withValues(
                                           alpha: 0.30,
                                         ),
-                                        width: GlassControl.hairlineOf(context),
+                                        width: GlassEnvironment.hairlineOf(
+                                          context,
+                                        ),
                                       ),
                                     ),
                                     child: Row(
@@ -943,7 +949,7 @@ class SettingsSheetState extends State<SettingsSheet> {
               const SizedBox(height: GlassSpace.smPlus),
               Divider(
                 height: 1,
-                thickness: GlassControl.hairlineOf(context),
+                thickness: GlassEnvironment.hairlineOf(context),
                 color: palette.hairlineBorder,
               ),
               const SizedBox(height: GlassSpace.smPlus),
@@ -1182,7 +1188,7 @@ class SettingsSheetState extends State<SettingsSheet> {
           ),
           const SizedBox(height: GlassSpace.smPlus),
           AnimatedSize(
-            duration: reduced ? Duration.zero : GlassMotion.base,
+            duration: GlassEnvironment.motionOf(context).base,
             curve: GlassMotion.standard,
             alignment: Alignment.topLeft,
             child: !_confirmingClearCache
@@ -1214,7 +1220,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                         borderRadius: BorderRadius.circular(GlassRadii.control),
                         border: Border.all(
                           color: palette.statusRed.withValues(alpha: 0.35),
-                          width: GlassControl.hairlineOf(context),
+                          width: GlassEnvironment.hairlineOf(context),
                         ),
                       ),
                       child: Column(
@@ -1424,7 +1430,7 @@ class SettingsSheetState extends State<SettingsSheet> {
             onTap: () => setState(() => _advancedExpanded = !_advancedExpanded),
           ),
           child: AnimatedSize(
-            duration: reduced ? Duration.zero : GlassMotion.base,
+            duration: GlassEnvironment.motionOf(context).base,
             curve: GlassMotion.standard,
             alignment: Alignment.topCenter,
             child: !_advancedExpanded
@@ -1771,7 +1777,7 @@ class SettingsSheetState extends State<SettingsSheet> {
             ],
           ),
           child: AnimatedSize(
-            duration: reduced ? Duration.zero : GlassMotion.base,
+            duration: GlassEnvironment.motionOf(context).base,
             curve: GlassMotion.standard,
             alignment: Alignment.topCenter,
             child: _commandPreviewExpanded
@@ -1783,7 +1789,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                       borderRadius: BorderRadius.circular(GlassRadii.control),
                       border: Border.all(
                         color: palette.hairlineBorder,
-                        width: GlassControl.hairlineOf(context),
+                        width: GlassEnvironment.hairlineOf(context),
                       ),
                     ),
                     child: StaticTextSemantics(
@@ -1818,14 +1824,16 @@ class SettingsSheetState extends State<SettingsSheet> {
             children: <Widget>[
               Container(
                 key: const Key('settings_mount_logs'),
-                constraints: const BoxConstraints(maxHeight: 200),
+                constraints: const BoxConstraints(
+                  maxHeight: GlassSheet.shortListMaxHeight,
+                ),
                 padding: const EdgeInsets.all(GlassSpace.smPlus),
                 decoration: BoxDecoration(
                   color: palette.wellSurface,
                   borderRadius: BorderRadius.circular(GlassRadii.control),
                   border: Border.all(
                     color: palette.hairlineBorder,
-                    width: GlassControl.hairlineOf(context),
+                    width: GlassEnvironment.hairlineOf(context),
                   ),
                 ),
                 child: SingleChildScrollView(
@@ -2154,7 +2162,7 @@ class _InlineNoticeBanner extends StatelessWidget {
           borderRadius: BorderRadius.circular(GlassRadii.control),
           border: Border.all(
             color: color.withValues(alpha: 0.40),
-            width: GlassControl.hairlineOf(context),
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
         child: Row(
@@ -2192,7 +2200,6 @@ class _SegmentedStorageBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MotionScope.isReduced(context);
     final total = permanentThumbBytes + vfsStreamingBytes;
     final permRatio = total > 0 ? permanentThumbBytes / total : 0.0;
     final vfsRatio = total > 0 ? vfsStreamingBytes / total : 0.0;
@@ -2204,7 +2211,7 @@ class _SegmentedStorageBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.card),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairlineOf(context),
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Column(
@@ -2270,9 +2277,8 @@ class _SegmentedStorageBar extends StatelessWidget {
                           return Row(
                             children: <Widget>[
                               AnimatedContainer(
-                                duration: reduced
-                                    ? Duration.zero
-                                    : GlassMotion.slow,
+                                duration: GlassEnvironment.motionOf(context)
+                                    .slow,
                                 curve: GlassMotion.standard,
                                 width: permWidth.clamp(0.0, width),
                                 color: palette.statusGreen,
@@ -2280,9 +2286,8 @@ class _SegmentedStorageBar extends StatelessWidget {
                               if (permWidth > 0 && vfsWidth > 0)
                                 const SizedBox(width: GlassSpace.xxs),
                               AnimatedContainer(
-                                duration: reduced
-                                    ? Duration.zero
-                                    : GlassMotion.slow,
+                                duration: GlassEnvironment.motionOf(context)
+                                    .slow,
                                 curve: GlassMotion.standard,
                                 width: math.max(
                                   0.0,
@@ -2389,7 +2394,7 @@ class _SettingsSectionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.card),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairlineOf(context),
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Column(
@@ -2435,7 +2440,7 @@ class _StatusBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
           color: color.withValues(alpha: 0.35),
-          width: GlassControl.hairlineOf(context),
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Text(label, style: GlassText.captionStrong(color: color)),

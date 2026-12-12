@@ -11,6 +11,7 @@ import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_toolbar.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Confidence tier for a duplicate group shown in [DuplicatesView].
 enum DuplicateTier {
@@ -131,7 +132,10 @@ class TrashConfirmationDialog extends StatelessWidget {
           explicitChildNodes: true,
           label: '$title ${items.length} items',
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 500),
+            constraints: BoxConstraints(
+              maxWidth: GlassSheet.duplicates.width,
+              maxHeight: GlassSheet.duplicates.height,
+            ),
             child: GlassSurface(
               key: const Key('trash_confirm_dialog'),
               hostBridge: hostBridge,
@@ -187,7 +191,9 @@ class TrashConfirmationDialog extends StatelessWidget {
                     const SizedBox(height: GlassSpace.md),
                     Flexible(
                       child: Container(
-                        constraints: const BoxConstraints(maxHeight: 240),
+                        constraints: const BoxConstraints(
+                          maxHeight: GlassSheet.listMaxHeight,
+                        ),
                         decoration: BoxDecoration(
                           color: palette.wellSurface,
                           borderRadius: BorderRadius.circular(
@@ -195,7 +201,7 @@ class TrashConfirmationDialog extends StatelessWidget {
                           ),
                           border: Border.all(
                             color: palette.hairlineBorder,
-                            width: GlassControl.hairline,
+                            width: GlassEnvironment.hairlineOf(context),
                           ),
                         ),
                         child: items.length <= 4
@@ -670,7 +676,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),
@@ -830,7 +836,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             borderRadius: BorderRadius.circular(GlassRadii.card),
             side: BorderSide(
               color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
         ),
@@ -967,7 +973,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),
@@ -995,7 +1001,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                       borderRadius: BorderRadius.circular(GlassRadii.pill),
                       border: Border.all(
                         color: tierColor.withValues(alpha: 0.4),
-                        width: GlassControl.hairline,
+                        width: GlassEnvironment.hairlineOf(context),
                       ),
                     ),
                     child: Text(
@@ -1092,7 +1098,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             color: isKeeper
                 ? palette.statusGreen.withValues(alpha: 0.35)
                 : (selected ? palette.accentBorder : palette.hairlineBorder),
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
         child: Row(
