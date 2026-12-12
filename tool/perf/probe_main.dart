@@ -14,6 +14,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:drive_glass/core/perf/span_probe.dart';
 import 'package:drive_glass/core/platform/liquid_glass.dart';
 import 'package:drive_glass/core/platform/macos_host_bridge.dart';
 import 'package:drive_glass/ui/drive_glass_app.dart';
@@ -61,6 +62,13 @@ Future<void> main() async {
       ),
     );
   }
+  if (Platform.environment['GD_PROBE_ACTIVATE'] == '1') {
+    final bundle = runningBundlePath;
+    if (bundle != null) {
+      await Process.run('/usr/bin/open', <String>['-a', bundle]);
+    }
+    await _sleep(600);
+  }
   _stalls.start();
   try {
     final report = await _runScenario(real);
@@ -87,6 +95,10 @@ Future<Map<String, Object?>> _runScenario(bool real) async {
       return _lookScenario(controller, shellMs, modal: false, popover: false);
     case 'look-modal':
       return _lookScenario(controller, shellMs, modal: true, popover: false);
+    case 'details':
+      return _detailsScenario(controller, shellMs);
+    case 'modal':
+      return _modalScenario(controller, shellMs);
     case 'look-popover':
       return _lookScenario(controller, shellMs, modal: false, popover: true);
     default:
@@ -164,8 +176,9 @@ Future<Map<String, Object?>> _scrollScenario(
   final position = _mainScrollPosition();
   if (position == null) throw StateError('no scroll position');
   final size = _logicalSize(_implicitView());
-  final origin = Offset(size.width * 0.55, size.height * 0.55);
-  final travel = size.height * 0.55;
+  // Inside the grid: right of the sidebar, left of the preview panel.
+  final origin = Offset(size.width * 0.45, size.height * 0.6);
+  final travel = size.height * 0.5;
 
   Future<void> fling(double sign) async {
     final start = origin;
@@ -203,6 +216,10 @@ Future<Map<String, Object?>> _scrollScenario(
   final stamps = _frames.stamps();
   final timings = await _frames.take();
   final stalls = _stalls.take();
+  final spans = SpanProbe.dump();
+  SpanProbe.reset();
+  // The per-name totals go with the frame numbers above them.
+  assert(spans.isNotEmpty || !SpanProbe.enabled);
   await _sleep(200);
 
   return _base(
@@ -215,6 +232,7 @@ Future<Map<String, Object?>> _scrollScenario(
       'preview_open': controller.browser.selectedFileCount > 0,
       'frames': _summarize(timings),
       'stalls': stalls,
+      'spans': spans,
       'fps': _fps(timings, scrollMs, stamps),
     },
     size: size,
@@ -289,6 +307,77 @@ Future<Map<String, Object?>> _settingsScenario(
   );
 }
 
+/// Opens and closes the details panel three times: the switch a user makes
+/// when they pick a file.
+Future<Map<String, Object?>> _detailsScenario(
+  GalleryController controller,
+  double shellMs,
+) async {
+  controller.navigateToFolder(kLargeFolderId);
+  await _until(
+    () =>
+        controller.query.folderId == kLargeFolderId &&
+        !controller.isLoadingVideos,
+  );
+  final videos = controller.videos;
+  _frames.attach();
+  await _frames.take();
+  _stalls.reset();
+  SpanProbe.reset();
+  final sw = Stopwatch()..start();
+  for (var i = 0; i < 3; i++) {
+    controller.selectItem(videos[i].id);
+    await _sleep(500);
+    controller.clearSelection();
+    await _sleep(500);
+  }
+  final totalMs = sw.elapsedMicroseconds / 1000;
+  final stamps = _frames.stamps();
+  final timings = await _frames.take();
+  return _base(
+    report: <String, Object?>{
+      'shell_ready_ms': shellMs,
+      'total_ms': totalMs,
+      'frames': _summarize(timings),
+      'fps': _fps(timings, totalMs, stamps),
+      'stalls': _stalls.take(),
+      'spans': SpanProbe.dump(),
+    },
+  );
+}
+
+/// Opens and closes the Settings sheet three times.
+Future<Map<String, Object?>> _modalScenario(
+  GalleryController controller,
+  double shellMs,
+) async {
+  await _until(() => !controller.isInitializing && !controller.isLoadingVideos);
+  _frames.attach();
+  await _frames.take();
+  _stalls.reset();
+  SpanProbe.reset();
+  final sw = Stopwatch()..start();
+  for (var i = 0; i < 3; i++) {
+    controller.openSettings();
+    await _sleep(700);
+    controller.closeSettings();
+    await _sleep(700);
+  }
+  final totalMs = sw.elapsedMicroseconds / 1000;
+  final stamps = _frames.stamps();
+  final timings = await _frames.take();
+  return _base(
+    report: <String, Object?>{
+      'shell_ready_ms': shellMs,
+      'total_ms': totalMs,
+      'frames': _summarize(timings),
+      'fps': _fps(timings, totalMs, stamps),
+      'stalls': _stalls.take(),
+      'spans': SpanProbe.dump(),
+    },
+  );
+}
+
 /// Holds one scene still on screen so a capture can be taken of it, and of the
 /// other variant of the same scene.
 Future<Map<String, Object?>> _lookScenario(
@@ -338,6 +427,7 @@ Map<String, Object?> _base({required Map<String, Object?> report, Size? size}) {
       'dpr': _implicitView().devicePixelRatio,
     },
     'report': report,
+    'spans': SpanProbe.dump(),
   };
 }
 

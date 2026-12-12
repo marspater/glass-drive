@@ -4,6 +4,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
+
+import '../../core/perf/span_probe.dart';
+
 import 'package:path/path.dart' as p;
 
 import '../../core/logging/app_logger.dart';
@@ -887,6 +890,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   // replace them with defaults.
   Future<void> _persistTabsSession() async {
     if (_disposed || _isInitializing) return;
+    final span = SpanProbe.begin('persist.tabs');
     try {
       final json = TabsSessionData.encode(tabs, activeTabIndex);
       await libraryService.saveTabsSessionJson(json);
@@ -896,6 +900,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         'Save tabs session failed',
         e,
       );
+    } finally {
+      span?.end();
     }
   }
 
@@ -1132,6 +1138,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _persistUiPreferences() async {
     if (_disposed || _isInitializing) return;
+    final span = SpanProbe.begin('persist.uiprefs');
     try {
       await libraryService.saveUiPreferences(_uiPreferences);
     } catch (e) {
@@ -1140,6 +1147,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         'Save UI preferences failed',
         e,
       );
+    } finally {
+      span?.end();
     }
   }
 

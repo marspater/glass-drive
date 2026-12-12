@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../../core/platform/liquid_glass.dart';
+import '../../core/perf/span_probe.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'file_artwork.dart';
@@ -551,6 +552,15 @@ class _VideoGridCardState extends State<VideoGridCard> {
 
   @override
   Widget build(BuildContext context) {
+    final span = SpanProbe.begin('card.build');
+    try {
+      return _build(context);
+    } finally {
+      span?.end();
+    }
+  }
+
+  Widget _build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final reduced = MotionScope.isReduced(context);
     final video = widget.video;
