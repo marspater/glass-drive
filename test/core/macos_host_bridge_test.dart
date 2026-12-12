@@ -10,9 +10,16 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final calls = <MethodCall>[];
   late Future<Object?> Function(MethodCall call) reply;
+  const a11yChannel = EventChannel('drive_glass/accessibility');
 
   setUp(() {
     MacosHostBridge.debugForceNativePlatformViews = true;
+    // Every bridge subscribes on construction; the host side must exist so
+    // dispose can cancel. Kept installed: the bridge cancels after tearDown.
+    messenger.setMockStreamHandler(
+      a11yChannel,
+      MockStreamHandler.inline(onListen: (_, _) {}),
+    );
     calls.clear();
     reply = (_) async => null;
     messenger.setMockMethodCallHandler(channel, (call) {
@@ -24,6 +31,73 @@ void main() {
   tearDown(() {
     MacosHostBridge.debugForceNativePlatformViews = false;
     messenger.setMockMethodCallHandler(channel, null);
+  });
+
+  group('accessibility', () {
+    test('follows the host event channel', () async {
+      late MockStreamHandlerEventSink sink;
+      messenger.setMockStreamHandler(
+        a11yChannel,
+        MockStreamHandler.inline(
+          onListen: (_, events) {
+            sink = events;
+            events.success(<String, bool>{
+              'increaseContrast': true,
+              'reduceMotion': false,
+              'reduceTransparency': false,
+              'differentiateWithoutColor': false,
+            });
+          },
+        ),
+      );
+      final bridge = MacosHostBridge();
+      addTearDown(bridge.dispose);
+      await pumpEventQueue();
+      expect(
+        bridge.accessibility.value,
+        const HostAccessibility(increaseContrast: true),
+      );
+
+      sink.success(<String, bool>{
+        'increaseContrast': false,
+        'reduceMotion': true,
+        'reduceTransparency': true,
+        'differentiateWithoutColor': false,
+      });
+      await pumpEventQueue();
+      expect(
+        bridge.accessibility.value,
+        const HostAccessibility(reduceMotion: true, reduceTransparency: true),
+      );
+
+      sink.success('not a map');
+      await pumpEventQueue();
+      expect(
+        bridge.accessibility.value,
+        const HostAccessibility(reduceMotion: true, reduceTransparency: true),
+      );
+    });
+
+    test('a stream error leaves the last value in place', () async {
+      messenger.setMockStreamHandler(
+        a11yChannel,
+        MockStreamHandler.inline(
+          onListen: (_, events) => events.error(code: 'boom'),
+        ),
+      );
+      final bridge = MacosHostBridge();
+      addTearDown(bridge.dispose);
+      await pumpEventQueue();
+      expect(bridge.accessibility.value, HostAccessibility.none);
+    });
+
+    test('stays at none without the native host', () async {
+      MacosHostBridge.debugForceNativePlatformViews = false;
+      final bridge = MacosHostBridge();
+      addTearDown(bridge.dispose);
+      await pumpEventQueue();
+      expect(bridge.accessibility.value, HostAccessibility.none);
+    });
   });
 
   group('getOpenWithAppsForExtension', () {

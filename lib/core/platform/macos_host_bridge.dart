@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'glass_environment.dart';
 import 'glass_tokens.dart';
 import '../logging/app_logger.dart';
 import '../models/drive_models.dart';
@@ -17,8 +18,10 @@ import 'liquid_glass.dart';
 /// Impeller BackdropFilter frost so one run can measure its cost.
 const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
 
-Widget _frost(ImageFilter filter, Widget child) =>
-    _perfNoFrost ? child : BackdropFilter(filter: filter, child: child);
+Widget _frost(ImageFilter filter, Widget child, {bool enabled = true}) =>
+    _perfNoFrost
+    ? child
+    : BackdropFilter(enabled: enabled, filter: filter, child: child);
 
 class MacosHostBridge implements HostPlatformBridge {
   MacosHostBridge() {
@@ -36,6 +39,18 @@ class MacosHostBridge implements HostPlatformBridge {
           );
         },
       );
+      _accessibilitySub = _accessibilityEventChannel
+          .receiveBroadcastStream()
+          .listen(
+            _onAccessibilityPayload,
+            onError: (Object error) {
+              AppLogger.instance.warn(
+                'MacosHostBridge',
+                'accessibility stream error',
+                error.toString(),
+              );
+            },
+          );
       _windowChromeSub = _windowStateEventChannel
           .receiveBroadcastStream()
           .map(WindowChromeState.fromMap)
@@ -54,6 +69,19 @@ class MacosHostBridge implements HostPlatformBridge {
     }
   }
 
+  void _onAccessibilityPayload(Object? payload) {
+    final parsed = HostAccessibility.tryParse(payload);
+    if (parsed == null) {
+      AppLogger.instance.warn(
+        'MacosHostBridge',
+        'unexpected accessibility payload',
+        payload.toString(),
+      );
+      return;
+    }
+    _accessibilityNotifier.value = parsed;
+  }
+
   static const MethodChannel _methodChannel = MethodChannel(
     'drive_glass/host_bridge',
   );
@@ -66,6 +94,9 @@ class MacosHostBridge implements HostPlatformBridge {
   static const EventChannel _windowActiveEventChannel = EventChannel(
     'drive_glass/window_active',
   );
+  static const EventChannel _accessibilityEventChannel = EventChannel(
+    'drive_glass/accessibility',
+  );
   static const EventChannel _windowStateEventChannel = EventChannel(
     'drive_glass/window_state',
   );
@@ -77,6 +108,9 @@ class MacosHostBridge implements HostPlatformBridge {
   final ValueNotifier<WindowChromeState> _windowChromeNotifier =
       ValueNotifier<WindowChromeState>(WindowChromeState.unknown);
   StreamSubscription<bool>? _windowActiveSub;
+  final ValueNotifier<HostAccessibility> _accessibilityNotifier =
+      ValueNotifier<HostAccessibility>(HostAccessibility.none);
+  StreamSubscription<Object?>? _accessibilitySub;
   StreamSubscription<WindowChromeState>? _windowChromeSub;
   Stream<int>? _accentColorStream;
   Stream<P3ColorData>? _accentColorP3Stream;
@@ -85,11 +119,14 @@ class MacosHostBridge implements HostPlatformBridge {
   Future<void> dispose() async {
     await _windowActiveSub?.cancel();
     _windowActiveSub = null;
+    await _accessibilitySub?.cancel();
+    _accessibilitySub = null;
     await _windowChromeSub?.cancel();
     _windowChromeSub = null;
     _windowChromeNotifier.dispose();
     await _droppedFilesEventController.close();
     _windowActiveNotifier.dispose();
+    _accessibilityNotifier.dispose();
   }
 
   Future<dynamic> _handleMethodCall(MethodCall call) async {
@@ -449,6 +486,10 @@ class MacosHostBridge implements HostPlatformBridge {
         .asBroadcastStream();
     return _windowActiveStream!;
   }
+
+  @override
+  ValueListenable<HostAccessibility> get accessibility =>
+      _accessibilityNotifier;
 
   @override
   Future<void> closeWindow() async {
@@ -896,10 +937,12 @@ class MacosHostBridge implements HostPlatformBridge {
         elevated: elevated,
         highContrast: highContrast,
       );
+      final reduceTransparency = GlassEnvironment.reduceTransparencyOf(context);
       if (!_useNativePlatformViews) {
         return _buildFallbackGlassSurface(
           borderRadius: borderRadius,
           spec: spec,
+          reduceTransparency: reduceTransparency,
           child: child,
         );
       }
@@ -913,6 +956,23 @@ class MacosHostBridge implements HostPlatformBridge {
       // The native fallback keeps the superellipse.
       final ShapeBorder opticalShape = RoundedRectangleBorder(
         borderRadius: borderRadius,
+      );
+      // Reduce Transparency paints the tint at full opacity with the spec
+      // border, so the same widgets carry either material: the chrome inside
+      // keeps its element (and its focus) when the setting changes.
+      final ShapeDecoration fill = ShapeDecoration(
+        color: reduceTransparency
+            ? spec.tintColor
+            : spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
+        shape: reduceTransparency
+            ? RoundedSuperellipseBorder(
+                borderRadius: borderRadius,
+                side: BorderSide(
+                  color: spec.borderColor,
+                  width: spec.borderWidth,
+                ),
+              )
+            : RoundedSuperellipseBorder(borderRadius: borderRadius),
       );
 
       final Widget nativeGlass = AppKitView(
@@ -940,27 +1000,33 @@ class MacosHostBridge implements HostPlatformBridge {
       // mode, add a clean frosted wash so text remains crisp).
       // In-window floating chrome (toolbar, HUD, popover) sits above Flutter's
       // Impeller canvas, so layer an Impeller BackdropFilter frost underneath.
-      Widget? foreground = child;
-      if (child != null &&
-          (variant != GlassVariant.sidebar || !isDark || highContrast)) {
+      // Reduce Transparency needs a wash even over the desktop: there is no
+      // material behind it to carry the tint.
+      Widget? foreground;
+      if (child == null) {
+        if (reduceTransparency) {
+          foreground = DecoratedBox(decoration: fill);
+        }
+      } else if (reduceTransparency ||
+          variant != GlassVariant.sidebar ||
+          !isDark ||
+          highContrast) {
         final Widget frost = _frost(
           ImageFilter.blur(
             sigmaX: spec.fallbackBlurSigma,
             sigmaY: spec.fallbackBlurSigma,
             tileMode: TileMode.clamp,
           ),
-          DecoratedBox(
-            decoration: ShapeDecoration(
-              color: spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
-              shape: squircle,
-            ),
-            child: child,
-          ),
+          DecoratedBox(decoration: fill, child: child),
+          enabled: !reduceTransparency,
         );
         // Refracting glass where the renderer can run it; the frost otherwise.
         // The sidebar keeps its wash: what shows through it is the desktop
         // behind the window, which a backdrop filter cannot sample.
-        foreground = _perfNoFrost || variant == GlassVariant.sidebar
+        foreground =
+            reduceTransparency ||
+                _perfNoFrost ||
+                variant == GlassVariant.sidebar
             ? frost
             : ValueListenableBuilder<bool>(
                 valueListenable: LiquidGlass.ready,
@@ -992,7 +1058,10 @@ class MacosHostBridge implements HostPlatformBridge {
       // native material shows through. The sidebar keeps it: its glass is the
       // desktop behind the window, which only AppKit can reach.
       final bool shaderIsGlass =
-          child != null && variant != GlassVariant.sidebar && !_perfNoFrost;
+          !reduceTransparency &&
+          child != null &&
+          variant != GlassVariant.sidebar &&
+          !_perfNoFrost;
       final Widget surface = ValueListenableBuilder<bool>(
         valueListenable: LiquidGlass.ready,
         builder: (context, ready, _) => ClipPath(
@@ -1002,8 +1071,13 @@ class MacosHostBridge implements HostPlatformBridge {
           child: Stack(
             fit: StackFit.passthrough,
             children: <Widget>[
-              if (!(ready && shaderIsGlass))
-                Positioned.fill(child: nativeGlass),
+              // Kept in the same slot in both modes: the opaque path has no
+              // AppKit material behind it, and shifting the content would
+              // remount it.
+              if (!reduceTransparency && !(ready && shaderIsGlass))
+                Positioned.fill(child: nativeGlass)
+              else
+                const SizedBox.shrink(),
               ?foreground,
             ],
           ),
@@ -1021,7 +1095,9 @@ class MacosHostBridge implements HostPlatformBridge {
           // reads it. The toolbar and tabs ride over the scrolling grid and
           // keep a plain one, which costs no second pass per frame.
           adaptive:
-              variant == GlassVariant.popover || variant == GlassVariant.hud,
+              (variant == GlassVariant.popover ||
+                  variant == GlassVariant.hud) &&
+              !reduceTransparency,
           extent: spec.shadowExtent,
           drop: spec.shadowDrop,
           strength: spec.shadowStrength,
@@ -1034,12 +1110,13 @@ class MacosHostBridge implements HostPlatformBridge {
   Widget _buildFallbackGlassSurface({
     required BorderRadius borderRadius,
     required GlassMaterialSpec spec,
+    required bool reduceTransparency,
     Widget? child,
   }) {
-    final squircle = RoundedSuperellipseBorder(borderRadius: borderRadius);
-
     return ClipPath(
-      clipper: ShapeBorderClipper(shape: squircle),
+      clipper: ShapeBorderClipper(
+        shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
+      ),
       child: _frost(
         ImageFilter.blur(
           sigmaX: spec.fallbackBlurSigma,
@@ -1048,7 +1125,9 @@ class MacosHostBridge implements HostPlatformBridge {
         ),
         DecoratedBox(
           decoration: ShapeDecoration(
-            color: spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
+            color: reduceTransparency
+                ? spec.tintColor
+                : spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
             shape: RoundedSuperellipseBorder(
               borderRadius: borderRadius,
               side: BorderSide(
@@ -1059,6 +1138,7 @@ class MacosHostBridge implements HostPlatformBridge {
           ),
           child: child,
         ),
+        enabled: !reduceTransparency,
       ),
     );
   }

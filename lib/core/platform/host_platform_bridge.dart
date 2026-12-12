@@ -2,9 +2,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../models/drive_models.dart';
+import 'host_accessibility.dart';
 import 'window_arrangement.dart';
 
 export '../models/drive_models.dart' show NativeMenuEntry, OpenWithApp;
+export 'host_accessibility.dart' show HostAccessibility;
 export 'window_arrangement.dart';
 
 enum GlassVariant { sidebar, toolbar, hud, popover }
@@ -116,6 +118,9 @@ abstract class HostPlatformBridge {
   Stream<DroppedFilesEvent> get droppedFilesEvents;
   ValueListenable<bool> get windowActive;
   Stream<bool> get windowActiveChanges;
+
+  /// The system display accessibility preferences, kept current.
+  ValueListenable<HostAccessibility> get accessibility;
   Future<void> closeWindow();
   Future<bool> copyFilesToPasteboard(List<String> filePaths);
   Future<List<String>> readFilesFromPasteboard();
