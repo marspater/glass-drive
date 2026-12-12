@@ -44,6 +44,7 @@ final Map<int, SemanticsCommitNode> _movedNestedTree =
     };
 
 void main() {
+  requireFrameworkWithAccessibilityFix();
   final binding = SemanticsCommitCheckBinding.ensureInitialized();
 
   group('SemanticsCommitLedger', () {
