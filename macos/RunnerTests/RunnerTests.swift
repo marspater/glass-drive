@@ -48,6 +48,27 @@ private func playerTestFile(_ name: String) -> URL {
     #expect(!(window.contentViewController is FlutterViewController))
   }
 
+  @MainActor
+  @Test func windowButtonsCarryAccessibilityLabels() throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+      backing: .buffered,
+      defer: true
+    )
+    MainFlutterWindow.labelWindowButtons(of: window)
+    let expected: [(NSWindow.ButtonType, String)] = [
+      (.closeButton, "Close"),
+      (.miniaturizeButton, "Minimize"),
+      (.zoomButton, "Zoom"),
+    ]
+    for (type, label) in expected {
+      let button = try #require(window.standardWindowButton(type))
+      #expect(button.accessibilityLabel() == label)
+      #expect(button.accessibilityTitle() == label)
+    }
+  }
+
   private func makeTempDir() throws -> URL {
     let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("glass_drive_runner_tests_\(UUID().uuidString)", isDirectory: true)

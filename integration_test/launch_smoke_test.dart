@@ -86,9 +86,18 @@ void main() {
       final key = widget.key;
       return key is ValueKey<String> && key.value.startsWith('video_card_');
     });
+    final emptyState = find.byKey(const Key('empty_gallery_state'));
+    // A cold index takes a few seconds to hand the grid its first rows, so
+    // the grid gets time; a shell that never fills still fails.
+    for (
+      var waited = 0;
+      waited < 30 && cards.evaluate().isEmpty && emptyState.evaluate().isEmpty;
+      waited++
+    ) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
     expect(
-      cards.evaluate().isNotEmpty ||
-          find.byKey(const Key('empty_gallery_state')).evaluate().isNotEmpty,
+      cards.evaluate().isNotEmpty || emptyState.evaluate().isNotEmpty,
       isTrue,
       reason: 'the grid shows its cards or says why it is empty',
     );

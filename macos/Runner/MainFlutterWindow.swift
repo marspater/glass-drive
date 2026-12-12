@@ -127,6 +127,24 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
     installTitlebarFrameObserver()
     repositionTrafficLights()
+    Self.labelWindowButtons(of: self)
+  }
+
+  /// The names the window buttons carry for assistive technology. Under the
+  /// transparent, repositioned title bar they otherwise read as three
+  /// untitled buttons.
+  static let windowButtonLabels: [(NSWindow.ButtonType, String)] = [
+    (.closeButton, "Close"),
+    (.miniaturizeButton, "Minimize"),
+    (.zoomButton, "Zoom"),
+  ]
+
+  static func labelWindowButtons(of window: NSWindow) {
+    for (type, label) in windowButtonLabels {
+      guard let button = window.standardWindowButton(type) else { continue }
+      button.setAccessibilityLabel(label)
+      button.setAccessibilityTitle(label)
+    }
   }
 
   private func isFrameSane(_ frame: NSRect) -> Bool {
