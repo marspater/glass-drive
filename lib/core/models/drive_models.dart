@@ -2261,6 +2261,7 @@ class StorageAnalyticsReport {
 enum CleanupCategory {
   duplicates,
   emptyFolders,
+  transientArtifacts,
   rcloneVfsCache,
   thumbnailCache,
   driveTrash,
@@ -2333,6 +2334,7 @@ class CleanupReport {
     required this.largestFiles,
     required this.oldestFiles,
     required this.totalReclaimableBytes,
+    this.transientArtifacts = const <CleanupItemRef>[],
     this.lastSync,
     this.elapsedMs = 0,
   });
@@ -2340,6 +2342,10 @@ class CleanupReport {
   final List<CleanupSuggestion> suggestions;
   final DuplicateScanResult duplicates;
   final List<DriveFolder> emptyFolders;
+
+  /// Stale upload temporaries left on Drive by another client. They never
+  /// reach the grid, search or counts; this is the one place they are listed.
+  final List<CleanupItemRef> transientArtifacts;
   final int driveTrashBytes;
   final int driveTrashCount;
   final int vfsCacheBytes;

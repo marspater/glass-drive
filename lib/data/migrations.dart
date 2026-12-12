@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'library_database.dart' show inImmediateTransaction;
+import 'transient_artifacts.dart' show isTransientArtifactName;
 
 /// One schema step: brings the DB to [toVersion]. Runs inside a transaction.
 typedef Migration = ({int toVersion, void Function(Database db) apply});
@@ -17,6 +19,7 @@ final List<Migration> libraryMigrations = [
   (toVersion: 2, apply: _v2),
   (toVersion: 3, apply: _v3),
   (toVersion: 4, apply: _v4),
+  (toVersion: 5, apply: _v5),
 ];
 
 int get latestLibrarySchemaVersion => libraryMigrations.last.toVersion;
@@ -94,6 +97,49 @@ void _v4(Database db) {
       'ALTER TABLE file_local ADD COLUMN is_custom_thumb INTEGER NOT NULL DEFAULT 0;',
     );
   }
+}
+
+/// Upload temporaries (`name.temp.mp4`, `name.partial`, `~$lock.docx`) that a
+/// client left on Drive stop being library items: the sync no longer writes
+/// them to `files`, and the rows an earlier build indexed move to
+/// `transient_artifacts` so the grid, search and counts never show them while
+/// the cleanup view can still move them to the Trash.
+void _v5(Database db) {
+  db.execute('''
+    CREATE TABLE IF NOT EXISTS transient_artifacts (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      mime_type TEXT,
+      parent_id TEXT,
+      rel_path TEXT,
+      in_my_drive INTEGER NOT NULL DEFAULT 0,
+      size INTEGER NOT NULL DEFAULT 0,
+      created_time TEXT,
+      modified_time TEXT,
+      trashed INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_transient_trashed
+      ON transient_artifacts(trashed);
+  ''');
+  final moved = <String>[
+    for (final r in db.select('SELECT id, name FROM files WHERE trashed = 0'))
+      if (isTransientArtifactName(r['name'] as String)) r['id'] as String,
+  ];
+  if (moved.isEmpty) return;
+  // One statement per row keeps the DDL portable across SQLite versions.
+  for (final id in moved) {
+    db.execute(
+      'INSERT OR REPLACE INTO transient_artifacts'
+      '(id, name, mime_type, parent_id, rel_path, in_my_drive, size, '
+      'created_time, modified_time, trashed) '
+      'SELECT id, name, mime_type, parent_id, rel_path, in_my_drive, size, '
+      'created_time, modified_time, trashed FROM files WHERE id = ?',
+      [id],
+    );
+  }
+  db.execute('DELETE FROM files WHERE id IN (SELECT value FROM json_each(?))', [
+    jsonEncode(moved),
+  ]);
 }
 
 void _v2(Database db) {
@@ -245,6 +291,8 @@ int _inferVersion(Database db, int recorded) {
   final int inferred;
   if (hasView) {
     inferred = 2;
+  } else if (_hasTable(db, 'transient_artifacts')) {
+    inferred = 5;
   } else if (_hasColumn(db, 'file_local', 'is_custom_thumb')) {
     inferred = 4;
   } else {

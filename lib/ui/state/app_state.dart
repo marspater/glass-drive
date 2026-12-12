@@ -4154,6 +4154,30 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Moves stale upload temporaries to the Drive Trash. They are not library
+  /// items, so no browser names them; Undo still restores them.
+  Future<OpResult?> trashTransientArtifacts(List<String> ids) async {
+    final names = <String, String>{
+      for (final a
+          in _cleanupReport?.transientArtifacts ?? const <CleanupItemRef>[])
+        a.id: a.name,
+    };
+    final one = ids.length == 1 ? names[ids.first] : null;
+    final result = await _op(
+      (ops) => ops.trash(ids),
+      (r) => r.applied == 1 && one != null
+          ? 'Moved \u201c$one\u201d to Trash'
+          : 'Moved ${r.applied} upload '
+                '${r.applied == 1 ? 'temporary' : 'temporaries'} to Trash',
+    );
+    if (result != null &&
+        !_disposed &&
+        activeSection == WorkspaceSection.cleanup) {
+      unawaited(loadCleanupAssistant());
+    }
+    return result;
+  }
+
   /// Moves to the Drive Trash. Nothing is ever deleted permanently.
   Future<OpResult?> trashItems(List<String> ids) async {
     final named = _named(browser, ids);

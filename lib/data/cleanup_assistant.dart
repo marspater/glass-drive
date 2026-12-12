@@ -48,6 +48,8 @@ class CleanupAssistant {
         for (final r in _db.select('SELECT id FROM files')) r['id'] as String,
       };
 
+      final transientArtifacts = _transientArtifacts();
+
       final largestFiles = _queryTopFiles(
         orderBy: 'f.size DESC, f.name COLLATE NOCASE ASC',
         whereExtra: 'f.size > 0',
@@ -67,6 +69,7 @@ class CleanupAssistant {
         driveTrashCount: driveTrashCount,
         driveTrashBytes: driveTrashBytes,
         liveIds: liveIds,
+        transientArtifacts: transientArtifacts,
         largestFiles: largestFiles,
         oldestFiles: oldestFiles,
       );
@@ -79,6 +82,7 @@ class CleanupAssistant {
     final driveTrashBytes = dbData.driveTrashBytes;
     final largestFiles = dbData.largestFiles;
     final oldestFiles = dbData.oldestFiles;
+    final transientArtifacts = dbData.transientArtifacts;
 
     final thumbStats = await _scanThumbnails(dbData.liveIds);
 
@@ -150,6 +154,30 @@ class CleanupAssistant {
                 isFolder: true,
               ),
           ],
+        ),
+      );
+    }
+
+    if (transientArtifacts.isNotEmpty) {
+      suggestions.add(
+        CleanupSuggestion(
+          id: 'cleanup_transient_artifacts',
+          category: CleanupCategory.transientArtifacts,
+          title:
+              'Stale upload temporaries (${transientArtifacts.length} '
+              '${transientArtifacts.length == 1 ? 'item' : 'items'})',
+          reason:
+              'Incomplete uploads another client left on Drive, such as a '
+              '"….temp.mp4" beside the real file. They are hidden from the '
+              'library and its search; moving them to the Trash is the only '
+              'way to get rid of them.',
+          reclaimableBytes: 0,
+          totalBytes: transientArtifacts.fold<int>(0, (s, a) => s + a.size),
+          itemCount: transientArtifacts.length,
+          isInformationalOnly: false,
+          canMoveToTrash: true,
+          targetFileIds: <String>[for (final a in transientArtifacts) a.id],
+          targetItems: transientArtifacts,
         ),
       );
     }
@@ -260,6 +288,7 @@ class CleanupAssistant {
       orphanedThumbnailFiles: thumbStats.orphanedFiles,
       largestFiles: largestFiles,
       oldestFiles: oldestFiles,
+      transientArtifacts: transientArtifacts,
       totalReclaimableBytes: totalReclaimable,
       lastSync: lastSync,
       elapsedMs: sw.elapsedMilliseconds,
@@ -478,6 +507,24 @@ class CleanupAssistant {
         ),
     ];
   }
+
+  /// Live upload temporaries recorded by the sync. They are deliberately not
+  /// in `files`, so this table is the only place that lists them.
+  List<CleanupItemRef> _transientArtifacts() => [
+    for (final r in _db.select(
+      'SELECT id, name, rel_path, size, modified_time, mime_type '
+      'FROM transient_artifacts WHERE trashed = 0 '
+      'ORDER BY size DESC, name COLLATE NOCASE ASC',
+    ))
+      CleanupItemRef(
+        id: r['id'] as String,
+        name: r['name'] as String,
+        relPath: (r['rel_path'] as String?) ?? '',
+        size: (r['size'] as int?) ?? 0,
+        modifiedTime: (r['modified_time'] as String?) ?? '',
+        mimeType: (r['mime_type'] as String?) ?? '',
+      ),
+  ];
 
   static CleanupItemRef _fileRef(DriveFile f) => CleanupItemRef(
     id: f.id,

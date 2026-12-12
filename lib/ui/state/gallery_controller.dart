@@ -656,6 +656,9 @@ class GalleryController extends ChangeNotifier {
 
   /// Moves to the Drive Trash. Nothing is ever deleted permanently.
   Future<OpResult?> trashItems(List<String> ids) => app.trashItems(ids);
+
+  Future<OpResult?> trashTransientArtifacts(List<String> ids) =>
+      app.trashTransientArtifacts(ids);
   Future<bool> trashConfirmedDuplicates(List<String> ids) =>
       app.trashConfirmedDuplicates(ids);
   Future<void> trashEmptyFolders(List<String> ids) =>
