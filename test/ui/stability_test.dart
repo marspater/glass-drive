@@ -6,7 +6,6 @@ import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/preview_panel.dart';
-import 'package:drive_glass/ui/widgets/tab_strip.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -270,16 +269,14 @@ void main() {
       tester,
     ) async {
       await pumpTwoTabs(tester);
-      final width = tester.getSize(pillBody(0)).width;
-      expect(width, tester.getSize(pillBody(1)).width);
-      expect(width, greaterThanOrEqualTo(GlassControl.tabMinWidth));
-      expect(width, lessThanOrEqualTo(GlassControl.tabMaxWidth));
+      expect(tester.getSize(pillBody(0)).width, GlassControl.tabWidth);
+      expect(tester.getSize(pillBody(1)).width, GlassControl.tabWidth);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: tester.getCenter(pillBody(1)));
       await tester.pump(); // no animation to settle: the size is final at once
       expect(find.byKey(Key('tab_close_${c.tabs[1].id}')), findsOneWidget);
-      expect(tester.getSize(pillBody(1)).width, width);
+      expect(tester.getSize(pillBody(1)).width, GlassControl.tabWidth);
     });
   });
 
@@ -328,7 +325,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final scrollableFinder = find.descendant(
-        of: find.byType(TabStrip),
+        of: find.byKey(const Key('tab_strip_surface')),
         matching: find.byType(Scrollable),
       );
       final scrollable = tester.state<ScrollableState>(scrollableFinder);

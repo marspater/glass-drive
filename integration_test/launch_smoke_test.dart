@@ -42,9 +42,8 @@ void main() {
     final semantics = tester.ensureSemantics();
     addTearDown(semantics.dispose);
 
-    // The shell drew: one card holding the strip and the toolbar, not a bare
-    // canvas.
-    expect(find.byKey(const Key('top_chrome_surface')), findsOneWidget);
+    // The shell drew: the strip and the toolbar, not a bare canvas.
+    expect(find.byKey(const Key('tab_strip_surface')), findsOneWidget);
     expect(find.byKey(const Key('tab_strip_drag_region')), findsOneWidget);
     expect(find.byKey(const Key('toolbar_sidebar_toggle')), findsOneWidget);
 

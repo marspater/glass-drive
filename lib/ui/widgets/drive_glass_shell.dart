@@ -1287,7 +1287,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       final viewKey = controller.browser.viewKey;
       final switchKey =
           'tab_${activeTab.id}:$viewKey:${controller.query.smartFolderId ?? ''}';
-      const double topChromeHeight = TabStrip.height + GlassToolbar.height;
+      const double topChromeHeight =
+          TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
       content = _GalleryContentGrid(
         key: ValueKey<String>(switchKey),
         viewKey: viewKey,
@@ -1377,7 +1378,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       valueListenable: controller.app.duplicateTrashProgress,
       builder: (context, trashProgress, _) => DuplicatesView(
         key: const Key('workspace_duplicates_view'),
-        topInset: TabStrip.height + GlassToolbar.height + GlassSpace.xl,
+        topInset:
+            TabStrip.height +
+            GlassSpace.xsPlus +
+            GlassToolbar.height +
+            GlassSpace.xl,
         hostBridge: widget.hostBridge,
         groups: groups,
         isLoading: controller.isLoadingDuplicates && scan == null,
@@ -1479,7 +1484,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           );
     return AnalyticsView(
       key: const Key('workspace_analytics_view'),
-      topInset: TabStrip.height + GlassToolbar.height + GlassSpace.xl,
+      topInset:
+          TabStrip.height +
+          GlassSpace.xsPlus +
+          GlassToolbar.height +
+          GlassSpace.xl,
       data: data,
       isLoading: controller.isLoadingAnalytics && data == null,
       isRefreshing: controller.isLoadingAnalytics,
@@ -1554,7 +1563,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           );
     return CleanupView(
       key: const Key('workspace_cleanup_view'),
-      topInset: TabStrip.height + GlassToolbar.height + GlassSpace.xl,
+      topInset:
+          TabStrip.height +
+          GlassSpace.xsPlus +
+          GlassToolbar.height +
+          GlassSpace.xl,
       hostBridge: widget.hostBridge,
       data: data,
       isLoading: controller.isLoadingCleanup && data == null,
@@ -1613,12 +1626,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     final currentLocationName = controller.breadcrumbs.isNotEmpty
         ? controller.breadcrumbs.last.name
         : scopeDisplayName(controller.query.scope);
-    const double topChromeHeight = TabStrip.height + GlassToolbar.height;
-    // The chrome card keeps one inset; only the strip's own content steps
-    // right when the sidebar is collapsed and the traffic lights sit over it.
-    final double tabStripLeadingInset = controller.sidebarCollapsed
-        ? _trafficLightsInset - GlassSpace.mdPlus
-        : 0;
+    const double topChromeHeight =
+        TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
+    final double tabStripLeftInset = controller.sidebarCollapsed
+        ? _trafficLightsInset
+        : GlassSpace.mdPlus;
 
     Widget? activeModal;
     VoidCallback? modalDismiss;
@@ -1948,74 +1960,52 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                         onTap: _closeSearchPopover,
                                       ),
                                     ),
-                                  // Floating top chrome: the tab strip is the
-                                  // toolbar card's own top row, so the two
-                                  // share one material and one border.
+                                  // Floating Liquid Glass Tab Strip + Toolbar header stack.
                                   AnimatedPositioned(
                                     duration: GlassEnvironment.motionOf(context)
                                         .slow,
                                     curve: GlassMotion.standard,
                                     top: GlassSpace.windowInset,
+                                    left: tabStripLeftInset,
+                                    right: GlassSpace.mdPlus,
+                                    child: FocusTraversalOrder(
+                                      order: const NumericFocusOrder(1.5),
+                                      child: TabStrip(
+                                        tabs: controller.tabs,
+                                        activeTabIndex:
+                                            controller.activeTabIndex,
+                                        canReopenClosedTab:
+                                            controller.canReopenClosedTab,
+                                        hostBridge: widget.hostBridge,
+                                        onSelectTab: controller.selectTab,
+                                        onNewTab: controller.newTab,
+                                        onCloseTab: controller.closeTab,
+                                        onDuplicateTab: controller.duplicateTab,
+                                        onReorderTab: controller.reorderTab,
+                                        onReopenClosedTab:
+                                            controller.reopenClosedTab,
+                                      ),
+                                    ),
+                                  ),
+                                  Positioned(
+                                    top:
+                                        GlassSpace.windowInset +
+                                        TabStrip.height +
+                                        GlassSpace.xsPlus,
                                     left: GlassSpace.mdPlus,
                                     right: GlassSpace.mdPlus,
-                                    child: GlassSurface(
-                                      key: const Key('top_chrome_surface'),
-                                      hostBridge: widget.hostBridge,
-                                      variant: GlassVariant.toolbar,
-                                      elevated: true,
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: <Widget>[
-                                          FocusTraversalOrder(
-                                            order: const NumericFocusOrder(1.5),
-                                            child: TabStrip(
-                                              tabs: controller.tabs,
-                                              activeTabIndex:
-                                                  controller.activeTabIndex,
-                                              canReopenClosedTab:
-                                                  controller.canReopenClosedTab,
-                                              hostBridge: widget.hostBridge,
-                                              onSelectTab: controller.selectTab,
-                                              onNewTab: controller.newTab,
-                                              onCloseTab: controller.closeTab,
-                                              onDuplicateTab:
-                                                  controller.duplicateTab,
-                                              onReorderTab:
-                                                  controller.reorderTab,
-                                              onReopenClosedTab:
-                                                  controller.reopenClosedTab,
-                                              mergedIntoBar: true,
-                                              leadingInset:
-                                                  tabStripLeadingInset,
-                                            ),
-                                          ),
-                                          // The seam under the strip: one
-                                          // hairline, not two rims meeting.
-                                          SizedBox(
-                                            height: GlassEnvironment.hairlineOf(
-                                              context,
-                                            ),
-                                            child: ColoredBox(
-                                              color: palette.hairlineBorder,
-                                            ),
-                                          ),
-                                          FocusTraversalOrder(
-                                            order: const NumericFocusOrder(2),
-                                            child: GlassToolbar(
-                                              controller: controller,
-                                              hostBridge: widget.hostBridge,
-                                              searchController:
-                                                  _searchController,
-                                              searchFocusNode: _searchFocusNode,
-                                              onClearSearch: _clearSearch,
-                                              onSubmitSearch: _submitSearch,
-                                              onOpenCommandPalette:
-                                                  _toggleCommandPalette,
-                                              searchBarLink: _searchBarLink,
-                                              wrapInSurface: false,
-                                            ),
-                                          ),
-                                        ],
+                                    child: FocusTraversalOrder(
+                                      order: const NumericFocusOrder(2),
+                                      child: GlassToolbar(
+                                        controller: controller,
+                                        hostBridge: widget.hostBridge,
+                                        searchController: _searchController,
+                                        searchFocusNode: _searchFocusNode,
+                                        onClearSearch: _clearSearch,
+                                        onSubmitSearch: _submitSearch,
+                                        onOpenCommandPalette:
+                                            _toggleCommandPalette,
+                                        searchBarLink: _searchBarLink,
                                       ),
                                     ),
                                   ),

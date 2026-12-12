@@ -384,20 +384,6 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
   /// Fill of a selected chip on a glass surface (sidebar filters).
   Color get accentSelectedFill => accent.withValues(alpha: 0.16);
 
-  /// The selected tab is the bar lifted by one step, not a coloured control:
-  /// an opaque tint of the bar's own surface, so no rim or thumbnail reads
-  /// through it and the strip stays one material.
-  Color get tabSelectedFill => Color.alphaBlend(
-    textPrimary.withValues(alpha: isDark ? 0.10 : 0.06),
-    Color.alphaBlend(controlSurface, cardSurface),
-  );
-
-  /// Hairline around the selected tab, one step above the separator.
-  Color get tabSelectedEdge => Color.alphaBlend(
-    textPrimary.withValues(alpha: isDark ? 0.08 : 0.05),
-    strongHairline,
-  );
-
   /// Accent rims, weakest to strongest: a hovered control, a tonal badge,
   /// the active tab.
   Color get accentBorderHover => accentBorder.withValues(alpha: 0.45);
