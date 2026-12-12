@@ -21,6 +21,7 @@ import 'fakes.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('drive_glass/host_bridge');
+  const a11yChannel = EventChannel('drive_glass/accessibility');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
@@ -79,6 +80,10 @@ void main() {
 
         final trashed = <Object?>[];
         MacosHostBridge.debugForceNativePlatformViews = true;
+        messenger.setMockStreamHandler(
+          a11yChannel,
+          MockStreamHandler.inline(onListen: (_, _) {}),
+        );
         messenger.setMockMethodCallHandler(channel, (call) async {
           if (call.method != 'moveToTrash') return null;
           trashed.add((call.arguments as Map)['path']);
@@ -104,6 +109,7 @@ void main() {
           await lib.dispose();
           await bridge.dispose();
           messenger.setMockMethodCallHandler(channel, null);
+          messenger.setMockStreamHandler(a11yChannel, null);
           MacosHostBridge.debugForceNativePlatformViews = false;
           dir.deleteSync(recursive: true);
         });

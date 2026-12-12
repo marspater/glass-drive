@@ -89,6 +89,8 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   final StreamController<DroppedFilesEvent> droppedFilesEventsController =
       StreamController<DroppedFilesEvent>.broadcast();
   final ValueNotifier<bool> windowActiveNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<HostAccessibility> accessibilityNotifier =
+      ValueNotifier<HostAccessibility>(HostAccessibility.none);
   final StreamController<bool> windowActiveController =
       StreamController<bool>.broadcast();
   int closeWindowCalls = 0;
@@ -305,6 +307,9 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   Stream<bool> get windowActiveChanges => windowActiveController.stream;
 
   @override
+  ValueListenable<HostAccessibility> get accessibility => accessibilityNotifier;
+
+  @override
   Future<void> closeWindow() async {
     closeWindowCalls++;
   }
@@ -498,6 +503,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     await droppedFilesEventsController.close();
     await windowActiveController.close();
     windowActiveNotifier.dispose();
+    accessibilityNotifier.dispose();
   }
 }
 

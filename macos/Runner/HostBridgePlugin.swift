@@ -198,6 +198,90 @@ final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
   }
 }
 
+// Flutter's macOS embedder never forwards these preferences, so the Dart side
+// reads them here and injects them into MediaQuery.
+struct AccessibilityDisplaySettings: Equatable {
+  var increaseContrast: Bool
+  var reduceMotion: Bool
+  var reduceTransparency: Bool
+  var differentiateWithoutColor: Bool
+
+  static func current(_ workspace: NSWorkspace = .shared) -> AccessibilityDisplaySettings {
+    AccessibilityDisplaySettings(
+      increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast,
+      reduceMotion: workspace.accessibilityDisplayShouldReduceMotion,
+      reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency,
+      differentiateWithoutColor: workspace.accessibilityDisplayShouldDifferentiateWithoutColor
+    )
+  }
+
+  var payload: [String: Bool] {
+    [
+      "increaseContrast": increaseContrast,
+      "reduceMotion": reduceMotion,
+      "reduceTransparency": reduceTransparency,
+      "differentiateWithoutColor": differentiateWithoutColor,
+    ]
+  }
+}
+
+final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
+  private let notificationCenter: NotificationCenter
+  private let readSettings: () -> AccessibilityDisplaySettings
+  private var eventSink: FlutterEventSink?
+  private var observer: NSObjectProtocol?
+
+  init(
+    notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+    readSettings: @escaping () -> AccessibilityDisplaySettings = { .current() }
+  ) {
+    self.notificationCenter = notificationCenter
+    self.readSettings = readSettings
+    super.init()
+  }
+
+  func onListen(withArguments _: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    removeObserver()
+    eventSink = events
+    observer = notificationCenter.addObserver(
+      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.emitCurrentSettings()
+      }
+    }
+    emitCurrentSettings()
+    return nil
+  }
+
+  func onCancel(withArguments _: Any?) -> FlutterError? {
+    dispose()
+    return nil
+  }
+
+  func dispose() {
+    removeObserver()
+    eventSink = nil
+  }
+
+  private func removeObserver() {
+    if let observer = observer {
+      notificationCenter.removeObserver(observer)
+      self.observer = nil
+    }
+  }
+
+  private func emitCurrentSettings() {
+    eventSink?(readSettings().payload)
+  }
+
+  deinit {
+    dispose()
+  }
+}
+
 // Keep potentially stalled network and FUSE reads away from local files.  The
 // mount table is read with MNT_NOWAIT so classification does not probe a mount.
 final class ThumbnailVideoLanes {
@@ -536,6 +620,7 @@ final class HostBridgePlugin: NSObject {
   static let accentEventChannelName = "drive_glass/accent_color"
   static let accentP3EventChannelName = "drive_glass/accent_color_p3"
   static let windowActiveEventChannelName = "drive_glass/window_active"
+  static let accessibilityEventChannelName = "drive_glass/accessibility"
   static let glassViewType = "drive_glass/glass_surface"
 
   private weak var window: NSWindow?
@@ -543,6 +628,8 @@ final class HostBridgePlugin: NSObject {
   private let accentEventChannel: FlutterEventChannel
   private let accentP3EventChannel: FlutterEventChannel
   private let windowActiveEventChannel: FlutterEventChannel
+  private let accessibilityEventChannel: FlutterEventChannel
+  private let accessibilityStreamHandler = AccessibilityDisplayStreamHandler()
   private let accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
   private let accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
   private let windowActiveStreamHandler: WindowActiveStreamHandler
@@ -578,6 +665,10 @@ final class HostBridgePlugin: NSObject {
       name: Self.windowActiveEventChannelName,
       binaryMessenger: registrar.messenger
     )
+    self.accessibilityEventChannel = FlutterEventChannel(
+      name: Self.accessibilityEventChannelName,
+      binaryMessenger: registrar.messenger
+    )
     self.windowActiveStreamHandler = WindowActiveStreamHandler(window: window)
     super.init()
 
@@ -585,6 +676,7 @@ final class HostBridgePlugin: NSObject {
     accentEventChannel.setStreamHandler(accentStreamHandler)
     accentP3EventChannel.setStreamHandler(accentP3StreamHandler)
     windowActiveEventChannel.setStreamHandler(windowActiveStreamHandler)
+    accessibilityEventChannel.setStreamHandler(accessibilityStreamHandler)
     methodChannel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
     }
@@ -605,9 +697,11 @@ final class HostBridgePlugin: NSObject {
     accentEventChannel.setStreamHandler(nil)
     accentP3EventChannel.setStreamHandler(nil)
     windowActiveEventChannel.setStreamHandler(nil)
+    accessibilityEventChannel.setStreamHandler(nil)
     accentStreamHandler.dispose()
     accentP3StreamHandler.dispose()
     windowActiveStreamHandler.dispose()
+    accessibilityStreamHandler.dispose()
     quickLookController.updatePreviewURLs([], initialIndex: 0)
     if QLPreviewPanel.sharedPreviewPanelExists(),
        let panel = QLPreviewPanel.shared() {
