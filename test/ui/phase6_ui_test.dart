@@ -323,7 +323,7 @@ void main() {
         final sortMenu = env.host.contextMenuCalls.last;
         expect(
           sortMenu.items.where((e) => e.checked).map((e) => e.title).toList(),
-          <String>[VideoSort.createdDesc.label],
+          <String>[VideoSort.createdDesc.label, 'Keep Folders First'],
         );
 
         // With foldersFirst = true: Z_Folder is leftmost, then Episode 1 < 2 < 10.

@@ -708,16 +708,18 @@ class _ThumbnailSizeSlider extends StatelessWidget {
               ),
               SizedBox(
                 width: width,
-                child: GlassSlider(
+                child: Slider(
                   key: const Key('toolbar_size_slider'),
-                  semanticLabel: 'Thumbnail size',
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GlassSpace.sm,
+                  ),
                   min: GalleryController.minCardWidth,
                   max: GalleryController.maxCardWidth,
                   value: value.clamp(
                     GalleryController.minCardWidth,
                     GalleryController.maxCardWidth,
                   ),
-                  semanticFormatterCallback: (v) => '${v.round()} points',
+                  semanticFormatterCallback: (v) => '${v.round()} pixels',
                   onChanged: onChanged,
                 ),
               ),
