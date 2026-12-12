@@ -34,7 +34,13 @@ flutter analyze
 flutter test
 ```
 
-A local pre-push gate runs all three before every push. It lives in `tool/hooks/pre-push`, and it picks up the pinned SDK itself when the `flutter` on `PATH` is older than `pubspec.yaml` requires. Enable it once per clone (a symlink, so a global `core.hooksPath` that chains to `.git/hooks` keeps working):
+A local pre-push gate lives in `tool/hooks/pre-push` and picks up the pinned SDK itself when the `flutter` on `PATH` is older than `pubspec.yaml` requires. Every push runs `dart format` and `flutter analyze`; the full suite, plus a release build and arm64 `xcodebuild test` when the push touches `macos/`, runs on the one push before a PR is called ready:
+
+```sh
+GLASS_DRIVE_FULL_GATE=1 git push
+```
+
+The gate prints how long it took, so a slow one shows up rather than being guessed at. Enable it once per clone (a symlink, so a global `core.hooksPath` that chains to `.git/hooks` keeps working):
 
 ```sh
 ln -sf ../../tool/hooks/pre-push .git/hooks/pre-push
