@@ -145,22 +145,9 @@ class TrashConfirmationDialog extends StatelessWidget {
                   children: <Widget>[
                     Row(
                       children: <Widget>[
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: palette.statusAmber.withValues(alpha: 0.16),
-                            borderRadius: BorderRadius.circular(
-                              GlassRadii.control,
-                            ),
-                          ),
-                          child: ExcludeSemantics(
-                            child: Icon(
-                              Icons.delete_outline_rounded,
-                              size: 18,
-                              color: palette.statusAmber,
-                            ),
-                          ),
+                        GlassIconTile(
+                          icon: Icons.delete_outline_rounded,
+                          tint: palette.statusAmber,
                         ),
                         const SizedBox(width: GlassSpace.md),
                         Expanded(
@@ -207,11 +194,7 @@ class TrashConfirmationDialog extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: <Widget>[
                                     for (var i = 0; i < items.length; i++) ...[
-                                      if (i > 0)
-                                        Divider(
-                                          height: 1,
-                                          color: palette.hairlineBorder,
-                                        ),
+                                      if (i > 0) const GlassDivider(),
                                       _buildTrashItemRow(items[i], palette),
                                     ],
                                   ],
@@ -222,10 +205,8 @@ class TrashConfirmationDialog extends StatelessWidget {
                                   vertical: GlassSpace.xs,
                                 ),
                                 itemCount: items.length,
-                                separatorBuilder: (_, _) => Divider(
-                                  height: 1,
-                                  color: palette.hairlineBorder,
-                                ),
+                                separatorBuilder: (_, _) =>
+                                    const GlassDivider(),
                                 itemBuilder: (context, index) =>
                                     _buildTrashItemRow(items[index], palette),
                               ),
@@ -289,7 +270,7 @@ class TrashConfirmationDialog extends StatelessWidget {
               item.isFolder
                   ? Icons.folder_outlined
                   : Icons.insert_drive_file_outlined,
-              size: 15,
+              size: GlassControl.iconBody,
               color: palette.textSecondary,
             ),
           ),
@@ -839,20 +820,11 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           children: <Widget>[
             Row(
               children: <Widget>[
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: palette.accentSoft,
-                    borderRadius: BorderRadius.circular(GlassRadii.control),
-                  ),
-                  child: ExcludeSemantics(
-                    child: Icon(
-                      Icons.copy_all_rounded,
-                      size: 20,
-                      color: palette.accentText,
-                    ),
-                  ),
+                GlassIconTile(
+                  icon: Icons.copy_all_rounded,
+                  size: GlassIconTileSize.medium,
+                  fill: palette.accentSoft,
+                  glyphColor: palette.accentText,
                 ),
                 const SizedBox(width: GlassSpace.md),
                 Expanded(
@@ -985,24 +957,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                 runSpacing: GlassSpace.xs,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: GlassSpace.sm,
-                      vertical: GlassSpace.xxs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tierColor.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(GlassRadii.pill),
-                      border: Border.all(
-                        color: tierColor.withValues(alpha: 0.4),
-                        width: GlassControl.hairline,
-                      ),
-                    ),
-                    child: Text(
-                      group.tier.label,
-                      style: GlassText.captionStrong(color: tierColor),
-                    ),
-                  ),
+                  GlassBadge(label: group.tier.label, color: tierColor),
                   Text(
                     group.tier == DuplicateTier.confirmedIdentical
                         ? '${group.files.length} copies · Save ${formatBytes(group.reclaimableBytes)}'
@@ -1172,28 +1127,16 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                             ),
                           ),
                           if (isKeeper)
-                            Container(
+                            GlassBadge(
                               key: Key('dup_keeper_badge_${file.id}'),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: GlassSpace.xsPlus,
-                                vertical: GlassSpace.xxs,
-                              ),
-                              decoration: BoxDecoration(
-                                color: palette.statusGreen.withValues(
-                                  alpha: 0.18,
-                                ),
-                                borderRadius: BorderRadius.circular(
-                                  GlassRadii.pill,
-                                ),
-                              ),
-                              child: Text(
-                                file.keeperReason != null &&
-                                        file.keeperReason!.isNotEmpty
-                                    ? 'Keep · ${file.keeperReason}'
-                                    : 'Recommended Keeper',
-                                style: GlassText.micro(
-                                  color: palette.statusGreen,
-                                ),
+                              label:
+                                  file.keeperReason != null &&
+                                      file.keeperReason!.isNotEmpty
+                                  ? 'Keep · ${file.keeperReason}'
+                                  : 'Recommended Keeper',
+                              color: palette.statusGreen,
+                              textStyle: GlassText.micro(
+                                color: palette.statusGreen,
                               ),
                             ),
                         ],
@@ -1227,7 +1170,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     message: 'Shared',
                     child: Icon(
                       Icons.people_alt_rounded,
-                      size: 14,
+                      size: GlassControl.iconSmall,
                       color: palette.textSecondary,
                     ),
                   ),
@@ -1239,7 +1182,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     message: 'Starred',
                     child: Icon(
                       Icons.star_rounded,
-                      size: 14,
+                      size: GlassControl.iconSmall,
                       color: palette.statusAmber,
                     ),
                   ),
@@ -1251,7 +1194,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                     message: 'Tagged',
                     child: Icon(
                       Icons.label_rounded,
-                      size: 14,
+                      size: GlassControl.iconSmall,
                       color: palette.accentText,
                     ),
                   ),
@@ -1293,7 +1236,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                 ExcludeSemantics(
                   child: Icon(
                     Icons.verified_rounded,
-                    size: 40,
+                    size: GlassControl.iconEmptyStateLarge,
                     color: palette.statusGreen,
                   ),
                 ),

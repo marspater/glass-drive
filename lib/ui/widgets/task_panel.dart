@@ -558,7 +558,7 @@ class _TaskRow extends StatelessWidget {
               ExcludeSemantics(
                 child: Icon(
                   icon,
-                  size: 15,
+                  size: GlassControl.iconBody,
                   color: iconColor ?? palette.accentText,
                 ),
               ),

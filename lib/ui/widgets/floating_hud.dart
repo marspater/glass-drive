@@ -295,15 +295,9 @@ class _FloatingHudCard extends StatelessWidget {
                     onDismiss: controller.dismissSyncBanner,
                   ),
                 if (showSync && showTasks)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: GlassSpace.smPlus,
-                    ),
-                    child: Divider(
-                      height: 1,
-                      thickness: GlassControl.hairlineOf(context),
-                      color: palette.hairlineBorder,
-                    ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: GlassSpace.smPlus),
+                    child: GlassDivider(),
                   ),
                 if (showTasks) ...<Widget>[
                   Row(

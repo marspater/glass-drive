@@ -55,6 +55,9 @@ class _MoveToSheetState extends State<MoveToSheet> {
   @override
   void initState() {
     super.initState();
+    // Return is the sheet's default button. A focused row consumes it as its
+    // own activation, so the handler runs before the focus tree sees the key.
+    FocusManager.instance.addEarlyKeyEventHandler(_handleEnter);
     // The arrows and Return belong to the tree from the first frame, so the
     // sheet opens with a row focused instead of waiting for a click.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -71,6 +74,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleEnter);
     for (final node in _focusNodes.values) {
       node.dispose();
     }
@@ -78,10 +82,17 @@ class _MoveToSheetState extends State<MoveToSheet> {
   }
 
   /// The default button: move into the picked folder.
-  void _confirm() {
+  KeyEventResult _handleEnter(KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
     final picked = _picked;
-    if (picked == null) return;
+    if (picked == null) return KeyEventResult.ignored;
     widget.onMove(picked);
+    return KeyEventResult.handled;
   }
 
   String? get _sharedParentId =>
@@ -117,8 +128,16 @@ class _MoveToSheetState extends State<MoveToSheet> {
     return result;
   }
 
+  /// Focuses [id]; a selectable row becomes the choice, as in Finder, so
+  /// Return acts on whatever the arrows reached.
   void _focusEntry(String id, {bool towardStart = false}) {
-    setState(() => _focusedId = id);
+    final selectable = _visibleEntries().any(
+      (e) => e.node.id == id && !e.disabled,
+    );
+    setState(() {
+      _focusedId = id;
+      if (selectable) _picked = id;
+    });
     final fn = _focusNodeFor(id);
     if (fn.canRequestFocus) {
       fn.requestFocus();
@@ -336,9 +355,6 @@ class _MoveToSheetState extends State<MoveToSheet> {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): widget.onCancel,
-        // Return moves into the picked folder: the sheet's default button.
-        const SingleActivator(LogicalKeyboardKey.enter): _confirm,
-        const SingleActivator(LogicalKeyboardKey.numpadEnter): _confirm,
         const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
             _moveFocusBy(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () =>

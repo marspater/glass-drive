@@ -376,7 +376,7 @@ class _Header extends StatelessWidget {
               sort == first
                   ? Icons.arrow_upward_rounded
                   : Icons.arrow_downward_rounded,
-              size: 12,
+              size: GlassControl.iconMicro,
               color: palette.textPrimary,
             ),
         ],

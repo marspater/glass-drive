@@ -160,11 +160,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                         palette: palette,
                         onClose: controller.togglePreviewPanel,
                       ),
-                      Divider(
-                        height: 1,
-                        thickness: GlassControl.hairline,
-                        color: palette.hairlineBorder,
-                      ),
+                      const GlassDivider(),
                       Expanded(
                         child: selectedFiles.isEmpty
                             ? _EmptyPreviewState(palette: palette)
@@ -384,17 +380,43 @@ class _PreviewPanelState extends State<PreviewPanel> {
         const SizedBox(height: GlassSpace.lg),
         _SectionHeading(label: 'INFORMATION', palette: palette),
         const SizedBox(height: GlassSpace.xsPlus),
-        _MetaRow('Size', file.formattedSize, palette),
-        if (dimensions != null) _MetaRow('Dimensions', dimensions, palette),
+        GlassMetaRow(
+          label: 'Size',
+          value: file.formattedSize,
+          palette: palette,
+        ),
+        if (dimensions != null)
+          GlassMetaRow(
+            label: 'Dimensions',
+            value: dimensions,
+            palette: palette,
+          ),
         if (file.isVideo && file.formattedDuration.isNotEmpty)
-          _MetaRow('Duration', file.formattedDuration, palette),
-        _MetaRow('Type', file.mimeType, palette),
-        _MetaRow('Modified', formatIsoDateTime(file.modifiedTime), palette),
+          GlassMetaRow(
+            label: 'Duration',
+            value: file.formattedDuration,
+            palette: palette,
+          ),
+        GlassMetaRow(label: 'Type', value: file.mimeType, palette: palette),
+        GlassMetaRow(
+          label: 'Modified',
+          value: formatIsoDateTime(file.modifiedTime),
+          palette: palette,
+        ),
         if (file.createdTime != null && file.createdTime!.isNotEmpty)
-          _MetaRow('Created', formatIsoDateTime(file.createdTime), palette),
+          GlassMetaRow(
+            label: 'Created',
+            value: formatIsoDateTime(file.createdTime),
+            palette: palette,
+          ),
         if (file.ownerEmail != null && file.ownerEmail!.isNotEmpty)
-          _MetaRow('Owner', file.ownerEmail!, palette),
-        if (file.relPath.isNotEmpty) _MetaRow('Path', file.relPath, palette),
+          GlassMetaRow(
+            label: 'Owner',
+            value: file.ownerEmail!,
+            palette: palette,
+          ),
+        if (file.relPath.isNotEmpty)
+          GlassMetaRow(label: 'Path', value: file.relPath, palette: palette),
       ],
     );
   }
@@ -940,46 +962,6 @@ class _RemovableTagChip extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _MetaRow extends StatelessWidget {
-  const _MetaRow(this.label, this.value, this.palette);
-
-  final String label;
-  final String value;
-  final DriveGlassPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return MergeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            SizedBox(
-              width: GlassControl.previewLabelColumn,
-              child: Text(
-                label,
-                style: GlassText.callout(color: palette.textTertiary),
-              ),
-            ),
-            Expanded(
-              child: Text(
-                value,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: GlassText.callout(
-                  color: palette.textPrimary,
-                  tabular: true,
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

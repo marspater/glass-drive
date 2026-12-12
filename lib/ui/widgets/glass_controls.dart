@@ -1875,6 +1875,317 @@ class GlassProgressStrip extends StatelessWidget {
   }
 }
 
+/// Sizes of the rounded plate behind a [GlassIconTile] glyph. Each is the
+/// square the tile occupies, the glyph inside it, and the concentric corner.
+enum GlassIconTileSize {
+  /// Title-row mark in a card or dialog header.
+  small(dimension: 36, glyph: GlassControl.iconRow, radius: GlassRadii.control),
+
+  /// Header mark that carries a figure.
+  medium(dimension: 40, glyph: 20, radius: GlassRadii.control),
+
+  /// Empty-state mark, the largest tile in the app.
+  large(
+    dimension: 64,
+    glyph: GlassControl.iconPlaceholder,
+    radius: GlassRadii.panel,
+  );
+
+  const GlassIconTileSize({
+    required this.dimension,
+    required this.glyph,
+    required this.radius,
+  });
+
+  final double dimension;
+  final double glyph;
+  final double radius;
+}
+
+/// A rounded plate behind one glyph, so a card, dialog or empty state carries
+/// the same mark. The plate is a [tint] wash by default; pass [fill] for a
+/// palette surface, or [gradient] for the empty state's sheen.
+class GlassIconTile extends StatelessWidget {
+  const GlassIconTile({
+    super.key,
+    required this.icon,
+    this.size = GlassIconTileSize.small,
+    this.tint,
+    this.fill,
+    this.glyphColor,
+    this.gradient,
+    this.borderColor,
+  });
+
+  final IconData icon;
+  final GlassIconTileSize size;
+
+  /// Plate wash and, unless [glyphColor] is set, the glyph colour.
+  final Color? tint;
+
+  /// Explicit plate colour for a palette fill that is not a wash of [tint].
+  final Color? fill;
+
+  final Color? glyphColor;
+
+  /// Plate gradient; replaces [fill] and [tint] when set.
+  final Gradient? gradient;
+
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final plate = tint?.withValues(
+      alpha: highContrast
+          ? GlassAlpha.badgeFillHighContrast
+          : GlassAlpha.tileFill,
+    );
+    return Container(
+      width: size.dimension,
+      height: size.dimension,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: gradient == null ? (fill ?? plate) : null,
+        gradient: gradient,
+        borderRadius: BorderRadius.circular(size.radius),
+        border: borderColor == null
+            ? null
+            : Border.all(
+                color: borderColor!,
+                width: GlassControl.hairlineOf(context),
+              ),
+      ),
+      child: ExcludeSemantics(
+        child: Icon(icon, size: size.glyph, color: glyphColor ?? tint),
+      ),
+    );
+  }
+}
+
+/// A compact tonal chip for a status, tier or grade label. Its fill and rim
+/// come from the [GlassAlpha] badge pair, including the High Contrast one, so
+/// every tonal badge in the app reads at the same weight.
+class GlassBadge extends StatelessWidget {
+  const GlassBadge({
+    super.key,
+    required this.label,
+    required this.color,
+    this.icon,
+    this.radius = GlassRadii.pill,
+    this.padding = const EdgeInsets.symmetric(
+      horizontal: GlassSpace.sm,
+      vertical: GlassSpace.xxs,
+    ),
+    this.textStyle,
+    this.liveRegion = false,
+  });
+
+  final String label;
+  final Color color;
+
+  /// Optional leading glyph; sized at [GlassControl.iconBody].
+  final IconData? icon;
+
+  final double radius;
+  final EdgeInsetsGeometry padding;
+
+  /// Defaults to [GlassText.captionStrong] in [color].
+  final TextStyle? textStyle;
+
+  /// Announce [label] when it changes, for a validation or notice chip.
+  final bool liveRegion;
+
+  @override
+  Widget build(BuildContext context) {
+    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final Text text = Text(
+      label,
+      style: textStyle ?? GlassText.captionStrong(color: color),
+    );
+    final Widget content = icon == null
+        ? text
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ExcludeSemantics(
+                child: Icon(icon, size: GlassControl.iconBody, color: color),
+              ),
+              const SizedBox(width: GlassSpace.sm),
+              Flexible(child: text),
+            ],
+          );
+    final Widget badge = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: color.withValues(
+          alpha: highContrast
+              ? GlassAlpha.badgeFillHighContrast
+              : GlassAlpha.badgeFill,
+        ),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: color.withValues(
+            alpha: highContrast
+                ? GlassAlpha.badgeRimHighContrast
+                : GlassAlpha.badgeRim,
+          ),
+          width: GlassControl.hairlineOf(context),
+        ),
+      ),
+      child: content,
+    );
+    if (!liveRegion) return badge;
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      label: label,
+      child: badge,
+    );
+  }
+}
+
+/// A determinate meter track: a pill-shaped well filled to [value].
+///
+/// Use beside [SheenProgressBar] and [GlassProgressStrip]: a meter reports a
+/// share (quota, storage tier, quality score) at rest, while those animate a
+/// task. The fill settles over [GlassMotion.slow] and is instant under Reduce
+/// Motion.
+class GlassMeterBar extends StatelessWidget {
+  const GlassMeterBar({
+    super.key,
+    required this.value,
+    required this.color,
+    required this.trackColor,
+    this.height = GlassControl.progressBarHeight,
+  });
+
+  /// Fraction filled, clamped to 0..1.
+  final double value;
+  final Color color;
+  final Color trackColor;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
+    final radius = BorderRadius.circular(GlassRadii.pill);
+    return ClipRRect(
+      borderRadius: radius,
+      child: SizedBox(
+        height: height,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            ColoredBox(color: trackColor),
+            TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: value.clamp(0.0, 1.0)),
+              duration: reduced ? Duration.zero : GlassMotion.slow,
+              curve: GlassMotion.standard,
+              builder: (context, factor, _) => FractionallySizedBox(
+                alignment: Alignment.centerLeft,
+                widthFactor: factor,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: color, borderRadius: radius),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One label/value line in a details or preview inspector. The value is
+/// [SelectableText], so a path, owner or size can be copied from either panel.
+class GlassMetaRow extends StatelessWidget {
+  const GlassMetaRow({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.palette,
+    this.labelWidth = GlassControl.previewLabelColumn,
+    this.maxLines,
+    this.valueKey,
+  });
+
+  final String label;
+  final String value;
+  final DriveGlassPalette palette;
+  final double labelWidth;
+  final int? maxLines;
+
+  /// Key on the value text, for tests and for focus.
+  final Key? valueKey;
+
+  @override
+  Widget build(BuildContext context) {
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            SizedBox(
+              width: labelWidth,
+              child: Text(
+                label,
+                style: GlassText.callout(color: palette.textTertiary),
+              ),
+            ),
+            Expanded(
+              // Selectable text stays off the AX text-field path: the macOS
+              // bridge crashed on an unclaimed node from it.
+              child: StaticTextSemantics(
+                text: value,
+                child: SelectableText(
+                  value,
+                  key: valueKey,
+                  maxLines: maxLines,
+                  style: GlassText.callout(
+                    color: palette.textPrimary,
+                    tabular: true,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A one-physical-pixel rule in the palette's hairline colour.
+///
+/// [spacing] is the vertical room the line sits in; `0` makes the rule exactly
+/// as thick as its stroke, for a divider between two panes.
+class GlassDivider extends StatelessWidget {
+  const GlassDivider({
+    super.key,
+    this.spacing = 0,
+    this.indent = 0,
+    this.endIndent = 0,
+  });
+
+  final double spacing;
+  final double indent;
+  final double endIndent;
+
+  @override
+  Widget build(BuildContext context) {
+    final hairline = GlassControl.hairlineOf(context);
+    return Divider(
+      height: spacing == 0 ? hairline : spacing,
+      thickness: hairline,
+      color: DriveGlassPalette.of(context).hairlineBorder,
+      indent: indent,
+      endIndent: endIndent,
+    );
+  }
+}
+
 /// Hosts an optional modal over the entire window with:
 /// - Bidirectional spring enter AND exit (`AnimatedSwitcher`)
 /// - Blurred scrim (`GlassModalScrim`)

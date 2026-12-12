@@ -347,7 +347,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                       ExcludeSemantics(
                         child: Icon(
                           Icons.auto_awesome_rounded,
-                          size: 18,
+                          size: GlassControl.iconRow,
                           color: palette.accentText,
                         ),
                       ),
@@ -543,45 +543,18 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                   ),
                   if (_validationError != null) ...<Widget>[
                     const SizedBox(height: GlassSpace.md),
-                    Semantics(
-                      liveRegion: true,
-                      child: Container(
-                        key: const Key('smart_folder_validation_error'),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: GlassSpace.md,
-                          vertical: GlassSpace.sm,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.statusRed.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(
-                            GlassRadii.control,
-                          ),
-                          border: Border.all(
-                            color: palette.statusRed.withValues(alpha: 0.45),
-                            width: GlassControl.hairline,
-                          ),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            ExcludeSemantics(
-                              child: Icon(
-                                Icons.error_outline_rounded,
-                                size: 15,
-                                color: palette.statusRed,
-                              ),
-                            ),
-                            const SizedBox(width: GlassSpace.sm),
-                            Expanded(
-                              child: Text(
-                                _validationError!,
-                                style: GlassText.callout(
-                                  color: palette.statusRed,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                    GlassBadge(
+                      key: const Key('smart_folder_validation_error'),
+                      label: _validationError!,
+                      color: palette.statusRed,
+                      icon: Icons.error_outline_rounded,
+                      radius: GlassRadii.control,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: GlassSpace.md,
+                        vertical: GlassSpace.sm,
                       ),
+                      textStyle: GlassText.callout(color: palette.statusRed),
+                      liveRegion: true,
                     ),
                   ],
                   const SizedBox(height: GlassSpace.lg),
@@ -919,9 +892,12 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
         }
         return Row(
           children: <Widget>[
-            SizedBox(width: 142, child: fieldDropdown),
+            SizedBox(width: GlassControl.ruleFieldWidth, child: fieldDropdown),
             const SizedBox(width: GlassSpace.xsPlus),
-            SizedBox(width: 152, child: operatorDropdown),
+            SizedBox(
+              width: GlassControl.ruleOperatorWidth,
+              child: operatorDropdown,
+            ),
             const SizedBox(width: GlassSpace.xsPlus),
             Expanded(child: valueEditor),
             if (removeButton != null) ...<Widget>[

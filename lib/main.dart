@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
 
 import 'core/logging/app_logger.dart';
+import 'core/platform/glass_tokens.dart';
 import 'core/platform/liquid_glass.dart';
 import 'core/perf/perf_marks.dart';
 import 'ui/drive_glass_app.dart';
@@ -39,7 +40,7 @@ class _ReleaseErrorFallback extends StatelessWidget {
           heightFactor: 1,
           child: Icon(
             Icons.warning_amber_rounded,
-            size: 16,
+            size: GlassControl.iconLarge,
             color: Color(0xCCFF3B30),
             textDirection: TextDirection.ltr,
           ),
