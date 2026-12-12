@@ -181,7 +181,6 @@ class _MoveToSheetState extends State<MoveToSheet> {
       focusable: !disabled,
       disabled: disabled,
       selected: selected,
-      pressScale: 1,
       borderRadius: GlassRadii.small,
       onTap: disabled
           ? null
@@ -334,7 +333,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
         child: GlassSurface(
           key: const Key('move_to_sheet'),
           hostBridge: widget.hostBridge,
-          variant: GlassVariant.popover,
+          variant: GlassVariant.sheet,
           elevated: true,
           child: Padding(
             padding: const EdgeInsets.all(GlassSpace.lgPlus),

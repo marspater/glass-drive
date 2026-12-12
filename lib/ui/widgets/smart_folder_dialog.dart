@@ -334,7 +334,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
           child: GlassSurface(
             key: const Key('smart_folder_dialog_surface'),
             hostBridge: widget.hostBridge,
-            variant: GlassVariant.popover,
+            variant: GlassVariant.sheet,
             elevated: true,
             child: Padding(
               padding: const EdgeInsets.all(GlassSpace.lgPlus),

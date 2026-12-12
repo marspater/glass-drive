@@ -198,7 +198,7 @@ class _TabStripState extends State<TabStrip> {
                       semanticHint: 'Shortcut Command T',
                       excludeChildSemantics: true,
                       borderRadius: GlassRadii.pill,
-                      pressScale: 0.9,
+                      pressScale: GlassMotion.pressScaleIcon,
                       hoverScale: 1.1,
                       onTap: onNewTab,
                       builder: (context, hovered, _) => AnimatedContainer(

@@ -386,7 +386,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
             child: GlassSurface(
               key: const Key('custom_thumbnail_sheet'),
               hostBridge: widget.hostBridge,
-              variant: GlassVariant.popover,
+              variant: GlassVariant.sheet,
               elevated: true,
               child: Padding(
                 padding: const EdgeInsets.all(GlassSpace.lgPlus),
@@ -906,7 +906,7 @@ class _CandidateTile extends StatelessWidget {
         : (candidate.score!.clamp(0.0, 1.0) * 100).round();
     return GlassPressable(
       onTap: onTap,
-      pressScale: 0.97,
+      pressScale: GlassMotion.pressScaleIcon,
       borderRadius: GlassRadii.small,
       selected: selected,
       excludeChildSemantics: true,

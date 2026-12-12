@@ -150,7 +150,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   hostBridge: widget.hostBridge,
                   // Floats over the grid like FileDetailsPanel (UI-02/UI-12);
                   // only the window-edge sidebar takes the sidebar variant.
-                  variant: GlassVariant.popover,
+                  variant: GlassVariant.inspector,
                   elevated: true,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -858,7 +858,7 @@ class _ColorLabelDotButton extends StatelessWidget {
       tooltip: name,
       borderRadius: GlassRadii.pill,
       onTap: onTap,
-      pressScale: 0.88,
+      pressScale: GlassMotion.pressScaleIcon,
       builder: (context, hovered, _) => AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.fast,
         width: GlassControl.swatch,

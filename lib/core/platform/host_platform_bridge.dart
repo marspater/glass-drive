@@ -7,7 +7,14 @@ import 'host_accessibility.dart';
 export '../models/drive_models.dart' show NativeMenuEntry, OpenWithApp;
 export 'host_accessibility.dart' show HostAccessibility;
 
-enum GlassVariant { sidebar, toolbar, hud, popover }
+/// Which layer of macOS chrome a glass surface belongs to.
+///
+/// Tahoe reserves Liquid Glass, with its refraction, for the navigation and
+/// control layer ([sidebar], [toolbar], [hud], [popover]). Dense content that
+/// carries long text columns — forms, dialogs, lists, inspectors — is the
+/// content layer and takes the frost ([sheet], [inspector]): the same tint and
+/// blur, no refraction under the text and no adaptive shadow.
+enum GlassVariant { sidebar, toolbar, hud, popover, sheet, inspector }
 
 enum DropOperation { copy, move }
 

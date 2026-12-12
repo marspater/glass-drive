@@ -1718,35 +1718,17 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                         reverseDuration: reduced
                                             ? Duration.zero
                                             : GlassMotion.base,
+                                        // The panel's content fades; its glass
+                                        // stays opaque, so the inspector never
+                                        // paints tint-only while it slides in.
                                         transitionBuilder: (child, animation) =>
-                                            reduced
-                                            ? child
-                                            : FadeTransition(
-                                                opacity: animation.drive(
-                                                  CurveTween(
-                                                    curve:
-                                                        GlassMotion.surfaceFade,
-                                                  ),
-                                                ),
-                                                child: SlideTransition(
-                                                  position:
-                                                      Tween<Offset>(
-                                                        begin: const Offset(
-                                                          0.16,
-                                                          0,
-                                                        ),
-                                                        end: Offset.zero,
-                                                      ).animate(
-                                                        animation.drive(
-                                                          CurveTween(
-                                                            curve: GlassMotion
-                                                                .springSoft,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                  child: child,
-                                                ),
-                                              ),
+                                            GlassSurfaceTransition(
+                                              animation: animation,
+                                              slideFrom: const Offset(0.16, 0),
+                                              enterScale: 1.0,
+                                              exitScale: 1.0,
+                                              child: child,
+                                            ),
                                         layoutBuilder:
                                             _inputGatedSwitcherLayout,
                                         child: details == null
@@ -1842,8 +1824,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                   AnimatedPositioned(
                                     duration: reduced
                                         ? Duration.zero
-                                        : const Duration(milliseconds: 300),
-                                    curve: Curves.easeOutCubic,
+                                        : GlassMotion.slow,
+                                    curve: GlassMotion.standard,
                                     top: GlassSpace.windowInset,
                                     left: tabStripLeftInset,
                                     right: GlassSpace.mdPlus,
@@ -1929,14 +1911,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                               child: AnimatedSwitcher(
                                                 duration: reduced
                                                     ? Duration.zero
-                                                    : const Duration(
-                                                        milliseconds: 180,
-                                                      ),
+                                                    : GlassMotion.base,
                                                 reverseDuration: reduced
                                                     ? Duration.zero
-                                                    : const Duration(
-                                                        milliseconds: 120,
-                                                      ),
+                                                    : GlassMotion.fast,
                                                 transitionBuilder:
                                                     (
                                                       child,
@@ -1970,8 +1948,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                               ).animate(
                                                                 animation.drive(
                                                                   CurveTween(
-                                                                    curve: Curves
-                                                                        .easeOutCubic,
+                                                                    curve: GlassMotion
+                                                                        .standard,
                                                                   ),
                                                                 ),
                                                               ),
@@ -1985,8 +1963,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                                 ).animate(
                                                                   animation.drive(
                                                                     CurveTween(
-                                                                      curve: Curves
-                                                                          .easeOutCubic,
+                                                                      curve: GlassMotion
+                                                                          .standard,
                                                                     ),
                                                                   ),
                                                                 ),
@@ -2142,10 +2120,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                           hudVisible &&
                           (windowWidth - toastLeft) < _toastBesideHudMinWidth;
                       return AnimatedPositioned(
-                        duration: reduced
-                            ? Duration.zero
-                            : const Duration(milliseconds: 300),
-                        curve: Curves.easeOutCubic,
+                        duration: reduced ? Duration.zero : GlassMotion.slow,
+                        curve: GlassMotion.standard,
                         left: toastLeft,
                         right: hudVisible && !narrowForBoth
                             ? _hudMaxWidth + GlassSpace.xl
@@ -4514,18 +4490,35 @@ class _AnimatedSidebarSlot extends StatefulWidget {
 
 class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
     with SingleTickerProviderStateMixin {
-  static const Duration _openDuration = Duration(milliseconds: 320);
-  static const Duration _closeDuration = Duration(milliseconds: 260);
-
   late final AnimationController _controller = AnimationController(
     vsync: this,
     value: widget.collapsed ? 0.0 : 1.0,
-    duration: _openDuration,
-    reverseDuration: _closeDuration,
+    duration: GlassMotion.slow,
+    reverseDuration: GlassMotion.base,
   );
 
   final GlobalKey _childKey = GlobalKey();
   double? _fullWidth;
+
+  /// Reads the sidebar's own width after layout: only it knows its insets.
+  /// Probed when the slot starts moving, not from `build`, which runs on every
+  /// animation frame.
+  void _probeFullWidth() {
+    // shortcut: the width is unknown until the sidebar has been laid out once,
+    // so the first show after launching with it hidden still resizes per
+    // frame; pass the width in if that ever shows.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = _childKey.currentContext?.findRenderObject();
+      if (box is RenderBox && box.hasSize) _fullWidth = box.size.width;
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.collapsed) _probeFullWidth();
+  }
 
   double get _reveal => widget.collapsed
       ? Curves.easeInOutCubic.transform(_controller.value)
@@ -4543,6 +4536,9 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
   void didUpdateWidget(covariant _AnimatedSidebarSlot oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.collapsed == widget.collapsed) return;
+    // Before the child unmounts or shrinks: the pane beside the slot travels
+    // by the width the slot is about to lose.
+    _probeFullWidth();
     final reduced = MotionScope.isReduced(context);
     if (reduced) {
       _controller.value = widget.collapsed ? 0.0 : 1.0;
@@ -4561,14 +4557,6 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
 
   @override
   Widget build(BuildContext context) {
-    // The sidebar's own width, read after layout: only it knows its insets.
-    // shortcut: unknown until the sidebar has been shown once, so the first
-    // show after launching with it hidden resizes per frame as before; pass
-    // the width in if that ever shows.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final box = _childKey.currentContext?.findRenderObject();
-      if (box is RenderBox && box.hasSize) _fullWidth = box.size.width;
-    });
     return AnimatedBuilder(
       animation: _controller,
       child: KeyedSubtree(key: _childKey, child: widget.child),
@@ -4578,14 +4566,18 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
           return const SizedBox.shrink();
         }
         final curved = _reveal;
-        final opacity = (0.45 + 0.55 * curved).clamp(0.0, 1.0);
+        // The rows fade; the sidebar's own glass does not, because an opacity
+        // over the AppKit material behind it costs a composite of the platform
+        // view every frame (P1-2).
+        final content = (0.45 + 0.55 * curved).clamp(0.0, 1.0);
         return ClipRect(
           child: Align(
             alignment: AlignmentDirectional.centerEnd,
             widthFactor: curved.clamp(0.0, 1.0),
-            child: FadeTransition(
-              opacity: AlwaysStoppedAnimation<double>(opacity),
-              child: child,
+            child: GlassFadeScope(
+              content: content,
+              surface: 1.0,
+              child: child!,
             ),
           ),
         );

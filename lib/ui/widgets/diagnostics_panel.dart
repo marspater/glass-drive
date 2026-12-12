@@ -353,7 +353,7 @@ class _ExportConfirmDialog extends StatelessWidget {
         child: GlassSurface(
           key: const Key('diagnostics_export_dialog'),
           hostBridge: hostBridge,
-          variant: GlassVariant.popover,
+          variant: GlassVariant.inspector,
           elevated: true,
           child: Padding(
             padding: const EdgeInsets.all(GlassSpace.lgPlus),
