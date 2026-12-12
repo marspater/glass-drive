@@ -1896,6 +1896,21 @@ final class HostBridgePlugin: NSObject {
       let title = entry["title"] as? String ?? ""
       let enabled = (entry["enabled"] as? Bool) ?? true
       let shortcut = entry["shortcut"] as? String
+      let checked = (entry["checked"] as? Bool) ?? false
+      let children = entry["children"] as? [[String: Any]] ?? []
+
+      if !children.isEmpty {
+        let parentItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        parentItem.isEnabled = enabled
+        parentItem.submenu = Self.buildContextMenu(
+          items: children,
+          openWithApps: [],
+          target: target,
+          existingAppPaths: existingAppPaths
+        )
+        menu.addItem(parentItem)
+        continue
+      }
 
       if id == "openWith" || id == "open_with" {
         attachedOpenWith = true
@@ -1922,6 +1937,7 @@ final class HostBridgePlugin: NSObject {
       item.target = target
       item.representedObject = id
       item.isEnabled = enabled && !id.isEmpty
+      if checked { item.state = .on }
       applyShortcut(shortcut, to: item)
       menu.addItem(item)
     }
@@ -2030,6 +2046,12 @@ final class HostBridgePlugin: NSObject {
       item.keyEquivalentModifierMask = modifiers
     } else if key == "⌫" || key == "delete" || key == "backspace" {
       item.keyEquivalent = "\u{8}"
+      item.keyEquivalentModifierMask = modifiers
+    } else if key == "←" {
+      item.keyEquivalent = String(UnicodeScalar(NSLeftArrowFunctionKey)!)
+      item.keyEquivalentModifierMask = modifiers
+    } else if key == "→" {
+      item.keyEquivalent = String(UnicodeScalar(NSRightArrowFunctionKey)!)
       item.keyEquivalentModifierMask = modifiers
     } else if key.count == 1 {
       item.keyEquivalent = key

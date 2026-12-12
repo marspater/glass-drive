@@ -353,7 +353,6 @@ class _Header extends StatelessWidget {
           ? 'Sort by $label, ${sort == first ? 'ascending' : 'descending'}'
           : 'Sort by $label',
       excludeChildSemantics: true,
-      pressScale: GlassMotion.pressScaleLabel,
       onTap: () => onSortChanged(sort == first ? second : first),
       builder: (_, hovered, _) => Row(
         mainAxisAlignment: align == TextAlign.end
@@ -377,7 +376,7 @@ class _Header extends StatelessWidget {
               sort == first
                   ? Icons.arrow_upward_rounded
                   : Icons.arrow_downward_rounded,
-              size: 12,
+              size: GlassControl.iconMicro,
               color: palette.textPrimary,
             ),
         ],

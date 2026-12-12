@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -33,7 +34,10 @@ class _CommandPaletteState extends State<CommandPalette> {
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'command_palette');
   final ScrollController _scrollController = ScrollController();
 
-  int _selectedIndex = 0;
+  /// The highlighted row. A notifier rather than state: hovering a row moves
+  /// the highlight and nothing else, so the palette must not rebuild its
+  /// whole list (and re-run the command search) on every pointer move.
+  final ValueNotifier<int> _selected = ValueNotifier<int>(0);
   String _lastQuery = '';
 
   @override
@@ -53,6 +57,7 @@ class _CommandPaletteState extends State<CommandPalette> {
     _searchController.dispose();
     _searchFocusNode.dispose();
     _scrollController.dispose();
+    _selected.dispose();
     super.dispose();
   }
 
@@ -61,9 +66,8 @@ class _CommandPaletteState extends State<CommandPalette> {
     final text = _searchController.text;
     if (text == _lastQuery) return;
     _lastQuery = text;
-    setState(() {
-      _selectedIndex = 0;
-    });
+    _selected.value = 0;
+    setState(() {});
   }
 
   List<AppCommand> _filteredCommands() {
@@ -93,12 +97,13 @@ class _CommandPaletteState extends State<CommandPalette> {
 
   void _moveSelection(int delta, List<AppCommand> items) {
     if (items.isEmpty) return;
-    setState(() {
-      _selectedIndex = (_selectedIndex + delta).clamp(0, items.length - 1);
-    });
+    const rowHeight = GlassControl.paletteRowHeight;
+    _selected.value = (_selected.value + delta).clamp(0, items.length - 1);
     if (_scrollController.hasClients) {
-      const itemExtent = GlassPalette.itemExtent;
-      final targetOffset = (_selectedIndex * itemExtent - itemExtent * 2).clamp(
+      // The list paints rows at this extent, so the highlight travels by the
+      // same height it painted: no drift between the key and the row it lands
+      // on.
+      final targetOffset = (_selected.value * rowHeight - rowHeight * 2).clamp(
         0.0,
         _scrollController.position.maxScrollExtent,
       );
@@ -127,7 +132,7 @@ class _CommandPaletteState extends State<CommandPalette> {
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
       if (items.isNotEmpty) {
-        final idx = _selectedIndex.clamp(0, items.length - 1);
+        final idx = _selected.value.clamp(0, items.length - 1);
         final cmd = items[idx];
         if (cmd.enabled && cmd.execute != null) {
           _executeCommand(cmd);
@@ -141,23 +146,23 @@ class _CommandPaletteState extends State<CommandPalette> {
   Widget _buildCommandRow(
     AppCommand cmd, {
     required int index,
-    required int safeIndex,
     required String query,
     required DriveGlassPalette palette,
   }) {
-    final selected = index == safeIndex;
-    return _CommandPaletteRow(
-      key: Key('command_palette_item_${cmd.id}'),
-      command: cmd,
-      query: query,
-      selected: selected,
-      palette: palette,
-      onHover: () {
-        if (_selectedIndex != index) {
-          setState(() => _selectedIndex = index);
-        }
-      },
-      onTap: () => _executeCommand(cmd),
+    return _SelectedRow(
+      index: index,
+      selection: _selected,
+      builder: (selected) => _CommandPaletteRow(
+        key: Key('command_palette_item_${cmd.id}'),
+        command: cmd,
+        query: query,
+        selected: selected,
+        palette: palette,
+        onHover: () {
+          if (_selected.value != index) _selected.value = index;
+        },
+        onTap: () => _executeCommand(cmd),
+      ),
     );
   }
 
@@ -165,9 +170,6 @@ class _CommandPaletteState extends State<CommandPalette> {
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final items = _filteredCommands();
-    final safeIndex = items.isEmpty
-        ? 0
-        : _selectedIndex.clamp(0, items.length - 1);
     final query = _searchController.text.trim();
 
     return Semantics(
@@ -204,7 +206,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                         ExcludeSemantics(
                           child: Icon(
                             Icons.terminal_rounded,
-                            size: 18,
+                            size: GlassControl.iconRow,
                             color: palette.accentText,
                           ),
                         ),
@@ -278,11 +280,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                       ],
                     ),
                   ),
-                  Divider(
-                    height: 1,
-                    thickness: GlassEnvironment.hairlineOf(context),
-                    color: palette.hairlineBorder,
-                  ),
+                  const GlassDivider(),
                   Flexible(
                     child: items.isEmpty
                         ? Padding(
@@ -319,7 +317,6 @@ class _CommandPaletteState extends State<CommandPalette> {
                                   _buildCommandRow(
                                     items[i],
                                     index: i,
-                                    safeIndex: safeIndex,
                                     query: query,
                                     palette: palette,
                                   ),
@@ -334,20 +331,16 @@ class _CommandPaletteState extends State<CommandPalette> {
                               vertical: GlassSpace.sm,
                             ),
                             itemCount: items.length,
+                            itemExtent: GlassControl.paletteRowHeight,
                             itemBuilder: (context, index) => _buildCommandRow(
                               items[index],
                               index: index,
-                              safeIndex: safeIndex,
                               query: query,
                               palette: palette,
                             ),
                           ),
                   ),
-                  Divider(
-                    height: 1,
-                    thickness: GlassEnvironment.hairlineOf(context),
-                    color: palette.hairlineBorder,
-                  ),
+                  const GlassDivider(),
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: GlassSpace.mdPlus,
@@ -396,6 +389,59 @@ class _CommandPaletteState extends State<CommandPalette> {
   }
 }
 
+/// Rebuilds its row only when the highlight enters or leaves it: hovering one
+/// row repaints two rows, not the whole list.
+class _SelectedRow extends StatefulWidget {
+  const _SelectedRow({
+    required this.index,
+    required this.selection,
+    required this.builder,
+  });
+
+  final int index;
+  final ValueListenable<int> selection;
+  final Widget Function(bool selected) builder;
+
+  @override
+  State<_SelectedRow> createState() => _SelectedRowState();
+}
+
+class _SelectedRowState extends State<_SelectedRow> {
+  late bool _selected = widget.selection.value == widget.index;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.selection.addListener(_onSelectionChanged);
+  }
+
+  @override
+  void didUpdateWidget(_SelectedRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selection != widget.selection) {
+      oldWidget.selection.removeListener(_onSelectionChanged);
+      widget.selection.addListener(_onSelectionChanged);
+    }
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    widget.selection.removeListener(_onSelectionChanged);
+    super.dispose();
+  }
+
+  void _onSelectionChanged() => _sync();
+
+  void _sync() {
+    final selected = widget.selection.value == widget.index;
+    if (selected != _selected && mounted) setState(() => _selected = selected);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_selected);
+}
+
 class _CommandPaletteRow extends StatelessWidget {
   const _CommandPaletteRow({
     super.key,
@@ -423,6 +469,7 @@ class _CommandPaletteRow extends StatelessWidget {
       CommandCategory.go => Icons.explore_outlined,
       CommandCategory.library => Icons.video_library_outlined,
       CommandCategory.window => Icons.tab_rounded,
+      CommandCategory.help => Icons.help_outline_rounded,
     };
   }
 
@@ -484,115 +531,120 @@ class _CommandPaletteRow extends StatelessWidget {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? onTap : null,
-          child: AnimatedContainer(
-            duration: GlassEnvironment.motionOf(context).fast,
-            curve: GlassMotion.standard,
-            margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
-            padding: const EdgeInsets.symmetric(
-              horizontal: GlassSpace.smPlus,
-              vertical: GlassSpace.sm,
-            ),
-            decoration: BoxDecoration(
-              color: selected ? palette.accentSoft : Colors.transparent,
-              borderRadius: BorderRadius.circular(GlassRadii.control),
-              border: Border.all(
-                color: selected
-                    ? palette.accentBorder.withValues(alpha: 0.55)
-                    : Colors.transparent,
-                width: GlassEnvironment.hairlineOf(context),
+          // One row is exactly [GlassControl.paletteRowHeight] tall, the
+          // extent the list paints and the keyboard scrolls by.
+          child: SizedBox(
+            height: GlassControl.paletteRowHeight,
+            child: AnimatedContainer(
+              duration: GlassEnvironment.motionOf(context).fast,
+              curve: GlassMotion.standard,
+              margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
+              padding: const EdgeInsets.symmetric(
+                horizontal: GlassSpace.smPlus,
+                vertical: GlassSpace.xsPlus,
               ),
-            ),
-            child: ExcludeSemantics(
-              child: Row(
-                children: <Widget>[
-                  SizedBox(
-                    width: 20,
-                    child: Icon(
-                      command.checked
-                          ? Icons.check_rounded
-                          : _categoryIcon(command.category),
-                      size: 15,
-                      color: !enabled
-                          ? palette.textTertiary.withValues(alpha: 0.5)
-                          : (selected || command.checked
-                                ? palette.accentText
-                                : palette.textSecondary),
-                    ),
-                  ),
-                  const SizedBox(width: GlassSpace.sm),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text.rich(
-                          _highlightedLabel(labelStyle),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (command.subtitle != null &&
-                            command.subtitle!.isNotEmpty)
-                          Text(
-                            command.subtitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GlassText.caption(
-                              color: palette.textTertiary,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: GlassSpace.sm),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: GlassSpace.xsPlus,
-                      vertical: GlassSpace.xxs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: palette.controlSurface,
-                      borderRadius: BorderRadius.circular(GlassRadii.badge),
-                    ),
-                    child: Text(
-                      command.category.label,
-                      style: GlassText.micro(
-                        weight: FontWeight.w500,
-                        color: palette.textTertiary,
+              decoration: BoxDecoration(
+                color: selected ? palette.accentSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(GlassRadii.control),
+                border: Border.all(
+                  color: selected
+                      ? palette.accentBorder.withValues(alpha: 0.55)
+                      : Colors.transparent,
+                  width: GlassControl.hairlineOf(context),
+                ),
+              ),
+              child: ExcludeSemantics(
+                child: Row(
+                  children: <Widget>[
+                    SizedBox(
+                      width: 20,
+                      child: Icon(
+                        command.checked
+                            ? Icons.check_rounded
+                            : _categoryIcon(command.category),
+                        size: GlassControl.iconBody,
+                        color: !enabled
+                            ? palette.textTertiary.withValues(alpha: 0.5)
+                            : (selected || command.checked
+                                  ? palette.accentText
+                                  : palette.textSecondary),
                       ),
                     ),
-                  ),
-                  if (command.shortcutLabel != null &&
-                      command.shortcutLabel!.isNotEmpty) ...<Widget>[
-                    const SizedBox(width: GlassSpace.xsPlus),
+                    const SizedBox(width: GlassSpace.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text.rich(
+                            _highlightedLabel(labelStyle),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (command.subtitle != null &&
+                              command.subtitle!.isNotEmpty)
+                            Text(
+                              command.subtitle!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GlassText.caption(
+                                color: palette.textTertiary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: GlassSpace.sm),
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: GlassSpace.xsPlus,
                         vertical: GlassSpace.xxs,
                       ),
                       decoration: BoxDecoration(
-                        color: selected
-                            ? palette.accent.withValues(alpha: 0.18)
-                            : palette.controlSurface,
+                        color: palette.controlSurface,
                         borderRadius: BorderRadius.circular(GlassRadii.badge),
-                        border: Border.all(
-                          color: selected
-                              ? palette.accentBorder.withValues(alpha: 0.45)
-                              : palette.hairlineBorder,
-                          width: GlassEnvironment.hairlineOf(context),
-                        ),
                       ),
                       child: Text(
-                        command.shortcutLabel!,
+                        command.category.label,
                         style: GlassText.micro(
-                          color: selected
-                              ? palette.accentText
-                              : palette.textSecondary,
-                          tabular: true,
+                          weight: FontWeight.w500,
+                          color: palette.textTertiary,
                         ),
                       ),
                     ),
+                    if (command.shortcutLabel != null &&
+                        command.shortcutLabel!.isNotEmpty) ...<Widget>[
+                      const SizedBox(width: GlassSpace.xsPlus),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: GlassSpace.xsPlus,
+                          vertical: GlassSpace.xxs,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? palette.accent.withValues(alpha: 0.18)
+                              : palette.controlSurface,
+                          borderRadius: BorderRadius.circular(GlassRadii.badge),
+                          border: Border.all(
+                            color: selected
+                                ? palette.accentBorder.withValues(alpha: 0.45)
+                                : palette.hairlineBorder,
+                            width: GlassControl.hairlineOf(context),
+                          ),
+                        ),
+                        child: Text(
+                          command.shortcutLabel!,
+                          style: GlassText.micro(
+                            color: selected
+                                ? palette.accentText
+                                : palette.textSecondary,
+                            tabular: true,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

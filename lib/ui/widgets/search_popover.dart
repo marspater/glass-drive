@@ -308,11 +308,7 @@ class SearchPopover extends StatelessWidget {
               ),
               if (recents.isNotEmpty) ...<Widget>[
                 const SizedBox(height: GlassSpace.md),
-                Divider(
-                  height: 1,
-                  thickness: GlassEnvironment.hairlineOf(context),
-                  color: palette.hairlineBorder,
-                ),
+                const GlassDivider(),
                 const SizedBox(height: GlassSpace.smPlus),
                 Row(
                   children: <Widget>[

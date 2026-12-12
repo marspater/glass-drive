@@ -241,7 +241,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                 child: ExcludeSemantics(
                   child: Icon(
                     Icons.arrow_forward_rounded,
-                    size: 13,
+                    size: GlassControl.iconCaption,
                     color: hasErr
                         ? palette.statusRed
                         : (item.hasChanged
@@ -282,6 +282,16 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
     );
   }
 
+  /// Return sends the dialog's default action: rename, when the preview
+  /// holds valid changes and nothing else is running.
+  void _submit(String _) {
+    if (_executing || _undoing) return;
+    final items = _previewItems;
+    if (items.any((i) => !i.isValid)) return;
+    if (!items.any((i) => i.isValid && i.hasChanged)) return;
+    unawaited(_handleExecute());
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
@@ -314,7 +324,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
           child: GlassSurface(
             key: const Key('bulk_rename_dialog_surface'),
             hostBridge: widget.hostBridge,
-            variant: GlassVariant.popover,
+            variant: GlassVariant.sheet,
             elevated: true,
             child: Padding(
               padding: const EdgeInsets.all(GlassSpace.lgPlus),
@@ -327,7 +337,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                       ExcludeSemantics(
                         child: Icon(
                           Icons.drive_file_rename_outline_rounded,
-                          size: 19,
+                          size: GlassControl.iconRow,
                           color: palette.accentText,
                         ),
                       ),
@@ -366,6 +376,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         controller: _findCtrl,
                         hint: 'Text or regex pattern…',
                         palette: palette,
+                        onSubmitted: _submit,
                       );
                       final replaceInput = _LabeledInput(
                         label: 'Replace',
@@ -373,6 +384,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         controller: _replaceCtrl,
                         hint: 'Replacement text…',
                         palette: palette,
+                        onSubmitted: _submit,
                       );
                       if (constraints.maxWidth < 400) {
                         return Column(
@@ -443,6 +455,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         controller: _prefixCtrl,
                         hint: 'Added before name',
                         palette: palette,
+                        onSubmitted: _submit,
                       );
                       final suffixInput = _LabeledInput(
                         label: 'Suffix',
@@ -450,6 +463,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         controller: _suffixCtrl,
                         hint: 'Added after name',
                         palette: palette,
+                        onSubmitted: _submit,
                       );
                       final caseField = Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -542,6 +556,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         controller: _startCtrl,
                         hint: '1',
                         palette: palette,
+                        onSubmitted: _submit,
                       );
                       final paddingInput = _LabeledInput(
                         label: 'Digits',
@@ -549,6 +564,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         controller: _paddingCtrl,
                         hint: '2',
                         palette: palette,
+                        onSubmitted: _submit,
                       );
                       final sepInput = _LabeledInput(
                         label: 'Separator',
@@ -556,6 +572,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                         controller: _separatorCtrl,
                         hint: '_',
                         palette: palette,
+                        onSubmitted: _submit,
                       );
                       if (constraints.maxWidth < 460 && hasNumbering) {
                         return Column(
@@ -580,11 +597,20 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           Expanded(flex: 2, child: numberingField),
                           if (hasNumbering) ...<Widget>[
                             const SizedBox(width: GlassSpace.sm),
-                            SizedBox(width: 82, child: startInput),
+                            SizedBox(
+                              width: GlassControl.numberFieldWidth,
+                              child: startInput,
+                            ),
                             const SizedBox(width: GlassSpace.sm),
-                            SizedBox(width: 82, child: paddingInput),
+                            SizedBox(
+                              width: GlassControl.numberFieldWidth,
+                              child: paddingInput,
+                            ),
                             const SizedBox(width: GlassSpace.sm),
-                            SizedBox(width: 82, child: sepInput),
+                            SizedBox(
+                              width: GlassControl.numberFieldWidth,
+                              child: sepInput,
+                            ),
                           ],
                         ],
                       );
@@ -633,7 +659,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                                 ExcludeSemantics(
                                   child: Icon(
                                     Icons.error_outline_rounded,
-                                    size: 12,
+                                    size: GlassControl.iconMicro,
                                     color: palette.statusRed,
                                   ),
                                 ),
@@ -676,11 +702,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                                     i < previewItems.length;
                                     i++
                                   ) ...<Widget>[
-                                    if (i > 0)
-                                      Divider(
-                                        height: 1,
-                                        color: palette.hairlineBorder,
-                                      ),
+                                    if (i > 0) const GlassDivider(),
                                     _buildPreviewRow(previewItems[i], palette),
                                   ],
                                 ],
@@ -689,10 +711,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           : ListView.separated(
                               padding: const EdgeInsets.all(GlassSpace.sm),
                               itemCount: previewItems.length,
-                              separatorBuilder: (_, _) => Divider(
-                                height: 1,
-                                color: palette.hairlineBorder,
-                              ),
+                              separatorBuilder: (_, _) => const GlassDivider(),
                               itemBuilder: (context, index) => _buildPreviewRow(
                                 previewItems[index],
                                 palette,
@@ -787,6 +806,7 @@ class _LabeledInput extends StatelessWidget {
     required this.controller,
     required this.hint,
     required this.palette,
+    this.onSubmitted,
   });
 
   final String label;
@@ -794,6 +814,9 @@ class _LabeledInput extends StatelessWidget {
   final TextEditingController controller;
   final String hint;
   final DriveGlassPalette palette;
+
+  /// Return in any field renames, the macOS default-button convention.
+  final ValueChanged<String>? onSubmitted;
 
   @override
   Widget build(BuildContext context) {
@@ -815,6 +838,7 @@ class _LabeledInput extends StatelessWidget {
             child: TextField(
               key: fieldKey,
               controller: controller,
+              onSubmitted: onSubmitted,
               style: GlassText.body(color: palette.textPrimary),
               cursorColor: palette.accent,
               decoration: InputDecoration(

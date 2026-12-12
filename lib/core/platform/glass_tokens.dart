@@ -125,14 +125,36 @@ abstract final class GlassMotion {
   /// Scale a surface shrinks to as it leaves on [exit].
   static const double exitScale = 0.94;
 
-  static const double pressScale = 0.94;
+  /// Press scale. 1.0: macOS controls darken rather than shrink, and a scaled
+  /// label blurs for the whole spring settle. Icon-only controls take
+  /// [pressScaleIcon].
+  static const double pressScale = 1.0;
+
+  /// Press scale for icon-only controls, which have no glyphs to blur.
+  static const double pressScaleIcon = 0.96;
+
+  /// Share of an exit during which the glass itself fades. The content is
+  /// nearly gone by then, so no visible frame paints tint-only glass.
+  static const double surfaceExitShare = 0.35;
+
+  /// Opacity of the content inside a glass surface that is entering
+  /// ([exiting] false) or leaving. Never above 1: it drives an `Opacity`.
+  static double contentOpacity(double t, {required bool exiting}) {
+    final value = exiting
+        ? exit.flipped.transform(t)
+        : surfaceFade.transform(t);
+    return value.clamp(0.0, 1.0);
+  }
+
+  /// Opacity of the surface itself. Held at 1.0 while entering, because a fade
+  /// drops the Liquid Glass shader to its flat tint and pops back to
+  /// refraction on the last frame; released only in the closing
+  /// [surfaceExitShare] of an exit, when the content has almost gone.
+  static double glassOpacity(double content, {required bool exiting}) =>
+      exiting ? (content / surfaceExitShare).clamp(0.0, 1.0) : 1.0;
 
   /// Press feedback of a label-bearing control: the text must not scale.
   static const double pressScaleLabel = 1.0;
-
-  /// Press feedback of a glyph-only control (tab close, hover actions), where
-  /// there is no text to blur.
-  static const double pressScaleIcon = 0.9;
 
   /// Hover lift of an icon-only control (text would blur when scaled).
   static const double iconHoverScale = 1.08;
@@ -176,11 +198,12 @@ abstract final class GlassSprings {
         duration: const Duration(milliseconds: 160),
       );
 
-  /// Finger up: springs back past rest and settles.
+  /// Finger up: springs back past rest and settles. Tight, as AppKit does it:
+  /// the control dips on press and is home again before the click reads.
   static final SpringDescription release =
       SpringDescription.withDurationAndBounce(
-        duration: const Duration(milliseconds: 420),
-        bounce: 0.55,
+        duration: const Duration(milliseconds: 320),
+        bounce: 0.2,
       );
 
   /// Hover lift and zoom.
@@ -196,6 +219,36 @@ abstract final class GlassSprings {
         duration: const Duration(milliseconds: 300),
         bounce: 0.35,
       );
+
+  /// The favourite heart's pop. Retargeted, never restarted: a second toggle
+  /// while it settles keeps the flight it is already in.
+  static final SpringDescription favorite =
+      SpringDescription.withDurationAndBounce(
+        duration: const Duration(milliseconds: 320),
+        bounce: 0.5,
+      );
+
+  /// Peak scale of the favourite heart's pop.
+  static const double favoritePeak = 1.3;
+
+  /// The impulse that carries [favorite] to [favoritePeak] from rest: a pop
+  /// adds energy, so it overshoots the target rather than approaching it.
+  /// Derived from the spring rather than tuned by hand, so changing [favorite]
+  /// keeps the peak.
+  static double get favoriteKick {
+    final spring = favorite;
+    final omega = math.sqrt(spring.stiffness / spring.mass);
+    final zeta =
+        spring.damping / (2 * math.sqrt(spring.stiffness * spring.mass));
+    final omegaD = omega * math.sqrt(1 - zeta * zeta);
+    // First peak of a kicked spring: solve dx/dt = 0 for t, then invert the
+    // amplitude at that time for the velocity that reaches [favoritePeak].
+    final peakTime = math.atan(omegaD / (zeta * omega)) / omegaD;
+    return (favoritePeak - 1.0) *
+        omegaD *
+        math.exp(zeta * omega * peakTime) /
+        math.sin(omegaD * peakTime);
+  }
 }
 
 /// A damped spring from 0 to 1 as a [Curve], for transforms driven by a
@@ -275,6 +328,11 @@ abstract final class GlassControl {
   static const double minHitTarget = 24.0;
   static const double minIconTarget = 26.0;
 
+  /// One command-palette row: a label plus an optional subtitle. The list
+  /// paints at this extent and the keyboard scroll math moves by it, so the
+  /// highlight never drifts away from the row it selects.
+  static const double paletteRowHeight = 56.0;
+
   /// Inner separator stroke of the dual-tone focus ring, and the insets of
   /// its outer and inner strokes from the control edge.
   static const double focusRingSeparator = 1.25;
@@ -304,6 +362,9 @@ abstract final class GlassControl {
   static const double iconStar = 22.0;
   static const double iconPlaceholder = 28.0;
   static const double iconEmptyState = 30.0;
+
+  /// Glyph inside a 40pt empty-state mark.
+  static const double iconEmptyStateLarge = 40.0;
   static const double iconPreview = 44.0;
 
   /// Colour-label swatches and the tab close glyph.
@@ -424,8 +485,20 @@ abstract final class GlassControl {
   static const double sliderThumbElevation = 2.0;
   static const double sliderOverlayRadius = 12.0;
 
-  /// Stroke of a small inline activity spinner.
+  /// Stroke and box of a small inline activity spinner.
   static const double spinnerStroke = 1.6;
+  static const double spinnerSize = 11.0;
+
+  /// Fixed widths of dialog control columns: Bulk Rename's number sub-fields,
+  /// Smart Folder's field and operator menus, and Choose Thumbnail's frame
+  /// preview beside its quality card.
+  static const double numberFieldWidth = 82.0;
+  static const double ruleFieldWidth = 142.0;
+  static const double ruleOperatorWidth = 152.0;
+  static const double thumbnailPreviewWidth = 216.0;
+
+  /// Room a scroll tail leaves below the empty gallery state for the HUD.
+  static const double emptyStateHudClearance = 112.0;
 }
 
 /// Sheet sizes. Each sheet keeps the geometry it shipped with, so routing
@@ -512,6 +585,9 @@ abstract final class GlassAlpha {
   static const double statusBannerRim = 0.42;
   static const double statusFillHighContrast = 0.22;
   static const double statusRimHighContrast = 0.72;
+
+  /// Fill of an icon tile's rounded plate behind its glyph.
+  static const double tileFill = 0.14;
 
   /// Compact status/diff badge tint and rim (normal and High Contrast).
   static const double badgeFill = 0.14;
@@ -602,6 +678,7 @@ class GlassMaterialSpec {
     required this.fallbackBlurSigma,
     required this.borderColor,
     required this.borderWidth,
+    required this.shaderEligible,
   });
 
   final Color tintColor;
@@ -627,6 +704,11 @@ class GlassMaterialSpec {
   final Color borderColor;
   final double borderWidth;
 
+  /// Whether this surface may refract with the Liquid Glass shader (or Apple's
+  /// native material). False for the content layer ([GlassVariant.sheet],
+  /// [GlassVariant.inspector]), which is frost only.
+  final bool shaderEligible;
+
   /// Resolves the canonical material parameters for a glass surface.
   ///
   /// When [highContrast] is true (e.g. `MediaQuery.highContrastOf(context)`),
@@ -651,7 +733,7 @@ class GlassMaterialSpec {
         isDark ? p3Color(0.085, 0.095, 0.122) : p3Color(0.985, 0.990, 1.0),
       GlassVariant.hud =>
         isDark ? p3Color(0.078, 0.088, 0.115) : p3Color(0.985, 0.990, 1.0),
-      GlassVariant.popover =>
+      GlassVariant.popover || GlassVariant.sheet || GlassVariant.inspector =>
         isDark ? p3Color(0.092, 0.104, 0.134) : p3Color(0.990, 0.994, 1.0),
     };
 
@@ -659,6 +741,10 @@ class GlassMaterialSpec {
       GlassVariant.toolbar => (isDark ? 0.30 : 0.20) + tintBoost,
       GlassVariant.hud => (isDark ? 0.38 : 0.28) + tintBoost,
       GlassVariant.popover => (isDark ? 0.46 : 0.36) + tintBoost,
+      // The content layer reads over busy thumbnails: dense text needs the
+      // frost to carry it, so the tint starts where a popover's would end.
+      GlassVariant.sheet => isDark ? 0.82 : 0.88,
+      GlassVariant.inspector => isDark ? 0.84 : 0.90,
       GlassVariant.sidebar => isDark ? 0.72 : 0.76,
     };
 
@@ -670,13 +756,16 @@ class GlassMaterialSpec {
       GlassVariant.toolbar => 10.0 + (elevated ? 2.0 : 0.0),
       GlassVariant.hud => 12.0 + (elevated ? 2.0 : 0.0),
       GlassVariant.popover => 14.0 + (elevated ? 2.0 : 0.0),
+      GlassVariant.sheet || GlassVariant.inspector => 24.0,
       GlassVariant.sidebar => 22.0,
     };
 
+    // No bevel means no refraction: the frost variants carry the glass.
     final double bevel = switch (variant) {
       GlassVariant.toolbar => 9.0 + bevelBoost,
       GlassVariant.hud => 11.0 + bevelBoost,
       GlassVariant.popover => 13.0 + bevelBoost,
+      GlassVariant.sheet || GlassVariant.inspector => 0.0,
       GlassVariant.sidebar => 10.0,
     };
 
@@ -684,6 +773,7 @@ class GlassMaterialSpec {
       GlassVariant.toolbar => 20.0 + thicknessBoost,
       GlassVariant.hud => 24.0 + thicknessBoost,
       GlassVariant.popover => 26.0 + thicknessBoost,
+      GlassVariant.sheet || GlassVariant.inspector => 0.0,
       GlassVariant.sidebar => 22.0,
     };
 
@@ -692,15 +782,24 @@ class GlassMaterialSpec {
       GlassVariant.toolbar => (isDark ? 0.72 : 0.86) + (elevated ? 0.04 : 0.0),
       GlassVariant.hud => (isDark ? 0.76 : 0.88) + (elevated ? 0.04 : 0.0),
       GlassVariant.popover => (isDark ? 0.84 : 0.94) + (elevated ? 0.03 : 0.0),
+      GlassVariant.sheet || GlassVariant.inspector => isDark ? 0.88 : 0.94,
     };
 
     final double fallbackTintOpacity = highContrast
         ? math.max(rawFallbackTintOpacity, 0.94).clamp(0.0, 0.98)
         : rawFallbackTintOpacity.clamp(0.0, 0.97);
 
+    final bool shaderEligible = switch (variant) {
+      GlassVariant.sheet || GlassVariant.inspector => false,
+      GlassVariant.sidebar ||
+      GlassVariant.toolbar ||
+      GlassVariant.hud ||
+      GlassVariant.popover => true,
+    };
+
     final double nativeTintOpacity = highContrast
         ? tintOpacity
-        : (variant == GlassVariant.sidebar
+        : (variant == GlassVariant.sidebar || !shaderEligible
               ? 0.0
               : (tintOpacity * 0.42).clamp(0.0, 0.95));
 
@@ -709,6 +808,7 @@ class GlassMaterialSpec {
       GlassVariant.toolbar => 24.0,
       GlassVariant.hud => 22.0,
       GlassVariant.popover => 28.0,
+      GlassVariant.sheet || GlassVariant.inspector => 24.0,
     };
 
     final Color borderColor = highContrast
@@ -735,6 +835,7 @@ class GlassMaterialSpec {
       borderColor: borderColor,
       // High contrast keeps a rim twice the standard weight.
       borderWidth: highContrast ? hairline * 2 : hairline,
+      shaderEligible: shaderEligible,
     );
   }
 }

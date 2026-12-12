@@ -54,11 +54,46 @@ class _MoveToSheetState extends State<MoveToSheet> {
   String? _focusedId;
 
   @override
+  void initState() {
+    super.initState();
+    // Return is the sheet's default button. A focused row consumes it as its
+    // own activation, so the handler runs before the focus tree sees the key.
+    FocusManager.instance.addEarlyKeyEventHandler(_handleEnter);
+    // The arrows and Return belong to the tree from the first frame, so the
+    // sheet opens with a row focused instead of waiting for a click.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final start = _sharedParentId ?? widget.root.id;
+      final visible = _visibleEntries();
+      if (visible.any((e) => e.node.id == start)) {
+        _focusEntry(start, towardStart: true);
+      } else if (visible.isNotEmpty) {
+        _focusEntry(visible.first.node.id, towardStart: true);
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_handleEnter);
     for (final node in _focusNodes.values) {
       node.dispose();
     }
     super.dispose();
+  }
+
+  /// The default button: move into the picked folder.
+  KeyEventResult _handleEnter(KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    final picked = _picked;
+    if (picked == null) return KeyEventResult.ignored;
+    widget.onMove(picked);
+    return KeyEventResult.handled;
   }
 
   String? get _sharedParentId =>
@@ -94,8 +129,16 @@ class _MoveToSheetState extends State<MoveToSheet> {
     return result;
   }
 
+  /// Focuses [id]; a selectable row becomes the choice, as in Finder, so
+  /// Return acts on whatever the arrows reached.
   void _focusEntry(String id, {bool towardStart = false}) {
-    setState(() => _focusedId = id);
+    final selectable = _visibleEntries().any(
+      (e) => e.node.id == id && !e.disabled,
+    );
+    setState(() {
+      _focusedId = id;
+      if (selectable) _picked = id;
+    });
     final fn = _focusNodeFor(id);
     if (fn.canRequestFocus) {
       fn.requestFocus();
@@ -182,7 +225,6 @@ class _MoveToSheetState extends State<MoveToSheet> {
       focusable: !disabled,
       disabled: disabled,
       selected: selected,
-      pressScale: GlassMotion.pressScaleLabel,
       borderRadius: GlassRadii.small,
       onTap: disabled
           ? null
@@ -338,7 +380,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
         child: GlassSurface(
           key: const Key('move_to_sheet'),
           hostBridge: widget.hostBridge,
-          variant: GlassVariant.popover,
+          variant: GlassVariant.sheet,
           elevated: true,
           child: Padding(
             padding: const EdgeInsets.all(GlassSpace.lgPlus),

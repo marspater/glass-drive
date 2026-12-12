@@ -169,6 +169,28 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
     widget.controller.jumpTo(target);
   }
 
+  /// Moves one viewport toward a track click, never past the ends.
+  void _pageToward(double tapY, double thumbTop, double thumbHeight) {
+    if (!widget.controller.hasClients || _maxScrollExtent <= 0.5) return;
+    final page = math.max(_viewportDimension * 0.9, 1.0);
+    final down = tapY > thumbTop + thumbHeight / 2;
+    final target = (widget.controller.offset + (down ? page : -page)).clamp(
+      0.0,
+      _maxScrollExtent,
+    );
+    if (GlassEnvironment.motionOf(context).reduced) {
+      widget.controller.jumpTo(target);
+    } else {
+      unawaited(
+        widget.controller.animateTo(
+          target,
+          duration: GlassEnvironment.motionOf(context).base,
+          curve: GlassMotion.standard,
+        ),
+      );
+    }
+  }
+
   void _handleDragEnd(DragEndDetails details) {
     setState(() => _dragging = false);
     _scheduleAutoFade();
@@ -238,51 +260,62 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                       setState(() => _hovered = false);
                       _scheduleAutoFade();
                     },
-                    child: AnimatedOpacity(
-                      opacity: (_visible || expanded) ? 1.0 : 0.0,
-                      duration: GlassEnvironment.motionOf(context).base,
-                      curve: GlassMotion.standard,
-                      child: Stack(
-                        children: <Widget>[
-                          Positioned(
-                            top: thumbTop,
-                            right: GlassSpace.xxs,
-                            height: thumbHeight,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onVerticalDragStart: _handleDragStart,
-                              onVerticalDragUpdate: (d) =>
-                                  _handleDragUpdate(d, trackScrollable),
-                              onVerticalDragEnd: _handleDragEnd,
-                              child: Center(
-                                child: AnimatedContainer(
-                                  duration: GlassEnvironment.motionOf(context)
-                                      .fast,
-                                  curve: GlassMotion.standard,
-                                  width: expanded
-                                      ? GlassScrollbar.thumbWidthExpanded
-                                      : GlassScrollbar.thumbWidth,
-                                  height: thumbHeight,
-                                  decoration: BoxDecoration(
-                                    color: thumbColor,
-                                    borderRadius: BorderRadius.circular(
-                                      GlassRadii.pill,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      // A click on the track pages toward the pointer; a press
+                      // on the thumb becomes its drag and never reaches here.
+                      onTapUp: (details) => _pageToward(
+                        details.localPosition.dy,
+                        thumbTop,
+                        thumbHeight,
+                      ),
+                      child: AnimatedOpacity(
+                        opacity: (_visible || expanded) ? 1.0 : 0.0,
+                        duration: GlassEnvironment.motionOf(context).base,
+                        curve: GlassMotion.standard,
+                        child: Stack(
+                          children: <Widget>[
+                            Positioned(
+                              top: thumbTop,
+                              right: GlassSpace.xxs,
+                              height: thumbHeight,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onVerticalDragStart: _handleDragStart,
+                                onVerticalDragUpdate: (d) =>
+                                    _handleDragUpdate(d, trackScrollable),
+                                onVerticalDragEnd: _handleDragEnd,
+                                child: Center(
+                                  child: AnimatedContainer(
+                                    duration: GlassEnvironment.motionOf(context)
+                                        .fast,
+                                    curve: GlassMotion.standard,
+                                    width: expanded
+                                        ? GlassScrollbar.thumbWidthExpanded
+                                        : GlassScrollbar.thumbWidth,
+                                    height: thumbHeight,
+                                    decoration: BoxDecoration(
+                                      color: thumbColor,
+                                      borderRadius: BorderRadius.circular(
+                                        GlassRadii.pill,
+                                      ),
+                                      border: expanded
+                                          ? Border.all(
+                                              color: palette.textPrimary
+                                                  .withValues(alpha: 0.2),
+                                              width:
+                                                  GlassEnvironment.hairlineOf(
+                                                    context,
+                                                  ),
+                                            )
+                                          : null,
                                     ),
-                                    border: expanded
-                                        ? Border.all(
-                                            color: palette.textPrimary
-                                                .withValues(alpha: 0.2),
-                                            width: GlassEnvironment.hairlineOf(
-                                              context,
-                                            ),
-                                          )
-                                        : null,
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   );

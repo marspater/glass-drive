@@ -1,0 +1,8 @@
+# Pixel goldens are rendered on macOS and compared byte for byte, so the
+# Linux CI runner must not run them. Verify locally with
+#   flutter test --run-skipped test/ui/golden
+# and regenerate on intent with
+#   flutter test --run-skipped --update-goldens test/ui/golden
+tags:
+  golden:
+    skip: "macOS-rendered pixel goldens; run with --run-skipped"

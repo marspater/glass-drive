@@ -18,7 +18,8 @@ enum CommandCategory {
   view('View'),
   go('Go'),
   library('Library'),
-  window('Window');
+  window('Window'),
+  help('Help');
 
   const CommandCategory(this.label);
   final String label;
@@ -125,7 +126,7 @@ class CommandMenuState {
   });
 
   // Without an UploadService a paste still relinks or copies into the mount.
-  static bool _pasteAllowed(GalleryController controller) =>
+  static bool pasteAllowed(GalleryController controller) =>
       controller.uploads == null || controller.uploadRefusal == null;
 
   factory CommandMenuState.fromController(
@@ -168,7 +169,7 @@ class CommandMenuState {
           controller.fileOps != null &&
           controller.query.scope != LibraryScope.trash,
       canNewFolder: inBrowser && controller.newFolderRefusal == null,
-      canPasteFiles: inBrowser && _pasteAllowed(controller),
+      canPasteFiles: inBrowser && pasteAllowed(controller),
       scope: controller.query.scope,
       recursive: controller.query.recursive,
       foldersFirst: controller.foldersFirst,
@@ -354,6 +355,7 @@ class CommandRegistry {
     this.onOpenCommandPalette,
     this.onOpenBulkRename,
     this.onOpenNewSmartFolder,
+    this.onExportDiagnostics,
     this.isShortcutBlocked,
     this.isModalOpen,
     required this.hostBridge,
@@ -378,6 +380,7 @@ class CommandRegistry {
   final VoidCallback? onOpenCommandPalette;
   final VoidCallback? onOpenBulkRename;
   final VoidCallback? onOpenNewSmartFolder;
+  final VoidCallback? onExportDiagnostics;
 
   CommandMenuState? _cachedState;
   List<AppCommand> _cachedCommands = const <AppCommand>[];
@@ -516,21 +519,27 @@ class CommandRegistry {
   void _pasteFiles() {
     if (isEditingText() ||
         controller.activeSection != WorkspaceSection.browser ||
-        !CommandMenuState._pasteAllowed(controller)) {
+        !CommandMenuState.pasteAllowed(controller)) {
       return;
     }
     unawaited(controller.pasteFilesFromPasteboard());
   }
 
-  void _toggleSelectAll() {
+  /// Finder's Select All: the second press changes nothing.
+  void _selectAll() {
     if (isEditingText()) return;
-    final selection = controller.selection;
-    if (selection.order.isEmpty) return;
-    if (selection.length >= selection.order.length) {
-      controller.clearSelection();
-    } else {
-      controller.selectAll();
-    }
+    if (controller.selection.order.isEmpty) return;
+    controller.selectAll();
+  }
+
+  void _deselectAll() {
+    if (isEditingText()) return;
+    controller.clearSelection();
+  }
+
+  void _moveActiveTab(int delta) {
+    if (isEditingText()) return;
+    controller.moveActiveTab(delta);
   }
 
   // Like Copy and Paste: a ⌘Z or ⌘⌫ a text field let through reaches the
@@ -826,13 +835,28 @@ class CommandRegistry {
       ),
       AppCommand(
         id: 'edit.selectAll',
-        label: state.allSelected ? 'Deselect All' : 'Select All',
+        label: 'Select All',
         category: CommandCategory.edit,
-        keywords: const <String>['selection', 'clear'],
+        keywords: const <String>['selection', 'all'],
         shortcut: const SingleActivator(LogicalKeyboardKey.keyA, meta: true),
         shortcutLabel: '⌘A',
         enabled: state.hasItems,
-        execute: state.hasItems ? _toggleSelectAll : null,
+        checked: state.allSelected,
+        execute: state.hasItems ? _selectAll : null,
+      ),
+      AppCommand(
+        id: 'edit.deselectAll',
+        label: 'Deselect All',
+        category: CommandCategory.edit,
+        keywords: const <String>['selection', 'clear', 'none'],
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.keyA,
+          meta: true,
+          shift: true,
+        ),
+        shortcutLabel: '⇧⌘A',
+        enabled: state.hasSelection,
+        execute: state.hasSelection ? _deselectAll : null,
       ),
       AppCommand(
         id: 'edit.find',
@@ -1194,6 +1218,37 @@ class CommandRegistry {
           execute: i < state.tabCount ? () => controller.selectTab(i) : null,
         ),
       AppCommand(
+        id: 'window.moveTabLeft',
+        label: 'Move Tab Left',
+        category: CommandCategory.window,
+        keywords: const <String>['tab', 'move', 'left', 'reorder'],
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.arrowLeft,
+          control: true,
+          shift: true,
+        ),
+        shortcutLabel: '⌃⇧←',
+        enabled: state.activeTabIndex > 0,
+        execute: state.activeTabIndex > 0 ? () => _moveActiveTab(-1) : null,
+      ),
+      AppCommand(
+        id: 'window.moveTabRight',
+        label: 'Move Tab Right',
+        category: CommandCategory.window,
+        keywords: const <String>['tab', 'move', 'right', 'reorder'],
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.arrowRight,
+          control: true,
+          shift: true,
+        ),
+        shortcutLabel: '⌃⇧→',
+        enabled:
+            state.tabCount > 0 && state.activeTabIndex < state.tabCount - 1,
+        execute: state.tabCount > 0 && state.activeTabIndex < state.tabCount - 1
+            ? () => _moveActiveTab(1)
+            : null,
+      ),
+      AppCommand(
         id: 'window.tab.last',
         label: 'Switch to Last Tab',
         category: CommandCategory.window,
@@ -1204,6 +1259,29 @@ class CommandRegistry {
         includeShortcutInMenuBar: false,
         execute: state.tabCount > 0 ? controller.selectLastTab : null,
       ),
+      // Help
+      if (onOpenCommandPalette != null)
+        AppCommand(
+          id: 'help.keyboardShortcuts',
+          label: 'Keyboard Shortcuts',
+          category: CommandCategory.help,
+          subtitle: 'Search every command, scope and smart folder',
+          keywords: const <String>['shortcuts', 'keys', 'help', 'palette'],
+          registerInShortcuts: false,
+          includeShortcutInMenuBar: false,
+          execute: onOpenCommandPalette,
+        ),
+      if (onExportDiagnostics != null)
+        AppCommand(
+          id: 'help.exportDiagnostics',
+          label: 'Export Diagnostics…',
+          category: CommandCategory.help,
+          subtitle: 'Write a redacted report with the logs to Downloads',
+          keywords: const <String>['diagnostics', 'log', 'support', 'report'],
+          registerInShortcuts: false,
+          includeShortcutInMenuBar: false,
+          execute: onExportDiagnostics,
+        ),
     ];
   }
 
@@ -1217,8 +1295,14 @@ class CommandRegistry {
     ];
   }
 
+  /// `PlatformMenuItem` has no checked state in Flutter 3.50, so the tick is
+  /// still a label prefix. Unchecked rows keep the glyph's place with a
+  /// figure space, so the titles never move. Real checkmarks come from the
+  /// native context menus, which carry [NativeMenuEntry.checked].
+  static const String _checkColumn = '\u2007';
+
   String _checkedLabel(String label, bool checked) =>
-      checked ? '✓ $label' : label;
+      checked ? '✓ $label' : '$_checkColumn $label';
 
   List<PlatformMenu> _buildPlatformMenus(CommandMenuState state) {
     final hasSel = state.hasSelection;
@@ -1467,12 +1551,21 @@ class CommandRegistry {
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(
-                label: state.allSelected ? 'Deselect All' : 'Select All',
+                label: _checkedLabel('Select All', state.allSelected),
                 shortcut: const SingleActivator(
                   LogicalKeyboardKey.keyA,
                   meta: true,
                 ),
-                onSelected: _m(state.hasItems ? _toggleSelectAll : null),
+                onSelected: _m(state.hasItems ? _selectAll : null),
+              ),
+              PlatformMenuItem(
+                label: 'Deselect All',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.keyA,
+                  meta: true,
+                  shift: true,
+                ),
+                onSelected: _m(state.hasSelection ? _deselectAll : null),
               ),
             ],
           ),
@@ -1817,6 +1910,30 @@ class CommandRegistry {
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(
+                label: 'Move Tab Left',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.arrowLeft,
+                  control: true,
+                  shift: true,
+                ),
+                onSelected: _m(
+                  state.activeTabIndex > 0 ? () => _moveActiveTab(-1) : null,
+                ),
+              ),
+              PlatformMenuItem(
+                label: 'Move Tab Right',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.arrowRight,
+                  control: true,
+                  shift: true,
+                ),
+                onSelected: _m(
+                  state.activeTabIndex < state.tabCount - 1
+                      ? () => _moveActiveTab(1)
+                      : null,
+                ),
+              ),
+              PlatformMenuItem(
                 label: 'Switch to Last Tab',
                 onSelected: _m(
                   state.tabCount > 0 ? controller.selectLastTab : null,
@@ -1828,6 +1945,31 @@ class CommandRegistry {
                   onSelected: state.settingsOpen
                       ? (onToggleSettings ?? controller.closeSettings)
                       : (state.inspectorOpen ? controller.closeDetails : null),
+                ),
+            ],
+          ),
+        ],
+      ),
+      PlatformMenu(
+        label: 'Help',
+        menus: <PlatformMenuItem>[
+          PlatformMenuItemGroup(
+            members: <PlatformMenuItem>[
+              if (onOpenCommandPalette != null)
+                PlatformMenuItem(
+                  label: 'Keyboard Shortcuts',
+                  onSelected: _gate(
+                    'help.keyboardShortcuts',
+                    onOpenCommandPalette,
+                  ),
+                ),
+              if (onExportDiagnostics != null)
+                PlatformMenuItem(
+                  label: 'Export Diagnostics…',
+                  onSelected: _gate(
+                    'help.exportDiagnostics',
+                    onExportDiagnostics,
+                  ),
                 ),
             ],
           ),

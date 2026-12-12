@@ -208,9 +208,12 @@ void main() {
   testWidgets('a filter chip shows an opaque ring under keyboard focus', (
     tester,
   ) async {
+    final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
     await tester.pumpWidget(
       wrap(
         MainPaneHeader(
+          hostBridge: host,
           breadcrumb: const <BreadcrumbSegment>[BreadcrumbSegment('Films')],
           title: 'Films',
           itemCount: 3,
@@ -220,9 +223,10 @@ void main() {
       ),
     );
     BorderSide ring() {
+      // The ring lives inside the chip's own trigger, which wraps the pill.
       final box = tester.widget<DecoratedBox>(
         find
-            .ancestor(
+            .descendant(
               of: find.byKey(const Key('chip_type')),
               matching: find.byKey(const Key('menu_chip_focus_ring')),
             )

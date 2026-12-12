@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
+import '../../core/platform/glass_environment.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
@@ -11,9 +12,8 @@ import '../utils/formatters.dart';
 import 'file_artwork.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
-import 'main_pane_header.dart' show PopupTriggerFocusRing;
+import 'native_menu_trigger.dart';
 import 'thumbnail_image.dart';
-import '../../core/platform/glass_environment.dart';
 
 /// Collapsible, resizable right-side Liquid Glass Preview & Organize Panel.
 ///
@@ -150,7 +150,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   hostBridge: widget.hostBridge,
                   // Floats over the grid like FileDetailsPanel (UI-02/UI-12);
                   // only the window-edge sidebar takes the sidebar variant.
-                  variant: GlassVariant.popover,
+                  variant: GlassVariant.inspector,
                   elevated: true,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -160,11 +160,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                         palette: palette,
                         onClose: controller.togglePreviewPanel,
                       ),
-                      Divider(
-                        height: 1,
-                        thickness: GlassEnvironment.hairlineOf(context),
-                        color: palette.hairlineBorder,
-                      ),
+                      const GlassDivider(),
                       Expanded(
                         child: selectedFiles.isEmpty
                             ? _EmptyPreviewState(palette: palette)
@@ -350,44 +346,30 @@ class _PreviewPanelState extends State<PreviewPanel> {
               onTap: () => unawaited(controller.openFile(file)),
             ),
             if (!_loadingOpenWith && _openWithApps.isNotEmpty)
-              PopupTriggerFocusRing(
-                child: PopupMenuButton<OpenWithApp>(
-                  key: const Key('preview_open_with_button'),
-                  tooltip: 'Open With',
-                  borderRadius: BorderRadius.circular(GlassRadii.pill),
-                  onSelected: (app) =>
-                      unawaited(controller.openWithApp(file, app.path)),
-                  itemBuilder: (context) => _openWithApps
-                      .map(
-                        (app) => PopupMenuItem<OpenWithApp>(
-                          value: app,
-                          height: GlassControl.height,
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Text(
-                                  app.isDefault
-                                      ? '${app.name} (Default)'
-                                      : app.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: GlassText.body(
-                                    color: palette.textPrimary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                      .toList(growable: false),
-                  child: const GlassPill(
-                    chip: true,
-                    focusable: false,
-                    staticLabel: true,
-                    icon: Icons.apps_rounded,
-                    label: 'Open With',
-                  ),
+              NativeMenuTrigger(
+                key: const Key('preview_open_with_button'),
+                hostBridge: widget.hostBridge,
+                semanticLabel: 'Open With',
+                semanticHint: 'Opens the application list',
+                tooltip: 'Open With',
+                // The host builds the application list, with its icons.
+                items: const <NativeMenuEntry>[
+                  NativeMenuEntry(id: 'open_with', title: 'Open With'),
+                ],
+                openWithApps: _openWithApps,
+                onSelected: (id) {
+                  if (!id.startsWith('openWith:')) return;
+                  final path = id.substring('openWith:'.length);
+                  if (path.isNotEmpty) {
+                    unawaited(controller.openWithApp(file, path));
+                  }
+                },
+                child: const GlassPill(
+                  chip: true,
+                  focusable: false,
+                  staticLabel: true,
+                  icon: Icons.apps_rounded,
+                  label: 'Open With',
                 ),
               ),
           ],
@@ -397,17 +379,43 @@ class _PreviewPanelState extends State<PreviewPanel> {
         const SizedBox(height: GlassSpace.lg),
         _SectionHeading(label: 'INFORMATION', palette: palette),
         const SizedBox(height: GlassSpace.xsPlus),
-        _MetaRow('Size', file.formattedSize, palette),
-        if (dimensions != null) _MetaRow('Dimensions', dimensions, palette),
+        GlassMetaRow(
+          label: 'Size',
+          value: file.formattedSize,
+          palette: palette,
+        ),
+        if (dimensions != null)
+          GlassMetaRow(
+            label: 'Dimensions',
+            value: dimensions,
+            palette: palette,
+          ),
         if (file.isVideo && file.formattedDuration.isNotEmpty)
-          _MetaRow('Duration', file.formattedDuration, palette),
-        _MetaRow('Type', file.mimeType, palette),
-        _MetaRow('Modified', formatIsoDateTime(file.modifiedTime), palette),
+          GlassMetaRow(
+            label: 'Duration',
+            value: file.formattedDuration,
+            palette: palette,
+          ),
+        GlassMetaRow(label: 'Type', value: file.mimeType, palette: palette),
+        GlassMetaRow(
+          label: 'Modified',
+          value: formatIsoDateTime(file.modifiedTime),
+          palette: palette,
+        ),
         if (file.createdTime != null && file.createdTime!.isNotEmpty)
-          _MetaRow('Created', formatIsoDateTime(file.createdTime), palette),
+          GlassMetaRow(
+            label: 'Created',
+            value: formatIsoDateTime(file.createdTime),
+            palette: palette,
+          ),
         if (file.ownerEmail != null && file.ownerEmail!.isNotEmpty)
-          _MetaRow('Owner', file.ownerEmail!, palette),
-        if (file.relPath.isNotEmpty) _MetaRow('Path', file.relPath, palette),
+          GlassMetaRow(
+            label: 'Owner',
+            value: file.ownerEmail!,
+            palette: palette,
+          ),
+        if (file.relPath.isNotEmpty)
+          GlassMetaRow(label: 'Path', value: file.relPath, palette: palette),
       ],
     );
   }
@@ -856,7 +864,7 @@ class _ColorLabelDotButton extends StatelessWidget {
       tooltip: name,
       borderRadius: GlassRadii.pill,
       onTap: onTap,
-      pressScale: 0.88,
+      pressScale: GlassMotion.pressScaleIcon,
       builder: (context, hovered, _) => AnimatedContainer(
         duration: GlassEnvironment.motionOf(context).fast,
         width: GlassControl.swatch,
@@ -952,46 +960,6 @@ class _RemovableTagChip extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _MetaRow extends StatelessWidget {
-  const _MetaRow(this.label, this.value, this.palette);
-
-  final String label;
-  final String value;
-  final DriveGlassPalette palette;
-
-  @override
-  Widget build(BuildContext context) {
-    return MergeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            SizedBox(
-              width: GlassControl.previewLabelColumn,
-              child: Text(
-                label,
-                style: GlassText.callout(color: palette.textTertiary),
-              ),
-            ),
-            Expanded(
-              child: Text(
-                value,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: GlassText.callout(
-                  color: palette.textPrimary,
-                  tabular: true,
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

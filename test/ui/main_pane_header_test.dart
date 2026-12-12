@@ -4,8 +4,16 @@ import 'package:drive_glass/ui/widgets/main_pane_header.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'fakes.dart';
+
 void main() {
   final now = DateTime(2026, 11, 27, 12);
+  late FakeHostPlatformBridge host;
+
+  setUp(() {
+    host = FakeHostPlatformBridge();
+  });
+  tearDown(() => host.dispose());
 
   Widget app(MainPaneHeader h) => MaterialApp(
     theme: DriveGlassTheme.build(
@@ -22,6 +30,7 @@ void main() {
     VoidCallback? onRoot,
     ValueChanged<HeaderModifiedFilter>? onModified,
   }) => MainPaneHeader(
+    hostBridge: host,
     breadcrumb: <BreadcrumbSegment>[
       BreadcrumbSegment('My Drive', onTap: onRoot),
       const BreadcrumbSegment('Films'),
@@ -81,10 +90,19 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('breadcrumb_0')));
     expect(root, 1);
+    // The chips open the host's native menu; the fake answers for it.
+    host.nextContextMenuResult = '${HeaderModifiedFilter.last7.index}';
     await tester.tap(find.byKey(const Key('chip_modified')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('7 days'));
-    await tester.pumpAndSettle();
+    final modifiedMenu = host.contextMenuCalls.last;
+    expect(
+      modifiedMenu.items.where((e) => e.checked).map((e) => e.title).toList(),
+      <String>['Any time'],
+    );
+    expect(
+      modifiedMenu.items.map((e) => e.title).toList(),
+      HeaderModifiedFilter.values.map((f) => f.label).toList(),
+    );
     expect(picked, <HeaderModifiedFilter>[HeaderModifiedFilter.last7]);
   });
 
@@ -94,6 +112,7 @@ void main() {
     final picks = <Object>[];
     Widget build({bool filtered = false}) => app(
       MainPaneHeader(
+        hostBridge: host,
         breadcrumb: const <BreadcrumbSegment>[BreadcrumbSegment('Films')],
         title: 'Films',
         itemCount: 1,
@@ -107,14 +126,13 @@ void main() {
       ),
     );
     await tester.pumpWidget(build());
-    for (final (chip, option) in const [
-      ('chip_added', 'Today'),
-      ('chip_length', 'Over 1 hour'),
-      ('chip_quality', '4K'),
+    for (final (chip, chosen) in <(String, int)>[
+      ('chip_added', HeaderModifiedFilter.today.index),
+      ('chip_length', DurationFilter.feature.index),
+      ('chip_quality', QualityFilter.uhd.index),
     ]) {
+      host.nextContextMenuResult = '$chosen';
       await tester.tap(find.byKey(Key(chip)));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(option).last);
       await tester.pumpAndSettle();
     }
     expect(picks, <Object>[
