@@ -2025,6 +2025,14 @@ class _ModalTransitionScope extends InheritedWidget {
       oldWidget.scale != scale || oldWidget.opacity != opacity;
 }
 
+/// The barrier's blur, built once: an identical filter shares its layer and
+/// its backdrop texture between frames.
+final ui.ImageFilter _scrimBlur = ui.ImageFilter.blur(
+  sigmaX: GlassControl.scrimBlurSigma,
+  sigmaY: GlassControl.scrimBlurSigma,
+  tileMode: ui.TileMode.clamp,
+);
+
 /// Blurred modal scrim with `BlockSemantics`, closed-loop `FocusScope`,
 /// Escape dismissal, and centered dialog content.
 class GlassModalScrim extends StatefulWidget {
@@ -2070,7 +2078,6 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
   @override
   Widget build(BuildContext context) {
     final (:scale, :opacity) = _ModalTransitionScope.of(context);
-    final sigma = GlassControl.scrimBlurSigma * opacity;
     return BlockSemantics(
       // Above the scope, so Escape arrives whether the scope itself or a
       // control inside it holds focus.
@@ -2099,12 +2106,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                     onTap: widget.dismissOnBarrierTap ? widget.onDismiss : null,
                     child: ClipRect(
                       child: BackdropFilter(
-                        enabled: sigma > 0,
-                        filter: ui.ImageFilter.blur(
-                          sigmaX: sigma,
-                          sigmaY: sigma,
-                          tileMode: ui.TileMode.clamp,
-                        ),
+                        filter: _scrimBlur,
                         child: ColoredBox(
                           color: GlassMedia.scrimSoft.withValues(
                             alpha: GlassMedia.scrimSoft.a * opacity,
