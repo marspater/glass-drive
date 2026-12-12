@@ -19,6 +19,18 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   private static let legacyAutosaveKey = "NSWindow Frame GlassDriveMainWindow"
   static let windowStateDidChange = Notification.Name("GlassDriveWindowStateDidChange")
   static let defaultWindowSize = NSSize(width: 1320, height: 840)
+
+  /// Sizes an earlier build opened at when the user had never resized. A frame
+  /// stored at one of these is not a choice, so the current default replaces
+  /// it once.
+  static let legacyDefaultWindowSizes = [NSSize(width: 1320, height: 840)]
+
+  /// Within two points, so a frame nudged by the window manager still counts.
+  static func isLegacyDefaultSize(_ size: NSSize) -> Bool {
+    legacyDefaultWindowSizes.contains {
+      abs($0.width - size.width) <= 2 && abs($0.height - size.height) <= 2
+    }
+  }
   /// How close to its edge a press starts resizing the window instead.
   static let resizeMargin: CGFloat = 5
 
