@@ -103,7 +103,6 @@ abstract class HostPlatformBridge {
     List<String> filePaths, {
     int initialIndex = 0,
   });
-  Future<bool> openInIina(String filePath);
   Future<bool> openInPlayer(
     String filePath, {
     String? playerAppPath,
@@ -131,10 +130,6 @@ abstract class HostPlatformBridge {
   Future<void> closeWindow();
   Future<bool> copyFilesToPasteboard(List<String> filePaths);
   Future<List<String>> readFilesFromPasteboard();
-  Future<List<String>> pickFilesForUpload({
-    bool allowDirectories = false,
-    bool allowMultiple = true,
-  });
   Future<String?> pickDownloadDirectory();
   Future<void> sendTaskNotification({
     required String title,

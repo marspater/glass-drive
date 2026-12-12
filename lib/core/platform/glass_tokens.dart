@@ -408,9 +408,20 @@ abstract final class GlassControl {
   /// footer; clamped to half the space when even that does not fit.
   static const double sidebarListMinHeight = 96.0;
 
-  /// Browser tab pills share one width; longer titles end in an ellipsis.
+  /// The tab strip is the top row of the toolbar card; its height plus
+  /// [toolbarHeight] is the whole floating chrome the shell lays out.
+  static const double tabStripHeight = 36.0;
+
+  /// Browser tab pills share one width, distributed between these bounds;
+  /// longer titles end in an ellipsis.
   static const double tabWidth = 160.0;
+  static const double tabMinWidth = 132.0;
+  static const double tabMaxWidth = 220.0;
   static const double tabMinHeight = 28.0;
+
+  /// Height of the hairline between two unselected tabs, inset from the
+  /// strip's edges so it reads as a divider rather than a cell border.
+  static const double tabStripSeparatorHeight = 16.0;
 
   /// Inactive tab fill, as a share of the control surface's own alpha.
   static const double tabInactiveFill = 0.55;

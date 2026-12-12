@@ -17,6 +17,10 @@ import '../../core/platform/glass_environment.dart';
 /// Supports new tab (`+` / `⌘T`), close (`×` / `⌘W`), native right-click
 /// context menu (Duplicate / Close / Reopen Closed Tab), drag-and-drop tab
 /// reordering, arrow-key tab navigation, keyboard focus, and VoiceOver semantics.
+///
+/// The strip is the top row of the toolbar card: [mergedIntoBar] drops its own
+/// glass surface so the shell can host both rows in one material, and the
+/// selected tab reads as part of the bar rather than as a separate control.
 class TabStrip extends StatefulWidget {
   const TabStrip({
     super.key,
@@ -30,6 +34,8 @@ class TabStrip extends StatefulWidget {
     required this.onDuplicateTab,
     required this.onReorderTab,
     required this.onReopenClosedTab,
+    this.mergedIntoBar = false,
+    this.leadingInset = 0,
   });
 
   final List<BrowserTabState> tabs;
@@ -43,7 +49,14 @@ class TabStrip extends StatefulWidget {
   final void Function(int oldIndex, int newIndex) onReorderTab;
   final VoidCallback onReopenClosedTab;
 
-  static const double height = 36.0;
+  /// Whether the caller already paints the glass surface this strip sits in.
+  final bool mergedIntoBar;
+
+  /// Extra space before the first tab, so the strip clears the window's
+  /// traffic lights while the toolbar below it keeps the card's own inset.
+  final double leadingInset;
+
+  static const double height = GlassControl.tabStripHeight;
 
   @override
   State<TabStrip> createState() => _TabStripState();
@@ -135,121 +148,175 @@ class _TabStripState extends State<TabStrip> {
     }
   }
 
+  Widget _buildRow(BuildContext context, DriveGlassPalette palette) {
+    return GestureDetector(
+      key: const Key('tab_strip_drag_region'),
+      behavior: HitTestBehavior.translucent,
+      onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
+      child: SizedBox(
+        height: TabStrip.height,
+        child: AnimatedPadding(
+          duration: GlassEnvironment.motionOf(context).fast,
+          curve: GlassMotion.standard,
+          padding: EdgeInsets.only(
+            left: GlassSpace.md + widget.leadingInset,
+            right: GlassSpace.md,
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // One width for every tab: the strip is a row of equals, and a
+              // tab never resizes under the pointer when its close button
+              // appears.
+              final forTabs =
+                  (constraints.maxWidth -
+                          GlassControl.minIconTarget -
+                          GlassSpace.sm)
+                      .clamp(0.0, double.infinity);
+              final perTab = tabs.isEmpty
+                  ? GlassControl.tabMinWidth
+                  : forTabs / tabs.length;
+              final tabWidth = perTab
+                  .clamp(GlassControl.tabMinWidth, GlassControl.tabMaxWidth)
+                  .toDouble();
+              return Row(
+                children: <Widget>[
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          for (var i = 0; i < tabs.length; i++) ...<Widget>[
+                            if (i > 0)
+                              _TabSeparator(
+                                palette: palette,
+                                visible:
+                                    i != activeTabIndex &&
+                                    i - 1 != activeTabIndex,
+                              ),
+                            _DraggableTabPill(
+                              key: Key('tab_item_${tabs[i].id}'),
+                              focusNode: _tabFocusNodes.putIfAbsent(
+                                tabs[i].id,
+                                FocusNode.new,
+                              ),
+                              tab: tabs[i],
+                              index: i,
+                              totalTabs: tabs.length,
+                              width: tabWidth,
+                              isActive: i == activeTabIndex,
+                              canClose: tabs.length > 1,
+                              palette: palette,
+                              onSelect: () => onSelectTab(i),
+                              onSelectAdjacent: (delta) {
+                                if (tabs.isEmpty) return;
+                                final next =
+                                    (i + delta + tabs.length) % tabs.length;
+                                _selectAndFocus(next);
+                              },
+                              onSelectBoundary: (end) {
+                                if (tabs.isEmpty) return;
+                                _selectAndFocus(end ? tabs.length - 1 : 0);
+                              },
+                              onClose: () => onCloseTab(i),
+                              onReorderFrom: (fromIndex) {
+                                if (fromIndex != i) {
+                                  onReorderTab(fromIndex, i);
+                                }
+                              },
+                              onSecondaryTap: (pos) =>
+                                  unawaited(_showTabContextMenu(pos, i)),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: GlassSpace.sm),
+                  _NewTabButton(palette: palette, onTap: onNewTab),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final row = _buildRow(context, palette);
 
     return Semantics(
       container: true,
       label: 'Browser tabs',
       child: FocusTraversalGroup(
         policy: OrderedTraversalPolicy(),
-        child: GlassSurface(
-          key: const Key('tab_strip_surface'),
-          hostBridge: hostBridge,
-          variant: GlassVariant.toolbar,
-          child: GestureDetector(
-            key: const Key('tab_strip_drag_region'),
-            behavior: HitTestBehavior.translucent,
-            onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: TabStrip.height),
-              child: Padding(
-                // No vertical padding: the selected pill runs flush to the
-                // bar's own edges and reads as part of it.
-                padding: const EdgeInsets.symmetric(
-                  horizontal: GlassSpace.xsPlus,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            for (var i = 0; i < tabs.length; i++) ...<Widget>[
-                              _DraggableTabPill(
-                                key: Key('tab_item_${tabs[i].id}'),
-                                focusNode: _tabFocusNodes.putIfAbsent(
-                                  tabs[i].id,
-                                  FocusNode.new,
-                                ),
-                                tab: tabs[i],
-                                index: i,
-                                totalTabs: tabs.length,
-                                isActive: i == activeTabIndex,
-                                canClose: tabs.length > 1,
-                                palette: palette,
-                                onSelect: () => onSelectTab(i),
-                                onSelectAdjacent: (delta) {
-                                  if (tabs.isEmpty) return;
-                                  final next =
-                                      (i + delta + tabs.length) % tabs.length;
-                                  _selectAndFocus(next);
-                                },
-                                onSelectBoundary: (end) {
-                                  if (tabs.isEmpty) return;
-                                  _selectAndFocus(end ? tabs.length - 1 : 0);
-                                },
-                                onClose: () => onCloseTab(i),
-                                onReorderFrom: (fromIndex) {
-                                  if (fromIndex != i) {
-                                    onReorderTab(fromIndex, i);
-                                  }
-                                },
-                                onSecondaryTap: (pos) =>
-                                    unawaited(_showTabContextMenu(pos, i)),
-                              ),
-                              if (i < tabs.length - 1)
-                                const SizedBox(width: GlassSpace.xs),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: GlassSpace.xsPlus),
-                    GlassPressable(
-                      key: const Key('tab_strip_new_tab_button'),
-                      tooltip: 'New Tab (⌘T)',
-                      semanticLabel: 'New tab',
-                      semanticHint: 'Shortcut Command T',
-                      excludeChildSemantics: true,
-                      borderRadius: GlassRadii.pill,
-                      pressScale: GlassMotion.pressScaleIcon,
-                      hoverScale: 1.1,
-                      onTap: onNewTab,
-                      builder: (context, hovered, _) => AnimatedContainer(
-                        duration: GlassEnvironment.motionOf(context).fast,
-                        width: GlassControl.minIconTarget,
-                        height: GlassControl.minIconTarget,
-                        decoration: BoxDecoration(
-                          color: hovered
-                              ? palette.controlHoverSurface
-                              : palette.controlSurface,
-                          // Round like the strip it sits in.
-                          borderRadius: BorderRadius.circular(GlassRadii.pill),
-                          border: Border.all(
-                            color: hovered
-                                ? palette.strongHairline
-                                : palette.hairlineBorder,
-                            width: GlassControl.hairlineOf(context),
-                          ),
-                        ),
-                        child: Icon(
-                          Icons.add_rounded,
-                          size: GlassControl.iconBody,
-                          color: hovered
-                              ? palette.textPrimary
-                              : palette.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+        child: widget.mergedIntoBar
+            ? row
+            : GlassSurface(
+                key: const Key('tab_strip_surface'),
+                hostBridge: hostBridge,
+                variant: GlassVariant.toolbar,
+                child: row,
               ),
-            ),
-          ),
+      ),
+    );
+  }
+}
+
+/// Hairline between two unselected tabs. The selected tab is part of the bar,
+/// so the line stops at its edges rather than crossing them.
+class _TabSeparator extends StatelessWidget {
+  const _TabSeparator({required this.palette, required this.visible});
+
+  final DriveGlassPalette palette;
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: GlassEnvironment.hairlineOf(context),
+      height: GlassControl.tabStripSeparatorHeight,
+      child: ColoredBox(
+        color: visible ? palette.hairlineBorder : Colors.transparent,
+      ),
+    );
+  }
+}
+
+/// Ghost `+` at the strip's baseline: it sits in the bar like the tabs do, with
+/// no frame of its own until it is hovered.
+class _NewTabButton extends StatelessWidget {
+  const _NewTabButton({required this.palette, required this.onTap});
+
+  final DriveGlassPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPressable(
+      key: const Key('tab_strip_new_tab_button'),
+      tooltip: 'New Tab (⌘T)',
+      semanticLabel: 'New tab',
+      semanticHint: 'Shortcut Command T',
+      excludeChildSemantics: true,
+      borderRadius: GlassRadii.small,
+      pressScale: GlassMotion.pressScaleIcon,
+      onTap: onTap,
+      builder: (context, hovered, _) => AnimatedContainer(
+        duration: GlassEnvironment.motionOf(context).fast,
+        width: GlassControl.minIconTarget,
+        height: GlassControl.minIconTarget,
+        decoration: BoxDecoration(
+          color: hovered ? palette.controlHoverSurface : Colors.transparent,
+          borderRadius: BorderRadius.circular(GlassRadii.small),
+        ),
+        child: Icon(
+          Icons.add_rounded,
+          size: GlassControl.iconBody,
+          color: hovered ? palette.textPrimary : palette.textSecondary,
         ),
       ),
     );
@@ -263,6 +330,7 @@ class _DraggableTabPill extends StatefulWidget {
     required this.focusNode,
     required this.index,
     required this.totalTabs,
+    required this.width,
     required this.isActive,
     required this.canClose,
     required this.palette,
@@ -278,6 +346,7 @@ class _DraggableTabPill extends StatefulWidget {
   final FocusNode focusNode;
   final int index;
   final int totalTabs;
+  final double width;
   final bool isActive;
   final bool canClose;
   final DriveGlassPalette palette;
@@ -396,54 +465,40 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
   }) {
     final palette = widget.palette;
     final active = widget.isActive;
-    final showClose = widget.canClose && (active || _hovered || _focused);
-    final shortcutNumber = widget.index < 8
-        ? '⌘${widget.index + 1}'
-        : (widget.index == widget.totalTabs - 1 ? '⌘9' : null);
-    // The selected pill is glued to the bar's own edges, so it takes the bar's
-    // radius (concentric at zero inset) and fills the strip's height. The rest
-    // keep the inset radius they have always had.
-    final innerRadius = active
-        ? GlassRadii.toolbar
-        : GlassRadii.inner(GlassRadii.toolbar, GlassSpace.xs);
-    final baseFill = isFeedback
-        ? palette.cardHoverSurface
+    // Reserved on every tab so a width never depends on hover: the close
+    // button appears in place instead of pushing the title aside.
+    final showClose = !isFeedback && widget.canClose;
+    final closeRevealed = active || _hovered || _focused;
+
+    // The selected tab is part of the bar: it takes the bar's own top corners
+    // and opens into it below, so no rim crosses the selected surface.
+    final fill = isFeedback
+        ? palette.tabSelectedFill
         : (_dragOver
-              ? palette.accentSoft
+              ? palette.accentSelectedFill
               : (active
-                    // Opaque, so the bar's rim does not read through the pill.
-                    ? palette.accentSoft.withValues(alpha: 1)
+                    ? palette.tabSelectedFill
                     : (_hovered
                           ? palette.controlHoverSurface
-                          : palette.controlSurface.withValues(
-                              alpha:
-                                  palette.controlSurface.a *
-                                  GlassControl.tabInactiveFill,
-                            ))));
-    final baseBorder = _dragOver || _focused
+                          : Colors.transparent)));
+    final borderColor = _dragOver || _focused
         ? palette.accent
-        : (active
-              ? palette.accentBorderActive
-              : (_hovered ? palette.strongHairline : palette.hairlineBorder));
-    final baseIconColor = active ? palette.accentText : palette.textSecondary;
-    final baseTextColor = active ? palette.textPrimary : palette.textSecondary;
+        : (active ? palette.tabSelectedEdge : Colors.transparent);
 
-    // One fixed size and no motion: hover, focus or the close button never
-    // resize a tab.
     return Container(
-      width: GlassControl.tabWidth,
-      height: active ? TabStrip.height : null,
-      constraints: const BoxConstraints(minHeight: GlassControl.tabMinHeight),
-      padding: EdgeInsets.symmetric(
-        horizontal: GlassSpace.sm,
-        vertical: active ? 0 : GlassSpace.xxs,
-      ),
+      width: widget.width,
+      height: TabStrip.height,
+      padding: const EdgeInsets.only(left: GlassSpace.sm, right: GlassSpace.xs),
       decoration: ShapeDecoration(
-        color: baseFill.withValues(alpha: baseFill.a * alphaScale),
+        color: fill.withValues(alpha: fill.a * alphaScale),
         shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(innerRadius),
+          borderRadius: active || isFeedback
+              ? const BorderRadius.vertical(
+                  top: Radius.circular(GlassRadii.toolbar),
+                )
+              : BorderRadius.zero,
           side: BorderSide(
-            color: baseBorder.withValues(alpha: baseBorder.a * alphaScale),
+            color: borderColor.withValues(alpha: borderColor.a * alphaScale),
             width: _dragOver || _focused
                 ? GlassControl.focusRing
                 : GlassEnvironment.hairlineOf(context),
@@ -452,88 +507,68 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         shadows: isFeedback ? GlassElevation.floating : null,
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
-        // Title hugs the left, close button the right, at any pill width.
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          Flexible(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                ExcludeSemantics(
-                  child: Icon(
-                    _tabIcon(),
-                    size: GlassControl.iconCaption,
-                    color: baseIconColor.withValues(
-                      alpha: baseIconColor.a * alphaScale,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: GlassSpace.xsPlus),
-                Flexible(
-                  child: Text(
-                    widget.tab.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GlassText.callout(
-                      weight: active ? FontWeight.w600 : FontWeight.w500,
-                      color: baseTextColor.withValues(
-                        alpha: baseTextColor.a * alphaScale,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+          ExcludeSemantics(
+            child: Icon(
+              _tabIcon(),
+              size: GlassControl.iconCaption,
+              color: (active ? palette.textPrimary : palette.textSecondary)
+                  .withValues(alpha: alphaScale),
             ),
           ),
-          if (!isFeedback && showClose) ...<Widget>[
-            const SizedBox(width: GlassSpace.xs),
-            // Fires before the pill's own Listener: a press on the
-            // close button must not switch to the tab first.
+          const SizedBox(width: GlassSpace.sm),
+          Expanded(
+            child: Text(
+              widget.tab.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GlassText.callout(
+                weight: active ? FontWeight.w600 : FontWeight.w500,
+                color: (active ? palette.textPrimary : palette.textSecondary)
+                    .withValues(alpha: alphaScale),
+              ),
+            ),
+          ),
+          if (showClose)
+            // Fires before the pill's own Listener: a press on the close
+            // button must not switch to the tab first.
             Listener(
               onPointerDown: (_) => _closePressed = true,
-              child: GlassPressable(
-                key: Key('tab_close_${widget.tab.id}'),
-                tooltip: 'Close tab',
-                semanticLabel: 'Close tab ${widget.tab.title}',
-                excludeChildSemantics: true,
-                borderRadius: GlassRadii.pill,
-                minHitTarget: GlassControl.minHitTarget,
-                onTap: widget.onClose,
-                builder: (context, closeHovered, _) => AnimatedContainer(
-                  duration: GlassEnvironment.motionOf(context).fast,
-                  width: GlassControl.swatch,
-                  height: GlassControl.swatch,
-                  decoration: BoxDecoration(
-                    color: closeHovered
-                        ? palette.controlHoverSurface
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(GlassRadii.pill),
-                  ),
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: GlassControl.chipIcon,
-                    color: closeHovered || active
-                        ? palette.textPrimary
-                        : palette.textTertiary,
+              child: AnimatedOpacity(
+                opacity: closeRevealed ? 1.0 : 0.0,
+                duration: GlassEnvironment.motionOf(context).fast,
+                child: GlassPressable(
+                  key: Key('tab_close_${widget.tab.id}'),
+                  tooltip: 'Close Tab (⌘W)',
+                  semanticLabel: 'Close tab ${widget.tab.title}',
+                  excludeChildSemantics: true,
+                  focusable: closeRevealed,
+                  borderRadius: GlassRadii.pill,
+                  minHitTarget: GlassControl.minHitTarget,
+                  onTap: widget.onClose,
+                  builder: (context, closeHovered, _) => AnimatedContainer(
+                    duration: GlassEnvironment.motionOf(context).fast,
+                    width: GlassControl.swatch,
+                    height: GlassControl.swatch,
+                    decoration: BoxDecoration(
+                      color: closeHovered
+                          ? palette.controlHoverSurface
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(GlassRadii.pill),
+                    ),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: GlassControl.chipIcon,
+                      color: closeHovered
+                          ? palette.textPrimary
+                          : palette.textTertiary,
+                    ),
                   ),
                 ),
               ),
-            ),
-          ] else if (!isFeedback &&
-              shortcutNumber != null &&
-              active) ...<Widget>[
-            const SizedBox(width: GlassSpace.xsPlus),
-            ExcludeSemantics(
-              child: Text(
-                shortcutNumber,
-                style: GlassText.micro(
-                  color: palette.textTertiary,
-                  tabular: true,
-                ),
-              ),
-            ),
-          ],
+            )
+          else
+            const SizedBox(width: GlassControl.swatch),
         ],
       ),
     );

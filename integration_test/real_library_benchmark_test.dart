@@ -45,7 +45,7 @@ void main() {
 
     final library = DriveLibraryServiceImpl(
       dbPath: p.join(copyDir.path, 'library.db'),
-      thumbsDirPath: p.join(appDir, 'thumbs'),
+      thumbsDirPath: p.join(copyDir.path, 'thumbs'),
     );
     addTearDown(library.dispose);
 

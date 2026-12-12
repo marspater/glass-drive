@@ -213,11 +213,14 @@ void main() {
       updatedAt: DateTime(2026),
     );
     runner.holdFor(const Duration(milliseconds: 300));
-    final sw = Stopwatch()..start();
     await runner.run(task(force: true), ctx);
-    expect(sw.elapsedMilliseconds, lessThan(200));
+    expect(
+      runner.isHeld,
+      isTrue,
+      reason: 'a forced run never waits the hold out',
+    );
     await runner.run(task(), ctx);
-    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(290));
+    expect(runner.isHeld, isFalse, reason: 'a background run waits it out');
   });
 }
 

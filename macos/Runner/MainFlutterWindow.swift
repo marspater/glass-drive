@@ -17,11 +17,17 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   /// What AppKit's autosave wrote before the frame store was ours.
   private static let legacyAutosaveKey = "NSWindow Frame GlassDriveMainWindow"
   static let windowStateDidChange = Notification.Name("GlassDriveWindowStateDidChange")
-  static let defaultWindowSize = NSSize(width: 1320, height: 840)
+  /// The size this window falls back to when there is no screen to derive one
+  /// from. The derived default lives in `WindowGeometry` (a 70% frame with a
+  /// 1400x840 floor); this is that floor, so the two can never disagree.
+  static let defaultWindowSize = NSSize(
+    width: WindowGeometry.defaultWidthFloor,
+    height: WindowGeometry.defaultHeightFloor
+  )
 
   /// Sizes an earlier build opened at when the user had never resized. A frame
   /// stored at one of these is not a choice, so the current default replaces
-  /// it once.
+  /// it once. History only: never add the current default here.
   static let legacyDefaultWindowSizes = [NSSize(width: 1320, height: 840)]
 
   /// Within two points, so a frame nudged by the window manager still counts.

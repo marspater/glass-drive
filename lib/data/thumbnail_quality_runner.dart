@@ -88,6 +88,10 @@ class ThumbnailQualityRunner implements TaskRunner {
   /// start, so mounted-video seeks do not compete with a video that is opening.
   void holdFor(Duration d) => _holdUntil = DateTime.now().add(d);
 
+  /// Whether a background scan would still be waiting out a hold. Read by the
+  /// suite so it can assert the hold without measuring the clock.
+  bool get isHeld => _holdUntil.isAfter(DateTime.now());
+
   static const _holdSlice = Duration(milliseconds: 100);
 
   @override
