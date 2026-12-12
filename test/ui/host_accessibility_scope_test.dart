@@ -178,7 +178,10 @@ void main() {
         reduceTransparency: false,
         variant: GlassVariant.toolbar,
       );
-      expect(find.byType(BackdropFilter), findsOneWidget);
+      expect(
+        tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
+        isTrue,
+      );
       expect(fills(tester).single.color!.a, lessThan(1));
     });
 
@@ -191,7 +194,10 @@ void main() {
           variant: variant,
           brightness: Brightness.dark,
         );
-        expect(find.byType(BackdropFilter), findsNothing);
+        expect(
+          tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
+          isFalse,
+        );
         expect(find.byKey(const Key('content')), findsOneWidget);
         final fill = fills(tester).single;
         expect(fill.color, spec.tintColor.withValues(alpha: 1));
@@ -199,6 +205,53 @@ void main() {
         expect(shape.side.color, spec.borderColor);
         expect(shape.side.width, spec.borderWidth);
       });
+    }
+  });
+
+  testWidgets('toggling Reduce Transparency keeps the chrome and its focus', (
+    tester,
+  ) async {
+    final bridge = MacosHostBridge();
+    addTearDown(bridge.dispose);
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    final reduce = ValueNotifier<bool>(false);
+    addTearDown(reduce.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ValueListenableBuilder<bool>(
+          valueListenable: reduce,
+          builder: (context, reduceTransparency, _) => GlassEnvironment(
+            reduceTransparency: reduceTransparency,
+            child: Center(
+              child: SizedBox(
+                width: 360,
+                height: 72,
+                child: bridge.buildGlassSurface(
+                  variant: GlassVariant.toolbar,
+                  borderRadius: BorderRadius.circular(12),
+                  brightness: Brightness.dark,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: TextField(focusNode: focusNode),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(focusNode.hasFocus, isTrue);
+    final chrome = tester.element(find.byType(TextField));
+
+    for (final opaque in <bool>[true, false]) {
+      reduce.value = opaque;
+      await tester.pumpAndSettle();
+      expect(tester.element(find.byType(TextField)), same(chrome));
+      expect(focusNode.hasFocus, isTrue);
     }
   });
 

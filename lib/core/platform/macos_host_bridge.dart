@@ -18,8 +18,10 @@ import 'liquid_glass.dart';
 /// Impeller BackdropFilter frost so one run can measure its cost.
 const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
 
-Widget _frost(ImageFilter filter, Widget child) =>
-    _perfNoFrost ? child : BackdropFilter(filter: filter, child: child);
+Widget _frost(ImageFilter filter, Widget child, {bool enabled = true}) =>
+    _perfNoFrost
+    ? child
+    : BackdropFilter(enabled: enabled, filter: filter, child: child);
 
 class MacosHostBridge implements HostPlatformBridge {
   MacosHostBridge() {
@@ -865,19 +867,12 @@ class MacosHostBridge implements HostPlatformBridge {
         elevated: elevated,
         highContrast: highContrast,
       );
-      if (GlassEnvironment.reduceTransparencyOf(context)) {
-        return _buildOpaqueGlassSurface(
-          variant: variant,
-          borderRadius: borderRadius,
-          isDark: isDark,
-          spec: spec,
-          child: child,
-        );
-      }
+      final reduceTransparency = GlassEnvironment.reduceTransparencyOf(context);
       if (!_useNativePlatformViews) {
         return _buildFallbackGlassSurface(
           borderRadius: borderRadius,
           spec: spec,
+          reduceTransparency: reduceTransparency,
           child: child,
         );
       }
@@ -891,6 +886,23 @@ class MacosHostBridge implements HostPlatformBridge {
       // The native fallback keeps the superellipse.
       final ShapeBorder opticalShape = RoundedRectangleBorder(
         borderRadius: borderRadius,
+      );
+      // Reduce Transparency paints the tint at full opacity with the spec
+      // border, so the same widgets carry either material: the chrome inside
+      // keeps its element (and its focus) when the setting changes.
+      final ShapeDecoration fill = ShapeDecoration(
+        color: reduceTransparency
+            ? spec.tintColor
+            : spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
+        shape: reduceTransparency
+            ? RoundedSuperellipseBorder(
+                borderRadius: borderRadius,
+                side: BorderSide(
+                  color: spec.borderColor,
+                  width: spec.borderWidth,
+                ),
+              )
+            : RoundedSuperellipseBorder(borderRadius: borderRadius),
       );
 
       final Widget nativeGlass = AppKitView(
@@ -918,27 +930,33 @@ class MacosHostBridge implements HostPlatformBridge {
       // mode, add a clean frosted wash so text remains crisp).
       // In-window floating chrome (toolbar, HUD, popover) sits above Flutter's
       // Impeller canvas, so layer an Impeller BackdropFilter frost underneath.
-      Widget? foreground = child;
-      if (child != null &&
-          (variant != GlassVariant.sidebar || !isDark || highContrast)) {
+      // Reduce Transparency needs a wash even over the desktop: there is no
+      // material behind it to carry the tint.
+      Widget? foreground;
+      if (child == null) {
+        if (reduceTransparency) {
+          foreground = DecoratedBox(decoration: fill);
+        }
+      } else if (reduceTransparency ||
+          variant != GlassVariant.sidebar ||
+          !isDark ||
+          highContrast) {
         final Widget frost = _frost(
           ImageFilter.blur(
             sigmaX: spec.fallbackBlurSigma,
             sigmaY: spec.fallbackBlurSigma,
             tileMode: TileMode.clamp,
           ),
-          DecoratedBox(
-            decoration: ShapeDecoration(
-              color: spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
-              shape: squircle,
-            ),
-            child: child,
-          ),
+          DecoratedBox(decoration: fill, child: child),
+          enabled: !reduceTransparency,
         );
         // Refracting glass where the renderer can run it; the frost otherwise.
         // The sidebar keeps its wash: what shows through it is the desktop
         // behind the window, which a backdrop filter cannot sample.
-        foreground = _perfNoFrost || variant == GlassVariant.sidebar
+        foreground =
+            reduceTransparency ||
+                _perfNoFrost ||
+                variant == GlassVariant.sidebar
             ? frost
             : ValueListenableBuilder<bool>(
                 valueListenable: LiquidGlass.ready,
@@ -970,7 +988,10 @@ class MacosHostBridge implements HostPlatformBridge {
       // native material shows through. The sidebar keeps it: its glass is the
       // desktop behind the window, which only AppKit can reach.
       final bool shaderIsGlass =
-          child != null && variant != GlassVariant.sidebar && !_perfNoFrost;
+          !reduceTransparency &&
+          child != null &&
+          variant != GlassVariant.sidebar &&
+          !_perfNoFrost;
       final Widget surface = ValueListenableBuilder<bool>(
         valueListenable: LiquidGlass.ready,
         builder: (context, ready, _) => ClipPath(
@@ -980,8 +1001,13 @@ class MacosHostBridge implements HostPlatformBridge {
           child: Stack(
             fit: StackFit.passthrough,
             children: <Widget>[
-              if (!(ready && shaderIsGlass))
-                Positioned.fill(child: nativeGlass),
+              // Kept in the same slot in both modes: the opaque path has no
+              // AppKit material behind it, and shifting the content would
+              // remount it.
+              if (!reduceTransparency && !(ready && shaderIsGlass))
+                Positioned.fill(child: nativeGlass)
+              else
+                const SizedBox.shrink(),
               ?foreground,
             ],
           ),
@@ -999,7 +1025,9 @@ class MacosHostBridge implements HostPlatformBridge {
           // reads it. The toolbar and tabs ride over the scrolling grid and
           // keep a plain one, which costs no second pass per frame.
           adaptive:
-              variant == GlassVariant.popover || variant == GlassVariant.hud,
+              (variant == GlassVariant.popover ||
+                  variant == GlassVariant.hud) &&
+              !reduceTransparency,
           extent: spec.shadowExtent,
           drop: spec.shadowDrop,
           strength: spec.shadowStrength,
@@ -1009,51 +1037,16 @@ class MacosHostBridge implements HostPlatformBridge {
     },
   );
 
-  /// Reduce Transparency: the variant's tint at full opacity, with no
-  /// backdrop, refraction or native material behind it.
-  Widget _buildOpaqueGlassSurface({
-    required GlassVariant variant,
-    required BorderRadius borderRadius,
-    required bool isDark,
-    required GlassMaterialSpec spec,
-    Widget? child,
-  }) {
-    final Widget surface = ClipPath(
-      clipper: ShapeBorderClipper(
-        shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
-      ),
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: spec.tintColor.withValues(alpha: 1),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: borderRadius,
-            side: BorderSide(color: spec.borderColor, width: spec.borderWidth),
-          ),
-        ),
-        child: child,
-      ),
-    );
-    if (variant == GlassVariant.sidebar) return surface;
-    return LiquidGlassShadow(
-      radius: borderRadius.topLeft.x,
-      dark: isDark,
-      adaptive: false,
-      extent: spec.shadowExtent,
-      drop: spec.shadowDrop,
-      strength: spec.shadowStrength,
-      child: surface,
-    );
-  }
-
   Widget _buildFallbackGlassSurface({
     required BorderRadius borderRadius,
     required GlassMaterialSpec spec,
+    required bool reduceTransparency,
     Widget? child,
   }) {
-    final squircle = RoundedSuperellipseBorder(borderRadius: borderRadius);
-
     return ClipPath(
-      clipper: ShapeBorderClipper(shape: squircle),
+      clipper: ShapeBorderClipper(
+        shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
+      ),
       child: _frost(
         ImageFilter.blur(
           sigmaX: spec.fallbackBlurSigma,
@@ -1062,7 +1055,9 @@ class MacosHostBridge implements HostPlatformBridge {
         ),
         DecoratedBox(
           decoration: ShapeDecoration(
-            color: spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
+            color: reduceTransparency
+                ? spec.tintColor
+                : spec.tintColor.withValues(alpha: spec.fallbackTintOpacity),
             shape: RoundedSuperellipseBorder(
               borderRadius: borderRadius,
               side: BorderSide(
@@ -1073,6 +1068,7 @@ class MacosHostBridge implements HostPlatformBridge {
           ),
           child: child,
         ),
+        enabled: !reduceTransparency,
       ),
     );
   }
