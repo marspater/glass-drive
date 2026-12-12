@@ -26,6 +26,63 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
+  group('accessibility', () {
+    const a11yChannel = EventChannel('drive_glass/accessibility');
+    tearDown(() => messenger.setMockStreamHandler(a11yChannel, null));
+
+    test('follows the host event channel', () async {
+      late MockStreamHandlerEventSink sink;
+      messenger.setMockStreamHandler(
+        a11yChannel,
+        MockStreamHandler.inline(
+          onListen: (_, events) {
+            sink = events;
+            events.success(<String, bool>{
+              'increaseContrast': true,
+              'reduceMotion': false,
+              'reduceTransparency': false,
+              'differentiateWithoutColor': false,
+            });
+          },
+        ),
+      );
+      final bridge = MacosHostBridge();
+      addTearDown(bridge.dispose);
+      await pumpEventQueue();
+      expect(
+        bridge.accessibility.value,
+        const HostAccessibility(increaseContrast: true),
+      );
+
+      sink.success(<String, bool>{
+        'increaseContrast': false,
+        'reduceMotion': true,
+        'reduceTransparency': true,
+        'differentiateWithoutColor': false,
+      });
+      await pumpEventQueue();
+      expect(
+        bridge.accessibility.value,
+        const HostAccessibility(reduceMotion: true, reduceTransparency: true),
+      );
+
+      sink.success('not a map');
+      await pumpEventQueue();
+      expect(
+        bridge.accessibility.value,
+        const HostAccessibility(reduceMotion: true, reduceTransparency: true),
+      );
+    });
+
+    test('stays at none without the native host', () async {
+      MacosHostBridge.debugForceNativePlatformViews = false;
+      final bridge = MacosHostBridge();
+      addTearDown(bridge.dispose);
+      await pumpEventQueue();
+      expect(bridge.accessibility.value, HostAccessibility.none);
+    });
+  });
+
   group('getOpenWithAppsForExtension', () {
     test('strips the dot and drops apps without a path', () async {
       reply = (_) async => <Object?>[

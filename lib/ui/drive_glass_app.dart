@@ -7,6 +7,7 @@ import '../core/services/drive_library_service.dart';
 import 'app_bootstrap.dart';
 import 'theme/drive_glass_theme.dart';
 import 'widgets/drive_glass_shell.dart';
+import 'widgets/host_accessibility_scope.dart';
 import 'widgets/motion_scope.dart';
 import 'widgets/thumbnail_image.dart';
 
@@ -118,48 +119,52 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
       );
     }
     final controller = bootstrap.controller;
-    final app = ValueListenableBuilder<Color>(
-      valueListenable: controller.accentColorNotifier,
-      builder: (context, accent, shell) {
-        return ValueListenableBuilder<ThemeMode>(
-          valueListenable: controller.themeModeNotifier,
-          builder: (context, themeMode, innerShell) {
-            widget.onMaterialAppBuild?.call();
-            return MaterialApp(
-              title: 'Glass Drive',
-              debugShowCheckedModeBanner: false,
-              scrollBehavior: const GlassDriveScrollBehavior(),
-              themeMode: themeMode,
-              theme: DriveGlassTheme.build(
-                brightness: Brightness.light,
-                accentColor: accent,
-              ),
-              darkTheme: DriveGlassTheme.build(
-                brightness: Brightness.dark,
-                accentColor: accent,
-              ),
-              // Picked by MaterialApp when macOS Increase Contrast is on.
-              highContrastTheme: DriveGlassTheme.build(
-                brightness: Brightness.light,
-                accentColor: accent,
-                highContrast: true,
-              ),
-              highContrastDarkTheme: DriveGlassTheme.build(
-                brightness: Brightness.dark,
-                accentColor: accent,
-                highContrast: true,
-              ),
-              builder: (context, child) => MotionScope(child: child!),
-              home: innerShell,
-            );
-          },
-          child: shell,
-        );
-      },
-      // The shell listens to narrow notifiers itself and builds once here.
-      child: DriveGlassShell(
-        controller: controller,
-        hostBridge: bootstrap.hostBridge,
+    final app = HostAccessibilityScope(
+      accessibility: bootstrap.hostBridge.accessibility,
+      child: ValueListenableBuilder<Color>(
+        valueListenable: controller.accentColorNotifier,
+        builder: (context, accent, shell) {
+          return ValueListenableBuilder<ThemeMode>(
+            valueListenable: controller.themeModeNotifier,
+            builder: (context, themeMode, innerShell) {
+              widget.onMaterialAppBuild?.call();
+              return MaterialApp(
+                title: 'Glass Drive',
+                debugShowCheckedModeBanner: false,
+                scrollBehavior: const GlassDriveScrollBehavior(),
+                themeMode: themeMode,
+                theme: DriveGlassTheme.build(
+                  brightness: Brightness.light,
+                  accentColor: accent,
+                ),
+                darkTheme: DriveGlassTheme.build(
+                  brightness: Brightness.dark,
+                  accentColor: accent,
+                ),
+                // Picked by MaterialApp when macOS Increase Contrast is on;
+                // HostAccessibilityScope supplies the flag.
+                highContrastTheme: DriveGlassTheme.build(
+                  brightness: Brightness.light,
+                  accentColor: accent,
+                  highContrast: true,
+                ),
+                highContrastDarkTheme: DriveGlassTheme.build(
+                  brightness: Brightness.dark,
+                  accentColor: accent,
+                  highContrast: true,
+                ),
+                builder: (context, child) => MotionScope(child: child!),
+                home: innerShell,
+              );
+            },
+            child: shell,
+          );
+        },
+        // The shell listens to narrow notifiers itself and builds once here.
+        child: DriveGlassShell(
+          controller: controller,
+          hostBridge: bootstrap.hostBridge,
+        ),
       ),
     );
     final request = bootstrap.requestThumbnail;

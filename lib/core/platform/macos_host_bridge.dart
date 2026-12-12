@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'glass_environment.dart';
 import 'glass_tokens.dart';
 import '../logging/app_logger.dart';
 import '../models/drive_models.dart';
@@ -36,7 +37,32 @@ class MacosHostBridge implements HostPlatformBridge {
           );
         },
       );
+      _accessibilitySub = _accessibilityEventChannel
+          .receiveBroadcastStream()
+          .listen(
+            _onAccessibilityPayload,
+            onError: (Object error) {
+              AppLogger.instance.warn(
+                'MacosHostBridge',
+                'accessibility stream error',
+                error.toString(),
+              );
+            },
+          );
     }
+  }
+
+  void _onAccessibilityPayload(Object? payload) {
+    final parsed = HostAccessibility.tryParse(payload);
+    if (parsed == null) {
+      AppLogger.instance.warn(
+        'MacosHostBridge',
+        'unexpected accessibility payload',
+        payload.toString(),
+      );
+      return;
+    }
+    _accessibilityNotifier.value = parsed;
   }
 
   static const MethodChannel _methodChannel = MethodChannel(
@@ -51,12 +77,18 @@ class MacosHostBridge implements HostPlatformBridge {
   static const EventChannel _windowActiveEventChannel = EventChannel(
     'drive_glass/window_active',
   );
+  static const EventChannel _accessibilityEventChannel = EventChannel(
+    'drive_glass/accessibility',
+  );
   static const String _glassViewType = 'drive_glass/glass_surface';
 
   final StreamController<DroppedFilesEvent> _droppedFilesEventController =
       StreamController<DroppedFilesEvent>.broadcast();
   final ValueNotifier<bool> _windowActiveNotifier = ValueNotifier<bool>(true);
   StreamSubscription<bool>? _windowActiveSub;
+  final ValueNotifier<HostAccessibility> _accessibilityNotifier =
+      ValueNotifier<HostAccessibility>(HostAccessibility.none);
+  StreamSubscription<Object?>? _accessibilitySub;
   Stream<int>? _accentColorStream;
   Stream<P3ColorData>? _accentColorP3Stream;
   Stream<bool>? _windowActiveStream;
@@ -64,8 +96,11 @@ class MacosHostBridge implements HostPlatformBridge {
   Future<void> dispose() async {
     await _windowActiveSub?.cancel();
     _windowActiveSub = null;
+    await _accessibilitySub?.cancel();
+    _accessibilitySub = null;
     await _droppedFilesEventController.close();
     _windowActiveNotifier.dispose();
+    _accessibilityNotifier.dispose();
   }
 
   Future<dynamic> _handleMethodCall(MethodCall call) async {
@@ -379,6 +414,10 @@ class MacosHostBridge implements HostPlatformBridge {
         .asBroadcastStream();
     return _windowActiveStream!;
   }
+
+  @override
+  ValueListenable<HostAccessibility> get accessibility =>
+      _accessibilityNotifier;
 
   @override
   Future<void> closeWindow() async {
@@ -826,6 +865,15 @@ class MacosHostBridge implements HostPlatformBridge {
         elevated: elevated,
         highContrast: highContrast,
       );
+      if (GlassEnvironment.reduceTransparencyOf(context)) {
+        return _buildOpaqueGlassSurface(
+          variant: variant,
+          borderRadius: borderRadius,
+          isDark: isDark,
+          spec: spec,
+          child: child,
+        );
+      }
       if (!_useNativePlatformViews) {
         return _buildFallbackGlassSurface(
           borderRadius: borderRadius,
@@ -960,6 +1008,42 @@ class MacosHostBridge implements HostPlatformBridge {
       );
     },
   );
+
+  /// Reduce Transparency: the variant's tint at full opacity, with no
+  /// backdrop, refraction or native material behind it.
+  Widget _buildOpaqueGlassSurface({
+    required GlassVariant variant,
+    required BorderRadius borderRadius,
+    required bool isDark,
+    required GlassMaterialSpec spec,
+    Widget? child,
+  }) {
+    final Widget surface = ClipPath(
+      clipper: ShapeBorderClipper(
+        shape: RoundedSuperellipseBorder(borderRadius: borderRadius),
+      ),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          color: spec.tintColor.withValues(alpha: 1),
+          shape: RoundedSuperellipseBorder(
+            borderRadius: borderRadius,
+            side: BorderSide(color: spec.borderColor, width: spec.borderWidth),
+          ),
+        ),
+        child: child,
+      ),
+    );
+    if (variant == GlassVariant.sidebar) return surface;
+    return LiquidGlassShadow(
+      radius: borderRadius.topLeft.x,
+      dark: isDark,
+      adaptive: false,
+      extent: spec.shadowExtent,
+      drop: spec.shadowDrop,
+      strength: spec.shadowStrength,
+      child: surface,
+    );
+  }
 
   Widget _buildFallbackGlassSurface({
     required BorderRadius borderRadius,

@@ -1069,4 +1069,51 @@ import UniformTypeIdentifiers
     }
     #expect(!afterDisposeResult)
   }
+
+  @MainActor
+  @Test func accessibilityHandlerEmitsOnDisplayOptionsChange() {
+    let center = NotificationCenter()
+    var settings = AccessibilityDisplaySettings(
+      increaseContrast: false,
+      reduceMotion: false,
+      reduceTransparency: false,
+      differentiateWithoutColor: false
+    )
+    let handler = AccessibilityDisplayStreamHandler(
+      notificationCenter: center,
+      readSettings: { settings }
+    )
+    var events: [[String: Bool]] = []
+    #expect(handler.onListen(withArguments: nil) { event in
+      if let payload = event as? [String: Bool] {
+        events.append(payload)
+      }
+    } == nil)
+    #expect(events == [settings.payload])
+
+    settings = AccessibilityDisplaySettings(
+      increaseContrast: true,
+      reduceMotion: true,
+      reduceTransparency: true,
+      differentiateWithoutColor: true
+    )
+    center.post(
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+      object: nil
+    )
+    #expect(events.count == 2)
+    #expect(events.last == [
+      "increaseContrast": true,
+      "reduceMotion": true,
+      "reduceTransparency": true,
+      "differentiateWithoutColor": true,
+    ])
+
+    #expect(handler.onCancel(withArguments: nil) == nil)
+    center.post(
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+      object: nil
+    )
+    #expect(events.count == 2)
+  }
 }
