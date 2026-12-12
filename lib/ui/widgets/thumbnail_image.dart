@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/perf/span_probe.dart';
 import '../theme/drive_glass_theme.dart';
 import 'motion_scope.dart';
 import '../../core/platform/glass_environment.dart';
@@ -194,6 +195,15 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
 
   @override
   Widget build(BuildContext context) {
+    final span = SpanProbe.begin('thumb.build');
+    try {
+      return _build(context);
+    } finally {
+      span?.end();
+    }
+  }
+
+  Widget _build(BuildContext context) {
     final ThumbnailImage(
       :thumbsDirPath,
       :videoId,

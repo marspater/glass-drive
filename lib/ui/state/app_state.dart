@@ -4,6 +4,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
+
+import '../../core/perf/span_probe.dart';
+
 import 'package:path/path.dart' as p;
 
 import '../../core/logging/app_logger.dart';
@@ -836,12 +839,26 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Timer? _tabsSessionTimer;
 
-  /// Debounced: scroll ticks and every requery call this, so a burst writes
-  /// the session once. [dispose] flushes a pending write.
-  void persistTabsSessionSoon() {
+  /// The session as last written: scheduling a write for a session that has
+  /// not changed since says nothing to the disk.
+  String? _writtenTabsSession;
+
+  /// Debounced write for a session change: tab opened, closed, reordered,
+  /// navigated. [dispose] flushes a pending write.
+  void persistTabsSessionSoon() =>
+      _scheduleTabsSessionWrite(GlassAmbientMotion.tabsSessionDebounce);
+
+  /// Debounced write after a scroll. A scroll moves only the per-tab offsets,
+  /// and the pauses between one fling's throws are not places to persist, so
+  /// this waits [GlassAmbientMotion.tabsSessionSettle] instead of writing at
+  /// every pause.
+  void persistTabsSessionAfterScroll() =>
+      _scheduleTabsSessionWrite(GlassAmbientMotion.tabsSessionSettle);
+
+  void _scheduleTabsSessionWrite(Duration delay) {
     if (_disposed || _isInitializing) return;
     _tabsSessionTimer?.cancel();
-    _tabsSessionTimer = Timer(GlassAmbientMotion.tabsSessionDebounce, () {
+    _tabsSessionTimer = Timer(delay, () {
       _tabsSessionTimer = null;
       unawaited(_persistTabsSession());
     });
@@ -880,6 +897,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final safeIdx = decoded.activeTabIndex.clamp(0, _browsers.length - 1);
       activeBrowser.value = _browsers[safeIdx];
       _hasRestoredTabsSession = true;
+      // What is already stored is the baseline: restoring it must not write it
+      // back.
+      _writtenTabsSession = TabsSessionData.encode(tabs, activeTabIndex);
       for (final old in oldBrowsers) {
         old.dispose();
       }
@@ -896,15 +916,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   // replace them with defaults.
   Future<void> _persistTabsSession() async {
     if (_disposed || _isInitializing) return;
+    final span = SpanProbe.begin('persist.tabs');
     try {
       final json = TabsSessionData.encode(tabs, activeTabIndex);
+      if (json == _writtenTabsSession) return;
       await libraryService.saveTabsSessionJson(json);
+      _writtenTabsSession = json;
     } catch (e) {
       AppLogger.instance.warn(
         'GalleryController',
         'Save tabs session failed',
         e,
       );
+    } finally {
+      span?.end();
     }
   }
 
@@ -1141,6 +1166,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _persistUiPreferences() async {
     if (_disposed || _isInitializing) return;
+    final span = SpanProbe.begin('persist.uiprefs');
     try {
       await libraryService.saveUiPreferences(_uiPreferences);
     } catch (e) {
@@ -1149,6 +1175,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         'Save UI preferences failed',
         e,
       );
+    } finally {
+      span?.end();
     }
   }
 

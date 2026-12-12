@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/perf/span_probe.dart';
 import '../commands/command_registry.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
@@ -1135,12 +1136,17 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     // maintenance so it cannot compete with the frames being drawn.
     return NotificationListener<ScrollNotification>(
       onNotification: (n) {
-        if (n is ScrollStartNotification) {
-          controller.taskCentre.setScrolling(true);
-        } else if (n is ScrollEndNotification) {
-          controller.taskCentre.setScrolling(false);
+        final span = SpanProbe.begin('scroll.notify');
+        try {
+          if (n is ScrollStartNotification) {
+            controller.taskCentre.setScrolling(true);
+          } else if (n is ScrollEndNotification) {
+            controller.taskCentre.setScrolling(false);
+          }
+          return false;
+        } finally {
+          span?.end();
         }
-        return false;
       },
       child: ValueListenableBuilder<bool>(
         valueListenable: widget.hostBridge.windowActive,
@@ -2591,6 +2597,15 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
 
   @override
   Widget build(BuildContext context) {
+    final span = SpanProbe.begin('grid.build');
+    try {
+      return _build(context);
+    } finally {
+      span?.end();
+    }
+  }
+
+  Widget _build(BuildContext context) {
     final controller = widget.controller;
     final hostBridge = widget.hostBridge;
     _restoreOnce();
