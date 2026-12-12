@@ -813,6 +813,25 @@ abstract final class GlassColorLabels {
     };
   }
 
+  /// The shape that stands in for [label]'s hue.
+  ///
+  /// System Settings › Accessibility › Display › Differentiate without colour
+  /// exists because a hue is not a cue for everyone, and a colour label is
+  /// exactly that: the swatch's only meaning. Each label gets a distinct
+  /// silhouette rather than another tint, so the cue survives at icon sizes.
+  static IconData? glyphFor(String? label) {
+    return switch (label?.trim().toLowerCase()) {
+      'red' => Icons.square_rounded,
+      'orange' => Icons.change_history_rounded,
+      'yellow' => Icons.star_rounded,
+      'green' => Icons.circle_rounded,
+      'blue' => Icons.pentagon_rounded,
+      'purple' => Icons.hexagon_rounded,
+      'gray' || 'grey' => Icons.remove_rounded,
+      _ => null,
+    };
+  }
+
   static String displayName(String label) {
     if (label.isEmpty) return '';
     return label[0].toUpperCase() + label.substring(1).toLowerCase();

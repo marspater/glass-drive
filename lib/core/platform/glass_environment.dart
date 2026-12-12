@@ -96,6 +96,7 @@ class GlassEnvironment extends InheritedWidget {
     this.motion = GlassMotionData.full,
     this.reduceTransparency = false,
     this.increaseContrast = false,
+    this.differentiateWithoutColor = false,
     this.badge = GlassBadgeAlphas.standard,
     super.key,
   });
@@ -112,6 +113,11 @@ class GlassEnvironment extends InheritedWidget {
   /// macOS Increase Contrast, as delivered by the host bridge.
   final bool increaseContrast;
 
+  /// macOS Differentiate Without Colour, as delivered by the host bridge.
+  ///
+  /// `MediaQuery` has no field for it, so this is its only route into the tree.
+  final bool differentiateWithoutColor;
+
   /// Badge tint and rim for the current contrast setting.
   final GlassBadgeAlphas badge;
 
@@ -126,6 +132,10 @@ class GlassEnvironment extends InheritedWidget {
   static bool increaseContrastOf(BuildContext context) =>
       maybeOf(context)?.increaseContrast ??
       (MediaQuery.maybeHighContrastOf(context) ?? false);
+
+  /// Whether colour must not be the only cue under [context].
+  static bool differentiateWithoutColorOf(BuildContext context) =>
+      maybeOf(context)?.differentiateWithoutColor ?? false;
 
   /// One physical pixel for [context], falling back to the device ratio.
   static double hairlineOf(BuildContext context) =>
@@ -151,5 +161,6 @@ class GlassEnvironment extends InheritedWidget {
       oldWidget.motion != motion ||
       oldWidget.reduceTransparency != reduceTransparency ||
       oldWidget.increaseContrast != increaseContrast ||
+      oldWidget.differentiateWithoutColor != differentiateWithoutColor ||
       oldWidget.badge != badge;
 }

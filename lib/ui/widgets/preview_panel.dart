@@ -874,7 +874,18 @@ class _ColorLabelDotButton extends StatelessWidget {
               ? GlassElevation.dotGlow(swatch)
               : null,
         ),
-        child: selected
+        // A selected swatch shows a check; with Differentiate Without Colour
+        // the silhouette carries identity, and the ring carries selection.
+        child: GlassEnvironment.differentiateWithoutColorOf(context)
+            ? Center(
+                child: GlassColorLabelCue(
+                  label: label,
+                  swatch: palette.onFill(swatch),
+                  size: GlassControl.iconMicro,
+                  glow: false,
+                ),
+              )
+            : selected
             ? Icon(
                 Icons.check_rounded,
                 size: GlassControl.iconMicro,
