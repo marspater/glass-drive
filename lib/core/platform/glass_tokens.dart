@@ -312,7 +312,7 @@ abstract final class GlassControl {
   /// One command-palette row: a label plus an optional subtitle. The list
   /// paints at this extent and the keyboard scroll math moves by it, so the
   /// highlight never drifts away from the row it selects.
-  static const double paletteRowHeight = 52.0;
+  static const double paletteRowHeight = 56.0;
 
   /// Inner separator stroke of the dual-tone focus ring, and the insets of
   /// its outer and inner strokes from the control edge.
