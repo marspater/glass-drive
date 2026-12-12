@@ -223,19 +223,15 @@ class VideoStreamPrewarmer {
     this.timeout = const Duration(seconds: 10),
     @visibleForTesting bool? enabledOverride,
     @visibleForTesting
-    Future<PrewarmOutcome> Function(String mountDir, String relPath)?
+    Future<PrewarmOutcome> Function(
+      String mountDir,
+      String relPath,
+      PrewarmKind kind,
+    )?
     runnerOverride,
   }) : _enabled =
            enabledOverride ?? !Platform.environment.containsKey('FLUTTER_TEST'),
-       _runner = runnerOverride == null
-           ? _defaultRunner
-           : ((mountDir, relPath, kind) => kind == PrewarmKind.directory
-                 ? Future<PrewarmOutcome>.value((
-                     warmed: false,
-                     layout: MediaBoxLayout.unknown,
-                     bytesRead: 0,
-                   ))
-                 : runnerOverride(mountDir, relPath));
+       _runner = runnerOverride ?? _defaultRunner;
 
   final Duration debounce;
   final int maxRemembered;
@@ -354,7 +350,7 @@ class VideoStreamPrewarmer {
                   if (!_disposed &&
                       lateOutcome.warmed &&
                       gen == _cacheGeneration) {
-                    _rememberWarmed(key);
+                    _rememberWarmed(key, kind);
                   }
                 },
                 onError: (Object _) {
@@ -367,7 +363,7 @@ class VideoStreamPrewarmer {
       }
       if (_disposed) return;
       if (outcome.warmed && gen == _cacheGeneration) {
-        _rememberWarmed(key);
+        _rememberWarmed(key, kind);
       }
     } catch (e) {
       AppLogger.instance.warn('VideoStreamPrewarmer', 'Prewarm skipped', e);
@@ -378,7 +374,10 @@ class VideoStreamPrewarmer {
     }
   }
 
-  void _rememberWarmed(String key) {
+  void _rememberWarmed(String key, PrewarmKind kind) {
+    // A folder listing lives only as long as rclone's directory cache, which
+    // this class cannot see, so a reselection always lists again.
+    if (kind == PrewarmKind.directory) return;
     _warmedKeys.remove(key);
     _warmedKeys.add(key);
     while (_warmedKeys.length > maxRemembered) {

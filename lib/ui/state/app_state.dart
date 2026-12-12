@@ -3230,28 +3230,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> copyVideoPath(DriveFile video) async {
     try {
-      String text;
+      final String text;
       if (video.inMyDrive) {
         final resolved = await libraryService.resolveLocalFilePath(
           video.relPath,
         );
-        if (resolved != null && resolved.isNotEmpty) {
-          text = resolved;
-        } else {
-          final mountRoot = libraryService.mountDirPath.endsWith('/')
-              ? libraryService.mountDirPath.substring(
-                  0,
-                  libraryService.mountDirPath.length - 1,
-                )
-              : libraryService.mountDirPath;
-          text = '$mountRoot/${video.relPath}';
-        }
+        text = (resolved != null && resolved.isNotEmpty)
+            ? resolved
+            : p.join(libraryService.mountDirPath, video.relPath);
       } else {
         text = video.driveWebUrl;
       }
       await hostBridge.copyToClipboard(text);
       showToast('Copied path to clipboard');
     } catch (e) {
+      AppLogger.instance.warn('GalleryController', 'Could not copy path', e);
       if (!_disposed) showToast('Could not copy path.', isError: true);
     }
   }

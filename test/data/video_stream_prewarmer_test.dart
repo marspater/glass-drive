@@ -200,7 +200,7 @@ void main() {
         debounce: const Duration(milliseconds: 20),
         maxRemembered: 2,
         enabledOverride: true,
-        runnerOverride: (mountDir, relPath) async {
+        runnerOverride: (mountDir, relPath, _) async {
           calls.add('$mountDir/$relPath');
           return (
             warmed: true,
@@ -239,7 +239,7 @@ void main() {
         final prewarmer = VideoStreamPrewarmer(
           debounce: const Duration(milliseconds: 10),
           enabledOverride: true,
-          runnerOverride: (mountDir, relPath) async {
+          runnerOverride: (mountDir, relPath, _) async {
             calls.add(relPath);
             if (calls.length == 1) {
               await firstGate.future;
@@ -297,7 +297,7 @@ void main() {
       final prewarmer = VideoStreamPrewarmer(
         debounce: const Duration(milliseconds: 30),
         enabledOverride: true,
-        runnerOverride: (_, _) async {
+        runnerOverride: (_, _, _) async {
           ran = true;
           return (warmed: true, layout: MediaBoxLayout.fastStart, bytesRead: 1);
         },
@@ -315,7 +315,7 @@ void main() {
         final prewarmer = VideoStreamPrewarmer(
           debounce: const Duration(milliseconds: 45),
           enabledOverride: true,
-          runnerOverride: (_, relPath) async {
+          runnerOverride: (_, relPath, _) async {
             calls.add(relPath);
             return (
               warmed: true,
@@ -348,7 +348,7 @@ void main() {
           debounce: const Duration(milliseconds: 5),
           timeout: const Duration(milliseconds: 25),
           enabledOverride: true,
-          runnerOverride: (_, relPath) {
+          runnerOverride: (_, relPath, _) {
             calls.add(relPath);
             if (relPath == 'stalled.mp4') return stalled.future;
             return Future<PrewarmOutcome>.value((
@@ -386,7 +386,7 @@ void main() {
       final prewarmer = VideoStreamPrewarmer(
         debounce: const Duration(milliseconds: 5),
         enabledOverride: true,
-        runnerOverride: (_, _) {
+        runnerOverride: (_, _, _) {
           calls++;
           if (calls == 1) return gate.future;
           return Future<PrewarmOutcome>.value((
@@ -418,30 +418,79 @@ void main() {
       expect(calls, 2);
     });
 
-    test('prewarms pictures up to the cap, not larger or non-media', () async {
-      final calls = <String>[];
+    test(
+      'dispatches pictures up to the cap as images, the rest as folders',
+      () async {
+        final calls = <(String, PrewarmKind)>[];
+        final prewarmer = VideoStreamPrewarmer(
+          debounce: const Duration(milliseconds: 5),
+          enabledOverride: true,
+          runnerOverride: (_, relPath, kind) async {
+            calls.add((relPath, kind));
+            return (warmed: true, layout: MediaBoxLayout.unknown, bytesRead: 1);
+          },
+        );
+        addTearDown(prewarmer.dispose);
+
+        Future<void> select(DriveFile f) async {
+          prewarmer.schedule(video: f, mountDir: '/m');
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+
+        final pdf = _file('d', 'doc.pdf', 'application/pdf', 1024);
+        await select(_file('i', _jpg, 'image/jpeg', imagePrewarmMaxBytes));
+        await select(
+          _file('j', 'big.jpg', 'image/jpeg', imagePrewarmMaxBytes + 1),
+        );
+        await select(pdf);
+        // A folder listing is never remembered: the same file lists again.
+        await select(pdf);
+        expect(calls, <(String, PrewarmKind)>[
+          (_jpg, PrewarmKind.image),
+          ('big.jpg', PrewarmKind.directory),
+          ('doc.pdf', PrewarmKind.directory),
+          ('doc.pdf', PrewarmKind.directory),
+        ]);
+      },
+    );
+
+    test('a queued selection keeps its own kind', () async {
+      final gate = Completer<PrewarmOutcome>();
+      final calls = <(String, PrewarmKind)>[];
       final prewarmer = VideoStreamPrewarmer(
         debounce: const Duration(milliseconds: 5),
         enabledOverride: true,
-        runnerOverride: (_, relPath) async {
-          calls.add(relPath);
-          return (warmed: true, layout: MediaBoxLayout.unknown, bytesRead: 1);
+        runnerOverride: (_, relPath, kind) {
+          calls.add((relPath, kind));
+          if (calls.length == 1) return gate.future;
+          return Future<PrewarmOutcome>.value((
+            warmed: true,
+            layout: MediaBoxLayout.unknown,
+            bytesRead: 1,
+          ));
         },
       );
       addTearDown(prewarmer.dispose);
 
-      Future<void> select(DriveFile f) async {
-        prewarmer.schedule(video: f, mountDir: '/m');
-        await Future<void>.delayed(const Duration(milliseconds: 30));
-      }
-
-      await select(_file('i', _jpg, 'image/jpeg', imagePrewarmMaxBytes));
-      expect(calls, <String>[_jpg]);
-      await select(
-        _file('j', 'big.jpg', 'image/jpeg', imagePrewarmMaxBytes + 1),
+      prewarmer.schedule(video: _video('v', 'clip.mp4'), mountDir: '/m');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      prewarmer.schedule(
+        video: _file('i', _jpg, 'image/jpeg', 1024),
+        mountDir: '/m',
       );
-      await select(_file('d', 'doc.pdf', 'application/pdf', 1024));
-      expect(calls, <String>[_jpg]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(calls, <(String, PrewarmKind)>[('clip.mp4', PrewarmKind.video)]);
+
+      gate.complete((
+        warmed: true,
+        layout: MediaBoxLayout.fastStart,
+        bytesRead: 1,
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(calls, <(String, PrewarmKind)>[
+        ('clip.mp4', PrewarmKind.video),
+        (_jpg, PrewarmKind.image),
+      ]);
     });
 
     test('prewarmImagePathSync reads the whole picture', () async {

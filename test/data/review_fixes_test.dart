@@ -265,7 +265,7 @@ void main() {
     final prewarmer = VideoStreamPrewarmer(
       debounce: const Duration(milliseconds: 10),
       enabledOverride: true,
-      runnerOverride: (_, relPath) async {
+      runnerOverride: (_, relPath, _) async {
         calls.add(relPath);
         await gate.future;
         return (warmed: true, layout: MediaBoxLayout.fastStart, bytesRead: 1);
@@ -302,7 +302,7 @@ void main() {
       final prewarmer = VideoStreamPrewarmer(
         debounce: const Duration(milliseconds: 20),
         enabledOverride: true,
-        runnerOverride: (_, relPath) async {
+        runnerOverride: (_, relPath, _) async {
           calls.add(relPath);
           if (calls.length == 1) await gate.future;
           return (warmed: true, layout: MediaBoxLayout.fastStart, bytesRead: 1);

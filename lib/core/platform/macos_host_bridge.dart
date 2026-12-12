@@ -1031,8 +1031,10 @@ class MacosHostBridge implements HostPlatformBridge {
                         ),
                         // High contrast keeps the spec border; the shader
                         // draws only its own bevel. The box stays either way
-                        // so a contrast change doesn't remount the content.
+                        // so a contrast change doesn't remount the content,
+                        // and paints over it so a focused tab can't cover it.
                         child: DecoratedBox(
+                          position: DecorationPosition.foreground,
                           decoration: ShapeDecoration(
                             shape: RoundedSuperellipseBorder(
                               borderRadius: borderRadius,

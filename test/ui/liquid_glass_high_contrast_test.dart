@@ -27,7 +27,8 @@ void main() {
                   variant: GlassVariant.toolbar,
                   borderRadius: BorderRadius.circular(18),
                   brightness: Brightness.dark,
-                  child: const SizedBox.expand(),
+                  // Painted edge to edge, like a focused full-height tab.
+                  child: const ColoredBox(color: Color(0xFF00FF00)),
                 ),
               ),
             ),
@@ -43,6 +44,8 @@ void main() {
       );
       final bordered = find.byWidgetPredicate((w) {
         if (w is! DecoratedBox) return false;
+        // Over the content: a full-height focused tab must not hide the rim.
+        if (w.position != DecorationPosition.foreground) return false;
         final d = w.decoration;
         return d is ShapeDecoration &&
             d.shape is RoundedSuperellipseBorder &&
