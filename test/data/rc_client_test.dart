@@ -1,8 +1,80 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:drive_glass/data/rclone_rc_client.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+const _main = 'main';
+const _status = 'status';
+const _rcNoop = 'rc/noop';
+const _group1 = 'task/1';
+const _logLevel = 'LogLevel';
+const _debug = 'DEBUG';
+const _execId = 'exec-1';
+const _error = 'error';
+const _gdrive = 'gdrive:';
+
+/// The status and reply the fake rc server gives [method].
+(int, Object) _fakeReply(String method, Map<dynamic, dynamic> body) {
+  switch (method) {
+    case _rcNoop:
+      return (200, body);
+    case 'operations/copyfile':
+      return (200, {'jobid': 7, 'executeId': _execId});
+    case 'job/status' when body['jobid'] == 7:
+      return (
+        200,
+        {
+          'id': 7,
+          'executeId': _execId,
+          'group': _group1,
+          'finished': true,
+          'success': false,
+          _error: 'boom',
+        },
+      );
+    case 'job/status':
+      return (500, {_error: 'job not found', _status: 500});
+    case 'core/stats':
+      return (200, {'bytes': 10, 'totalBytes': 30, 'speed': 1.5, 'errors': 0});
+    case 'operations/stat':
+      return (403, {_error: 'authentication must be set up', _status: 403});
+    default:
+      return (200, {});
+  }
+}
+
+/// Serves one socket: stalls mid-body for rc/noop, answers anything else late.
+void _serveStalledBody(Socket s, Completer<void> stalledClosed) {
+  var stalled = false, seen = false;
+  s.listen(
+    (data) async {
+      if (seen) return;
+      seen = true;
+      if (latin1.decode(data).contains('/rc/noop')) {
+        // Headers and part of the body, then nothing.
+        stalled = true;
+        s.write(
+          'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n'
+          'content-length: 100\r\n\r\n{',
+        );
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      s.write(
+        'HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n'
+        'content-length: 7\r\nconnection: close\r\n\r\n{"v":1}',
+      );
+      await s.close();
+    },
+    // The client closed its end.
+    onDone: () {
+      if (stalled) stalledClosed.complete();
+    },
+    onError: (_) {},
+  );
+}
 
 /// Fake rc server on a Unix socket that replies like rclone 1.76.
 void main() {
@@ -24,33 +96,7 @@ void main() {
       final method = req.uri.path.substring(1);
       final body = jsonDecode(await utf8.decodeStream(req)) as Map;
       calls.add((method, body.cast<String, dynamic>()));
-      var status = 200;
-      Object reply;
-      switch (method) {
-        case 'rc/noop':
-          reply = body;
-        case 'operations/copyfile':
-          reply = {'jobid': 7, 'executeId': 'exec-1'};
-        case 'job/status' when body['jobid'] == 7:
-          reply = {
-            'id': 7,
-            'executeId': 'exec-1',
-            'group': 'task/1',
-            'finished': true,
-            'success': false,
-            'error': 'boom',
-          };
-        case 'job/status':
-          status = 500;
-          reply = {'error': 'job not found', 'status': 500};
-        case 'core/stats':
-          reply = {'bytes': 10, 'totalBytes': 30, 'speed': 1.5, 'errors': 0};
-        case 'operations/stat':
-          status = 403;
-          reply = {'error': 'authentication must be set up', 'status': 403};
-        default:
-          reply = {};
-      }
+      final (status, reply) = _fakeReply(method, body);
       req.response
         ..statusCode = status
         ..headers.contentType = ContentType.json
@@ -93,23 +139,23 @@ void main() {
         'log': {'File': '/tmp/x'},
       },
       {
-        'main': {'DryRun': true},
+        _main: {'DryRun': true},
       },
       {
-        'main': {'LogLevel': 'notice'},
+        _main: {_logLevel: 'notice'},
       },
       {
-        'main': {'LogLevel': 'DEBUG', 'DryRun': true},
+        _main: {_logLevel: _debug, 'DryRun': true},
       },
       {
-        'main': {'LogLevel': 'DEBUG'},
+        _main: {_logLevel: _debug},
         'log': {'File': '/tmp/x'},
       },
       {
-        'main': {'LogLevel': 'DEBUG'},
+        _main: {_logLevel: _debug},
         '_async': true,
       },
-      {'main': 'LogLevel=DEBUG'},
+      {_main: 'LogLevel=DEBUG'},
     ]) {
       expect(
         () => client.call('options/set', bad),
@@ -122,10 +168,10 @@ void main() {
   });
 
   test('typed wrappers send the documented params', () async {
-    await client.setLogLevel('DEBUG');
+    await client.setLogLevel(_debug);
     await client.setBwLimit('2M:8M');
     await client.setBwLimit(' ');
-    await client.about('gdrive:');
+    await client.about(_gdrive);
     await client.vfsStats();
     await client.version();
     expect(calls.map((c) => c.$1), [
@@ -138,11 +184,11 @@ void main() {
     ]);
     expect(calls.map((c) => c.$2), [
       {
-        'main': {'LogLevel': 'DEBUG'},
+        _main: {_logLevel: _debug},
       },
       {'rate': '2M:8M'},
       {'rate': 'off'},
-      {'fs': 'gdrive:'},
+      {'fs': _gdrive},
       isEmpty,
       isEmpty,
     ]);
@@ -156,7 +202,7 @@ void main() {
 
   test('isAvailable and noop round-trip', () async {
     expect(await client.isAvailable(), isTrue);
-    expect(await client.call('rc/noop', {'a': 1}), {'a': 1});
+    expect(await client.call(_rcNoop, {'a': 1}), {'a': 1});
   });
 
   test('isAvailable is false without a socket file', () async {
@@ -168,14 +214,14 @@ void main() {
   test('startJob sends _async, _group, _config and reads executeId', () async {
     final job = await client.startJob(
       'operations/copyfile',
-      {'srcFs': 'gdrive:', 'srcRemote': 'a', 'dstFs': '/d', 'dstRemote': 'a'},
-      group: 'task/1',
+      {'srcFs': _gdrive, 'srcRemote': 'a', 'dstFs': '/d', 'dstRemote': 'a'},
+      group: _group1,
       config: {'MultiThreadStreams': 4},
     );
-    expect(job, (id: 7, executeId: 'exec-1'));
+    expect(job, (id: 7, executeId: _execId));
     final sent = calls.single.$2;
     expect(sent['_async'], isTrue);
-    expect(sent['_group'], 'task/1');
+    expect(sent['_group'], _group1);
     expect(sent['_config'], {'MultiThreadStreams': 4});
   });
 
@@ -184,7 +230,7 @@ void main() {
     expect(s!.finished, isTrue);
     expect(s.success, isFalse);
     expect(s.error, 'boom');
-    expect(s.executeId, 'exec-1');
+    expect(s.executeId, _execId);
     expect(await client.jobStatus(1), isNull);
   });
 
@@ -193,16 +239,16 @@ void main() {
       client.call('operations/stat', {'fs': 'x', 'remote': 'y'}),
       throwsA(
         isA<RcException>()
-            .having((e) => e.status, 'status', 403)
+            .having((e) => e.status, _status, 403)
             .having((e) => e.message, 'message', contains('authentication')),
       ),
     );
   });
 
   test('stats parses a group', () async {
-    final s = await client.stats('task/1');
+    final s = await client.stats(_group1);
     expect((s.bytes, s.totalBytes, s.errors), (10, 30, 0));
-    expect(calls.single.$2, {'group': 'task/1'});
+    expect(calls.single.$2, {'group': _group1});
   });
 
   test('forget numbers repeated keys', () async {
@@ -214,8 +260,62 @@ void main() {
     await server.close(force: true);
     File('${dir.path}/rc.sock').createSync();
     await expectLater(
-      client.call('rc/noop'),
-      throwsA(isA<RcException>().having((e) => e.status, 'status', 0)),
+      client.call(_rcNoop),
+      throwsA(isA<RcException>().having((e) => e.status, _status, 0)),
     );
+  });
+
+  test('a hung reply times out as status 0 and frees the connection', () async {
+    final sock = '${dir.path}/hang.sock';
+    final hung = await HttpServer.bind(
+      InternetAddress(sock, type: InternetAddressType.unix),
+      0,
+    );
+    final reqs = <HttpRequest>[];
+    hung.listen(reqs.add); // never answers
+    final c = RcloneRcClient(sock);
+    await expectLater(
+      c.call(
+        _rcNoop,
+        const <String, Object?>{},
+        const Duration(milliseconds: 200),
+      ),
+      throwsA(isA<RcException>().having((e) => e.status, _status, 0)),
+    );
+    c.close();
+    await hung.close(force: true);
+  });
+
+  test('a reply that stalls mid-body times out and closes its socket; a '
+      'concurrent call still gets its reply', () async {
+    final sock = '${dir.path}/body.sock';
+    final srv = await ServerSocket.bind(
+      InternetAddress(sock, type: InternetAddressType.unix),
+      0,
+    );
+    final stalledClosed = Completer<void>();
+    srv.listen((s) => _serveStalledBody(s, stalledClosed));
+    final c = RcloneRcClient(sock);
+    final other = c.call(
+      'core/version',
+      const <String, Object?>{},
+      const Duration(seconds: 2),
+    );
+    await expectLater(
+      c.call(
+        _rcNoop,
+        const <String, Object?>{},
+        const Duration(milliseconds: 200),
+      ),
+      throwsA(
+        isA<RcException>()
+            .having((e) => e.status, _status, 0)
+            .having((e) => e.message, 'message', contains('timed out')),
+      ),
+    );
+    await stalledClosed.future.timeout(const Duration(seconds: 1));
+    expect(await other, {'v': 1});
+    c.close();
+    await srv.close();
   });
 }

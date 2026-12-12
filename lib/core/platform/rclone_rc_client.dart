@@ -142,7 +142,7 @@ class RcloneRcClient {
       throw ArgumentError.value(params, 'params', 'only main.LogLevel allowed');
     }
     try {
-      return await _post(method, params).timeout(timeout ?? this.timeout);
+      return await _post(method, params, timeout ?? this.timeout);
     } on RcException {
       rethrow;
     } on TimeoutException {
@@ -157,12 +157,33 @@ class RcloneRcClient {
   Future<Map<String, dynamic>> _post(
     String method,
     Map<String, Object?> params,
+    Duration limit,
   ) async {
-    final req = await _http.postUrl(Uri.parse('http://rc/$method'));
-    req.headers.contentType = ContentType.json;
-    req.write(jsonEncode(params));
-    final res = await req.close();
-    final body = await res.transform(utf8.decoder).join();
+    HttpClientRequest? req;
+    StreamSubscription<String>? reading;
+    final Map<String, dynamic> map;
+    try {
+      map = await (() async {
+        req = await _http.postUrl(Uri.parse('http://rc/$method'));
+        req!.headers.contentType = ContentType.json;
+        req!.write(jsonEncode(params));
+        final res = await req!.close();
+        final body = StringBuffer();
+        reading = res.transform(utf8.decoder).listen(body.write);
+        await reading!.asFuture<void>();
+        return _readReply(res, '$body');
+      })().timeout(limit);
+    } on TimeoutException {
+      // A bare Future.timeout leaves the socket open on a hung rclone; abort
+      // is a no-op once headers are in, so a stalled body is cancelled too.
+      req?.abort();
+      unawaited(reading?.cancel());
+      rethrow;
+    }
+    return map;
+  }
+
+  Map<String, dynamic> _readReply(HttpClientResponse res, String body) {
     final decoded = body.isEmpty ? const <String, dynamic>{} : jsonDecode(body);
     final map = decoded is Map<String, dynamic>
         ? decoded

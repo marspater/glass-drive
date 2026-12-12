@@ -205,6 +205,8 @@ class MainPaneHeader extends StatelessWidget {
                   ),
                   child: Text(
                     breadcrumb[i].label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: GlassText.callout(
                       color: breadcrumb[i].onTap == null
                           ? palette.textSecondary

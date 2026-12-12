@@ -374,6 +374,7 @@ class UploadService {
   }
 
   static const _pendingMetaKey = 'upload_replace_pending';
+  static const _resolveWait = Duration(seconds: 5);
 
   final Database _db;
   final TaskCentre _tasks;
@@ -398,6 +399,15 @@ class UploadService {
   bool _planLocked = false;
   final Queue<Completer<void>> _planWaiters = Queue<Completer<void>>();
   var _disposed = false;
+
+  /// Resolves links on the IO thread pool, so a hung mount never blocks
+  /// this isolate. Replaceable in tests.
+  Future<String> Function(String path) resolveLinks = (path) =>
+      File(path).resolveSymbolicLinks();
+
+  /// Whether [path] is itself a link, looked at without following it.
+  /// Replaceable in tests.
+  Future<bool> Function(String path) isLink = FileSystemEntity.isLink;
 
   Future<T> _serializePlan<T>(
     T disposedValue,
@@ -497,8 +507,95 @@ class UploadService {
     if (row == null) return 'The folder is not in the library';
     if (row['in_my_drive'] != 1) return 'Uploads go to folders in My Drive';
     if (row['trashed'] == 1) return 'The folder is in the Trash';
+    if (inTrash(destFolderId)) {
+      return 'The folder is inside a folder in the Trash';
+    }
     return null;
   }
+
+  /// Whether [folderId] or a folder above it is in the Trash: Drive puts
+  /// what lands there in the Trash too. UNION (not ALL) ends the walk on a
+  /// parent cycle.
+  bool inTrash(String folderId) => _db
+      .select(
+        '''
+      WITH RECURSIVE up(id) AS (
+        SELECT ?
+        UNION SELECT f.parent_id FROM folders f JOIN up ON f.id = up.id
+      )
+      SELECT 1 FROM folders f JOIN up ON f.id = up.id WHERE f.trashed = 1
+      LIMIT 1
+    ''',
+        [folderId],
+      )
+      .isNotEmpty;
+
+  /// [path] absolute and through any links: the identity two paths are
+  /// compared by. Lowercased only on a case-insensitive volume, where two
+  /// spellings are one file; a case-sensitive one keeps `Drive` and `drive`
+  /// apart.
+  Future<String> _realPathKey(String path) async =>
+      _foldedKey(await _resolvedPath(path));
+
+  /// [path] absolute and through any links, spelled the way the volume holds
+  /// it. Not there: the path as given.
+  Future<String> _resolvedPath(String path) async {
+    final abs = p.normalize(p.absolute(path));
+    try {
+      return await resolveLinks(abs);
+    } on FileSystemException {
+      return abs;
+    }
+  }
+
+  /// [real] lowercased on a volume that folds case, kept as it is otherwise.
+  Future<String> _foldedKey(String real) async =>
+      await _foldsCase(real) ? real.toLowerCase() : real;
+
+  /// Whether [real] is [other], inside it, or holds it.
+  bool _around(String real, String other) =>
+      p.equals(real, other) ||
+      p.isWithin(other, real) ||
+      p.isWithin(real, other);
+
+  /// Whether the volume holding [real] treats a path in another case as the
+  /// same file: the swapped spelling then resolves back to [real] as stored.
+  ///
+  /// The nearest name on the path that has a case to swap answers, so the
+  /// result is the volume's answer for every path on it: a source with a
+  /// numeric-only name such as `123` folds exactly like its mount, and the
+  /// mount guard cannot miss. A probe that is a link is not resolved — its
+  /// target may be a stalled share — so the name above it answers instead.
+  Future<bool> _foldsCase(String real) async {
+    var path = real;
+    while (true) {
+      final name = p.basename(path);
+      final swapped = name == name.toLowerCase()
+          ? name.toUpperCase()
+          : name.toLowerCase();
+      if (swapped != name) {
+        final probe = p.join(p.dirname(path), swapped);
+        try {
+          if (!await isLink(probe)) {
+            return p.equals(await resolveLinks(probe), path);
+          }
+        } on FileSystemException {
+          return false;
+        }
+      }
+      final up = p.dirname(path);
+      if (up == path) return false; // nothing on the path has a case
+      path = up;
+    }
+  }
+
+  /// [_realPathKey], except a link itself is not followed: it is skipped
+  /// later, and its target may be a stalled share that would fail the whole
+  /// batch.
+  Future<String> _sourceKey(String path) async =>
+      await FileSystemEntity.isLink(path)
+      ? p.normalize(p.absolute(path))
+      : _realPathKey(path);
 
   /// Resolves name conflicts in [destFolderId] (case-insensitive, against the
   /// index, in-flight uploads and earlier items of this batch), trashes what
@@ -537,6 +634,42 @@ class UploadService {
   }) => _serializePlan<List<TaskRecord>>(const <TaskRecord>[], () async {
     final refused = refusal(destFolderId);
     if (refused != null) throw StateError(refused);
+    // Resolved before any other look at a source, so nothing below touches
+    // a hung mount.
+    final home = requireHomeDir();
+    final mountSetting = _settings().mountDir;
+    final String mount;
+    // The same path as the volume spells it: the folding above can come from
+    // a name outside the mounted volume, so a source inside the mount is
+    // matched against both spellings, never skipped by a missed fold.
+    final String mountSpelled;
+    final List<String> reals;
+    try {
+      mountSpelled = await _resolvedPath(
+        RcloneBackendSettings.expandHome(
+          mountSetting.trim().isEmpty
+              ? RcloneBackendSettings.defaults(homeDir: home).mountDir
+              : mountSetting,
+          home,
+        ),
+      ).timeout(_resolveWait);
+      mount = await _foldedKey(mountSpelled).timeout(_resolveWait);
+    } on TimeoutException {
+      throw StateError(
+        'Nothing was uploaded: the Google Drive folder is not responding. '
+        'Try again once it is.',
+      );
+    }
+    try {
+      reals = await Future.wait(localPaths.map(_sourceKey))
+          .timeout(_resolveWait);
+    } on TimeoutException {
+      throw StateError(
+        'Nothing was uploaded: a folder holding these items is not '
+        'responding. Try again once it is.',
+      );
+    }
+    if (_disposed) return const <TaskRecord>[];
     final destRel = _folderRelPath(destFolderId);
     final breadcrumb = _destBreadcrumb(destFolderId);
     final existing = _loadFolderEntries(destFolderId);
@@ -578,6 +711,16 @@ class UploadService {
       // and a move would send that target's files to the Trash.
       if (FileSystemEntity.isLinkSync(src)) {
         _onMessage?.call('Skipped “${p.basename(src)}” because it is a link.');
+        continue;
+      }
+      // The Drive itself: it would upload into itself, and a move would
+      // trash the originals.
+      final real = reals[i];
+      if (_around(real, mount) || _around(real, mountSpelled)) {
+        _onMessage?.call(
+          'Skipped “${p.basename(src)}” because it is the Google Drive '
+          'folder, inside it, or contains it.',
+        );
         continue;
       }
       final st = FileStat.statSync(src);
@@ -1703,6 +1846,9 @@ class UploadService {
         final txId =
             t.args['replacementTxId'] ??
             pending.where((e) => e['taskId'] == t.id).firstOrNull?['txId'];
+        final prior = pending
+            .where((e) => txId != null && e['txId'] == txId)
+            .firstOrNull;
         pending.removeWhere((e) => txId != null && e['txId'] == txId);
         pending.add(<String, Object?>{
           'txId':
@@ -1712,6 +1858,8 @@ class UploadService {
           'name': t.args['name'],
           'taskKey': t.key,
           'ids': idList,
+          'originalIds': ?prior?['originalIds'],
+          'partialFolder': ?_partialFolder(t.args, t.resume),
           'phase': 'restore_needed',
         });
         _savePending(pending);
@@ -1730,6 +1878,36 @@ class UploadService {
     unawaited(
       _refresh({for (final t in ended) t.args['destRelPath']! as String}),
     );
+  }
+
+  /// What a failed folder Replace may have left: once its rclone job
+  /// started, a new folder of that name holding part of the files.
+  static Map<String, Object?>? _partialFolder(
+    Map<String, Object?> args,
+    Map<String, Object?> resume,
+  ) => args['op'] == 'uploadFolder' && resume['jobId'] != null
+      ? {'name': args['name']}
+      : null;
+
+  /// Tells the user to clear a failed folder Replace's partial copy: nothing
+  /// proves which same-named folder it is, so none is trashed. Clears the flag
+  /// so a restore retry does not repeat it.
+  void _announcePartialFolder(Map<String, Object?> entry) {
+    final name = (entry['partialFolder']! as Map<Object?, Object?>)['name'];
+    // An older entry may have no folder: then only the name can be given.
+    final dest = entry['destFolderId'];
+    final where = p.posix.join(
+      dest is String ? _folderRelPath(dest) : '',
+      '$name',
+    );
+    _onMessage?.call(
+      '“$name” could not be replaced. Its original comes back from the '
+      'Trash: check “$where” and move the incomplete “$name” to the Trash.',
+    );
+    _savePending([
+      for (final e in _loadPending())
+        if (e['txId'] == entry['txId']) {...e}..remove('partialFolder') else e,
+    ]);
   }
 
   /// Reconciles replacement transactions left incomplete by a crash and
@@ -1761,21 +1939,22 @@ class UploadService {
         updated.add(entry);
         continue;
       }
-      final state = withSqliteBusyRetry(() {
+      final task = withSqliteBusyRetry(() {
         if (taskId is int) {
-          return _db.select('SELECT state FROM tasks WHERE id = ?', [
+          return _db.select('SELECT state, payload FROM tasks WHERE id = ?', [
             taskId,
-          ]).firstOrNull?['state'];
+          ]).firstOrNull;
         }
         // A crash can happen after enqueue persists the task but before its
         // id is written back to the replacement transaction.
         return _db.select(
-          "SELECT state FROM tasks WHERE kind = ? AND "
+          "SELECT state, payload FROM tasks WHERE kind = ? AND "
           "json_extract(payload, '\$.args.replacementTxId') = ? "
           'ORDER BY id DESC LIMIT 1',
           [TransferRunner.uploadKind, entry['txId']],
-        ).firstOrNull?['state'];
+        ).firstOrNull;
       });
+      final state = task?['state'];
       if (state == 'done') {
         changed = true;
         continue;
@@ -1808,7 +1987,21 @@ class UploadService {
         changed = true;
         continue;
       }
-      updated.add({...entry, 'phase': 'restore_needed'});
+      Object? payload;
+      try {
+        payload = jsonDecode(task?['payload'] as String? ?? '{}');
+      } on FormatException {
+        payload = null; // unreadable: no partial folder known
+      }
+      updated.add({
+        ...entry,
+        if (payload case {
+          'args': final Map<String, Object?> a,
+          'rc': final Map<String, Object?> r,
+        })
+          'partialFolder': ?_partialFolder(a, r),
+        'phase': 'restore_needed',
+      });
       recoveredFailure = true;
       changed = true;
     }
@@ -1856,6 +2049,7 @@ class UploadService {
           _removePendingTx(txId);
           continue;
         }
+        if (entry['partialFolder'] != null) _announcePartialFolder(entry);
         try {
           await restore(ids);
           if (!_disposed) _removePendingTx(txId);

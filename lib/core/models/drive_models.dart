@@ -1870,7 +1870,13 @@ String formatBytes(int bytes) {
     value /= 1024;
     idx++;
   }
-  final decimals = idx == 0 ? 0 : (value >= 100 ? 0 : 1);
+  // Round first: 1023.99 KB would print as "1024 KB", 99.97 KB as "100.0 KB".
+  if (idx < units.length - 1 && value.round() >= 1024) {
+    value /= 1024;
+    idx++;
+  }
+  final oneDecimal = double.parse(value.toStringAsFixed(1));
+  final decimals = idx == 0 || oneDecimal >= 100 ? 0 : 1;
   return '${value.toStringAsFixed(decimals)} ${units[idx]}';
 }
 

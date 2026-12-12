@@ -382,7 +382,7 @@ class _TaskPanelState extends State<TaskPanel> {
       progress: isRunning ? (fraction ?? 0) : null,
       showProgress: isRunning,
       actions: <Widget>[
-        if (attention)
+        if (attention && (isPaused || t.canRetry))
           GlassPill(
             key: Key(isPaused ? 'task_resume_${t.id}' : 'task_retry_${t.id}'),
             chip: true,

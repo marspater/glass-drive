@@ -238,6 +238,16 @@ abstract final class GlassControl {
 
   static const double borderHover = 1.0;
   static const double focusedField = 1.8;
+
+  /// Hover border width for [context]: two physical pixels, which is thicker
+  /// than the one-pixel [hairlineOf] at every scale. At 1× it is the two
+  /// points a width change needs to show at all.
+  static double borderHoverOf(BuildContext context) {
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+    if (!dpr.isFinite || dpr <= 0) return borderHover;
+    return 2.0 / dpr;
+  }
+
   static const double focusRing = 2.0;
   static const double minHitTarget = 24.0;
   static const double minIconTarget = 26.0;

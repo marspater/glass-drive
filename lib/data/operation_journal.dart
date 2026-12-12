@@ -496,42 +496,42 @@ class OperationJournal {
   /// in one transaction, under batch `undo:<batchId>`. Ops already undone are
   /// skipped. [earlier] batches of the same user action are undone with it.
   /// Returns the new op ids.
-  List<int> undoBatch(String batchId, {List<String> earlier = const []}) =>
-      _tx(() {
-        final rows = db.select(
-          "SELECT o.id, o.undo_payload FROM operations o "
-          "WHERE json_extract(o.payload, '\$.batchId') "
-          'IN (SELECT value FROM json_each(?)) AND o.state IN (?, ?) '
-          "AND NOT EXISTS (SELECT 1 FROM operations u "
-          "  WHERE json_extract(u.payload, '\$.undoOf') = o.id "
-          "  AND u.state NOT IN ('failed', 'reverted')) "
-          'ORDER BY o.id DESC',
-          [
-            jsonEncode([...earlier, batchId]),
-            OpState.appliedLocal.db,
-            OpState.done.db,
-          ],
-        );
-        return [
-          for (final r in rows)
-            if (jsonDecode(r['undo_payload'] as String) case {
-              'kind': final String kind,
-              'fileId': final String fileId,
-              'before': final Map<Object?, Object?> before,
-              'after': final Map<Object?, Object?> after,
-            })
-              _insert(
-                (
-                  kind: OpKind.values.byName(kind),
-                  fileId: fileId,
-                  before: before.cast<String, Object?>(),
-                  after: after.cast<String, Object?>(),
-                ),
-                'undo:$batchId',
-                r['id'] as int,
-              ),
-        ];
-      });
+  List<int> undoBatch(String batchId, {List<String> earlier = const []}) => _tx(
+    () => [
+      for (final r in _undoable([...earlier, batchId]))
+        if (jsonDecode(r['undo_payload'] as String) case {
+          'kind': final String kind,
+          'fileId': final String fileId,
+          'before': final Map<Object?, Object?> before,
+          'after': final Map<Object?, Object?> after,
+        })
+          _insert(
+            (
+              kind: OpKind.values.byName(kind),
+              fileId: fileId,
+              before: before.cast<String, Object?>(),
+              after: after.cast<String, Object?>(),
+            ),
+            'undo:$batchId',
+            r['id'] as int,
+          ),
+    ],
+  );
+
+  /// Whether [undoBatch] of [batchId] would record anything.
+  bool canUndoBatch(String batchId) => _undoable([batchId]).isNotEmpty;
+
+  /// Applied or done ops of [batchIds] with no live inverse, newest first.
+  ResultSet _undoable(List<String> batchIds) => db.select(
+    "SELECT o.id, o.undo_payload FROM operations o "
+    "WHERE json_extract(o.payload, '\$.batchId') "
+    'IN (SELECT value FROM json_each(?)) AND o.state IN (?, ?) '
+    "AND NOT EXISTS (SELECT 1 FROM operations u "
+    "  WHERE json_extract(u.payload, '\$.undoOf') = o.id "
+    "  AND u.state NOT IN ('failed', 'reverted')) "
+    'ORDER BY o.id DESC',
+    [jsonEncode(batchIds), OpState.appliedLocal.db, OpState.done.db],
+  );
 
   /// Runs [op]: applies locally if pending, calls Drive, then completes, or
   /// reverts on a non-retryable [OpExecutionError]. A retryable error (or any
@@ -566,7 +566,9 @@ class OperationJournal {
       void beforeCase() {
         if (op.state == OpState.pending) {
           report.requeued.add(op.id);
-        } else if (_now() - op.createdAt <= replayWindow.inSeconds) {
+        } else if (_now() - op.createdAt <= replayWindow.inSeconds ||
+            // A Replace's put-back: expiring it leaves the item in the Trash.
+            op.after['restoreOf'] != null) {
           report.replay.add(op.id);
         } else {
           revert(op.id, 'expired');
@@ -634,11 +636,14 @@ class OperationJournal {
         "AND id NOT IN (SELECT json_extract(u.payload, '\$.undoOf') "
         'FROM operations u WHERE u.state NOT IN (?1, ?2, ?3) '
         "AND json_extract(u.payload, '\$.undoOf') IS NOT NULL) "
-        // Keep settled ops that share a batch with an unfinished op (e.g. Replace rollback).
+        // Keep settled ops that share a batch with an unfinished or recent op
+        // (e.g. Replace rollback): recovery may have just settled it, and the
+        // caller still finishes that batch.
         "AND (json_extract(payload, '\$.batchId') IS NULL "
         "OR json_extract(payload, '\$.batchId') NOT IN ("
         "SELECT json_extract(u.payload, '\$.batchId') FROM operations u "
-        'WHERE u.state NOT IN (?1, ?2, ?3) '
+        'WHERE (u.state NOT IN (?1, ?2, ?3) '
+        'OR COALESCE(u.finished_at, u.created_at) >= ?4) '
         "AND json_extract(u.payload, '\$.batchId') IS NOT NULL))",
         [
           OpState.done.db,

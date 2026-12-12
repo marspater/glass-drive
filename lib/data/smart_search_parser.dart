@@ -240,7 +240,9 @@ class SmartSearchParser {
           'h' => 3600 * 1000,
           _ => 1000,
         };
-        final ms = (numVal * multMs).round();
+        final msVal = numVal * multMs;
+        if (!msVal.isFinite) continue; // .round() throws on Infinity
+        final ms = msVal.round();
         if (op == '>') {
           minDurationMs = _maxNullable(minDurationMs, ms);
         } else {
@@ -262,7 +264,9 @@ class SmartSearchParser {
           'tb' => 1024 * 1024 * 1024 * 1024,
           _ => 1,
         };
-        final bytes = (numVal * mult).round();
+        final bytesVal = numVal * mult;
+        if (!bytesVal.isFinite) continue;
+        final bytes = bytesVal.round();
         if (op == '>') {
           minSizeBytes = _maxNullable(minSizeBytes, bytes);
         } else {

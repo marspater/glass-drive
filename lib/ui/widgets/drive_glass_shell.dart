@@ -150,6 +150,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   /// The folders among [_moveIds], taken when the sheet opened.
   Set<String> _moveFolderIds = const <String>{};
 
+  /// Where the items among [_moveIds] sit, taken when the sheet opened.
+  Set<String?> _moveParentIds = const <String?>{};
+
   /// The file the custom thumbnail picker sheet is open for.
   DriveFile? _customThumbFile;
   int _customThumbGeneration = 0;
@@ -500,6 +503,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       isReadOnlyDestination: c.isReadOnlyDestination,
       isCaseOnlyCollision: c.isCaseOnlyCollision,
       remainingQuotaBytes: c.remainingQuotaBytes,
+      isNameTaken: (name) => widget.controller.nameTaken(c.destFolderId, name),
       incoming: hasRichMetadata
           ? ConflictSideMetadata(
               displayName: c.name,
@@ -566,6 +570,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       _tasksOpen = false;
       _moveIds = ids;
       _moveFolderIds = <String>{for (final f in c.selectedFolders) f.id};
+      _moveParentIds = c.parentFolderIdsOf(c.selectedFiles, c.selectedFolders);
     });
   }
 
@@ -1071,6 +1076,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           : () => setState(() {
               _moveIds = ids;
               _moveFolderIds = <String>{for (final f in folders) f.id};
+              _moveParentIds = c.parentFolderIdsOf(files, folders);
             }),
       // Drive cannot copy folders.
       onCopy: inTrash || folders.isNotEmpty || c.fileOps == null
@@ -1384,24 +1390,25 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
   Widget _buildCleanupLayer(GalleryController controller) {
     final report = controller.cleanupReport;
+    // Count, copies and bytes all describe the same confirmed groups.
+    final confirmed = <DuplicateGroup>[
+      for (final g in report?.duplicates.groups ?? const <DuplicateGroup>[])
+        if (g.checksumVerified &&
+            g.confidence == DuplicateConfidence.confirmedIdentical)
+          g,
+    ];
     final data = report == null
         ? null
         : CleanupAssistantData(
-            duplicateGroupCount: report.duplicates.groups.length,
-            duplicateRedundantCount: report.duplicates.groups
-                .where(
-                  (g) =>
-                      g.checksumVerified &&
-                      g.confidence == DuplicateConfidence.confirmedIdentical,
-                )
-                .fold<int>(0, (s, g) => s + g.removableFiles.length),
-            duplicateReclaimableBytes: report.duplicates.groups
-                .where(
-                  (g) =>
-                      g.checksumVerified &&
-                      g.confidence == DuplicateConfidence.confirmedIdentical,
-                )
-                .fold<int>(0, (s, g) => s + g.reclaimableBytes),
+            duplicateGroupCount: confirmed.length,
+            duplicateRedundantCount: confirmed.fold<int>(
+              0,
+              (s, g) => s + g.removableFiles.length,
+            ),
+            duplicateReclaimableBytes: confirmed.fold<int>(
+              0,
+              (s, g) => s + g.reclaimableBytes,
+            ),
             emptyFolders: <EmptyFolderEntry>[
               for (final f in report.emptyFolders)
                 EmptyFolderEntry(id: f.id, name: f.name, relPath: f.relPath),
@@ -1473,9 +1480,18 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     final activeTab = controller.activeTab;
     final tabQuery = activeTab.query.searchQuery;
     if (_lastActiveTabId != activeTab.id || _lastSearchQuery != tabQuery) {
+      final tabChanged = _lastActiveTabId != activeTab.id;
       _lastActiveTabId = activeTab.id;
       _lastSearchQuery = tabQuery;
-      if (_searchController.text.trim() != tabQuery) {
+      final typed = _searchController.text.trim();
+      // A debounce catching up to a prefix of what's being typed must not
+      // eat keystrokes.
+      if (typed != tabQuery &&
+          (tabChanged ||
+              !_searchFocusNode.hasFocus ||
+              // An emptied query is navigation clearing it, not a catch-up.
+              tabQuery.isEmpty ||
+              !typed.startsWith(tabQuery))) {
         _searchController.value = TextEditingValue(
           text: tabQuery,
           selection: TextSelection.collapsed(offset: tabQuery.length),
@@ -1579,7 +1595,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       activeModal = MoveToSheet(
         hostBridge: widget.hostBridge,
         root: _folderRoot(controller),
-        currentFolderId: controller.currentFolderId,
+        parentFolderIds: _moveParentIds,
         movingFolderIds: _moveFolderIds,
         onMove: (dest) {
           _closeSheets();
@@ -2478,6 +2494,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
     final mixed = !controller.query.foldersFirst;
     final videos = mixed ? controller.browser.mixedItems : controller.videos;
     final selectedFileCount = controller.browser.selectedFileCount;
+    final selectedVideoCount = controller.browser.selectedVideoCount;
     final foldersById = {for (final folder in subfolders) folder.id: folder};
     final total =
         (controller.queryResult?.total ?? controller.videos.length) +
@@ -2555,6 +2572,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
           selected: selection.contains(file.id),
           selectedCount: controller.browser.selectedFileCount,
           selectedItemCount: selection.length,
+          // Live: a right-click selects the row just before the spec is built.
+          selectedVideoCount: controller.browser.selectedVideoCount,
           hostBridge: hostBridge,
           onSelect: () => selection.click(file.id),
           onLoadOpenWithApps: () =>
@@ -3302,6 +3321,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                     onBulkRename: widget.onOpenBulkRename,
                                     selectedCount: selectedFileCount,
                                     selectedItemCount: selection.length,
+                                    selectedVideoCount: selectedVideoCount,
                                     onPlay: () =>
                                         unawaited(controller.openFile(video)),
                                     onDownload: () => unawaited(

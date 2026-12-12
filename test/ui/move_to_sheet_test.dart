@@ -40,7 +40,7 @@ void main() {
               return h;
             })(),
             root: root,
-            currentFolderId: 'root',
+            parentFolderIds: const <String?>{'root'},
             movingFolderIds: const <String>{'a'},
             onMove: moved.add,
             onCancel: () {},
@@ -83,7 +83,7 @@ void main() {
                 return h;
               })(),
               root: root,
-              currentFolderId: currentFolderId,
+              parentFolderIds: <String?>{?currentFolderId},
               onMove: (_) {},
               onCancel: () {},
             ),

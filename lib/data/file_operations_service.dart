@@ -14,6 +14,10 @@ import 'operation_journal.dart';
 import 'task_centre.dart';
 import 'transfer_runner.dart' show freeName;
 
+const _notRestored =
+    'An item moved to Trash for a replace could not be restored. '
+    'Check the Trash.';
+
 enum ConflictAction { keepBoth, replace, skip, stop, rename, merge, resume }
 
 enum ConflictBulkRule { keepNewer, keepLarger, skipIdentical }
@@ -360,6 +364,7 @@ class FileOperationsService extends ChangeNotifier {
   // the stacks (batch ids are in the journal) if users ask for it.
   final _undo = <_Entry>[];
   final _redo = <_Entry>[];
+  var _redoEpoch = 0;
 
   var _seq = 0;
 
@@ -412,6 +417,8 @@ class FileOperationsService extends ChangeNotifier {
     final renamed = {for (final (i, _) in changes) i.id};
     final claimed = <String?, Set<String>>{};
     for (final (item, name) in changes) {
+      // Parent unknown (shared): `IS NULL` would match unrelated items.
+      if (item.parentId == null) continue;
       final taken = claimed.putIfAbsent(
         item.parentId,
         () => {
@@ -445,7 +452,10 @@ class FileOperationsService extends ChangeNotifier {
     List<String> ids,
     String destFolderId, {
     ConflictResolver? onConflict,
-  }) => _naming(ids, () => _move(ids, destFolderId, onConflict));
+  }) => _naming(
+    _moveWaits(ids, destFolderId),
+    () => _move(ids, destFolderId, onConflict),
+  );
 
   Future<OpResult> moveBatch(
     List<String> ids,
@@ -455,7 +465,7 @@ class FileOperationsService extends ChangeNotifier {
     bool nonBlocking = true,
     int? remainingQuotaBytes,
   }) => _naming(
-    ids,
+    _moveWaits(ids, destFolderId),
     () => _move(
       ids,
       destFolderId,
@@ -465,6 +475,38 @@ class FileOperationsService extends ChangeNotifier {
       remainingQuotaBytes: remainingQuotaBytes,
     ),
   );
+
+  /// [ids], and each New Folder not on Drive yet that the move can put
+  /// items in: [dest], or one a merge reaches through same-named folders.
+  /// Waited for before the names lock, so no other change waits behind it.
+  Set<String> _moveWaits(List<String> ids, String dest) {
+    final out = {...ids, if (_unmade(dest)) dest};
+    _collectMergeWaits(out, ids, dest);
+    return out;
+  }
+
+  void _collectMergeWaits(
+    Set<String> out,
+    Iterable<String> sources,
+    String into,
+  ) {
+    final names = _names(into);
+    for (final s in sources.map(_find)) {
+      final match = _mergeTarget(names, s);
+      if (match == null) continue;
+      if (_unmade(match)) out.add(match);
+      _collectMergeWaits(out, [
+        for (final c in _childrenOf(s!.id))
+          if (c.isFolder) c.id,
+      ], match);
+    }
+  }
+
+  /// The id of the folder in [names] that folder [s] would merge into.
+  String? _mergeTarget(Map<String, String> names, _Item? s) {
+    final match = s != null && s.isFolder ? names[s.name.toLowerCase()] : null;
+    return match != null && (_find(match)?.isFolder ?? false) ? match : null;
+  }
 
   Future<OpResult> _move(
     List<String> ids,
@@ -551,7 +593,10 @@ class FileOperationsService extends ChangeNotifier {
         ? const <String>[]
         : await _drive.takeIds(unique.length);
     return _naming(
-      unique,
+      {
+        ...unique,
+        if (destFolderId != null && _unmade(destFolderId)) destFolderId,
+      },
       () => _copy(
         unique,
         destFolderId,
@@ -768,7 +813,9 @@ class FileOperationsService extends ChangeNotifier {
   }) async {
     _checkFolder(parentId);
     final [id] = await _drive.takeIds(1); // before the lock, as in copy
-    return _naming(const [], () => _newFolder(parentId, name, id));
+    return _naming([
+      if (_unmade(parentId)) parentId,
+    ], () => _newFolder(parentId, name, id));
   }
 
   Future<OpResult> _newFolder(String parentId, String name, String id) async {
@@ -841,7 +888,19 @@ class FileOperationsService extends ChangeNotifier {
   }) async {
     if (from.isEmpty) return false;
     final e = from.removeLast();
+    final older = {for (final x in from) x.batchId};
     notifyListeners();
+    // Keeps the entry so the user can retry, below any newer one.
+    final redoEpoch = _redoEpoch;
+    void putBack() {
+      // A newer change emptied Redo: a failed redo must not come back.
+      if (identical(from, _redo) && redoEpoch != _redoEpoch) return;
+      // Entries not in `older` were pushed since: e goes below the first.
+      final at = from.indexWhere((x) => !older.contains(x.batchId));
+      from.insert(at < 0 ? from.length : at, e);
+      notifyListeners();
+    }
+
     final b = _Batch('undo:${e.batchId}', e.ids, e.label);
     await _claim(b); // waits for e's own batch and any later one
     final List<int> opIds;
@@ -849,8 +908,7 @@ class FileOperationsService extends ChangeNotifier {
       opIds = _journal.undoBatch(e.batchId, earlier: e.earlier);
     } catch (_) {
       _settle(b, false);
-      from.add(e); // keep the entry so the user can retry
-      notifyListeners();
+      putBack();
       rethrow;
     }
     if (opIds.isEmpty) {
@@ -862,15 +920,29 @@ class FileOperationsService extends ChangeNotifier {
       final op = _journal.get(id);
       _capture(b, op.kind, op.fileId, op.after);
     }
-    _applyAndEnqueue(
-      b,
-      () => _push(to, (
-        batchId: b.id,
-        earlier: const [],
-        label: e.label,
-        ids: e.ids,
-      )),
+    final undone = (
+      batchId: b.id,
+      earlier: const <String>[],
+      label: e.label,
+      ids: e.ids,
     );
+    // Not all landed: e is still owed; the inverse stays while any of its
+    // items (from this or an earlier try under the same id) can be reversed.
+    unawaited(
+      b.done.future.then((ok) {
+        if (ok) return;
+        if (!_journal.canUndoBatch(b.id)) {
+          to.removeWhere((x) => x.batchId == b.id);
+          notifyListeners(); // putBack may return before notifying
+        }
+        putBack();
+      }),
+    );
+    _applyAndEnqueue(b, () {
+      // A retry reuses b.id: one entry covers every try.
+      to.removeWhere((x) => x.batchId == b.id);
+      _push(to, undone);
+    });
     return waitForSettlement ? await b.done.future : true;
   }
 
@@ -893,40 +965,49 @@ class FileOperationsService extends ChangeNotifier {
   /// loading complete journal batches (including already-settled ops) so
   /// Replace rollbacks retain completed trash ops across restarts.
   void _holdUnfinished() {
-    final open = _journal.unfinished(upTo: _upTo);
     final seenBatches = <String>{};
-    for (final op in open) {
+    for (final op in _journal.unfinished(upTo: _upTo)) {
       final batchId = op.batchId;
       final id = batchId ?? 'op${op.id}';
       final b = _held.putIfAbsent(id, () => _Batch(id, {}, 'Saving changes'));
       b.ids.addAll(_touched(op.kind, op.fileId, op.newId));
       if (batchId == null) {
-        b.opIds = [...b.opIds, op.id];
-        _capture(
-          b,
-          op.kind,
-          op.fileId,
-          op.after,
-          oldParent: op.before['parent_id'] as String?,
-        );
+        _holdSingleOp(b, op);
       } else if (seenBatches.add(batchId)) {
-        final fullBatch = _journal.batchOps(batchId, upTo: _upTo);
-        b.opIds = [for (final member in fullBatch) member.id];
-        for (final member in fullBatch) {
-          _capture(
-            b,
-            member.kind,
-            member.fileId,
-            member.after,
-            oldParent: member.before['parent_id'] as String?,
-          );
-        }
+        _holdFullBatch(b, batchId);
       }
     }
     for (final b in _held.values) {
       for (final id in b.ids) {
         _latest[id] = b;
       }
+    }
+  }
+
+  void _holdSingleOp(_Batch b, OpRow op) {
+    b.opIds = [...b.opIds, op.id];
+    _capture(
+      b,
+      op.kind,
+      op.fileId,
+      op.after,
+      oldParent: op.before['parent_id'] as String?,
+    );
+  }
+
+  void _holdFullBatch(_Batch b, String batchId) {
+    final fullBatch = _journal.batchOps(batchId, upTo: _upTo);
+    b.opIds = [for (final member in fullBatch) member.id];
+    for (final member in fullBatch) {
+      // A Replace's original, even trashed already: it may be put back.
+      if (member.after['replacedBy'] != null) b.ids.add(member.fileId);
+      _capture(
+        b,
+        member.kind,
+        member.fileId,
+        member.after,
+        oldParent: member.before['parent_id'] as String?,
+      );
     }
   }
 
@@ -1381,7 +1462,13 @@ class FileOperationsService extends ChangeNotifier {
           batch?.perConflict[id] ??
           batch?.decide(conflict) ??
           (isDir ? forAllFolder() : forAllFile());
-      if (choice == null && bothFolders) {
+      // Unless reviewed against a rival since replaced: ask again, as files do.
+      if (choice == null &&
+          bothFolders &&
+          !(batch?.perConflict.keys.any(
+                (k) => k.startsWith('$destFolderId:${child.id}:'),
+              ) ??
+              false)) {
         choice = const ConflictResolution(action: ConflictAction.merge);
       }
       if (choice == null) {
@@ -1520,11 +1607,18 @@ class FileOperationsService extends ChangeNotifier {
     String? joins,
   }) async {
     if (intents.isEmpty) return _cancelled(skipped);
+    final unmade = _unmadeTargets(intents);
     final b = _Batch(_newBatchId(), {
       for (final i in intents)
         ..._touched(i.kind, i.id, i.after['newId'] as String?),
+      ...unmade,
     }, label);
     await _claim(b);
+    // Drive refused one meanwhile: it is gone, so nothing may go in it.
+    if (unmade.any((f) => _find(f) == null)) {
+      _settle(b, false);
+      throw const FileOpException('That folder is no longer available.');
+    }
     // From here to the enqueue nothing awaits, so `before` is current.
     for (final i in intents) {
       _capture(b, i.kind, i.id, i.after);
@@ -1553,6 +1647,7 @@ class FileOperationsService extends ChangeNotifier {
         ids: {...?first?.ids, ...b.ids},
       ));
       _redo.clear();
+      _redoEpoch++;
     });
     return OpResult(
       batchId: b.id,
@@ -1615,6 +1710,27 @@ class FileOperationsService extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// Each folder [intents] put items in that Drive does not have yet.
+  Set<String> _unmadeTargets(List<_Intent> intents) => {
+    for (final i in intents)
+      i.kind == OpKind.createFolder ? i.id : i.after['parent_id'],
+  }.whereType<String>().where(_unmade).toSet();
+
+  /// Whether [folderId] is a New Folder not on Drive yet: Drive refuses an
+  /// item put in it before then.
+  bool _unmade(String folderId) =>
+      _latest.containsKey(folderId) &&
+      _db.select(
+        'SELECT 1 FROM operations WHERE kind = ? AND state IN (?, ?) '
+        "AND json_extract(payload, '\$.after.newId') = ? LIMIT 1",
+        [
+          OpKind.createFolder.name,
+          OpState.pending.db,
+          OpState.appliedLocal.db,
+          folderId,
+        ],
+      ).isNotEmpty;
 
   /// Settlement of the unsettled batches on [ids], other than [self].
   Set<Future<bool>> _unsettled(Set<String> ids, [_Batch? self]) => {
@@ -1699,6 +1815,7 @@ class FileOperationsService extends ChangeNotifier {
     final b = _queued[t.args['batchId']];
     final opIds = (t.args['ids']! as List).cast<int>();
     final failedFiles = <String>{};
+    var ran = false;
     for (var k = 0; k < opIds.length; k++) {
       // Stop requested: a cancel reverts in _onTasks once the centre marks
       // the task cancelled; a pause keeps the ops for resume.
@@ -1715,6 +1832,7 @@ class FileOperationsService extends ChangeNotifier {
         _journal.revert(id, 'an earlier change to it failed');
         continue;
       }
+      ran = true;
       DriveWriteError? last;
       Object? other;
       OpState s;
@@ -1752,11 +1870,45 @@ class FileOperationsService extends ChangeNotifier {
         _revert(opIds.sublist(k).reversed, msg);
         _failed(op, msg);
         await _finish(b, opIds);
-        throw TaskError(msg);
+        throw TaskError(msg, canRetry: _owesPutBack(opIds));
       }
     }
+    // A Retry finds its ops undone: only a refused put-back can run again.
+    if (!ran && !_allDone(opIds)) return _retryUndone(b, opIds);
     await _finish(b, opIds);
+    // A refused put-back leaves the original in the Trash: not saved.
+    if (_owesPutBack(opIds)) throw const TaskError(_notRestored);
   }
+
+  /// A Retry of ops already undone: returns if it handed over to a fresh
+  /// put-back, else throws.
+  Future<void> _retryUndone(_Batch? b, List<int> opIds) async {
+    final putBack = opIds.any(
+      (id) => _journal.get(id).after['restoreOf'] != null,
+    );
+    // A put-back's Retry hands over to the fresh one it started.
+    if (await _finish(b, opIds, alsoOps: _replaceOps(opIds)) && putBack) {
+      return;
+    }
+    final owed = _owesPutBack(opIds);
+    throw TaskError(
+      owed ? _notRestored : 'The change was undone. Make it again.',
+      canRetry: owed,
+    );
+  }
+
+  /// The Replace batch a put-back among [opIds] undoes, or [opIds].
+  List<int> _replaceOps(List<int> opIds) => [
+    for (final id in opIds)
+      if (_journal.get(id).after['restoreOf'] case final int t)
+        for (final o in _journal.batchOps(_journal.get(t).batchId ?? '')) o.id
+      else
+        id,
+  ];
+
+  bool _owesPutBack(List<int> opIds) =>
+      _owedBack([for (final id in _replaceOps(opIds)) _journal.get(id)])
+          .isNotEmpty;
 
   /// Reverts the unfinished ops among [ids] (pass them newest first).
   void _revert(Iterable<int> ids, String reason) {
@@ -1807,6 +1959,7 @@ class FileOperationsService extends ChangeNotifier {
                 e,
                 st,
               );
+              return false;
             })
             .whenComplete(() => _finishing.remove(b.id)),
       );
@@ -1814,9 +1967,15 @@ class FileOperationsService extends ChangeNotifier {
   }
 
   /// Ends a batch: settle, refresh the UI and the mount, kick a quiet sync.
-  Future<void> _finish(_Batch? b, List<int> opIds) async {
-    final fullOpIds = b != null && b.opIds.isNotEmpty ? b.opIds : opIds;
-    await _putBackReplaced(fullOpIds);
+  /// True if it started a put-back. [alsoOps] adds ops outside the batch, such
+  /// as the Replace ops a put-back among [opIds] undoes.
+  Future<bool> _finish(
+    _Batch? b,
+    List<int> opIds, {
+    List<int> alsoOps = const [],
+  }) async {
+    final own = b != null && b.opIds.isNotEmpty ? b.opIds : opIds;
+    final putBack = _putBackReplaced({...own, ...alsoOps}.toList(), b);
     if (b != null) {
       _queued.remove(b.id);
       var ok = false;
@@ -1828,95 +1987,126 @@ class FileOperationsService extends ChangeNotifier {
     }
     _onIndexChanged();
     final rc = _rc;
-    if (rc != null && b != null) {
-      // rc errors are non-fatal: the next sync catches the mount up anyway.
-      if (b.forget.isNotEmpty) {
-        try {
-          await rc.forget(dirs: [...b.forget]);
-        } catch (e) {
-          AppLogger.instance.warn(
-            'FileOperationsService',
-            'rc.forget failed for batch ${b.id}',
-            e,
-          );
-        }
-      }
-      if (b.refresh.isNotEmpty) {
-        final dirs = [...b.refresh];
-        try {
-          await rc.call('vfs/refresh', {
-            for (var k = 0; k < dirs.length; k++)
-              'dir${k == 0 ? '' : k + 1}': dirs[k],
-            'recursive': 'false', // rclone rc wants a string here
-          });
-        } catch (e) {
-          AppLogger.instance.warn(
-            'FileOperationsService',
-            'rc vfs/refresh failed for batch ${b.id}',
-            e,
-          );
-        }
-      }
-    }
-    unawaited(
-      _kickSync().then(
-        (_) {},
-        onError: (Object e, StackTrace st) {
-          AppLogger.instance.error(
-            'FileOperationsService',
-            'Post-batch sync kick failed',
-            e,
-            st,
-          );
-        },
-      ),
-    );
+    if (rc != null && b != null) await _refreshMount(rc, b);
+    unawaited(_kickSyncLogged());
+    return putBack;
   }
 
-  /// Restores items a Replace moved to Trash whose replacement never landed.
-  Future<void> _putBackReplaced(List<int> opIds) async {
-    final ops = [for (final id in opIds) _journal.get(id)];
-    for (final t in ops) {
-      final by = t.after['replacedBy'];
-      // A trash whose reply was lost may have reached Drive before the revert.
-      final trashed =
-          t.state == OpState.done ||
-          (t.state == OpState.reverted && _maybeSent.contains(t.id));
-      if (t.kind != OpKind.trash || !trashed || by is! String) continue;
-      // The placement ops only: a later Replace may trash this very item.
-      // Require at least one matching placement op so a missing op never
-      // masquerades as a landed replacement.
-      final placementOps = ops
-          .where((o) => o.fileId == by && o.after['replacedBy'] == null)
-          .toList();
-      final landed =
-          placementOps.isNotEmpty &&
-          placementOps.every((o) => o.state == OpState.done);
-      if (landed) continue;
-      // Idempotency: skip if a restore for this trash op is already active/done.
-      final alreadyRestored = _db.select(
-        "SELECT 1 FROM operations WHERE kind = ? "
-        "AND json_extract(payload, '\$.after.restoreOf') = ? "
-        "AND state NOT IN (?, ?) LIMIT 1",
-        [OpKind.restore.name, t.id, OpState.failed.db, OpState.reverted.db],
-      ).isNotEmpty;
-      if (alreadyRestored) continue;
+  /// Tells the mount what [b] changed. rc errors are non-fatal: the next
+  /// sync catches the mount up anyway.
+  Future<void> _refreshMount(RcloneRcClient rc, _Batch b) async {
+    if (b.forget.isNotEmpty) {
       try {
-        // undoOf: the restore takes the trash's own cascade, not an older one.
-        final id = _journal.record(
-          OpKind.restore,
-          t.fileId,
-          before: const {'trashed': 1},
-          after: {'trashed': 0, 'restoreOf': t.id},
-          batchId: _newBatchId(),
-          undoOf: t.id,
+        await rc.forget(dirs: [...b.forget]);
+      } catch (e) {
+        AppLogger.instance.warn(
+          'FileOperationsService',
+          'rc.forget failed for batch ${b.id}',
+          e,
         );
-        _journal.applyLocal(id);
-        // Left applied on a blip: launch recovery replays it.
-        // A refusal comes back as reverted, not thrown: surface it too.
-        if (await _journal.execute(id, _drive.execute) == OpState.reverted) {
-          throw StateError('restore refused');
-        }
+      }
+    }
+    if (b.refresh.isNotEmpty) {
+      final dirs = [...b.refresh];
+      try {
+        await rc.call('vfs/refresh', {
+          for (var k = 0; k < dirs.length; k++)
+            'dir${k == 0 ? '' : k + 1}': dirs[k],
+          'recursive': 'false', // rclone rc wants a string here
+        });
+      } catch (e) {
+        AppLogger.instance.warn(
+          'FileOperationsService',
+          'rc vfs/refresh failed for batch ${b.id}',
+          e,
+        );
+      }
+    }
+  }
+
+  Future<void> _kickSyncLogged() => _kickSync().then(
+    (_) {},
+    onError: (Object e, StackTrace st) {
+      AppLogger.instance.error(
+        'FileOperationsService',
+        'Post-batch sync kick failed',
+        e,
+        st,
+      );
+    },
+  );
+
+  /// Trash ops among [ops] whose Replace never landed its replacement, with
+  /// the original still owed back from the Trash.
+  Iterable<OpRow> _owedBack(List<OpRow> ops) => ops.where((t) {
+    final by = t.after['replacedBy'];
+    // A trash whose reply was lost may have reached Drive before the revert.
+    final trashed =
+        t.state == OpState.done ||
+        (t.state == OpState.reverted && _maybeSent.contains(t.id));
+    if (t.kind != OpKind.trash || !trashed || by is! String) return false;
+    // The placement ops only: a later Replace may trash this very item, and a
+    // Restore puts an original back rather than landing a replacement, so it
+    // never counts here. Require at least one matching placement op so a
+    // missing op never masquerades as a landed replacement.
+    final placementOps = ops
+        .where(
+          (o) =>
+              o.fileId == by &&
+              o.after['replacedBy'] == null &&
+              o.after['restoreOf'] == null,
+        )
+        .toList();
+    final landed =
+        placementOps.isNotEmpty &&
+        placementOps.every((o) => o.state == OpState.done);
+    if (landed) return false;
+    // A later trash or restore of it, such as a put-back, decides instead.
+    return _db.select(
+      'SELECT 1 FROM operations WHERE file_id = ? AND id > ? '
+      'AND kind IN (?, ?) AND state NOT IN (?, ?) LIMIT 1',
+      [
+        t.fileId,
+        t.id,
+        OpKind.trash.name,
+        OpKind.restore.name,
+        OpState.failed.db,
+        OpState.reverted.db,
+      ],
+    ).isEmpty;
+  });
+
+  /// Restores items a Replace moved to Trash whose replacement never landed.
+  /// True if it started one. An item another batch than [owner] holds is
+  /// left in the Trash, still owed.
+  bool _putBackReplaced(List<int> opIds, _Batch? owner) {
+    var started = false;
+    for (final t in _owedBack([for (final id in opIds) _journal.get(id)])) {
+      if (_latest[t.fileId] case final other? when other != owner) continue;
+      try {
+        final rb = _Batch(_newBatchId(), {t.fileId}, 'Restore');
+        // undoOf: the restore takes the trash's own cascade, not an older one.
+        rb.opIds = [
+          _journal.record(
+            OpKind.restore,
+            t.fileId,
+            before: const {'trashed': 1},
+            after: {'trashed': 0, 'restoreOf': t.id},
+            batchId: rb.id,
+            undoOf: t.id,
+          ),
+        ];
+        _capture(rb, OpKind.restore, t.fileId, const {});
+        // Not _claim: the batch finishing here, if any, still holds the id.
+        _latest[t.fileId] = rb;
+        started = true;
+        // An op task retries blips; refused, exhausted or cancelled is false.
+        unawaited(
+          rb.done.future.then((ok) {
+            if (!ok) _onMessage?.call(_notRestored);
+          }),
+        );
+        _applyAndEnqueue(rb, () {});
       } catch (e, st) {
         AppLogger.instance.error(
           'FileOperationsService',
@@ -1924,12 +2114,10 @@ class FileOperationsService extends ChangeNotifier {
           e,
           st,
         );
-        _onMessage?.call(
-          'An item moved to Trash for a replace could not be restored. '
-          'Check the Trash.',
-        );
+        _onMessage?.call(_notRestored);
       }
     }
+    return started;
   }
 
   void _failed(OpRow op, String reason) {
@@ -1994,6 +2182,10 @@ class FileOperationsService extends ChangeNotifier {
     }
     return false;
   }
+
+  /// Whether an untrashed item in [folderId] already has [name] (any case).
+  bool nameTaken(String folderId, String name) =>
+      _names(folderId).containsKey(name.toLowerCase());
 
   /// Lowercased names of the untrashed items in [folderId] -> their ids.
   /// Lowercased in Dart: SQLite NOCASE folds ASCII only.

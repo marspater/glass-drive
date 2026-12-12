@@ -1,0 +1,68 @@
+name: CodeQL Swift
+
+# The Swift leg of CodeQL on its own, because it is the expensive one: a
+# macOS runner for about 20 minutes. It cannot say anything about a change
+# that touches no native code, so it only runs when macos/ or a dependency
+# that can bring native code changes; the schedule keeps the analysis fresh.
+# The workflows themselves are analysed by codeql.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - macos/**
+      - pubspec.yaml
+      - pubspec.lock
+      - .github/workflows/codeql-swift.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - macos/**
+      - pubspec.yaml
+      - pubspec.lock
+      - .github/workflows/codeql-swift.yml
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (swift)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      # Flutter writes the Xcode config before CodeQL starts tracing; tracing
+      # flutter itself hangs. Only xcodebuild runs under the tracer.
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+          cache: true
+
+      - run: flutter build macos --debug --config-only
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: swift
+          build-mode: manual
+
+      # Explicit modules and compilation caching off: CodeQL's Swift tracer
+      # cannot follow either.
+      - run: |
+          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner \
+            -configuration Debug build CODE_SIGNING_ALLOWED=NO \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO COMPILATION_CACHE_ENABLE_CACHING=NO
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:swift

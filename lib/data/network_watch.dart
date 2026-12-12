@@ -86,6 +86,7 @@ class NetworkWatch extends ChangeNotifier {
   var _taskAgain = false;
   var _step = 0;
   var _disposed = false;
+  var _probeGen = 0;
 
   NetworkState get state => _state;
   NetworkPath? get path => _path;
@@ -141,31 +142,41 @@ class NetworkWatch extends ChangeNotifier {
     } on Object catch (e) {
       failure = classifyProbeError(e);
     }
-    if (_disposed) return;
-    switch (failure) {
-      case ProbeFailure.transport:
-        _tasks.setOffline(true);
-        _set(NetworkState.offline);
-        _probeAfterBackoff();
-      case ProbeFailure.skipped:
-        // No verdict: keep the queue as it is. Offline must look again, as
-        // nothing runs to report a failure that would trigger a probe.
-        _set(before);
-        if (before == NetworkState.offline) _probeAfterBackoff();
-      case ProbeFailure.auth:
-        _tasks.setOffline(false);
-        _set(NetworkState.authError);
-      case null || ProbeFailure.other:
-        _step = 0;
-        _tasks.setOffline(false);
-        final next = await _tokenState();
-        if (_disposed) return;
-        _set(next);
-        if (next == NetworkState.online && before != NetworkState.online) {
-          _onOnline?.call();
-        }
+    try {
+      if (_disposed) return;
+      switch (failure) {
+        case ProbeFailure.transport:
+          _probeGen++;
+          _tasks.setOffline(true);
+          _set(NetworkState.offline);
+          _probeAfterBackoff();
+        case ProbeFailure.skipped:
+          // No verdict: keep the queue as it is. Offline must look again, as
+          // nothing runs to report a failure that would trigger a probe.
+          // A late auth rejection that landed while this probe was skipped is
+          // a verdict of its own, so restoring the earlier state must not
+          // wipe it.
+          if (_state != NetworkState.authError) _set(before);
+          if (before == NetworkState.offline) _probeAfterBackoff();
+        case ProbeFailure.auth:
+          _probeGen++;
+          _tasks.setOffline(false);
+          _set(NetworkState.authError);
+        case null || ProbeFailure.other:
+          _step = 0;
+          _tasks.setOffline(false);
+          final gen = ++_probeGen;
+          final next = await _tokenState(gen);
+          if (_disposed) return;
+          _set(next);
+          if (next == NetworkState.online && before != NetworkState.online) {
+            _onOnline?.call();
+          }
+      }
+    } finally {
+      // Whatever a verdict does, the next probe must be able to run.
+      _probing = false;
     }
-    _probing = false;
     // A task failure during the probe must not cut short an armed backoff.
     final again = _again || (_taskAgain && _probeTimer == null);
     _again = _taskAgain = false;
@@ -183,9 +194,36 @@ class NetworkWatch extends ChangeNotifier {
 
   /// Online, unless the app's own token refresh fails with a clear auth error
   /// (anything else, such as a DNS blip, is left to the next probe).
-  Future<NetworkState> _tokenState() async {
+  Future<NetworkState> _tokenState(int gen) async {
+    final Future<void>? refresh;
     try {
-      await _refreshToken?.call();
+      refresh = _refreshToken?.call();
+    } on Object catch (e) {
+      // A callback that throws before returning its future still counts.
+      return classifyProbeError(e) == ProbeFailure.auth
+          ? NetworkState.authError
+          : NetworkState.online;
+    }
+    try {
+      // A hung refresh would leave _probing set and end all later probes.
+      await refresh?.timeout(probeTimeout);
+    } on TimeoutException {
+      // The real refresh may take longer: a late auth rejection still counts,
+      // unless a newer probe has given its own verdict since (a skipped probe
+      // gives none, so it leaves the rejection pending).
+      if (refresh case final pending?) {
+        unawaited(
+          pending.then<void>(
+            (_) {},
+            onError: (Object e) {
+              if (_disposed || gen != _probeGen) return;
+              if (classifyProbeError(e) == ProbeFailure.auth) {
+                _set(NetworkState.authError);
+              }
+            },
+          ),
+        );
+      }
     } on Object catch (e) {
       if (classifyProbeError(e) == ProbeFailure.auth) {
         return NetworkState.authError;

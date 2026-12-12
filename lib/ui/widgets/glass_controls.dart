@@ -11,6 +11,215 @@ import '../../core/platform/liquid_glass.dart';
 import '../theme/drive_glass_theme.dart';
 import 'motion_scope.dart';
 
+/// One horizontal resize drag of a panel, accumulating its target from the
+/// width shown when it started: the width can lag a rebuild behind fast
+/// updates, and tiny steps would be dropped if each update were applied on its
+/// own.
+class ResizeDrag {
+  double _target = 0;
+  bool _rebaseOnWidthChange = false;
+
+  void begin(double currentWidth) {
+    _target = currentWidth;
+    _rebaseOnWidthChange = false;
+  }
+
+  /// A keyboard or accessibility step moved the panel while the pointer may
+  /// still be down: the width that arrives next is where the drag continues
+  /// from, so the step is not wound back by a stale pointer target.
+  void stepOutsideDrag() => _rebaseOnWidthChange = true;
+
+  /// A rebuild shows a width the drag did not ask for last; after an outside
+  /// step, it becomes the base the rest of the drag is measured from.
+  void didChangeWidth(double width) {
+    if (!_rebaseOnWidthChange) return;
+    _rebaseOnWidthChange = false;
+    _target = width;
+  }
+
+  /// Adds [dx] and returns the change from [currentWidth] that puts the panel
+  /// where the whole drag so far leads. [fromTrailingEdge] is for a handle
+  /// whose panel grows as the drag goes left, so the change comes back in
+  /// the drag's own direction. Movement past [minWidth] or [maxWidth] is
+  /// dropped, so reversing the drag resizes the panel at once instead of
+  /// first winding back the discarded distance.
+  double update(
+    double dx,
+    double currentWidth, {
+    bool fromTrailingEdge = false,
+    double minWidth = double.negativeInfinity,
+    double maxWidth = double.infinity,
+  }) {
+    _rebaseOnWidthChange = false; // pointer input decides from here on
+    final sign = fromTrailingEdge ? -1.0 : 1.0;
+    _target = (_target + sign * dx).clamp(minWidth, maxWidth);
+    return sign * (_target - currentWidth);
+  }
+}
+
+/// Left and Right Arrow on a focused resize handle: steps the panel by
+/// [GlassControl.resizeKeyStep] through [onResizeDelta], and leaves keys
+/// with a modifier to the shortcuts that own them.
+KeyEventResult handleResizeKey(
+  KeyEvent event,
+  ValueChanged<double> onResizeDelta,
+) {
+  if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+    return KeyEventResult.ignored;
+  }
+  final keyboard = HardwareKeyboard.instance;
+  if (keyboard.isMetaPressed ||
+      keyboard.isControlPressed ||
+      keyboard.isAltPressed) {
+    return KeyEventResult.ignored;
+  }
+  if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+    onResizeDelta(-GlassControl.resizeKeyStep);
+    return KeyEventResult.handled;
+  }
+  if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+    onResizeDelta(GlassControl.resizeKeyStep);
+    return KeyEventResult.handled;
+  }
+  return KeyEventResult.ignored;
+}
+
+/// A panel's resize splitter: a grab area that drags, a grip that lights up,
+/// and slider semantics for VoiceOver and the arrow keys. [fromTrailingEdge]
+/// is for a panel on the right that grows as the drag goes left.
+class GlassResizeHandle extends StatefulWidget {
+  const GlassResizeHandle({
+    super.key,
+    required this.handleKey,
+    required this.palette,
+    required this.currentWidth,
+    required this.onResizeDelta,
+    required this.onResetWidth,
+    required this.label,
+    required this.minWidth,
+    required this.maxWidth,
+    this.fromTrailingEdge = false,
+  });
+
+  /// Key on the gesture area, so a test can drag the handle.
+  final Key handleKey;
+  final DriveGlassPalette palette;
+  final double currentWidth;
+  final ValueChanged<double> onResizeDelta;
+  final VoidCallback onResetWidth;
+  final String label;
+  final double minWidth;
+  final double maxWidth;
+  final bool fromTrailingEdge;
+
+  @override
+  State<GlassResizeHandle> createState() => _GlassResizeHandleState();
+}
+
+class _GlassResizeHandleState extends State<GlassResizeHandle> {
+  bool _hovered = false;
+  bool _dragging = false;
+  bool _focused = false;
+  final _drag = ResizeDrag();
+
+  /// The change that widens the panel, which the drag applies itself.
+  double get _widenStep => widget.fromTrailingEdge
+      ? -GlassControl.resizeAccessibilityStep
+      : GlassControl.resizeAccessibilityStep;
+
+  int _widthAt(double delta) => (widget.currentWidth + delta)
+      .clamp(widget.minWidth, widget.maxWidth)
+      .round();
+
+  /// A step the pointer did not make: it rebases the drag when the new width
+  /// arrives, so a drag resumed afterwards starts from the stepped width.
+  void _stepBy(double delta) {
+    _drag.stepOutsideDrag();
+    widget.onResizeDelta(delta);
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) =>
+      handleResizeKey(event, _stepBy);
+
+  @override
+  void didUpdateWidget(covariant GlassResizeHandle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.currentWidth != oldWidget.currentWidth) {
+      _drag.didChangeWidth(widget.currentWidth);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MotionScope.isReduced(context);
+    final active = _hovered || _dragging || _focused;
+    return Semantics(
+      slider: true,
+      label: widget.label,
+      value: '${widget.currentWidth.round()} pixels',
+      increasedValue:
+          '${_widthAt(GlassControl.resizeAccessibilityStep)} pixels',
+      decreasedValue:
+          '${_widthAt(-GlassControl.resizeAccessibilityStep)} pixels',
+      hint: 'Drag horizontally or press Left and Right Arrow keys to resize',
+      onIncrease: () => _stepBy(_widenStep),
+      onDecrease: () => _stepBy(-_widenStep),
+      child: Focus(
+        onFocusChange: (focused) {
+          if (_focused != focused) setState(() => _focused = focused);
+        },
+        onKeyEvent: _handleKeyEvent,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.resizeColumn,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            key: widget.handleKey,
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragStart: (_) => setState(() {
+              _dragging = true;
+              _drag.begin(widget.currentWidth);
+            }),
+            onHorizontalDragUpdate: (details) => widget.onResizeDelta(
+              _drag.update(
+                details.delta.dx,
+                widget.currentWidth,
+                fromTrailingEdge: widget.fromTrailingEdge,
+                minWidth: widget.minWidth,
+                maxWidth: widget.maxWidth,
+              ),
+            ),
+            onHorizontalDragEnd: (_) => setState(() => _dragging = false),
+            onHorizontalDragCancel: () => setState(() => _dragging = false),
+            onDoubleTap: widget.onResetWidth,
+            child: Align(
+              alignment: widget.fromTrailingEdge
+                  ? Alignment.centerLeft
+                  : Alignment.centerRight,
+              child: AnimatedContainer(
+                duration: reduced ? Duration.zero : GlassMotion.fast,
+                width: _dragging || _focused
+                    ? GlassControl.resizeGripActive
+                    : GlassControl.resizeGrip,
+                height: active ? GlassControl.resizeGripLength : 0.0,
+                margin: widget.fromTrailingEdge
+                    ? const EdgeInsets.only(left: GlassSpace.xxs)
+                    : const EdgeInsets.only(right: GlassSpace.xxs),
+                decoration: BoxDecoration(
+                  color: _dragging || _focused
+                      ? widget.palette.accent
+                      : widget.palette.strongHairline,
+                  borderRadius: BorderRadius.circular(GlassRadii.pill),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Native Liquid Glass material plus the specular rim, with the corner radius
 /// that belongs to its [variant]. Every floating chrome surface uses this.
 class GlassSurface extends StatelessWidget {
@@ -432,7 +641,9 @@ class _GlassFieldBoxState extends State<GlassFieldBox> {
     final borderColor = _focused ? palette.accent : palette.strongHairline;
     final borderWidth = _focused
         ? GlassControl.focusedField
-        : (_hovered ? GlassControl.borderHover : GlassControl.hairline);
+        : (_hovered
+              ? GlassControl.borderHoverOf(context)
+              : GlassControl.hairlineOf(context));
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -675,14 +886,14 @@ class GlassPill extends StatelessWidget {
             ? StadiumBorder(
                 side: BorderSide(
                   color: scaledBorder,
-                  width: GlassControl.hairline,
+                  width: GlassControl.hairlineOf(context),
                 ),
               )
             : RoundedSuperellipseBorder(
                 borderRadius: BorderRadius.circular(radius),
                 side: BorderSide(
                   color: scaledBorder,
-                  width: GlassControl.hairline,
+                  width: GlassControl.hairlineOf(context),
                 ),
               );
         return AnimatedContainer(
@@ -941,7 +1152,7 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
                         borderRadius: BorderRadius.circular(innerRadius),
                         side: BorderSide(
                           color: palette.accentBorder,
-                          width: GlassControl.hairline,
+                          width: GlassControl.hairlineOf(context),
                         ),
                       ),
                     ),
@@ -985,7 +1196,7 @@ class _GlassSegmentedControlState<T> extends State<GlassSegmentedControl<T>> {
               borderRadius: BorderRadius.circular(outerRadius),
               side: BorderSide(
                 color: palette.hairlineBorder,
-                width: GlassControl.hairline,
+                width: GlassControl.hairlineOf(context),
               ),
             ),
           ),
@@ -1036,11 +1247,16 @@ class GlassCheckbox extends StatelessWidget {
       borderRadius: GlassRadii.badge,
       focusRingOutset: GlassControl.focusRingOutset,
       builder: (context, hovered, _) {
+        // A checked box is already accent-filled: hover lightens that fill so
+        // the cue survives where the border widths cannot differ (1×).
+        final checkedFill = hovered
+            ? _lit(palette.accentFill, 0.12)
+            : palette.accentFill;
         final bg = value
-            ? palette.accentFill
+            ? checkedFill
             : (hovered ? palette.controlHoverSurface : palette.controlSurface);
         final border = value
-            ? palette.accentFill
+            ? checkedFill
             : (hovered ? palette.strongHairline : palette.hairlineBorder);
         return SpringScale.pop(
           trigger: value,
@@ -1060,8 +1276,8 @@ class GlassCheckbox extends StatelessWidget {
                 side: BorderSide(
                   color: border,
                   width: hovered
-                      ? GlassControl.borderHover
-                      : GlassControl.hairline,
+                      ? GlassControl.borderHoverOf(context)
+                      : GlassControl.hairlineOf(context),
                 ),
               ),
             ),
@@ -1150,7 +1366,10 @@ class GlassSwitch extends StatelessWidget {
           decoration: ShapeDecoration(
             color: track,
             shape: StadiumBorder(
-              side: BorderSide(color: border, width: GlassControl.hairline),
+              side: BorderSide(
+                color: border,
+                width: GlassControl.hairlineOf(context),
+              ),
             ),
           ),
           child: AnimatedAlign(
@@ -1163,7 +1382,7 @@ class GlassSwitch extends StatelessWidget {
                 shape: CircleBorder(
                   side: BorderSide(
                     color: thumbBorder,
-                    width: GlassControl.hairline,
+                    width: GlassControl.hairlineOf(context),
                   ),
                 ),
               ),
@@ -1573,7 +1792,7 @@ class GlassProgressStrip extends StatelessWidget {
                       borderRadius: BorderRadius.circular(radius),
                       side: BorderSide(
                         color: tint.withValues(alpha: 0.32),
-                        width: GlassControl.hairline,
+                        width: GlassControl.hairlineOf(context),
                       ),
                     ),
                   ),
