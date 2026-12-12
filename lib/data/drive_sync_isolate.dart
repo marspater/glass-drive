@@ -18,6 +18,7 @@ import '../core/platform/path_utils.dart';
 import 'rclone_config.dart';
 import 'storage_analytics.dart' show driveQuotaMetaKey;
 import 'thumbnail_fetcher.dart';
+import 'transient_artifacts.dart' show isTransientArtifactName;
 
 class _SyncIsolateArgs {
   const _SyncIsolateArgs({
@@ -239,6 +240,14 @@ bool isMacSidecar(Object? f) {
   if (f is! Map || f['mimeType'] == _folderMime) return false;
   final name = f['name'];
   return name is String && (name.startsWith('._') || name == '.DS_Store');
+}
+
+/// Upload temporaries (`name.temp.mp4`, `name.partial`, `~$lock.docx`): kept
+/// out of `files`, recorded in `transient_artifacts`. A folder is never one.
+bool isTransientArtifact(Object? f) {
+  if (f is! Map || f['mimeType'] == _folderMime) return false;
+  final name = f['name'];
+  return name is String && isTransientArtifactName(name);
 }
 
 /// Indexed Drive fields, shared by files.list and changes.list.
@@ -562,7 +571,7 @@ class _Sync {
   /// reset because the full sync prunes that account's thumbnail files.
   void forgetAccount() => _inTransaction(db, () {
     db.execute(
-      'DELETE FROM files; DELETE FROM folders; '
+      'DELETE FROM files; DELETE FROM folders; DELETE FROM transient_artifacts; '
       "UPDATE file_local SET thumb_status = 'pending', thumb_modified = NULL, "
       'thumb_score = NULL, phash = NULL, is_custom_thumb = 0;',
     );
@@ -585,15 +594,23 @@ class _Sync {
             as String;
     final folders = <String, Map<String, Object?>>{};
     final files = <Map<String, dynamic>>[];
+    final transient = <Map<String, dynamic>>[];
     for (final f in await _listAllDriveItems(api, tokenMgr, _fileFields)) {
       if (f['mimeType'] == _folderMime) {
         folders[f['id'] as String] = _folderRow(f);
+      } else if (isTransientArtifact(f)) {
+        transient.add(f);
       } else if (!isMacSidecar(f)) {
         files.add(f);
       }
     }
-    final batch = _prepareFiles(files, _resolvePaths(folders, rootId));
+    final resolve = _resolvePaths(folders, rootId);
+    final batch = _prepareFiles(files, resolve);
     final fileIds = {for (final r in batch.rows) r['id'] as String};
+    final transientRows = [
+      for (final f in transient) _transientRow(f, resolve),
+    ];
+    final transientIds = {for (final r in transientRows) r['id'] as String};
 
     final written = _inTransaction(db, () {
       final n =
@@ -601,6 +618,8 @@ class _Sync {
           deleteMissing(db, 'folders', folders.keys) +
           upsertFiles(db, batch.rows) +
           deleteMissing(db, 'files', fileIds) +
+          upsertTransientArtifacts(db, transientRows) +
+          deleteMissing(db, 'transient_artifacts', transientIds) +
           // Before the states: a held lock would keep them from landing.
           releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom) +
           upsertThumbStates(db, batch.thumbStates);
@@ -657,13 +676,20 @@ class _Sync {
     };
     final removed = <String>[];
     final files = <Map<String, dynamic>>[];
+    final transient = <Map<String, dynamic>>[];
     var foldersChanged = false;
     for (final MapEntry(key: id, value: f) in latest.entries) {
       if (f == null) {
         removed.add(id);
         foldersChanged |= folders.remove(id) != null;
       } else if (f['mimeType'] != _folderMime) {
-        if (!isMacSidecar(f)) files.add(f);
+        if (isTransientArtifact(f)) {
+          transient.add(f);
+          // A file renamed into a temporary leaves the library.
+          removed.add(id);
+        } else if (!isMacSidecar(f)) {
+          files.add(f);
+        }
       } else {
         final row = _folderRow(f);
         // shortcut: trashing or restoring a folder may send no changes for
@@ -678,29 +704,39 @@ class _Sync {
     }
     final resolve = _resolvePaths(folders, rootId);
     final batch = _prepareFiles(files, resolve);
+    final transientRows = [
+      for (final f in transient) _transientRow(f, resolve),
+    ];
+    // A temporary that left this table: gone from Drive, renamed into the
+    // library, or renamed into a temporary in this same batch.
+    final transientGone = {
+      ...removed,
+      for (final r in batch.rows) r['id'] as String,
+    };
 
     final written = _inTransaction(db, () {
       var n =
           deleteIds(db, 'files', removed) +
           deleteIds(db, 'folders', removed) +
+          deleteIds(db, 'transient_artifacts', transientGone) +
+          upsertTransientArtifacts(db, transientRows) +
           upsertFiles(db, batch.rows) +
           releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom) +
           upsertThumbStates(db, batch.thumbStates);
       if (foldersChanged) {
         // Drive sends no changes for the contents of a renamed/moved folder.
-        n +=
-            upsertFolders(db, folders.values) +
-            updatePaths(db, 'files', [
-              for (final r in db.select(
-                'SELECT id, name, parent_id FROM files',
-              ))
-                if (_placeIn(
-                      resolve(r['parent_id'] as String?),
-                      r['name'] as String,
-                    )
-                    case (final inMd, final relPath))
-                  (r['id'] as String, relPath, inMd),
-            ]);
+        n += upsertFolders(db, folders.values);
+        for (final table in ['files', 'transient_artifacts']) {
+          n += updatePaths(db, table, [
+            for (final r in db.select('SELECT id, name, parent_id FROM $table'))
+              if (_placeIn(
+                    resolve(r['parent_id'] as String?),
+                    r['name'] as String,
+                  )
+                  case (final inMd, final relPath))
+                (r['id'] as String, relPath, inMd),
+          ]);
+        }
       }
       upsertMeta(db, {
         'root_id': rootId,
@@ -957,6 +993,26 @@ Map<String, Object?> _fileRow(Map<String, dynamic> f, _Resolver resolve) {
     'duration_ms': _int(video?['durationMillis']),
     'version': int.tryParse('${f['version'] ?? ''}'),
     'head_revision_id': f['headRevisionId'],
+  };
+}
+
+/// A `transient_artifacts` row: what the cleanup view needs to name and move
+/// the artifact to the Trash, without the media metadata a library item has.
+Map<String, Object?> _transientRow(Map<String, dynamic> f, _Resolver resolve) {
+  final parentId = _firstParent(f);
+  final name = (f['name'] as String?) ?? 'Untitled';
+  final (inMd, relPath) = _placeIn(resolve(parentId), name);
+  return <String, Object?>{
+    'id': f['id'],
+    'name': name,
+    'mime_type': (f['mimeType'] as String?) ?? '',
+    'parent_id': parentId,
+    'rel_path': relPath,
+    'in_my_drive': inMd,
+    'size': _int(f['size']),
+    'created_time': f['createdTime'],
+    'modified_time': (f['modifiedTime'] as String?) ?? '',
+    'trashed': _flag(f['trashed']),
   };
 }
 
