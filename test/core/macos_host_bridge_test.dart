@@ -10,9 +10,16 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final calls = <MethodCall>[];
   late Future<Object?> Function(MethodCall call) reply;
+  const a11yChannel = EventChannel('drive_glass/accessibility');
 
   setUp(() {
     MacosHostBridge.debugForceNativePlatformViews = true;
+    // Every bridge subscribes on construction; the host side must exist so
+    // dispose can cancel. Kept installed: the bridge cancels after tearDown.
+    messenger.setMockStreamHandler(
+      a11yChannel,
+      MockStreamHandler.inline(onListen: (_, _) {}),
+    );
     calls.clear();
     reply = (_) async => null;
     messenger.setMockMethodCallHandler(channel, (call) {
@@ -27,9 +34,6 @@ void main() {
   });
 
   group('accessibility', () {
-    const a11yChannel = EventChannel('drive_glass/accessibility');
-    tearDown(() => messenger.setMockStreamHandler(a11yChannel, null));
-
     test('follows the host event channel', () async {
       late MockStreamHandlerEventSink sink;
       messenger.setMockStreamHandler(

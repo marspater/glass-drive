@@ -738,10 +738,16 @@ void main() {
       }
       return null;
     });
+    const a11yChannel = EventChannel('drive_glass/accessibility');
+    messenger.setMockStreamHandler(
+      a11yChannel,
+      MockStreamHandler.inline(onListen: (_, _) {}),
+    );
     MacosHostBridge.debugForceNativePlatformViews = true;
     addTearDown(() {
       MacosHostBridge.debugForceNativePlatformViews = false;
       messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      messenger.setMockStreamHandler(a11yChannel, null);
     });
     final bridge = MacosHostBridge();
     addTearDown(bridge.dispose);
