@@ -77,7 +77,9 @@ void main() {
               'below ${GlassWindow.panelDockMinWidth} the preview must not '
               'take a column from the grid',
         );
-        expect(find.byType(GlassSidebar), findsOneWidget);
+        // The sidebar yields to the preview at this width, so the grid keeps
+        // the whole window (asserted below on its own).
+        expect(find.byType(GlassSidebar), findsNothing);
         // A docked preview used to leave ~290 pt here: under one card.
         expect(
           gridWidth(tester),
@@ -125,6 +127,85 @@ void main() {
       },
     );
   }
+
+  group('sidebar auto-collapse', () {
+    for (final size in <Size>[const Size(843, 525), const Size(960, 648)]) {
+      testWidgets(
+        '${size.width.toInt()}x${size.height.toInt()}: the sidebar yields to '
+        'the preview, and comes back when it closes',
+        (tester) async {
+          await pumpShell(tester, size);
+
+          expect(
+            controller.sidebarCollapsed,
+            isTrue,
+            reason:
+                'below ${GlassWindow.sidebarAutoCollapseWidth} with the '
+                'preview open the sidebar yields',
+          );
+          // The toggle stays, so the sidebar is one click away.
+          expect(
+            find.byKey(const Key('toolbar_sidebar_toggle')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('sidebar_settings_button')),
+            findsNothing,
+          );
+
+          controller.togglePreviewPanel();
+          await tester.pumpAndSettle();
+          expect(
+            controller.sidebarCollapsed,
+            isFalse,
+            reason: 'closing the preview restores the sidebar',
+          );
+          expect(
+            find.byKey(const Key('sidebar_settings_button')),
+            findsOneWidget,
+          );
+        },
+      );
+    }
+
+    testWidgets('above the threshold both panels keep their place', (
+      tester,
+    ) async {
+      await pumpShell(tester, const Size(1440, 900));
+      expect(controller.sidebarCollapsed, isFalse);
+      expect(find.byKey(const Key('sidebar_settings_button')), findsOneWidget);
+    });
+
+    testWidgets('a manual collapse survives a resize', (tester) async {
+      await pumpShell(tester, const Size(1440, 900));
+      controller.toggleSidebarCollapsed();
+      await tester.pumpAndSettle();
+      expect(controller.sidebarCollapsed, isTrue);
+
+      tester.view.physicalSize = const Size(843, 525);
+      await tester.pumpAndSettle();
+      expect(controller.sidebarCollapsed, isTrue);
+
+      tester.view.physicalSize = const Size(1440, 900);
+      await tester.pumpAndSettle();
+      expect(
+        controller.sidebarCollapsed,
+        isTrue,
+        reason: 'a manual choice is not undone by a resize',
+      );
+    });
+
+    testWidgets('the auto-collapse does not overwrite the stored preference', (
+      tester,
+    ) async {
+      await pumpShell(tester, const Size(843, 525));
+      expect(controller.sidebarCollapsed, isTrue);
+      // Widening restores what the user last chose, not what the rule did.
+      tester.view.physicalSize = const Size(1440, 900);
+      await tester.pumpAndSettle();
+      expect(controller.sidebarCollapsed, isFalse);
+    });
+  });
 
   testWidgets('the minimum window fits without overflowing', (tester) async {
     await pumpShell(tester, const Size(843, 525));
