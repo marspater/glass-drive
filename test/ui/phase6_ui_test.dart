@@ -898,10 +898,9 @@ void main() {
         await tester.tap(find.byKey(const Key('toolbar_preview_toggle')));
         await tester.pumpAndSettle();
 
-        expect(
-          find.byKey(const Key('glass_sidebar_container')),
-          findsOneWidget,
-        );
+        // Below GlassWindow.sidebarAutoCollapseWidth the sidebar yields to the
+        // preview, so the grid keeps a column instead of losing both.
+        expect(find.byKey(const Key('glass_sidebar_container')), findsNothing);
         expect(
           find.byKey(const Key('preview_panel_container')),
           findsOneWidget,
