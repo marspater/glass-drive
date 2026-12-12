@@ -196,9 +196,16 @@ class _TabStripState extends State<TabStrip> {
                                   _selectAndFocus(end ? tabs.length - 1 : 0);
                                 },
                                 onClose: () => onCloseTab(i),
-                                onReorderFrom: (fromIndex) {
-                                  if (fromIndex != i) {
-                                    onReorderTab(fromIndex, i);
+                                // Live, as browsers do it: the dragged tab
+                                // takes this tab's place the moment it is
+                                // dragged over it, so the strip shows where
+                                // it will land before the button is released.
+                                onDraggedOver: (draggedId) {
+                                  final from = tabs.indexWhere(
+                                    (tab) => tab.id == draggedId,
+                                  );
+                                  if (from >= 0 && from != i) {
+                                    onReorderTab(from, i);
                                   }
                                 },
                                 onSecondaryTap: (pos) =>
@@ -273,7 +280,7 @@ class _DraggableTabPill extends StatefulWidget {
     required this.onSelectAdjacent,
     required this.onSelectBoundary,
     required this.onClose,
-    required this.onReorderFrom,
+    required this.onDraggedOver,
     required this.onSecondaryTap,
   });
 
@@ -288,7 +295,7 @@ class _DraggableTabPill extends StatefulWidget {
   final ValueChanged<int> onSelectAdjacent;
   final ValueChanged<bool> onSelectBoundary;
   final VoidCallback onClose;
-  final ValueChanged<int> onReorderFrom;
+  final ValueChanged<String> onDraggedOver;
   final ValueChanged<Offset> onSecondaryTap;
 
   @override
@@ -299,7 +306,6 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
   bool _closePressed = false;
   bool _hovered = false;
   bool _focused = false;
-  bool _dragOver = false;
 
   @override
   void initState() {
@@ -409,15 +415,13 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     );
     final baseFill = isFeedback
         ? palette.cardHoverSurface
-        : (_dragOver
+        : (active
               ? palette.accentSoft
-              : (active
-                    ? palette.accentSoft
-                    : (_hovered
-                          ? palette.controlHoverSurface
-                          // No fill: the bar's own material shows through.
-                          : Colors.transparent)));
-    final baseBorder = _dragOver || _focused
+              : (_hovered
+                    ? palette.controlHoverSurface
+                    // No fill: the bar's own material shows through.
+                    : Colors.transparent));
+    final baseBorder = _focused
         ? palette.accent
         : (active
               ? palette.accentBorderActive
@@ -440,7 +444,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
           borderRadius: BorderRadius.circular(innerRadius),
           side: BorderSide(
             color: baseBorder.withValues(alpha: baseBorder.a * alphaScale),
-            width: _dragOver || _focused
+            width: _focused
                 ? GlassControl.focusRing
                 : GlassEnvironment.hairlineOf(context),
           ),
@@ -579,24 +583,15 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
       ),
     );
 
-    return DragTarget<int>(
+    return DragTarget<String>(
       onWillAcceptWithDetails: (details) {
-        final accept = details.data != widget.index;
-        if (accept && !_dragOver) {
-          setState(() => _dragOver = true);
-        }
-        return accept;
-      },
-      onLeave: (_) {
-        if (_dragOver) setState(() => _dragOver = false);
-      },
-      onAcceptWithDetails: (details) {
-        if (_dragOver) setState(() => _dragOver = false);
-        widget.onReorderFrom(details.data);
+        if (details.data != widget.tab.id) widget.onDraggedOver(details.data);
+        // Nothing is left to do on release: the order already changed.
+        return false;
       },
       builder: (context, candidateData, rejectedData) {
-        return Draggable<int>(
-          data: widget.index,
+        return Draggable<String>(
+          data: widget.tab.id,
           axis: Axis.horizontal,
           maxSimultaneousDrags: widget.totalTabs > 1 ? 1 : 0,
           feedback: Material(
