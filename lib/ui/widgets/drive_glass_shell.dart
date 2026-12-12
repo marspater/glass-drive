@@ -388,6 +388,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   /// width class changes again.
   void _syncSidebarForWidth(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
+    // Before the window reports its size the viewport can be degenerate, and
+    // acting on it would collapse the sidebar on a launch that never asked
+    // for it. The rule only speaks once there is a real window to react to.
+    if (!width.isFinite || width < GlassWindow.minimumWidth) return;
     final narrow =
         widget.controller.previewPanelOpen &&
         widget.controller.activeSection == WorkspaceSection.browser &&

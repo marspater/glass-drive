@@ -1345,4 +1345,12 @@ private func playerTestFile(_ name: String) -> URL {
     #expect(frame.width <= tiny.width)
     #expect(frame.height <= tiny.height)
   }
+
+  @MainActor
+  @Test func aLegacyDefaultFrameIsNotTreatedAsAUserChoice() {
+    #expect(MainFlutterWindow.isLegacyDefaultSize(NSSize(width: 1320, height: 840)))
+    #expect(MainFlutterWindow.isLegacyDefaultSize(NSSize(width: 1321, height: 841)))
+    #expect(!MainFlutterWindow.isLegacyDefaultSize(NSSize(width: 1400, height: 840)))
+    #expect(!MainFlutterWindow.isLegacyDefaultSize(NSSize(width: 1320, height: 900)))
+  }
 }

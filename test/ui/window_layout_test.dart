@@ -207,6 +207,33 @@ void main() {
     });
   });
 
+  group('at launch width, 843x918', () {
+    testWidgets('with the preview closed the sidebar is whole', (tester) async {
+      // pumpShell opens the preview; closing it must give the whole panel back.
+      await pumpShell(tester, const Size(843, 918));
+      controller.togglePreviewPanel();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('glass_sidebar_container')), findsOneWidget);
+      expect(find.byKey(const Key('sidebar_folder_tree')), findsOneWidget);
+      expect(find.byKey(const Key('sidebar_storage_meter')), findsOneWidget);
+      expect(controller.sidebarCollapsed, isFalse);
+    });
+
+    testWidgets('with the preview open the panel is gone, not hollow', (
+      tester,
+    ) async {
+      await pumpShell(tester, const Size(843, 918));
+
+      // Nothing of the panel may survive the yield: a glass shell with only a
+      // resize handle in it is the bug this pins.
+      expect(find.byKey(const Key('glass_sidebar_container')), findsNothing);
+      expect(find.byKey(const Key('sidebar_resize_handle')), findsNothing);
+      expect(find.byKey(const Key('sidebar_folder_tree')), findsNothing);
+      expect(find.byKey(const Key('preview_panel_overlay')), findsOneWidget);
+    });
+  });
+
   testWidgets('the minimum window fits without overflowing', (tester) async {
     await pumpShell(tester, const Size(843, 525));
     await tester.enterText(
