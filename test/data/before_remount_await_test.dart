@@ -11,6 +11,21 @@ import 'package:flutter_test/flutter_test.dart';
 
 typedef _Rig = ({MacosMountController c, RcloneBackendSettings s, File marker});
 
+/// Waits for [condition] instead of assuming a fixed delay is long enough: the
+/// suite runs files in parallel, so a stop that takes 20 ms alone can take
+/// seconds on a loaded machine.
+Future<bool> _waitFor(
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) return false;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  return true;
+}
+
 /// An unmounted mount whose LaunchAgent is a fake launchctl that records its
 /// call in `marker`, sleeps [launchctlPause] and fails.
 Future<_Rig> _rig(Directory home, {String launchctlPause = ''}) async {
@@ -60,8 +75,7 @@ void main() {
           await gate.future;
         },
       );
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      expect(entered, isTrue);
+      expect(await _waitFor(() => entered), isTrue);
       expect(marker.existsSync(), isFalse, reason: 'still waiting on the stop');
 
       gate.complete();
@@ -77,9 +91,7 @@ void main() {
 
     final next = s.copyWith(bwLimit: '5M');
     final first = c.applySettingsAndRemount(next, beforeRemount: () async {});
-    while (!marker.existsSync()) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
+    expect(await _waitFor(marker.existsSync), isTrue);
 
     final gate = Completer<void>();
     var joinerDone = false;

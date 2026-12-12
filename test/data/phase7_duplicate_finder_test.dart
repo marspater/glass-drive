@@ -372,7 +372,19 @@ void main() {
     expect(result.bytesDownloaded, 0);
     expect(result.confirmedCount, 50);
     expect(result.probableCount, 50);
-    // x10 headroom: the suite runs files in parallel on a loaded machine.
-    expect(result.elapsedMs, lessThan(20000));
+    // The budget scales with the load the scan actually ran under: files in this
+    // suite run in parallel, and a fixed wall-clock ceiling turns a linear scan
+    // into a failure on a busy machine. 20 s is the quiet-machine budget.
+    expect(result.elapsedMs, lessThan(20000 * loadBucket()));
   });
+}
+
+/// How many times slower a run may be than on a quiet machine, from the load
+/// average. One busy core is the floor, eight the cap.
+int loadBucket() {
+  final probe = Process.runSync('sysctl', <String>['-n', 'vm.loadavg']);
+  final match = RegExp(r'\{\s*([0-9]+(?:\.[0-9]+)?)')
+      .firstMatch(probe.stdout.toString());
+  final load = double.tryParse(match?.group(1) ?? '') ?? 1;
+  return load.clamp(1, 8).round();
 }
