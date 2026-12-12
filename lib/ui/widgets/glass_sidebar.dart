@@ -325,7 +325,8 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                           excludeChildSemantics: true,
                                           tooltip: 'New Smart Folder',
                                           borderRadius: GlassRadii.badge,
-                                          pressScale: 0.9,
+                                          pressScale:
+                                              GlassMotion.pressScaleIcon,
                                           onTap: widget.onCreateSmartFolder,
                                           builder: (context, hovered, _) =>
                                               AnimatedContainer(
@@ -724,6 +725,12 @@ class _BrandHeader extends StatelessWidget {
                     duration: reduced ? Duration.zero : GlassMotion.base,
                     switchInCurve: GlassMotion.standard,
                     switchOutCurve: GlassMotion.exit,
+                    // Left-aligned like the string itself: the default
+                    // centred stack would shift the cross-fade sideways.
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.centerLeft,
+                      children: <Widget>[...previous, ?current],
+                    ),
                     child: Align(
                       key: ValueKey<String>(subtitle),
                       alignment: Alignment.centerLeft,
@@ -749,7 +756,7 @@ class _BrandHeader extends StatelessWidget {
             excludeChildSemantics: true,
             tooltip: 'Hide Sidebar (⌥⌘S)',
             borderRadius: GlassRadii.small,
-            pressScale: 0.92,
+            pressScale: GlassMotion.pressScaleIcon,
             onTap: onCollapse,
             builder: (context, hovered, _) => AnimatedContainer(
               duration: reduced ? Duration.zero : GlassMotion.fast,
@@ -1012,7 +1019,7 @@ class _CollapsibleSectionHeader extends StatelessWidget {
               excludeChildSemantics: true,
               tooltip: collapsed ? 'Show $displayTitle' : 'Hide $displayTitle',
               borderRadius: GlassRadii.badge,
-              pressScale: 0.98,
+              pressScale: GlassMotion.pressScaleIcon,
               onTap: onToggle,
               builder: (context, hovered, _) => AnimatedContainer(
                 duration: reduced ? Duration.zero : GlassMotion.fast,
@@ -1097,7 +1104,6 @@ class _ScopeTile extends StatelessWidget {
       selected: selected,
       excludeChildSemantics: true,
       tooltip: '$label ($shortcutHint)',
-      pressScale: 0.98,
       onTap: onTap,
       builder: (context, hovered, _) {
         final bgColor = selected
@@ -1615,7 +1621,6 @@ class _SidebarFooter extends StatelessWidget {
                   semanticHint: 'Open Glass Drive Settings',
                   excludeChildSemantics: true,
                   borderRadius: GlassRadii.pill,
-                  pressScale: 0.97,
                   onTap: onOpenSettings,
                   builder: (context, hovered, _) => AnimatedContainer(
                     duration: reduced ? Duration.zero : GlassMotion.fast,
@@ -1751,7 +1756,6 @@ class _SidebarStorageMeter extends StatelessWidget {
           'Drive Storage: $usageText. $freshnessText. Open Storage Analytics.',
       excludeChildSemantics: true,
       tooltip: 'Open Storage Analytics',
-      pressScale: 0.98,
       onTap: onTap,
       builder: (_, hovered, _) => AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.fast,

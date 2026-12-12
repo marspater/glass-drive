@@ -37,7 +37,7 @@ class FileDetailsData {
   final String? thumbnailScoreReason;
 }
 
-/// Floating inspector panel (`GlassVariant.popover`, `elevated: true`).
+/// Floating inspector panel (`GlassVariant.inspector`, `elevated: true`).
 /// One item shows its details; [count] > 1 shows "N items · total size".
 /// There is deliberately no permanent-delete action.
 class FileDetailsPanel extends StatefulWidget {
@@ -146,7 +146,7 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
       child: GlassSurface(
         key: const Key('file_details_panel'),
         hostBridge: widget.hostBridge,
-        variant: GlassVariant.popover,
+        variant: GlassVariant.inspector,
         elevated: true,
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(GlassSpace.mdPlus),

@@ -166,7 +166,7 @@ class _TaskPanelState extends State<TaskPanel> {
       child: GlassSurface(
         key: const Key('task_panel'),
         hostBridge: widget.hostBridge,
-        variant: GlassVariant.popover,
+        variant: GlassVariant.sheet,
         elevated: true,
         child: Padding(
           padding: const EdgeInsets.all(GlassSpace.lgPlus),

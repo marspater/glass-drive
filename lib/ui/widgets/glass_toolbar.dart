@@ -806,21 +806,11 @@ class _SyncButtonState extends State<_SyncButton>
       }
     } else if (_spinController != null) {
       _repeating = false;
-      final remaining = (1.0 - _spinController!.value).clamp(0.0, 1.0);
-      if (_ambientEnabled && remaining > 0.02 && _spinController!.isAnimating) {
-        final ms = (remaining * GlassAmbientMotion.spin.inMilliseconds)
-            .round()
-            .clamp(90, 520);
+      if (_ambientEnabled && _spinController!.isAnimating) {
         unawaited(
-          _spinController!
-              .animateTo(
-                1.0,
-                duration: Duration(milliseconds: ms),
-                curve: Curves.easeOutCubic,
-              )
-              .then((_) {
-                if (mounted && !_repeating) _spinController?.value = 0.0;
-              }),
+          finishSpin(_spinController!, GlassAmbientMotion.spin).then((_) {
+            if (mounted && !_repeating) _spinController?.value = 0.0;
+          }),
         );
       } else {
         _spinController!
@@ -843,7 +833,10 @@ class _SyncButtonState extends State<_SyncButton>
 
     Widget syncIcon = const Icon(Icons.sync_rounded);
     if (_spinController != null && _ambientEnabled) {
-      syncIcon = RotationTransition(turns: _spinController!, child: syncIcon);
+      // Its own layer: the spin must not repaint the pill on every frame.
+      syncIcon = RepaintBoundary(
+        child: RotationTransition(turns: _spinController!, child: syncIcon),
+      );
     }
 
     return GlassPill(

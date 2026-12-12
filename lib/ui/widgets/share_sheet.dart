@@ -204,7 +204,7 @@ class _ShareSheetState extends State<ShareSheet> {
       child: GlassSurface(
         key: const Key('share_sheet'),
         hostBridge: widget.hostBridge,
-        variant: GlassVariant.popover,
+        variant: GlassVariant.sheet,
         elevated: true,
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(GlassSpace.lgPlus),
@@ -241,6 +241,13 @@ class _ShareSheetState extends State<ShareSheet> {
                 child: SingleChildScrollView(
                   child: AnimatedSwitcher(
                     duration: reduced ? Duration.zero : GlassMotion.fast,
+                    // Both children are top-aligned in the scroll view: the
+                    // default centred stack shrinks the list while the
+                    // skeleton is still leaving.
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.topLeft,
+                      children: <Widget>[...previous, ?current],
+                    ),
                     child: widget.busy && widget.people.isEmpty
                         ? _buildPeopleSkeleton()
                         : Column(

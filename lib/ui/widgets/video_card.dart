@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
-import '../../core/platform/liquid_glass.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'file_artwork.dart';
@@ -29,7 +28,6 @@ const bool _perfNoShadow = bool.fromEnvironment('GD_PERF_NO_SHADOW');
 
 /// Perf-session variant (`--dart-define=GD_PERF_NO_FROST=true`): skips backdrop
 /// shader/frost filters so runs can isolate their cost.
-const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
 
 const _openInDriveWeb = 'Open in Google Drive Web';
 
@@ -1207,12 +1205,13 @@ class _VideoGridCardState extends State<VideoGridCard> {
   }
 }
 
-/// Luminous Liquid Glass circular play pill.
+/// Luminous frosted circular play pill.
 ///
-/// Uses [LiquidGlassPlayButtonBackdrop] (`shaders/liquid_glass_play_button.frag`)
-/// for convex Snell refraction, chromatic rim dispersion, adaptive luminance
-/// contrast, and Fresnel specular highlights when Impeller shader filters are
-/// ready; falls back to the layered frosted gradient pill otherwise.
+/// Painted from [GlassMedia] tokens, never from the refraction shader: a grid
+/// card runs a live backdrop lens for this one glyph otherwise, which is a
+/// full extra backdrop pass per hovered card, re-taken every frame while the
+/// grid scrolls (P1-4). The real lens stays available for a single, docked
+/// play button.
 class _FrostedPlayPill extends StatelessWidget {
   const _FrostedPlayPill({required this.inMyDrive});
 
@@ -1230,52 +1229,34 @@ class _FrostedPlayPill extends StatelessWidget {
         color: GlassMedia.onMedia,
       ),
     );
-    return ValueListenableBuilder<bool>(
-      valueListenable: LiquidGlass.playButtonReady,
-      child: glyph,
-      builder: (context, shaded, icon) {
-        if (shaded && !_perfNoFrost) {
-          return DecoratedBox(
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              boxShadow: shadows,
-            ),
-            child: SizedBox(
-              width: GlassControl.playGlyph,
-              height: GlassControl.playGlyph,
-              child: ClipOval(
-                child: LiquidGlassPlayButtonBackdrop(child: icon!),
-              ),
-            ),
-          );
-        }
-        return Container(
-          width: GlassControl.playGlyph,
-          height: GlassControl.playGlyph,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[
-                GlassMedia.highlight,
-                GlassMedia.glassMid,
-                GlassMedia.scrimSoft,
-              ],
-              stops: const <double>[0.0, 0.45, 1.0],
-            ),
-            border: Border.all(color: GlassMedia.glassRim),
-            boxShadow: shadows,
-          ),
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              color: GlassMedia.scrimSoft,
-            ),
-            child: icon,
-          ),
-        );
-      },
+    return Container(
+      width: GlassControl.playGlyph,
+      height: GlassControl.playGlyph,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            GlassMedia.highlight,
+            GlassMedia.glassMid,
+            GlassMedia.scrimSoft,
+          ],
+          stops: const <double>[0.0, 0.45, 1.0],
+        ),
+        border: Border.all(
+          color: GlassMedia.glassRim,
+          width: GlassControl.hairline,
+        ),
+        boxShadow: shadows,
+      ),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          color: GlassMedia.scrimSoft,
+        ),
+        child: glyph,
+      ),
     );
   }
 }
@@ -1413,7 +1394,7 @@ class _CardQuickActionButton extends StatelessWidget {
       tooltip: tooltip,
       borderRadius: borderRadius,
       onTap: onTap,
-      pressScale: 0.9,
+      pressScale: GlassMotion.pressScaleIcon,
       builder: (context, hovered, _) => AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.fast,
         width: GlassControl.mediaButton,
@@ -1466,7 +1447,7 @@ class _CardStarButton extends StatelessWidget {
       tooltip: starred ? 'Remove from Favorites' : 'Add to Favorites',
       borderRadius: borderRadius,
       onTap: onTap,
-      pressScale: 0.88,
+      pressScale: GlassMotion.pressScaleIcon,
       builder: (context, hovered, _) => AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.fast,
         width: GlassControl.mediaButton,

@@ -240,26 +240,43 @@ class GlassSurface extends StatelessWidget {
     GlassVariant.sidebar => GlassRadii.panel,
     GlassVariant.toolbar => GlassRadii.toolbar,
     GlassVariant.hud => GlassRadii.hud,
-    GlassVariant.popover => GlassRadii.popover,
+    GlassVariant.popover ||
+    GlassVariant.sheet ||
+    GlassVariant.inspector => GlassRadii.popover,
+  };
+
+  /// Whether [variant] may refract. The content layer is frost only.
+  static bool refracts(GlassVariant variant) => switch (variant) {
+    GlassVariant.sheet || GlassVariant.inspector => false,
+    GlassVariant.sidebar ||
+    GlassVariant.toolbar ||
+    GlassVariant.hud ||
+    GlassVariant.popover => true,
   };
 
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final borderRadius = BorderRadius.circular(radiusFor(variant));
-    return hostBridge.buildGlassSurface(
+    // A surface entering or leaving fades its content and keeps its material
+    // opaque: under an opacity the shader paints its flat tint and pops back
+    // into refraction on the last frame (P1-2).
+    final fade = GlassFadeScope.of(context);
+    final Widget content = fade.content >= 1.0
+        ? child
+        : Opacity(opacity: fade.content, child: child);
+    final Widget surface = hostBridge.buildGlassSurface(
       variant: variant,
       borderRadius: borderRadius,
       brightness: palette.brightness,
       elevated: elevated,
       child: ValueListenableBuilder<bool>(
         valueListenable: LiquidGlass.ready,
-        child: child,
+        child: content,
         // The shader lights its own rim and sets its own tint; the painted
         // frame on top would wash it white in light mode and double the rim.
         // The sidebar never takes the shader, so it keeps the frame.
-        builder: (context, shaded, content) =>
-            shaded && variant != GlassVariant.sidebar
+        builder: (context, shaded, content) => shaded && refracts(variant)
             ? content!
             : SpecularGlassFrame(
                 palette: palette,
@@ -269,6 +286,9 @@ class GlassSurface extends StatelessWidget {
               ),
       ),
     );
+    return fade.surface >= 1.0
+        ? surface
+        : Opacity(opacity: fade.surface, child: surface);
   }
 }
 
@@ -854,6 +874,9 @@ class GlassPill extends StatelessWidget {
       excludeChildSemantics: excludeChildren,
       // Icons can lift toward the cursor; text would blur.
       hoverScale: isIconOnly ? GlassMotion.iconHoverScale : 1.0,
+      pressScale: isIconOnly
+          ? GlassMotion.pressScaleIcon
+          : GlassMotion.pressScale,
       builder: (context, hovered, _) {
         hovered = hovered && !disabled;
         final Color fill;
@@ -2243,37 +2266,42 @@ class _GlassModalHostState extends State<GlassModalHost> {
           animation: animation,
           child: child,
           builder: (context, child) {
-            final t = animation.value;
+            final t = animation.value.clamp(0.0, 1.0);
             final exiting = animation.status == AnimationStatus.reverse;
-            final double opacity;
+            final reduced = MotionScope.isReduced(context);
+            final fade = reduced
+                ? (exiting
+                      ? const GlassFadeData(content: 0.0, surface: 0.0)
+                      : GlassFadeData.none)
+                : GlassFadeData.resolve(t, exiting: exiting);
             final double scale;
-            if (MotionScope.isReduced(context)) {
-              opacity = exiting ? 0.0 : 1.0;
+            if (reduced) {
               scale = 1.0;
             } else if (exiting) {
-              // t runs 1 -> 0; flipped makes the exit accelerate away.
-              final out = GlassMotion.exit.flipped.transform(t);
-              opacity = out;
-              scale = ui.lerpDouble(GlassMotion.exitScale, 1.0, out)!;
+              scale = ui.lerpDouble(GlassMotion.exitScale, 1.0, fade.content)!;
             } else {
-              opacity = GlassMotion.surfaceFade.transform(t);
               scale = ui.lerpDouble(
                 GlassMotion.enterScale,
                 1.0,
                 GlassMotion.springSoft.transform(t),
               )!;
             }
-            // GlassModalScrim reads both: only the dialog scales and fades. The
-            // barrier stays full size, so it blocks the window from the first
-            // frame, and ramps its blur, which cannot see the window from
-            // inside a fading layer and would pop in at the end.
+            // GlassModalScrim reads the scope: only the dialog scales, and its
+            // content fades through GlassFadeScope while its glass stays
+            // opaque. The barrier stays full size, so it blocks the window
+            // from the first frame, and ramps its blur, which cannot see the
+            // window from inside a fading layer and would pop in at the end.
             // A leaving modal takes no pointer or key input.
             return _ModalTransitionScope(
               scale: scale,
-              opacity: opacity.clamp(0.0, 1.0),
-              child: IgnorePointer(
-                ignoring: exiting,
-                child: ExcludeFocus(excluding: exiting, child: child!),
+              opacity: fade.content,
+              child: GlassFadeScope(
+                content: fade.content,
+                surface: fade.surface,
+                child: IgnorePointer(
+                  ignoring: exiting,
+                  child: ExcludeFocus(excluding: exiting, child: child!),
+                ),
               ),
             );
           },
@@ -2284,8 +2312,8 @@ class _GlassModalHostState extends State<GlassModalHost> {
   }
 }
 
-/// The modal transition in [GlassModalHost]: the dialog's scale, and the
-/// opacity of the dialog and its barrier.
+/// The modal transition in [GlassModalHost]: the dialog's scale, and how far
+/// in the modal is (which ramps the barrier).
 class _ModalTransitionScope extends InheritedWidget {
   const _ModalTransitionScope({
     required this.scale,
@@ -2307,6 +2335,14 @@ class _ModalTransitionScope extends InheritedWidget {
   bool updateShouldNotify(_ModalTransitionScope oldWidget) =>
       oldWidget.scale != scale || oldWidget.opacity != opacity;
 }
+
+/// The barrier's blur, built once: an identical filter shares its layer and
+/// its backdrop texture between frames.
+final ui.ImageFilter _scrimBlur = ui.ImageFilter.blur(
+  sigmaX: GlassControl.scrimBlurSigma,
+  sigmaY: GlassControl.scrimBlurSigma,
+  tileMode: ui.TileMode.clamp,
+);
 
 /// Blurred modal scrim with `BlockSemantics`, closed-loop `FocusScope`,
 /// Escape dismissal, and centered dialog content.
@@ -2353,7 +2389,6 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
   @override
   Widget build(BuildContext context) {
     final (:scale, :opacity) = _ModalTransitionScope.of(context);
-    final sigma = GlassControl.scrimBlurSigma * opacity;
     return BlockSemantics(
       // Above the scope, so Escape arrives whether the scope itself or a
       // control inside it holds focus.
@@ -2382,12 +2417,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                     onTap: widget.dismissOnBarrierTap ? widget.onDismiss : null,
                     child: ClipRect(
                       child: BackdropFilter(
-                        enabled: sigma > 0,
-                        filter: ui.ImageFilter.blur(
-                          sigmaX: sigma,
-                          sigmaY: sigma,
-                          tileMode: ui.TileMode.clamp,
-                        ),
+                        filter: _scrimBlur,
                         child: ColoredBox(
                           color: GlassMedia.scrimSoft.withValues(
                             alpha: GlassMedia.scrimSoft.a * opacity,
@@ -2397,15 +2427,15 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                     ),
                   ),
                 ),
+                // No opacity over the dialog: the glass has to stay opaque
+                // from the first frame (P1-2). Its content fades through the
+                // GlassFadeScope the host publishes above it.
                 Center(
-                  child: FadeTransition(
-                    opacity: AlwaysStoppedAnimation<double>(opacity),
-                    child: Transform.scale(
-                      scale: scale,
-                      child: Padding(
-                        padding: const EdgeInsets.all(GlassSpace.xl),
-                        child: widget.child,
-                      ),
+                  child: Transform.scale(
+                    scale: scale,
+                    child: Padding(
+                      padding: const EdgeInsets.all(GlassSpace.xl),
+                      child: widget.child,
                     ),
                   ),
                 ),
@@ -2504,28 +2534,11 @@ class _GlassSpinRefreshPillState extends State<GlassSpinRefreshPill>
     } else if (_repeating) {
       _repeating = false;
       // Smoothly complete the current revolution instead of snapping back.
-      final remaining = (1.0 - _controller.value).clamp(0.0, 1.0);
-      if (remaining > 0.02) {
-        final ms = (remaining * _oneShotDuration.inMilliseconds).round().clamp(
-          90,
-          _oneShotDuration.inMilliseconds,
-        );
-        unawaited(
-          _controller
-              .animateTo(
-                1.0,
-                duration: Duration(milliseconds: ms),
-                curve: Curves.easeOutCubic,
-              )
-              .then((_) {
-                if (mounted && !_repeating) _controller.value = 0.0;
-              }),
-        );
-      } else {
-        _controller
-          ..stop()
-          ..value = 0.0;
-      }
+      unawaited(
+        finishSpin(_controller, _oneShotDuration).then((_) {
+          if (mounted && !_repeating) _controller.value = 0.0;
+        }),
+      );
     }
   }
 
@@ -2537,7 +2550,7 @@ class _GlassSpinRefreshPillState extends State<GlassSpinRefreshPill>
             .animateTo(
               1.0,
               duration: _oneShotDuration,
-              curve: Curves.easeInOutCubic,
+              curve: GlassMotion.standard,
             )
             .then((_) {
               if (mounted && !_repeating) _controller.value = 0.0;
@@ -2558,9 +2571,13 @@ class _GlassSpinRefreshPillState extends State<GlassSpinRefreshPill>
     final iconSize = widget.chip
         ? GlassControl.chipIcon
         : GlassControl.pillIcon;
-    final spinningIcon = RotationTransition(
-      turns: _controller,
-      child: Icon(widget.icon, size: iconSize),
+    // Its own layer: the spin must not repaint the pill's gradient and glow
+    // on every frame.
+    final spinningIcon = RepaintBoundary(
+      child: RotationTransition(
+        turns: _controller,
+        child: Icon(widget.icon, size: iconSize),
+      ),
     );
     return GlassPill(
       chip: widget.chip,
@@ -2594,10 +2611,12 @@ class _GlassSpinRefreshPillState extends State<GlassSpinRefreshPill>
 }
 
 /// Tactile animated heart icon for adding and removing Favorites:
-/// - **Add (`false -> true`)**: multi-stage elastic spring pop (`0.8 -> 1.36 -> 0.93 -> 1.0`)
+/// - **Add (`false -> true`)**: a spring pop to [GlassSprings.favoritePeak]
 ///   with an expanding halo ring and 6 delicate radiating rose sparks.
-/// - **Remove (`true -> false`)**: subtle recoil shrink + slight counter-tilt
-///   (`1.0 -> 0.74 -> 1.0`) as it transitions back to the outlined heart.
+/// - **Remove (`true -> false`)**: a small recoil kick and a counter-tilt as
+///   it transitions back to the outlined heart.
+/// - **Toggled again mid-pop**: the same spring retargets, so the heart keeps
+///   the flight it is in instead of snapping to rest and restarting.
 /// - **Reduce Motion**: instant crisp swap with zero motion.
 class GlassFavoriteHeart extends StatefulWidget {
   const GlassFavoriteHeart({
@@ -2620,28 +2639,37 @@ class GlassFavoriteHeart extends StatefulWidget {
 }
 
 class _GlassFavoriteHeartState extends State<GlassFavoriteHeart>
-    with SingleTickerProviderStateMixin {
-  static const Duration _addDuration = Duration(milliseconds: 420);
-  static const Duration _removeDuration = Duration(milliseconds: 260);
-
-  late final AnimationController _controller = AnimationController(
+    with TickerProviderStateMixin {
+  /// The scale itself, on a spring, so a second toggle mid-pop retargets the
+  /// flight instead of snapping back to rest and restarting it (P2-6).
+  late final AnimationController _pop = AnimationController.unbounded(
+    value: 1.0,
     vsync: this,
-    duration: _addDuration,
   );
-  bool _animatingAdd = false;
-  bool _animatingRemove = false;
+
+  /// The halo and sparks of one add, restarted for each new one.
+  late final AnimationController _burst = AnimationController(
+    vsync: this,
+    duration: GlassMotion.surface,
+  );
+
+  /// The counter-tilt of a removal.
+  late final AnimationController _tilt = AnimationController(
+    vsync: this,
+    duration: GlassMotion.base,
+  );
+
+  void _settle() {
+    _pop.value = 1.0;
+    _burst.value = 0.0;
+    _tilt.value = 0.0;
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Reduce Motion switched on mid-pop: settle at once.
-    if (MotionScope.isReduced(context) && (_animatingAdd || _animatingRemove)) {
-      _animatingAdd = false;
-      _animatingRemove = false;
-      _controller
-        ..stop()
-        ..value = 0.0;
-    }
+    if (MotionScope.isReduced(context)) _settle();
   }
 
   @override
@@ -2649,70 +2677,34 @@ class _GlassFavoriteHeartState extends State<GlassFavoriteHeart>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.starred == widget.starred) return;
     if (MotionScope.isReduced(context)) {
-      _animatingAdd = false;
-      _animatingRemove = false;
-      _controller
-        ..stop()
-        ..value = 0.0;
+      _settle();
       return;
     }
     if (widget.starred) {
-      _animatingAdd = true;
-      _animatingRemove = false;
-      _controller.duration = _addDuration;
-      unawaited(
-        _controller.forward(from: 0.0).then((_) {
-          if (mounted) setState(() => _animatingAdd = false);
-        }),
+      unawaited(_burst.forward(from: 0.0));
+      springTo(
+        _pop,
+        1.0,
+        GlassSprings.favorite,
+        kick: GlassSprings.favoriteKick,
       );
     } else {
-      _animatingAdd = false;
-      _animatingRemove = true;
-      _controller.duration = _removeDuration;
-      unawaited(
-        _controller.forward(from: 0.0).then((_) {
-          if (mounted) setState(() => _animatingRemove = false);
-        }),
+      unawaited(_tilt.forward(from: 0.0));
+      springTo(
+        _pop,
+        1.0,
+        GlassSprings.favorite,
+        kick: -GlassSprings.favoriteKick * 0.35,
       );
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _pop.dispose();
+    _burst.dispose();
+    _tilt.dispose();
     super.dispose();
-  }
-
-  double _scaleAt(double t) {
-    if (_animatingAdd) {
-      if (t < 0.14) {
-        return ui.lerpDouble(1.0, 0.80, t / 0.14)!;
-      } else if (t < 0.48) {
-        final u = Curves.easeOutCubic.transform((t - 0.14) / 0.34);
-        return ui.lerpDouble(0.80, 1.36, u)!;
-      } else if (t < 0.76) {
-        final u = Curves.easeInOut.transform((t - 0.48) / 0.28);
-        return ui.lerpDouble(1.36, 0.93, u)!;
-      } else {
-        final u = Curves.easeOut.transform((t - 0.76) / 0.24);
-        return ui.lerpDouble(0.93, 1.0, u)!;
-      }
-    }
-    if (_animatingRemove) {
-      if (t < 0.42) {
-        final u = Curves.easeOut.transform(t / 0.42);
-        return ui.lerpDouble(1.0, 0.74, u)!;
-      } else {
-        final u = Curves.easeOutBack.transform((t - 0.42) / 0.58);
-        return ui.lerpDouble(0.74, 1.0, u)!;
-      }
-    }
-    return 1.0;
-  }
-
-  double _angleAt(double t) {
-    if (!_animatingRemove) return 0.0;
-    return -math.sin(t * math.pi) * 0.14;
   }
 
   @override
@@ -2721,22 +2713,22 @@ class _GlassFavoriteHeartState extends State<GlassFavoriteHeart>
         ? widget.activeColor
         : widget.inactiveColor;
     return AnimatedBuilder(
-      animation: _controller,
+      animation: Listenable.merge(<Listenable>[_pop, _burst, _tilt]),
       builder: (context, child) {
-        final t = _controller.value;
-        final scale = _scaleAt(t);
-        final angle = _angleAt(t);
+        final burst = _burst.value;
         return CustomPaint(
-          painter: _animatingAdd && t > 0.0 && t < 1.0
+          painter: widget.starred && burst > 0.0 && burst < 1.0
               ? _FavoriteBurstPainter(
-                  progress: t,
+                  progress: burst,
                   color: widget.burstColor,
                   iconSize: widget.size,
                 )
               : null,
           child: Transform.rotate(
-            angle: angle,
-            child: Transform.scale(scale: scale, child: child),
+            // A removal loses its angle over [GlassMotion.base]; an add has
+            // none to lose.
+            angle: -math.sin(_tilt.value * math.pi) * 0.14,
+            child: Transform.scale(scale: _pop.value, child: child),
           ),
         );
       },

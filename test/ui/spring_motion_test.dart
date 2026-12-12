@@ -82,12 +82,14 @@ void main() {
     expect(tester.hasRunningAnimations, isFalse);
   });
 
-  testWidgets('a quick click still dips and bounces back', (tester) async {
+  testWidgets('an icon-only control dips and bounces back', (tester) async {
     var taps = 0;
+    // Icon-only: labelled controls do not scale at all (macOS darkens them).
     await tester.pumpWidget(
       MaterialApp(
         home: Center(
           child: GlassPressable(
+            pressScale: GlassMotion.pressScaleIcon,
             onTap: () => taps++,
             builder: (_, _, _) => const SizedBox.square(dimension: 40),
           ),
@@ -104,15 +106,49 @@ void main() {
       if (s > high) high = s;
     }
     expect(low, lessThan(0.985), reason: 'squeeze is visible');
-    expect(high, greaterThan(1.002), reason: 'overshoots on the way back');
+    expect(
+      high,
+      greaterThan(1.0),
+      reason: 'settles from above, never from below',
+    );
+    expect(high, lessThan(1.01), reason: 'AppKit-tight: no visible bounce');
     await tester.pumpAndSettle();
     expect(_scaleOf(tester, find.byType(GlassPressable)), closeTo(1, 0.002));
+  });
+
+  testWidgets('a labelled control holds its size while pressed', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: GlassPressable(
+            onTap: () {},
+            builder: (_, _, _) => const Text('Rename'),
+          ),
+        ),
+      ),
+    );
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(GlassPressable)),
+    );
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+        _scaleOf(tester, find.byType(GlassPressable)),
+        closeTo(1.0, 1e-9),
+        reason: 'a scaled label blurs for the whole spring settle',
+      );
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('disabling a pressed control lets it back up', (tester) async {
     Widget at(VoidCallback? onTap) => MaterialApp(
       home: Center(
         child: GlassPressable(
+          pressScale: GlassMotion.pressScaleIcon,
           onTap: onTap,
           builder: (_, _, _) => const SizedBox.square(dimension: 40),
         ),
@@ -161,6 +197,7 @@ void main() {
         child: MotionScope(
           child: Center(
             child: GlassPressable(
+              pressScale: GlassMotion.pressScaleIcon,
               onTap: () {},
               builder: (_, _, _) => const SizedBox.square(dimension: 40),
             ),

@@ -997,6 +997,10 @@ class MacosHostBridge implements HostPlatformBridge {
         creationParamsCodec: const StandardMessageCodec(),
       );
 
+      // The content layer (sheets, inspectors) is frost only: no shader, no
+      // Apple material, no refraction under long text.
+      final bool frostOnly = !spec.shaderEligible;
+
       // Sidebar sits over the desktop backdrop where AppKit's NSGlassEffectView
       // refracts behind-window content directly (in Light or High Contrast
       // mode, add a clean frosted wash so text remains crisp).
@@ -1009,7 +1013,8 @@ class MacosHostBridge implements HostPlatformBridge {
         if (reduceTransparency) {
           foreground = DecoratedBox(decoration: fill);
         }
-      } else if (reduceTransparency ||
+      } else if (frostOnly ||
+          reduceTransparency ||
           variant != GlassVariant.sidebar ||
           !isDark ||
           highContrast) {
@@ -1026,7 +1031,8 @@ class MacosHostBridge implements HostPlatformBridge {
         // The sidebar keeps its wash: what shows through it is the desktop
         // behind the window, which a backdrop filter cannot sample.
         foreground =
-            reduceTransparency ||
+            frostOnly ||
+                reduceTransparency ||
                 _perfNoFrost ||
                 variant == GlassVariant.sidebar
             ? frost
@@ -1062,6 +1068,7 @@ class MacosHostBridge implements HostPlatformBridge {
       final bool shaderIsGlass =
           !reduceTransparency &&
           child != null &&
+          spec.shaderEligible &&
           variant != GlassVariant.sidebar &&
           !_perfNoFrost;
       final Widget surface = ValueListenableBuilder<bool>(
@@ -1074,7 +1081,9 @@ class MacosHostBridge implements HostPlatformBridge {
               // Kept in the same slot in both modes: the opaque path has no
               // AppKit material behind it, and shifting the content would
               // remount it.
-              if (!reduceTransparency && !(ready && shaderIsGlass))
+              if (!reduceTransparency &&
+                  !frostOnly &&
+                  !(ready && shaderIsGlass))
                 Positioned.fill(child: nativeGlass)
               else
                 const SizedBox.shrink(),

@@ -135,7 +135,7 @@ class TrashConfirmationDialog extends StatelessWidget {
             child: GlassSurface(
               key: const Key('trash_confirm_dialog'),
               hostBridge: hostBridge,
-              variant: GlassVariant.popover,
+              variant: GlassVariant.sheet,
               elevated: true,
               child: Padding(
                 padding: const EdgeInsets.all(GlassSpace.lgPlus),

@@ -23,7 +23,7 @@ enum _SettingsTab {
   final IconData icon;
 }
 
-/// Liquid Glass 4-tab Settings sheet (`GlassVariant.popover`) for Glass Drive.
+/// Liquid Glass 4-tab Settings sheet (`GlassVariant.sheet`) for Glass Drive.
 ///
 /// Exposes every [RcloneBackendSettings] parameter with inline validation,
 /// live Mac free disk space, segmented storage footprint, confirmation-gated
@@ -309,7 +309,7 @@ class SettingsSheetState extends State<SettingsSheet> {
           child: GlassSurface(
             key: const Key('settings_sheet_surface'),
             hostBridge: widget.hostBridge,
-            variant: GlassVariant.popover,
+            variant: GlassVariant.sheet,
             elevated: true,
             child: Column(
               mainAxisSize: MainAxisSize.min,
