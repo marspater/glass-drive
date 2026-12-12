@@ -233,14 +233,23 @@ void main() {
   // Every bridge subscribes to the accessibility channel on construction;
   // without a host side, dispose() throws from whichever test is running.
   const a11yChannel = EventChannel('drive_glass/accessibility');
+  // A bridge that listened to window state cancels the stream after its test
+  // has ended, so the handler stays for the whole file: removed per test, the
+  // late cancel fails whichever test runs next.
+  const windowStateChannel = EventChannel('drive_glass/window_state');
   setUp(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     _messenger.setMockStreamHandler(
       a11yChannel,
       MockStreamHandler.inline(onListen: (_, _) {}),
     );
+    _messenger.setMockStreamHandler(
+      windowStateChannel,
+      MockStreamHandler.inline(onListen: (_, _) {}),
+    );
   });
   tearDown(() => _messenger.setMockStreamHandler(a11yChannel, null));
+  tearDownAll(() => _messenger.setMockStreamHandler(windowStateChannel, null));
 
   for (final (label, asset) in <(String, String)>[
     ('shaded', LiquidGlass.shadedAsset),
