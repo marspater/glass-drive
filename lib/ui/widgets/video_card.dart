@@ -171,9 +171,12 @@ Future<void> showFileContextMenu(
       enabled: video.inMyDrive,
     ),
     const NativeMenuEntry(id: 'open_in_drive_web', title: _openInDriveWeb),
-    if (widget.onBulkRename != null && many) ...<NativeMenuEntry>[
+    if (widget.onBulkRename != null) ...<NativeMenuEntry>[
       const NativeMenuEntry.separator(),
-      NativeMenuEntry(id: 'bulk_rename', title: 'Bulk Rename ($count items)…'),
+      NativeMenuEntry(
+        id: 'bulk_rename',
+        title: many ? 'Bulk Rename ($count items)…' : 'Rename…',
+      ),
     ],
     if (widget.onMoveTo != null || widget.onTrash != null)
       const NativeMenuEntry.separator(),

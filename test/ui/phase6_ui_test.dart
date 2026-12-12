@@ -310,17 +310,21 @@ void main() {
         );
         // Wide enough that all four cards share one row beside the docked
         // details panel, so their x order shows the sort order.
-        await pumpGlassDrive(
+        final env = await pumpGlassDrive(
           tester,
           library: library,
           viewport: const Size(1800, 900),
         );
 
-        // Select Name A–Z from Sort menu.
+        // Select Name A–Z from the sort menu the host now draws natively.
+        env.host.nextContextMenuResult = 'sort:${VideoSort.nameAsc.apiKey}';
         await tester.tap(find.byKey(const Key('toolbar_sort_button')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Name A–Z').last);
-        await tester.pumpAndSettle();
+        final sortMenu = env.host.contextMenuCalls.last;
+        expect(
+          sortMenu.items.where((e) => e.checked).map((e) => e.title).toList(),
+          <String>[VideoSort.createdDesc.label],
+        );
 
         // With foldersFirst = true: Z_Folder is leftmost, then Episode 1 < 2 < 10.
         final xFld = tester
@@ -353,9 +357,8 @@ void main() {
         expect(xFldAfter, greaterThan(xEp10After));
 
         // Switch to Highest Rated extended sort -> ep10 (5 stars) is first.
+        env.host.nextContextMenuResult = 'sort:${VideoSort.ratingDesc.apiKey}';
         await tester.tap(find.byKey(const Key('toolbar_sort_button')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Highest Rated').last);
         await tester.pumpAndSettle();
         expect(library.recordedQueries.last.sort, VideoSort.ratingDesc);
         expect(

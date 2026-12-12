@@ -318,6 +318,12 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     }
   }
 
+  /// The default button: apply the chosen frame, if there is one.
+  void _submit() {
+    if (_selectedImagePath == null || _applying) return;
+    unawaited(_apply());
+  }
+
   void _selectCandidate(int index) {
     final candidate = _candidates[index];
     if (candidate.imagePath == null) {
@@ -374,6 +380,9 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+        // Return is the sheet's default button: choose the frame.
+        const SingleActivator(LogicalKeyboardKey.enter): _submit,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): _submit,
       },
       child: Focus(
         autofocus: true,

@@ -89,6 +89,18 @@ class _TabStripState extends State<TabStrip> {
     final items = <NativeMenuEntry>[
       const NativeMenuEntry(id: 'duplicate', title: 'Duplicate Tab'),
       NativeMenuEntry(
+        id: 'move_left',
+        title: 'Move Tab Left',
+        enabled: index > 0,
+        shortcut: '⌃⇧←',
+      ),
+      NativeMenuEntry(
+        id: 'move_right',
+        title: 'Move Tab Right',
+        enabled: index < tabs.length - 1,
+        shortcut: '⌃⇧→',
+      ),
+      NativeMenuEntry(
         id: 'close',
         title: 'Close Tab',
         enabled: tabs.length > 1,
@@ -110,6 +122,12 @@ class _TabStripState extends State<TabStrip> {
     switch (action) {
       case 'duplicate':
         onDuplicateTab(index);
+      case 'move_left':
+        onReorderTab(index, index - 1);
+        onSelectTab(index - 1);
+      case 'move_right':
+        onReorderTab(index, index + 1);
+        onSelectTab(index + 1);
       case 'close':
         onCloseTab(index);
       case 'reopen':

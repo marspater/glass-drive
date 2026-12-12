@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/models/drive_models.dart' show formatBytes;
+import '../../core/models/drive_models.dart' show NativeMenuEntry, formatBytes;
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
@@ -1070,6 +1070,36 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     );
   }
 
+  /// The row's own menu: the actions a duplicate copy actually has here.
+  Future<void> _showFileMenu(DuplicateFileItem file, Offset position) async {
+    final selected = _selectedForTrash.contains(file.id);
+    final eligible = _eligibleIds.contains(file.id);
+    final action = await widget.hostBridge.showNativeContextMenu(
+      position: position,
+      items: <NativeMenuEntry>[
+        NativeMenuEntry(
+          id: 'open',
+          title: 'Open',
+          enabled: widget.onOpenFile != null,
+          shortcut: '⌘O',
+        ),
+        const NativeMenuEntry.separator(),
+        NativeMenuEntry(
+          id: 'toggle_trash',
+          title: selected ? 'Deselect for Trash' : 'Select for Trash',
+          enabled: eligible,
+        ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'open':
+        widget.onOpenFile?.call(file.id);
+      case 'toggle_trash':
+        _toggleFileSelection(file.id);
+    }
+  }
+
   Widget _buildFileRow(DriveGlassPalette palette, DuplicateFileItem file) {
     final selected = _selectedForTrash.contains(file.id);
     final isKeeper = file.isRecommendedKeeper;
@@ -1077,164 +1107,171 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     return Semantics(
       label:
           '${file.name}, ${formatBytes(file.sizeBytes)}, ${isKeeper ? 'recommended keeper' : (selected ? 'selected for trash' : 'duplicate copy')}',
-      child: Container(
-        key: Key('dup_file_${file.id}'),
-        padding: const EdgeInsets.symmetric(
-          horizontal: GlassSpace.md,
-          vertical: GlassSpace.sm,
-        ),
-        decoration: BoxDecoration(
-          color: isKeeper
-              ? palette.statusGreen.withValues(alpha: 0.08)
-              : (selected ? palette.accentSoft : palette.controlSurface),
-          borderRadius: BorderRadius.circular(GlassRadii.control),
-          border: Border.all(
-            color: isKeeper
-                ? palette.statusGreen.withValues(alpha: 0.35)
-                : (selected ? palette.accentBorder : palette.hairlineBorder),
-            width: GlassControl.hairline,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onSecondaryTapDown: (details) =>
+            unawaited(_showFileMenu(file, details.globalPosition)),
+        child: Container(
+          key: Key('dup_file_${file.id}'),
+          padding: const EdgeInsets.symmetric(
+            horizontal: GlassSpace.md,
+            vertical: GlassSpace.sm,
           ),
-        ),
-        child: Row(
-          children: <Widget>[
-            GlassCheckbox(
-              key: Key('dup_select_${file.id}'),
-              value: selected,
-              tooltip: !eligible
-                  ? 'Keeper or unverified file'
-                  : selected
-                  ? 'Deselect for Trash'
-                  : 'Select to Move to Trash',
-              semanticLabel: !eligible
-                  ? '${file.name}, keeper or unverified file, cannot select for Trash'
-                  : 'Select ${file.name} to move to Trash',
-              onChanged: eligible ? (_) => _toggleFileSelection(file.id) : null,
+          decoration: BoxDecoration(
+            color: isKeeper
+                ? palette.statusGreen.withValues(alpha: 0.08)
+                : (selected ? palette.accentSoft : palette.controlSurface),
+            borderRadius: BorderRadius.circular(GlassRadii.control),
+            border: Border.all(
+              color: isKeeper
+                  ? palette.statusGreen.withValues(alpha: 0.35)
+                  : (selected ? palette.accentBorder : palette.hairlineBorder),
+              width: GlassControl.hairline,
             ),
-            const SizedBox(width: GlassSpace.smPlus),
-            Expanded(
-              // Not on the checkbox: a double-tap there would delay its tap.
-              child: GestureDetector(
-                key: Key('dup_open_${file.id}'),
-                behavior: HitTestBehavior.opaque,
-                onDoubleTap: widget.onOpenFile == null
-                    ? null
-                    : () => widget.onOpenFile!(file.id),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Wrap(
-                      spacing: GlassSpace.xsPlus,
-                      runSpacing: GlassSpace.xxs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: <Widget>[
-                        Text(
-                          file.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GlassText.bodyMedium(
-                            color: palette.textPrimary,
-                          ),
-                        ),
-                        if (isKeeper)
-                          Container(
-                            key: Key('dup_keeper_badge_${file.id}'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: GlassSpace.xsPlus,
-                              vertical: GlassSpace.xxs,
-                            ),
-                            decoration: BoxDecoration(
-                              color: palette.statusGreen.withValues(
-                                alpha: 0.18,
-                              ),
-                              borderRadius: BorderRadius.circular(
-                                GlassRadii.pill,
-                              ),
-                            ),
-                            child: Text(
-                              file.keeperReason != null &&
-                                      file.keeperReason!.isNotEmpty
-                                  ? 'Keep · ${file.keeperReason}'
-                                  : 'Recommended Keeper',
-                              style: GlassText.micro(
-                                color: palette.statusGreen,
-                              ),
+          ),
+          child: Row(
+            children: <Widget>[
+              GlassCheckbox(
+                key: Key('dup_select_${file.id}'),
+                value: selected,
+                tooltip: !eligible
+                    ? 'Keeper or unverified file'
+                    : selected
+                    ? 'Deselect for Trash'
+                    : 'Select to Move to Trash',
+                semanticLabel: !eligible
+                    ? '${file.name}, keeper or unverified file, cannot select for Trash'
+                    : 'Select ${file.name} to move to Trash',
+                onChanged: eligible
+                    ? (_) => _toggleFileSelection(file.id)
+                    : null,
+              ),
+              const SizedBox(width: GlassSpace.smPlus),
+              Expanded(
+                // Not on the checkbox: a double-tap there would delay its tap.
+                child: GestureDetector(
+                  key: Key('dup_open_${file.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onDoubleTap: widget.onOpenFile == null
+                      ? null
+                      : () => widget.onOpenFile!(file.id),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Wrap(
+                        spacing: GlassSpace.xsPlus,
+                        runSpacing: GlassSpace.xxs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          Text(
+                            file.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GlassText.bodyMedium(
+                              color: palette.textPrimary,
                             ),
                           ),
-                      ],
-                    ),
-                    const SizedBox(height: GlassSpace.xxs),
-                    Text(
-                      <String>[
-                        if (file.relPath.isNotEmpty)
-                          parentFolderLabel(file.relPath),
-                        formatBytes(file.sizeBytes),
-                        if (file.modifiedTime.isNotEmpty)
-                          formatIsoDate(file.modifiedTime),
-                        if (file.resolutionLabel.isNotEmpty)
-                          file.resolutionLabel,
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GlassText.caption(
-                        color: palette.textSecondary,
-                        tabular: true,
+                          if (isKeeper)
+                            Container(
+                              key: Key('dup_keeper_badge_${file.id}'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: GlassSpace.xsPlus,
+                                vertical: GlassSpace.xxs,
+                              ),
+                              decoration: BoxDecoration(
+                                color: palette.statusGreen.withValues(
+                                  alpha: 0.18,
+                                ),
+                                borderRadius: BorderRadius.circular(
+                                  GlassRadii.pill,
+                                ),
+                              ),
+                              child: Text(
+                                file.keeperReason != null &&
+                                        file.keeperReason!.isNotEmpty
+                                    ? 'Keep · ${file.keeperReason}'
+                                    : 'Recommended Keeper',
+                                style: GlassText.micro(
+                                  color: palette.statusGreen,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
+                      const SizedBox(height: GlassSpace.xxs),
+                      Text(
+                        <String>[
+                          if (file.relPath.isNotEmpty)
+                            parentFolderLabel(file.relPath),
+                          formatBytes(file.sizeBytes),
+                          if (file.modifiedTime.isNotEmpty)
+                            formatIsoDate(file.modifiedTime),
+                          if (file.resolutionLabel.isNotEmpty)
+                            file.resolutionLabel,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GlassText.caption(
+                          color: palette.textSecondary,
+                          tabular: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (file.shared)
+                Padding(
+                  padding: const EdgeInsets.only(left: GlassSpace.xs),
+                  child: Tooltip(
+                    message: 'Shared',
+                    child: Icon(
+                      Icons.people_alt_rounded,
+                      size: 14,
+                      color: palette.textSecondary,
                     ),
-                  ],
-                ),
-              ),
-            ),
-            if (file.shared)
-              Padding(
-                padding: const EdgeInsets.only(left: GlassSpace.xs),
-                child: Tooltip(
-                  message: 'Shared',
-                  child: Icon(
-                    Icons.people_alt_rounded,
-                    size: 14,
-                    color: palette.textSecondary,
                   ),
                 ),
-              ),
-            if (file.starred)
-              Padding(
-                padding: const EdgeInsets.only(left: GlassSpace.xs),
-                child: Tooltip(
-                  message: 'Starred',
-                  child: Icon(
-                    Icons.star_rounded,
-                    size: 14,
-                    color: palette.statusAmber,
+              if (file.starred)
+                Padding(
+                  padding: const EdgeInsets.only(left: GlassSpace.xs),
+                  child: Tooltip(
+                    message: 'Starred',
+                    child: Icon(
+                      Icons.star_rounded,
+                      size: 14,
+                      color: palette.statusAmber,
+                    ),
                   ),
                 ),
-              ),
-            if (file.tagged)
-              Padding(
-                padding: const EdgeInsets.only(left: GlassSpace.xs),
-                child: Tooltip(
-                  message: 'Tagged',
-                  child: Icon(
-                    Icons.label_rounded,
-                    size: 14,
-                    color: palette.accentText,
+              if (file.tagged)
+                Padding(
+                  padding: const EdgeInsets.only(left: GlassSpace.xs),
+                  child: Tooltip(
+                    message: 'Tagged',
+                    child: Icon(
+                      Icons.label_rounded,
+                      size: 14,
+                      color: palette.accentText,
+                    ),
                   ),
                 ),
-              ),
-            if (widget.onOpenFile != null)
-              Padding(
-                padding: const EdgeInsets.only(left: GlassSpace.xs),
-                child: GlassPill(
-                  key: Key('dup_open_btn_${file.id}'),
-                  chip: true,
-                  borderless: true,
-                  action: true,
-                  icon: Icons.open_in_new_rounded,
-                  tooltip: 'Open ${file.name}',
-                  semanticLabel: 'Open ${file.name}',
-                  onTap: () => widget.onOpenFile!(file.id),
+              if (widget.onOpenFile != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: GlassSpace.xs),
+                  child: GlassPill(
+                    key: Key('dup_open_btn_${file.id}'),
+                    chip: true,
+                    borderless: true,
+                    action: true,
+                    icon: Icons.open_in_new_rounded,
+                    tooltip: 'Open ${file.name}',
+                    semanticLabel: 'Open ${file.name}',
+                    onTap: () => widget.onOpenFile!(file.id),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

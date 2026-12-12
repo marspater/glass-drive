@@ -4,6 +4,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import 'native_menu_trigger.dart';
 
 enum ShareRole {
   viewer('Viewer'),
@@ -101,59 +102,43 @@ class _ShareSheetState extends State<ShareSheet> {
   }
 
   Widget _rolePicker(Key key, ShareRole value, ValueChanged<ShareRole> pick) =>
-      Semantics(
-        button: true,
-        label: 'Share role: ${value.label}',
-        child: PopupMenuButton<ShareRole>(
-          key: key,
-          tooltip: 'Role',
-          borderRadius: BorderRadius.circular(GlassRadii.pill),
-          onSelected: pick,
-          itemBuilder: (context) {
-            final palette = DriveGlassPalette.of(context);
-            return <PopupMenuEntry<ShareRole>>[
-              for (final r in ShareRole.values)
-                PopupMenuItem<ShareRole>(
-                  value: r,
-                  height: GlassControl.height,
-                  child: Row(
-                    children: <Widget>[
-                      SizedBox(
-                        width: GlassSpace.lgPlus,
-                        child: r == value
-                            ? Icon(
-                                Icons.check_rounded,
-                                size: 14,
-                                color: palette.accent,
-                              )
-                            : null,
-                      ),
-                      Text(
-                        r.label,
-                        style: GlassText.body(color: palette.textPrimary),
-                      ),
-                    ],
-                  ),
-                ),
-            ];
-          },
-          child: GlassPill(
-            chip: true,
-            staticLabel: true,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Builder(
-                  builder: (context) => Text(
-                    value.label,
-                    style: GlassText.body(
-                      color: DriveGlassPalette.of(context).textPrimary,
-                    ),
-                  ),
-                ),
-                const Icon(Icons.keyboard_arrow_down_rounded),
-              ],
+      NativeMenuTrigger(
+        key: key,
+        hostBridge: widget.hostBridge,
+        semanticLabel: 'Share role: ${value.label}',
+        semanticHint: 'Opens the role menu',
+        tooltip: 'Role',
+        items: <NativeMenuEntry>[
+          for (final role in ShareRole.values)
+            NativeMenuEntry(
+              id: role.name,
+              title: role.label,
+              checked: role == value,
             ),
+        ],
+        onSelected: (id) {
+          final picked = ShareRole.values
+              .where((r) => r.name == id)
+              .firstOrNull;
+          if (picked != null) pick(picked);
+        },
+        child: GlassPill(
+          chip: true,
+          focusable: false,
+          staticLabel: true,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Builder(
+                builder: (context) => Text(
+                  value.label,
+                  style: GlassText.body(
+                    color: DriveGlassPalette.of(context).textPrimary,
+                  ),
+                ),
+              ),
+              const Icon(Icons.keyboard_arrow_down_rounded),
+            ],
           ),
         ),
       );

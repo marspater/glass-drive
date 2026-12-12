@@ -388,6 +388,9 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                             key: const Key('smart_folder_name_field'),
                             controller: _nameController,
                             autofocus: !isEditing,
+                            onSubmitted: (_) {
+                              if (!_saving) unawaited(_handleSave());
+                            },
                             style: GlassText.body(color: palette.textPrimary),
                             cursorColor: palette.accent,
                             decoration: InputDecoration(

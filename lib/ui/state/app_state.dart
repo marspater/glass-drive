@@ -801,6 +801,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_persistTabsSession());
   }
 
+  /// Moves the active tab [delta] places along the strip (-1 left, +1 right).
+  void moveActiveTab(int delta) {
+    final from = activeTabIndex;
+    if (from < 0 || delta == 0) return;
+    final to = from + delta;
+    if (to < 0 || to >= _browsers.length) return;
+    reorderTab(from, to);
+  }
+
   void reopenClosedTab() {
     if (_closedTabs.isEmpty) return;
     final restored = _closedTabs.removeLast();
@@ -5032,22 +5041,37 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         onAction: onAction,
       ),
     );
-    while (_toasts.length > 3) {
-      final removed = _toasts.removeAt(0);
-      _toastTimers.remove(removed.id)?.cancel();
+    // Failures stay until they are read: they are the only report of a failed
+    // trash, rename, star or tag write, and they are never evicted silently.
+    if (resolved != ToastSeverity.error) {
+      var evictable = _toasts.where((t) => !t.isError).length;
+      while (evictable > 3) {
+        final removed = _toasts.indexWhere((t) => !t.isError);
+        if (removed < 0) break;
+        _toastTimers.remove(_toasts.removeAt(removed).id)?.cancel();
+        evictable--;
+      }
+      _toastTimers[id] = Timer(
+        Duration(milliseconds: onAction == null ? 3400 : 6000),
+        () {
+          if (_disposed) return;
+          _toastTimers.remove(id);
+          _toasts.removeWhere((t) => t.id == id);
+          if (_undoToastId == id) _undoToastId = null;
+          _publishToasts();
+        },
+      );
     }
-    _toastTimers[id] = Timer(
-      Duration(milliseconds: onAction == null ? 3400 : 6000),
-      () {
-        if (_disposed) return;
-        _toastTimers.remove(id);
-        _toasts.removeWhere((t) => t.id == id);
-        if (_undoToastId == id) _undoToastId = null;
-        _publishToasts();
-      },
-    );
     _publishToasts();
     return id;
+  }
+
+  /// Clears the persistent failure toasts — the Task panel's Issues list
+  /// asks for this when the user has read them.
+  void dismissIssues() {
+    for (final toast in _toasts.where((t) => t.isError).toList()) {
+      dismissToast(toast.id);
+    }
   }
 
   void dismissToast(int id) {

@@ -423,6 +423,7 @@ class _CommandPaletteRow extends StatelessWidget {
       CommandCategory.go => Icons.explore_outlined,
       CommandCategory.library => Icons.video_library_outlined,
       CommandCategory.window => Icons.tab_rounded,
+      CommandCategory.help => Icons.help_outline_rounded,
     };
   }
 

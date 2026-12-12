@@ -10,6 +10,7 @@ import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import 'native_menu_trigger.dart';
 
 /// Floating Liquid Glass top toolbar (`GlassVariant.toolbar`).
 ///
@@ -209,6 +210,7 @@ class GlassToolbar extends StatelessWidget {
                         if (maxWidth >= 380) ...<Widget>[
                           SizedBox(width: gap),
                           _SortDropdownButton(
+                            hostBridge: hostBridge,
                             currentSort: controller.query.sort,
                             foldersFirst: controller.foldersFirst,
                             compact: ultraCompact || compact,
@@ -572,8 +574,9 @@ class _SearchPillState extends State<_SearchPill> {
   }
 }
 
-class _SortDropdownButton extends StatefulWidget {
+class _SortDropdownButton extends StatelessWidget {
   const _SortDropdownButton({
+    required this.hostBridge,
     required this.currentSort,
     required this.foldersFirst,
     required this.compact,
@@ -582,6 +585,9 @@ class _SortDropdownButton extends StatefulWidget {
     required this.onToggleFoldersFirst,
   });
 
+  static const String _foldersFirstAction = 'folders_first';
+
+  final HostPlatformBridge hostBridge;
   final VideoSort currentSort;
   final bool foldersFirst;
   final bool compact;
@@ -590,130 +596,68 @@ class _SortDropdownButton extends StatefulWidget {
   final VoidCallback onToggleFoldersFirst;
 
   @override
-  State<_SortDropdownButton> createState() => _SortDropdownButtonState();
-}
-
-class _SortDropdownButtonState extends State<_SortDropdownButton> {
-  static const String _foldersFirstAction = '__folders_first__';
-
-  @override
   Widget build(BuildContext context) {
-    final palette = widget.palette;
-    return Semantics(
-      button: true,
-      label: 'Sort by ${widget.currentSort.label}',
-      hint: 'Opens sort order menu',
-      child: PopupMenuButton<Object>(
-        key: const Key('toolbar_sort_button'),
-        tooltip: 'Sort files',
-        borderRadius: BorderRadius.circular(GlassRadii.pill),
-        onSelected: (value) {
-          if (value == _foldersFirstAction) {
-            widget.onToggleFoldersFirst();
-          } else if (value is VideoSort) {
-            widget.onSelected(value);
-          }
-        },
-        position: PopupMenuPosition.under,
-        offset: const Offset(0, GlassSpace.xsPlus),
-        itemBuilder: (context) => <PopupMenuEntry<Object>>[
-          ...VideoSort.values.map(
-            (option) => PopupMenuItem<Object>(
-              value: option,
-              height: GlassControl.height,
-              child: Row(
-                children: <Widget>[
-                  SizedBox(
-                    width: GlassControl.menuCheckColumn,
-                    child: option == widget.currentSort
-                        ? Icon(
-                            Icons.check_rounded,
-                            size: GlassControl.iconSmall,
-                            color: palette.accentText,
-                          )
-                        : null,
-                  ),
-                  Flexible(
-                    child: Text(
-                      option.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GlassText.body(
-                        weight: option == widget.currentSort
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        color: palette.textPrimary,
-                      ),
-                    ),
-                  ),
-                ],
+    return NativeMenuTrigger(
+      key: const Key('toolbar_sort_button'),
+      hostBridge: hostBridge,
+      semanticLabel: 'Sort by ${currentSort.label}',
+      semanticHint: 'Opens sort order menu',
+      tooltip: 'Sort files',
+      items: <NativeMenuEntry>[
+        for (final option in VideoSort.values)
+          NativeMenuEntry(
+            id: 'sort:${option.apiKey}',
+            title: option.label,
+            checked: option == currentSort,
+          ),
+        const NativeMenuEntry.separator(),
+        NativeMenuEntry(
+          id: _foldersFirstAction,
+          title: 'Keep Folders First',
+          checked: foldersFirst,
+        ),
+      ],
+      onSelected: (id) {
+        if (id == _foldersFirstAction) {
+          onToggleFoldersFirst();
+          return;
+        }
+        if (!id.startsWith('sort:')) return;
+        final key = id.substring('sort:'.length);
+        final picked = VideoSort.values
+            .where((s) => s.apiKey == key)
+            .firstOrNull;
+        if (picked != null) onSelected(picked);
+      },
+      child: GlassPill(
+        focusable: false,
+        staticLabel: true,
+        child: ExcludeSemantics(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                Icons.swap_vert_rounded,
+                size: GlassControl.iconSmall,
+                color: palette.textSecondary,
               ),
-            ),
-          ),
-          const PopupMenuDivider(height: GlassSpace.sm),
-          PopupMenuItem<Object>(
-            key: const Key('toolbar_folders_first_menu_item'),
-            value: _foldersFirstAction,
-            height: GlassControl.height,
-            child: Row(
-              children: <Widget>[
-                SizedBox(
-                  width: GlassControl.menuCheckColumn,
-                  child: widget.foldersFirst
-                      ? Icon(
-                          Icons.check_rounded,
-                          size: GlassControl.iconSmall,
-                          color: palette.accentText,
-                        )
-                      : null,
-                ),
-                Flexible(
-                  child: Text(
-                    'Keep Folders First',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GlassText.body(
-                      weight: widget.foldersFirst
-                          ? FontWeight.w600
-                          : FontWeight.w400,
-                      color: palette.textPrimary,
-                    ),
+              if (!compact) ...<Widget>[
+                const SizedBox(width: GlassSpace.xsPlus),
+                Text(
+                  currentSort.label,
+                  style: GlassText.callout(
+                    weight: FontWeight.w500,
+                    color: palette.textPrimary,
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
-        child: GlassPill(
-          focusable: false,
-          staticLabel: true,
-          child: ExcludeSemantics(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(
-                  Icons.swap_vert_rounded,
-                  size: GlassControl.iconSmall,
-                  color: palette.textSecondary,
-                ),
-                if (!widget.compact) ...<Widget>[
-                  const SizedBox(width: GlassSpace.xsPlus),
-                  Text(
-                    widget.currentSort.label,
-                    style: GlassText.callout(
-                      weight: FontWeight.w500,
-                      color: palette.textPrimary,
-                    ),
-                  ),
-                ],
-                const SizedBox(width: GlassSpace.xs),
-                Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  size: GlassControl.iconSmall,
-                  color: palette.textTertiary,
-                ),
-              ],
-            ),
+              const SizedBox(width: GlassSpace.xs),
+              Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: GlassControl.iconSmall,
+                color: palette.textTertiary,
+              ),
+            ],
           ),
         ),
       ),
@@ -738,9 +682,9 @@ class _ThumbnailSizeSlider extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       container: true,
-      label: 'Thumbnail size',
+      label: 'Thumbnail size slider',
       child: Tooltip(
-        message: 'Thumbnail size (${value.round()}px)',
+        message: 'Thumbnail size (${value.round()} pt)',
         child: Container(
           constraints: const BoxConstraints(minHeight: GlassControl.height),
           padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
@@ -764,18 +708,16 @@ class _ThumbnailSizeSlider extends StatelessWidget {
               ),
               SizedBox(
                 width: width,
-                child: Slider(
+                child: GlassSlider(
                   key: const Key('toolbar_size_slider'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: GlassSpace.sm,
-                  ),
+                  semanticLabel: 'Thumbnail size',
                   min: GalleryController.minCardWidth,
                   max: GalleryController.maxCardWidth,
                   value: value.clamp(
                     GalleryController.minCardWidth,
                     GalleryController.maxCardWidth,
                   ),
-                  semanticFormatterCallback: (v) => '${v.round()} pixels',
+                  semanticFormatterCallback: (v) => '${v.round()} points',
                   onChanged: onChanged,
                 ),
               ),

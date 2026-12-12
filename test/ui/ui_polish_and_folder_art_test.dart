@@ -208,9 +208,12 @@ void main() {
   testWidgets('a filter chip shows an opaque ring under keyboard focus', (
     tester,
   ) async {
+    final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
     await tester.pumpWidget(
       wrap(
         MainPaneHeader(
+          hostBridge: host,
           breadcrumb: const <BreadcrumbSegment>[BreadcrumbSegment('Films')],
           title: 'Films',
           itemCount: 3,

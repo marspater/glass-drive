@@ -53,11 +53,35 @@ class _MoveToSheetState extends State<MoveToSheet> {
   String? _focusedId;
 
   @override
+  void initState() {
+    super.initState();
+    // The arrows and Return belong to the tree from the first frame, so the
+    // sheet opens with a row focused instead of waiting for a click.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final start = _sharedParentId ?? widget.root.id;
+      final visible = _visibleEntries();
+      if (visible.any((e) => e.node.id == start)) {
+        _focusEntry(start, towardStart: true);
+      } else if (visible.isNotEmpty) {
+        _focusEntry(visible.first.node.id, towardStart: true);
+      }
+    });
+  }
+
+  @override
   void dispose() {
     for (final node in _focusNodes.values) {
       node.dispose();
     }
     super.dispose();
+  }
+
+  /// The default button: move into the picked folder.
+  void _confirm() {
+    final picked = _picked;
+    if (picked == null) return;
+    widget.onMove(picked);
   }
 
   String? get _sharedParentId =>
@@ -312,6 +336,9 @@ class _MoveToSheetState extends State<MoveToSheet> {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): widget.onCancel,
+        // Return moves into the picked folder: the sheet's default button.
+        const SingleActivator(LogicalKeyboardKey.enter): _confirm,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): _confirm,
         const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
             _moveFocusBy(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () =>

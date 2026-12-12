@@ -11,8 +11,8 @@ import '../utils/formatters.dart';
 import 'file_artwork.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
-import 'main_pane_header.dart' show PopupTriggerFocusRing;
 import 'motion_scope.dart';
+import 'native_menu_trigger.dart';
 import 'thumbnail_image.dart';
 
 /// Collapsible, resizable right-side Liquid Glass Preview & Organize Panel.
@@ -351,44 +351,30 @@ class _PreviewPanelState extends State<PreviewPanel> {
               onTap: () => unawaited(controller.openFile(file)),
             ),
             if (!_loadingOpenWith && _openWithApps.isNotEmpty)
-              PopupTriggerFocusRing(
-                child: PopupMenuButton<OpenWithApp>(
-                  key: const Key('preview_open_with_button'),
-                  tooltip: 'Open With',
-                  borderRadius: BorderRadius.circular(GlassRadii.pill),
-                  onSelected: (app) =>
-                      unawaited(controller.openWithApp(file, app.path)),
-                  itemBuilder: (context) => _openWithApps
-                      .map(
-                        (app) => PopupMenuItem<OpenWithApp>(
-                          value: app,
-                          height: GlassControl.height,
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: Text(
-                                  app.isDefault
-                                      ? '${app.name} (Default)'
-                                      : app.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: GlassText.body(
-                                    color: palette.textPrimary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                      .toList(growable: false),
-                  child: const GlassPill(
-                    chip: true,
-                    focusable: false,
-                    staticLabel: true,
-                    icon: Icons.apps_rounded,
-                    label: 'Open With',
-                  ),
+              NativeMenuTrigger(
+                key: const Key('preview_open_with_button'),
+                hostBridge: widget.hostBridge,
+                semanticLabel: 'Open With',
+                semanticHint: 'Opens the application list',
+                tooltip: 'Open With',
+                // The host builds the application list, with its icons.
+                items: const <NativeMenuEntry>[
+                  NativeMenuEntry(id: 'open_with', title: 'Open With'),
+                ],
+                openWithApps: _openWithApps,
+                onSelected: (id) {
+                  if (!id.startsWith('openWith:')) return;
+                  final path = id.substring('openWith:'.length);
+                  if (path.isNotEmpty) {
+                    unawaited(controller.openWithApp(file, path));
+                  }
+                },
+                child: const GlassPill(
+                  chip: true,
+                  focusable: false,
+                  staticLabel: true,
+                  icon: Icons.apps_rounded,
+                  label: 'Open With',
                 ),
               ),
           ],
