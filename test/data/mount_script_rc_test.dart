@@ -2,6 +2,7 @@
 @TestOn('mac-os')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -696,11 +697,23 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
 
     int starts() => log.readAsLinesSync().where((l) => l == 'kickstart').length;
 
+    // The property is the join, not a delay: two opens and a restart share one
+    // launch, and an open waits for the mount to appear instead of giving up
+    // on a deadline of its own. A fixed sleep here only raced that wait, so
+    // the mount is made ready as soon as the join is observed.
     test('is joined by Mount, and a later Restart still restarts', () async {
       final opens = [c.ensureMounted(), c.ensureMounted()];
       final mount = c.startOrRestartMount();
-      // Past the 6 s a file open used to wait.
-      await Future<void>.delayed(const Duration(seconds: 7));
+      var opensDone = false;
+      unawaited(
+        Future.wait(opens).then((_) {
+          opensDone = true;
+        }),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(starts(), 1);
+      expect(opensDone, isFalse, reason: 'nothing is mounted yet');
+
       marker.writeAsStringSync('');
       expect(await Future.wait(opens), [true, true]);
       final status = await mount;
