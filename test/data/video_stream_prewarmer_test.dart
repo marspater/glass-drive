@@ -50,6 +50,9 @@ DriveFile _video(String id, String relPath, {int size = 1024 * 1024}) =>
 DriveFile _file(String id, String relPath, String mime, int size) =>
     _video(id, relPath, size: size).copyWith(mimeType: mime);
 
+const _png = 'a.png';
+const _jpg = 'a.jpg';
+
 void main() {
   group('classifyMediaHeader', () {
     test('detects faststart MP4 when moov precedes mdat', () {
@@ -432,20 +435,20 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 30));
       }
 
-      await select(_file('i', 'a.jpg', 'image/jpeg', imagePrewarmMaxBytes));
-      expect(calls, <String>['a.jpg']);
+      await select(_file('i', _jpg, 'image/jpeg', imagePrewarmMaxBytes));
+      expect(calls, <String>[_jpg]);
       await select(
         _file('j', 'big.jpg', 'image/jpeg', imagePrewarmMaxBytes + 1),
       );
       await select(_file('d', 'doc.pdf', 'application/pdf', 1024));
-      expect(calls, <String>['a.jpg']);
+      expect(calls, <String>[_jpg]);
     });
 
     test('prewarmImagePathSync reads the whole picture', () async {
       final dir = await Directory.systemTemp.createTemp('glass_prewarm_img_');
       addTearDown(() => dir.delete(recursive: true));
-      await File('${dir.path}/a.png').writeAsBytes(Uint8List(2500000));
-      final outcome = prewarmImagePathSync(dir.path, 'a.png');
+      await File('${dir.path}/$_png').writeAsBytes(Uint8List(2500000));
+      final outcome = prewarmImagePathSync(dir.path, _png);
       expect(outcome.warmed, isTrue);
       expect(outcome.bytesRead, 2500000);
     });
@@ -453,8 +456,8 @@ void main() {
     test('prewarmImagePathSync skips a file that grew past the cap', () async {
       final dir = await Directory.systemTemp.createTemp('glass_prewarm_img_');
       addTearDown(() => dir.delete(recursive: true));
-      await File('${dir.path}/a.png').writeAsBytes(Uint8List(4096));
-      final outcome = prewarmImagePathSync(dir.path, 'a.png', maxBytes: 4095);
+      await File('${dir.path}/$_png').writeAsBytes(Uint8List(4096));
+      final outcome = prewarmImagePathSync(dir.path, _png, maxBytes: 4095);
       expect(outcome.warmed, isFalse);
       expect(outcome.bytesRead, 0);
     });
@@ -462,32 +465,32 @@ void main() {
     test('warmParentDirSync reports whether the listing succeeded', () async {
       final dir = await Directory.systemTemp.createTemp('glass_prewarm_dir_');
       addTearDown(() => dir.delete(recursive: true));
-      await File('${dir.path}/a.png').writeAsBytes(Uint8List(1));
-      expect(warmParentDirSync(dir.path, 'a.png'), isTrue);
-      expect(warmParentDirSync(dir.path, 'gone/a.png'), isFalse);
+      await File('${dir.path}/$_png').writeAsBytes(Uint8List(1));
+      expect(warmParentDirSync(dir.path, _png), isTrue);
+      expect(warmParentDirSync(dir.path, 'gone/$_png'), isFalse);
     });
 
     test('warmParentDirSync reports a folder it cannot list', () async {
       final dir = await Directory.systemTemp.createTemp('glass_prewarm_dir_');
       final sub = Directory('${dir.path}/locked')..createSync();
-      File('${sub.path}/a.png').writeAsBytesSync(Uint8List(1));
+      File('${sub.path}/$_png').writeAsBytesSync(Uint8List(1));
       // Search but no read: the file resolves, the listing fails.
       await Process.run('chmod', ['311', sub.path]);
       addTearDown(() async {
         await Process.run('chmod', ['755', sub.path]);
         await dir.delete(recursive: true);
       });
-      expect(warmParentDirSync(dir.path, 'locked/a.png'), isFalse);
+      expect(warmParentDirSync(dir.path, 'locked/$_png'), isFalse);
     });
 
     test('prewarmSync warms by kind', () async {
       final dir = await Directory.systemTemp.createTemp('glass_prewarm_kind_');
       addTearDown(() => dir.delete(recursive: true));
-      await File('${dir.path}/a.png').writeAsBytes(Uint8List(3000));
+      await File('${dir.path}/$_png').writeAsBytes(Uint8List(3000));
       await File('${dir.path}/b.mp4').writeAsBytes(Uint8List(100));
       await File('${dir.path}/c.pdf').writeAsBytes(Uint8List(1));
 
-      final image = prewarmSync(dir.path, 'a.png', PrewarmKind.image);
+      final image = prewarmSync(dir.path, _png, PrewarmKind.image);
       expect(image.warmed, isTrue);
       expect(image.bytesRead, 3000);
 

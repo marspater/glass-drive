@@ -276,11 +276,12 @@ class VideoStreamPrewarmer {
     final key = '${video.id}:${video.modifiedTime}:${video.size}';
     if (_warmedKeys.contains(key)) return;
 
-    final kind = video.isVideo
-        ? PrewarmKind.video
-        : (video.isImage && video.size <= imagePrewarmMaxBytes
-              ? PrewarmKind.image
-              : PrewarmKind.directory);
+    final kind = switch (video) {
+      _ when video.isVideo => PrewarmKind.video,
+      _ when video.isImage && video.size <= imagePrewarmMaxBytes =>
+        PrewarmKind.image,
+      _ => PrewarmKind.directory,
+    };
     _debounceTimer = Timer(debounce, () {
       if (_disposed) return;
       _enqueue(
