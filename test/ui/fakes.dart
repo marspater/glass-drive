@@ -218,12 +218,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<bool> openInIina(String filePath) async {
-    openedInIinaPaths.add(filePath);
-    return true;
-  }
-
-  @override
   Future<bool> openInPlayer(
     String filePath, {
     String? playerAppPath,
@@ -344,18 +338,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   Future<List<String>> readFilesFromPasteboard() async {
     pasteCalls++;
     return List<String>.of(pasteboardFiles);
-  }
-
-  @override
-  Future<List<String>> pickFilesForUpload({
-    bool allowDirectories = false,
-    bool allowMultiple = true,
-  }) async {
-    uploadPickerCalls.add((
-      allowDirectories: allowDirectories,
-      allowMultiple: allowMultiple,
-    ));
-    return List<String>.of(uploadPickerFiles);
   }
 
   @override

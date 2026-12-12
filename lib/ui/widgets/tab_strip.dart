@@ -52,9 +52,24 @@ class TabStrip extends StatefulWidget {
 class _TabStripState extends State<TabStrip> {
   final Map<String, FocusNode> _tabFocusNodes = <String, FocusNode>{};
 
+  /// Tab ids in the order live reorders have left them since the last build.
+  /// Pointer events can outrun the rebuild, so a second reorder is worked out
+  /// from this, not from positions the first one already changed.
+  List<String>? _liveOrder;
+
+  void _moveDraggedOver(String draggedId, String targetId) {
+    final order = _liveOrder ??= <String>[for (final tab in tabs) tab.id];
+    final from = order.indexOf(draggedId);
+    final to = order.indexOf(targetId);
+    if (from < 0 || to < 0 || from == to) return;
+    order.insert(to, order.removeAt(from));
+    onReorderTab(from, to);
+  }
+
   @override
   void didUpdateWidget(covariant TabStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _liveOrder = null;
     final ids = widget.tabs.map((tab) => tab.id).toSet();
     for (final id in _tabFocusNodes.keys.toList()) {
       if (!ids.contains(id)) _tabFocusNodes.remove(id)?.dispose();
@@ -155,10 +170,13 @@ class _TabStripState extends State<TabStrip> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: TabStrip.height),
               child: Padding(
-                // No vertical padding: the selected pill runs flush to the
-                // bar's own edges and reads as part of it.
-                padding: const EdgeInsets.symmetric(
-                  horizontal: GlassSpace.xsPlus,
+                // A tab is a slice of the bar: full height, with a small
+                // horizontal inset so its corner nests into the bar's corner.
+                padding: const EdgeInsets.fromLTRB(
+                  GlassControl.tabInset,
+                  GlassControl.tabInsetVertical,
+                  GlassControl.tabInset,
+                  GlassControl.tabInsetVertical,
                 ),
                 child: Row(
                   children: <Widget>[
@@ -193,16 +211,17 @@ class _TabStripState extends State<TabStrip> {
                                   _selectAndFocus(end ? tabs.length - 1 : 0);
                                 },
                                 onClose: () => onCloseTab(i),
-                                onReorderFrom: (fromIndex) {
-                                  if (fromIndex != i) {
-                                    onReorderTab(fromIndex, i);
-                                  }
-                                },
+                                // Live, as browsers do it: the dragged tab
+                                // takes this tab's place the moment it is
+                                // dragged over it, so the strip shows where
+                                // it will land before the button is released.
+                                onDraggedOver: (draggedId) =>
+                                    _moveDraggedOver(draggedId, tabs[i].id),
                                 onSecondaryTap: (pos) =>
                                     unawaited(_showTabContextMenu(pos, i)),
                               ),
                               if (i < tabs.length - 1)
-                                const SizedBox(width: GlassSpace.xs),
+                                const SizedBox(width: GlassControl.tabInset),
                             ],
                           ],
                         ),
@@ -270,7 +289,7 @@ class _DraggableTabPill extends StatefulWidget {
     required this.onSelectAdjacent,
     required this.onSelectBoundary,
     required this.onClose,
-    required this.onReorderFrom,
+    required this.onDraggedOver,
     required this.onSecondaryTap,
   });
 
@@ -285,7 +304,7 @@ class _DraggableTabPill extends StatefulWidget {
   final ValueChanged<int> onSelectAdjacent;
   final ValueChanged<bool> onSelectBoundary;
   final VoidCallback onClose;
-  final ValueChanged<int> onReorderFrom;
+  final ValueChanged<String> onDraggedOver;
   final ValueChanged<Offset> onSecondaryTap;
 
   @override
@@ -296,7 +315,6 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
   bool _closePressed = false;
   bool _hovered = false;
   bool _focused = false;
-  bool _dragOver = false;
 
   @override
   void initState() {
@@ -400,27 +418,19 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     final shortcutNumber = widget.index < 8
         ? '⌘${widget.index + 1}'
         : (widget.index == widget.totalTabs - 1 ? '⌘9' : null);
-    // The selected pill is glued to the bar's own edges, so it takes the bar's
-    // radius (concentric at zero inset) and fills the strip's height. The rest
-    // keep the inset radius they have always had.
-    final innerRadius = active
-        ? GlassRadii.toolbar
-        : GlassRadii.inner(GlassRadii.toolbar, GlassSpace.xs);
+    final innerRadius = GlassRadii.inner(
+      GlassRadii.toolbar,
+      GlassControl.tabInset,
+    );
     final baseFill = isFeedback
         ? palette.cardHoverSurface
-        : (_dragOver
+        : (active
               ? palette.accentSoft
-              : (active
-                    // Opaque, so the bar's rim does not read through the pill.
-                    ? palette.accentSoft.withValues(alpha: 1)
-                    : (_hovered
-                          ? palette.controlHoverSurface
-                          : palette.controlSurface.withValues(
-                              alpha:
-                                  palette.controlSurface.a *
-                                  GlassControl.tabInactiveFill,
-                            ))));
-    final baseBorder = _dragOver || _focused
+              : (_hovered
+                    ? palette.controlHoverSurface
+                    // No fill: the bar's own material shows through.
+                    : Colors.transparent));
+    final baseBorder = _focused
         ? palette.accent
         : (active
               ? palette.accentBorderActive
@@ -432,11 +442,10 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     // resize a tab.
     return Container(
       width: GlassControl.tabWidth,
-      height: active ? TabStrip.height : null,
-      constraints: const BoxConstraints(minHeight: GlassControl.tabMinHeight),
-      padding: EdgeInsets.symmetric(
+      height: TabStrip.height - 2 * GlassControl.tabInsetVertical,
+      padding: const EdgeInsets.symmetric(
         horizontal: GlassSpace.sm,
-        vertical: active ? 0 : GlassSpace.xxs,
+        vertical: GlassSpace.xxs,
       ),
       decoration: ShapeDecoration(
         color: baseFill.withValues(alpha: baseFill.a * alphaScale),
@@ -444,7 +453,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
           borderRadius: BorderRadius.circular(innerRadius),
           side: BorderSide(
             color: baseBorder.withValues(alpha: baseBorder.a * alphaScale),
-            width: _dragOver || _focused
+            width: _focused
                 ? GlassControl.focusRing
                 : GlassEnvironment.hairlineOf(context),
           ),
@@ -583,24 +592,15 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
       ),
     );
 
-    return DragTarget<int>(
+    return DragTarget<String>(
       onWillAcceptWithDetails: (details) {
-        final accept = details.data != widget.index;
-        if (accept && !_dragOver) {
-          setState(() => _dragOver = true);
-        }
-        return accept;
-      },
-      onLeave: (_) {
-        if (_dragOver) setState(() => _dragOver = false);
-      },
-      onAcceptWithDetails: (details) {
-        if (_dragOver) setState(() => _dragOver = false);
-        widget.onReorderFrom(details.data);
+        if (details.data != widget.tab.id) widget.onDraggedOver(details.data);
+        // Nothing is left to do on release: the order already changed.
+        return false;
       },
       builder: (context, candidateData, rejectedData) {
-        return Draggable<int>(
-          data: widget.index,
+        return Draggable<String>(
+          data: widget.tab.id,
           axis: Axis.horizontal,
           maxSimultaneousDrags: widget.totalTabs > 1 ? 1 : 0,
           feedback: Material(

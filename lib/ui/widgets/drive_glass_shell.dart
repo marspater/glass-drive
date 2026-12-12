@@ -1039,13 +1039,27 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       _detailsPinned(c) &&
       MediaQuery.sizeOf(context).width >= _dockDetailsMinWidth;
 
-  /// The preview panel, docked or floating: the same widget either way.
+  static const ValueKey<String> _detailsOpenKey = ValueKey<String>(
+    'details_open',
+  );
+
+  /// The preview panel, docked or floating: the same widget either way. Its
+  /// glass is there from the first frame and its content fades in, the way
+  /// every other surface enters.
   Widget _previewPanel(BuildContext context, GalleryController controller) =>
-      PreviewPanel(
-        controller: controller,
-        hostBridge: widget.hostBridge,
-        onOpenBulkRename: _openBulkRenameDialog,
-        maxWidth: _previewMaxWidth(context, controller),
+      TweenAnimationBuilder<double>(
+        key: const ValueKey<String>('preview_panel_enter'),
+        tween: Tween<double>(begin: 0.0, end: 1.0),
+        duration: GlassEnvironment.motionOf(context).base,
+        curve: GlassMotion.standard,
+        builder: (context, t, child) =>
+            GlassFadeScope(content: t, surface: 1.0, child: child!),
+        child: PreviewPanel(
+          controller: controller,
+          hostBridge: widget.hostBridge,
+          onOpenBulkRename: _openBulkRenameDialog,
+          maxWidth: _previewMaxWidth(context, controller),
+        ),
       );
 
   /// The File / Folder details panel, or null.
@@ -1628,9 +1642,6 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         : scopeDisplayName(controller.query.scope);
     const double topChromeHeight =
         TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
-    final double tabStripLeftInset = controller.sidebarCollapsed
-        ? _trafficLightsInset
-        : GlassSpace.mdPlus;
 
     Widget? activeModal;
     VoidCallback? modalDismiss;
@@ -1861,14 +1872,24 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                         // The panel's content fades; its glass
                                         // stays opaque, so the inspector never
                                         // paints tint-only while it slides in.
+                                        // The preview panel takes this
+                                        // panel's place at once, so a details
+                                        // panel still on its way out would
+                                        // slide across it: it leaves at once.
                                         transitionBuilder: (child, animation) =>
-                                            GlassSurfaceTransition(
-                                              animation: animation,
-                                              slideFrom: const Offset(0.16, 0),
-                                              enterScale: 1.0,
-                                              exitScale: 1.0,
-                                              child: child,
-                                            ),
+                                            controller.previewPanelOpen &&
+                                                child.key == _detailsOpenKey
+                                            ? const SizedBox.shrink()
+                                            : GlassSurfaceTransition(
+                                                animation: animation,
+                                                slideFrom: const Offset(
+                                                  0.16,
+                                                  0,
+                                                ),
+                                                enterScale: 1.0,
+                                                exitScale: 1.0,
+                                                child: child,
+                                              ),
                                         layoutBuilder:
                                             _inputGatedSwitcherLayout,
                                         child: details == null
@@ -1878,6 +1899,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                 ),
                                               )
                                             : SizedBox(
+                                                key: _detailsOpenKey,
                                                 height: double.infinity,
                                                 child: details,
                                               ),
@@ -1961,29 +1983,38 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                       ),
                                     ),
                                   // Floating Liquid Glass Tab Strip + Toolbar header stack.
-                                  AnimatedPositioned(
-                                    duration: GlassEnvironment.motionOf(context)
-                                        .slow,
-                                    curve: GlassMotion.standard,
+                                  // The strip clears the traffic lights when
+                                  // the sidebar is hidden. Its inset rides the
+                                  // sidebar's own animation, so the tabs and
+                                  // the sidebar edge move as one.
+                                  Positioned(
                                     top: GlassSpace.windowInset,
-                                    left: tabStripLeftInset,
+                                    left: GlassSpace.mdPlus,
                                     right: GlassSpace.mdPlus,
-                                    child: FocusTraversalOrder(
-                                      order: const NumericFocusOrder(1.5),
-                                      child: TabStrip(
-                                        tabs: controller.tabs,
-                                        activeTabIndex:
-                                            controller.activeTabIndex,
-                                        canReopenClosedTab:
-                                            controller.canReopenClosedTab,
-                                        hostBridge: widget.hostBridge,
-                                        onSelectTab: controller.selectTab,
-                                        onNewTab: controller.newTab,
-                                        onCloseTab: controller.closeTab,
-                                        onDuplicateTab: controller.duplicateTab,
-                                        onReorderTab: controller.reorderTab,
-                                        onReopenClosedTab:
-                                            controller.reopenClosedTab,
+                                    child: _SidebarLinkedInset(
+                                      sidebarSlot: _sidebarSlotKey,
+                                      collapsed: controller.sidebarCollapsed,
+                                      inset:
+                                          _trafficLightsInset -
+                                          GlassSpace.mdPlus,
+                                      child: FocusTraversalOrder(
+                                        order: const NumericFocusOrder(1.5),
+                                        child: TabStrip(
+                                          tabs: controller.tabs,
+                                          activeTabIndex:
+                                              controller.activeTabIndex,
+                                          canReopenClosedTab:
+                                              controller.canReopenClosedTab,
+                                          hostBridge: widget.hostBridge,
+                                          onSelectTab: controller.selectTab,
+                                          onNewTab: controller.newTab,
+                                          onCloseTab: controller.closeTab,
+                                          onDuplicateTab:
+                                              controller.duplicateTab,
+                                          onReorderTab: controller.reorderTab,
+                                          onReopenClosedTab:
+                                              controller.reopenClosedTab,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -3718,7 +3749,8 @@ class _PaneHeader extends StatelessWidget {
       title: crumbs.isNotEmpty
           ? crumbs.last.name
           : scopeDisplayName(c.query.scope),
-      itemCount: c.subfolders.length + (c.queryResult?.total ?? 0),
+      itemCount: c.subfolders.length + c.videos.length,
+      totalCount: c.subfolders.length + (c.queryResult?.total ?? 0),
       status: sync.running && !sync.quiet
           ? HeaderSyncStatus.syncing
           : sync.errorKind == SyncErrorKind.networkOffline
@@ -4703,6 +4735,44 @@ class _SettledContentPane extends StatelessWidget {
   }
 }
 
+/// Pads its child from the leading edge by [inset] while the sidebar is
+/// hidden. The padding follows the sidebar slot's own animation, frame for
+/// frame, so the child never moves on a second clock beside the sidebar.
+class _SidebarLinkedInset extends StatelessWidget {
+  const _SidebarLinkedInset({
+    required this.sidebarSlot,
+    required this.collapsed,
+    required this.inset,
+    required this.child,
+  });
+
+  final GlobalKey<_AnimatedSidebarSlotState> sidebarSlot;
+  final bool collapsed;
+  final double inset;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final slot = sidebarSlot.currentState;
+    if (slot == null) {
+      return Padding(
+        padding: EdgeInsetsDirectional.only(start: collapsed ? inset : 0),
+        child: child,
+      );
+    }
+    return AnimatedBuilder(
+      animation: slot.animation,
+      child: child,
+      builder: (context, child) => Padding(
+        padding: EdgeInsetsDirectional.only(
+          start: inset * (1.0 - slot.reveal).clamp(0.0, 1.0),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
 /// Smoothly animates the left sidebar collapsing and reappearing with width,
 /// slide-clip, and gentle opacity choreography (`320ms` open / `260ms` close),
 /// keeping the sidebar child at its full width during transition so rows never
@@ -4752,6 +4822,12 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
     super.initState();
     if (!widget.collapsed) _probeFullWidth();
   }
+
+  /// Ticks on every frame of the slot's travel.
+  Listenable get animation => _controller;
+
+  /// How much of the sidebar shows, 0 hidden to 1 docked, on the slot's curve.
+  double get reveal => _reveal;
 
   double get _reveal => widget.collapsed
       ? Curves.easeInOutCubic.transform(_controller.value)

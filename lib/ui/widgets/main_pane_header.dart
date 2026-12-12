@@ -50,6 +50,7 @@ class MainPaneHeader extends StatelessWidget {
     required this.breadcrumb,
     required this.title,
     required this.itemCount,
+    this.totalCount,
     required this.onTypeChanged,
     required this.onModifiedChanged,
     this.onAddedChanged,
@@ -69,7 +70,15 @@ class MainPaneHeader extends StatelessWidget {
   final HostPlatformBridge hostBridge;
   final List<BreadcrumbSegment> breadcrumb;
   final String title;
+
+  /// Items the grid can show.
   final int itemCount;
+
+  /// Items the query matched, when that is larger than [itemCount]: the grid
+  /// pages what it can reach and the header says so instead of showing a
+  /// number the grid does not back.
+  final int? totalCount;
+
   final HeaderSyncStatus status;
   final DateTime? lastSynced;
   final int pendingChanges;
@@ -90,9 +99,19 @@ class MainPaneHeader extends StatelessWidget {
   /// Clock override for tests.
   final DateTime? now;
 
+  /// `12 items`, or `5000 of 12345 items` when the grid shows a page of a
+  /// larger result.
+  static String itemCountLabel({required int itemCount, int? totalCount}) {
+    final total = totalCount;
+    if (total == null || total <= itemCount) {
+      return '$itemCount ${itemCount == 1 ? 'item' : 'items'}';
+    }
+    return '$itemCount of $total items';
+  }
+
   String get statusLine {
     final parts = <String>[
-      '$itemCount ${itemCount == 1 ? 'item' : 'items'}',
+      itemCountLabel(itemCount: itemCount, totalCount: totalCount),
       switch (status) {
         HeaderSyncStatus.syncing => 'Syncing…',
         HeaderSyncStatus.offline => 'Offline',

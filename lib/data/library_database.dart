@@ -917,24 +917,30 @@ class LibraryDatabase {
             ? <DriveFile>[for (var i = offset; i < end; i++) matched[i].video]
             : const <DriveFile>[];
       } else if (isNaturalNameSort) {
-        final rows = db.select('''
+        // A result set cannot be reordered in place, so it is copied once.
+        final rows = List<Row>.of(
+          db.select('''
           SELECT $_fileCols
           FROM $_fileFrom
           WHERE $baseWhereClause
-          ''', args);
-        final all = <DriveFile>[for (final r in rows) _videoFromRow(r)];
-        all.sort(
-          (a, b) => _compareNaturalFiles(
+          ''', args),
+        );
+        // Order the rows themselves: the natural sort needs a name and a
+        // folder flag, not a parsed file, so only the page is hydrated.
+        rows.sort(
+          (a, b) => _compareNaturalRows(
             a,
             b,
             descending: query.sort == VideoSort.nameDesc,
             foldersFirst: query.foldersFirst,
           ),
         );
-        total = all.length;
+        total = rows.length;
         final end = math.min(offset + limit, total);
         videos = offset < total
-            ? all.sublist(offset, end)
+            ? <DriveFile>[
+                for (final row in rows.sublist(offset, end)) _videoFromRow(row),
+              ]
             : const <DriveFile>[];
       } else {
         total =
@@ -1180,6 +1186,29 @@ class LibraryDatabase {
 
   Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) =>
       withSqliteBusyRetry(() => siblingNamesIn(_conn, ids));
+
+  /// The folder mime type, so a row can be tested without being parsed.
+  static const String folderMimeType = 'application/vnd.google-apps.folder';
+
+  /// The natural-name order over raw rows, so a name sort never hydrates the
+  /// rows it only compares.
+  static int _compareNaturalRows(
+    Row a,
+    Row b, {
+    required bool descending,
+    required bool foldersFirst,
+  }) {
+    if (foldersFirst) {
+      final af = a['mime_type'] == folderMimeType ? 0 : 1;
+      final bf = b['mime_type'] == folderMimeType ? 0 : 1;
+      if (af != bf) return af.compareTo(bf);
+    }
+    final cmp = compareNatural(
+      a['name'] as String? ?? '',
+      b['name'] as String? ?? '',
+    );
+    return descending ? -cmp : cmp;
+  }
 
   static int _compareNaturalFiles(
     DriveFile a,

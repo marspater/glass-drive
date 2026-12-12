@@ -713,8 +713,10 @@ class _ThumbnailSizeSlider extends StatelessWidget {
       label: 'Thumbnail size',
       child: Tooltip(
         message: 'Thumbnail size (${value.round()}px)',
+        // One height with the pills either side of it: a Material slider's own
+        // 48pt impact area used to stretch this capsule past the row.
         child: Container(
-          constraints: const BoxConstraints(minHeight: GlassControl.height),
+          height: GlassControl.height,
           padding: const EdgeInsets.symmetric(horizontal: GlassSpace.sm),
           decoration: BoxDecoration(
             color: palette.controlSurface,
@@ -736,19 +738,26 @@ class _ThumbnailSizeSlider extends StatelessWidget {
               ),
               SizedBox(
                 width: width,
-                child: Slider(
-                  key: const Key('toolbar_size_slider'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: GlassSpace.sm,
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: GlassControl.sliderOverlayRadius,
+                    ),
                   ),
-                  min: GalleryController.minCardWidth,
-                  max: GalleryController.maxCardWidth,
-                  value: value.clamp(
-                    GalleryController.minCardWidth,
-                    GalleryController.maxCardWidth,
+                  child: Slider(
+                    key: const Key('toolbar_size_slider'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: GlassSpace.sm,
+                    ),
+                    min: GalleryController.minCardWidth,
+                    max: GalleryController.maxCardWidth,
+                    value: value.clamp(
+                      GalleryController.minCardWidth,
+                      GalleryController.maxCardWidth,
+                    ),
+                    semanticFormatterCallback: (v) => '${v.round()} pixels',
+                    onChanged: onChanged,
                   ),
-                  semanticFormatterCallback: (v) => '${v.round()} pixels',
-                  onChanged: onChanged,
                 ),
               ),
               ExcludeSemantics(

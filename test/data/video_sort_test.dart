@@ -232,4 +232,73 @@ void main() {
       expect(loose.total, 4);
     },
   );
+
+  test(
+    'a name-sorted page is the same order the whole set would give',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('dg_natpage_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final dbPath = p.join(tmp.path, 'library.db');
+      final db = openLibraryDatabase(dbPath);
+      addTearDown(db.close);
+      ensureLibrarySchema(db);
+      // Names whose natural order differs from their string order.
+      const names = <String>[
+        'clip 10.mp4',
+        'clip 2.mp4',
+        'clip 1.mp4',
+        'clip 3.mp4',
+        'clip 20.mp4',
+        'clip 4.mp4',
+        'clip 5.mp4',
+        'clip 6.mp4',
+        'clip 7.mp4',
+        'clip 8.mp4',
+        'clip 9.mp4',
+        'clip 11.mp4',
+      ];
+      upsertFiles(db, [
+        for (final (index, name) in names.indexed)
+          {
+            'id': 'f$index',
+            'name': name,
+            'mime_type': 'video/mp4',
+            'in_my_drive': 1,
+            'modified_time': '2026-11-01T00:00:00Z',
+          },
+      ]);
+      final svc = DriveLibraryServiceImpl(
+        dbPath: dbPath,
+        thumbsDirPath: p.join(tmp.path, 'thumbs'),
+        mountDirPath: p.join(tmp.path, 'mount'),
+        hostBridge: FakeHostPlatformBridge(),
+      );
+      await svc.initialize();
+      addTearDown(svc.dispose);
+
+      Future<List<String>> page(int offset, int limit) async {
+        final result = await svc.queryFiles(
+          FileQuery(
+            scope: LibraryScope.allVideos,
+            sort: VideoSort.nameAsc,
+            foldersFirst: false,
+            offset: offset,
+            limit: limit,
+          ),
+        );
+        expect(
+          result.total,
+          names.length,
+          reason: 'the total is the match set',
+        );
+        return result.files.map((file) => file.name).toList();
+      }
+
+      final whole = await page(0, names.length);
+      expect(whole.take(3), ['clip 1.mp4', 'clip 2.mp4', 'clip 3.mp4']);
+      expect(await page(0, 5), whole.sublist(0, 5));
+      expect(await page(5, 5), whole.sublist(5, 10));
+      expect(await page(10, 5), whole.sublist(10));
+    },
+  );
 }

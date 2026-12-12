@@ -972,16 +972,6 @@ final class HostBridgePlugin: NSObject {
         result(Self.readFiles(from: .general))
       }
 
-    case "pickFilesForUpload":
-      let args = call.arguments as? [String: Any] ?? [:]
-      let allowDirectories = (args["allowDirectories"] as? Bool) ?? false
-      let allowMultiple = (args["allowMultiple"] as? Bool) ?? true
-      presentOpenPanelForUpload(
-        allowDirectories: allowDirectories,
-        allowMultiple: allowMultiple,
-        result: result
-      )
-
     case "pickDownloadDirectory":
       let args = call.arguments as? [String: Any]
       let initialDirectory = args?["initialDirectory"] as? String
@@ -2269,35 +2259,6 @@ final class HostBridgePlugin: NSObject {
   }
 
   // MARK: - File & Folder Pickers
-
-  private func presentOpenPanelForUpload(
-    allowDirectories: Bool,
-    allowMultiple: Bool,
-    result: @escaping FlutterResult
-  ) {
-    DispatchQueue.main.async { [weak self] in
-      let panel = NSOpenPanel()
-      panel.canChooseFiles = true
-      panel.canChooseDirectories = allowDirectories
-      panel.allowsMultipleSelection = allowMultiple
-      panel.resolvesAliases = true
-      panel.prompt = "Upload"
-
-      let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
-        guard response == .OK else {
-          result([String]())
-          return
-        }
-        result(panel.urls.map(\.path))
-      }
-
-      if let window = self?.window {
-        panel.beginSheetModal(for: window, completionHandler: handleResponse)
-      } else {
-        panel.begin(completionHandler: handleResponse)
-      }
-    }
-  }
 
   private func presentOpenPanelForDirectory(
     initialDirectory: String?,

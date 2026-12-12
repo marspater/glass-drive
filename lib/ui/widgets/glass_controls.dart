@@ -262,7 +262,10 @@ class GlassSurface extends StatelessWidget {
     // opaque: under an opacity the shader paints its flat tint and pops back
     // into refraction on the last frame (P1-2).
     final fade = GlassFadeScope.of(context);
-    final Widget content = fade.content >= 1.0
+    // Inside a fade scope the wrapper stays once the fade completes: dropping
+    // it would remount the content and take keyboard focus from a field the
+    // user had already clicked into.
+    final Widget content = identical(fade, GlassFadeData.none)
         ? child
         : Opacity(opacity: fade.content, child: child);
     final Widget surface = hostBridge.buildGlassSurface(

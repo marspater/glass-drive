@@ -2,12 +2,14 @@
 // disagreed. Runs the real app, so it opens a window; run it in a quiet moment
 // on a build, never against Mars's installed instance:
 //
-//   flutter test integration_test/launch_smoke_test.dart -d macos
+//   tool/launch-smoke.sh
 //
-// It asserts the window is a sane size, that the shell's first frame has
-// content, and that the sidebar is either whole or absent — never a hollow
-// panel with only its resize handle in it.
+// It asserts the window is at the size the frame code derives, that the shell
+// has real content, and that the sidebar is either whole or absent — never a
+// hollow panel with only its resize handle in it. A launch that never applied
+// a frame, or that painted an empty shell, fails here.
 import 'package:drive_glass/main.dart' as app_main;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -23,12 +25,34 @@ void main() {
 
     final view = tester.view;
     final size = view.physicalSize / view.devicePixelRatio;
-    expect(size.width, greaterThanOrEqualTo(843));
-    expect(size.height, greaterThanOrEqualTo(525));
+    // The derived default is a 1400x840 floor. The nib's 843x533 is exactly
+    // what a launch with no frame applied looks like, so the floor sits well
+    // above it.
+    expect(
+      size.width,
+      greaterThanOrEqualTo(1200),
+      reason: 'the window received its derived frame, not the nib size',
+    );
+    expect(
+      size.height,
+      greaterThanOrEqualTo(700),
+      reason: 'the window received its derived frame, not the nib size',
+    );
 
-    // The shell drew something: the tab strip and the toolbar exist.
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+
+    // The shell drew: the strip and the toolbar, not a bare canvas.
     expect(find.byKey(const Key('tab_strip_surface')), findsOneWidget);
+    expect(find.byKey(const Key('tab_strip_drag_region')), findsOneWidget);
     expect(find.byKey(const Key('toolbar_sidebar_toggle')), findsOneWidget);
+
+    // The strip names the tab it shows, which is the node AX reads out.
+    expect(
+      find.bySemanticsLabel(RegExp(r'^Tab \d+ of \d+: .+')),
+      findsWidgets,
+      reason: 'the strip publishes a named button per tab',
+    );
 
     final sidebar = find.byKey(const Key('glass_sidebar_container'));
     final handle = find.byKey(const Key('sidebar_resize_handle'));
@@ -37,6 +61,16 @@ void main() {
       // Docked: the panel must carry its content, not just its glass.
       expect(tree, findsOneWidget, reason: 'a docked sidebar has its tree');
       expect(handle, findsOneWidget);
+      expect(
+        find.byKey(const Key('scope_allVideos')),
+        findsOneWidget,
+        reason: 'the docked sidebar shows its labelled rows',
+      );
+      expect(
+        find.byKey(const Key('sidebar_storage_meter')),
+        findsOneWidget,
+        reason: 'the docked sidebar carries its footer',
+      );
       final rect = tester.getRect(sidebar);
       expect(rect.width, greaterThan(0));
       expect(rect.height, greaterThan(0));
@@ -46,8 +80,30 @@ void main() {
       expect(tree, findsNothing);
     }
 
-    // First-frame content, measured the way AX would see it: the tabs and the
-    // toolbar expose semantics nodes once the shell has painted.
+    // Content or an explicit empty state: a launch that paints neither is the
+    // blank-shell regression.
+    final cards = find.byWidgetPredicate((widget) {
+      final key = widget.key;
+      return key is ValueKey<String> &&
+          (key.value.startsWith('video_card_') ||
+              key.value.startsWith('subfolder_card_'));
+    });
+    final emptyState = find.byKey(const Key('empty_gallery_state'));
+    // A cold index takes a few seconds to hand the grid its first rows, so
+    // the grid gets time; a shell that never fills still fails.
+    for (
+      var waited = 0;
+      waited < 30 && cards.evaluate().isEmpty && emptyState.evaluate().isEmpty;
+      waited++
+    ) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(
+      cards.evaluate().isNotEmpty || emptyState.evaluate().isNotEmpty,
+      isTrue,
+      reason: 'the grid shows its cards or says why it is empty',
+    );
+
     expect(
       RendererBinding.instance.rootPipelineOwner.semanticsOwner,
       isNotNull,

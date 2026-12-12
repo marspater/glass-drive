@@ -540,32 +540,6 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
-  Future<List<String>> pickFilesForUpload({
-    bool allowDirectories = false,
-    bool allowMultiple = true,
-  }) async {
-    if (!_useNativePlatformViews) return const <String>[];
-    try {
-      final raw = await _methodChannel.invokeMethod<List<Object?>>(
-        'pickFilesForUpload',
-        <String, dynamic>{
-          'allowDirectories': allowDirectories,
-          'allowMultiple': allowMultiple,
-        },
-      );
-      if (raw == null) return const <String>[];
-      return raw
-          .whereType<String>()
-          .where((p) => p.isNotEmpty)
-          .toList(growable: false);
-    } on MissingPluginException {
-      return const <String>[];
-    } on PlatformException {
-      return const <String>[];
-    }
-  }
-
-  @override
   Future<String?> pickDownloadDirectory() async {
     if (!_useNativePlatformViews) return null;
     try {
@@ -607,10 +581,6 @@ class MacosHostBridge implements HostPlatformBridge {
       );
     }
   }
-
-  @override
-  Future<bool> openInIina(String filePath) =>
-      openInPlayer(filePath, playerAppPath: '/Applications/IINA.app');
 
   @override
   Future<bool> openInPlayer(

@@ -48,6 +48,28 @@ void main() {
   String line(WidgetTester t) =>
       t.widget<Text>(find.byKey(const Key('header_status'))).data!;
 
+  test('item count is honest about what the grid can show', () {
+    expect(MainPaneHeader.itemCountLabel(itemCount: 1), '1 item');
+    expect(
+      MainPaneHeader.itemCountLabel(itemCount: 12, totalCount: 12),
+      '12 items',
+    );
+    expect(
+      MainPaneHeader.itemCountLabel(itemCount: 4000, totalCount: 4000),
+      '4000 items',
+    );
+    expect(
+      MainPaneHeader.itemCountLabel(itemCount: 5000, totalCount: 12345),
+      '5000 of 12345 items',
+      reason: 'the grid shows a page of the result, so the header says so',
+    );
+    expect(
+      MainPaneHeader.itemCountLabel(itemCount: 5000, totalCount: 1200),
+      '5000 items',
+      reason: 'never claim fewer items than are drawn',
+    );
+  });
+
   testWidgets('status line variants', (tester) async {
     await tester.pumpWidget(app(header()));
     expect(line(tester), '12 items · Synced just now');
