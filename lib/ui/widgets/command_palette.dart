@@ -206,7 +206,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                         ExcludeSemantics(
                           child: Icon(
                             Icons.terminal_rounded,
-                            size: 18,
+                            size: GlassControl.iconRow,
                             color: palette.accentText,
                           ),
                         ),
@@ -280,11 +280,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                       ],
                     ),
                   ),
-                  Divider(
-                    height: 1,
-                    thickness: GlassControl.hairlineOf(context),
-                    color: palette.hairlineBorder,
-                  ),
+                  const GlassDivider(),
                   Flexible(
                     child: items.isEmpty
                         ? Padding(
@@ -344,11 +340,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                             ),
                           ),
                   ),
-                  Divider(
-                    height: 1,
-                    thickness: GlassControl.hairlineOf(context),
-                    color: palette.hairlineBorder,
-                  ),
+                  const GlassDivider(),
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: GlassSpace.mdPlus,
@@ -477,6 +469,7 @@ class _CommandPaletteRow extends StatelessWidget {
       CommandCategory.go => Icons.explore_outlined,
       CommandCategory.library => Icons.video_library_outlined,
       CommandCategory.window => Icons.tab_rounded,
+      CommandCategory.help => Icons.help_outline_rounded,
     };
   }
 
@@ -570,7 +563,7 @@ class _CommandPaletteRow extends StatelessWidget {
                         command.checked
                             ? Icons.check_rounded
                             : _categoryIcon(command.category),
-                        size: 15,
+                        size: GlassControl.iconBody,
                         color: !enabled
                             ? palette.textTertiary.withValues(alpha: 0.5)
                             : (selected || command.checked

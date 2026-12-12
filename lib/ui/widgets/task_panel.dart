@@ -61,13 +61,20 @@ class _TaskPanelState extends State<TaskPanel> {
   void initState() {
     super.initState();
     _centre.addListener(_onCentreChanged);
+    widget.controller.app.toasts.addListener(_onIssuesChanged);
     unawaited(_loadHistory());
   }
 
   @override
   void dispose() {
+    widget.controller.app.toasts.removeListener(_onIssuesChanged);
     _centre.removeListener(_onCentreChanged);
     super.dispose();
+  }
+
+  // Failed writes never expire; the panel lists them while it is open.
+  void _onIssuesChanged() {
+    if (mounted) setState(() {});
   }
 
   String _liveSignature() =>
@@ -88,6 +95,7 @@ class _TaskPanelState extends State<TaskPanel> {
   /// rows listed) and closes the panel unless transfers are still listed.
   /// Background thumbnail work alone does not keep it open.
   Future<void> _clearAll() async {
+    widget.controller.dismissIssueToasts();
     widget.controller.clearFinishedTasks();
     await _loadHistory();
     if (mounted && _centre.live.every(isThumbnailTask)) widget.onClose();
@@ -107,6 +115,9 @@ class _TaskPanelState extends State<TaskPanel> {
 
   Widget _buildPanel(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
+    final issues = widget.controller.app.toasts.value
+        .where((t) => t.isError)
+        .toList(growable: false);
     final live = _centre.live;
     final thumbs = live.where(isThumbnailTask).toList();
     final others = live.where((t) => !isThumbnailTask(t)).toList();
@@ -137,6 +148,7 @@ class _TaskPanelState extends State<TaskPanel> {
         attention.isEmpty &&
         thumbsActive.isEmpty &&
         thumbsFailed.isEmpty &&
+        issues.isEmpty &&
         history.isEmpty;
 
     final thumbRow = thumbsActive.isEmpty
@@ -175,6 +187,7 @@ class _TaskPanelState extends State<TaskPanel> {
                   ),
                   if (attention.isNotEmpty ||
                       thumbsFailed.isNotEmpty ||
+                      issues.isNotEmpty ||
                       history.isNotEmpty) ...<Widget>[
                     GlassPill(
                       key: const Key('task_panel_clear_all'),
@@ -282,6 +295,41 @@ class _TaskPanelState extends State<TaskPanel> {
                                     onTap: () => thumbsFailed
                                         .map((t) => t.id)
                                         .forEach(_centre.retry),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      if (issues.isNotEmpty)
+                        _Section(
+                          key: const Key('task_section_issues'),
+                          title: 'Issues',
+                          count: issues.length,
+                          palette: palette,
+                          trailing: GlassPill(
+                            key: const Key('task_issues_clear'),
+                            chip: true,
+                            action: true,
+                            label: 'Dismiss',
+                            onTap: widget.controller.dismissIssueToasts,
+                          ),
+                          children: <Widget>[
+                            for (final issue in issues)
+                              _TaskRow(
+                                key: Key('task_issue_${issue.id}'),
+                                title: issue.message,
+                                subtitle: 'Failed',
+                                icon: Icons.error_outline_rounded,
+                                iconColor: palette.statusRed,
+                                palette: palette,
+                                actions: <Widget>[
+                                  GlassPill(
+                                    key: Key('task_issue_dismiss_${issue.id}'),
+                                    chip: true,
+                                    action: true,
+                                    label: 'Dismiss',
+                                    onTap: () => widget.controller.app
+                                        .dismissToast(issue.id),
                                   ),
                                 ],
                               ),
@@ -510,7 +558,7 @@ class _TaskRow extends StatelessWidget {
               ExcludeSemantics(
                 child: Icon(
                   icon,
-                  size: 15,
+                  size: GlassControl.iconBody,
                   color: iconColor ?? palette.accentText,
                 ),
               ),

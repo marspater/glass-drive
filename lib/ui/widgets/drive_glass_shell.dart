@@ -228,6 +228,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onOpenCommandPalette: _toggleCommandPalette,
       onOpenBulkRename: _openBulkRenameDialog,
       onOpenNewSmartFolder: _openNewSmartFolderDialog,
+      onExportDiagnostics: () =>
+          unawaited(widget.controller.exportDiagnostics()),
       isShortcutBlocked: _shortcutBlocked,
       isModalOpen: () => _modalOpen,
     );
@@ -1525,6 +1527,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     VoidCallback? modalDismiss;
     var modalKey = 'none';
     var modalSemanticLabel = 'Dialog';
+    // Sheets that hold a draft opt out: a stray barrier click must not throw
+    // typed text or a half-built rule set away.
+    var modalDismissOnBarrierTap = true;
     final pendingConflict = _conflict;
     final shareId = _shareId;
     final moveIds = _moveIds;
@@ -1546,6 +1551,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         onClose: _closeCommandPalette,
       );
     } else if (_smartFolderDialogOpen) {
+      modalDismissOnBarrierTap = false;
       modalKey = 'smart_folder_${_editingSmartFolder?.id ?? 'new'}';
       modalDismiss = _closeSmartFolderDialog;
       modalSemanticLabel = _editingSmartFolder != null
@@ -1571,6 +1577,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         onClose: _closeSmartFolderDialog,
       );
     } else if (_bulkRenameOpen) {
+      modalDismissOnBarrierTap = false;
       modalKey = 'bulk_rename';
       modalDismiss = _closeBulkRenameDialog;
       modalSemanticLabel = 'Bulk Rename dialog';
@@ -1593,6 +1600,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         hostBridge: widget.hostBridge,
       );
     } else if (shareId != null) {
+      modalDismissOnBarrierTap = false;
       modalKey = 'share_$shareId';
       modalDismiss = _closeSheets;
       modalSemanticLabel = 'Share dialog';
@@ -1603,6 +1611,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         onClose: _closeSheets,
       );
     } else if (moveIds != null) {
+      modalDismissOnBarrierTap = false;
       modalKey = 'move';
       modalDismiss = _closeSheets;
       modalSemanticLabel = 'Move to folder dialog';
@@ -1619,6 +1628,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       );
     } else if (customThumbFile != null) {
       final generation = _customThumbGeneration;
+      modalDismissOnBarrierTap = false;
       modalKey = 'custom_thumb_${customThumbFile.id}_$generation';
       modalDismiss = _closeSheets;
       modalSemanticLabel = 'Choose Thumbnail dialog';
@@ -2098,6 +2108,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                           ? GlassModalScrim(
                               key: ValueKey<String>(modalKey),
                               semanticLabel: modalSemanticLabel,
+                              dismissOnBarrierTap: modalDismissOnBarrierTap,
                               onDismiss: modalDismiss!,
                               child: activeModal,
                             )
@@ -2239,7 +2250,7 @@ class _DropTargetHighlightOverlay extends StatelessWidget {
                     children: <Widget>[
                       Icon(
                         Icons.file_upload_rounded,
-                        size: 20,
+                        size: GlassControl.iconRow,
                         color: palette.accent,
                       ),
                       const SizedBox(width: GlassSpace.smPlus),
@@ -2377,6 +2388,78 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
       end,
     );
     if (to != null) _scrollController.jumpTo(to);
+  }
+
+  /// The empty-gallery menu, on the same native menu as the cards: New
+  /// Folder, Paste, Sort By and Get Info.
+  Future<void> _showBackgroundMenu(Offset position) async {
+    final controller = widget.controller;
+    final sort = controller.query.sort;
+    final action = await widget.hostBridge.showNativeContextMenu(
+      position: position,
+      items: <NativeMenuEntry>[
+        NativeMenuEntry(
+          id: 'new_folder',
+          title: 'New Folder',
+          enabled: controller.newFolderRefusal == null,
+          shortcut: '⇧⌘N',
+        ),
+        NativeMenuEntry(
+          id: 'paste',
+          title: 'Paste Files',
+          enabled:
+              controller.activeSection == WorkspaceSection.browser &&
+              CommandMenuState.pasteAllowed(controller),
+          shortcut: '⌘V',
+        ),
+        const NativeMenuEntry.separator(),
+        NativeMenuEntry(
+          id: 'sort_by',
+          title: 'Sort By',
+          children: <NativeMenuEntry>[
+            for (final option in VideoSort.values)
+              NativeMenuEntry(
+                id: 'sort:${option.apiKey}',
+                title: option.label,
+                checked: option == sort,
+              ),
+            const NativeMenuEntry.separator(),
+            NativeMenuEntry(
+              id: 'folders_first',
+              title: 'Keep Folders First',
+              checked: controller.foldersFirst,
+            ),
+          ],
+        ),
+        NativeMenuEntry(
+          id: 'get_info',
+          title: 'Get Info',
+          enabled: !controller.selection.isEmpty,
+          shortcut: '⌘I',
+        ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'new_folder':
+        unawaited(controller.newFolder());
+      case 'paste':
+        unawaited(controller.pasteFilesFromPasteboard());
+      case 'folders_first':
+        controller.toggleFoldersFirst();
+      case 'get_info':
+        final video = controller.selectedVideo;
+        if (video != null) {
+          controller.openInspector(video);
+        } else if (!controller.selection.isEmpty) {
+          controller.showDetails();
+        }
+      case final String id when id.startsWith('sort:'):
+        final picked = VideoSort.values
+            .where((s) => s.apiKey == id.substring('sort:'.length))
+            .firstOrNull;
+        if (picked != null) controller.setSort(picked);
+    }
   }
 
   bool get _ownResults =>
@@ -2628,6 +2711,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
               child: GestureDetector(
                 key: const Key('gallery_background'),
                 onTap: controller.clearSelection,
+                onSecondaryTapDown: (details) =>
+                    unawaited(_showBackgroundMenu(details.globalPosition)),
                 child: KeyboardRevealScope(
                   reveal: _reveal,
                   child: CustomScrollView(
@@ -2652,8 +2737,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                           ),
                           child: ListenableBuilder(
                             listenable: controller.app,
-                            builder: (context, _) =>
-                                _PaneHeader(controller: controller),
+                            builder: (context, _) => _PaneHeader(
+                              controller: controller,
+                              hostBridge: widget.hostBridge,
+                            ),
                           ),
                         ),
                       ),
@@ -2754,7 +2841,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                               ExcludeSemantics(
                                                 child: Icon(
                                                   Icons.error_outline_rounded,
-                                                  size: 16,
+                                                  size: GlassControl.iconLarge,
                                                   color: palette.statusRed,
                                                 ),
                                               ),
@@ -3386,7 +3473,11 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               ),
                             ),
                           ),
-                        const SliverToBoxAdapter(child: SizedBox(height: 112)),
+                        const SliverToBoxAdapter(
+                          child: SizedBox(
+                            height: GlassControl.emptyStateHudClearance,
+                          ),
+                        ),
                       ],
                     ],
                   ),
@@ -3473,9 +3564,10 @@ class _SkeletonCard extends StatelessWidget {
 
 /// Breadcrumb, title, status line and Type / Modified chips.
 class _PaneHeader extends StatelessWidget {
-  const _PaneHeader({required this.controller});
+  const _PaneHeader({required this.controller, required this.hostBridge});
 
   final GalleryController controller;
+  final HostPlatformBridge hostBridge;
 
   @override
   Widget build(BuildContext context) {
@@ -3483,6 +3575,7 @@ class _PaneHeader extends StatelessWidget {
     final crumbs = c.breadcrumbs;
     final sync = c.syncStatus;
     return MainPaneHeader(
+      hostBridge: hostBridge,
       breadcrumb: <BreadcrumbSegment>[
         for (final (i, crumb) in crumbs.indexed)
           BreadcrumbSegment(
@@ -3841,7 +3934,7 @@ class _RecoveryBanner extends StatelessWidget {
             ExcludeSemantics(
               child: Icon(
                 isOauth ? Icons.key_off_rounded : Icons.warning_amber_rounded,
-                size: 18,
+                size: GlassControl.iconRow,
                 color: color,
               ),
             ),
@@ -3988,8 +4081,8 @@ class _GridSectionHeader extends StatelessWidget {
               if (isLoading) ...<Widget>[
                 const SizedBox(width: GlassSpace.sm),
                 const SizedBox(
-                  width: 11,
-                  height: 11,
+                  width: GlassControl.spinnerSize,
+                  height: GlassControl.spinnerSize,
                   child: CircularProgressIndicator(
                     strokeWidth: GlassControl.spinnerStroke,
                   ),
@@ -4115,25 +4208,19 @@ class _EmptyGalleryState extends StatelessWidget {
             key: const Key('empty_gallery_state'),
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: <Color>[
-                      palette.controlHoverSurface,
-                      palette.controlSurface,
-                    ],
-                  ),
-                  borderRadius: BorderRadius.circular(GlassRadii.panel),
-                  border: Border.all(
-                    color: palette.strongHairline,
-                    width: GlassControl.hairlineOf(context),
-                  ),
+              GlassIconTile(
+                icon: icon,
+                size: GlassIconTileSize.large,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: <Color>[
+                    palette.controlHoverSurface,
+                    palette.controlSurface,
+                  ],
                 ),
-                child: Icon(icon, size: 28, color: palette.textSecondary),
+                glyphColor: palette.textSecondary,
+                borderColor: palette.strongHairline,
               ),
               const SizedBox(height: GlassSpace.lg),
               Text(
@@ -4367,7 +4454,9 @@ class _AnimatedToastItem extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          ExcludeSemantics(child: Icon(icon, size: 16, color: iconColor)),
+          ExcludeSemantics(
+            child: Icon(icon, size: GlassControl.iconLarge, color: iconColor),
+          ),
           const SizedBox(width: GlassSpace.sm),
           Flexible(
             child: Semantics(
