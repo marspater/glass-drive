@@ -78,6 +78,19 @@ void main() {
       );
     });
 
+    test('a stream error leaves the last value in place', () async {
+      messenger.setMockStreamHandler(
+        a11yChannel,
+        MockStreamHandler.inline(
+          onListen: (_, events) => events.error(code: 'boom'),
+        ),
+      );
+      final bridge = MacosHostBridge();
+      addTearDown(bridge.dispose);
+      await pumpEventQueue();
+      expect(bridge.accessibility.value, HostAccessibility.none);
+    });
+
     test('stays at none without the native host', () async {
       MacosHostBridge.debugForceNativePlatformViews = false;
       final bridge = MacosHostBridge();

@@ -240,7 +240,7 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
     super.init()
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+  func onListen(withArguments _: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     removeObserver()
     eventSink = events
     observer = notificationCenter.addObserver(
@@ -256,7 +256,7 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
     return nil
   }
 
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+  func onCancel(withArguments _: Any?) -> FlutterError? {
     dispose()
     return nil
   }

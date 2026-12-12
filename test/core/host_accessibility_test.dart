@@ -55,6 +55,36 @@ void main() {
     });
   });
 
+  group('HostAccessibility value semantics', () {
+    test('distinguishes every flag', () {
+      const base = HostAccessibility(reduceMotion: true);
+      expect(base, isNot(const HostAccessibility(increaseContrast: true)));
+      expect(base, isNot(const HostAccessibility(reduceTransparency: true)));
+      expect(
+        base,
+        isNot(const HostAccessibility(differentiateWithoutColor: true)),
+      );
+      expect(
+        base.hashCode,
+        const HostAccessibility(reduceMotion: true).hashCode,
+      );
+      expect(
+        base.hashCode,
+        isNot(const HostAccessibility(reduceTransparency: true).hashCode),
+      );
+    });
+
+    test('prints the flags', () {
+      expect(
+        const HostAccessibility(increaseContrast: true).toString(),
+        allOf(
+          contains('increaseContrast: true'),
+          contains('reduceMotion: false'),
+        ),
+      );
+    });
+  });
+
   group('HostAccessibility.applyTo', () {
     test('sets the matching MediaQuery flags', () {
       final data = const HostAccessibility(

@@ -208,6 +208,108 @@ void main() {
     }
   });
 
+  testWidgets('Reduce Transparency drops the native glass view', (
+    tester,
+  ) async {
+    final created = <String?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+      call,
+    ) async {
+      if (call.method == 'create') {
+        final args = call.arguments! as Map<Object?, Object?>;
+        created.add(args['viewType'] as String?);
+      }
+      return null;
+    });
+    const a11yChannel = EventChannel('drive_glass/accessibility');
+    messenger.setMockStreamHandler(
+      a11yChannel,
+      MockStreamHandler.inline(onListen: (_, _) {}),
+    );
+    MacosHostBridge.debugForceNativePlatformViews = true;
+    addTearDown(() {
+      MacosHostBridge.debugForceNativePlatformViews = false;
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      messenger.setMockStreamHandler(a11yChannel, null);
+    });
+    final bridge = MacosHostBridge();
+    addTearDown(bridge.dispose);
+
+    Widget surface({required bool reduceTransparency, Widget? child}) =>
+        GlassEnvironment(
+          reduceTransparency: reduceTransparency,
+          child: Center(
+            child: SizedBox(
+              width: 240,
+              height: 80,
+              child: bridge.buildGlassSurface(
+                variant: GlassVariant.toolbar,
+                borderRadius: BorderRadius.circular(12),
+                brightness: Brightness.dark,
+                child: child,
+              ),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: surface(
+          reduceTransparency: true,
+          child: const SizedBox.expand(key: Key('content')),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(created, isEmpty);
+    final opaque = tester
+        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+        .map((box) => box.decoration)
+        .whereType<ShapeDecoration>()
+        .single;
+    expect(opaque.color!.a, 1);
+    expect(
+      tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled,
+      isFalse,
+    );
+    expect(find.byType(AppKitView), findsNothing);
+
+    // No child: the opaque fill is still painted.
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: surface(reduceTransparency: true),
+      ),
+    );
+    await tester.pump();
+    expect(created, isEmpty);
+    expect(
+      tester
+          .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+          .map((box) => box.decoration)
+          .whereType<ShapeDecoration>()
+          .single
+          .color!
+          .a,
+      1,
+    );
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: surface(
+          reduceTransparency: false,
+          child: const SizedBox.expand(key: Key('content')),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(created, isNotEmpty);
+    expect(find.byType(AppKitView), findsOneWidget);
+  });
+
   testWidgets('toggling Reduce Transparency keeps the chrome and its focus', (
     tester,
   ) async {
