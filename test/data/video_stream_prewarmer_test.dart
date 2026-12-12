@@ -449,5 +449,22 @@ void main() {
       expect(outcome.warmed, isTrue);
       expect(outcome.bytesRead, 2500000);
     });
+
+    test('prewarmImagePathSync skips a file that grew past the cap', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_img_');
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/a.png').writeAsBytes(Uint8List(4096));
+      final outcome = prewarmImagePathSync(dir.path, 'a.png', maxBytes: 4095);
+      expect(outcome.warmed, isFalse);
+      expect(outcome.bytesRead, 0);
+    });
+
+    test('warmParentDirSync reports whether the listing succeeded', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_dir_');
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/a.png').writeAsBytes(Uint8List(1));
+      expect(warmParentDirSync(dir.path, 'a.png'), isTrue);
+      expect(warmParentDirSync(dir.path, 'gone/a.png'), isFalse);
+    });
   });
 }

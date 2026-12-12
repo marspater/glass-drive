@@ -132,28 +132,41 @@ const int imagePrewarmMaxBytes = 32 * 1024 * 1024;
 enum _PrewarmKind { video, image, directory }
 
 /// Lists the parent folder of [relPath] so rclone's cold directory lookups are
-/// cached before the file is opened. Runs in the isolate.
-void warmParentDirSync(String mountDir, String relPath) {
+/// cached before the file is opened. Runs in the isolate. Returns whether the
+/// listing succeeded, so a failed one is tried again on the next selection.
+bool warmParentDirSync(String mountDir, String relPath) {
   final path = resolveLocalFilePathSync(mountDir, relPath);
-  if (path == null || path.isEmpty) return;
+  if (path == null || path.isEmpty) return false;
   try {
     Directory(p.dirname(path)).listSync(followLinks: false);
+    return true;
   } on FileSystemException {
     // Best-effort: a stale or missing folder just stays cold.
+    return false;
   }
 }
 
 /// Reads a whole picture sequentially so rclone's VFS caches it. Isolate-only.
-PrewarmOutcome prewarmImagePathSync(String mountDir, String relPath) {
+///
+/// The index's size can be stale, so the opened file's length is checked
+/// again: a picture past [maxBytes] is not read, and a read stops at
+/// [maxBytes] if the file grows while it runs.
+PrewarmOutcome prewarmImagePathSync(
+  String mountDir,
+  String relPath, {
+  int maxBytes = imagePrewarmMaxBytes,
+}) {
   const unknown = (warmed: false, layout: MediaBoxLayout.unknown, bytesRead: 0);
   final path = resolveLocalFilePathSync(mountDir, relPath);
   if (path == null || path.isEmpty) return unknown;
   RandomAccessFile? raf;
   try {
     raf = File(path).openSync();
+    if (raf.lengthSync() > maxBytes) return unknown;
     var total = 0;
-    while (true) {
-      final chunk = raf.readSync(1024 * 1024);
+    while (total < maxBytes) {
+      final want = maxBytes - total;
+      final chunk = raf.readSync(want < 1024 * 1024 ? want : 1024 * 1024);
       if (chunk.isEmpty) break;
       total += chunk.length;
     }
@@ -232,12 +245,12 @@ class VideoStreamPrewarmer {
     String relPath,
     _PrewarmKind kind,
   ) => Isolate.run(() {
-    warmParentDirSync(mountDir, relPath);
+    final listed = warmParentDirSync(mountDir, relPath);
     return switch (kind) {
       _PrewarmKind.video => prewarmVideoPathSync(mountDir, relPath),
       _PrewarmKind.image => prewarmImagePathSync(mountDir, relPath),
       _PrewarmKind.directory => (
-        warmed: true,
+        warmed: listed,
         layout: MediaBoxLayout.unknown,
         bytesRead: 0,
       ),

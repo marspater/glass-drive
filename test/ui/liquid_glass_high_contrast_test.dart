@@ -82,4 +82,66 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a contrast change keeps the content mounted', (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          SystemChannels.platform_views,
+          (call) async => null,
+        );
+    MacosHostBridge.debugForceNativePlatformViews = true;
+    addTearDown(() {
+      MacosHostBridge.debugForceNativePlatformViews = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform_views, null);
+      LiquidGlass.ready.value = false;
+    });
+    final loading = LiquidGlass.debugUse(LiquidGlass.shadedAsset);
+    await tester.pump();
+    await tester.runAsync(() => loading);
+    final bridge = MacosHostBridge();
+    addTearDown(bridge.dispose);
+
+    Future<State> pumpWith(bool highContrast) async {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(highContrast: highContrast),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Center(
+              child: SizedBox(
+                width: 240,
+                height: 80,
+                child: bridge.buildGlassSurface(
+                  variant: GlassVariant.toolbar,
+                  borderRadius: BorderRadius.circular(18),
+                  brightness: Brightness.dark,
+                  child: const _Probe(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      return tester.state(find.byType(_Probe));
+    }
+
+    final before = await pumpWith(false);
+    expect(await pumpWith(true), same(before));
+    expect(await pumpWith(false), same(before));
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _Probe extends StatefulWidget {
+  const _Probe();
+
+  @override
+  State<_Probe> createState() => _ProbeState();
+}
+
+class _ProbeState extends State<_Probe> {
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
 }
