@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../core/platform/glass_tokens.dart';
 import '../core/platform/host_platform_bridge.dart';
 import '../core/services/drive_library_service.dart';
 import 'app_bootstrap.dart';
