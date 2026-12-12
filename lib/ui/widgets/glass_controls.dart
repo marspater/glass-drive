@@ -11,16 +11,30 @@ import '../../core/platform/liquid_glass.dart';
 import '../theme/drive_glass_theme.dart';
 import 'motion_scope.dart';
 
-/// One horizontal resize drag of a panel, measured from the width shown when
-/// it started: the width can lag a rebuild behind fast updates, and tiny
-/// steps would be dropped if each update were applied on its own.
+/// One horizontal resize drag of a panel, accumulating its target from the
+/// width shown when it started: the width can lag a rebuild behind fast
+/// updates, and tiny steps would be dropped if each update were applied on its
+/// own.
 class ResizeDrag {
-  double _startWidth = 0;
-  double _dx = 0;
+  double _target = 0;
+  bool _rebaseOnWidthChange = false;
 
   void begin(double currentWidth) {
-    _startWidth = currentWidth;
-    _dx = 0;
+    _target = currentWidth;
+    _rebaseOnWidthChange = false;
+  }
+
+  /// A keyboard or accessibility step moved the panel while the pointer may
+  /// still be down: the width that arrives next is where the drag continues
+  /// from, so the step is not wound back by a stale pointer target.
+  void stepOutsideDrag() => _rebaseOnWidthChange = true;
+
+  /// A rebuild shows a width the drag did not ask for last; after an outside
+  /// step, it becomes the base the rest of the drag is measured from.
+  void didChangeWidth(double width) {
+    if (!_rebaseOnWidthChange) return;
+    _rebaseOnWidthChange = false;
+    _target = width;
   }
 
   /// Adds [dx] and returns the change from [currentWidth] that puts the panel
@@ -36,10 +50,10 @@ class ResizeDrag {
     double minWidth = double.negativeInfinity,
     double maxWidth = double.infinity,
   }) {
+    _rebaseOnWidthChange = false; // pointer input decides from here on
     final sign = fromTrailingEdge ? -1.0 : 1.0;
-    final target = (_startWidth + sign * (_dx + dx)).clamp(minWidth, maxWidth);
-    _dx = sign * (target - _startWidth);
-    return sign * (target - currentWidth);
+    _target = (_target + sign * dx).clamp(minWidth, maxWidth);
+    return sign * (_target - currentWidth);
   }
 }
 
@@ -117,8 +131,23 @@ class _GlassResizeHandleState extends State<GlassResizeHandle> {
       .clamp(widget.minWidth, widget.maxWidth)
       .round();
 
+  /// A step the pointer did not make: it rebases the drag when the new width
+  /// arrives, so a drag resumed afterwards starts from the stepped width.
+  void _stepBy(double delta) {
+    _drag.stepOutsideDrag();
+    widget.onResizeDelta(delta);
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) =>
-      handleResizeKey(event, widget.onResizeDelta);
+      handleResizeKey(event, _stepBy);
+
+  @override
+  void didUpdateWidget(covariant GlassResizeHandle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.currentWidth != oldWidget.currentWidth) {
+      _drag.didChangeWidth(widget.currentWidth);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -133,8 +162,8 @@ class _GlassResizeHandleState extends State<GlassResizeHandle> {
       decreasedValue:
           '${_widthAt(-GlassControl.resizeAccessibilityStep)} pixels',
       hint: 'Drag horizontally or press Left and Right Arrow keys to resize',
-      onIncrease: () => widget.onResizeDelta(_widenStep),
-      onDecrease: () => widget.onResizeDelta(-_widenStep),
+      onIncrease: () => _stepBy(_widenStep),
+      onDecrease: () => _stepBy(-_widenStep),
       child: Focus(
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
@@ -613,7 +642,7 @@ class _GlassFieldBoxState extends State<GlassFieldBox> {
     final borderWidth = _focused
         ? GlassControl.focusedField
         : (_hovered
-              ? GlassControl.borderHover
+              ? GlassControl.borderHoverOf(context)
               : GlassControl.hairlineOf(context));
 
     return MouseRegion(
@@ -1218,11 +1247,16 @@ class GlassCheckbox extends StatelessWidget {
       borderRadius: GlassRadii.badge,
       focusRingOutset: GlassControl.focusRingOutset,
       builder: (context, hovered, _) {
+        // A checked box is already accent-filled: hover lightens that fill so
+        // the cue survives where the border widths cannot differ (1×).
+        final checkedFill = hovered
+            ? _lit(palette.accentFill, 0.12)
+            : palette.accentFill;
         final bg = value
-            ? palette.accentFill
+            ? checkedFill
             : (hovered ? palette.controlHoverSurface : palette.controlSurface);
         final border = value
-            ? palette.accentFill
+            ? checkedFill
             : (hovered ? palette.strongHairline : palette.hairlineBorder);
         return SpringScale.pop(
           trigger: value,
@@ -1242,7 +1276,7 @@ class GlassCheckbox extends StatelessWidget {
                 side: BorderSide(
                   color: border,
                   width: hovered
-                      ? GlassControl.borderHover
+                      ? GlassControl.borderHoverOf(context)
                       : GlassControl.hairlineOf(context),
                 ),
               ),

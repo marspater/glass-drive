@@ -57,8 +57,9 @@ void main() {
     WidgetTester tester, {
     List<DriveFile>? files,
     bool fileServices = true,
+    Size size = const Size(1440, 900),
   }) async {
-    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
       tester.view.resetPhysicalSize();
@@ -351,6 +352,78 @@ void main() {
         -1,
       );
       expect(grown, greaterThanOrEqualTo(60));
+    });
+
+    /// Drags the handle [outward] points, then back one: the panel must give
+    /// that point up, even when a window cap holds it below its own maximum.
+    Future<double> reversalAtCap(
+      WidgetTester tester,
+      Key handle,
+      Key panel,
+      double outward,
+    ) async {
+      final shown = tester.getSize(find.byKey(panel)).width;
+      final g = await tester.startGesture(
+        tester.getCenter(find.byKey(handle)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await g.moveBy(Offset(30 * outward, 0));
+      await g.moveBy(Offset(-1 * outward, 0));
+      await g.up();
+      await tester.pumpAndSettle();
+      return shown - tester.getSize(find.byKey(panel)).width;
+    }
+
+    testWidgets('a capped preview panel reverses from its visible width', (
+      tester,
+    ) async {
+      await pumpShell(tester, size: const Size(960, 800));
+      c.setPreviewPanelOpen(true);
+      c.setPreviewPanelWidth(GalleryController.maxPreviewPanelWidth);
+      await tester.pumpAndSettle();
+      final shown = tester
+          .getSize(find.byKey(const Key('preview_panel_container')))
+          .width;
+      expect(
+        shown,
+        lessThan(GalleryController.maxPreviewPanelWidth),
+        reason: 'the window caps the panel below its own maximum',
+      );
+      expect(
+        await reversalAtCap(
+          tester,
+          const Key('preview_panel_resize_handle'),
+          const Key('preview_panel_container'),
+          -1,
+        ),
+        1,
+      );
+    });
+
+    testWidgets('a capped sidebar reverses from its visible width', (
+      tester,
+    ) async {
+      await pumpShell(tester, size: const Size(860, 800));
+      c.setPreviewPanelOpen(true);
+      c.setSidebarWidth(GalleryController.maxSidebarWidth);
+      await tester.pumpAndSettle();
+      final shown = tester
+          .getSize(find.byKey(const Key('glass_sidebar_container')))
+          .width;
+      expect(
+        shown,
+        lessThan(GalleryController.maxSidebarWidth),
+        reason: 'the window caps the sidebar below its own maximum',
+      );
+      expect(
+        await reversalAtCap(
+          tester,
+          const Key('sidebar_resize_handle'),
+          const Key('glass_sidebar_container'),
+          1,
+        ),
+        1,
+      );
     });
   });
 

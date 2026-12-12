@@ -40,6 +40,44 @@ Widget _handle({
   ),
 );
 
+/// A panel that really resizes: the handle's changes land in [width].
+class _Panel extends StatelessWidget {
+  const _Panel({required this.width});
+
+  final ValueNotifier<double> width;
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    theme: DriveGlassTheme.build(
+      brightness: Brightness.dark,
+      accentColor: const Color(0xFF007AFF),
+    ),
+    home: Scaffold(
+      body: Center(
+        child: Builder(
+          builder: (context) => ValueListenableBuilder<double>(
+            valueListenable: width,
+            builder: (context, w, _) => SizedBox(
+              width: 24,
+              height: 400,
+              child: GlassResizeHandle(
+                handleKey: _handleKey,
+                palette: DriveGlassPalette.of(context),
+                currentWidth: w,
+                label: 'Resize panel width',
+                minWidth: 200,
+                maxWidth: 1000,
+                onResizeDelta: (delta) => width.value += delta,
+                onResetWidth: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Drags the handle by [offset]: a lead-in takes the pan, then the distance
 /// counts, so the sum of the reported changes is exactly [offset].
 Future<void> _dragBy(WidgetTester tester, Offset offset) async {
@@ -90,6 +128,64 @@ void main() {
     width -= total;
     expect(width, 360);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('a keyboard step is kept when the pointer drag resumes', (
+    tester,
+  ) async {
+    final width = ValueNotifier<double>(300);
+    addTearDown(width.dispose);
+    await tester.pumpWidget(_Panel(width: width));
+
+    final drag = await tester.startGesture(
+      tester.getCenter(find.byKey(_handleKey)),
+    );
+    await drag.moveBy(const Offset(20, 0)); // the slop that takes the pan
+    await drag.moveBy(const Offset(10, 0));
+    await tester.pump();
+    expect(width.value, 310);
+
+    // The arrow key steps the panel while the pointer is still down.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(width.value, 322);
+
+    // The next point of the drag counts from the stepped width, not the one
+    // the pointer left behind.
+    await drag.moveBy(const Offset(-1, 0));
+    await tester.pump();
+    expect(width.value, 321);
+    await drag.up();
+    // Lets the double-tap recognizer's countdown expire.
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('a pointer update that lands before the step rebuilds keeps '
+      'the step', (tester) async {
+    final width = ValueNotifier<double>(300);
+    addTearDown(width.dispose);
+    await tester.pumpWidget(_Panel(width: width));
+
+    final drag = await tester.startGesture(
+      tester.getCenter(find.byKey(_handleKey)),
+    );
+    await drag.moveBy(const Offset(20, 0)); // the slop that takes the pan
+    await drag.moveBy(const Offset(10, 0));
+    await tester.pump();
+    expect(width.value, 310);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    // The step lands in the owner; its rebuild is still a frame away.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(width.value, 322);
+    await drag.moveBy(const Offset(-1, 0));
+    await tester.pump();
+    expect(width.value, 321);
+    await drag.up();
+    await tester.pump(const Duration(milliseconds: 400));
   });
 
   testWidgets('the handle is a slider that VoiceOver can step and reset', (

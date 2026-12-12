@@ -208,7 +208,11 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     currentWidth: panelWidth,
                     label: 'Resize preview panel width',
                     minWidth: GalleryController.minPreviewPanelWidth,
-                    maxWidth: GalleryController.maxPreviewPanelWidth,
+                    // The visible cap, or a drag reversal past it would be
+                    // lost to a target the panel can never reach.
+                    maxWidth: cap == null
+                        ? GalleryController.maxPreviewPanelWidth
+                        : math.min(cap, GalleryController.maxPreviewPanelWidth),
                     fromTrailingEdge: true,
                     // From the width shown, not the stored one: a capped
                     // panel would otherwise ignore the first part of a drag.

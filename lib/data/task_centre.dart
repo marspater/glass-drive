@@ -393,6 +393,9 @@ class TaskCentre extends ChangeNotifier {
     _disposed = true;
     _wakeTimer?.cancel();
     _scrollTimer?.cancel();
+    for (final run in _runs.values) {
+      run.deadline?.cancel();
+    }
     super.dispose();
   }
 
@@ -530,19 +533,15 @@ class TaskCentre extends ChangeNotifier {
       failure = TaskError('$e');
     }
     // Still registered while waiting, so pause/cancel/resume keep settling.
+    // [_stop] owns the deadline: it runs from the moment the stop was asked,
+    // not from the moment the runner let go, and settles an abandoned run.
     final stopping = run.stopping;
     if (stopping != null) {
-      final expired = Completer<void>();
-      final timer = _timer(stopWait, expired.complete);
-      await Future.any([stopping, expired.future]);
-      timer.cancel();
-      if (expired.isCompleted) {
-        AppLogger.instance.warn(
-          'TaskCentre',
-          'Task ${t.id} (${t.kind}) settled before its stop was confirmed',
-        );
-      }
+      await Future.any<void>([stopping, run.settled.future]);
     }
+    if (run.abandoned) return; // a stopped run nobody waits for any more
+    run.deadline?.cancel();
+    run.deadline = null;
     _runs.remove(t.id);
     _running[run.cls] = _running[run.cls]! - 1;
     if (_disposed) {
@@ -617,7 +616,46 @@ class TaskCentre extends ChangeNotifier {
         );
       });
     }
+    // The deadline runs from the stop, not from the runner's last step: a
+    // runner stuck in a native call with no deadline of its own would
+    // otherwise hold [whenStopped] open for as long as it likes.
+    run.deadline ??= _timer(stopWait, () => _abandon(t, run));
     _changed();
+  }
+
+  /// [stopWait] passed with the runner still going: settle the run anyway, so
+  /// whoever waits for the stop gets an answer. The runner may return later;
+  /// by then this run no longer belongs to the task, and [_drive] changes
+  /// nothing on its behalf.
+  void _abandon(TaskRecord t, _Run run) {
+    if (run.abandoned || run.settled.isCompleted) return;
+    run
+      ..abandoned = true
+      ..deadline = null;
+    AppLogger.instance.warn(
+      'TaskCentre',
+      'Task ${t.id} (${t.kind}) settled before its stop was confirmed',
+    );
+    if (_runs[t.id] == run) {
+      _runs.remove(t.id);
+      _running[run.cls] = _running[run.cls]! - 1;
+      if (!_disposed) {
+        // A cancel needs no more work; anything else stays paused, as its
+        // runner cannot be trusted to have let go of the file.
+        if (run.stopAs == TaskState.cancelled) {
+          _finish(t, TaskState.cancelled, null);
+        } else {
+          t
+            ..state = TaskState.paused
+            ..notBefore = null;
+          t.error ??= interruptedMessage;
+          _persist(t);
+        }
+        _changed();
+        _pump();
+      }
+    }
+    run.settled.complete();
   }
 
   Future<void> _reattach(TaskRecord t) async {
@@ -690,6 +728,14 @@ class _Run {
   _Run(this.cls);
   final TaskClass cls;
 
+  /// Fires [TaskCentre.stopWait] after the stop was asked for and settles the
+  /// run if its runner has not let go by then.
+  Timer? deadline;
+
+  /// The deadline passed: the run settled without its runner. Whatever the
+  /// runner does later changes nothing.
+  var abandoned = false;
+
   /// Set once a stop was requested: the state to take when the run settles
   /// without success (`queued` means resume was asked during a pause).
   TaskState? stopAs;
@@ -710,14 +756,20 @@ class _Context implements TaskContext {
   @override
   bool get isCancelled => _run.stopAs != null;
 
+  /// A run the centre gave up on holds a context its task has moved past: a
+  /// late runner must not write over a newer run's progress or resume data.
+  bool get _forgotten => _run.abandoned;
+
   @override
   void progress(double fraction) {
+    if (_forgotten) return;
     _t.progress = fraction;
     _centre._changed();
   }
 
   @override
   void saveResume(Map<String, Object?> resume) {
+    if (_forgotten) return;
     _t.resume = Map.of(resume);
     _centre._persist(_t);
   }

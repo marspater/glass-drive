@@ -405,6 +405,10 @@ class UploadService {
   Future<String> Function(String path) resolveLinks = (path) =>
       File(path).resolveSymbolicLinks();
 
+  /// Whether [path] is itself a link, looked at without following it.
+  /// Replaceable in tests.
+  Future<bool> Function(String path) isLink = FileSystemEntity.isLink;
+
   Future<T> _serializePlan<T>(
     T disposedValue,
     Future<T> Function() action,
@@ -530,29 +534,58 @@ class UploadService {
   /// compared by. Lowercased only on a case-insensitive volume, where two
   /// spellings are one file; a case-sensitive one keeps `Drive` and `drive`
   /// apart.
-  Future<String> _realPathKey(String path) async {
+  Future<String> _realPathKey(String path) async =>
+      _foldedKey(await _resolvedPath(path));
+
+  /// [path] absolute and through any links, spelled the way the volume holds
+  /// it. Not there: the path as given.
+  Future<String> _resolvedPath(String path) async {
     final abs = p.normalize(p.absolute(path));
-    String real;
     try {
-      real = await resolveLinks(abs);
+      return await resolveLinks(abs);
     } on FileSystemException {
-      real = abs; // not there: the path as given
+      return abs;
     }
-    return await _foldsCase(real) ? real.toLowerCase() : real;
   }
+
+  /// [real] lowercased on a volume that folds case, kept as it is otherwise.
+  Future<String> _foldedKey(String real) async =>
+      await _foldsCase(real) ? real.toLowerCase() : real;
+
+  /// Whether [real] is [other], inside it, or holds it.
+  bool _around(String real, String other) =>
+      p.equals(real, other) ||
+      p.isWithin(other, real) ||
+      p.isWithin(real, other);
 
   /// Whether the volume holding [real] treats a path in another case as the
   /// same file: the swapped spelling then resolves back to [real] as stored.
+  ///
+  /// The nearest name on the path that has a case to swap answers, so the
+  /// result is the volume's answer for every path on it: a source with a
+  /// numeric-only name such as `123` folds exactly like its mount, and the
+  /// mount guard cannot miss. A probe that is a link is not resolved — its
+  /// target may be a stalled share — so the name above it answers instead.
   Future<bool> _foldsCase(String real) async {
-    final name = p.basename(real);
-    final swapped = name == name.toLowerCase()
-        ? name.toUpperCase()
-        : name.toLowerCase();
-    if (swapped == name) return false;
-    try {
-      return await resolveLinks(p.join(p.dirname(real), swapped)) == real;
-    } on FileSystemException {
-      return false;
+    var path = real;
+    while (true) {
+      final name = p.basename(path);
+      final swapped = name == name.toLowerCase()
+          ? name.toUpperCase()
+          : name.toLowerCase();
+      if (swapped != name) {
+        final probe = p.join(p.dirname(path), swapped);
+        try {
+          if (!await isLink(probe)) {
+            return p.equals(await resolveLinks(probe), path);
+          }
+        } on FileSystemException {
+          return false;
+        }
+      }
+      final up = p.dirname(path);
+      if (up == path) return false; // nothing on the path has a case
+      path = up;
     }
   }
 
@@ -606,9 +639,13 @@ class UploadService {
     final home = requireHomeDir();
     final mountSetting = _settings().mountDir;
     final String mount;
+    // The same path as the volume spells it: the folding above can come from
+    // a name outside the mounted volume, so a source inside the mount is
+    // matched against both spellings, never skipped by a missed fold.
+    final String mountSpelled;
     final List<String> reals;
     try {
-      mount = await _realPathKey(
+      mountSpelled = await _resolvedPath(
         RcloneBackendSettings.expandHome(
           mountSetting.trim().isEmpty
               ? RcloneBackendSettings.defaults(homeDir: home).mountDir
@@ -616,6 +653,7 @@ class UploadService {
           home,
         ),
       ).timeout(_resolveWait);
+      mount = await _foldedKey(mountSpelled).timeout(_resolveWait);
     } on TimeoutException {
       throw StateError(
         'Nothing was uploaded: the Google Drive folder is not responding. '
@@ -678,9 +716,7 @@ class UploadService {
       // The Drive itself: it would upload into itself, and a move would
       // trash the originals.
       final real = reals[i];
-      if (p.equals(real, mount) ||
-          p.isWithin(mount, real) ||
-          p.isWithin(real, mount)) {
+      if (_around(real, mount) || _around(real, mountSpelled)) {
         _onMessage?.call(
           'Skipped “${p.basename(src)}” because it is the Google Drive '
           'folder, inside it, or contains it.',

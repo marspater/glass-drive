@@ -271,6 +271,38 @@ void main() {
     });
   });
 
+  test('an auth rejection that lands while a probe is skipped survives it', () {
+    Completer<void>? late; // made inside the fake zone, so microtasks flush
+    _withWatch(refreshToken: () => (late = Completer<void>()).future, (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 2));
+      expect(watch.state, NetworkState.online);
+
+      // The next probe cannot run (rclone is down) and the rejection from the
+      // first one lands before it answers.
+      final skipping = Completer<void>();
+      results.add(skipping);
+      paths.add(_wifi);
+      async.elapse(Duration.zero);
+      expect(probes, hasLength(2));
+      late!.completeError(StateError(_revoked));
+      async.flushMicrotasks();
+      expect(watch.state, NetworkState.authError);
+      skipping.completeError(const ProbeSkipped());
+      async.flushMicrotasks();
+      expect(watch.state, NetworkState.authError);
+    });
+  });
+
   test('a file that keeps failing on the network while probes succeed ends '
       'failed', () {
     _withWatch((async, watch, centre, runner, paths, results, probes, _) {

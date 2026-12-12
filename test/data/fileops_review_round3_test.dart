@@ -100,6 +100,40 @@ void _putBackTests() {
     expect((putBack.state, putBack.canRetry), (TaskState.failed, false));
   });
 
+  test('Retry of a refused put-back does not restore the original a later '
+      'Replace trashed', () async {
+    fx.addFile('x', kAMp4, 'p2');
+    fx.addFile('b', kAMp4, 'p1'); // b collides with a once a is in p2
+    // Both Replacements are chosen, then Drive refuses b's move and the
+    // automatic put-back of a.
+    fx.hook((r) => _moves(r, 'b'), refusedResponse);
+    fx.hook((r) => _patches(r, 'a', _notTrashed), refusedResponse);
+    final r = await fx.svc.moveBatch(
+      ['a', 'b'],
+      'p2',
+      onBatchConflict: (_) async => const ConflictBatchResolution(
+        fileDefault: ConflictResolution(action: ConflictAction.replace),
+      ),
+    );
+    await fx.settleAll();
+    expect(await r.settled, isFalse);
+    expect(fx.drive.items['x']!.trashed, isTrue);
+    expect(fx.drive.items['a']!.trashed, isTrue);
+
+    for (final t in [
+      for (final t in fx.centre.live)
+        if (t.state == TaskState.failed && t.canRetry) t,
+    ]) {
+      fx.centre.retry(t.id);
+      await fx.settleAll();
+    }
+    // a is owed back: its replacement never landed. x is not — a took its
+    // place, and a Restore is not a placement.
+    expect(fx.drive.items['a']!.trashed, isFalse);
+    expect(fx.drive.items['x']!.trashed, isTrue);
+    expect(_trashedLocally('x'), 1);
+  });
+
   test('a failed op task with nothing left to run offers no Retry', () async {
     fx.drive.failNext(500, times: maxTaskAttempts);
     final r = await fx.svc.trash(['a']);

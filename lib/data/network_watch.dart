@@ -153,7 +153,10 @@ class NetworkWatch extends ChangeNotifier {
         case ProbeFailure.skipped:
           // No verdict: keep the queue as it is. Offline must look again, as
           // nothing runs to report a failure that would trigger a probe.
-          _set(before);
+          // A late auth rejection that landed while this probe was skipped is
+          // a verdict of its own, so restoring the earlier state must not
+          // wipe it.
+          if (_state != NetworkState.authError) _set(before);
           if (before == NetworkState.offline) _probeAfterBackoff();
         case ProbeFailure.auth:
           _probeGen++;

@@ -288,6 +288,7 @@ void _uploadPlannerGroup() {
             ? Completer<String>()
                   .future // the NFS server never answers
             : Future.value(path);
+        svc.isLink = (path) async => false;
         fakeAsync((async) {
           Object? error;
           var done = false;
@@ -326,6 +327,80 @@ void _uploadPlannerGroup() {
       expect(out.map((t) => t.args['name']), [_okMov]);
       expect(resolved, isNot(contains(target)));
     });
+
+    test('a case probe never resolves an unselected link that shares the '
+        'name', () async {
+      final ok = local(_okMov);
+      // An unselected OK.MOV beside it links to a share that never answers.
+      final link = p.join(dir.path, 'src', _okMov.toUpperCase());
+      svc.isLink = (path) async => p.equals(path, link);
+      svc.resolveLinks = (path) => p.equals(path, link)
+          ? Completer<String>()
+                .future // the share never answers
+          : Future.value(path);
+      final out = await svc
+          .planBatch([ok], _folderF1)
+          .timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => fail('the probe followed the link and stalled'),
+          );
+      expect(out.map((t) => t.args['name']), [_okMov]);
+    });
+
+    test('a numeric-only name folds case like the mount around it', () async {
+      final mountDir = Directory(p.join(dir.path, 'Drive'))..createSync();
+      final inside = Directory(p.join(mountDir.path, '123'))..createSync();
+      // A case-insensitive volume: the other spelling resolves to the same
+      // stored path, and every other path resolves to itself.
+      final stored = {mountDir.path, inside.path};
+      final svc = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings().copyWith(mountDir: mountDir.path),
+        trashExisting: (_) async {},
+        kickSync: () async => true,
+        onMessage: messages.add,
+      );
+      addTearDown(svc.dispose);
+      svc.resolveLinks = (path) async {
+        for (final real in stored) {
+          if (real.toLowerCase() == path.toLowerCase()) return real;
+        }
+        return path;
+      };
+      final out = await svc.planBatch([inside.path], _folderF1);
+      expect(out, isEmpty);
+      expect(messages.single, contains('inside it'));
+    });
+
+    test(
+      'a numeric mount name never lets the parent volume decide for it',
+      () async {
+        // /Volumes/123 on a case-sensitive volume under a case-insensitive one:
+        // the mount's own name has no case, so its probe can only reach the
+        // parent, whose answer says nothing about the mounted volume.
+        final parent = Directory(p.join(dir.path, 'Volumes'))..createSync();
+        final mountDir = Directory(p.join(parent.path, '123'))..createSync();
+        final source = p.join(mountDir.path, 'Film.mov');
+        File(source).writeAsStringSync('x');
+        final svc = UploadService(
+          db: db,
+          tasks: tasks,
+          settings: () => settings().copyWith(mountDir: mountDir.path),
+          trashExisting: (_) async {},
+          kickSync: () async => true,
+          onMessage: messages.add,
+        );
+        addTearDown(svc.dispose);
+        svc.resolveLinks = (path) async =>
+            path.toLowerCase() == parent.path.toLowerCase()
+            ? parent.path
+            : path;
+        final out = await svc.planBatch([source], _folderF1);
+        expect(out, isEmpty);
+        expect(messages.single, contains('inside it'));
+      },
+    );
 
     test('a healthy mount still skips sources inside it', () async {
       Directory(p.join(mount(), _sub)).createSync(recursive: true);

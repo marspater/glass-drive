@@ -521,8 +521,15 @@ class _GlassSidebarState extends State<GlassSidebar> {
                     palette: palette,
                     currentWidth: sidebarWidth,
                     label: 'Resize sidebar width',
-                    minWidth: GalleryController.minSidebarWidth,
-                    maxWidth: GalleryController.maxSidebarWidth,
+                    // The visible cap, or a drag reversal past it would be
+                    // lost to a target the panel can never reach.
+                    minWidth: math.min(
+                      GalleryController.minSidebarWidth,
+                      cap ?? GalleryController.maxSidebarWidth,
+                    ),
+                    maxWidth: cap == null
+                        ? GalleryController.maxSidebarWidth
+                        : math.min(cap, GalleryController.maxSidebarWidth),
                     onResizeDelta: (delta) =>
                         controller.setSidebarWidth(sidebarWidth + delta),
                     onResetWidth: () =>

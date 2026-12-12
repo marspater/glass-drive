@@ -444,7 +444,7 @@ class _SearchPillState extends State<_SearchPill> {
             width: focused
                 ? GlassControl.focusedField
                 : (_hovered
-                      ? GlassControl.borderHover
+                      ? GlassControl.borderHoverOf(context)
                       : GlassControl.hairlineOf(context)),
           ),
           boxShadow: focused

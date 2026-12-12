@@ -2045,11 +2045,17 @@ class FileOperationsService extends ChangeNotifier {
         t.state == OpState.done ||
         (t.state == OpState.reverted && _maybeSent.contains(t.id));
     if (t.kind != OpKind.trash || !trashed || by is! String) return false;
-    // The placement ops only: a later Replace may trash this very item.
-    // Require at least one matching placement op so a missing op never
-    // masquerades as a landed replacement.
+    // The placement ops only: a later Replace may trash this very item, and a
+    // Restore puts an original back rather than landing a replacement, so it
+    // never counts here. Require at least one matching placement op so a
+    // missing op never masquerades as a landed replacement.
     final placementOps = ops
-        .where((o) => o.fileId == by && o.after['replacedBy'] == null)
+        .where(
+          (o) =>
+              o.fileId == by &&
+              o.after['replacedBy'] == null &&
+              o.after['restoreOf'] == null,
+        )
         .toList();
     final landed =
         placementOps.isNotEmpty &&

@@ -331,6 +331,58 @@ void main() {
     });
   });
 
+  test('a runner that never lets go still ends the stop wait at the deadline, '
+      'and its late return changes nothing', () {
+    fakeAsync((async) {
+      final stuck = Completer<void>();
+      TaskContext? stuckCtx;
+      final runner = FakeRunner()
+        ..body = (t, ctx) {
+          stuckCtx = ctx;
+          return stuck.future;
+        };
+      final centre = TaskCentre(
+        runners: [runner],
+        now: () => _t0.add(async.elapsed),
+        random: SeqRandom([0.5]),
+      );
+      final t = centre.enqueue('fake', key: 'stuck', cls: TaskClass.transfer);
+      async.flushMicrotasks();
+      expect(t.state, TaskState.running);
+
+      var stopped = false;
+      unawaited(
+        centre.whenStopped([t.id]).then((_) {
+          stopped = true;
+        }),
+      );
+      centre.pause(t.id);
+      async.elapse(TaskCentre.stopWait - const Duration(milliseconds: 1));
+      expect(stopped, isFalse);
+      async.elapse(const Duration(milliseconds: 1));
+      expect(stopped, isTrue);
+      expect(t.state, TaskState.paused);
+
+      // The class slot is free, and the stray run no longer owns the task.
+      final next = _add(centre, 'next', TaskClass.transfer);
+      async.flushMicrotasks();
+      expect(next.state, TaskState.running);
+      // The stray run still holds its context, whose writes are now void.
+      stuckCtx!.progress(0.9);
+      stuckCtx!.saveResume(<String, Object?>{'part': 9});
+      async.flushMicrotasks();
+      expect(t.progress, isNot(0.9));
+      expect(t.resume, isNot(contains('part')));
+
+      stuck.complete();
+      async.flushMicrotasks();
+      expect(t.state, TaskState.paused);
+      expect(centre.live.where((x) => x.id == t.id), [t]);
+
+      centre.dispose();
+    });
+  });
+
   test('a new run clears canRetry left by an earlier failure', () {
     _withCentre((async, centre, runner) {
       final t = _add(centre, 'md', TaskClass.metadata);
