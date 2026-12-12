@@ -125,6 +125,16 @@ class TabsSessionData {
   final List<BrowserTabState> tabs;
   final int activeTabIndex;
 
+  /// [encode] without the per-tab scroll offsets: what the session is, rather
+  /// than where each tab is scrolled to. A scroll only moves offsets, and a
+  /// write per pause between a fling's throws is waste.
+  static String encodeStructure(
+    List<BrowserTabState> tabs,
+    int activeTabIndex,
+  ) => encode(<BrowserTabState>[
+    for (final tab in tabs) tab.copyWith(scrollOffset: 0),
+  ], activeTabIndex);
+
   static String encode(List<BrowserTabState> tabs, int activeTabIndex) {
     final safeIndex = tabs.isEmpty
         ? 0

@@ -157,7 +157,9 @@ void main() {
       b.saveActiveScrollOffset(i * 10.0);
     }
     expect(lib.savedTabsSessionCalls.length, before);
-    await Future<void>.delayed(const Duration(milliseconds: 500));
+    // A scroll settles before it writes: the pauses inside one fling are not
+    // places to persist (see tabs_session_write_coalescing_test.dart).
+    await Future<void>.delayed(const Duration(milliseconds: 2200));
     expect(lib.savedTabsSessionCalls.length, before + 1);
   });
 }

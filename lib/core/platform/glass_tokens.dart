@@ -160,6 +160,10 @@ abstract final class GlassAmbientMotion {
   /// Wait before the open tab session is written back.
   static const Duration tabsSessionDebounce = Duration(milliseconds: 400);
 
+  /// A scroll changes nothing but offsets, so its write waits for the session
+  /// to settle: the pauses inside one fling are not places to persist.
+  static const Duration tabsSessionSettle = Duration(seconds: 2);
+
   /// How long an informational toast stays.
   static const Duration toastDwell = Duration(milliseconds: 3400);
 

@@ -494,7 +494,7 @@ class BrowserState extends ChangeNotifier {
     final normalized = offset.isFinite && offset > 0 ? offset : 0.0;
     if (((scrollOffsets[key] ?? 0.0) - normalized).abs() < 0.5) return;
     scrollOffsets[key] = normalized;
-    app.persistTabsSessionSoon();
+    app.persistTabsSessionAfterScroll();
   }
 
   void refreshPlaceholders() {
