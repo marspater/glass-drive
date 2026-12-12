@@ -104,23 +104,8 @@ abstract final class GlassMotion {
   static const Duration slowDuration = Duration(milliseconds: 320);
   static const Duration surfaceDuration = Duration(milliseconds: 560);
 
-  /// Legacy process-wide Reduce Motion flag, still mirrored by `MotionScope`.
-  ///
-  /// Transitional: widgets read the durations from `GlassEnvironment`
-  /// instead, and the remaining call sites are being migrated.
-  static bool reduced = false;
-
-  /// Hover and press feedback.
-  static Duration get fast => reduced ? Duration.zero : fastDuration;
-
-  /// Selection and state changes.
-  static Duration get base => reduced ? Duration.zero : baseDuration;
-
-  /// Panels and layout changes.
-  static Duration get slow => reduced ? Duration.zero : slowDuration;
-
-  /// A surface entering on [spring]: long enough for the bounce to settle.
-  static Duration get surface => reduced ? Duration.zero : surfaceDuration;
+  // There is no process-wide Reduce Motion flag: `GlassEnvironment.motionOf`
+  // resolves these against the platform preference, once, above MaterialApp.
 
   static const Curve standard = Curves.easeOutCubic;
 
@@ -238,7 +223,11 @@ class SpringCurve extends Curve {
 abstract final class GlassControl {
   static const double height = 32.0;
   static const double chipHeight = 26.0;
-  static const double hairline = 0.75;
+
+  /// One physical pixel at 1x, for code that has no device pixel ratio: the
+  /// material spec's border, and the fallback when the ratio is unusable.
+  /// Widgets take `GlassEnvironment.hairlineOf(context)` instead.
+  static const double hairline = 1.0;
 
   /// One physical pixel in logical points for [devicePixelRatio] (falls back to
   /// [hairline] for non-positive or non-finite values).
@@ -648,6 +637,7 @@ class GlassMaterialSpec {
     required Brightness brightness,
     bool elevated = false,
     bool highContrast = false,
+    double hairline = GlassControl.hairline,
   }) {
     final isDark = brightness == Brightness.dark;
     final tintBoost = elevated ? 0.06 : 0.0;
@@ -743,9 +733,8 @@ class GlassMaterialSpec {
       nativeTintOpacity: nativeTintOpacity,
       fallbackBlurSigma: fallbackBlurSigma,
       borderColor: borderColor,
-      borderWidth: highContrast
-          ? GlassControl.borderHover
-          : GlassControl.hairline,
+      // High contrast keeps a rim twice the standard weight.
+      borderWidth: highContrast ? hairline * 2 : hairline,
     );
   }
 }

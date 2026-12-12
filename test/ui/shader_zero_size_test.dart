@@ -44,6 +44,7 @@ void main() {
                         const LiquidGlassBackdrop(
                           radius: GlassRadii.toolbar,
                           dark: true,
+                          reduced: false,
                           style: LiquidGlassStyle(tint: 0.25),
                           child: SizedBox.expand(),
                         ),

@@ -150,6 +150,14 @@ void main() {
       expect(GlassPalette.itemExtent, greaterThan(0));
     });
 
+    test('the hairline is one physical pixel at both ratios', () {
+      expect(GlassControl.hairlineForDpr(1), 1.0);
+      expect(GlassControl.hairlineForDpr(2), 0.5);
+      expect(GlassControl.hairlineForDpr(3), closeTo(1 / 3, 1e-9));
+      expect(GlassControl.hairlineForDpr(0), 1.0);
+      expect(GlassControl.hairlineForDpr(double.nan), 1.0);
+    });
+
     test('folder art marks flip with the theme', () {
       expect(
         GlassFolderArtPalette.docMark(Brightness.dark),

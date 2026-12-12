@@ -14,6 +14,7 @@ import 'file_list_view.dart' show KeyboardReveal;
 import 'glass_controls.dart' show GlassFocusRingPainter;
 import 'motion_scope.dart';
 import 'thumbnail_image.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Callbacks and metadata driving the unified native macOS folder context menu
 /// (shared across grid folder cards, list view folder rows, and sidebar tree).
@@ -408,7 +409,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                 scale: scale,
                 spring: _pressed ? GlassSprings.press : GlassSprings.release,
                 child: AnimatedContainer(
-                  duration: reduced ? Duration.zero : GlassMotion.base,
+                  duration: GlassEnvironment.motionOf(context).base,
                   curve: GlassMotion.standard,
                   transform: Matrix4.translationValues(0, liftY, 0),
                   decoration: ShapeDecoration(
@@ -429,7 +430,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                             ? GlassControl.focusRing
                             : (_hovered
                                   ? GlassControl.borderHover
-                                  : GlassControl.hairline),
+                                  : GlassEnvironment.hairlineOf(context)),
                       ),
                     ),
                     shadows: isHighlighted
@@ -454,12 +455,14 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                     false,
                               ),
                               borderRadius:
-                                  GlassRadii.card - GlassControl.hairline,
+                                  GlassRadii.card -
+                                  GlassEnvironment.hairlineOf(context),
                             )
                           : null,
                       child: ClipRSuperellipse(
                         borderRadius: BorderRadius.circular(
-                          GlassRadii.card - GlassControl.hairline,
+                          GlassRadii.card -
+                              GlassEnvironment.hairlineOf(context),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -507,7 +510,9 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                         ),
                                         border: Border.all(
                                           color: GlassMedia.highlight,
-                                          width: GlassControl.hairline,
+                                          width: GlassEnvironment.hairlineOf(
+                                            context,
+                                          ),
                                         ),
                                       ),
                                       child: Text(

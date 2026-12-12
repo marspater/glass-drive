@@ -681,8 +681,6 @@ void main() {
   });
 
   group('toast exit', () {
-    tearDown(() => GlassMotion.reduced = false);
-
     Finder dismiss(int id) => find.byKey(Key('toast_dismiss_$id'));
 
     testWidgets('a dismissed toast fades out, taking no input, then goes', (

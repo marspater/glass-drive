@@ -12,6 +12,7 @@ import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_toolbar.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 export 'duplicates_view.dart' show TrashConfirmItem, TrashConfirmationItem;
 
@@ -362,7 +363,7 @@ class _CleanupViewState extends State<CleanupView> {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),
@@ -716,7 +717,7 @@ class _CleanupViewState extends State<CleanupView> {
             borderRadius: BorderRadius.circular(GlassRadii.card),
             side: BorderSide(
               color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
         ),
@@ -863,7 +864,7 @@ class _SuggestionCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),

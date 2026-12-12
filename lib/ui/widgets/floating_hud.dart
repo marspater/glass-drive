@@ -12,6 +12,7 @@ import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
 import 'task_panel.dart';
+import '../../core/platform/glass_environment.dart';
 
 export 'glass_controls.dart' show SheenProgressBar;
 
@@ -105,8 +106,8 @@ class _FloatingHudState extends State<FloatingHud> {
         active.any((t) => !controller.isHudDismissed(t));
 
     return AnimatedSwitcher(
-      duration: reduced ? Duration.zero : GlassMotion.surface,
-      reverseDuration: reduced ? Duration.zero : GlassMotion.base,
+      duration: GlassEnvironment.motionOf(context).surface,
+      reverseDuration: GlassEnvironment.motionOf(context).base,
       switchInCurve: GlassMotion.spring,
       switchOutCurve: GlassMotion.exit,
       transitionBuilder: (child, animation) {
@@ -301,7 +302,7 @@ class _FloatingHudCard extends StatelessWidget {
                     ),
                     child: Divider(
                       height: 1,
-                      thickness: GlassControl.hairlineOf(context),
+                      thickness: GlassEnvironment.hairlineOf(context),
                       color: palette.hairlineBorder,
                     ),
                   ),
@@ -610,7 +611,7 @@ class _DownloadJobRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(_hudRowRadius),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairlineOf(context),
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Column(

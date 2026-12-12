@@ -12,6 +12,7 @@ import '../theme/drive_glass_theme.dart';
 import 'conflict_comparison_card.dart' show formatTimeDiffBadge;
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 String conflictActionLabel(ConflictAction action) => switch (action) {
   ConflictAction.keepBoth => 'Keep both',
@@ -129,7 +130,7 @@ class _ConflictReviewState extends State<ConflictReview>
       _sliding = (from: from, to: to, opening: added > 0);
     });
     _slide
-      ..duration = GlassMotion.base
+      ..duration = GlassEnvironment.motionOf(context).base
       ..forward(from: 0);
   }
 
@@ -171,7 +172,7 @@ class _ConflictReviewState extends State<ConflictReview>
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final hairline = GlassControl.hairlineOf(context);
+    final hairline = GlassEnvironment.hairlineOf(context);
     final rows = _model.rows;
     final inside = rows.where((r) => r.depth > 0).length;
     return ConstrainedBox(
@@ -339,7 +340,7 @@ class const _Row({
         border: Border(
           bottom: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairlineOf(context),
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),

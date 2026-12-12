@@ -332,7 +332,7 @@ class _ConflictSideCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final hairline = GlassControl.hairlineOf(context);
+    final hairline = GlassEnvironment.hairlineOf(context);
     final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final sizeDiff = formatSizeDiffBadge(side.sizeBytes, other.sizeBytes);
     final timeDiff = formatTimeDiffBadge(side.modifiedAt, other.modifiedAt);
@@ -498,7 +498,7 @@ class _ConflictThumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final hairline = GlassControl.hairlineOf(context);
+    final hairline = GlassEnvironment.hairlineOf(context);
     final cachedThumbPath =
         (!side.isFolder &&
             side.fileId != null &&
@@ -579,7 +579,7 @@ class _StatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hairline = GlassControl.hairlineOf(context);
+    final hairline = GlassEnvironment.hairlineOf(context);
     final badge = GlassEnvironment.badgeOf(context);
     return Container(
       padding: const EdgeInsets.symmetric(

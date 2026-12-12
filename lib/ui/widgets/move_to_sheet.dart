@@ -5,6 +5,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 class FolderNode {
   const FolderNode({
@@ -197,7 +198,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
       builder: (_, hovered, _) => Semantics(
         expanded: n.children.isEmpty ? null : open,
         child: AnimatedContainer(
-          duration: reduced ? Duration.zero : GlassMotion.fast,
+          duration: GlassEnvironment.motionOf(context).fast,
           curve: GlassMotion.standard,
           padding: EdgeInsets.only(
             left: GlassSpace.sm + depth * GlassSpace.lg,
@@ -288,7 +289,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
       children: <Widget>[
         row,
         AnimatedSize(
-          duration: reduced ? Duration.zero : GlassMotion.base,
+          duration: GlassEnvironment.motionOf(context).base,
           curve: GlassMotion.standard,
           alignment: Alignment.topCenter,
           child: open && n.children.isNotEmpty

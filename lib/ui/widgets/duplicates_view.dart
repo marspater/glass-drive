@@ -11,6 +11,7 @@ import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_toolbar.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Confidence tier for a duplicate group shown in [DuplicatesView].
 enum DuplicateTier {
@@ -200,7 +201,7 @@ class TrashConfirmationDialog extends StatelessWidget {
                           ),
                           border: Border.all(
                             color: palette.hairlineBorder,
-                            width: GlassControl.hairline,
+                            width: GlassEnvironment.hairlineOf(context),
                           ),
                         ),
                         child: items.length <= 4
@@ -675,7 +676,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),
@@ -835,7 +836,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             borderRadius: BorderRadius.circular(GlassRadii.card),
             side: BorderSide(
               color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
         ),
@@ -972,7 +973,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),
@@ -1000,7 +1001,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                       borderRadius: BorderRadius.circular(GlassRadii.pill),
                       border: Border.all(
                         color: tierColor.withValues(alpha: 0.4),
-                        width: GlassControl.hairline,
+                        width: GlassEnvironment.hairlineOf(context),
                       ),
                     ),
                     child: Text(
@@ -1097,7 +1098,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             color: isKeeper
                 ? palette.statusGreen.withValues(alpha: 0.35)
                 : (selected ? palette.accentBorder : palette.hairlineBorder),
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
         child: Row(

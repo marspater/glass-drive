@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/platform/glass_environment.dart';
 import '../theme/drive_glass_theme.dart';
 
 /// Immutable motion preferences resolved from the nearest [MotionScope].
@@ -27,8 +28,8 @@ class MotionData {
 
 /// Reactive scope that subscribes to system Reduce Motion
 /// (`disableAnimations`) and `accessibleNavigation`, exposing [MotionData]
-/// via an [InheritedWidget] and mirroring into [GlassMotion.reduced] for
-/// non-context helpers.
+/// through an [InheritedWidget]. Durations come from
+/// `GlassEnvironment.motionOf(context)`.
 ///
 /// Also hosts a single shared [GlassShimmerScope] ticker for all loading
 /// skeletons and thumbnail placeholders underneath it.
@@ -59,7 +60,8 @@ class MotionScope extends StatelessWidget {
     if (inherited != null) return inherited.data;
     final disableAnim = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final accessNav = MediaQuery.maybeAccessibleNavigationOf(context) ?? false;
-    final reduced = disableAnim || accessNav || GlassMotion.reduced;
+    final reduced =
+        disableAnim || accessNav || GlassEnvironment.motionOf(context).reduced;
     final ambient =
         !reduced && !Platform.environment.containsKey('FLUTTER_TEST');
     return MotionData(reduced: reduced, ambientEnabled: ambient);
@@ -78,7 +80,6 @@ class MotionScope extends StatelessWidget {
     final reduced =
         MediaQuery.disableAnimationsOf(context) ||
         MediaQuery.accessibleNavigationOf(context);
-    GlassMotion.reduced = reduced;
     final inTest = Platform.environment.containsKey('FLUTTER_TEST');
     final ambientEnabled =
         !reduced && isWindowActive && (!inTest || allowAmbientInTests);
@@ -533,6 +534,7 @@ class _SpringScaleState extends State<SpringScale>
           _controller,
           widget.scale,
           widget.spring ?? GlassSprings.hover,
+          reduced: _reduced,
         );
       }
     }
@@ -590,9 +592,7 @@ class _SpringPopState extends State<_SpringPop> with TickerProviderStateMixin {
     super.didUpdateWidget(oldWidget);
     if (!widget.active) {
       _disposeController();
-    } else if (oldWidget.trigger != widget.trigger &&
-        !_reduced &&
-        !GlassMotion.reduced) {
+    } else if (oldWidget.trigger != widget.trigger && !_reduced) {
       final controller = _controller ??= AnimationController.unbounded(
         vsync: this,
       )..addStatusListener(_handleStatus);
@@ -602,6 +602,7 @@ class _SpringPopState extends State<_SpringPop> with TickerProviderStateMixin {
         1.0,
         widget.spring ?? GlassSprings.snappy,
         kick: 2.0,
+        reduced: _reduced,
       );
     }
   }
@@ -642,8 +643,9 @@ void springTo(
   double target,
   SpringDescription spring, {
   double kick = 0,
+  bool reduced = false,
 }) {
-  if (GlassMotion.reduced) {
+  if (reduced) {
     controller.value = target;
     return;
   }

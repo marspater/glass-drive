@@ -4,6 +4,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 enum ShareRole {
   viewer('Viewer'),
@@ -211,7 +212,6 @@ class _ShareSheetState extends State<ShareSheet> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
     final emailText = _email.text.trim();
     final showEmailHint = emailText.isNotEmpty && !_valid;
     return ConstrainedBox(
@@ -260,7 +260,7 @@ class _ShareSheetState extends State<ShareSheet> {
                 ),
                 child: SingleChildScrollView(
                   child: AnimatedSwitcher(
-                    duration: reduced ? Duration.zero : GlassMotion.fast,
+                    duration: GlassEnvironment.motionOf(context).fast,
                     child: widget.busy && widget.people.isEmpty
                         ? _buildPeopleSkeleton()
                         : Column(
@@ -359,7 +359,7 @@ class _ShareSheetState extends State<ShareSheet> {
                 ),
               ),
               Container(
-                height: GlassControl.hairline,
+                height: GlassEnvironment.hairlineOf(context),
                 margin: const EdgeInsets.symmetric(vertical: GlassSpace.md),
                 color: palette.hairlineBorder,
               ),

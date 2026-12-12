@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import '../../core/models/drive_models.dart';
 import '../theme/drive_glass_theme.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Visual archetype for bespoke Liquid Glass file-type artwork.
 enum FileArtworkKind {
@@ -372,7 +373,7 @@ class GlassFileTypeBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.badge),
         border: Border.all(
           color: spec.primary.withValues(alpha: palette.isDark ? 0.55 : 0.42),
-          width: GlassControl.hairline,
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Text(

@@ -231,7 +231,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final hairline = GlassControl.hairlineOf(context);
+    final hairline = GlassEnvironment.hairlineOf(context);
     final kind = widget.existingIsFolder ? 'folder' : 'file';
     final primaryAction = _safePrimaryAction;
     final hasComparison = widget.incoming != null || widget.existing != null;
@@ -584,7 +584,7 @@ class _WarningBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hairline = GlassControl.hairlineOf(context);
+    final hairline = GlassEnvironment.hairlineOf(context);
     final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     return Padding(
       padding: const EdgeInsets.only(top: GlassSpace.sm),

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/platform/glass_tokens.dart';
 import '../core/platform/host_platform_bridge.dart';
 import '../core/services/drive_library_service.dart';
 import 'app_bootstrap.dart';
@@ -136,10 +137,16 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
                 theme: DriveGlassTheme.build(
                   brightness: Brightness.light,
                   accentColor: accent,
+                  hairline: GlassControl.hairlineForDpr(
+                    MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+                  ),
                 ),
                 darkTheme: DriveGlassTheme.build(
                   brightness: Brightness.dark,
                   accentColor: accent,
+                  hairline: GlassControl.hairlineForDpr(
+                    MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+                  ),
                 ),
                 // Picked by MaterialApp when macOS Increase Contrast is on;
                 // HostAccessibilityScope supplies the flag.
@@ -147,11 +154,17 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
                   brightness: Brightness.light,
                   accentColor: accent,
                   highContrast: true,
+                  hairline: GlassControl.hairlineForDpr(
+                    MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+                  ),
                 ),
                 highContrastDarkTheme: DriveGlassTheme.build(
                   brightness: Brightness.dark,
                   accentColor: accent,
                   highContrast: true,
+                  hairline: GlassControl.hairlineForDpr(
+                    MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
+                  ),
                 ),
                 builder: (context, child) => MotionScope(child: child!),
                 home: innerShell,

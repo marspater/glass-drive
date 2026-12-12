@@ -8,6 +8,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../../data/smart_folder_rules.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Standard macOS Finder-style color label names shared across UI widgets.
 const List<String> kColorLabelNames = GlassColorLabels.names;
@@ -558,7 +559,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                           ),
                           border: Border.all(
                             color: palette.statusRed.withValues(alpha: 0.45),
-                            width: GlassControl.hairline,
+                            width: GlassEnvironment.hairlineOf(context),
                           ),
                         ),
                         child: Row(
@@ -694,7 +695,7 @@ class _NestedGroupCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.menu),
         border: Border.all(
           color: palette.strongHairline,
-          width: GlassControl.hairline,
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Column(

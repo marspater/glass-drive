@@ -5,7 +5,7 @@ import '../commands/command_registry.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
-import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Liquid Glass Command Palette overlay (`⌘K`) powered by [CommandRegistry].
 ///
@@ -263,7 +263,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                                 ),
                                 border: Border.all(
                                   color: palette.hairlineBorder,
-                                  width: GlassControl.hairlineOf(context),
+                                  width: GlassEnvironment.hairlineOf(context),
                                 ),
                               ),
                               child: Text(
@@ -280,7 +280,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   ),
                   Divider(
                     height: 1,
-                    thickness: GlassControl.hairlineOf(context),
+                    thickness: GlassEnvironment.hairlineOf(context),
                     color: palette.hairlineBorder,
                   ),
                   Flexible(
@@ -345,7 +345,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                   ),
                   Divider(
                     height: 1,
-                    thickness: GlassControl.hairlineOf(context),
+                    thickness: GlassEnvironment.hairlineOf(context),
                     color: palette.hairlineBorder,
                   ),
                   Padding(
@@ -456,7 +456,6 @@ class _CommandPaletteRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MotionScope.isReduced(context);
     final enabled = command.enabled && command.execute != null;
     final labelStyle = GlassText.body(
       weight: selected ? FontWeight.w600 : FontWeight.w500,
@@ -486,7 +485,7 @@ class _CommandPaletteRow extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? onTap : null,
           child: AnimatedContainer(
-            duration: reduced ? Duration.zero : GlassMotion.fast,
+            duration: GlassEnvironment.motionOf(context).fast,
             curve: GlassMotion.standard,
             margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
             padding: const EdgeInsets.symmetric(
@@ -500,7 +499,7 @@ class _CommandPaletteRow extends StatelessWidget {
                 color: selected
                     ? palette.accentBorder.withValues(alpha: 0.55)
                     : Colors.transparent,
-                width: GlassControl.hairlineOf(context),
+                width: GlassEnvironment.hairlineOf(context),
               ),
             ),
             child: ExcludeSemantics(
@@ -579,7 +578,7 @@ class _CommandPaletteRow extends StatelessWidget {
                           color: selected
                               ? palette.accentBorder.withValues(alpha: 0.45)
                               : palette.hairlineBorder,
-                          width: GlassControl.hairlineOf(context),
+                          width: GlassEnvironment.hairlineOf(context),
                         ),
                       ),
                       child: Text(
@@ -629,7 +628,7 @@ class _FooterHint extends StatelessWidget {
             borderRadius: BorderRadius.circular(GlassRadii.badge),
             border: Border.all(
               color: palette.hairlineBorder,
-              width: GlassControl.hairlineOf(context),
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
           child: Text(

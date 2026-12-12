@@ -9,6 +9,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../../data/bulk_rename_engine.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Liquid Glass Bulk Rename dialog with live `old -> new` preview table,
 /// validation error highlights blocking execution, Execute, and 1-step Undo.
@@ -623,7 +624,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                               ),
                               border: Border.all(
                                 color: palette.statusRed.withValues(alpha: 0.5),
-                                width: GlassControl.hairline,
+                                width: GlassEnvironment.hairlineOf(context),
                               ),
                             ),
                             child: Row(
@@ -661,7 +662,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           color: invalidCount > 0
                               ? palette.statusRed.withValues(alpha: 0.55)
                               : palette.hairlineBorder,
-                          width: GlassControl.hairline,
+                          width: GlassEnvironment.hairlineOf(context),
                         ),
                       ),
                       child: previewItems.length <= 5
