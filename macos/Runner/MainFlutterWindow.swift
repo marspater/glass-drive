@@ -69,6 +69,10 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
       .fullScreenPrimary,
       .fullScreenAllowsTiling,
     ]
+    // AppKit's own state restoration restores the window frame, tiling state
+    // included, and it runs whatever `applicationSupportsSecureRestorableState`
+    // says. The frame store below is the single source of truth for the frame.
+    self.isRestorable = false
     refreshMinimumSize()
 
     let toolbar = NSToolbar(identifier: "GlassDriveMainToolbar")
