@@ -1725,6 +1725,9 @@ class SettingsSheetState extends State<SettingsSheet> {
   }) {
     final preview = _draft.buildServeNfsCommandPreview();
     final logs = controller.recentMountLogs;
+    final logText = logs.isNotEmpty
+        ? logs
+        : 'No recent mount log lines recorded yet.';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1789,9 +1792,12 @@ class SettingsSheetState extends State<SettingsSheet> {
                         width: GlassEnvironment.hairlineOf(context),
                       ),
                     ),
-                    child: SelectableText(
-                      preview,
-                      style: GlassText.mono(color: palette.textPrimary),
+                    child: StaticTextSemantics(
+                      text: preview,
+                      child: SelectableText(
+                        preview,
+                        style: GlassText.mono(color: palette.textPrimary),
+                      ),
                     ),
                   )
                 : Text(
@@ -1834,14 +1840,15 @@ class SettingsSheetState extends State<SettingsSheet> {
                   // Its own storage entry: without one it shares the tab
                   // body's and overwrites the body's saved offset.
                   key: const PageStorageKey<String>('settings_mount_logs'),
-                  child: SelectableText(
-                    logs.isNotEmpty
-                        ? logs
-                        : 'No recent mount log lines recorded yet.',
-                    style: GlassText.mono(
-                      color: logs.isNotEmpty
-                          ? palette.textSecondary
-                          : palette.textTertiary,
+                  child: StaticTextSemantics(
+                    text: logText,
+                    child: SelectableText(
+                      logText,
+                      style: GlassText.mono(
+                        color: logs.isNotEmpty
+                            ? palette.textSecondary
+                            : palette.textTertiary,
+                      ),
                     ),
                   ),
                 ),

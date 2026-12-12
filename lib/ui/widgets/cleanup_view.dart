@@ -29,6 +29,22 @@ class EmptyFolderEntry {
   final String relPath;
 }
 
+/// One stale upload temporary: a file another client left half-written on
+/// Drive. It is never in the library index, only in the cleanup report.
+class TransientArtifactEntry {
+  const TransientArtifactEntry({
+    required this.id,
+    required this.name,
+    required this.relPath,
+    required this.sizeBytes,
+  });
+
+  final String id;
+  final String name;
+  final String relPath;
+  final int sizeBytes;
+}
+
 /// Informational-only file row (Largest / Oldest — never recommended for deletion).
 class CleanupInfoFileEntry {
   const CleanupInfoFileEntry({
@@ -55,6 +71,7 @@ class CleanupAssistantData {
     required this.duplicateRedundantCount,
     required this.duplicateReclaimableBytes,
     required this.emptyFolders,
+    this.transientArtifacts = const <TransientArtifactEntry>[],
     required this.vfsCacheBytes,
     required this.thumbCacheBytes,
     required this.driveTrashBytes,
@@ -70,6 +87,9 @@ class CleanupAssistantData {
   final int duplicateRedundantCount;
   final int duplicateReclaimableBytes;
   final List<EmptyFolderEntry> emptyFolders;
+
+  /// Upload temporaries hidden from the library; trashable, never deletable.
+  final List<TransientArtifactEntry> transientArtifacts;
   final int vfsCacheBytes;
   final String vfsCachePolicy;
   final int thumbCacheBytes;
@@ -94,6 +114,7 @@ class CleanupView extends StatefulWidget {
     required this.hostBridge,
     required this.data,
     required this.onMoveToTrash,
+    this.onTrashTransientArtifacts,
     this.onRequestTrashConfirmation,
     this.isLoading = false,
     this.isRefreshing = false,
@@ -113,6 +134,10 @@ class CleanupView extends StatefulWidget {
   final HostPlatformBridge hostBridge;
   final CleanupAssistantData? data;
   final Future<void> Function(List<String> ids) onMoveToTrash;
+
+  /// Moves stale upload temporaries to the Trash. They are not library items,
+  /// so they do not go through the empty-folder path.
+  final Future<void> Function(List<String> ids)? onTrashTransientArtifacts;
   final Future<bool> Function({
     required String title,
     required List<TrashConfirmationItem> items,
@@ -139,7 +164,13 @@ class CleanupView extends StatefulWidget {
 class _CleanupViewState extends State<CleanupView> {
   final ScrollController _scrollController = ScrollController();
   List<TrashConfirmItem>? _pendingConfirmItems;
+  String _pendingConfirmTitle = _emptyFoldersTrashTitle;
+  Future<void> Function(List<String> ids)? _pendingConfirmAction;
   bool _trashing = false;
+
+  static const String _emptyFoldersTrashTitle = 'Move Empty Folders to Trash?';
+  static const String _artifactsTrashTitle =
+      'Move Upload Temporaries to Trash?';
 
   @override
   void dispose() {
@@ -165,6 +196,26 @@ class _CleanupViewState extends State<CleanupView> {
     }
     setState(() {
       _pendingConfirmItems = items;
+      _pendingConfirmTitle = _emptyFoldersTrashTitle;
+      _pendingConfirmAction = widget.onMoveToTrash;
+    });
+  }
+
+  void _confirmTrashArtifacts(List<TransientArtifactEntry> artifacts) {
+    final action = widget.onTrashTransientArtifacts;
+    if (artifacts.isEmpty || action == null) return;
+    setState(() {
+      _pendingConfirmItems = <TrashConfirmItem>[
+        for (final a in artifacts)
+          TrashConfirmItem(
+            id: a.id,
+            name: a.name,
+            path: a.relPath,
+            sizeBytes: a.sizeBytes,
+          ),
+      ];
+      _pendingConfirmTitle = _artifactsTrashTitle;
+      _pendingConfirmAction = action;
     });
   }
 
@@ -189,15 +240,19 @@ class _CleanupViewState extends State<CleanupView> {
     final items = _pendingConfirmItems;
     if (items == null || items.isEmpty || _trashing) return;
     final ids = <String>[for (final i in items) i.id];
+    final action = _pendingConfirmAction ?? widget.onMoveToTrash;
     setState(() => _pendingConfirmItems = null);
-    await _executeTrashIds(ids);
+    await _executeTrashIds(ids, action);
   }
 
-  Future<void> _executeTrashIds(List<String> ids) async {
+  Future<void> _executeTrashIds(
+    List<String> ids, [
+    Future<void> Function(List<String> ids)? action,
+  ]) async {
     if (ids.isEmpty || _trashing) return;
     setState(() => _trashing = true);
     try {
-      await widget.onMoveToTrash(ids);
+      await (action ?? widget.onMoveToTrash)(ids);
     } finally {
       if (mounted) setState(() => _trashing = false);
     }
@@ -267,6 +322,8 @@ class _CleanupViewState extends State<CleanupView> {
                         const SizedBox(height: GlassSpace.md),
                         _buildEmptyFoldersCard(palette, data),
                         const SizedBox(height: GlassSpace.md),
+                        _buildTransientArtifactsCard(palette, data),
+                        const SizedBox(height: GlassSpace.md),
                         _buildLocalCachesCard(palette, data),
                         const SizedBox(height: GlassSpace.md),
                         _buildDriveTrashCard(palette, data),
@@ -333,14 +390,14 @@ class _CleanupViewState extends State<CleanupView> {
                 ? null
                 : GlassModalScrim(
                     key: const ValueKey<String>('cleanup_trash_confirm_modal'),
-                    semanticLabel: 'Move Empty Folders to Trash?',
+                    semanticLabel: _pendingConfirmTitle,
                     onDismiss: () =>
                         setState(() => _pendingConfirmItems = null),
                     child: Padding(
                       padding: const EdgeInsets.all(GlassSpace.xl),
                       child: TrashConfirmationDialog(
                         hostBridge: widget.hostBridge,
-                        title: 'Move Empty Folders to Trash?',
+                        title: _pendingConfirmTitle,
                         items: pending,
                         onCancel: () =>
                             setState(() => _pendingConfirmItems = null),
@@ -598,6 +655,95 @@ class _CleanupViewState extends State<CleanupView> {
             tint: palette.statusRed,
             action: true,
             onTap: _trashing ? null : () => _confirmTrashFolders(folders),
+          ),
+      ],
+    );
+  }
+
+  /// Stale upload temporaries: hidden from the library, so this card is the
+  /// only place they show up. Trash is the only action that ever touches them.
+  Widget _buildTransientArtifactsCard(
+    DriveGlassPalette palette,
+    CleanupAssistantData data,
+  ) {
+    final artifacts = data.transientArtifacts;
+    final bytes = artifacts.fold<int>(0, (s, a) => s + a.sizeBytes);
+    return _SuggestionCard(
+      key: const Key('cleanup_transient_artifacts_card'),
+      palette: palette,
+      icon: Icons.upload_file_outlined,
+      accentColor: palette.statusAmber,
+      title:
+          'Stale Upload Temporaries '
+          '(${formatIntWithCommas(artifacts.length)})',
+      savingsLabel: formatBytes(bytes),
+      reason: artifacts.isEmpty
+          ? 'No half-written uploads left on Drive.'
+          : 'Another client started these uploads and never finished them. '
+                'They are hidden from the grid, search and counts; moving them '
+                'to the Trash is the only way to clear them, and it is '
+                'undoable.',
+      body: artifacts.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (final a in artifacts.take(5))
+                  Padding(
+                    padding: const EdgeInsets.only(top: GlassSpace.xs),
+                    child: Row(
+                      children: <Widget>[
+                        ExcludeSemantics(
+                          child: Icon(
+                            Icons.insert_drive_file_outlined,
+                            size: 14,
+                            color: palette.textTertiary,
+                          ),
+                        ),
+                        const SizedBox(width: GlassSpace.xsPlus),
+                        Expanded(
+                          child: Text(
+                            a.relPath.isNotEmpty ? a.relPath : a.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GlassText.caption(
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: GlassSpace.xsPlus),
+                        Text(
+                          formatBytes(a.sizeBytes),
+                          style: GlassText.caption(
+                            color: palette.textTertiary,
+                            tabular: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (artifacts.length > 5)
+                  Padding(
+                    padding: const EdgeInsets.only(top: GlassSpace.xs),
+                    child: Text(
+                      '+ ${artifacts.length - 5} more temporary uploads',
+                      style: GlassText.caption(
+                        color: palette.textTertiary,
+                        tabular: true,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+      actions: <Widget>[
+        if (artifacts.isNotEmpty && widget.onTrashTransientArtifacts != null)
+          GlassPill(
+            key: const Key('cleanup_trash_transient_artifacts'),
+            icon: Icons.delete_outline_rounded,
+            label: _trashing ? 'Moving to Trash…' : 'Move to Trash…',
+            tint: palette.statusRed,
+            action: true,
+            onTap: _trashing ? null : () => _confirmTrashArtifacts(artifacts),
           ),
       ],
     );
