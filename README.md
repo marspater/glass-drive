@@ -8,7 +8,7 @@ Google Drive's power, macOS Liquid Glass craft.
 
 - macOS 27
 - Xcode 27
-- Flutter 3.50.1, Dart 3.14
+- Flutter 3.50.3, Dart 3.14
 - rclone at `/opt/homebrew/bin/rclone`, with the Drive remote configured in `~/.config/rclone/rclone.conf`
 - IINA (optional, for playback)
 
