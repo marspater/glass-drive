@@ -13,6 +13,7 @@ import 'file_artwork.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'native_menu_trigger.dart';
+import 'subfolder_card.dart';
 import 'thumbnail_image.dart';
 
 /// Collapsible, resizable right-side Liquid Glass Preview & Organize Panel.
@@ -123,6 +124,9 @@ class _PreviewPanelState extends State<PreviewPanel> {
     final controller = widget.controller;
     final palette = DriveGlassPalette.of(context);
     final selectedFiles = controller.selectedFiles;
+    // Folders are previewed here like files. They carry no rating, label or
+    // tags, so a selection with files in it organises the files.
+    final selectedFolders = controller.selectedFolders;
     final cap = widget.maxWidth;
     final panelWidth = cap == null
         ? controller.previewPanelWidth
@@ -156,13 +160,14 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       _PreviewPanelHeader(
-                        selectedCount: selectedFiles.length,
+                        selectedCount:
+                            selectedFiles.length + selectedFolders.length,
                         palette: palette,
                         onClose: controller.togglePreviewPanel,
                       ),
                       const GlassDivider(),
                       Expanded(
-                        child: selectedFiles.isEmpty
+                        child: selectedFiles.isEmpty && selectedFolders.isEmpty
                             ? _EmptyPreviewState(palette: palette)
                             : GlassOverlayScrollbar(
                                 key: const Key(
@@ -179,7 +184,14 @@ class _PreviewPanelState extends State<PreviewPanel> {
                                   padding: const EdgeInsets.all(
                                     GlassSpace.mdPlus,
                                   ),
-                                  child: selectedFiles.length == 1
+                                  child: selectedFiles.isEmpty
+                                      ? _FolderPreviewBody(
+                                          folders: selectedFolders,
+                                          controller: controller,
+                                          palette: palette,
+                                        )
+                                      : selectedFiles.length == 1 &&
+                                            selectedFolders.isEmpty
                                       ? _buildSingleFileBody(
                                           context,
                                           selectedFiles.first,
@@ -779,6 +791,130 @@ class _PreviewPanelHeader extends StatelessWidget {
   }
 }
 
+/// One folder: its artwork, name, place and contents. Several: their count
+/// and combined size.
+class _FolderPreviewBody extends StatelessWidget {
+  const _FolderPreviewBody({
+    required this.folders,
+    required this.controller,
+    required this.palette,
+  });
+
+  final List<SubfolderCard> folders;
+  final GalleryController controller;
+  final DriveGlassPalette palette;
+
+  static String _items(int count) => '$count ${count == 1 ? 'item' : 'items'}';
+
+  @override
+  Widget build(BuildContext context) {
+    final totalBytes = folders.fold<int>(0, (sum, f) => sum + f.totalBytes);
+    final totalItems = folders.fold<int>(0, (sum, f) => sum + f.videoCount);
+    if (folders.length != 1) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            '${folders.length} folders selected',
+            key: const Key('preview_panel_folder_count'),
+            style: GlassText.title(color: palette.textPrimary, tabular: true),
+          ),
+          const SizedBox(height: GlassSpace.xs),
+          Text(
+            '${_items(totalItems)} · ${formatBytes(totalBytes)} total',
+            style: GlassText.caption(
+              color: palette.textSecondary,
+              tabular: true,
+            ),
+          ),
+        ],
+      );
+    }
+    final folder = folders.first;
+    final location = parentFolderLabel(folder.relPath);
+    final generic =
+        controller.folderUsesGenericArt(folder.id) ||
+        folder.previewVideoIds.isEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ClipPath(
+          clipper: ShapeBorderClipper(
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(GlassRadii.menu),
+            ),
+          ),
+          child: AspectRatio(
+            aspectRatio: 16 / 10,
+            child: generic
+                ? LiquidGlassFolderArt(
+                    seed: folder.name.hashCode ^ folder.id.hashCode,
+                    folderName: folder.name,
+                    palette: palette,
+                  )
+                : FolderPreviewMosaic(
+                    previews: folder.previewVideoIds,
+                    thumbsDirPath: controller.libraryService.thumbsDirPath,
+                    tileWidth: folder.previewVideoIds.length <= 1
+                        ? controller.previewPanelWidth
+                        : controller.previewPanelWidth / 2,
+                    palette: palette,
+                  ),
+          ),
+        ),
+        const SizedBox(height: GlassSpace.md),
+        Text(
+          folder.name,
+          key: const Key('preview_panel_folder_name'),
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: GlassText.title(color: palette.textPrimary),
+        ),
+        const SizedBox(height: GlassSpace.xs),
+        Text(
+          <String>[
+            _items(folder.videoCount),
+            if (folder.totalBytes > 0) formatBytes(folder.totalBytes),
+          ].join(' · '),
+          key: const Key('preview_panel_folder_summary'),
+          style: GlassText.caption(color: palette.textSecondary, tabular: true),
+        ),
+        if (location.isNotEmpty) ...<Widget>[
+          const SizedBox(height: GlassSpace.xs),
+          Text(
+            location,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: GlassText.caption(color: palette.textSecondary),
+          ),
+        ],
+        if (folder.modifiedTime.isNotEmpty) ...<Widget>[
+          const SizedBox(height: GlassSpace.xs),
+          Text(
+            'Modified ${formatIsoDateTime(folder.modifiedTime)}',
+            style: GlassText.caption(
+              color: palette.textSecondary,
+              tabular: true,
+            ),
+          ),
+        ],
+        const SizedBox(height: GlassSpace.md),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: GlassPill(
+            key: const Key('preview_open_folder_button'),
+            chip: true,
+            prominent: true,
+            icon: Icons.folder_open_rounded,
+            label: 'Open',
+            onTap: () => controller.navigateToFolder(folder.id),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _EmptyPreviewState extends StatelessWidget {
   const _EmptyPreviewState({required this.palette});
 
@@ -801,12 +937,12 @@ class _EmptyPreviewState extends StatelessWidget {
             ),
             const SizedBox(height: GlassSpace.smPlus),
             Text(
-              'No File Selected',
+              'Nothing Selected',
               style: GlassText.title(color: palette.textPrimary),
             ),
             const SizedBox(height: GlassSpace.xs),
             Text(
-              'Select one or more files to preview details, favorite, rate, label, or bulk-tag.',
+              'Select a file or folder to preview it. Files can be favorited, rated, labeled and tagged.',
               textAlign: TextAlign.center,
               style: GlassText.callout(
                 height: 1.4,
