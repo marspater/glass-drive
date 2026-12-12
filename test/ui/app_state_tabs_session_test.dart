@@ -40,7 +40,13 @@ void main() {
 
     final init = c.initialize();
     await tester.pump();
-    c.app.newTab();
+    final initial = c.app.tabs.map((t) => t.id).toList();
+    c.app
+      ..newTab()
+      ..duplicateTab(0)
+      ..selectTab(0);
+    // Still loading: these must be no-ops, not tabs the restore then drops.
+    expect(c.app.tabs.map((t) => t.id), initial);
     library.gate.complete();
     await init;
     await tester.pump();
