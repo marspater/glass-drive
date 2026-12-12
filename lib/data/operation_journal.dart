@@ -256,6 +256,12 @@ class OperationJournal {
   OpRow get(int id) =>
       OpRow._(db.select('SELECT * FROM operations WHERE id = ?', [id]).single);
 
+  /// [get], or null for an id this journal does not hold.
+  OpRow? getOrNull(int id) {
+    final rows = db.select('SELECT * FROM operations WHERE id = ?', [id]);
+    return rows.isEmpty ? null : OpRow._(rows.single);
+  }
+
   /// Pending and applied ops, oldest first; only ids up to [upTo] if given.
   List<OpRow> unfinished({int? upTo}) => [
     for (final r in db.select(
