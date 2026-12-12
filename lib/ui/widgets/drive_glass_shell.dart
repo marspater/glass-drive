@@ -1413,6 +1413,15 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
               for (final f in report.emptyFolders)
                 EmptyFolderEntry(id: f.id, name: f.name, relPath: f.relPath),
             ],
+            transientArtifacts: <TransientArtifactEntry>[
+              for (final a in report.transientArtifacts)
+                TransientArtifactEntry(
+                  id: a.id,
+                  name: a.name,
+                  relPath: a.relPath,
+                  sizeBytes: a.size,
+                ),
+            ],
             vfsCacheBytes: report.vfsCacheBytes,
             vfsCachePolicy: controller.mountStatus?.vfsCachePolicy ?? '',
             thumbCacheBytes: report.thumbnailCacheBytes,
@@ -1468,6 +1477,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onRequestTrashConfirmation: _requestTrashConfirmation,
       onMoveToTrash: (ids) async {
         await controller.trashEmptyFolders(ids);
+      },
+      // Stale temporaries are ordinary Drive files, not folders: the generic
+      // Trash path moves them and Reload Cleanup shows the result.
+      onTrashTransientArtifacts: (ids) async {
+        await controller.trashTransientArtifacts(ids);
       },
     );
   }

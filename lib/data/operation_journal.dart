@@ -457,7 +457,7 @@ class OperationJournal {
 
   void _setTrashed(List<String> ids, Object? trashed) {
     if (ids.isEmpty) return;
-    for (final table in ['files', 'folders']) {
+    for (final table in ['files', 'folders', 'transient_artifacts']) {
       db.execute(
         'UPDATE $table SET trashed = ? '
         'WHERE id IN (SELECT value FROM json_each(?))',
