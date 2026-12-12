@@ -215,7 +215,10 @@ class _ShareSheetState extends State<ShareSheet> {
     final emailText = _email.text.trim();
     final showEmailHint = emailText.isNotEmpty && !_valid;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
+      constraints: BoxConstraints(
+        maxWidth: GlassSheet.sharing.width,
+        maxHeight: GlassSheet.sharing.height,
+      ),
       child: GlassSurface(
         key: const Key('share_sheet'),
         hostBridge: widget.hostBridge,
@@ -252,7 +255,9 @@ class _ShareSheetState extends State<ShareSheet> {
               ),
               const SizedBox(height: GlassSpace.md),
               ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 240),
+                constraints: const BoxConstraints(
+                  maxHeight: GlassSheet.listMaxHeight,
+                ),
                 child: SingleChildScrollView(
                   child: AnimatedSwitcher(
                     duration: reduced ? Duration.zero : GlassMotion.fast,

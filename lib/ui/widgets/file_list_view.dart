@@ -352,7 +352,7 @@ class _Header extends StatelessWidget {
           ? 'Sort by $label, ${sort == first ? 'ascending' : 'descending'}'
           : 'Sort by $label',
       excludeChildSemantics: true,
-      pressScale: 1,
+      pressScale: GlassMotion.pressScaleLabel,
       onTap: () => onSortChanged(sort == first ? second : first),
       builder: (_, hovered, _) => Row(
         mainAxisAlignment: align == TextAlign.end

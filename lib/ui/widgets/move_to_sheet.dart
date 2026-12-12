@@ -181,7 +181,7 @@ class _MoveToSheetState extends State<MoveToSheet> {
       focusable: !disabled,
       disabled: disabled,
       selected: selected,
-      pressScale: 1,
+      pressScale: GlassMotion.pressScaleLabel,
       borderRadius: GlassRadii.small,
       onTap: disabled
           ? null
@@ -330,7 +330,10 @@ class _MoveToSheetState extends State<MoveToSheet> {
         },
       },
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420, maxHeight: 520),
+        constraints: BoxConstraints(
+          maxWidth: GlassSheet.prompt.width,
+          maxHeight: GlassSheet.prompt.height,
+        ),
         child: GlassSurface(
           key: const Key('move_to_sheet'),
           hostBridge: widget.hostBridge,

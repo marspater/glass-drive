@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart' show formatBytes;
+import '../../core/platform/glass_environment.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'conflict_comparison_card.dart';
@@ -231,7 +232,6 @@ class _ConflictDialogState extends State<ConflictDialog> {
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
     final hairline = GlassControl.hairlineOf(context);
-    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final kind = widget.existingIsFolder ? 'folder' : 'file';
     final primaryAction = _safePrimaryAction;
     final hasComparison = widget.incoming != null || widget.existing != null;
@@ -286,16 +286,12 @@ class _ConflictDialogState extends State<ConflictDialog> {
                         ),
                         decoration: BoxDecoration(
                           color: palette.statusGreen.withValues(
-                            alpha: highContrast
-                                ? GlassAlpha.badgeFillHighContrast
-                                : GlassAlpha.badgeFill,
+                            alpha: GlassEnvironment.badgeOf(context).fill,
                           ),
                           borderRadius: BorderRadius.circular(GlassRadii.pill),
                           border: Border.all(
                             color: palette.statusGreen.withValues(
-                              alpha: highContrast
-                                  ? GlassAlpha.badgeRimHighContrast
-                                  : GlassAlpha.badgeRim,
+                              alpha: GlassEnvironment.badgeOf(context).rim,
                             ),
                             width: hairline,
                           ),

@@ -22,7 +22,7 @@ class GlassOverlayScrollbar extends StatefulWidget {
       bottom: GlassSpace.md,
       right: GlassSpace.xs,
     ),
-    this.minThumbLength = 34.0,
+    this.minThumbLength = GlassScrollbar.minThumbLength,
   });
 
   final ScrollController controller;
@@ -194,7 +194,7 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
               top: widget.padding.top,
               bottom: widget.padding.bottom,
               right: widget.padding.right,
-              width: 14,
+              width: GlassScrollbar.hitStrip,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final trackHeight = constraints.maxHeight;
@@ -220,7 +220,11 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                   final thumbTop = trackScrollable * fraction;
 
                   final thumbColor = palette.textPrimary.withValues(
-                    alpha: _dragging ? 0.54 : (_hovered ? 0.40 : 0.22),
+                    alpha: _dragging
+                        ? GlassScrollbar.thumbAlphaDrag
+                        : (_hovered
+                              ? GlassScrollbar.thumbAlphaHover
+                              : GlassScrollbar.thumbAlpha),
                   );
 
                   return MouseRegion(
@@ -257,7 +261,9 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                                       ? Duration.zero
                                       : GlassMotion.fast,
                                   curve: GlassMotion.standard,
-                                  width: expanded ? 8.0 : 5.5,
+                                  width: expanded
+                                      ? GlassScrollbar.thumbWidthExpanded
+                                      : GlassScrollbar.thumbWidth,
                                   height: thumbHeight,
                                   decoration: BoxDecoration(
                                     color: thumbColor,

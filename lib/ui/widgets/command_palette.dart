@@ -97,7 +97,7 @@ class _CommandPaletteState extends State<CommandPalette> {
       _selectedIndex = (_selectedIndex + delta).clamp(0, items.length - 1);
     });
     if (_scrollController.hasClients) {
-      const itemExtent = 44.0;
+      const itemExtent = GlassPalette.itemExtent;
       final targetOffset = (_selectedIndex * itemExtent - itemExtent * 2).clamp(
         0.0,
         _scrollController.position.maxScrollExtent,
@@ -181,7 +181,7 @@ class _CommandPaletteState extends State<CommandPalette> {
             constraints: const BoxConstraints(
               maxWidth: 580,
               minWidth: 320,
-              maxHeight: 460,
+              maxHeight: GlassPalette.maxHeight,
             ),
             child: GlassSurface(
               key: const Key('command_palette_surface'),

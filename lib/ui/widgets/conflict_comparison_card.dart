@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/models/drive_models.dart' show formatBytes;
+import '../../core/platform/glass_environment.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
@@ -579,25 +580,17 @@ class _StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hairline = GlassControl.hairlineOf(context);
-    final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
+    final badge = GlassEnvironment.badgeOf(context);
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: GlassSpace.xsPlus,
         vertical: GlassSpace.xxs,
       ),
       decoration: BoxDecoration(
-        color: color.withValues(
-          alpha: highContrast
-              ? GlassAlpha.badgeFillHighContrast
-              : GlassAlpha.badgeFill,
-        ),
+        color: color.withValues(alpha: badge.fill),
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
-          color: color.withValues(
-            alpha: highContrast
-                ? GlassAlpha.badgeRimHighContrast
-                : GlassAlpha.badgeRim,
-          ),
+          color: color.withValues(alpha: badge.rim),
           width: hairline,
         ),
       ),

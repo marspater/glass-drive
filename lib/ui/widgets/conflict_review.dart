@@ -175,7 +175,10 @@ class _ConflictReviewState extends State<ConflictReview>
     final rows = _model.rows;
     final inside = rows.where((r) => r.depth > 0).length;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 720, maxHeight: 680),
+      constraints: BoxConstraints(
+        maxWidth: GlassSheet.conflictReview.width,
+        maxHeight: GlassSheet.conflictReview.height,
+      ),
       child: GlassSurface(
         key: const Key('conflict_review'),
         hostBridge: widget.hostBridge,

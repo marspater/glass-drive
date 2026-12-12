@@ -1410,7 +1410,7 @@ class _CardQuickActionButton extends StatelessWidget {
       tooltip: tooltip,
       borderRadius: borderRadius,
       onTap: onTap,
-      pressScale: 0.9,
+      pressScale: GlassMotion.pressScaleIcon,
       builder: (context, hovered, _) => AnimatedContainer(
         duration: reduced ? Duration.zero : GlassMotion.fast,
         width: GlassControl.mediaButton,

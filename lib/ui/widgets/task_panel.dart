@@ -150,7 +150,10 @@ class _TaskPanelState extends State<TaskPanel> {
           );
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 520, maxHeight: 560),
+      constraints: BoxConstraints(
+        maxWidth: GlassSheet.tasks.width,
+        maxHeight: GlassSheet.tasks.height,
+      ),
       child: GlassSurface(
         key: const Key('task_panel'),
         hostBridge: widget.hostBridge,

@@ -3871,7 +3871,7 @@ class _RecoveryBanner extends StatelessWidget {
                     detail,
                     style: GlassText.caption(
                       color: palette.textSecondary,
-                      height: 1.35,
+                      height: GlassType.lineBody,
                     ),
                   ),
                   const SizedBox(height: GlassSpace.smPlus),
@@ -4157,7 +4157,7 @@ class _EmptyGalleryState extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: GlassText.body(
                   color: palette.textSecondary,
-                  height: 1.4,
+                  height: GlassType.lineAiry,
                 ),
               ),
               const SizedBox(height: GlassSpace.lgPlus),
@@ -4394,7 +4394,7 @@ class _AnimatedToastItem extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: GlassText.callout(
                     color: GlassMedia.onMedia,
-                    height: 1.32,
+                    height: GlassType.lineTight,
                   ),
                 ),
               ),

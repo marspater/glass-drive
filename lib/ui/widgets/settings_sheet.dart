@@ -305,7 +305,10 @@ class SettingsSheetState extends State<SettingsSheet> {
       child: FocusTraversalGroup(
         policy: OrderedTraversalPolicy(),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 740, maxHeight: 740),
+          constraints: BoxConstraints(
+            maxWidth: GlassSheet.settings.width,
+            maxHeight: GlassSheet.settings.height,
+          ),
           child: GlassSurface(
             key: const Key('settings_sheet_surface'),
             hostBridge: widget.hostBridge,
@@ -1812,7 +1815,9 @@ class SettingsSheetState extends State<SettingsSheet> {
             children: <Widget>[
               Container(
                 key: const Key('settings_mount_logs'),
-                constraints: const BoxConstraints(maxHeight: 200),
+                constraints: const BoxConstraints(
+                  maxHeight: GlassSheet.shortListMaxHeight,
+                ),
                 padding: const EdgeInsets.all(GlassSpace.smPlus),
                 decoration: BoxDecoration(
                   color: palette.wellSurface,

@@ -787,7 +787,7 @@ abstract final class DriveGlassTheme {
       ),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: accentColor,
-        strokeWidth: 2,
+        strokeWidth: GlassControl.spinnerStroke,
         strokeCap: StrokeCap.round,
       ),
       sliderTheme: SliderThemeData(

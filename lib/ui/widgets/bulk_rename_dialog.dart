@@ -306,7 +306,10 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
           return KeyEventResult.ignored;
         },
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 780, maxHeight: 680),
+          constraints: BoxConstraints(
+            maxWidth: GlassSheet.bulkRename.width,
+            maxHeight: GlassSheet.bulkRename.height,
+          ),
           child: GlassSurface(
             key: const Key('bulk_rename_dialog_surface'),
             hostBridge: widget.hostBridge,

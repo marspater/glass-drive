@@ -597,10 +597,8 @@ class _GlassFileArtworkPainter extends CustomPainter {
     final padY = h * 0.14;
     final barPaint = Paint()
       ..color = primary.withValues(alpha: isDark ? 0.88 : 0.85);
-    final lineColor =
-        (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1A2030)).withValues(
-          alpha: isDark ? 0.32 : 0.22,
-        );
+    final lineColor = GlassFolderArtPalette.docMarkFor(isDark)
+        .withValues(alpha: isDark ? 0.32 : 0.22);
     final linePaint = Paint()..color = lineColor;
 
     if (isPdf) {
@@ -719,7 +717,7 @@ class _GlassFileArtworkPainter extends CustomPainter {
 
     // Grid lines
     final gridPaint = Paint()
-      ..color = (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1A2030))
+      ..color = GlassFolderArtPalette.docMarkFor(isDark)
           .withValues(alpha: isDark ? 0.18 : 0.14)
       ..strokeWidth = 1.0;
 
@@ -788,7 +786,7 @@ class _GlassFileArtworkPainter extends CustomPainter {
 
     // Left bullet rows
     final linePaint = Paint()
-      ..color = (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1A2030))
+      ..color = GlassFolderArtPalette.docMarkFor(isDark)
           .withValues(alpha: isDark ? 0.32 : 0.22);
     for (var i = 0; i < 3; i++) {
       final y = inner.top + inner.height * (0.34 + i * 0.20);
@@ -865,7 +863,7 @@ class _GlassFileArtworkPainter extends CustomPainter {
 
     final padX = w * 0.14;
     final linePaint = Paint()
-      ..color = (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1A2030))
+      ..color = GlassFolderArtPalette.docMarkFor(isDark)
           .withValues(alpha: isDark ? 0.30 : 0.22);
     for (var i = 0; i < 3; i++) {
       final y = rect.top + h * (0.30 + i * 0.21);
@@ -1018,7 +1016,7 @@ class _GlassFileArtworkPainter extends CustomPainter {
         Paint()
           ..color = accent
               ? primary.withValues(alpha: 0.85)
-              : (isDark ? const Color(0xFFFFFFFF) : const Color(0xFF1A2030))
+              : GlassFolderArtPalette.docMarkFor(isDark)
                     .withValues(alpha: isDark ? 0.30 : 0.22),
       );
     }

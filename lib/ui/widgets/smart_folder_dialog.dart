@@ -330,7 +330,10 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
           return KeyEventResult.ignored;
         },
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680, maxHeight: 640),
+          constraints: BoxConstraints(
+            maxWidth: GlassSheet.smartFolder.width,
+            maxHeight: GlassSheet.smartFolder.height,
+          ),
           child: GlassSurface(
             key: const Key('smart_folder_dialog_surface'),
             hostBridge: widget.hostBridge,

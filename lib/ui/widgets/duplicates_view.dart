@@ -131,7 +131,10 @@ class TrashConfirmationDialog extends StatelessWidget {
           explicitChildNodes: true,
           label: '$title ${items.length} items',
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 500),
+            constraints: BoxConstraints(
+              maxWidth: GlassSheet.duplicates.width,
+              maxHeight: GlassSheet.duplicates.height,
+            ),
             child: GlassSurface(
               key: const Key('trash_confirm_dialog'),
               hostBridge: hostBridge,
@@ -187,7 +190,9 @@ class TrashConfirmationDialog extends StatelessWidget {
                     const SizedBox(height: GlassSpace.md),
                     Flexible(
                       child: Container(
-                        constraints: const BoxConstraints(maxHeight: 240),
+                        constraints: const BoxConstraints(
+                          maxHeight: GlassSheet.listMaxHeight,
+                        ),
                         decoration: BoxDecoration(
                           color: palette.wellSurface,
                           borderRadius: BorderRadius.circular(

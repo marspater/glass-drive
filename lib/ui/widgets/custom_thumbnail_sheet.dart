@@ -382,7 +382,10 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
           explicitChildNodes: true,
           label: 'Choose thumbnail for ${file.name}',
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 580, maxHeight: 580),
+            constraints: BoxConstraints(
+              maxWidth: GlassSheet.thumbnail.width,
+              maxHeight: GlassSheet.thumbnail.height,
+            ),
             child: GlassSurface(
               key: const Key('custom_thumbnail_sheet'),
               hostBridge: widget.hostBridge,
