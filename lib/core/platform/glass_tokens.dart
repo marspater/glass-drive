@@ -412,12 +412,13 @@ abstract final class GlassControl {
   static const double tabWidth = 160.0;
   static const double tabMinHeight = 28.0;
 
-  /// Gap between a tab pill and the bar it sits in, on every side. Small, so
-  /// the pill's corner nests into the bar's corner.
+  /// Horizontal gap between a tab pill and the bar's edge, and between two
+  /// pills. Small, so the pill's corner nests into the bar's corner.
   static const double tabInset = GlassSpace.xxs;
 
-  /// Inactive tab fill, as a share of the control surface's own alpha.
-  static const double tabInactiveFill = 0.55;
+  /// Vertical gap between a tab pill and the bar. Zero: a tab is a slice of
+  /// the bar, top edge to bottom edge.
+  static const double tabInsetVertical = 0.0;
 
   /// Activity HUD card width.
   static const double hudMaxWidth = 384.0;

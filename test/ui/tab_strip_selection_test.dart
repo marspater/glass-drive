@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'fakes.dart';
 
-/// Every tab pill sits one small inset from the bar on every side, with a
-/// radius concentric to the bar's, so its corner nests into the bar's corner.
+/// Every tab is a full-height slice of the bar, a small inset from its sides,
+/// with a radius concentric to the bar's so its corner nests into the bar's.
 void main() {
   final tabs = <BrowserTabState>[
     const BrowserTabState(id: 'a', title: 'Library'),
@@ -78,9 +78,10 @@ void main() {
       expect(bar.height, closeTo(TabStrip.height, 0.5));
       expect(first.left - bar.left, closeTo(GlassControl.tabInset, 0.5));
       for (final pill in <Rect>[first, second]) {
-        expect(pill.top - bar.top, closeTo(GlassControl.tabInset, 0.5));
-        expect(bar.bottom - pill.bottom, closeTo(GlassControl.tabInset, 0.5));
+        expect(pill.top, closeTo(bar.top, 0.5));
+        expect(pill.bottom, closeTo(bar.bottom, 0.5));
       }
+      expect(second.left - first.right, closeTo(GlassControl.tabInset, 0.5));
       expect(first.size, second.size, reason: 'selection never resizes a pill');
 
       for (final id in <String>['a', 'b']) {
@@ -104,5 +105,6 @@ void main() {
     final fill = decorationOf(tester, 'a').color!;
     expect(fill, palette.accentSoft);
     expect(fill.a, lessThan(1.0));
+    expect(decorationOf(tester, 'b').color, Colors.transparent);
   });
 }

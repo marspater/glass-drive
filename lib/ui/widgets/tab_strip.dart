@@ -155,9 +155,14 @@ class _TabStripState extends State<TabStrip> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: TabStrip.height),
               child: Padding(
-                // One small inset on every side, so each pill's corner nests
-                // into the bar's corner.
-                padding: const EdgeInsets.all(GlassControl.tabInset),
+                // A tab is a slice of the bar: full height, with a small
+                // horizontal inset so its corner nests into the bar's corner.
+                padding: const EdgeInsets.fromLTRB(
+                  GlassControl.tabInset,
+                  GlassControl.tabInsetVertical,
+                  GlassControl.tabInset,
+                  GlassControl.tabInsetVertical,
+                ),
                 child: Row(
                   children: <Widget>[
                     Expanded(
@@ -200,7 +205,7 @@ class _TabStripState extends State<TabStrip> {
                                     unawaited(_showTabContextMenu(pos, i)),
                               ),
                               if (i < tabs.length - 1)
-                                const SizedBox(width: GlassSpace.xs),
+                                const SizedBox(width: GlassControl.tabInset),
                             ],
                           ],
                         ),
@@ -410,11 +415,8 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
                     ? palette.accentSoft
                     : (_hovered
                           ? palette.controlHoverSurface
-                          : palette.controlSurface.withValues(
-                              alpha:
-                                  palette.controlSurface.a *
-                                  GlassControl.tabInactiveFill,
-                            ))));
+                          // No fill: the bar's own material shows through.
+                          : Colors.transparent)));
     final baseBorder = _dragOver || _focused
         ? palette.accent
         : (active
@@ -427,8 +429,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     // resize a tab.
     return Container(
       width: GlassControl.tabWidth,
-      // Fills the bar less the inset, so the gap is the same on every side.
-      height: TabStrip.height - 2 * GlassControl.tabInset,
+      height: TabStrip.height - 2 * GlassControl.tabInsetVertical,
       padding: const EdgeInsets.symmetric(
         horizontal: GlassSpace.sm,
         vertical: GlassSpace.xxs,
