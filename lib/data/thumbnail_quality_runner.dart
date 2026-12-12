@@ -82,12 +82,26 @@ class ThumbnailQualityRunner implements TaskRunner {
 
   Database? _db;
   bool _closed = false;
+  DateTime _holdUntil = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Background scans (not a user's Fix Thumbnail) wait out [d] before they
+  /// start, so mounted-video seeks do not compete with a video that is opening.
+  void holdFor(Duration d) => _holdUntil = DateTime.now().add(d);
+
+  static const _holdSlice = Duration(milliseconds: 100);
 
   @override
   String get kind => thumbQualityKind;
 
   @override
   Future<void> run(TaskRecord t, TaskContext ctx) async {
+    // Fix Thumbnail can promote this queued task (args['force']) mid-wait, so
+    // wait in short slices and re-read it.
+    while (t.args['force'] != true && !ctx.isCancelled && !_closed) {
+      final left = _holdUntil.difference(DateTime.now());
+      if (left <= Duration.zero) break;
+      await Future<void>.delayed(left < _holdSlice ? left : _holdSlice);
+    }
     final force = t.args['force'] == true;
     await _run(t, ctx, force);
     // Fix Thumbnail was asked for while the background scan ran.
@@ -107,10 +121,10 @@ class ThumbnailQualityRunner implements TaskRunner {
     if (!hasThumb && !force) return;
 
     final db = _conn();
-    final row = withSqliteBusyRetry(
+    Row? readRow() => withSqliteBusyRetry(
       () => db.select(
         '''
-        SELECT f.rel_path, f.mime_type, f.modified_time,
+        SELECT f.rel_path, f.mime_type, f.modified_time, l.thumb_modified,
                COALESCE(l.is_custom_thumb, 0) AS is_custom_thumb
         FROM files f
         LEFT JOIN file_local l ON l.file_id = f.id
@@ -119,7 +133,18 @@ class ThumbnailQualityRunner implements TaskRunner {
         [fileId],
       ),
     ).firstOrNull;
+    // The image a score describes: a custom pick or a new download while
+    // scoring changes it.
+    String identity(Row? r) {
+      final st = thumbFile.statSync();
+      return '${r?['is_custom_thumb']}|${r?['thumb_modified']}|'
+          '${r?['modified_time']}|${st.modified.microsecondsSinceEpoch}|'
+          '${st.size}';
+    }
+
+    final row = readRow();
     if (row == null) return;
+    final scored = identity(row);
     final isCustomThumb = ((row['is_custom_thumb'] as int?) ?? 0) != 0;
 
     if (ctx.isCancelled) throw const TaskError('Cancelled');
@@ -135,15 +160,29 @@ class ThumbnailQualityRunner implements TaskRunner {
         if (!force) return;
         hasThumb = false; // an unreadable JPEG: a fix replaces it
       } else {
-        _saveQuality(
-          db,
-          fileId: fileId,
-          score: score.score,
-          phash: score.phash,
-          status: 'ok',
+        final saved = withSqliteBusyRetry(
+          () => inImmediateTransaction(db, () {
+            if (identity(readRow()) != scored) return false;
+            _saveQuality(
+              db,
+              fileId: fileId,
+              score: score.score,
+              phash: score.phash,
+              status: 'ok',
+            );
+            return true;
+          }),
         );
-        baseline = score.score;
-        isBad = score.isBad || score.score < badThumbnailScoreThreshold;
+        // Stale: the score describes the image that was replaced. A forced fix
+        // still samples, against the bar a replacement must clear, so it ends
+        // with a real outcome.
+        if (!saved && !force) {
+          ctx.progress(1.0);
+          return;
+        }
+        baseline = saved ? score.score : badThumbnailScoreThreshold;
+        isBad =
+            !saved || score.isBad || score.score < badThumbnailScoreThreshold;
       }
     }
     ctx.progress(0.5);

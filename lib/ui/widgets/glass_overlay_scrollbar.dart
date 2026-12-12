@@ -268,7 +268,9 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                                         ? Border.all(
                                             color: palette.textPrimary
                                                 .withValues(alpha: 0.2),
-                                            width: GlassControl.hairline,
+                                            width: GlassControl.hairlineOf(
+                                              context,
+                                            ),
                                           )
                                         : null,
                                   ),

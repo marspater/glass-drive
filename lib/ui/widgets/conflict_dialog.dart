@@ -48,6 +48,7 @@ class ConflictDialog extends StatefulWidget {
     this.isCaseOnlyCollision = false,
     this.remainingQuotaBytes,
     this.onRename,
+    this.isNameTaken,
   });
 
   final HostPlatformBridge hostBridge;
@@ -74,6 +75,9 @@ class ConflictDialog extends StatefulWidget {
   final VoidCallback onCancel;
   final void Function(String newName, bool applyToAll)? onRename;
 
+  /// Whether the destination already holds [name], in any case.
+  final bool Function(String name)? isNameTaken;
+
   @override
   State<ConflictDialog> createState() => _ConflictDialogState();
 }
@@ -84,6 +88,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
   late final TextEditingController _renameController;
   bool _all = false;
   bool _renaming = false;
+  String? _renameError;
 
   bool get _isFolderConflict =>
       widget.existingIsFolder && widget.incomingIsFolder;
@@ -145,6 +150,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
     final isFolder = widget.incomingIsFolder || widget.existingIsFolder;
     setState(() {
       _renaming = true;
+      _renameError = null;
       _renameController.text = widget.name;
       _renameController.selection = stemSelectionForFilename(
         widget.name,
@@ -165,6 +171,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
   void _cancelRename() {
     setState(() {
       _renaming = false;
+      _renameError = null;
       _renameController.text = widget.name;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -177,6 +184,16 @@ class _ConflictDialogState extends State<ConflictDialog> {
   void _submitRename() {
     final nextName = _renameController.text.trim();
     if (nextName.isEmpty || nextName == widget.name) return;
+    if (nextName == '.' || nextName == '..' || nextName.contains('/')) {
+      setState(
+        () => _renameError = 'A name cannot contain "/" or be "." or "..".',
+      );
+      return;
+    }
+    if (widget.isNameTaken?.call(nextName) ?? false) {
+      setState(() => _renameError = 'The name “$nextName” is already taken.');
+      return;
+    }
     if (widget.onRename != null) {
       widget.onRename!(nextName, _all);
     } else {
@@ -398,6 +415,11 @@ class _ConflictDialogState extends State<ConflictDialog> {
                               border: InputBorder.none,
                               hintText: 'New name',
                             ),
+                            onChanged: (_) {
+                              if (_renameError != null) {
+                                setState(() => _renameError = null);
+                              }
+                            },
                             onSubmitted: (_) => _submitRename(),
                           ),
                         ),
@@ -418,6 +440,15 @@ class _ConflictDialogState extends State<ConflictDialog> {
                       ),
                     ],
                   ),
+                  if (_renameError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: GlassSpace.xxs),
+                      child: Text(
+                        _renameError!,
+                        key: const Key('conflict_rename_error'),
+                        style: GlassText.caption(color: palette.statusRed),
+                      ),
+                    ),
                 ],
                 if (_applyAllCount > 0) ...<Widget>[
                   const SizedBox(height: GlassSpace.md),

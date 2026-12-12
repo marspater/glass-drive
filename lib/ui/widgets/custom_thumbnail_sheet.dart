@@ -740,6 +740,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
         File(chosen),
         key: ValueKey<String>(chosen),
         fit: BoxFit.cover,
+        cacheWidth: 1280, // a picked photo can be 50MP; decode preview-sized
         errorBuilder: (_, _, _) => ColoredBox(
           color: palette.cardInsetSurface,
           child: Center(
@@ -942,6 +943,7 @@ class _CandidateTile extends StatelessWidget {
                       Image.file(
                         File(candidate.imagePath!),
                         fit: BoxFit.cover,
+                        cacheWidth: 640,
                         frameBuilder: (context, child, frame, syncLoaded) {
                           if (syncLoaded || reduced) return child;
                           return AnimatedOpacity(

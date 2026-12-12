@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../tasks/fakes.dart';
 
 const NetworkPath _wifi = (reachable: true, interfaces: ['en0']);
+const _revoked = 'invalid_grant: revoked';
 const NetworkPath _vpn = (reachable: true, interfaces: ['utun4', 'en0']);
 
 final _t0 = DateTime.utc(2026);
@@ -135,14 +136,20 @@ void main() {
   );
 
   test('on recovery a failed token refresh shows authError', () {
-    _withWatch(
-      refreshToken: () async => throw StateError('invalid_grant: revoked'),
-      (async, watch, centre, runner, paths, results, probes, _) {
-        paths.add(_vpn);
-        async.elapse(Duration.zero);
-        expect(watch.state, NetworkState.authError);
-      },
-    );
+    _withWatch(refreshToken: () async => throw StateError(_revoked), (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(Duration.zero);
+      expect(watch.state, NetworkState.authError);
+    });
   });
 
   test('a DNS blip during the token refresh stays online', () {
@@ -155,6 +162,145 @@ void main() {
         expect(watch.state, NetworkState.online);
       },
     );
+  });
+
+  test('a hung token refresh times out and later probes still run', () {
+    _withWatch(refreshToken: () => Completer<void>().future, (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 1));
+      expect(watch.state, NetworkState.online);
+      paths.add(_wifi);
+      async.elapse(Duration.zero);
+      expect(probes.length, 2);
+    });
+  });
+
+  test('a refresh callback that throws before its future lets probes run', () {
+    _withWatch(refreshToken: () => throw StateError('boom'), (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(Duration.zero);
+      expect(probes, hasLength(1));
+      paths.add(_wifi);
+      async.elapse(Duration.zero);
+      expect(probes, hasLength(2));
+    });
+  });
+
+  test('an auth rejection after the refresh wait still shows authError', () {
+    Completer<void>? late; // made inside the fake zone, so microtasks flush
+    _withWatch(refreshToken: () => (late = Completer<void>()).future, (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 2));
+      expect(watch.state, NetworkState.online);
+      late!.completeError(StateError(_revoked));
+      async.flushMicrotasks();
+      expect(watch.state, NetworkState.authError);
+    });
+  });
+
+  test(
+    'a late rejection from an older probe does not overwrite a newer one',
+    () {
+      Completer<void>? late; // made inside the fake zone, so microtasks flush
+      _withWatch(
+        refreshToken: () => late == null
+            ? (late = Completer<void>()).future
+            : Future<void>.value(),
+        (async, watch, centre, runner, paths, results, probes, _) {
+          paths.add(_vpn);
+          async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 2));
+          paths.add(_wifi);
+          async.elapse(Duration.zero);
+          expect(probes.length, 2);
+          late!.completeError(StateError(_revoked));
+          async.flushMicrotasks();
+          expect(watch.state, NetworkState.online);
+        },
+      );
+    },
+  );
+
+  test('a skipped probe leaves an older probe\'s late rejection standing', () {
+    Completer<void>? late; // made inside the fake zone, so microtasks flush
+    _withWatch(refreshToken: () => (late = Completer<void>()).future, (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 2));
+      results.add(const ProbeSkipped());
+      paths.add(_wifi);
+      async.elapse(Duration.zero);
+      expect(probes.length, 2);
+      late!.completeError(StateError(_revoked));
+      async.flushMicrotasks();
+      expect(watch.state, NetworkState.authError);
+    });
+  });
+
+  test('an auth rejection that lands while a probe is skipped survives it', () {
+    Completer<void>? late; // made inside the fake zone, so microtasks flush
+    _withWatch(refreshToken: () => (late = Completer<void>()).future, (
+      async,
+      watch,
+      centre,
+      runner,
+      paths,
+      results,
+      probes,
+      _,
+    ) {
+      paths.add(_vpn);
+      async.elapse(NetworkWatch.probeTimeout + const Duration(seconds: 2));
+      expect(watch.state, NetworkState.online);
+
+      // The next probe cannot run (rclone is down) and the rejection from the
+      // first one lands before it answers.
+      final skipping = Completer<void>();
+      results.add(skipping);
+      paths.add(_wifi);
+      async.elapse(Duration.zero);
+      expect(probes, hasLength(2));
+      late!.completeError(StateError(_revoked));
+      async.flushMicrotasks();
+      expect(watch.state, NetworkState.authError);
+      skipping.completeError(const ProbeSkipped());
+      async.flushMicrotasks();
+      expect(watch.state, NetworkState.authError);
+    });
   });
 
   test('a file that keeps failing on the network while probes succeed ends '

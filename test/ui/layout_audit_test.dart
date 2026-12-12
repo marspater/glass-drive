@@ -327,7 +327,7 @@ void main() {
               return h;
             })(),
             root: const FolderNode(id: '', name: 'My Drive'),
-            currentFolderId: '',
+            parentFolderIds: const <String?>{''},
             onMove: (_) {},
             onCancel: () {},
           ),

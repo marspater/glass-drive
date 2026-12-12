@@ -31,6 +31,8 @@ const bool _perfNoShadow = bool.fromEnvironment('GD_PERF_NO_SHADOW');
 /// shader/frost filters so runs can isolate their cost.
 const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
 
+const _openInDriveWeb = 'Open in Google Drive Web';
+
 /// What a file's context menu needs. [VideoGridCard] implements it, and the
 /// list view builds one per row, so both show the same menu.
 class FileMenuSpec {
@@ -57,11 +59,15 @@ class FileMenuSpec {
     this.onTrash,
     this.onContextSelect,
     this.selectedItemCount,
+    this.selectedVideoCount,
   });
 
   final DriveFile video;
   final bool selected;
   final int selectedCount;
+
+  /// Selected videos, which Fix Thumbnail acts on; null means [selectedCount].
+  final int? selectedVideoCount;
 
   /// Selected files and folders, which Move and Trash act on; null means
   /// [selectedCount].
@@ -113,14 +119,18 @@ Future<void> showFileContextMenu(
   }
   if (!isMounted()) return;
 
-  final openLabel = !video.isVideo
-      ? 'Open'
-      : (video.inMyDrive ? 'Open' : 'Open in Google Drive Web');
+  final openLabel = video.isVideo && !video.inMyDrive
+      ? _openInDriveWeb
+      : 'Open';
 
   // An unselected item's menu replaced the selection with just this item.
   final count = widget.selected ? widget.selectedCount : 1;
   final many = count > 1;
   final itemCount = widget.selected ? (widget.selectedItemCount ?? count) : 1;
+  final ownVideoCount = video.isVideo ? 1 : 0;
+  final videoCount = widget.selected
+      ? (widget.selectedVideoCount ?? count)
+      : ownVideoCount;
   final manyItems = itemCount > 1;
   final items = <NativeMenuEntry>[
     NativeMenuEntry(id: 'open', title: openLabel, shortcut: '⌘O'),
@@ -132,10 +142,12 @@ Future<void> showFileContextMenu(
     const NativeMenuEntry(id: 'get_info', title: 'Get Info', shortcut: '⌘I'),
     if (widget.onChooseThumbnail != null && (video.isVideo || video.isImage))
       const NativeMenuEntry(id: 'choose_thumbnail', title: 'Choose Thumbnail…'),
-    if (widget.onFixThumbnail != null && (many || video.isVideo))
+    if (widget.onFixThumbnail != null && videoCount > 0)
       NativeMenuEntry(
         id: 'fix_thumbnail',
-        title: many ? 'Fix Thumbnails ($count items)' : 'Fix Thumbnail',
+        title: videoCount > 1
+            ? 'Fix Thumbnails ($videoCount items)'
+            : 'Fix Thumbnail',
       ),
     const NativeMenuEntry.separator(),
     NativeMenuEntry(
@@ -158,10 +170,7 @@ Future<void> showFileContextMenu(
       title: 'Reveal in Finder',
       enabled: video.inMyDrive,
     ),
-    const NativeMenuEntry(
-      id: 'open_in_drive_web',
-      title: 'Open in Google Drive Web',
-    ),
+    const NativeMenuEntry(id: 'open_in_drive_web', title: _openInDriveWeb),
     if (widget.onBulkRename != null && many) ...<NativeMenuEntry>[
       const NativeMenuEntry.separator(),
       NativeMenuEntry(id: 'bulk_rename', title: 'Bulk Rename ($count items)…'),
@@ -249,6 +258,7 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
     this.onBulkRename,
     this.selectedCount = 1,
     this.selectedItemCount,
+    this.selectedVideoCount,
     required this.onPlay,
     required this.onDownload,
     required this.onQuickLook,
@@ -295,6 +305,8 @@ class VideoGridCard extends StatefulWidget implements FileMenuSpec {
   final int selectedCount;
   @override
   final int? selectedItemCount;
+  @override
+  final int? selectedVideoCount;
   @override
   final VoidCallback onPlay;
   @override
@@ -577,7 +589,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
       if (video.inMyDrive)
         const CustomSemanticsAction(label: 'Reveal in Finder'):
             widget.onRevealInFinder,
-      const CustomSemanticsAction(label: 'Open in Google Drive Web'):
+      const CustomSemanticsAction(label: _openInDriveWeb):
           widget.onOpenInDriveWeb,
       if (widget.onToggleStar != null)
         CustomSemanticsAction(

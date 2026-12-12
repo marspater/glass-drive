@@ -235,7 +235,7 @@ class SearchPopover extends StatelessWidget {
                                   color: palette.accentBorder.withValues(
                                     alpha: 0.45,
                                   ),
-                                  width: GlassControl.hairline,
+                                  width: GlassControl.hairlineOf(context),
                                 ),
                               ),
                               child: Text(
@@ -309,7 +309,7 @@ class SearchPopover extends StatelessWidget {
                 const SizedBox(height: GlassSpace.md),
                 Divider(
                   height: 1,
-                  thickness: GlassControl.hairline,
+                  thickness: GlassControl.hairlineOf(context),
                   color: palette.hairlineBorder,
                 ),
                 const SizedBox(height: GlassSpace.smPlus),

@@ -631,7 +631,8 @@ enum ThumbnailQuality {
         guard let cgImage else {
           continue
         }
-        let scored = score(cgImage: cgImage)
+        // Vision and CoreGraphics autorelease per frame; drain between samples.
+        let scored = autoreleasepool { score(cgImage: cgImage) }
         let resolvedSeconds = actualTime.isValid && actualTime.seconds.isFinite
           ? max(0.0, actualTime.seconds)
           : targetSec
@@ -830,6 +831,8 @@ enum ThumbnailQuality {
       VTDecompressionSessionDecodeFrame(session, sampleBuffer: frame, flags: [], infoFlagsOut: nil) { status, _, buffer, _, _ in
         if status == noErr, let buffer { VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) }
       }
+      // The decoder may deliver the frame asynchronously; wait before reading [image].
+      VTDecompressionSessionWaitForAsynchronousFrames(session)
       if let image {
         actualTime = CMSampleBufferGetPresentationTimeStamp(sample)
         return image

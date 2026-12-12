@@ -1,11 +1,6 @@
-import 'dart:async';
-
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
-import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
-import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
-import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -13,11 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'fakes.dart';
+import 'shell_harness.dart';
 
 void main() {
   late FakeDriveLibraryService lib;
   late FakeHostPlatformBridge host;
-  late TaskCentre centre;
   late FakeFileOps ops;
   late FakeUploads uploads;
   late FakeShareDrive drive;
@@ -28,47 +23,18 @@ void main() {
     Size size = const Size(1440, 900),
     List<DriveFile>? files,
   }) async {
-    tester.view.physicalSize = size;
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-    lib = FakeDriveLibraryService(videos: files);
-    host = FakeHostPlatformBridge();
-    centre = TaskCentre(runners: const []);
-    ops = FakeFileOps();
-    uploads = FakeUploads();
-    drive = FakeShareDrive();
-    c = GalleryController(
-      libraryService: lib,
-      hostBridge: host,
-      mountController: FakeMountController(),
-      taskCentre: centre,
-      createFileServices: () => (ops: ops, uploads: uploads, drive: drive),
+    final rig = await pumpGalleryShell(
+      tester,
+      size: size,
+      files: files,
       chooseUploadItems: () async => <String>['/tmp/clip.mov'],
     );
-    addTearDown(() async {
-      c.dispose();
-      centre.dispose();
-      await lib.dispose();
-      await host.dispose();
-    });
-    unawaited(c.initialize());
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: DriveGlassTheme.build(
-          brightness: Brightness.dark,
-          accentColor: const Color(0xFF007AFF),
-        ),
-        home: ListenableBuilder(
-          listenable: c,
-          builder: (context, _) =>
-              DriveGlassShell(controller: c, hostBridge: host),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
+    lib = rig.lib;
+    host = rig.host;
+    ops = rig.ops;
+    uploads = rig.uploads;
+    drive = rig.drive;
+    c = rig.c;
   }
 
   Future<void> select(WidgetTester tester, String id) async {
