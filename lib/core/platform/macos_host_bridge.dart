@@ -51,6 +51,21 @@ class MacosHostBridge implements HostPlatformBridge {
               );
             },
           );
+      _windowChromeSub = _windowStateEventChannel
+          .receiveBroadcastStream()
+          .map(WindowChromeState.fromMap)
+          .listen(
+            (WindowChromeState state) {
+              _windowChromeNotifier.value = state;
+            },
+            onError: (Object error) {
+              AppLogger.instance.warn(
+                'MacosHostBridge',
+                'window_state stream error',
+                error.toString(),
+              );
+            },
+          );
     }
   }
 
@@ -82,15 +97,21 @@ class MacosHostBridge implements HostPlatformBridge {
   static const EventChannel _accessibilityEventChannel = EventChannel(
     'drive_glass/accessibility',
   );
+  static const EventChannel _windowStateEventChannel = EventChannel(
+    'drive_glass/window_state',
+  );
   static const String _glassViewType = 'drive_glass/glass_surface';
 
   final StreamController<DroppedFilesEvent> _droppedFilesEventController =
       StreamController<DroppedFilesEvent>.broadcast();
   final ValueNotifier<bool> _windowActiveNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<WindowChromeState> _windowChromeNotifier =
+      ValueNotifier<WindowChromeState>(WindowChromeState.unknown);
   StreamSubscription<bool>? _windowActiveSub;
   final ValueNotifier<HostAccessibility> _accessibilityNotifier =
       ValueNotifier<HostAccessibility>(HostAccessibility.none);
   StreamSubscription<Object?>? _accessibilitySub;
+  StreamSubscription<WindowChromeState>? _windowChromeSub;
   Stream<int>? _accentColorStream;
   Stream<P3ColorData>? _accentColorP3Stream;
   Stream<bool>? _windowActiveStream;
@@ -100,6 +121,9 @@ class MacosHostBridge implements HostPlatformBridge {
     _windowActiveSub = null;
     await _accessibilitySub?.cancel();
     _accessibilitySub = null;
+    await _windowChromeSub?.cancel();
+    _windowChromeSub = null;
+    _windowChromeNotifier.dispose();
     await _droppedFilesEventController.close();
     _windowActiveNotifier.dispose();
     _accessibilityNotifier.dispose();
@@ -403,6 +427,52 @@ class MacosHostBridge implements HostPlatformBridge {
 
   @override
   ValueListenable<bool> get windowActive => _windowActiveNotifier;
+
+  @override
+  ValueListenable<WindowChromeState> get windowChrome => _windowChromeNotifier;
+
+  @override
+  Future<void> arrangeWindow(WindowArrangement arrangement) async {
+    if (!_useNativePlatformViews) return;
+    try {
+      await _methodChannel.invokeMethod<void>(
+        'arrangeWindow',
+        <String, dynamic>{'arrangement': arrangement.bridgeName},
+      );
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  @override
+  Future<void> zoomWindow() async {
+    if (!_useNativePlatformViews) return;
+    await _invokeWindowCommand('zoomWindow');
+  }
+
+  @override
+  Future<void> toggleWindowFullScreen() async {
+    if (!_useNativePlatformViews) return;
+    await _invokeWindowCommand('toggleWindowFullScreen');
+  }
+
+  @override
+  Future<void> performTitlebarDoubleClick() async {
+    if (!_useNativePlatformViews) return;
+    await _invokeWindowCommand('performTitlebarDoubleClick');
+  }
+
+  Future<void> _invokeWindowCommand(String method) async {
+    try {
+      await _methodChannel.invokeMethod<void>(method);
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
 
   @override
   Stream<bool> get windowActiveChanges {

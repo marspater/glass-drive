@@ -113,20 +113,24 @@ class _GlassSidebarState extends State<GlassSidebar> {
                         behavior: HitTestBehavior.translucent,
                         onPanStart: (_) =>
                             unawaited(hostBridge.performWindowDrag()),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            const SizedBox(
-                              key: Key('sidebar_traffic_light_spacer'),
-                              height: GlassSidebar.trafficLightTopClearance,
-                            ),
-                            _BrandHeader(
-                              palette: palette,
-                              totalVideos: totalAll,
-                              isSyncing: controller.syncStatus.running,
-                              onCollapse: controller.toggleSidebarCollapsed,
-                            ),
-                          ],
+                        child: TitlebarDoubleClickRegion(
+                          hostBridge: hostBridge,
+                          detectorKey: const Key('sidebar_double_click_region'),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              const SizedBox(
+                                key: Key('sidebar_traffic_light_spacer'),
+                                height: GlassSidebar.trafficLightTopClearance,
+                              ),
+                              _BrandHeader(
+                                palette: palette,
+                                totalVideos: totalAll,
+                                isSyncing: controller.syncStatus.running,
+                                onCollapse: controller.toggleSidebarCollapsed,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       const SizedBox(height: GlassSpace.sm),

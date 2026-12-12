@@ -3,9 +3,11 @@ import 'package:flutter/widgets.dart';
 
 import '../models/drive_models.dart';
 import 'host_accessibility.dart';
+import 'window_arrangement.dart';
 
 export '../models/drive_models.dart' show NativeMenuEntry, OpenWithApp;
 export 'host_accessibility.dart' show HostAccessibility;
+export 'window_arrangement.dart';
 
 enum GlassVariant { sidebar, toolbar, hud, popover }
 
@@ -162,6 +164,23 @@ abstract class HostPlatformBridge {
   Future<void> copyToClipboard(String text);
   Future<void> setWindowTitle(String title);
   Future<void> performWindowDrag();
+
+  /// Fills the screen or takes half of it. The arrangement is [WindowArrangement]
+  /// values the window's own minimum allows; a frame below it is not applied.
+  Future<void> arrangeWindow(WindowArrangement arrangement);
+
+  /// Expands the window to the visible frame, or back to the size it had.
+  Future<void> zoomWindow();
+
+  /// The bordered full screen macOS offers, not a borderless takeover.
+  Future<void> toggleWindowFullScreen();
+
+  /// What a double-click on the title bar does, per `AppleActionOnDoubleClick`.
+  /// The Flutter drag regions cover the title bar band, so AppKit never sees it.
+  Future<void> performTitlebarDoubleClick();
+
+  /// The window's current arrangement, for the Window menu's titles.
+  ValueListenable<WindowChromeState> get windowChrome;
 
   /// Set [waitForTextModel] for background scans only: the first use after an
   /// install or OS update can take minutes. Without it, the studio-intro check
