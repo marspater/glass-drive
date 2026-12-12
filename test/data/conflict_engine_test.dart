@@ -1093,6 +1093,9 @@ void main() {
       },
     );
 
+    // The walk must end, and end on the one real file. The timeout is a
+    // deadlock backstop far above what a healthy walk needs, not a latency
+    // budget: a sliver of wall clock here only failed on a loaded runner.
     test('folder merge does not walk a link back to an ancestor', () async {
       db.execute('''
         INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) VALUES
@@ -1103,12 +1106,14 @@ void main() {
       final folderPath = p.join(dir.path, 'src', 'Photos');
       Link(p.join(folderPath, 'loop')).createSync(folderPath);
 
-      final out = await svc
-          .planBatch([folderPath], 'F1', resolver: mergeFolders)
-          .timeout(const Duration(seconds: 10));
+      final out = await svc.planBatch(
+        [folderPath],
+        'F1',
+        resolver: mergeFolders,
+      );
 
       expect(out.map((t) => t.args['src']), [kept]);
-    });
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('batchResolver applies keepLarger bulk rule', () async {
       db.execute(

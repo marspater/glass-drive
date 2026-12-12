@@ -2,6 +2,8 @@ import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
+import 'package:drive_glass/ui/widgets/main_pane_header.dart'
+    show HeaderTypeFilter;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,9 +56,10 @@ void main() {
       tester.widget<Text>(find.byKey(const Key('header_status'))).data,
       startsWith('4 items · '),
     );
+    // The chip opens the host's native menu; the fake answers for it.
+    host.nextContextMenuResult =
+        '${HeaderTypeFilter.values.indexOf(HeaderTypeFilter.images)}';
     await tester.tap(find.byKey(const Key('chip_type')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Images').last);
     await tester.pumpAndSettle();
     expect(lib.recordedQueries.last.kind, FileKindFilter.images);
     expect(find.byKey(const Key('video_card_vid_root_4k')), findsNothing);

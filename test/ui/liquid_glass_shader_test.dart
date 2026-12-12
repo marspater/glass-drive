@@ -917,71 +917,73 @@ void main() {
       },
     );
 
-    testWidgets(
-      'VideoGridCard upgrades play pill to LiquidGlassPlayButtonBackdrop',
-      (tester) async {
-        const sampleVideo = DriveFile(
-          id: 'vid_lens_1',
-          name: 'Lens Demo.mp4',
-          parentId: 'root',
-          relPath: 'Lens Demo.mp4',
-          inMyDrive: true,
-          mimeType: 'video/mp4',
-          size: 1024 * 1024,
-          modifiedTime: '2026-01-01T00:00:00Z',
-          durationMs: 65000,
-          width: 1920,
-          height: 1080,
-          thumbStatus: 'none',
-          lastOpened: 0,
-        );
+    testWidgets('VideoGridCard paints its play pill without a backdrop lens', (
+      tester,
+    ) async {
+      const sampleVideo = DriveFile(
+        id: 'vid_lens_1',
+        name: 'Lens Demo.mp4',
+        parentId: 'root',
+        relPath: 'Lens Demo.mp4',
+        inMyDrive: true,
+        mimeType: 'video/mp4',
+        size: 1024 * 1024,
+        modifiedTime: '2026-01-01T00:00:00Z',
+        durationMs: 65000,
+        width: 1920,
+        height: 1080,
+        thumbStatus: 'none',
+        lastOpened: 0,
+      );
 
-        Widget buildCard() => MaterialApp(
-          theme: DriveGlassTheme.build(
-            brightness: Brightness.dark,
-            accentColor: const Color(0xFF0A84FF),
-          ),
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 260,
-                height: 220,
-                child: VideoGridCard(
-                  video: sampleVideo,
-                  thumbsDirPath: '/tmp',
-                  targetCardWidth: 260,
-                  selected: true,
-                  showFolderPath: false,
-                  onPlay: () {},
-                  onDownload: () {},
-                  onQuickLook: () {},
-                  onRevealInFinder: () {},
-                  onCopyPath: () {},
-                  onOpenInDriveWeb: () {},
-                  onSelect: () {},
-                ),
+      Widget buildCard() => MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF0A84FF),
+        ),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 260,
+              height: 220,
+              child: VideoGridCard(
+                video: sampleVideo,
+                thumbsDirPath: '/tmp',
+                targetCardWidth: 260,
+                selected: true,
+                showFolderPath: false,
+                onPlay: () {},
+                onDownload: () {},
+                onQuickLook: () {},
+                onRevealInFinder: () {},
+                onCopyPath: () {},
+                onOpenInDriveWeb: () {},
+                onSelect: () {},
               ),
             ),
           ),
-        );
+        ),
+      );
 
-        // Before shader loads: fallback gradient pill, no backdrop widget.
-        await tester.pumpWidget(buildCard());
-        await tester.pump();
-        expect(find.byType(LiquidGlassPlayButtonBackdrop), findsNothing);
+      // Before shader loads: the tokenised gradient pill.
+      await tester.pumpWidget(buildCard());
+      await tester.pump();
+      expect(find.byType(LiquidGlassPlayButtonBackdrop), findsNothing);
 
-        // Once shader loads: VideoGridCard upgrades to the custom lens shader.
-        final loading = LiquidGlass.debugUsePlayButton(
-          LiquidGlass.playButtonAsset,
-        );
-        await tester.pump();
-        await tester.runAsync(() => loading);
-        await tester.pump();
-        expect(LiquidGlass.playButtonReady.value, isTrue);
-        expect(find.byType(LiquidGlassPlayButtonBackdrop), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      },
-    );
+      // Once the shader loads, the grid card still paints the gradient: a
+      // live lens here is one extra backdrop pass per hovered card, re-taken
+      // every frame while the grid scrolls (P1-4). The lens itself stays
+      // tested for a single docked play button.
+      final loading = LiquidGlass.debugUsePlayButton(
+        LiquidGlass.playButtonAsset,
+      );
+      await tester.pump();
+      await tester.runAsync(() => loading);
+      await tester.pump();
+      expect(LiquidGlass.playButtonReady.value, isTrue);
+      expect(find.byType(LiquidGlassPlayButtonBackdrop), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

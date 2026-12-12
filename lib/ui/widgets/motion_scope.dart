@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/physics.dart';
@@ -656,5 +657,158 @@ void springTo(
       target,
       controller.velocity + kick,
     ),
+  );
+}
+
+/// How much of itself a glass surface shows while it enters or leaves.
+///
+/// The surface and its content move on different curves. A fade drops the
+/// Liquid Glass shader to its flat tint ([_RenderLiquidGlass] treats any
+/// opacity below 255 as faded), which reads as a tint-only panel that pops
+/// into refraction on the last frame, and the HUD used to ride an overshooting
+/// spring that crossed 1.0 and flickered. So: [surface] stays at 1 while the
+/// surface arrives, and only [content] fades.
+@immutable
+class GlassFadeData {
+  const GlassFadeData({required this.content, required this.surface});
+
+  /// Fully shown, outside any transition.
+  static const GlassFadeData none = GlassFadeData(content: 1.0, surface: 1.0);
+
+  /// Opacity of what sits inside the surface.
+  final double content;
+
+  /// Opacity of the surface itself.
+  final double surface;
+
+  /// The opacities for a surface at [t] of its enter (or leave, when
+  /// [exiting]) choreography.
+  static GlassFadeData resolve(double t, {required bool exiting}) {
+    final content = GlassMotion.contentOpacity(t, exiting: exiting);
+    return GlassFadeData(
+      content: content,
+      surface: GlassMotion.glassOpacity(content, exiting: exiting),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is GlassFadeData &&
+      other.content == content &&
+      other.surface == surface;
+
+  @override
+  int get hashCode => Object.hash(content, surface);
+}
+
+/// Publishes a [GlassFadeData] to the glass surfaces below it, which fade
+/// their content and hold their own material opaque.
+class GlassFadeScope extends InheritedWidget {
+  const GlassFadeScope({
+    required this.content,
+    required this.surface,
+    required super.child,
+    super.key,
+  });
+
+  final double content;
+  final double surface;
+
+  /// The nearest scope's opacities, or [GlassFadeData.none] at rest.
+  static GlassFadeData of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GlassFadeScope>()?.data ??
+      GlassFadeData.none;
+
+  GlassFadeData get data => GlassFadeData(content: content, surface: surface);
+
+  @override
+  bool updateShouldNotify(GlassFadeScope oldWidget) =>
+      oldWidget.content != content || oldWidget.surface != surface;
+}
+
+/// Enter/exit choreography for one glass surface: slides and scales it on the
+/// spring, fades only its content, and holds the material opaque throughout.
+///
+/// Feed it an [AnimatedSwitcher] transition, or any 1 -> 0 / 0 -> 1
+/// animation that reports [AnimationStatus.reverse] on the way out.
+class GlassSurfaceTransition extends StatelessWidget {
+  const GlassSurfaceTransition({
+    super.key,
+    required this.animation,
+    required this.child,
+    this.slideFrom = Offset.zero,
+    this.alignment = Alignment.center,
+    this.enterScale = GlassMotion.enterScale,
+    this.exitScale = GlassMotion.exitScale,
+  });
+
+  final Animation<double> animation;
+  final Widget child;
+
+  /// Where the surface slides in from, as a share of its size.
+  final Offset slideFrom;
+  final Alignment alignment;
+  final double enterScale;
+  final double exitScale;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      child: child,
+      builder: (context, child) {
+        final t = animation.value.clamp(0.0, 1.0);
+        final exiting = animation.status == AnimationStatus.reverse;
+        // Read every frame: Reduce Motion turning on mid-run settles it now,
+        // and an exiting surface is gone rather than frozen.
+        if (MotionScope.isReduced(context)) {
+          return exiting ? const SizedBox.shrink() : child!;
+        }
+        final fade = GlassFadeData.resolve(t, exiting: exiting);
+        final scale = exiting
+            ? ui.lerpDouble(exitScale, 1.0, fade.content)!
+            : ui.lerpDouble(
+                enterScale,
+                1.0,
+                GlassMotion.springSoft.transform(t),
+              )!;
+        return GlassFadeScope(
+          content: fade.content,
+          surface: fade.surface,
+          child: SlideTransition(
+            position: Tween<Offset>(begin: slideFrom, end: Offset.zero).animate(
+              animation.drive(CurveTween(curve: GlassMotion.springSoft)),
+            ),
+            child: ScaleTransition(
+              scale: AlwaysStoppedAnimation<double>(scale),
+              alignment: alignment,
+              child: child,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Runs a repeating spin to the end of the turn it is in, at the spin's own
+/// pace, instead of snapping back to upright mid-revolution. Completes at once
+/// when it is already past the last sliver of the turn.
+Future<void> finishSpin(AnimationController controller, Duration period) {
+  final remaining = (1.0 - controller.value).clamp(0.0, 1.0);
+  if (remaining <= 0.02) {
+    controller
+      ..stop()
+      ..value = 0.0;
+    return Future<void>.value();
+  }
+  final ms = (remaining * period.inMilliseconds).round().clamp(
+    90,
+    period.inMilliseconds,
+  );
+  return controller.animateTo(
+    1.0,
+    duration: Duration(milliseconds: ms),
+    curve: GlassMotion.standard,
   );
 }

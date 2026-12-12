@@ -183,7 +183,7 @@ class _ConflictReviewState extends State<ConflictReview>
       child: GlassSurface(
         key: const Key('conflict_review'),
         hostBridge: widget.hostBridge,
-        variant: GlassVariant.popover,
+        variant: GlassVariant.sheet,
         elevated: true,
         child: Padding(
           padding: const EdgeInsets.all(GlassSpace.lgPlus),

@@ -254,7 +254,7 @@ class _ConflictDialogState extends State<ConflictDialog> {
         child: GlassSurface(
           key: const Key('conflict_dialog'),
           hostBridge: widget.hostBridge,
-          variant: GlassVariant.popover,
+          variant: GlassVariant.sheet,
           elevated: true,
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(GlassSpace.lgPlus),

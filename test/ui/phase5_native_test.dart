@@ -101,7 +101,7 @@ void main() {
         labels.add(item.label);
         labels.addAll(flattenMenuLabels(item.menus));
       } else {
-        labels.add(item.label);
+        labels.add(item.label.replaceFirst(RegExp('^(✓|\u2007) '), ''));
       }
     }
     return labels;
@@ -249,8 +249,11 @@ void main() {
             'copy_path',
             'reveal_in_finder',
             'open_in_drive_web',
+            'bulk_rename',
           ]),
         );
+        // One card is "Rename…", a multiple selection is a bulk rename.
+        expect(items.firstWhere((e) => e.id == 'bulk_rename').title, 'Rename…');
 
         // Quick Look action.
         env.host.nextContextMenuResult = 'quick_look';
@@ -534,10 +537,14 @@ void main() {
           ]);
           expect(env.host.quickLookFilesCalls.single.initialIndex, 1);
 
-          // ⌘A adds the folders; a second ⌘A deselects all, so Space does
-          // nothing.
+          // ⌘A adds the folders; ⇧⌘A deselects all, so Space does nothing.
           await sendShortcut(tester, LogicalKeyboardKey.keyA, meta: true);
-          await sendShortcut(tester, LogicalKeyboardKey.keyA, meta: true);
+          await sendShortcut(
+            tester,
+            LogicalKeyboardKey.keyA,
+            meta: true,
+            shift: true,
+          );
           await tester.sendKeyEvent(LogicalKeyboardKey.space);
           await tester.pumpAndSettle();
           expect(env.host.quickLookFilesCalls, hasLength(1));
@@ -557,7 +564,7 @@ void main() {
     'Phase 5 — Full macOS Menu Bar, CommandRegistry Caching & Shortcuts',
     () {
       testWidgets(
-        'mounts full 7-menu macOS PlatformMenuBar (Glass Drive, File, Edit, View, Go, Library, Window) with all key items',
+        'mounts a full 8-menu macOS PlatformMenuBar (Glass Drive, File, Edit, View, Go, Library, Window, Help) with all key items',
         (tester) async {
           await pumpGlassDrive(tester);
           final menuBar = tester.widget<PlatformMenuBar>(
@@ -574,6 +581,7 @@ void main() {
               'Go',
               'Library',
               'Window',
+              'Help',
             ]),
           );
 
@@ -640,6 +648,7 @@ void main() {
           'Go',
           'Library',
           'Window',
+          'Help',
         ]);
         expect(registry.menuBuildCount, 1);
 

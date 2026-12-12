@@ -241,19 +241,19 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
     return switch (tone) {
       DiagnosticTone.good => Icon(
         Icons.check_circle_outline_rounded,
-        size: 12,
+        size: GlassControl.iconMicro,
         color: pal.statusGreen,
         semanticLabel: 'OK',
       ),
       DiagnosticTone.warn => Icon(
         Icons.warning_amber_rounded,
-        size: 12,
+        size: GlassControl.iconMicro,
         color: pal.statusAmber,
         semanticLabel: 'Warning',
       ),
       DiagnosticTone.bad => Icon(
         Icons.error_outline_rounded,
-        size: 12,
+        size: GlassControl.iconMicro,
         color: pal.statusRed,
         semanticLabel: 'Error',
       ),
@@ -356,7 +356,7 @@ class _ExportConfirmDialog extends StatelessWidget {
         child: GlassSurface(
           key: const Key('diagnostics_export_dialog'),
           hostBridge: hostBridge,
-          variant: GlassVariant.popover,
+          variant: GlassVariant.inspector,
           elevated: true,
           child: Padding(
             padding: const EdgeInsets.all(GlassSpace.lgPlus),

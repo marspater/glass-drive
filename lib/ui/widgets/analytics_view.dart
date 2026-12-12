@@ -221,7 +221,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   else if (data == null)
                     _buildEmpty(palette)
                   else ...<Widget>[
-                    _buildQuotaSummaryCard(palette, data, reduced),
+                    _buildQuotaSummaryCard(palette, data),
                     const SizedBox(height: GlassSpace.md),
                     _buildCategoryBreakdownCard(palette, data, reduced),
                     const SizedBox(height: GlassSpace.md),
@@ -269,7 +269,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                               data.topFolders.isNotEmpty;
                           final resCard = data.resolutionTiers.isEmpty
                               ? null
-                              : _buildResolutionCard(palette, data, reduced);
+                              : _buildResolutionCard(palette, data);
                           final foldersCard = data.topFolders.isEmpty
                               ? null
                               : _buildTopFoldersCard(palette, data);
@@ -440,7 +440,6 @@ class _AnalyticsViewState extends State<AnalyticsView> {
   Widget _buildQuotaSummaryCard(
     DriveGlassPalette palette,
     StorageAnalyticsData data,
-    bool reduced,
   ) {
     final quota = data.quota;
     final used = quota?.usedBytes ?? data.totalIndexedBytes;
@@ -518,34 +517,11 @@ class _AnalyticsViewState extends State<AnalyticsView> {
             ),
             if (limit > 0) ...<Widget>[
               const SizedBox(height: GlassSpace.md),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(GlassRadii.pill),
-                child: SizedBox(
-                  height: 10,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      ColoredBox(color: palette.controlSurface),
-                      TweenAnimationBuilder<double>(
-                        tween: Tween<double>(end: quota!.usedFraction),
-                        duration: GlassEnvironment.motionOf(context).slow,
-                        curve: GlassMotion.standard,
-                        builder: (_, factor, _) => FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: factor,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: barColor,
-                              borderRadius: BorderRadius.circular(
-                                GlassRadii.pill,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              GlassMeterBar(
+                value: quota!.usedFraction,
+                color: barColor,
+                trackColor: palette.controlSurface,
+                height: 10,
               ),
             ],
           ],
@@ -725,7 +701,6 @@ class _AnalyticsViewState extends State<AnalyticsView> {
   Widget _buildResolutionCard(
     DriveGlassPalette palette,
     StorageAnalyticsData data,
-    bool reduced,
   ) {
     final total = data.resolutionTiers.fold<int>(0, (s, t) => s + t.bytes);
     return _AnalyticsCard(
@@ -753,35 +728,15 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                 ),
                 const SizedBox(width: GlassSpace.xs),
                 Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(GlassRadii.pill),
-                    child: SizedBox(
-                      height: 6,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: <Widget>[
-                          ColoredBox(color: palette.controlSurface),
-                          TweenAnimationBuilder<double>(
-                            tween: Tween<double>(
-                              end: total <= 0
-                                  ? 0.0
-                                  : (tier.bytes / total).clamp(0.0, 1.0),
-                            ),
-                            duration: GlassEnvironment.motionOf(context).slow,
-                            curve: GlassMotion.standard,
-                            builder: (_, factor, _) => FractionallySizedBox(
-                              alignment: Alignment.centerLeft,
-                              widthFactor: factor,
-                              child: ColoredBox(
-                                color: tier.label == '4K'
-                                    ? palette.badge4kGold
-                                    : palette.accent,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                  child: GlassMeterBar(
+                    value: total <= 0
+                        ? 0.0
+                        : (tier.bytes / total).clamp(0.0, 1.0),
+                    color: tier.label == '4K'
+                        ? palette.badge4kGold
+                        : palette.accent,
+                    trackColor: palette.controlSurface,
+                    height: 6,
                   ),
                 ),
                 const SizedBox(width: GlassSpace.smPlus),
@@ -832,7 +787,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                     ExcludeSemantics(
                       child: Icon(
                         Icons.folder_outlined,
-                        size: 15,
+                        size: GlassControl.iconBody,
                         color: palette.accentText,
                       ),
                     ),
@@ -957,12 +912,9 @@ class _CategoryRow extends StatelessWidget {
     return Row(
       children: <Widget>[
         Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(GlassSpace.xs),
-          ),
+          width: GlassControl.dot,
+          height: GlassControl.dot,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: GlassSpace.sm),
         Expanded(

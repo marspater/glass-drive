@@ -6,6 +6,7 @@ import 'package:drive_glass/ui/widgets/main_pane_header.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ui/fakes.dart';
 import 'golden_matrix.dart';
 
 void main() {
@@ -66,12 +67,15 @@ void main() {
   testWidgets('pane header', skip: !goldenBaselinesSupported, (
     WidgetTester tester,
   ) async {
+    final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
     await expectGoldenMatrix(
       tester,
       surface: 'pane_header',
       size: const Size(460, 132),
       padding: EdgeInsets.zero,
       build: (BuildContext context) => MainPaneHeader(
+        hostBridge: host,
         breadcrumb: const <BreadcrumbSegment>[
           BreadcrumbSegment('My Drive'),
           BreadcrumbSegment('Videos'),

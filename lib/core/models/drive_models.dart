@@ -420,13 +420,17 @@ class NativeMenuEntry {
     this.enabled = true,
     this.isSeparator = false,
     this.shortcut,
+    this.checked = false,
+    this.children = const <NativeMenuEntry>[],
   });
 
   const NativeMenuEntry.separator({this.id = ''})
     : title = '',
       enabled = false,
       isSeparator = true,
-      shortcut = null;
+      shortcut = null,
+      checked = false,
+      children = const <NativeMenuEntry>[];
 
   final String id;
   final String title;
@@ -434,13 +438,31 @@ class NativeMenuEntry {
   final bool isSeparator;
   final String? shortcut;
 
+  /// Draws the native checkmark (`NSMenuItem.state = .on`); the title does
+  /// not move.
+  final bool checked;
+
+  /// Child entries become a submenu; the drawn menu does not autofill them.
+  final List<NativeMenuEntry> children;
+
   Map<String, dynamic> toMap() => <String, dynamic>{
     'id': id,
     'title': title,
     'enabled': enabled,
     'isSeparator': isSeparator,
     if (shortcut != null) 'shortcut': shortcut,
+    if (checked) 'checked': true,
+    if (children.isNotEmpty)
+      'children': children.map((e) => e.toMap()).toList(growable: false),
   };
+
+  static bool _sameChildren(List<NativeMenuEntry> a, List<NativeMenuEntry> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 
   @override
   bool operator ==(Object other) {
@@ -450,11 +472,21 @@ class NativeMenuEntry {
             other.title == title &&
             other.enabled == enabled &&
             other.isSeparator == isSeparator &&
-            other.shortcut == shortcut);
+            other.shortcut == shortcut &&
+            other.checked == checked &&
+            _sameChildren(other.children, children));
   }
 
   @override
-  int get hashCode => Object.hash(id, title, enabled, isSeparator, shortcut);
+  int get hashCode => Object.hash(
+    id,
+    title,
+    enabled,
+    isSeparator,
+    shortcut,
+    checked,
+    Object.hashAll(children),
+  );
 }
 
 /// Result of checking a mounted file for external edits or re-linking.

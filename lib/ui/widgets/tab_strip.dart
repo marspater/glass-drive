@@ -9,7 +9,6 @@ import '../state/tab_state.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
-import 'motion_scope.dart';
 import '../../core/platform/glass_environment.dart';
 
 /// Liquid Glass browser-style tab strip rendered in the top chrome of
@@ -90,6 +89,18 @@ class _TabStripState extends State<TabStrip> {
     final items = <NativeMenuEntry>[
       const NativeMenuEntry(id: 'duplicate', title: 'Duplicate Tab'),
       NativeMenuEntry(
+        id: 'move_left',
+        title: 'Move Tab Left',
+        enabled: index > 0,
+        shortcut: '⌃⇧←',
+      ),
+      NativeMenuEntry(
+        id: 'move_right',
+        title: 'Move Tab Right',
+        enabled: index < tabs.length - 1,
+        shortcut: '⌃⇧→',
+      ),
+      NativeMenuEntry(
         id: 'close',
         title: 'Close Tab',
         enabled: tabs.length > 1,
@@ -111,6 +122,12 @@ class _TabStripState extends State<TabStrip> {
     switch (action) {
       case 'duplicate':
         onDuplicateTab(index);
+      case 'move_left':
+        onReorderTab(index, index - 1);
+        onSelectTab(index - 1);
+      case 'move_right':
+        onReorderTab(index, index + 1);
+        onSelectTab(index + 1);
       case 'close':
         onCloseTab(index);
       case 'reopen':
@@ -135,105 +152,99 @@ class _TabStripState extends State<TabStrip> {
             key: const Key('tab_strip_drag_region'),
             behavior: HitTestBehavior.translucent,
             onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
-            child: TitlebarDoubleClickRegion(
-              hostBridge: hostBridge,
-              detectorKey: const Key('tab_strip_double_click_region'),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: TabStrip.height),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: GlassSpace.xsPlus,
-                    vertical: GlassSpace.xs,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              for (var i = 0; i < tabs.length; i++) ...<Widget>[
-                                _DraggableTabPill(
-                                  key: Key('tab_item_${tabs[i].id}'),
-                                  focusNode: _tabFocusNodes.putIfAbsent(
-                                    tabs[i].id,
-                                    FocusNode.new,
-                                  ),
-                                  tab: tabs[i],
-                                  index: i,
-                                  totalTabs: tabs.length,
-                                  isActive: i == activeTabIndex,
-                                  canClose: tabs.length > 1,
-                                  palette: palette,
-                                  onSelect: () => onSelectTab(i),
-                                  onSelectAdjacent: (delta) {
-                                    if (tabs.isEmpty) return;
-                                    final next =
-                                        (i + delta + tabs.length) % tabs.length;
-                                    _selectAndFocus(next);
-                                  },
-                                  onSelectBoundary: (end) {
-                                    if (tabs.isEmpty) return;
-                                    _selectAndFocus(end ? tabs.length - 1 : 0);
-                                  },
-                                  onClose: () => onCloseTab(i),
-                                  onReorderFrom: (fromIndex) {
-                                    if (fromIndex != i) {
-                                      onReorderTab(fromIndex, i);
-                                    }
-                                  },
-                                  onSecondaryTap: (pos) =>
-                                      unawaited(_showTabContextMenu(pos, i)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: TabStrip.height),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: GlassSpace.xsPlus,
+                  vertical: GlassSpace.xs,
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (var i = 0; i < tabs.length; i++) ...<Widget>[
+                              _DraggableTabPill(
+                                key: Key('tab_item_${tabs[i].id}'),
+                                focusNode: _tabFocusNodes.putIfAbsent(
+                                  tabs[i].id,
+                                  FocusNode.new,
                                 ),
-                                if (i < tabs.length - 1)
-                                  const SizedBox(width: GlassSpace.xs),
-                              ],
+                                tab: tabs[i],
+                                index: i,
+                                totalTabs: tabs.length,
+                                isActive: i == activeTabIndex,
+                                canClose: tabs.length > 1,
+                                palette: palette,
+                                onSelect: () => onSelectTab(i),
+                                onSelectAdjacent: (delta) {
+                                  if (tabs.isEmpty) return;
+                                  final next =
+                                      (i + delta + tabs.length) % tabs.length;
+                                  _selectAndFocus(next);
+                                },
+                                onSelectBoundary: (end) {
+                                  if (tabs.isEmpty) return;
+                                  _selectAndFocus(end ? tabs.length - 1 : 0);
+                                },
+                                onClose: () => onCloseTab(i),
+                                onReorderFrom: (fromIndex) {
+                                  if (fromIndex != i) {
+                                    onReorderTab(fromIndex, i);
+                                  }
+                                },
+                                onSecondaryTap: (pos) =>
+                                    unawaited(_showTabContextMenu(pos, i)),
+                              ),
+                              if (i < tabs.length - 1)
+                                const SizedBox(width: GlassSpace.xs),
                             ],
-                          ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: GlassSpace.xsPlus),
-                      GlassPressable(
-                        key: const Key('tab_strip_new_tab_button'),
-                        tooltip: 'New Tab (⌘T)',
-                        semanticLabel: 'New tab',
-                        semanticHint: 'Shortcut Command T',
-                        excludeChildSemantics: true,
-                        borderRadius: GlassRadii.pill,
-                        pressScale: GlassMotion.pressScaleIcon,
-                        hoverScale: 1.1,
-                        onTap: onNewTab,
-                        builder: (context, hovered, _) => AnimatedContainer(
-                          duration: GlassEnvironment.motionOf(context).fast,
-                          width: GlassControl.minIconTarget,
-                          height: GlassControl.minIconTarget,
-                          decoration: BoxDecoration(
+                    ),
+                    const SizedBox(width: GlassSpace.xsPlus),
+                    GlassPressable(
+                      key: const Key('tab_strip_new_tab_button'),
+                      tooltip: 'New Tab (⌘T)',
+                      semanticLabel: 'New tab',
+                      semanticHint: 'Shortcut Command T',
+                      excludeChildSemantics: true,
+                      borderRadius: GlassRadii.pill,
+                      pressScale: GlassMotion.pressScaleIcon,
+                      hoverScale: 1.1,
+                      onTap: onNewTab,
+                      builder: (context, hovered, _) => AnimatedContainer(
+                        duration: GlassEnvironment.motionOf(context).fast,
+                        width: GlassControl.minIconTarget,
+                        height: GlassControl.minIconTarget,
+                        decoration: BoxDecoration(
+                          color: hovered
+                              ? palette.controlHoverSurface
+                              : palette.controlSurface,
+                          // Round like the strip it sits in.
+                          borderRadius: BorderRadius.circular(GlassRadii.pill),
+                          border: Border.all(
                             color: hovered
-                                ? palette.controlHoverSurface
-                                : palette.controlSurface,
-                            // Round like the strip it sits in.
-                            borderRadius: BorderRadius.circular(
-                              GlassRadii.pill,
-                            ),
-                            border: Border.all(
-                              color: hovered
-                                  ? palette.strongHairline
-                                  : palette.hairlineBorder,
-                              width: GlassControl.hairlineOf(context),
-                            ),
-                          ),
-                          child: Icon(
-                            Icons.add_rounded,
-                            size: GlassControl.iconBody,
-                            color: hovered
-                                ? palette.textPrimary
-                                : palette.textSecondary,
+                                ? palette.strongHairline
+                                : palette.hairlineBorder,
+                            width: GlassControl.hairlineOf(context),
                           ),
                         ),
+                        child: Icon(
+                          Icons.add_rounded,
+                          size: GlassControl.iconBody,
+                          color: hovered
+                              ? palette.textPrimary
+                              : palette.textSecondary,
+                        ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -329,7 +340,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
         Scrollable.ensureVisible(
           context,
           alignment: alignment,
-          duration: MotionScope.isReduced(context)
+          duration: GlassEnvironment.motionOf(context).reduced
               ? Duration.zero
               : GlassEnvironment.motionOf(context).base,
           curve: GlassMotion.standard,

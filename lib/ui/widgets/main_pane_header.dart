@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/models/drive_models.dart' show DurationFilter, QualityFilter;
+import '../../core/models/drive_models.dart'
+    show DurationFilter, NativeMenuEntry, QualityFilter;
+import '../../core/platform/glass_environment.dart';
+import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
-import '../../core/platform/glass_environment.dart';
+import 'native_menu_trigger.dart';
 
 class BreadcrumbSegment {
   const BreadcrumbSegment(this.label, {this.onTap});
@@ -43,6 +46,7 @@ enum HeaderModifiedFilter {
 class MainPaneHeader extends StatelessWidget {
   const MainPaneHeader({
     super.key,
+    required this.hostBridge,
     required this.breadcrumb,
     required this.title,
     required this.itemCount,
@@ -62,6 +66,7 @@ class MainPaneHeader extends StatelessWidget {
     this.now,
   });
 
+  final HostPlatformBridge hostBridge;
   final List<BreadcrumbSegment> breadcrumb;
   final String title;
   final int itemCount;
@@ -109,6 +114,7 @@ class MainPaneHeader extends StatelessWidget {
     return 'Synced ${mins ~/ 1440} d ago';
   }
 
+  /// One filter chip: its options open as the native menu, checked in place.
   Widget _menuChip<T>({
     required Key key,
     required String label,
@@ -116,51 +122,34 @@ class MainPaneHeader extends StatelessWidget {
     required T current,
     required List<(T, String)> options,
     required ValueChanged<T> onSelected,
-  }) => PopupTriggerFocusRing(
-    child: PopupMenuButton<T>(
-      key: key,
-      tooltip: label,
-      borderRadius: BorderRadius.circular(GlassRadii.pill),
-      onSelected: onSelected,
-      itemBuilder: (context) {
-        final palette = DriveGlassPalette.of(context);
-        return <PopupMenuEntry<T>>[
-          for (final (value, text) in options)
-            PopupMenuItem<T>(
-              value: value,
-              height: GlassControl.height,
-              child: Row(
-                children: <Widget>[
-                  SizedBox(
-                    width: GlassControl.menuCheckColumn,
-                    child: value == current
-                        ? Icon(
-                            Icons.check_rounded,
-                            size: GlassControl.iconSmall,
-                            color: palette.accentText,
-                          )
-                        : null,
-                  ),
-                  Text(text, style: GlassText.body(color: palette.textPrimary)),
-                ],
-              ),
-            ),
-        ];
-      },
-      child: GlassPill(
-        chip: true,
-        active: active,
-        focusable: false,
-        staticLabel: true,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(label),
-            const ExcludeSemantics(
-              child: Icon(Icons.keyboard_arrow_down_rounded),
-            ),
-          ],
-        ),
+  }) => NativeMenuTrigger(
+    key: key,
+    hostBridge: hostBridge,
+    semanticLabel: label,
+    semanticHint: 'Opens $label menu',
+    tooltip: label,
+    items: <NativeMenuEntry>[
+      for (final (i, (value, text)) in options.indexed)
+        NativeMenuEntry(id: '$i', title: text, checked: value == current),
+    ],
+    onSelected: (id) {
+      final index = int.tryParse(id);
+      if (index == null || index < 0 || index >= options.length) return;
+      onSelected(options[index].$1);
+    },
+    child: GlassPill(
+      chip: true,
+      active: active,
+      focusable: false,
+      staticLabel: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(label),
+          const ExcludeSemantics(
+            child: Icon(Icons.keyboard_arrow_down_rounded),
+          ),
+        ],
       ),
     ),
   );
@@ -336,48 +325,6 @@ class MainPaneHeader extends StatelessWidget {
           ],
         ),
       ],
-    );
-  }
-}
-
-/// Opaque accent ring around a pill popup trigger (filter chips, Open With)
-/// while the popup button holds keyboard focus (A11Y-18); the pill itself is
-/// not a focus stop.
-class PopupTriggerFocusRing extends StatefulWidget {
-  const PopupTriggerFocusRing({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  State<PopupTriggerFocusRing> createState() => _PopupTriggerFocusRingState();
-}
-
-class _PopupTriggerFocusRingState extends State<PopupTriggerFocusRing> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final keyboard =
-        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
-    return Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onFocusChange: (focused) => setState(() => _focused = focused),
-      child: DecoratedBox(
-        key: const Key('menu_chip_focus_ring'),
-        position: DecorationPosition.foreground,
-        decoration: ShapeDecoration(
-          shape: StadiumBorder(
-            side: _focused && keyboard
-                ? BorderSide(
-                    color: DriveGlassPalette.of(context).accent,
-                    width: GlassControl.focusRing,
-                  )
-                : BorderSide.none,
-          ),
-        ),
-        child: widget.child,
-      ),
     );
   }
 }

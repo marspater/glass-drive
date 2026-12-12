@@ -57,7 +57,6 @@ class _FloatingHudState extends State<FloatingHud> {
 
   Widget _buildHud(BuildContext context) {
     final controller = widget.controller;
-    final reduced = MotionScope.isReduced(context);
     final live = controller.taskCentre.live;
     final byFile = <String, TaskRecord>{
       for (final t in live)
@@ -108,30 +107,16 @@ class _FloatingHudState extends State<FloatingHud> {
     return AnimatedSwitcher(
       duration: GlassEnvironment.motionOf(context).surface,
       reverseDuration: GlassEnvironment.motionOf(context).base,
-      switchInCurve: GlassMotion.spring,
-      switchOutCurve: GlassMotion.exit,
-      transitionBuilder: (child, animation) {
-        if (reduced) return child;
-        final slide = Tween<Offset>(
-          begin: const Offset(0, GlassMotion.hudSlideOffset),
-          end: Offset.zero,
-        ).animate(animation);
-        final scale = Tween<double>(
-          begin: GlassMotion.enterScale,
-          end: 1.0,
-        ).animate(animation);
-        return FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: slide,
-            child: ScaleTransition(
-              scale: scale,
-              alignment: Alignment.bottomRight,
-              child: child,
-            ),
-          ),
-        );
-      },
+      // The switcher hands out an uncurved 0..1 (its default curves are
+      // linear), so the choreography below can run the slide on the spring
+      // while the content fades on a curve that never overshoots: an opacity
+      // crossing 1.0 used to flicker the HUD's glass (P1-2).
+      transitionBuilder: (child, animation) => GlassSurfaceTransition(
+        animation: animation,
+        slideFrom: const Offset(0, GlassMotion.hudSlideOffset),
+        alignment: Alignment.bottomRight,
+        child: child,
+      ),
       child: visible
           ? _FloatingHudCard(
               key: const ValueKey<String>('floating_hud_visible'),
@@ -296,15 +281,9 @@ class _FloatingHudCard extends StatelessWidget {
                     onDismiss: controller.dismissSyncBanner,
                   ),
                 if (showSync && showTasks)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: GlassSpace.smPlus,
-                    ),
-                    child: Divider(
-                      height: 1,
-                      thickness: GlassEnvironment.hairlineOf(context),
-                      color: palette.hairlineBorder,
-                    ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: GlassSpace.smPlus),
+                    child: GlassDivider(),
                   ),
                 if (showTasks) ...<Widget>[
                   Row(

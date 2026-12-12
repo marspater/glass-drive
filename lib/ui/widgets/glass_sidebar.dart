@@ -325,7 +325,8 @@ class _GlassSidebarState extends State<GlassSidebar> {
                                           excludeChildSemantics: true,
                                           tooltip: 'New Smart Folder',
                                           borderRadius: GlassRadii.badge,
-                                          pressScale: 0.9,
+                                          pressScale:
+                                              GlassMotion.pressScaleIcon,
                                           onTap: widget.onCreateSmartFolder,
                                           builder: (context, hovered, _) =>
                                               AnimatedContainer(
@@ -723,6 +724,12 @@ class _BrandHeader extends StatelessWidget {
                     duration: GlassEnvironment.motionOf(context).base,
                     switchInCurve: GlassMotion.standard,
                     switchOutCurve: GlassMotion.exit,
+                    // Left-aligned like the string itself: the default
+                    // centred stack would shift the cross-fade sideways.
+                    layoutBuilder: (current, previous) => Stack(
+                      alignment: Alignment.centerLeft,
+                      children: <Widget>[...previous, ?current],
+                    ),
                     child: Align(
                       key: ValueKey<String>(subtitle),
                       alignment: Alignment.centerLeft,
@@ -748,7 +755,7 @@ class _BrandHeader extends StatelessWidget {
             excludeChildSemantics: true,
             tooltip: 'Hide Sidebar (⌥⌘S)',
             borderRadius: GlassRadii.small,
-            pressScale: 0.92,
+            pressScale: GlassMotion.pressScaleIcon,
             onTap: onCollapse,
             builder: (context, hovered, _) => AnimatedContainer(
               duration: GlassEnvironment.motionOf(context).fast,
@@ -1009,7 +1016,7 @@ class _CollapsibleSectionHeader extends StatelessWidget {
               excludeChildSemantics: true,
               tooltip: collapsed ? 'Show $displayTitle' : 'Hide $displayTitle',
               borderRadius: GlassRadii.badge,
-              pressScale: 0.98,
+              pressScale: GlassMotion.pressScaleIcon,
               onTap: onToggle,
               builder: (context, hovered, _) => AnimatedContainer(
                 duration: GlassEnvironment.motionOf(context).fast,
@@ -1093,7 +1100,6 @@ class _ScopeTile extends StatelessWidget {
       selected: selected,
       excludeChildSemantics: true,
       tooltip: '$label ($shortcutHint)',
-      pressScale: 0.98,
       onTap: onTap,
       builder: (context, hovered, _) {
         final bgColor = selected
@@ -1552,56 +1558,12 @@ class _SidebarFooter extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Semantics(
-            header: true,
-            expanded: !storageCollapsed,
-            child: GlassPressable(
-              key: const Key('sidebar_storage_toggle'),
-              semanticLabel: storageCollapsed ? 'Show storage' : 'Hide storage',
-              excludeChildSemantics: true,
-              borderRadius: GlassRadii.badge,
-              onTap: onToggleStorage,
-              builder: (context, hovered, _) => AnimatedContainer(
-                duration: GlassEnvironment.motionOf(context).fast,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: GlassSpace.xs,
-                  vertical: GlassSpace.xxs,
-                ),
-                decoration: BoxDecoration(
-                  color: hovered ? palette.controlSurface : Colors.transparent,
-                  borderRadius: BorderRadius.circular(GlassRadii.badge),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    AnimatedRotation(
-                      duration: GlassEnvironment.motionOf(context).base,
-                      curve: GlassMotion.standard,
-                      turns: storageCollapsed ? 0.0 : 0.25,
-                      child: Icon(
-                        Icons.chevron_right_rounded,
-                        size: GlassControl.iconCaption,
-                        color: hovered
-                            ? palette.textPrimary
-                            : palette.textTertiary,
-                      ),
-                    ),
-                    const SizedBox(width: GlassSpace.xs),
-                    Expanded(
-                      child: Text(
-                        'DRIVE QUOTA',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GlassText.overline(
-                          color: hovered
-                              ? palette.textSecondary
-                              : palette.textTertiary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          _CollapsibleSectionHeader(
+            toggleKey: const Key('sidebar_storage_toggle'),
+            label: 'DRIVE QUOTA',
+            collapsed: storageCollapsed,
+            palette: palette,
+            onToggle: onToggleStorage,
           ),
           ClipRect(
             child: AnimatedSize(
@@ -1653,7 +1615,6 @@ class _SidebarFooter extends StatelessWidget {
                   semanticHint: 'Open Glass Drive Settings',
                   excludeChildSemantics: true,
                   borderRadius: GlassRadii.pill,
-                  pressScale: 0.97,
                   onTap: onOpenSettings,
                   builder: (context, hovered, _) => AnimatedContainer(
                     duration: GlassEnvironment.motionOf(context).fast,
@@ -1788,7 +1749,6 @@ class _SidebarStorageMeter extends StatelessWidget {
           'Drive Storage: $usageText. $freshnessText. Open Storage Analytics.',
       excludeChildSemantics: true,
       tooltip: 'Open Storage Analytics',
-      pressScale: 0.98,
       onTap: onTap,
       builder: (_, hovered, _) => AnimatedContainer(
         duration: GlassEnvironment.motionOf(context).fast,
@@ -1830,29 +1790,11 @@ class _SidebarStorageMeter extends StatelessWidget {
               ],
             ),
             const SizedBox(height: GlassSpace.xs),
-            ClipRRect(
+            GlassMeterBar(
               key: const Key('sidebar_storage_meter_bar'),
-              borderRadius: BorderRadius.circular(GlassRadii.pill),
-              child: SizedBox(
-                height: GlassSpace.xs,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: <Widget>[
-                    ColoredBox(color: palette.wellSurface),
-                    if (hasLimit)
-                      TweenAnimationBuilder<double>(
-                        tween: Tween<double>(end: fraction),
-                        duration: GlassEnvironment.motionOf(context).slow,
-                        curve: GlassMotion.standard,
-                        builder: (context, value, _) => FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: value,
-                          child: ColoredBox(color: barColor),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+              value: hasLimit ? fraction : 0.0,
+              color: barColor,
+              trackColor: palette.wellSurface,
             ),
             const SizedBox(height: GlassSpace.xs),
             Text(
