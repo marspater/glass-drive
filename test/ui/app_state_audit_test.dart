@@ -150,6 +150,19 @@ void main() {
     );
   });
 
+  testWidgets('S-07b: play launches before a slow mount status collection', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    await start(tester, setup: () => mount = _GatedStatusMount(gate));
+    (mount as _GatedStatusMount).armed = true;
+    final play = c.playVideo(c.videos.firstWhere((v) => v.inMyDrive));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(host.openedInPlayerCalls, isNotEmpty);
+    gate.complete();
+    await play;
+  });
+
   testWidgets('S-08: overlapping post-sync refreshes coalesce', (tester) async {
     await start(tester);
     final before = lib.refreshDriveQuotaCalls;
@@ -317,4 +330,26 @@ void main() {
     registry.getPlatformMenus();
     expect(registry.menuBuildCount, builds);
   });
+}
+
+/// A mount whose status collection hangs until [gate] completes.
+class _GatedStatusMount extends FakeMountController {
+  _GatedStatusMount(this.gate)
+    : super(
+        initialStatus: const MountStatus(
+          mounted: false,
+          mountDir: '/tmp/m',
+          mountHost: 'h',
+          vfsCacheBytes: 0,
+          vfsCachePolicy: '',
+          launchAgentLoaded: false,
+        ),
+      );
+  final Completer<void> gate;
+  bool armed = false;
+  @override
+  Future<MountStatus> getStatus() async {
+    if (armed) await gate.future;
+    return status;
+  }
 }

@@ -98,6 +98,14 @@ void main() {
     tmp.deleteSync(recursive: true);
   });
 
+  /// Waits for [done], which a loaded CI runner reaches after many turns.
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 100 && !done(); i++) {
+      await pumpEventQueue();
+    }
+    expect(done(), isTrue);
+  }
+
   TaskRecord task(String id, {bool link = true, int attempts = 1}) =>
       TaskRecord(
           kind: thumbnailKind,
@@ -272,7 +280,7 @@ void main() {
       link: 'https://lh3.googleusercontent.com/v1=s220',
       modTime: 'm-v1',
     );
-    await pumpEventQueue();
+    await until(() => t.state.isTerminal);
     expect(t.state, TaskState.failed);
     expect(t.attempts, 1);
     expect(state('v1'), ('failed', 'm-v1'));
@@ -326,14 +334,16 @@ void main() {
           modTime: 'm',
         );
       }
-      await pumpEventQueue();
+      // Starting a task opens its DB and reads its row, so a loaded runner
+      // needs more than one event-queue pump; the bound is the assertion.
+      await until(() => started.length >= 2);
       expect(started, ['b0', 'b1']); // maintenance cap 2
 
       // The card for b499 is built: same key, promoted to Interactive.
       final t = enqueueThumbnail(centre, 'b499', TaskClass.interactive);
       expect(t.cls, TaskClass.interactive);
       expect(t.args['link'], isNotNull); // keeps the queued link
-      await pumpEventQueue();
+      await until(() => started.length >= 3);
       expect(started, ['b0', 'b1', 'b499']);
       expect(t.state, TaskState.running);
       expect(fileGets(), isEmpty);
@@ -416,5 +426,57 @@ void main() {
     expect(ThumbnailImage.hasLanded('wp1'), isTrue);
     await tester.pump();
     expect(requested, ['wp1']); // no repeat request
+  });
+
+  group('mayGetThumbnailLink', () {
+    String ago(Duration d) =>
+        DateTime.now().subtract(d).toUtc().toIso8601String();
+
+    test('a video from the last day may still get a link', () {
+      expect(
+        mayGetThumbnailLink('video/mp4', ago(const Duration(hours: 1)), null),
+        isTrue,
+      );
+      expect(
+        mayGetThumbnailLink(
+          'video/mp4',
+          ago(const Duration(days: 30)),
+          ago(const Duration(hours: 2)),
+        ),
+        isTrue,
+        reason: 'a recent modification counts too',
+      );
+    });
+
+    test('an older video, a non-video and unknown times may not', () {
+      expect(
+        mayGetThumbnailLink(
+          'video/mp4',
+          ago(const Duration(days: 2)),
+          ago(const Duration(days: 2)),
+        ),
+        isFalse,
+      );
+      expect(
+        mayGetThumbnailLink('image/jpeg', ago(const Duration(hours: 1)), null),
+        isFalse,
+      );
+      expect(mayGetThumbnailLink('video/mp4', null, null), isFalse);
+      expect(mayGetThumbnailLink(null, null, null), isFalse);
+    });
+
+    test('a created time in the future still counts as fresh', () {
+      expect(
+        mayGetThumbnailLink(
+          'video/mp4',
+          DateTime.now()
+              .add(const Duration(hours: 1))
+              .toUtc()
+              .toIso8601String(),
+          null,
+        ),
+        isTrue,
+      );
+    });
   });
 }

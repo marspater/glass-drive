@@ -986,4 +986,71 @@ void main() {
       expect(shape.borderRadius, BorderRadius.circular(7));
     });
   });
+
+  group('a hover cue survives a 1× display', () {
+    Future<void> hover(WidgetTester tester, Finder target) async {
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await tester.pump();
+      await mouse.moveTo(tester.getCenter(target));
+      await tester.pumpAndSettle();
+    }
+
+    double fieldBorder(WidgetTester tester) {
+      final box = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byType(GlassFieldBox),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      return ((box.decoration! as BoxDecoration).border! as Border).top.width;
+    }
+
+    BorderSide checkboxBorder(WidgetTester tester) {
+      final box = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byType(GlassCheckbox),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      final shape =
+          (box.decoration! as ShapeDecoration).shape
+              as RoundedSuperellipseBorder;
+      return shape.side;
+    }
+
+    for (final dpr in <double>[1, 2]) {
+      testWidgets('a field border thickens on hover at $dpr×', (tester) async {
+        tester.view.devicePixelRatio = dpr;
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          host(
+            const SizedBox(
+              width: 240,
+              child: GlassFieldBox(child: Text('Query')),
+            ),
+          ),
+        );
+        final rest = fieldBorder(tester);
+        expect(rest, 1 / dpr); // one physical pixel
+        await hover(tester, find.byType(GlassFieldBox));
+        expect(fieldBorder(tester), closeTo(rest + 1 / dpr, 0.001));
+      });
+
+      testWidgets('a checked box lights up on hover at $dpr×', (tester) async {
+        tester.view.devicePixelRatio = dpr;
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          host(GlassCheckbox(value: true, onChanged: (_) {})),
+        );
+        final rest = checkboxBorder(tester);
+        expect(rest.width, 1 / dpr);
+        await hover(tester, find.byType(GlassCheckbox));
+        final lit = checkboxBorder(tester);
+        expect(lit.width, closeTo(rest.width + 1 / dpr, 0.001));
+        expect(lit.color, isNot(rest.color));
+      });
+    }
+  });
 }

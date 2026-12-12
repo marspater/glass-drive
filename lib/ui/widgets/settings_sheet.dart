@@ -338,7 +338,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                               color: palette.accentBorder.withValues(
                                 alpha: 0.45,
                               ),
-                              width: GlassControl.hairline,
+                              width: GlassControl.hairlineOf(context),
                             ),
                           ),
                           child: Icon(
@@ -429,7 +429,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                 ),
                 Divider(
                   height: 1,
-                  thickness: GlassControl.hairline,
+                  thickness: GlassControl.hairlineOf(context),
                   color: palette.hairlineBorder,
                 ),
                 // Replace the body in a fixed viewport. Cross-fading panes
@@ -471,7 +471,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                 ),
                 Divider(
                   height: 1,
-                  thickness: GlassControl.hairline,
+                  thickness: GlassControl.hairlineOf(context),
                   color: palette.hairlineBorder,
                 ),
                 // Persistent validation / rollback & Apply / Reset footer
@@ -603,7 +603,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                                         color: palette.statusAmber.withValues(
                                           alpha: 0.30,
                                         ),
-                                        width: GlassControl.hairline,
+                                        width: GlassControl.hairlineOf(context),
                                       ),
                                     ),
                                     child: Row(
@@ -733,6 +733,8 @@ class SettingsSheetState extends State<SettingsSheet> {
     final remotes = controller.availableRemotes.contains(_draft.remoteName)
         ? controller.availableRemotes
         : <String>[_draft.remoteName, ...controller.availableRemotes];
+    final identityLocked = controller.backendIdentityLocked;
+    const lockedHelp = 'Fixed while file services are running.';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -941,7 +943,7 @@ class SettingsSheetState extends State<SettingsSheet> {
               const SizedBox(height: GlassSpace.smPlus),
               Divider(
                 height: 1,
-                thickness: GlassControl.hairline,
+                thickness: GlassControl.hairlineOf(context),
                 color: palette.hairlineBorder,
               ),
               const SizedBox(height: GlassSpace.smPlus),
@@ -985,11 +987,16 @@ class SettingsSheetState extends State<SettingsSheet> {
                               ),
                             )
                             .toList(growable: false),
-                        onChanged: (value) {
-                          if (value == null) return;
-                          _updateDraft(_draft.copyWith(remoteName: value));
-                        },
+                        onChanged: identityLocked
+                            ? null
+                            : (value) {
+                                if (value == null) return;
+                                _updateDraft(
+                                  _draft.copyWith(remoteName: value),
+                                );
+                              },
                       ),
+                      if (identityLocked) _HelpText(lockedHelp, palette),
                     ],
                   ),
                   _LabeledTextField(
@@ -1035,6 +1042,8 @@ class SettingsSheetState extends State<SettingsSheet> {
                   label: 'rclone.conf Path',
                   controller: _rcloneConfCtrl,
                   palette: palette,
+                  enabled: !identityLocked,
+                  help: identityLocked ? lockedHelp : null,
                   onChanged: (v) =>
                       _updateDraft(_draft.copyWith(rcloneConfigPath: v.trim())),
                 ),
@@ -1205,7 +1214,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                         borderRadius: BorderRadius.circular(GlassRadii.control),
                         border: Border.all(
                           color: palette.statusRed.withValues(alpha: 0.35),
-                          width: GlassControl.hairline,
+                          width: GlassControl.hairlineOf(context),
                         ),
                       ),
                       child: Column(
@@ -1774,7 +1783,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                       borderRadius: BorderRadius.circular(GlassRadii.control),
                       border: Border.all(
                         color: palette.hairlineBorder,
-                        width: GlassControl.hairline,
+                        width: GlassControl.hairlineOf(context),
                       ),
                     ),
                     child: StaticTextSemantics(
@@ -1816,7 +1825,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                   borderRadius: BorderRadius.circular(GlassRadii.control),
                   border: Border.all(
                     color: palette.hairlineBorder,
-                    width: GlassControl.hairline,
+                    width: GlassControl.hairlineOf(context),
                   ),
                 ),
                 child: SingleChildScrollView(
@@ -1885,9 +1894,11 @@ class _LabeledTextField extends StatelessWidget {
     this.hintText,
     this.live,
     this.help,
+    this.enabled = true,
   });
 
   final Key? fieldKey;
+  final bool enabled;
   final String label;
   final TextEditingController controller;
   final DriveGlassPalette palette;
@@ -1914,9 +1925,18 @@ class _LabeledTextField extends StatelessWidget {
             child: TextField(
               key: fieldKey,
               controller: controller,
+              enabled: enabled,
               onChanged: onChanged,
               cursorColor: palette.accent,
-              style: GlassText.body(color: palette.textPrimary),
+              style: GlassText.body(
+                color: enabled
+                    ? palette.textPrimary
+                    : palette.textPrimary.withValues(
+                        alpha:
+                            palette.textPrimary.a *
+                            GlassControl.disabledOpacity,
+                      ),
+              ),
               decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
@@ -2134,7 +2154,7 @@ class _InlineNoticeBanner extends StatelessWidget {
           borderRadius: BorderRadius.circular(GlassRadii.control),
           border: Border.all(
             color: color.withValues(alpha: 0.40),
-            width: GlassControl.hairline,
+            width: GlassControl.hairlineOf(context),
           ),
         ),
         child: Row(
@@ -2184,7 +2204,7 @@ class _SegmentedStorageBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.card),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairline,
+          width: GlassControl.hairlineOf(context),
         ),
       ),
       child: Column(
@@ -2369,7 +2389,7 @@ class _SettingsSectionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.card),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairline,
+          width: GlassControl.hairlineOf(context),
         ),
       ),
       child: Column(
@@ -2415,7 +2435,7 @@ class _StatusBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
           color: color.withValues(alpha: 0.35),
-          width: GlassControl.hairline,
+          width: GlassControl.hairlineOf(context),
         ),
       ),
       child: Text(label, style: GlassText.captionStrong(color: color)),

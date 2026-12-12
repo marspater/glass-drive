@@ -61,6 +61,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     DriveWriteClient? writeClient,
     this._httpClient,
     DriveRateGate? rateGate,
+    @visibleForTesting this._localDigest,
   }) : _dbPath = dbPath ?? _defaultDbPath(),
        _thumbsDirPath = thumbsDirPath ?? _defaultThumbsDirPath(),
        _mountDirPath = mountDirPath ?? _defaultMountDirPath(),
@@ -74,6 +75,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
        ) {
     _db = LibraryDatabase(dbPath: _dbPath, thumbsDirPath: _thumbsDirPath);
   }
+
+  /// Replaces the `/sbin/md5` probe when relinking; it runs in an isolate, so
+  /// it must be a top-level or static function.
+  final String? Function(String path)? _localDigest;
 
   final String _dbPath;
   final String _thumbsDirPath;
@@ -295,7 +300,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<String?> resolveLocalFilePath(String relPath) async {
     // The mount can be an NFS share that stalls, so never stat it on the UI isolate.
     final mount = _mountDirPath;
-    return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
+    // A file is being opened: keep mounted-video sampling off rclone for now.
+    _thumbQualityRunner?.holdFor(const Duration(seconds: 10));
+    // A stalled lookup falls through to the caller's missing-file path; the
+    // isolate ends when the stuck stat returns.
+    return Isolate.run(() => resolveLocalFilePathSync(mount, relPath))
+        .timeout(const Duration(seconds: 15), onTimeout: () => null);
   }
 
   @override
@@ -917,8 +927,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       }
     }
 
+    final digest = _localDigest;
     final snap = await Isolate.run(
-      () => _probeLocalFile(targetAbs, computeMd5: true),
+      () => _probeLocalFile(targetAbs, computeMd5: true, digest: digest),
     );
     if (snap == null) return null;
 
@@ -933,11 +944,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     );
     if (match == null) return null;
 
-    // The fallback match is loose (md5 / name+size); only repair a row that
-    // moved or whose old path is gone, never one that lives elsewhere.
+    // The fallback match is loose (md5 / name+size); only repair a row whose
+    // old path is gone, never one that still lives there (a Finder duplicate
+    // in the same folder included).
     if (relPathInMount != null &&
         match.relPath.isNotEmpty &&
-        p.posix.dirname(match.relPath) != p.posix.dirname(relPathInMount)) {
+        match.relPath != relPathInMount) {
       // Off the UI isolate: a stalled mount must not freeze the window.
       final oldPath = p.join(mountAbs, match.relPath);
       if (await Isolate.run(() => File(oldPath).existsSync())) return null;
@@ -1011,6 +1023,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     String path, {
     required bool computeMd5,
     _LocalFileSnapshot? previous,
+    String? Function(String path)? digest,
   }) {
     try {
       final file = File(path);
@@ -1025,6 +1038,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
           previous.changedUtc == stat.changed.toUtc();
       if (computeMd5 && unchanged) {
         md5 = previous.md5;
+      } else if (computeMd5 && digest != null) {
+        md5 = digest(path);
+        digestComputed = true;
       } else if (computeMd5 && stat.size <= 256 * 1024 * 1024) {
         final md5Bin = File('/sbin/md5');
         if (md5Bin.existsSync()) {

@@ -202,10 +202,11 @@ abstract class MountController {
   Future<bool> updateMountHost(String newHost);
   Future<RcloneBackendSettings> loadSettings();
 
-  /// [beforeRemount] runs right before the mount restarts, and only then.
+  /// [beforeRemount] runs, and is awaited, right before the mount restarts,
+  /// and only then.
   Future<MountApplyResult> applySettingsAndRemount(
     RcloneBackendSettings settings, {
-    void Function()? beforeRemount,
+    Future<void> Function()? beforeRemount,
   });
   Future<RcloneBackendSettings> resetSettingsToDefaults();
   Future<List<String>> listRemotes({

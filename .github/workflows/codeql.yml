@@ -1,7 +1,8 @@
 name: CodeQL
 
-# CodeQL has no Dart support: it covers the native macOS runner (Swift) and
-# the workflows themselves. tool/ (benchmark C and Python) is left out.
+# CodeQL has no Dart support: this covers the workflows themselves. The Swift
+# runner is analysed by codeql-swift.yml, which runs only when native code can
+# have changed. tool/ (benchmark C and Python) is left out.
 on:
   push:
     branches: [main]
@@ -32,36 +33,13 @@ jobs:
           - language: actions
             os: ubuntu-latest
             build-mode: none
-          - language: swift
-            os: macos-latest
-            build-mode: manual
     steps:
       - uses: actions/checkout@v7
-
-      # Flutter writes the Xcode config before CodeQL starts tracing; tracing
-      # flutter itself hangs. Only xcodebuild runs under the tracer.
-      - if: matrix.language == 'swift'
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: 3.50.3
-          channel: stable
-          cache: true
-
-      - if: matrix.language == 'swift'
-        run: flutter build macos --debug --config-only
 
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-
-      # Explicit modules and compilation caching off: CodeQL's Swift tracer
-      # cannot follow either.
-      - if: matrix.language == 'swift'
-        run: |
-          xcodebuild -workspace macos/Runner.xcworkspace -scheme Runner \
-            -configuration Debug build CODE_SIGNING_ALLOWED=NO \
-            SWIFT_ENABLE_EXPLICIT_MODULES=NO COMPILATION_CACHE_ENABLE_CACHING=NO
 
       - uses: github/codeql-action/analyze@v4
         with:

@@ -233,10 +233,12 @@ SyncStatus _statusFromMap(Map<String, dynamic> m) => SyncStatus(
 const _folderMime = 'application/vnd.google-apps.folder';
 
 /// macOS metadata side files (AppleDouble `._name`, `.DS_Store`) that Finder
-/// writes through the mount. They are not library items.
-bool _isMacSidecar(Map<String, dynamic> f) {
-  final name = f['name'] as String? ?? '';
-  return name.startsWith('._') || name == '.DS_Store';
+/// writes through the mount. They are not library items. A folder, or
+/// anything unclear, is real.
+bool isMacSidecar(Object? f) {
+  if (f is! Map || f['mimeType'] == _folderMime) return false;
+  final name = f['name'];
+  return name is String && (name.startsWith('._') || name == '.DS_Store');
 }
 
 /// Indexed Drive fields, shared by files.list and changes.list.
@@ -586,7 +588,7 @@ class _Sync {
     for (final f in await _listAllDriveItems(api, tokenMgr, _fileFields)) {
       if (f['mimeType'] == _folderMime) {
         folders[f['id'] as String] = _folderRow(f);
-      } else if (!_isMacSidecar(f)) {
+      } else if (!isMacSidecar(f)) {
         files.add(f);
       }
     }
@@ -661,7 +663,7 @@ class _Sync {
         removed.add(id);
         foldersChanged |= folders.remove(id) != null;
       } else if (f['mimeType'] != _folderMime) {
-        if (!_isMacSidecar(f)) files.add(f);
+        if (!isMacSidecar(f)) files.add(f);
       } else {
         final row = _folderRow(f);
         // shortcut: trashing or restoring a folder may send no changes for
@@ -786,7 +788,12 @@ class _Sync {
       if (hasLocal && (isCustom || prevMod == modTime || link.isEmpty)) {
         batch.thumbStates.add((id, 'ok', prevMod));
       } else if (link.isEmpty) {
-        batch.thumbStates.add((id, 'none', ''));
+        final later = mayGetThumbnailLink(
+          row['mime_type'] as String?,
+          row['created_time'] as String?,
+          modTime,
+        );
+        batch.thumbStates.add((id, later ? 'pending' : 'none', ''));
       } else if (prevStatus == 'failed' && prevMod == modTime && !retryFailed) {
         batch.thumbStates.add((id, 'failed', prevMod));
       } else {

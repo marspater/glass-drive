@@ -306,6 +306,16 @@ class BrowserState extends ChangeNotifier {
     return n;
   }
 
+  /// Selected videos, which Fix Thumbnail acts on.
+  int get selectedVideoCount {
+    _refreshCache();
+    var n = 0;
+    for (final id in selection.ids) {
+      if (_filesById[id]?.isVideo ?? false) n++;
+    }
+    return n;
+  }
+
   /// Selected ids in display order (folders first).
   List<String> get selectedIds => <String>[
     for (final id in selection.order)

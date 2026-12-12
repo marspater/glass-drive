@@ -279,6 +279,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } else {
       _mountSettingsLocked = true;
     }
+    _syncTransferHold();
     try {
       if (_disposed) return disposedValue;
       return await action();
@@ -288,8 +289,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         _mountSettingsLocked = false;
       }
+      _syncTransferHold();
     }
   }
+
+  /// No transfer starts into an rclone a mount op may take down, nor while
+  /// ejected: both need the rclone that is gone.
+  void _syncTransferHold() =>
+      taskCentre.holdTransfers(_mountSettingsLocked || _ejectHoldsTransfers);
 
   bool _disposed = false;
   bool _wasSyncRunning = false;
@@ -490,10 +497,57 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Why New Folder is disabled in the active browser, or null when allowed.
   String? get newFolderRefusal {
     if (fileOps == null) return 'File operations are not available';
-    if (browser.currentFolderId == null) {
+    final folderId = browser.currentFolderId;
+    if (folderId == null) {
       return 'Open a folder in Home or All files to add a folder';
     }
+    if (uploads?.inTrash(folderId) ?? false) {
+      return 'The folder is in the Trash';
+    }
     return null;
+  }
+
+  /// [folderId] and its ancestors in the cached folder tree.
+  Iterable<String> _folderChain(String folderId) sync* {
+    final seen = <String>{};
+    for (
+      String? id = folderId;
+      id != null && id.isNotEmpty && seen.add(id);
+      id = findFolderById(id)?.parentId
+    ) {
+      yield id;
+    }
+  }
+
+  /// Whether [folderId] already holds [name] (any case), counting uploads
+  /// still in flight to it.
+  bool nameTaken(String folderId, String name) {
+    final lower = name.toLowerCase();
+    return (fileOps?.nameTaken(folderId, name) ?? false) ||
+        (uploads?.placeholders(folderId) ?? const []).any(
+          (u) => u.name.toLowerCase() == lower,
+        );
+  }
+
+  /// The parent folder of each item; null when it can't be told.
+  Set<String?> parentFolderIdsOf(
+    List<DriveFile> files,
+    List<SubfolderCard> folders,
+  ) {
+    final parents = <String, String?>{};
+    void walk(Iterable<DriveFolder> fs, String? top) {
+      for (final f in fs) {
+        parents[f.id] = f.parentId ?? top;
+        walk(f.children, f.id);
+      }
+    }
+
+    final tree = folderTree;
+    walk(tree?.folders ?? const <DriveFolder>[], tree?.rootId);
+    return <String?>{
+      for (final f in files) f.parentId,
+      for (final f in folders) parents[f.id],
+    };
   }
 
   /// Byte progress of a running download or upload task.
@@ -771,9 +825,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(created.requery());
   }
 
+  Timer? _tabsSessionTimer;
+
+  /// Debounced: scroll ticks and every requery call this, so a burst writes
+  /// the session once. [dispose] flushes a pending write.
   void persistTabsSessionSoon() {
     if (_disposed || _isInitializing) return;
-    unawaited(_persistTabsSession());
+    _tabsSessionTimer?.cancel();
+    _tabsSessionTimer = Timer(const Duration(milliseconds: 400), () {
+      _tabsSessionTimer = null;
+      unawaited(_persistTabsSession());
+    });
   }
 
   Future<void> _loadTabsSession() async {
@@ -821,8 +883,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  // Until the saved session and preferences are loaded, a write would
+  // replace them with defaults.
   Future<void> _persistTabsSession() async {
-    if (_disposed) return;
+    if (_disposed || _isInitializing) return;
     try {
       final json = TabsSessionData.encode(tabs, activeTabIndex);
       await libraryService.saveTabsSessionJson(json);
@@ -867,7 +931,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     });
     _accentArgbSub = hostBridge.accentColorChanges.listen((argb) {
       _applyAccentColor(
-        colorFromP3Data(P3ColorData.fromArgb(argb, isDisplayP3: true)),
+        // Swift sends sRGB bytes on this stream.
+        colorFromP3Data(P3ColorData.fromArgb(argb)),
       );
     });
 
@@ -1066,7 +1131,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _persistUiPreferences() async {
-    if (_disposed) return;
+    if (_disposed || _isInitializing) return;
     try {
       await libraryService.saveUiPreferences(_uiPreferences);
     } catch (e) {
@@ -2022,6 +2087,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   // File services and their recovery journal are bound to the identity
   // selected at startup. Remounting a different remote while they are live
   // can send a queued mutation to the wrong account.
+  /// True once file services are attached: remote and config path are fixed.
+  bool get backendIdentityLocked => _files != null;
+
   bool _allowsBackendIdentity(RcloneBackendSettings next) {
     if (_files == null) return true;
     return next.remoteName.trim() == _backendSettings.remoteName.trim() &&
@@ -2351,9 +2419,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
     final mounted = await mountController.ensureMounted();
     if (_disposed) return;
-    if (mounted == (_mountStatus?.mounted ?? false)) {
-      // Mount state is unchanged: refresh VFS/disk metrics in the background
-      // instead of blocking IINA launch on subprocesses and cache scans.
+    if (mounted) {
+      // Never block the player launch on the status collection (subprocesses
+      // and cache scans): refresh metrics in the background.
       unawaited(refreshMountStatus());
     } else {
       await refreshMountStatus();
@@ -2856,15 +2924,34 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       showToast('No files on clipboard to paste');
       return false;
     }
-    await handleDroppedFiles(paths);
+    // Files copied in the app sit inside the mount: paste copies them on
+    // Drive. Drops (and pastes with no target folder) keep re-linking.
+    final dest = browser.currentFolderId;
+    final mountAbs = p.normalize(p.absolute(libraryService.mountDirPath));
+    final ids = <String>[];
+    final rest = <String>[];
+    for (final path in paths) {
+      final absPath = p.normalize(p.absolute(path));
+      if (dest == null || !p.isWithin(mountAbs, absPath)) {
+        rest.add(path);
+        continue;
+      }
+      final file = await libraryService.relinkLocalFile(absPath);
+      if (_disposed) return false;
+      if (file != null) ids.add(file.id);
+    }
+    if (ids.isNotEmpty) await copyItems(ids, destFolderId: dest);
+    await handleDroppedFiles(rest, destFolderId: dest);
     return true;
   }
 
-  /// Uploads [paths] from outside the mount (re-links ones inside it). With
-  /// [move], each source is moved to the Trash after its upload is verified.
+  /// Uploads [paths] from outside the mount (re-links ones inside it) into
+  /// [destFolderId], or the current folder. With [move], each source is moved
+  /// to the Trash after its upload is verified.
   Future<void> handleDroppedFiles(
     List<String> paths, {
     bool move = false,
+    String? destFolderId,
   }) async {
     // Exact paths: macOS names may end in whitespace.
     final clean = paths
@@ -2875,13 +2962,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final mountAbs = p.normalize(p.absolute(libraryService.mountDirPath));
     final internalPaths = <String>[];
     final externalPaths = <String>[];
+    var holdsMount = false;
     for (final rawPath in clean) {
       final absPath = p.normalize(p.absolute(rawPath));
       if (p.isWithin(mountAbs, absPath)) {
         internalPaths.add(absPath);
+      } else if (p.equals(absPath, mountAbs) || p.isWithin(absPath, mountAbs)) {
+        // Uploading it would copy the whole Drive into itself.
+        holdsMount = true;
       } else {
         externalPaths.add(absPath);
       }
+    }
+    if (holdsMount) {
+      showToast(
+        'RcloneDrive itself, or a folder holding it, cannot be added',
+        isError: true,
+      );
     }
 
     var relinkedCount = 0;
@@ -2901,7 +2998,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (externalPaths.isEmpty) return;
     // Same path as the toolbar Upload: refusal, conflicts, task progress.
     if (uploads != null) {
-      return uploadItems(paths: externalPaths, move: move);
+      return uploadItems(
+        paths: externalPaths,
+        destFolderId: destFolderId,
+        move: move,
+      );
     }
 
     final mounted = await mountController.ensureMounted();
@@ -3366,13 +3467,28 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// Running rc jobs die with a remount: pause them first, resume after.
-  List<int> _pauseRunningTransfers() {
-    final ids = <int>[
+  /// Waiting ones too, or they start as the running ones stop.
+  /// Only ids this call paused: one already stopping for the user's own
+  /// pause stays paused after the mount op.
+  List<int> _pauseRunningTransfers() => <int>[
+    for (final t in taskCentre.live)
+      if (isTransferTask(t) &&
+          (t.state == TaskState.running ||
+              t.state == TaskState.queued ||
+              t.state == TaskState.retrying) &&
+          taskCentre.pause(t.id))
+        t.id,
+  ];
+
+  /// Pauses into [into], then waits until rclone has let go of every transfer
+  /// job, including ones the user paused or cancelled just before: the kill
+  /// that follows must not race a stop.
+  Future<void> _pauseAndAwaitStop(List<int> into) async {
+    into.addAll(_pauseRunningTransfers());
+    await taskCentre.whenStopped(<int>[
       for (final t in taskCentre.live)
-        if (isTransferTask(t) && t.state == TaskState.running) t.id,
-    ];
-    ids.forEach(taskCentre.pause);
-    return ids;
+        if (isTransferTask(t)) t.id,
+    ]);
   }
 
   Future<void> refreshRcRemountNotice() async {
@@ -3457,38 +3573,66 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// Transfers paused by an eject, resumed by the next mount.
   final List<int> _pausedByEject = <int>[];
 
+  /// Set by an eject: new transfers wait for the next mount.
+  bool _ejectHoldsTransfers = false;
+
   /// Any path that brings the mount back resumes what Eject paused.
   void _resumeEjectedTransfers(MountStatus status) {
     if (!status.mounted) return;
+    _ejectHoldsTransfers = false;
+    _syncTransferHold();
     _pausedByEject.forEach(taskCentre.resume);
     _pausedByEject.clear();
   }
 
+  /// Toasts and returns true when running transfers forbid an eject.
+  bool _refuseEjectForRunningTransfers() {
+    // A running transfer is an rc job: unmounting would kill it mid-file.
+    final running = taskCentre.live
+        .where((t) => isTransferTask(t) && t.state == TaskState.running)
+        .length;
+    if (running == 0) return false;
+    showToast(
+      running == 1
+          ? '1 transfer is still running. Pause it or wait, then eject.'
+          : '$running transfers are still running. Pause them or wait, then eject.',
+      isError: true,
+    );
+    return true;
+  }
+
+  void _applyEjectResult(MountStatus status, List<int> paused) {
+    _mountToken++; // a refresh already in flight must not overwrite this
+    _mountStatus = status;
+    // An error is a refusal (uploads pending, mount state unknown) even
+    // when the mount check could not tell it was still mounted.
+    if (status.mounted || status.error != null) {
+      paused.forEach(taskCentre.resume);
+      showToast(status.error ?? 'Could not eject RcloneDrive', isError: true);
+      return;
+    }
+    _videoPrewarmer
+      ..cancelPending()
+      ..clearCache();
+    _pausedByEject.addAll(paused);
+    _ejectHoldsTransfers = true;
+    showToast('RcloneDrive ejected');
+  }
+
   /// Unmounts and stays unmounted until the user mounts again.
   Future<void> ejectMount() => _runMountSettingsOp<void>(null, () async {
-    if (_isMountBusy) return;
+    if (_isMountBusy || _refuseEjectForRunningTransfers()) return;
     _isMountBusy = true;
     _notify();
-    final paused = _pauseRunningTransfers();
+    final paused = <int>[];
     // A debounced warmup must not open a file on the mount mid-unmount.
     _videoPrewarmer.cancelPending();
     try {
+      await _pauseAndAwaitStop(paused);
+      if (_disposed) return;
       final status = await mountController.unmount();
       if (_disposed) return;
-      _mountToken++; // a refresh already in flight must not overwrite this
-      _mountStatus = status;
-      // An error is a refusal (uploads pending, mount state unknown) even
-      // when the mount check could not tell it was still mounted.
-      if (status.mounted || status.error != null) {
-        paused.forEach(taskCentre.resume);
-        showToast(status.error ?? 'Could not eject RcloneDrive', isError: true);
-      } else {
-        _videoPrewarmer
-          ..cancelPending()
-          ..clearCache();
-        _pausedByEject.addAll(paused);
-        showToast('RcloneDrive ejected');
-      }
+      _applyEjectResult(status, paused);
     } catch (e, st) {
       paused.forEach(taskCentre.resume);
       AppLogger.instance.error('GalleryController', 'Eject error', e, st);
@@ -3507,8 +3651,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     await _runMountSettingsOp<void>(null, () async {
       _isMountBusy = true;
       _notify();
-      final paused = _pauseRunningTransfers();
+      final paused = <int>[];
       try {
+        await _pauseAndAwaitStop(paused);
+        if (_disposed) return;
         final status = await mountController.startOrRestartMount();
         if (_disposed) return;
         _mountToken++; // a refresh already in flight must not overwrite this
@@ -3593,7 +3739,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       try {
         final result = await mountController.applySettingsAndRemount(
           settings,
-          beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
+          beforeRemount: () => _pauseAndAwaitStop(paused),
         );
         if (_disposed) return null;
         _lastApplyResult = result;
@@ -3714,7 +3860,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         final nextSettings = current.copyWith(mountHost: trimmed);
         final result = await mountController.applySettingsAndRemount(
           nextSettings,
-          beforeRemount: () => paused.addAll(_pauseRunningTransfers()),
+          beforeRemount: () => _pauseAndAwaitStop(paused),
         );
         if (_disposed) return false;
         _mountToken++;
@@ -3962,37 +4108,53 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       );
       return;
     }
+    final names = <String, String>{
+      for (final f in _cleanupReport?.emptyFolders ?? const <DriveFolder>[])
+        f.id: f.name,
+    };
     try {
+      final empty = <String>[];
+      final skipped = <String>[];
       for (final id in ids) {
-        if (!await drive.isFolderEmpty(id)) {
-          if (!_disposed) {
-            showToast(
-              'A selected folder is no longer empty. Nothing was trashed.',
-              isError: true,
-            );
-          }
-          return;
+        if (await drive.isFolderEmpty(id)) {
+          empty.add(id);
+        } else {
+          skipped.add(names[id] ?? id);
         }
         if (_disposed) return;
       }
-      if (!_disposed && ids.isNotEmpty) {
+      if (skipped.isNotEmpty) {
+        showToast(
+          'Kept ${skipped.map((n) => '“$n”').join(', ')}: no longer empty.',
+          isError: true,
+        );
+      }
+      if (empty.isNotEmpty) {
         final result = await _op(
-          (ops) => ops.trashEmptyFolders(ids),
+          (ops) => ops.trashEmptyFolders(empty),
           (r) => 'Moved ${r.applied} empty folder(s) to Trash',
         );
         if (result != null) await result.settled;
-        if (!_disposed && activeSection == WorkspaceSection.cleanup) {
-          await loadCleanupAssistant();
-        }
       }
     } catch (e) {
       if (!_disposed) showToast('Could not verify folders: $e', isError: true);
+    } finally {
+      if (!_disposed && activeSection == WorkspaceSection.cleanup) {
+        await loadCleanupAssistant();
+      }
     }
   }
 
   /// Moves to the Drive Trash. Nothing is ever deleted permanently.
   Future<OpResult?> trashItems(List<String> ids) async {
     final named = _named(browser, ids);
+    final idSet = ids.toSet();
+    // Read before the op: the refreshed tree no longer holds trashed folders.
+    final insideTrashed = <BrowserState, String>{
+      for (final tab in _browsers)
+        if (_folderChain(tab.query.folderId).any(idSet.contains))
+          tab: tab.query.folderId,
+    };
     final result = await _op(
       (ops) => ops.trash(ids),
       (r) => 'Moved ${named(r.applied)} to Trash',
@@ -4001,11 +4163,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       for (final id in ids) {
         _openedExternalFiles.remove(id);
       }
-      final idSet = ids.toSet();
       for (final tab in _browsers) {
         tab.clearInspectedFolderIfIn(idSet);
-        if (tab.query.folderId.isNotEmpty &&
-            idSet.contains(tab.query.folderId)) {
+        // Only a tab still on the folder it was read on; it may have moved.
+        if (insideTrashed[tab] == tab.query.folderId) {
           tab.selectScope(LibraryScope.myDrive);
         }
       }
@@ -4917,6 +5078,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     flushViewPrefs();
+    if (_tabsSessionTimer?.isActive ?? false) {
+      _tabsSessionTimer!.cancel();
+      unawaited(_persistTabsSession());
+    }
     _lifecycle?.dispose();
     _disposed = true;
     if (_observerRegistered) {

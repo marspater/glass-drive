@@ -443,7 +443,9 @@ class _SearchPillState extends State<_SearchPill> {
             color: focused ? palette.accent : palette.strongHairline,
             width: focused
                 ? GlassControl.focusedField
-                : (_hovered ? GlassControl.borderHover : GlassControl.hairline),
+                : (_hovered
+                      ? GlassControl.borderHoverOf(context)
+                      : GlassControl.hairlineOf(context)),
           ),
           boxShadow: focused
               ? GlassElevation.focusGlow(palette.accent)
@@ -526,7 +528,7 @@ class _SearchPillState extends State<_SearchPill> {
                           color: hovered
                               ? palette.strongHairline
                               : palette.hairlineBorder,
-                          width: GlassControl.hairline,
+                          width: GlassControl.hairlineOf(context),
                         ),
                       ),
                       child: Text(
@@ -747,7 +749,7 @@ class _ThumbnailSizeSlider extends StatelessWidget {
             borderRadius: BorderRadius.circular(GlassRadii.pill),
             border: Border.all(
               color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassControl.hairlineOf(context),
             ),
           ),
           child: Row(
