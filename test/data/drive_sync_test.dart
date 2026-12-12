@@ -575,6 +575,87 @@ void main() {
     expect(m.containsKey('drive_storage_quota'), isFalse);
   });
 
+  group('upload temporaries', () {
+    Map<String, Object?>? transient(String id) => db.select(
+      'SELECT * FROM transient_artifacts WHERE id = ?',
+      [id],
+    ).firstOrNull;
+
+    test('a full listing keeps them out of the library index', () async {
+      listing = [
+        ...listing,
+        _item('t2', 'clip.temp.mp4', parent: 'f1', thumb: false),
+        _item('t3', 'notes.txt', mime: 'text/plain', thumb: false),
+      ];
+      await sync();
+
+      expect(db.select("SELECT 1 FROM files WHERE id = 't2'"), isEmpty);
+      final row = transient('t2')!;
+      expect(row['name'], 'clip.temp.mp4');
+      expect(row['rel_path'], 'Trips/clip.temp.mp4');
+      expect(row['trashed'], 0);
+      // A legitimately empty file is not a temporary.
+      expect(
+        db.select("SELECT size FROM files WHERE id = 't3'").single['size'],
+        0,
+      );
+      expect(transient('t3'), isNull);
+      // Neither reaches full-text search.
+      expect(ftsHits('temp'), isEmpty);
+    });
+
+    test('a rename into a temporary leaves the library', () async {
+      await sync();
+      expect(file('v1')['name'], 'clip.mp4');
+      changes = (_) => (
+        200,
+        {
+          'newStartPageToken': 'tok3',
+          'changes': [
+            fileChange(
+              _item('v1', 'clip.mp4.temp', parent: 'f1', thumb: false),
+            ),
+          ],
+        },
+      );
+      await sync();
+      expect(db.select("SELECT 1 FROM files WHERE id = 'v1'"), isEmpty);
+      expect(transient('v1')!['name'], 'clip.mp4.temp');
+    });
+
+    test('a rename out of a temporary returns it to the library', () async {
+      listing = [...listing, _item('t2', 'clip.temp.mp4', parent: 'f1')];
+      await sync();
+      expect(transient('t2'), isNotNull);
+      changes = (_) => (
+        200,
+        {
+          'newStartPageToken': 'tok3',
+          'changes': [fileChange(_item('t2', 'clip.mp4', parent: 'f1'))],
+        },
+      );
+      await sync();
+      expect(transient('t2'), isNull);
+      expect(file('t2')['rel_path'], 'Trips/clip.mp4');
+    });
+
+    test('a removal deletes the temporary row', () async {
+      listing = [...listing, _item('t2', 'clip.temp.mp4', parent: 'f1')];
+      await sync();
+      changes = (_) => (
+        200,
+        {
+          'newStartPageToken': 'tok3',
+          'changes': [
+            {'changeType': 'file', 'fileId': 't2', 'removed': true},
+          ],
+        },
+      );
+      await sync();
+      expect(transient('t2'), isNull);
+    });
+  });
+
   test('hasChangesToken reads a WAL library, open or closed', () async {
     final path = p.join(tmp.path, 'library.db');
     expect(hasChangesToken(path), isFalse);

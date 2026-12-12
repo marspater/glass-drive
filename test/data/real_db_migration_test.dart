@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:drive_glass/data/library_database.dart';
+import 'package:drive_glass/data/transient_artifacts.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -19,30 +20,35 @@ void main() {
     source.execute('VACUUM INTO ?', [copy]);
     source.close();
 
-    // Same five numbers: legacy `videos` table before, files after.
-    Map<String, Object?> fingerprint(Database db, {required bool legacy}) => db
-        .select(
-          legacy
-              ? '''
-        SELECT (SELECT COUNT(*) FROM folders) AS folders,
-               (SELECT COUNT(*) FROM videos) AS videos,
-               (SELECT COALESCE(SUM(last_opened), 0) FROM videos) AS opened,
-               (SELECT COUNT(*) FROM videos WHERE thumb_status = 'ok') AS thumbs,
-               (SELECT COALESCE(SUM(size), 0) FROM videos) AS bytes
-      '''
-              : '''
-        WITH v AS (
-          SELECT f.size, l.last_opened, l.thumb_status
-          FROM files f LEFT JOIN file_local l ON l.file_id = f.id
-          WHERE f.mime_type LIKE 'video/%' AND f.trashed = 0)
-        SELECT (SELECT COUNT(*) FROM folders) AS folders,
-               (SELECT COUNT(*) FROM v) AS videos,
-               (SELECT COALESCE(SUM(COALESCE(last_opened, 0)), 0) FROM v) AS opened,
-               (SELECT COUNT(*) FROM v WHERE thumb_status = 'ok') AS thumbs,
-               (SELECT COALESCE(SUM(size), 0) FROM v) AS bytes
-      ''',
-        )
-        .first;
+    // Same five numbers: legacy `videos` table before, files after. Upload
+    // temporaries are left out of both, because migrating them out of the
+    // library is the point of the change under test.
+    Map<String, Object?> fingerprint(Database db, {required bool legacy}) {
+      final rows = db.select(
+        legacy
+            ? 'SELECT name, size, last_opened AS opened, thumb_status '
+                  'FROM videos'
+            : 'SELECT f.name, f.size, COALESCE(l.last_opened, 0) AS opened, '
+                  'COALESCE(l.thumb_status, \'pending\') AS thumb_status '
+                  'FROM files f LEFT JOIN file_local l ON l.file_id = f.id '
+                  "WHERE f.mime_type LIKE 'video/%' AND f.trashed = 0",
+      );
+      var videos = 0, opened = 0, thumbs = 0, bytes = 0;
+      for (final r in rows) {
+        if (isTransientArtifactName(r['name'] as String)) continue;
+        videos++;
+        opened += (r['opened'] as int?) ?? 0;
+        if (r['thumb_status'] == 'ok') thumbs++;
+        bytes += (r['size'] as int?) ?? 0;
+      }
+      return <String, Object?>{
+        'folders': db.select('SELECT COUNT(*) AS c FROM folders').first['c'],
+        'videos': videos,
+        'opened': opened,
+        'thumbs': thumbs,
+        'bytes': bytes,
+      };
+    }
 
     final before = sqlite3.open(copy);
     // The live library may already be migrated; read whichever shape it has.

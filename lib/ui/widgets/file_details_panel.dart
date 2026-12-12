@@ -354,10 +354,13 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
   Widget _nameView(DriveGlassPalette palette, FileDetailsData item) {
     final style = GlassText.headline(color: palette.textPrimary);
     if (!_editing) {
-      return SelectableText(
-        item.name,
-        key: const Key('details_name'),
-        style: style,
+      return StaticTextSemantics(
+        text: item.name,
+        child: SelectableText(
+          item.name,
+          key: const Key('details_name'),
+          style: style,
+        ),
       );
     }
     return Focus(
@@ -427,12 +430,15 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                 ),
               ),
               Expanded(
-                child: SelectableText(
-                  value,
-                  key: Key('details_value_$label'),
-                  style: GlassText.callout(
-                    color: palette.textPrimary,
-                    tabular: true,
+                child: StaticTextSemantics(
+                  text: value,
+                  child: SelectableText(
+                    value,
+                    key: Key('details_value_$label'),
+                    style: GlassText.callout(
+                      color: palette.textPrimary,
+                      tabular: true,
+                    ),
                   ),
                 ),
               ),

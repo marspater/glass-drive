@@ -27,6 +27,19 @@ const Map<String, Object?> fileColumnDefaults = <String, Object?>{
   'head_revision_id': null,
 };
 
+/// `transient_artifacts` columns (besides `id`) and their defaults.
+const Map<String, Object?> transientColumnDefaults = <String, Object?>{
+  'name': 'Untitled',
+  'mime_type': null,
+  'parent_id': null,
+  'rel_path': null,
+  'in_my_drive': 0,
+  'size': 0,
+  'created_time': null,
+  'modified_time': null,
+  'trashed': 0,
+};
+
 /// Synced `folders` columns (besides `id`) and their defaults.
 const Map<String, Object?> folderColumnDefaults = <String, Object?>{
   'name': 'Untitled',
@@ -91,6 +104,13 @@ int upsertFiles(Database db, Iterable<Map<String, Object?>> rows) =>
 /// [folderColumnDefaults]. Returns rows written.
 int upsertFolders(Database db, Iterable<Map<String, Object?>> rows) =>
     _upsertRows(db, 'folders', folderColumnDefaults, rows);
+
+/// Upserts `transient_artifacts` rows keyed by `id`; keys missing from a row
+/// take [transientColumnDefaults]. Returns rows written.
+int upsertTransientArtifacts(
+  Database db,
+  Iterable<Map<String, Object?>> rows,
+) => _upsertRows(db, 'transient_artifacts', transientColumnDefaults, rows);
 
 /// Sets `rel_path`/`in_my_drive` on [table] rows where they differ, e.g.
 /// after a folder rename or move. Returns rows written.
