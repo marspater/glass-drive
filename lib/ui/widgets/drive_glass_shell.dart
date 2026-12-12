@@ -2249,7 +2249,7 @@ class _DropTargetHighlightOverlay extends StatelessWidget {
                     children: <Widget>[
                       Icon(
                         Icons.file_upload_rounded,
-                        size: 20,
+                        size: GlassControl.iconRow,
                         color: palette.accent,
                       ),
                       const SizedBox(width: GlassSpace.smPlus),
@@ -2764,7 +2764,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                               ExcludeSemantics(
                                                 child: Icon(
                                                   Icons.error_outline_rounded,
-                                                  size: 16,
+                                                  size: GlassControl.iconLarge,
                                                   color: palette.statusRed,
                                                 ),
                                               ),
@@ -3396,7 +3396,11 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               ),
                             ),
                           ),
-                        const SliverToBoxAdapter(child: SizedBox(height: 112)),
+                        const SliverToBoxAdapter(
+                          child: SizedBox(
+                            height: GlassControl.emptyStateHudClearance,
+                          ),
+                        ),
                       ],
                     ],
                   ),
@@ -3851,7 +3855,7 @@ class _RecoveryBanner extends StatelessWidget {
             ExcludeSemantics(
               child: Icon(
                 isOauth ? Icons.key_off_rounded : Icons.warning_amber_rounded,
-                size: 18,
+                size: GlassControl.iconRow,
                 color: color,
               ),
             ),
@@ -3998,8 +4002,8 @@ class _GridSectionHeader extends StatelessWidget {
               if (isLoading) ...<Widget>[
                 const SizedBox(width: GlassSpace.sm),
                 const SizedBox(
-                  width: 11,
-                  height: 11,
+                  width: GlassControl.spinnerSize,
+                  height: GlassControl.spinnerSize,
                   child: CircularProgressIndicator(
                     strokeWidth: GlassControl.spinnerStroke,
                   ),
@@ -4125,25 +4129,19 @@ class _EmptyGalleryState extends StatelessWidget {
             key: const Key('empty_gallery_state'),
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: <Color>[
-                      palette.controlHoverSurface,
-                      palette.controlSurface,
-                    ],
-                  ),
-                  borderRadius: BorderRadius.circular(GlassRadii.panel),
-                  border: Border.all(
-                    color: palette.strongHairline,
-                    width: GlassControl.hairlineOf(context),
-                  ),
+              GlassIconTile(
+                icon: icon,
+                size: GlassIconTileSize.large,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: <Color>[
+                    palette.controlHoverSurface,
+                    palette.controlSurface,
+                  ],
                 ),
-                child: Icon(icon, size: 28, color: palette.textSecondary),
+                glyphColor: palette.textSecondary,
+                borderColor: palette.strongHairline,
               ),
               const SizedBox(height: GlassSpace.lg),
               Text(
@@ -4377,7 +4375,9 @@ class _AnimatedToastItem extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          ExcludeSemantics(child: Icon(icon, size: 16, color: iconColor)),
+          ExcludeSemantics(
+            child: Icon(icon, size: GlassControl.iconLarge, color: iconColor),
+          ),
           const SizedBox(width: GlassSpace.sm),
           Flexible(
             child: Semantics(

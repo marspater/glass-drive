@@ -281,6 +281,9 @@ abstract final class GlassControl {
   static const double iconStar = 22.0;
   static const double iconPlaceholder = 28.0;
   static const double iconEmptyState = 30.0;
+
+  /// Glyph inside a 40pt empty-state mark.
+  static const double iconEmptyStateLarge = 40.0;
   static const double iconPreview = 44.0;
 
   /// Colour-label swatches and the tab close glyph.
@@ -401,8 +404,20 @@ abstract final class GlassControl {
   static const double sliderThumbElevation = 2.0;
   static const double sliderOverlayRadius = 12.0;
 
-  /// Stroke of a small inline activity spinner.
+  /// Stroke and box of a small inline activity spinner.
   static const double spinnerStroke = 1.6;
+  static const double spinnerSize = 11.0;
+
+  /// Fixed widths of dialog control columns: Bulk Rename's number sub-fields,
+  /// Smart Folder's field and operator menus, and Choose Thumbnail's frame
+  /// preview beside its quality card.
+  static const double numberFieldWidth = 82.0;
+  static const double ruleFieldWidth = 142.0;
+  static const double ruleOperatorWidth = 152.0;
+  static const double thumbnailPreviewWidth = 216.0;
+
+  /// Room a scroll tail leaves below the empty gallery state for the HUD.
+  static const double emptyStateHudClearance = 112.0;
 }
 
 /// Alphas a colour takes in a role, for tints and rims built from a palette
@@ -425,6 +440,9 @@ abstract final class GlassAlpha {
   static const double statusBannerRim = 0.42;
   static const double statusFillHighContrast = 0.22;
   static const double statusRimHighContrast = 0.72;
+
+  /// Fill of an icon tile's rounded plate behind its glyph.
+  static const double tileFill = 0.14;
 
   /// Compact status/diff badge tint and rim (normal and High Contrast).
   static const double badgeFill = 0.14;

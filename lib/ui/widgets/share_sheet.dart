@@ -123,7 +123,7 @@ class _ShareSheetState extends State<ShareSheet> {
                         child: r == value
                             ? Icon(
                                 Icons.check_rounded,
-                                size: 14,
+                                size: GlassControl.iconSmall,
                                 color: palette.accent,
                               )
                             : null,
@@ -285,7 +285,7 @@ class _ShareSheetState extends State<ShareSheet> {
                                       ExcludeSemantics(
                                         child: Icon(
                                           Icons.account_circle_rounded,
-                                          size: 28,
+                                          size: GlassControl.iconPlaceholder,
                                           color: palette.textTertiary,
                                         ),
                                       ),

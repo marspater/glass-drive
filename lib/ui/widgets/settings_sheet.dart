@@ -427,11 +427,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                     ),
                   ),
                 ),
-                Divider(
-                  height: 1,
-                  thickness: GlassControl.hairlineOf(context),
-                  color: palette.hairlineBorder,
-                ),
+                const GlassDivider(),
                 // Replace the body in a fixed viewport. Cross-fading panes
                 // of different heights overlaps their translucent controls.
                 Expanded(
@@ -469,11 +465,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                     ),
                   ),
                 ),
-                Divider(
-                  height: 1,
-                  thickness: GlassControl.hairlineOf(context),
-                  color: palette.hairlineBorder,
-                ),
+                const GlassDivider(),
                 // Persistent validation / rollback & Apply / Reset footer
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
@@ -941,11 +933,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                 onChanged: controller.setFixThumbnails,
               ),
               const SizedBox(height: GlassSpace.smPlus),
-              Divider(
-                height: 1,
-                thickness: GlassControl.hairlineOf(context),
-                color: palette.hairlineBorder,
-              ),
+              const GlassDivider(),
               const SizedBox(height: GlassSpace.smPlus),
               _SettingsSwitchRow(
                 key: const Key('settings_generic_folder_art'),
@@ -2133,35 +2121,17 @@ class _InlineNoticeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      liveRegion: true,
-      container: true,
+    return GlassBadge(
       label: message,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: GlassSpace.smPlus,
-          vertical: GlassSpace.sm,
-        ),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(GlassRadii.control),
-          border: Border.all(
-            color: color.withValues(alpha: 0.40),
-            width: GlassControl.hairlineOf(context),
-          ),
-        ),
-        child: Row(
-          children: <Widget>[
-            ExcludeSemantics(
-              child: Icon(icon, size: GlassControl.iconBody, color: color),
-            ),
-            const SizedBox(width: GlassSpace.sm),
-            Expanded(
-              child: Text(message, style: GlassText.caption(color: color)),
-            ),
-          ],
-        ),
+      color: color,
+      icon: icon,
+      radius: GlassRadii.control,
+      padding: const EdgeInsets.symmetric(
+        horizontal: GlassSpace.smPlus,
+        vertical: GlassSpace.sm,
       ),
+      textStyle: GlassText.caption(color: color),
+      liveRegion: true,
     );
   }
 }
@@ -2418,20 +2388,13 @@ class _StatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return GlassBadge(
+      label: label,
+      color: color,
       padding: const EdgeInsets.symmetric(
         horizontal: GlassSpace.sm,
         vertical: GlassSpace.xs,
       ),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(GlassRadii.pill),
-        border: Border.all(
-          color: color.withValues(alpha: 0.35),
-          width: GlassControl.hairlineOf(context),
-        ),
-      ),
-      child: Text(label, style: GlassText.captionStrong(color: color)),
     );
   }
 }

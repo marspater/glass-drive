@@ -90,7 +90,6 @@ class FileDetailsPanel extends StatefulWidget {
   static const double width = 300;
 
   /// Width of the label column in the detail rows.
-  static const double _labelWidth = 88;
 
   /// Preview aspect: a little taller than 16:9 so portrait art reads.
   static const double _previewAspect = 16 / 10;
@@ -218,28 +217,48 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
                   _nameView(palette, item!),
                   const SizedBox(height: GlassSpace.sm),
                   if (item.isFolder && item.itemCount != null)
-                    _row(
-                      palette,
-                      'Items',
-                      '${item.itemCount} ${item.itemCount == 1 ? 'item' : 'items'}',
+                    GlassMetaRow(
+                      label: 'Items',
+                      value:
+                          '${item.itemCount} ${item.itemCount == 1 ? 'item' : 'items'}',
+                      palette: palette,
+                      valueKey: const Key('details_value_Items'),
                     ),
                   if (!item.isFolder || (item.sizeBytes ?? 0) > 0)
-                    _row(
-                      palette,
-                      'Size',
+                    GlassMetaRow(
+                      label: 'Size',
                       // Google Docs report no byte size.
-                      (item.sizeBytes ?? 0) > 0
+                      value: (item.sizeBytes ?? 0) > 0
                           ? formatBytes(item.sizeBytes!)
                           : '—',
+                      palette: palette,
+                      valueKey: const Key('details_value_Size'),
                     ),
-                  _row(palette, 'Location', item.location),
-                  _row(palette, 'Modified', item.modified),
-                  _row(palette, 'Sync status', _syncLabel(item)),
+                  GlassMetaRow(
+                    label: 'Location',
+                    value: item.location,
+                    palette: palette,
+                    valueKey: const Key('details_value_Location'),
+                  ),
+                  GlassMetaRow(
+                    label: 'Modified',
+                    value: item.modified,
+                    palette: palette,
+                    valueKey: const Key('details_value_Modified'),
+                  ),
+                  GlassMetaRow(
+                    label: 'Sync status',
+                    value: _syncLabel(item),
+                    palette: palette,
+                    valueKey: const Key('details_value_Sync status'),
+                  ),
                   if (!item.isFolder && item.thumbnailScore != null)
-                    _row(
-                      palette,
-                      'Thumbnail',
-                      '${(item.thumbnailScore!.clamp(0.0, 1.0) * 100).round()}%${item.thumbnailScoreReason != null && item.thumbnailScoreReason!.isNotEmpty ? ' · ${item.thumbnailScoreReason}' : ''}',
+                    GlassMetaRow(
+                      label: 'Thumbnail',
+                      value:
+                          '${(item.thumbnailScore!.clamp(0.0, 1.0) * 100).round()}%${item.thumbnailScoreReason != null && item.thumbnailScoreReason!.isNotEmpty ? ' · ${item.thumbnailScoreReason}' : ''}',
+                      palette: palette,
+                      valueKey: const Key('details_value_Thumbnail'),
                     ),
                 ] else
                   Text(
@@ -411,33 +430,4 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
     FileSyncState.webOnly => 'Web only',
     FileSyncState.inTrash => 'In Trash',
   };
-
-  Widget _row(DriveGlassPalette palette, String label, String value) =>
-      MergeSemantics(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: GlassSpace.xs),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              SizedBox(
-                width: FileDetailsPanel._labelWidth,
-                child: Text(
-                  label,
-                  style: GlassText.callout(color: palette.textTertiary),
-                ),
-              ),
-              Expanded(
-                child: SelectableText(
-                  value,
-                  key: Key('details_value_$label'),
-                  style: GlassText.callout(
-                    color: palette.textPrimary,
-                    tabular: true,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
 }

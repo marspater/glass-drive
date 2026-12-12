@@ -240,7 +240,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                 child: ExcludeSemantics(
                   child: Icon(
                     Icons.arrow_forward_rounded,
-                    size: 13,
+                    size: GlassControl.iconCaption,
                     color: hasErr
                         ? palette.statusRed
                         : (item.hasChanged
@@ -323,7 +323,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                       ExcludeSemantics(
                         child: Icon(
                           Icons.drive_file_rename_outline_rounded,
-                          size: 19,
+                          size: GlassControl.iconRow,
                           color: palette.accentText,
                         ),
                       ),
@@ -576,11 +576,20 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           Expanded(flex: 2, child: numberingField),
                           if (hasNumbering) ...<Widget>[
                             const SizedBox(width: GlassSpace.sm),
-                            SizedBox(width: 82, child: startInput),
+                            SizedBox(
+                              width: GlassControl.numberFieldWidth,
+                              child: startInput,
+                            ),
                             const SizedBox(width: GlassSpace.sm),
-                            SizedBox(width: 82, child: paddingInput),
+                            SizedBox(
+                              width: GlassControl.numberFieldWidth,
+                              child: paddingInput,
+                            ),
                             const SizedBox(width: GlassSpace.sm),
-                            SizedBox(width: 82, child: sepInput),
+                            SizedBox(
+                              width: GlassControl.numberFieldWidth,
+                              child: sepInput,
+                            ),
                           ],
                         ],
                       );
@@ -629,7 +638,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                                 ExcludeSemantics(
                                   child: Icon(
                                     Icons.error_outline_rounded,
-                                    size: 12,
+                                    size: GlassControl.iconMicro,
                                     color: palette.statusRed,
                                   ),
                                 ),
@@ -672,11 +681,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                                     i < previewItems.length;
                                     i++
                                   ) ...<Widget>[
-                                    if (i > 0)
-                                      Divider(
-                                        height: 1,
-                                        color: palette.hairlineBorder,
-                                      ),
+                                    if (i > 0) const GlassDivider(),
                                     _buildPreviewRow(previewItems[i], palette),
                                   ],
                                 ],
@@ -685,10 +690,7 @@ class _BulkRenameDialogState extends State<BulkRenameDialog> {
                           : ListView.separated(
                               padding: const EdgeInsets.all(GlassSpace.sm),
                               itemCount: previewItems.length,
-                              separatorBuilder: (_, _) => Divider(
-                                height: 1,
-                                color: palette.hairlineBorder,
-                              ),
+                              separatorBuilder: (_, _) => const GlassDivider(),
                               itemBuilder: (context, index) => _buildPreviewRow(
                                 previewItems[index],
                                 palette,

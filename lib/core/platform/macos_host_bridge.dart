@@ -878,13 +878,15 @@ class MacosHostBridge implements HostPlatformBridge {
       }
 
       final double cornerRadius = borderRadius.topLeft.x;
+      // One corner for every renderer: the superellipse is the silhouette
+      // whether the native material, the frost or the shader paints it, so the
+      // `LiquidGlass.ready` flip no longer changes the curve. The optical
+      // shader's SDF is a rounded rectangle; at the same radius its boundary
+      // encloses the superellipse (they meet on the 45 degree corner diagonal
+      // and the superellipse is inside elsewhere), so the shader never sees a
+      // face outside its own shape and the visible corner stays the
+      // superellipse.
       final ShapeBorder squircle = RoundedSuperellipseBorder(
-        borderRadius: borderRadius,
-      );
-      // The optical SDF and shadow use rounded
-      // rectangles: where the shader is the glass, clip to that geometry.
-      // The native fallback keeps the superellipse.
-      final ShapeBorder opticalShape = RoundedRectangleBorder(
         borderRadius: borderRadius,
       );
       // Reduce Transparency paints the tint at full opacity with the spec
@@ -995,9 +997,7 @@ class MacosHostBridge implements HostPlatformBridge {
       final Widget surface = ValueListenableBuilder<bool>(
         valueListenable: LiquidGlass.ready,
         builder: (context, ready, _) => ClipPath(
-          clipper: ShapeBorderClipper(
-            shape: ready && shaderIsGlass ? opticalShape : squircle,
-          ),
+          clipper: ShapeBorderClipper(shape: squircle),
           child: Stack(
             fit: StackFit.passthrough,
             children: <Widget>[
