@@ -7,6 +7,7 @@ import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import '../utils/formatters.dart';
+import '../../core/platform/glass_environment.dart';
 
 class _QuickFilterChipSpec {
   const _QuickFilterChipSpec({
@@ -235,7 +236,7 @@ class SearchPopover extends StatelessWidget {
                                   color: palette.accentBorder.withValues(
                                     alpha: 0.45,
                                   ),
-                                  width: GlassControl.hairlineOf(context),
+                                  width: GlassEnvironment.hairlineOf(context),
                                 ),
                               ),
                               child: Text(
@@ -307,11 +308,7 @@ class SearchPopover extends StatelessWidget {
               ),
               if (recents.isNotEmpty) ...<Widget>[
                 const SizedBox(height: GlassSpace.md),
-                Divider(
-                  height: 1,
-                  thickness: GlassControl.hairlineOf(context),
-                  color: palette.hairlineBorder,
-                ),
+                const GlassDivider(),
                 const SizedBox(height: GlassSpace.smPlus),
                 Row(
                   children: <Widget>[

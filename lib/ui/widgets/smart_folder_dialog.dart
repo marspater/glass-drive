@@ -8,6 +8,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../../data/smart_folder_rules.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Standard macOS Finder-style color label names shared across UI widgets.
 const List<String> kColorLabelNames = GlassColorLabels.names;
@@ -330,11 +331,14 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
           return KeyEventResult.ignored;
         },
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680, maxHeight: 640),
+          constraints: BoxConstraints(
+            maxWidth: GlassSheet.smartFolder.width,
+            maxHeight: GlassSheet.smartFolder.height,
+          ),
           child: GlassSurface(
             key: const Key('smart_folder_dialog_surface'),
             hostBridge: widget.hostBridge,
-            variant: GlassVariant.popover,
+            variant: GlassVariant.sheet,
             elevated: true,
             child: Padding(
               padding: const EdgeInsets.all(GlassSpace.lgPlus),
@@ -347,7 +351,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                       ExcludeSemantics(
                         child: Icon(
                           Icons.auto_awesome_rounded,
-                          size: 18,
+                          size: GlassControl.iconRow,
                           color: palette.accentText,
                         ),
                       ),
@@ -388,6 +392,9 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                             key: const Key('smart_folder_name_field'),
                             controller: _nameController,
                             autofocus: !isEditing,
+                            onSubmitted: (_) {
+                              if (!_saving) unawaited(_handleSave());
+                            },
                             style: GlassText.body(color: palette.textPrimary),
                             cursorColor: palette.accent,
                             decoration: InputDecoration(
@@ -540,45 +547,18 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                   ),
                   if (_validationError != null) ...<Widget>[
                     const SizedBox(height: GlassSpace.md),
-                    Semantics(
-                      liveRegion: true,
-                      child: Container(
-                        key: const Key('smart_folder_validation_error'),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: GlassSpace.md,
-                          vertical: GlassSpace.sm,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.statusRed.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(
-                            GlassRadii.control,
-                          ),
-                          border: Border.all(
-                            color: palette.statusRed.withValues(alpha: 0.45),
-                            width: GlassControl.hairline,
-                          ),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            ExcludeSemantics(
-                              child: Icon(
-                                Icons.error_outline_rounded,
-                                size: 15,
-                                color: palette.statusRed,
-                              ),
-                            ),
-                            const SizedBox(width: GlassSpace.sm),
-                            Expanded(
-                              child: Text(
-                                _validationError!,
-                                style: GlassText.callout(
-                                  color: palette.statusRed,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                    GlassBadge(
+                      key: const Key('smart_folder_validation_error'),
+                      label: _validationError!,
+                      color: palette.statusRed,
+                      icon: Icons.error_outline_rounded,
+                      radius: GlassRadii.control,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: GlassSpace.md,
+                        vertical: GlassSpace.sm,
                       ),
+                      textStyle: GlassText.callout(color: palette.statusRed),
+                      liveRegion: true,
                     ),
                   ],
                   const SizedBox(height: GlassSpace.lg),
@@ -691,7 +671,7 @@ class _NestedGroupCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.menu),
         border: Border.all(
           color: palette.strongHairline,
-          width: GlassControl.hairline,
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Column(
@@ -916,9 +896,12 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
         }
         return Row(
           children: <Widget>[
-            SizedBox(width: 142, child: fieldDropdown),
+            SizedBox(width: GlassControl.ruleFieldWidth, child: fieldDropdown),
             const SizedBox(width: GlassSpace.xsPlus),
-            SizedBox(width: 152, child: operatorDropdown),
+            SizedBox(
+              width: GlassControl.ruleOperatorWidth,
+              child: operatorDropdown,
+            ),
             const SizedBox(width: GlassSpace.xsPlus),
             Expanded(child: valueEditor),
             if (removeButton != null) ...<Widget>[

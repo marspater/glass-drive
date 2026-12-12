@@ -18,6 +18,7 @@ import '../theme/glass_tokens.dart';
 import '../widgets/main_pane_header.dart' show HeaderModifiedFilter;
 import 'app_state.dart';
 import 'browser_state.dart';
+import 'diagnostics_state.dart';
 import 'file_selection.dart';
 import 'tab_state.dart';
 
@@ -400,6 +401,11 @@ class GalleryController extends ChangeNotifier {
   void setSidebarWidth(double width) => app.setSidebarWidth(width);
   void setSidebarCollapsed(bool collapsed) =>
       app.setSidebarCollapsed(collapsed);
+
+  /// Collapses or restores the sidebar for the window, without overwriting the
+  /// user's stored preference: the auto rule is transient by design.
+  void setSidebarCollapsedTransient(bool collapsed) =>
+      app.setSidebarCollapsed(collapsed, persist: false);
   void toggleSidebarCollapsed() => app.toggleSidebarCollapsed();
   bool get storageCollapsed => app.storageCollapsed;
   void toggleStorageCollapsed() => app.toggleStorageCollapsed();
@@ -435,6 +441,23 @@ class GalleryController extends ChangeNotifier {
 
   void reorderTab(int oldIndex, int newIndex) =>
       app.reorderTab(oldIndex, newIndex);
+
+  void moveActiveTab(int delta) => app.moveActiveTab(delta);
+
+  void dismissIssueToasts() => app.dismissIssues();
+
+  /// Writes the redacted diagnostics report straight from the Help menu, the
+  /// same file the Diagnostics panel exports after its confirmation.
+  Future<void> exportDiagnostics() async {
+    final state = DiagnosticsState(this);
+    try {
+      await state.ready;
+      await state.export();
+    } finally {
+      state.dispose();
+    }
+  }
+
   void reopenClosedTab() {
     _showBrowser();
     app.reopenClosedTab();

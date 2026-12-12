@@ -6,7 +6,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-import 'glass_tokens.dart';
 import '../logging/app_logger.dart';
 
 /// Optical make-up of one glass surface, in logical pixels.
@@ -200,17 +199,8 @@ abstract final class LiquidGlass {
   static void clearPointersForTest() => _pointers.clear();
 
   static void _onPointer(PointerEvent event) {
-    if (GlassMotion.reduced) {
-      if (_pointers.isEmpty) return;
-      final hadLit = _pointers.entries.any(
-        (entry) => _lightsForView(entry.key, entry.value),
-      );
-      _pointers.clear();
-      if (hadLit) {
-        SchedulerBinding.instance.scheduleFrame();
-      }
-      return;
-    }
+    // Surfaces under Reduce Motion ignore the pointer themselves, so nothing
+    // lights and no frame is scheduled for it.
     // In the pixels of the view the event came from: a window on a second
     // display can have a different scale.
     final scale =
@@ -245,6 +235,7 @@ abstract final class LiquidGlass {
       _surfaces.any(
         (s) =>
             s.viewId == viewId &&
+            s.pointerLit &&
             s.windowRect.inflate(s.lightReach * _lightRange).contains(pointer),
       );
 }
@@ -253,6 +244,9 @@ abstract interface class _PointerLitSurface {
   int get viewId;
   Rect get windowRect;
   double get lightReach;
+
+  /// False under Reduce Motion, where the surface ignores the pointer.
+  bool get pointerLit;
 }
 
 /// Refracting glass over whatever is painted behind [child]: one frost blur
@@ -263,12 +257,16 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
     super.key,
     required this.radius,
     required this.dark,
+    required this.reduced,
     required this.style,
     required Widget super.child,
   });
 
   final double radius;
   final bool dark;
+
+  /// Reduce Motion: no pointer lighting, so the glass stays still.
+  final bool reduced;
   final LiquidGlassStyle style;
 
   @override
@@ -277,6 +275,7 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
     radius: radius,
     dark: dark,
     style: style,
+    reduced: reduced,
     viewId: View.maybeOf(context)?.viewId ?? 0,
   );
 
@@ -289,6 +288,7 @@ class LiquidGlassBackdrop extends SingleChildRenderObjectWidget {
       ..radius = radius
       ..dark = dark
       ..style = style
+      ..reduced = reduced
       ..viewId = View.maybeOf(context)?.viewId ?? 0;
   }
 }
@@ -298,6 +298,7 @@ class _RenderLiquidGlass extends RenderProxyBox {
     required ui.FragmentProgram program,
     required this._radius,
     required this._dark,
+    required this._reduced,
     required this._style,
     required this._viewId,
   }) : _shader = program.fragmentShader();
@@ -312,6 +313,15 @@ class _RenderLiquidGlass extends RenderProxyBox {
   }
 
   bool _dark;
+  bool _reduced;
+
+  /// Reduce Motion drops the pointer light; nothing else changes.
+  set reduced(bool v) {
+    if (v == _reduced) return;
+    _reduced = v;
+    markNeedsPaint();
+  }
+
   set dark(bool v) {
     if (v == _dark) return;
     _dark = v;
@@ -347,6 +357,7 @@ class _RenderLiquidGlass extends RenderProxyBox {
       ..rect = box
       ..radius = _radius
       ..dark = _dark
+      ..reduced = _reduced
       ..style = _style
       ..viewId = _viewId;
     layer = glass;
@@ -611,6 +622,12 @@ class _LiquidGlassLayer extends BackdropFilterLayer
   Rect rect = Rect.zero;
   double radius = 0;
   bool dark = true;
+
+  /// Reduce Motion: no pointer light on this surface.
+  bool reduced = false;
+
+  @override
+  bool get pointerLit => !reduced;
   @override
   int viewId = 0;
   LiquidGlassStyle style = const LiquidGlassStyle(tint: 0.5);
@@ -762,7 +779,7 @@ class _LiquidGlassLayer extends BackdropFilterLayer
           1.0;
     }
     final scale = rawScale.isFinite && rawScale > 0 ? rawScale : 1.0;
-    final pointer = GlassMotion.reduced ? null : LiquidGlass._pointers[viewId];
+    final pointer = reduced ? null : LiquidGlass._pointers[viewId];
     _window = r;
     _reach = style.bevel * 14 * scale; // matches `reach` in the shaders
     final tintColor = style.tintColor;
@@ -838,12 +855,16 @@ class LiquidGlassPlayButtonBackdrop extends SingleChildRenderObjectWidget {
     this.ior = 1.52,
     this.strength = 0.88,
     this.blurSigma = 4.5,
+    this.reduced = false,
     required Widget super.child,
   });
 
   final double ior;
   final double strength;
   final double blurSigma;
+
+  /// Reduce Motion: the lens stops tracking the pointer.
+  final bool reduced;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
@@ -852,6 +873,7 @@ class LiquidGlassPlayButtonBackdrop extends SingleChildRenderObjectWidget {
         ior: ior,
         strength: strength,
         blurSigma: blurSigma,
+        reduced: reduced,
         viewId: View.maybeOf(context)?.viewId ?? 0,
       );
 
@@ -861,6 +883,7 @@ class LiquidGlassPlayButtonBackdrop extends SingleChildRenderObjectWidget {
     covariant RenderObject renderObject,
   ) {
     (renderObject as _RenderLiquidGlassPlayButton)
+      ..reduced = reduced
       ..ior = ior
       ..strength = strength
       ..blurSigma = blurSigma
@@ -871,6 +894,7 @@ class LiquidGlassPlayButtonBackdrop extends SingleChildRenderObjectWidget {
 class _RenderLiquidGlassPlayButton extends RenderProxyBox {
   _RenderLiquidGlassPlayButton({
     required this._program,
+    required this._reduced,
     required this._ior,
     required this._strength,
     required this._blurSigma,
@@ -878,7 +902,14 @@ class _RenderLiquidGlassPlayButton extends RenderProxyBox {
   });
 
   final ui.FragmentProgram _program;
+  bool _reduced;
   ui.FragmentShader? _shader;
+
+  set reduced(bool v) {
+    if (v == _reduced) return;
+    _reduced = v;
+    markNeedsPaint();
+  }
 
   double _ior;
   set ior(double v) {
@@ -929,7 +960,8 @@ class _RenderLiquidGlassPlayButton extends RenderProxyBox {
       ..ior = _ior
       ..strength = _strength
       ..blurSigma = _blurSigma
-      ..viewId = _viewId;
+      ..viewId = _viewId
+      ..reduced = _reduced;
     layer = lens;
     context.pushLayer(lens, super.paint, offset);
   }
@@ -952,6 +984,10 @@ class _LiquidGlassPlayButtonLayer extends BackdropFilterLayer
   double ior = 1.52;
   double strength = 0.88;
   double blurSigma = 4.5;
+  bool reduced = false;
+
+  @override
+  bool get pointerLit => !reduced;
   @override
   int viewId = 0;
 
@@ -996,7 +1032,7 @@ class _LiquidGlassPlayButtonLayer extends BackdropFilterLayer
     }
     final r = MatrixUtils.transformRect(toWindow, rect);
     final radiusPx = math.max(math.min(r.width, r.height) * 0.5, 1.0);
-    final pointer = GlassMotion.reduced ? null : LiquidGlass._pointers[viewId];
+    final pointer = reduced ? null : LiquidGlass._pointers[viewId];
     _window = r;
     _reach = radiusPx * 4.5;
     _shader

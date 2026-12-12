@@ -375,7 +375,7 @@ void main() {
   });
 
   testWidgets(
-    'Toolbar GlassPills keep compact height and header PopupMenuButtons are pill-rounded',
+    'Toolbar GlassPills keep compact height and menu triggers stay pill-sized',
     (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -416,15 +416,22 @@ void main() {
       );
       expect(recursiveSize.height, GlassControl.height);
 
-      final typeButton = tester.widget<PopupMenuButton<dynamic>>(
-        find.byKey(const Key('chip_type')),
-      );
-      expect(typeButton.borderRadius, BorderRadius.circular(GlassRadii.pill));
-
-      final sortButton = tester.widget<PopupMenuButton<Object>>(
-        find.byKey(const Key('toolbar_sort_button')),
-      );
-      expect(sortButton.borderRadius, BorderRadius.circular(GlassRadii.pill));
+      // The filter and sort triggers open the host's native menu now; their
+      // pills keep the toolbar height and the keyboard focus ring.
+      for (final key in <String>['chip_type', 'toolbar_sort_button']) {
+        final trigger = find.byKey(Key(key));
+        expect(
+          tester.getSize(trigger).height,
+          lessThanOrEqualTo(GlassControl.height + 0.5),
+        );
+        expect(
+          find.descendant(
+            of: trigger,
+            matching: find.byKey(const Key('menu_chip_focus_ring')),
+          ),
+          findsOneWidget,
+        );
+      }
     },
   );
 }

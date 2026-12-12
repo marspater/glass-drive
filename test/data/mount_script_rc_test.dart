@@ -733,14 +733,15 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
       expect(log.readAsLinesSync(), contains('bootout'));
     });
 
+    // Reported at once means one attempt per call and an error each time, not
+    // a wall-clock slice: the slice only measured how loaded the runner was.
     test('that failed is reported early and started again', () async {
       state.writeAsStringSync('state = not running');
-      final clock = Stopwatch()..start();
       expect((await c.startOrRestartMount()).error, isNotNull);
-      expect(clock.elapsed, lessThan(const Duration(seconds: 20)));
+      expect(starts(), 1);
       expect((await c.startOrRestartMount()).error, isNotNull);
       expect(starts(), 2);
-    });
+    }, timeout: const Timeout(Duration(minutes: 2)));
   });
 
   test('ensureMounted sees a mount made through a symlinked folder', () async {

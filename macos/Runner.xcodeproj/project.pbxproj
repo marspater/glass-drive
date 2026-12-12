@@ -30,6 +30,7 @@
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		AA1122332026112600000002 /* GlassSurfaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1122332026112600000001 /* GlassSurfaceView.swift */; };
 		AA1122332026112600000004 /* HostBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1122332026112600000003 /* HostBridgePlugin.swift */; };
+		AA1122332026112800000002 /* WindowArrangement.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1122332026112800000001 /* WindowArrangement.swift */; };
 		AA1122332026112600000006 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AA1122332026112600000005 /* AppIcon.icon */; };
 		AA1122332026112700000002 /* ThumbnailQuality.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1122332026112700000001 /* ThumbnailQuality.swift */; };
 /* End PBXBuildFile section */
@@ -88,6 +89,7 @@
 		AA1122332026112600000003 /* HostBridgePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostBridgePlugin.swift; sourceTree = "<group>"; };
 		AA1122332026112600000005 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = AppIcon.icon; path = Runner/AppIcon.icon; sourceTree = "<group>"; };
 		AA1122332026112700000001 /* ThumbnailQuality.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailQuality.swift; sourceTree = "<group>"; };
+		AA1122332026112800000001 /* WindowArrangement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowArrangement.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -180,6 +182,7 @@
 				AA1122332026112600000001 /* GlassSurfaceView.swift */,
 				AA1122332026112600000003 /* HostBridgePlugin.swift */,
 				AA1122332026112700000001 /* ThumbnailQuality.swift */,
+				AA1122332026112800000001 /* WindowArrangement.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -371,6 +374,7 @@
 				AA1122332026112600000002 /* GlassSurfaceView.swift in Sources */,
 				AA1122332026112600000004 /* HostBridgePlugin.swift in Sources */,
 				AA1122332026112700000002 /* ThumbnailQuality.swift in Sources */,
+				AA1122332026112800000002 /* WindowArrangement.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

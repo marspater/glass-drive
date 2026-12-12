@@ -19,6 +19,7 @@ import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
 import 'rubber_band.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Short kind label for the Kind column: the extension, else the mime subtype.
 String fileKindLabel(DriveFile f) {
@@ -171,7 +172,7 @@ class KeyboardReveal {
       unawaited(
         position.animateTo(
           to,
-          duration: GlassMotion.fast,
+          duration: GlassEnvironment.motionOf(context).fast,
           curve: GlassMotion.standard,
         ),
       );
@@ -352,7 +353,6 @@ class _Header extends StatelessWidget {
           ? 'Sort by $label, ${sort == first ? 'ascending' : 'descending'}'
           : 'Sort by $label',
       excludeChildSemantics: true,
-      pressScale: 1,
       onTap: () => onSortChanged(sort == first ? second : first),
       builder: (_, hovered, _) => Row(
         mainAxisAlignment: align == TextAlign.end
@@ -376,7 +376,7 @@ class _Header extends StatelessWidget {
               sort == first
                   ? Icons.arrow_upward_rounded
                   : Icons.arrow_downward_rounded,
-              size: 12,
+              size: GlassControl.iconMicro,
               color: palette.textPrimary,
             ),
         ],
@@ -400,7 +400,7 @@ class _Header extends StatelessWidget {
         border: Border(
           bottom: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),

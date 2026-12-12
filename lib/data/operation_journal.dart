@@ -492,29 +492,47 @@ class OperationJournal {
     }
   }
 
+  /// Whether a forward op newer than [opId] on [fileId] is still owed an undo.
+  /// An inverse of [opId] must not jump ahead of it: the newer change would
+  /// then be undone later, on top of an item the inverse has moved on.
+  bool owesNewer(String fileId, int opId) => db.select(
+    'SELECT 1 FROM operations o WHERE o.file_id = ? AND o.id > ? '
+    "AND json_extract(o.payload, '\$.undoOf') IS NULL "
+    'AND o.state IN (?, ?) '
+    'AND NOT EXISTS (SELECT 1 FROM operations u '
+    "  WHERE json_extract(u.payload, '\$.undoOf') = o.id "
+    "  AND u.state NOT IN ('failed', 'reverted')) LIMIT 1",
+    [fileId, opId, OpState.appliedLocal.db, OpState.done.db],
+  ).isNotEmpty;
+
   /// Records the inverses of [batchId]'s applied or done ops, newest first,
   /// in one transaction, under batch `undo:<batchId>`. Ops already undone are
-  /// skipped. [earlier] batches of the same user action are undone with it.
-  /// Returns the new op ids.
-  List<int> undoBatch(String batchId, {List<String> earlier = const []}) => _tx(
+  /// skipped, and so is any op [keep] refuses. [earlier] batches of the same
+  /// user action are undone with it. Returns the new op ids.
+  List<int> undoBatch(
+    String batchId, {
+    List<String> earlier = const [],
+    bool Function(int opId)? keep,
+  }) => _tx(
     () => [
       for (final r in _undoable([...earlier, batchId]))
-        if (jsonDecode(r['undo_payload'] as String) case {
-          'kind': final String kind,
-          'fileId': final String fileId,
-          'before': final Map<Object?, Object?> before,
-          'after': final Map<Object?, Object?> after,
-        })
-          _insert(
-            (
-              kind: OpKind.values.byName(kind),
-              fileId: fileId,
-              before: before.cast<String, Object?>(),
-              after: after.cast<String, Object?>(),
+        if (keep == null || keep(r['id'] as int))
+          if (jsonDecode(r['undo_payload'] as String) case {
+            'kind': final String kind,
+            'fileId': final String fileId,
+            'before': final Map<Object?, Object?> before,
+            'after': final Map<Object?, Object?> after,
+          })
+            _insert(
+              (
+                kind: OpKind.values.byName(kind),
+                fileId: fileId,
+                before: before.cast<String, Object?>(),
+                after: after.cast<String, Object?>(),
+              ),
+              'undo:$batchId',
+              r['id'] as int,
             ),
-            'undo:$batchId',
-            r['id'] as int,
-          ),
     ],
   );
 

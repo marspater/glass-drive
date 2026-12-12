@@ -10,7 +10,16 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   private var isInFullScreenTransition = false
   private var isRepositioningTrafficLights = false
 
-  private static let windowAutosaveName = NSWindow.FrameAutosaveName("GlassDriveMainWindow")
+  /// Our own frame store. AppKit's `setFrameAutosaveName` also persists the
+  /// window's tiling state, and a restored tiling state outlives every attempt
+  /// to move the window out of it.
+  private static let frameDefaultsKey = "GlassDriveWindowFrame"
+  /// What AppKit's autosave wrote before the frame store was ours.
+  private static let legacyAutosaveKey = "NSWindow Frame GlassDriveMainWindow"
+  static let windowStateDidChange = Notification.Name("GlassDriveWindowStateDidChange")
+  static let defaultWindowSize = NSSize(width: 1320, height: 840)
+  /// How close to its edge a press starts resizing the window instead.
+  static let resizeMargin: CGFloat = 5
 
   // Concentric inset geometry matching the floating GlassSidebar (10pt outer margin).
   private let trafficLightLeftInset: CGFloat = 22.0
@@ -51,34 +60,39 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     self.isMovableByWindowBackground = false
     self.appearance = nil
     self.title = "Glass Drive"
-    // Never larger than the screen, or the window cannot fit on a small display.
-    let visible = (self.screen ?? NSScreen.main)?.visibleFrame.size
-    self.minSize = NSSize(
-      width: min(960, visible?.width ?? 960),
-      height: min(640, visible?.height ?? 640)
-    )
+    // The window takes part in filling, tiling and full screen like any other
+    // macOS window: the green button's Fill and Move & Resize menu needs a
+    // resizable, full-screen-capable member of the window cycle.
+    self.collectionBehavior = [
+      .managed,
+      .participatesInCycle,
+      .fullScreenPrimary,
+      .fullScreenAllowsTiling,
+    ]
+    // AppKit's own state restoration restores the window frame, tiling state
+    // included, and it runs whatever `applicationSupportsSecureRestorableState`
+    // says. The frame store below is the single source of truth for the frame.
+    self.isRestorable = false
+    refreshMinimumSize()
 
     let toolbar = NSToolbar(identifier: "GlassDriveMainToolbar")
     self.toolbar = toolbar
     self.toolbarStyle = .unifiedCompact
 
     self.contentViewController = flutterViewController
-    let restoredSavedFrame = self.setFrameUsingName(Self.windowAutosaveName)
     let visibleFrames = NSScreen.screens.map(\.visibleFrame)
-    if !restoredSavedFrame || !isFrameSane(self.frame) {
-      let initialFrame = initialWindowFrame(current: self.frame)
-      self.setFrame(initialFrame, display: true)
-    } else {
-      let clamped = Self.clampedWindowFrame(
-        self.frame,
-        visibleFrames: visibleFrames,
-        minSize: self.minSize
+    if let restored = Self.storedWindowFrame(), isFrameSane(restored) {
+      self.setFrame(
+        Self.clampedWindowFrame(
+          restored,
+          visibleFrames: visibleFrames,
+          minSize: self.minSize
+        ),
+        display: true
       )
-      if clamped != self.frame {
-        self.setFrame(clamped, display: true)
-      }
+    } else {
+      self.setFrame(initialWindowFrame(current: self.frame), display: true)
     }
-    self.setFrameAutosaveName(Self.windowAutosaveName)
     self.delegate = self
 
     RegisterGeneratedPlugins(registry: flutterViewController)
@@ -93,10 +107,150 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   }
 
   private func isFrameSane(_ frame: NSRect) -> Bool {
-    guard frame.width >= minSize.width, frame.height >= minSize.height else {
-      return false
-    }
+    guard frame.width > 0, frame.height > 0 else { return false }
     return NSScreen.screens.contains { $0.visibleFrame.intersects(frame) }
+  }
+
+  // MARK: - Minimum size
+
+  /// The workspace is designed for 960 by 640, but a minimum that is larger than
+  /// the tile macOS wants to apply leaves the window pinned: every tile geometry
+  /// the system asks for is clamped to the minimum, so the window keeps its tile
+  /// with none of its freedom.
+  private func refreshMinimumSize() {
+    let minimum = WindowGeometry.minimumSize(
+      visibleFrames: NSScreen.screens.map(\.visibleFrame)
+    )
+    if minSize != minimum {
+      minSize = minimum
+    }
+    // A full-screen tile may not be offered a window whose minimum cannot fit.
+    if minFullScreenContentSize != minimum {
+      minFullScreenContentSize = minimum
+    }
+  }
+
+  // MARK: - Frame store
+
+  private static func storedWindowFrame() -> NSRect? {
+    let defaults = UserDefaults.standard
+    if let stored = defaults.string(forKey: frameDefaultsKey),
+       let frame = WindowGeometry.frame(fromStored: stored) {
+      return frame
+    }
+    // AppKit's autosave also carries the tiling state; take the untiled frame
+    // out of it and drop the key so no tiling state is ever restored again.
+    guard let legacy = defaults.string(forKey: legacyAutosaveKey) else { return nil }
+    defaults.removeObject(forKey: legacyAutosaveKey)
+    return WindowGeometry.legacyFrame(fromAutosave: legacy)
+  }
+
+  private var pendingFrameSave: DispatchWorkItem?
+
+  /// A drag fires `windowDidMove` once per step; the frame is written once the
+  /// window comes to rest.
+  private func scheduleFrameSave() {
+    pendingFrameSave?.cancel()
+    let frame = self.frame
+    let item = DispatchWorkItem { UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.frameDefaultsKey) }
+    pendingFrameSave = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: item)
+  }
+
+  private func saveFrameNow() {
+    pendingFrameSave?.cancel()
+    pendingFrameSave = nil
+    UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.frameDefaultsKey)
+  }
+
+  // MARK: - Arrangements
+
+  private var restoreFrame: NSRect?
+  private(set) var arrangement: WindowArrangement?
+  /// The frame the last arrangement asked for, so the move notifications its
+  /// own animation produces are not mistaken for a drag.
+  static func framesMatch(_ lhs: NSRect, _ rhs: NSRect) -> Bool {
+    abs(lhs.origin.x - rhs.origin.x) < 1
+      && abs(lhs.origin.y - rhs.origin.y) < 1
+      && abs(lhs.width - rhs.width) < 1
+      && abs(lhs.height - rhs.height) < 1
+  }
+
+  private func isSettling(_ candidate: NSRect) -> Bool {
+    guard let expectedFrame else { return false }
+    return Self.framesMatch(candidate, expectedFrame)
+  }
+
+  private var expectedFrame: NSRect?
+
+  /// Fills the screen, or takes half of it. Applies a frame the window's own
+  /// minimum allows, which is the whole point: a frame below it is ignored.
+  func arrange(_ target: WindowArrangement, animate: Bool = true) {
+    guard !styleMask.contains(.fullScreen) else { return }
+    guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return }
+    arrangement = target
+    restoreFrame = nil
+    apply(WindowGeometry.frame(for: target, in: visible, minimum: minSize), animate: animate)
+    publishWindowState()
+  }
+
+  /// Zoom, as the green button and a double-click on the title bar do it: out to
+  /// the visible frame and back to the size the window had before.
+  func zoomWindow() {
+    guard !styleMask.contains(.fullScreen) else { return }
+    guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return }
+    if WindowGeometry.isFilled(frame, in: visible) {
+      let previous = restoreFrame ?? NSRect(
+        x: visible.midX - Self.defaultWindowSize.width / 2,
+        y: visible.midY - Self.defaultWindowSize.height / 2,
+        width: Self.defaultWindowSize.width,
+        height: Self.defaultWindowSize.height
+      )
+      restoreFrame = nil
+      arrangement = nil
+      apply(previous, animate: true)
+    } else {
+      restoreFrame = frame
+      arrangement = .fill
+      apply(WindowGeometry.frame(for: .fill, in: visible, minimum: minSize), animate: true)
+    }
+    publishWindowState()
+  }
+
+  private func apply(_ target: NSRect, animate: Bool) {
+    expectedFrame = target
+    setFrame(target, display: true, animate: animate)
+  }
+
+  func toggleWindowFullScreen() {
+    toggleFullScreen(nil)
+  }
+
+  /// The Flutter drag regions cover most of the title bar band, so AppKit never
+  /// sees the double-click there. Answer it the way the system would.
+  func performTitlebarDoubleClick() {
+    switch WindowGeometry.titlebarDoubleClickAction(
+      UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")
+    ) {
+    case .maximize:
+      zoomWindow()
+    case .minimize:
+      performMiniaturize(nil)
+    case .none:
+      break
+    }
+  }
+
+  var windowState: WindowStateSnapshot {
+    WindowStateSnapshot(
+      arrangement: arrangement?.bridgeName,
+      isZoomed: restoreFrame != nil,
+      isFullScreen: styleMask.contains(.fullScreen)
+    )
+  }
+
+  private func publishWindowState() {
+    NotificationCenter.default.post(name: Self.windowStateDidChange, object: self)
   }
 
   static func clampedWindowFrame(
@@ -157,7 +311,10 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     guard let flutter = contentViewController as? FlutterViewController else { return false }
     switch event.type {
     case .leftMouseDown, .rightMouseDown:
-      guard !styleMask.contains(.fullScreen),
+      // The top edge resizes the window; it lies inside the title bar band on
+      // purpose, so it must not become a drag.
+      guard event.locationInWindow.y <= frame.height - Self.resizeMargin,
+            !styleMask.contains(.fullScreen),
             let content = contentView,
             let themeFrame = content.superview,
             let hit = themeFrame.hitTest(event.locationInWindow),
@@ -233,8 +390,8 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   }
 
   private func initialWindowFrame(current: NSRect) -> NSRect {
-    let targetWidth = max(1320.0, current.width)
-    let targetHeight = max(840.0, current.height)
+    let targetWidth = max(Self.defaultWindowSize.width, current.width)
+    let targetHeight = max(Self.defaultWindowSize.height, current.height)
     guard let visible = (self.screen ?? NSScreen.main)?.visibleFrame else {
       return NSRect(
         x: current.origin.x,
@@ -310,8 +467,31 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     repositionTrafficLights()
   }
 
+  func windowDidMove(_ notification: Notification) {
+    if isSettling(frame) { return }
+    // A drag takes the window out of whatever arrangement it was in.
+    clearArrangement()
+    scheduleFrameSave()
+  }
+
   func windowDidEndLiveResize(_ notification: Notification) {
     repositionTrafficLights()
+    if !isSettling(frame) {
+      clearArrangement()
+    }
+    saveFrameNow()
+  }
+
+  private func clearArrangement() {
+    expectedFrame = nil
+    guard arrangement != nil || restoreFrame != nil else { return }
+    arrangement = nil
+    restoreFrame = nil
+    publishWindowState()
+  }
+
+  func windowDidChangeScreen(_ notification: Notification) {
+    refreshMinimumSize()
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
@@ -328,6 +508,9 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   func windowDidEnterFullScreen(_ notification: Notification) {
     isInFullScreenTransition = false
+    arrangement = nil
+    restoreFrame = nil
+    publishWindowState()
   }
 
   func windowWillExitFullScreen(_ notification: Notification) {
@@ -337,6 +520,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   func windowDidExitFullScreen(_ notification: Notification) {
     isInFullScreenTransition = false
     installTitlebarFrameObserver()
+    publishWindowState()
     DispatchQueue.main.async { [weak self] in
       self?.repositionTrafficLights()
     }
@@ -354,6 +538,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   func windowWillClose(_ notification: Notification) {
     lastLeftMouseEvent = nil
+    saveFrameNow()
     removeTitlebarFrameObserver()
     hostBridgePlugin?.dispose()
   }

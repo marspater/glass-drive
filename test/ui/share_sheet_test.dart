@@ -11,6 +11,8 @@ void main() {
     final added = <(String, ShareRole, bool)>[];
     final removed = <String>[];
     var copied = 0;
+    final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
     await tester.pumpWidget(
       MaterialApp(
         theme: DriveGlassTheme.build(
@@ -19,11 +21,7 @@ void main() {
         ),
         home: Scaffold(
           body: ShareSheet(
-            hostBridge: (() {
-              final h = FakeHostPlatformBridge();
-              addTearDown(h.dispose);
-              return h;
-            })(),
+            hostBridge: host,
             itemName: 'Trip.mov',
             linkUrl: 'https://x',
             onCopyLink: () => copied++,
@@ -60,10 +58,20 @@ void main() {
       tester.getSemantics(notify),
       isSemantics(hasCheckedState: true, isChecked: false),
     );
+    // The role menu is the host's native menu now; the fake answers with it.
+    host.nextContextMenuResult = 'editor';
     await tester.tap(find.byKey(const Key('share_role_picker')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Editor').last);
-    await tester.pumpAndSettle();
+    final roleMenu = host.contextMenuCalls.last;
+    expect(
+      roleMenu.items.where((e) => e.checked).map((e) => e.title).toList(),
+      <String>['Viewer'],
+    );
+    expect(roleMenu.items.map((e) => e.title).toList(), <String>[
+      'Viewer',
+      'Commenter',
+      'Editor',
+    ]);
     await tester.tap(find.byKey(const Key('share_add')));
     expect(added, <(String, ShareRole, bool)>[
       ('bob@x.io', ShareRole.editor, false),

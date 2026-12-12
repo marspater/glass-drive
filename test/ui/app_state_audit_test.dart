@@ -320,6 +320,7 @@ void main() {
       controller: c,
       onFocusSearch: () {},
       isEditingText: () => false,
+      hostBridge: host,
     );
     c.selectItem('vid_root_4k');
     registry.getPlatformMenus();

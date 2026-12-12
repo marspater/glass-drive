@@ -1,12 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
+import 'package:drive_glass/core/platform/glass_environment.dart';
+import 'package:drive_glass/core/platform/glass_tokens.dart';
 import 'package:drive_glass/ui/widgets/motion_scope.dart';
 
 void main() {
-  tearDown(() => GlassMotion.reduced = false);
-
   testWidgets('disableAnimations zeroes GlassMotion and ambient motion', (
     tester,
   ) async {
@@ -18,12 +17,18 @@ void main() {
       const MaterialApp(home: MotionScope(child: SizedBox())),
     );
 
-    expect(GlassMotion.reduced, isTrue);
-    expect(GlassMotion.fast, Duration.zero);
-    expect(GlassMotion.base, Duration.zero);
-    expect(GlassMotion.slow, Duration.zero);
-    expect(GlassMotion.surface, Duration.zero);
-    expect(isAmbientMotionEnabled, isFalse);
+    expect(
+      GlassEnvironment.motionOf(tester.element(find.byType(MotionScope))).base,
+      Duration.zero,
+    );
+    expect(
+      MotionScope.isReduced(tester.element(find.byType(SizedBox))),
+      isTrue,
+    );
+    expect(
+      MotionScope.isAmbientEnabled(tester.element(find.byType(SizedBox))),
+      isFalse,
+    );
     await tester.pumpAndSettle();
   });
 
@@ -32,8 +37,14 @@ void main() {
       const MaterialApp(home: MotionScope(child: SizedBox())),
     );
 
-    expect(GlassMotion.reduced, isFalse);
-    expect(GlassMotion.base, const Duration(milliseconds: 220));
+    expect(
+      MotionScope.isReduced(tester.element(find.byType(SizedBox))),
+      isFalse,
+    );
+    expect(
+      GlassEnvironment.motionOf(tester.element(find.byType(SizedBox))).base,
+      GlassMotion.baseDuration,
+    );
   });
 
   testWidgets('MotionScope pauses only ambient motion when inactive', (

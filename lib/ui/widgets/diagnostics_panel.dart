@@ -8,6 +8,7 @@ import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 export '../state/diagnostics_state.dart'
     show buildDiagnosticsReport, readLogTail;
@@ -111,11 +112,10 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   }
 
   Future<void> _export() async {
-    final reduced = MotionScope.isReduced(context);
     final ok = await showGeneralDialog<bool>(
       context: context,
       barrierColor: Colors.transparent,
-      transitionDuration: reduced ? Duration.zero : GlassMotion.surface,
+      transitionDuration: GlassEnvironment.motionOf(context).surface,
       pageBuilder: (ctx, _, _) => GlassModalScrim(
         semanticLabel: 'Export diagnostics confirmation',
         onDismiss: () => Navigator.of(ctx).pop(false),
@@ -182,7 +182,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
             borderRadius: BorderRadius.circular(GlassRadii.control),
             border: Border.all(
               color: widget.palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
           child: Column(
@@ -241,19 +241,19 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
     return switch (tone) {
       DiagnosticTone.good => Icon(
         Icons.check_circle_outline_rounded,
-        size: 12,
+        size: GlassControl.iconMicro,
         color: pal.statusGreen,
         semanticLabel: 'OK',
       ),
       DiagnosticTone.warn => Icon(
         Icons.warning_amber_rounded,
-        size: 12,
+        size: GlassControl.iconMicro,
         color: pal.statusAmber,
         semanticLabel: 'Warning',
       ),
       DiagnosticTone.bad => Icon(
         Icons.error_outline_rounded,
-        size: 12,
+        size: GlassControl.iconMicro,
         color: pal.statusRed,
         semanticLabel: 'Error',
       ),
@@ -298,24 +298,27 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
                       ),
                       const SizedBox(width: GlassSpace.xsPlus),
                       Expanded(
-                        child: SelectableText.rich(
-                          TextSpan(
-                            text: '$key: ',
-                            children: <InlineSpan>[
-                              TextSpan(
-                                text: '$value',
-                                style: GlassText.mono(
-                                  color: switch (tone) {
-                                    DiagnosticTone.good => pal.statusGreen,
-                                    DiagnosticTone.warn => pal.statusAmber,
-                                    DiagnosticTone.bad => pal.statusRed,
-                                    DiagnosticTone.neutral => pal.textPrimary,
-                                  },
+                        child: StaticTextSemantics(
+                          text: '$key: $value',
+                          child: SelectableText.rich(
+                            TextSpan(
+                              text: '$key: ',
+                              children: <InlineSpan>[
+                                TextSpan(
+                                  text: '$value',
+                                  style: GlassText.mono(
+                                    color: switch (tone) {
+                                      DiagnosticTone.good => pal.statusGreen,
+                                      DiagnosticTone.warn => pal.statusAmber,
+                                      DiagnosticTone.bad => pal.statusRed,
+                                      DiagnosticTone.neutral => pal.textPrimary,
+                                    },
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
+                            style: GlassText.mono(color: pal.textSecondary),
                           ),
-                          style: GlassText.mono(color: pal.textSecondary),
                         ),
                       ),
                     ],
@@ -353,7 +356,7 @@ class _ExportConfirmDialog extends StatelessWidget {
         child: GlassSurface(
           key: const Key('diagnostics_export_dialog'),
           hostBridge: hostBridge,
-          variant: GlassVariant.popover,
+          variant: GlassVariant.inspector,
           elevated: true,
           child: Padding(
             padding: const EdgeInsets.all(GlassSpace.lgPlus),

@@ -4,12 +4,14 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
+import '../../core/platform/glass_environment.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import 'native_menu_trigger.dart';
 
 /// Floating Liquid Glass top toolbar (`GlassVariant.toolbar`).
 ///
@@ -63,255 +65,275 @@ class GlassToolbar extends StatelessWidget {
             key: const Key('toolbar_drag_region'),
             behavior: HitTestBehavior.translucent,
             onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: height),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: GlassSpace.md,
-                  vertical: GlassSpace.xs,
-                ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    // Upload, New Folder and the view toggle need room: labels go first.
-                    final maxWidth = constraints.maxWidth;
-                    final compact = maxWidth < 960;
-                    final ultraCompact = maxWidth < 740;
-                    final narrow = maxWidth < 540;
-                    final tightDesktop = maxWidth < 1140;
-                    final showRecursiveLabel = maxWidth >= 1240;
-                    final showFoldersFirstLabel = maxWidth >= 1280;
-                    final gap = ultraCompact
-                        ? GlassSpace.xs
-                        : (tightDesktop ? GlassSpace.xsPlus : GlassSpace.sm);
-                    const rest = GlassControl.searchWidth;
-                    const focused = GlassControl.searchFocusedWidth;
-                    final searchBaseWidth = narrow
-                        ? (maxWidth < GlassControl.searchTinyBreakpoint
-                              ? rest.tiny
-                              : (maxWidth < GlassControl.searchNarrowBreakpoint
-                                    ? rest.narrow
-                                    : rest.small))
-                        : (ultraCompact
-                              ? rest.compact
-                              : (tightDesktop ? rest.tight : rest.wide));
-                    final searchFocusedWidth = narrow
-                        ? (maxWidth < GlassControl.searchTinyBreakpoint
-                              ? focused.tiny
-                              : (maxWidth < GlassControl.searchNarrowBreakpoint
-                                    ? focused.narrow
-                                    : focused.small))
-                        : (ultraCompact
-                              ? focused.compact
-                              : (tightDesktop ? focused.tight : focused.wide));
-                    return Row(
-                      children: <Widget>[
-                        GlassPill(
-                          key: const Key('toolbar_sidebar_toggle'),
-                          icon: controller.sidebarCollapsed
-                              ? Icons.view_sidebar_outlined
-                              : Icons.view_sidebar_rounded,
-                          semanticLabel: controller.sidebarCollapsed
-                              ? 'Show Sidebar'
-                              : 'Hide Sidebar',
-                          semanticHint: 'Toggle Sidebar, Option Command S',
-                          tooltip: 'Toggle Sidebar (⌥⌘S)',
-                          active: !controller.sidebarCollapsed,
-                          toggled: !controller.sidebarCollapsed,
-                          action: true,
-                          onTap: controller.toggleSidebarCollapsed,
-                        ),
-                        SizedBox(width: gap),
-                        if (maxWidth >= 600) ...<Widget>[
+            // The transparent title bar band is Flutter's, so AppKit never sees
+            // the double-click that zooms a macOS window.
+            child: TitlebarDoubleClickRegion(
+              hostBridge: hostBridge,
+              detectorKey: const Key('toolbar_double_click_region'),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: height),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GlassSpace.md,
+                    vertical: GlassSpace.xs,
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // Upload, New Folder and the view toggle need room: labels go first.
+                      final maxWidth = constraints.maxWidth;
+                      final compact =
+                          maxWidth < GlassWindow.toolbarCompactWidth;
+                      final ultraCompact =
+                          maxWidth < GlassWindow.toolbarUltraCompactWidth;
+                      final narrow = maxWidth < GlassWindow.toolbarNarrowWidth;
+                      final tightDesktop =
+                          maxWidth < GlassWindow.toolbarTightWidth;
+                      final showRecursiveLabel =
+                          maxWidth >= GlassWindow.toolbarRecursiveLabelWidth;
+                      final showFoldersFirstLabel =
+                          maxWidth >= GlassWindow.toolbarFoldersFirstLabelWidth;
+                      final gap = ultraCompact
+                          ? GlassSpace.xs
+                          : (tightDesktop ? GlassSpace.xsPlus : GlassSpace.sm);
+                      const rest = GlassControl.searchWidth;
+                      const focused = GlassControl.searchFocusedWidth;
+                      final searchBaseWidth = narrow
+                          ? (maxWidth < GlassControl.searchTinyBreakpoint
+                                ? rest.tiny
+                                : (maxWidth <
+                                          GlassControl.searchNarrowBreakpoint
+                                      ? rest.narrow
+                                      : rest.small))
+                          : (ultraCompact
+                                ? rest.compact
+                                : (tightDesktop ? rest.tight : rest.wide));
+                      final searchFocusedWidth = narrow
+                          ? (maxWidth < GlassControl.searchTinyBreakpoint
+                                ? focused.tiny
+                                : (maxWidth <
+                                          GlassControl.searchNarrowBreakpoint
+                                      ? focused.narrow
+                                      : focused.small))
+                          : (ultraCompact
+                                ? focused.compact
+                                : (tightDesktop
+                                      ? focused.tight
+                                      : focused.wide));
+                      return Row(
+                        children: <Widget>[
                           GlassPill(
-                            key: const Key('toolbar_back_button'),
-                            icon: Icons.chevron_left_rounded,
-                            semanticLabel: 'Back',
-                            semanticHint: 'Shortcut Command Left Bracket',
-                            tooltip: 'Back (⌘[)',
+                            key: const Key('toolbar_sidebar_toggle'),
+                            icon: controller.sidebarCollapsed
+                                ? Icons.view_sidebar_outlined
+                                : Icons.view_sidebar_rounded,
+                            semanticLabel: controller.sidebarCollapsed
+                                ? 'Show Sidebar'
+                                : 'Hide Sidebar',
+                            semanticHint: 'Toggle Sidebar, Option Command S',
+                            tooltip: 'Toggle Sidebar (⌥⌘S)',
+                            active: !controller.sidebarCollapsed,
+                            toggled: !controller.sidebarCollapsed,
                             action: true,
-                            onTap: controller.canGoBack
-                                ? controller.goBack
-                                : null,
-                          ),
-                          const SizedBox(width: GlassSpace.xxs),
-                          GlassPill(
-                            key: const Key('toolbar_forward_button'),
-                            icon: Icons.chevron_right_rounded,
-                            semanticLabel: 'Forward',
-                            semanticHint: 'Shortcut Command Right Bracket',
-                            tooltip: 'Forward (⌘])',
-                            action: true,
-                            onTap: controller.canGoForward
-                                ? controller.goForward
-                                : null,
+                            onTap: controller.toggleSidebarCollapsed,
                           ),
                           SizedBox(width: gap),
-                        ],
-                        // The breadcrumb lives in the main pane header; this
-                        // space stays a window drag region.
-                        const Spacer(),
-                        _SearchPill(
-                          controller: searchController,
-                          focusNode: searchFocusNode,
-                          palette: palette,
-                          baseWidth: searchBaseWidth,
-                          focusedWidth: searchFocusedWidth,
-                          popoverLink: searchBarLink,
-                          onFocusOpen: controller.openSearchPopover,
-                          onChanged: controller.setSearchQueryDebounced,
-                          onSubmitted: onSubmitSearch,
-                          onClear: onClearSearch,
-                          onOpenCommandPalette: onOpenCommandPalette,
-                          hint: isVideoScope(controller.query.scope)
-                              ? 'Search videos, 4k, >10m…'
-                              : 'Search files',
-                        ),
-                        if (controller.query.scope == LibraryScope.myDrive &&
-                            maxWidth >= 540) ...<Widget>[
-                          SizedBox(width: gap),
-                          GlassPill(
-                            key: const Key('toolbar_recursive_toggle'),
-                            semanticLabel: 'Include Subfolders',
-                            semanticHint:
-                                'Toggle videos from nested subfolders',
-                            tooltip: 'Include videos from nested subfolders',
-                            icon: controller.query.recursive
-                                ? Icons.layers_rounded
-                                : Icons.layers_outlined,
-                            label: showRecursiveLabel
-                                ? 'Include Subfolders'
-                                : null,
-                            active: controller.query.recursive,
-                            toggled: controller.query.recursive,
-                            action: true,
-                            onTap: controller.toggleRecursive,
-                          ),
-                        ],
-                        if (maxWidth >= 760) ...<Widget>[
-                          SizedBox(width: gap),
-                          GlassPill(
-                            key: const Key('toolbar_folders_first_toggle'),
-                            semanticLabel: 'Keep Folders First',
-                            semanticHint: 'Toggle showing folders before files',
-                            tooltip: 'Keep Folders First',
-                            icon: controller.foldersFirst
-                                ? Icons.create_new_folder_rounded
-                                : Icons.folder_off_outlined,
-                            label: showFoldersFirstLabel
-                                ? 'Folders First'
-                                : null,
-                            active: controller.foldersFirst,
-                            toggled: controller.foldersFirst,
-                            action: true,
-                            onTap: controller.toggleFoldersFirst,
-                          ),
-                        ],
-                        if (maxWidth >= 380) ...<Widget>[
-                          SizedBox(width: gap),
-                          _SortDropdownButton(
-                            currentSort: controller.query.sort,
-                            foldersFirst: controller.foldersFirst,
-                            compact: ultraCompact || compact,
+                          if (maxWidth >=
+                              GlassWindow.toolbarHistoryWidth) ...<Widget>[
+                            GlassPill(
+                              key: const Key('toolbar_back_button'),
+                              icon: Icons.chevron_left_rounded,
+                              semanticLabel: 'Back',
+                              semanticHint: 'Shortcut Command Left Bracket',
+                              tooltip: 'Back (⌘[)',
+                              action: true,
+                              onTap: controller.canGoBack
+                                  ? controller.goBack
+                                  : null,
+                            ),
+                            const SizedBox(width: GlassSpace.xxs),
+                            GlassPill(
+                              key: const Key('toolbar_forward_button'),
+                              icon: Icons.chevron_right_rounded,
+                              semanticLabel: 'Forward',
+                              semanticHint: 'Shortcut Command Right Bracket',
+                              tooltip: 'Forward (⌘])',
+                              action: true,
+                              onTap: controller.canGoForward
+                                  ? controller.goForward
+                                  : null,
+                            ),
+                            SizedBox(width: gap),
+                          ],
+                          // The breadcrumb lives in the main pane header; this
+                          // space stays a window drag region.
+                          const Spacer(),
+                          _SearchPill(
+                            controller: searchController,
+                            focusNode: searchFocusNode,
                             palette: palette,
-                            onSelected: controller.setSort,
-                            onToggleFoldersFirst: controller.toggleFoldersFirst,
+                            baseWidth: searchBaseWidth,
+                            focusedWidth: searchFocusedWidth,
+                            popoverLink: searchBarLink,
+                            onFocusOpen: controller.openSearchPopover,
+                            onChanged: controller.setSearchQueryDebounced,
+                            onSubmitted: onSubmitSearch,
+                            onClear: onClearSearch,
+                            onOpenCommandPalette: onOpenCommandPalette,
+                            hint: isVideoScope(controller.query.scope)
+                                ? 'Search videos, 4k, >10m…'
+                                : 'Search files',
                           ),
-                        ],
-                        if (maxWidth >= 540) ...<Widget>[
-                          SizedBox(width: gap),
-                          ValueListenableBuilder<double>(
-                            valueListenable: controller.browser.cardMinWidth,
-                            builder: (context, width, _) =>
-                                _ThumbnailSizeSlider(
-                                  value: width,
-                                  palette: palette,
-                                  width: ultraCompact
-                                      ? GlassControl.sliderCompact
-                                      : (tightDesktop
-                                            ? GlassControl.sliderTight
-                                            : GlassControl.sliderWide),
-                                  onChanged: controller.setCardMinWidth,
-                                ),
-                          ),
-                        ],
-                        if (maxWidth >= 260) ...<Widget>[
+                          if (controller.query.scope == LibraryScope.myDrive &&
+                              maxWidth >= 540) ...<Widget>[
+                            SizedBox(width: gap),
+                            GlassPill(
+                              key: const Key('toolbar_recursive_toggle'),
+                              semanticLabel: 'Include Subfolders',
+                              semanticHint:
+                                  'Toggle videos from nested subfolders',
+                              tooltip: 'Include videos from nested subfolders',
+                              icon: controller.query.recursive
+                                  ? Icons.layers_rounded
+                                  : Icons.layers_outlined,
+                              label: showRecursiveLabel
+                                  ? 'Include Subfolders'
+                                  : null,
+                              active: controller.query.recursive,
+                              toggled: controller.query.recursive,
+                              action: true,
+                              onTap: controller.toggleRecursive,
+                            ),
+                          ],
+                          if (maxWidth >= 760) ...<Widget>[
+                            SizedBox(width: gap),
+                            GlassPill(
+                              key: const Key('toolbar_folders_first_toggle'),
+                              semanticLabel: 'Keep Folders First',
+                              semanticHint:
+                                  'Toggle showing folders before files',
+                              tooltip: 'Keep Folders First',
+                              icon: controller.foldersFirst
+                                  ? Icons.create_new_folder_rounded
+                                  : Icons.folder_off_outlined,
+                              label: showFoldersFirstLabel
+                                  ? 'Folders First'
+                                  : null,
+                              active: controller.foldersFirst,
+                              toggled: controller.foldersFirst,
+                              action: true,
+                              onTap: controller.toggleFoldersFirst,
+                            ),
+                          ],
+                          if (maxWidth >= 380) ...<Widget>[
+                            SizedBox(width: gap),
+                            _SortDropdownButton(
+                              hostBridge: hostBridge,
+                              currentSort: controller.query.sort,
+                              foldersFirst: controller.foldersFirst,
+                              compact: ultraCompact || compact,
+                              palette: palette,
+                              onSelected: controller.setSort,
+                              onToggleFoldersFirst:
+                                  controller.toggleFoldersFirst,
+                            ),
+                          ],
+                          if (maxWidth >=
+                              GlassWindow.toolbarNarrowWidth) ...<Widget>[
+                            SizedBox(width: gap),
+                            ValueListenableBuilder<double>(
+                              valueListenable: controller.browser.cardMinWidth,
+                              builder: (context, width, _) =>
+                                  _ThumbnailSizeSlider(
+                                    value: width,
+                                    palette: palette,
+                                    width: ultraCompact
+                                        ? GlassControl.sliderCompact
+                                        : (tightDesktop
+                                              ? GlassControl.sliderTight
+                                              : GlassControl.sliderWide),
+                                    onChanged: controller.setCardMinWidth,
+                                  ),
+                            ),
+                          ],
+                          if (maxWidth >= 260) ...<Widget>[
+                            SizedBox(width: gap),
+                            GlassPill(
+                              key: const Key('toolbar_preview_toggle'),
+                              icon: controller.previewPanelOpen
+                                  ? Icons.vertical_split_rounded
+                                  : Icons.vertical_split_outlined,
+                              semanticLabel: controller.previewPanelOpen
+                                  ? 'Hide Preview Panel'
+                                  : 'Show Preview Panel',
+                              semanticHint: 'Shortcut Option Command I',
+                              tooltip: 'Toggle Preview Panel (⌥⌘I)',
+                              active: controller.previewPanelOpen,
+                              toggled: controller.previewPanelOpen,
+                              action: true,
+                              onTap: controller.togglePreviewPanel,
+                            ),
+                          ],
+                          // Below this the view toggle yields to the search
+                          // capsule's floor with a query (CodeRabbit D).
+                          if (maxWidth >=
+                              GlassControl.viewToggleBreakpoint) ...<Widget>[
+                            SizedBox(width: gap),
+                            GlassPill(
+                              key: const Key('toolbar_view_toggle'),
+                              semanticLabel: listMode
+                                  ? 'Show as icons'
+                                  : 'Show as list',
+                              tooltip: listMode
+                                  ? 'Show as icons'
+                                  : 'Show as list',
+                              icon: listMode
+                                  ? Icons.grid_view_rounded
+                                  : Icons.view_list_rounded,
+                              action: true,
+                              onTap: controller.toggleViewMode,
+                            ),
+                          ],
+                          if (maxWidth >= 540) ...<Widget>[
+                            SizedBox(width: gap),
+                            GlassPill(
+                              key: const Key('toolbar_new_folder'),
+                              semanticLabel: 'New Folder',
+                              semanticHint: folderRefusal,
+                              tooltip: folderRefusal ?? 'New Folder',
+                              icon: Icons.create_new_folder_rounded,
+                              action: true,
+                              onTap: folderRefusal == null
+                                  ? () => unawaited(controller.newFolder())
+                                  : null,
+                            ),
+                          ],
+                          if (maxWidth >= 320) ...<Widget>[
+                            SizedBox(width: gap),
+                            _SyncButton(
+                              status: controller.syncStatus,
+                              compact: ultraCompact,
+                              palette: palette,
+                              onPressed: () =>
+                                  unawaited(controller.triggerSync()),
+                            ),
+                          ],
                           SizedBox(width: gap),
                           GlassPill(
-                            key: const Key('toolbar_preview_toggle'),
-                            icon: controller.previewPanelOpen
-                                ? Icons.vertical_split_rounded
-                                : Icons.vertical_split_outlined,
-                            semanticLabel: controller.previewPanelOpen
-                                ? 'Hide Preview Panel'
-                                : 'Show Preview Panel',
-                            semanticHint: 'Shortcut Option Command I',
-                            tooltip: 'Toggle Preview Panel (⌥⌘I)',
-                            active: controller.previewPanelOpen,
-                            toggled: controller.previewPanelOpen,
-                            action: true,
-                            onTap: controller.togglePreviewPanel,
-                          ),
-                        ],
-                        // Below this the view toggle yields to the search
-                        // capsule's floor with a query (CodeRabbit D).
-                        if (maxWidth >=
-                            GlassControl.viewToggleBreakpoint) ...<Widget>[
-                          SizedBox(width: gap),
-                          GlassPill(
-                            key: const Key('toolbar_view_toggle'),
-                            semanticLabel: listMode
-                                ? 'Show as icons'
-                                : 'Show as list',
-                            tooltip: listMode
-                                ? 'Show as icons'
-                                : 'Show as list',
-                            icon: listMode
-                                ? Icons.grid_view_rounded
-                                : Icons.view_list_rounded,
-                            action: true,
-                            onTap: controller.toggleViewMode,
-                          ),
-                        ],
-                        if (maxWidth >= 540) ...<Widget>[
-                          SizedBox(width: gap),
-                          GlassPill(
-                            key: const Key('toolbar_new_folder'),
-                            semanticLabel: 'New Folder',
-                            semanticHint: folderRefusal,
-                            tooltip: folderRefusal ?? 'New Folder',
-                            icon: Icons.create_new_folder_rounded,
-                            action: true,
-                            onTap: folderRefusal == null
-                                ? () => unawaited(controller.newFolder())
+                            key: const Key('toolbar_upload_button'),
+                            semanticLabel: 'Upload',
+                            semanticHint: uploadRefusal,
+                            prominent: true,
+                            tooltip: uploadRefusal ?? 'Upload files or folders',
+                            icon: Icons.upload_rounded,
+                            label: compact ? null : 'Upload',
+                            onTap: uploadRefusal == null
+                                ? () => unawaited(controller.uploadItems())
                                 : null,
                           ),
                         ],
-                        if (maxWidth >= 320) ...<Widget>[
-                          SizedBox(width: gap),
-                          _SyncButton(
-                            status: controller.syncStatus,
-                            compact: ultraCompact,
-                            palette: palette,
-                            onPressed: () =>
-                                unawaited(controller.triggerSync()),
-                          ),
-                        ],
-                        SizedBox(width: gap),
-                        GlassPill(
-                          key: const Key('toolbar_upload_button'),
-                          semanticLabel: 'Upload',
-                          semanticHint: uploadRefusal,
-                          prominent: true,
-                          tooltip: uploadRefusal ?? 'Upload files or folders',
-                          icon: Icons.upload_rounded,
-                          label: compact ? null : 'Upload',
-                          onTap: uploadRefusal == null
-                              ? () => unawaited(controller.uploadItems())
-                              : null,
-                        ),
-                      ],
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -414,7 +436,6 @@ class _SearchPillState extends State<_SearchPill> {
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
-    final reduced = MotionScope.isReduced(context);
     final focused = widget.focusNode.hasFocus;
     final hasText = widget.controller.text.isNotEmpty;
     final capsuleFill = focused
@@ -425,7 +446,7 @@ class _SearchPillState extends State<_SearchPill> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
-        duration: reduced ? Duration.zero : GlassMotion.base,
+        duration: GlassEnvironment.motionOf(context).base,
         curve: GlassMotion.standard,
         width: math.max(
           focused ? widget.focusedWidth : widget.baseWidth,
@@ -445,7 +466,7 @@ class _SearchPillState extends State<_SearchPill> {
                 ? GlassControl.focusedField
                 : (_hovered
                       ? GlassControl.borderHoverOf(context)
-                      : GlassControl.hairlineOf(context)),
+                      : GlassEnvironment.hairlineOf(context)),
           ),
           boxShadow: focused
               ? GlassElevation.focusGlow(palette.accent)
@@ -456,16 +477,25 @@ class _SearchPillState extends State<_SearchPill> {
             final innerWidth = innerConstraints.maxWidth;
             final showFullShortcut = innerWidth >= 166;
             final showCompactShortcut = !showFullShortcut && innerWidth >= 96;
+            // Keep the field itself usable: in a narrow capsule the magnifier
+            // yields before the query renders into a sliver.
+            final showLeadingIcon =
+                innerWidth - _iconSize - GlassSpace.xsPlus >=
+                GlassWindow.searchFieldMinWidth;
             return Row(
               children: <Widget>[
-                ExcludeSemantics(
-                  child: Icon(
-                    Icons.search_rounded,
-                    size: _iconSize,
-                    color: focused ? palette.accentText : palette.textSecondary,
+                if (showLeadingIcon) ...<Widget>[
+                  ExcludeSemantics(
+                    child: Icon(
+                      Icons.search_rounded,
+                      size: _iconSize,
+                      color: focused
+                          ? palette.accentText
+                          : palette.textSecondary,
+                    ),
                   ),
-                ),
-                const SizedBox(width: GlassSpace.xsPlus),
+                  const SizedBox(width: GlassSpace.xsPlus),
+                ],
                 Expanded(
                   child: Semantics(
                     textField: true,
@@ -528,7 +558,7 @@ class _SearchPillState extends State<_SearchPill> {
                           color: hovered
                               ? palette.strongHairline
                               : palette.hairlineBorder,
-                          width: GlassControl.hairlineOf(context),
+                          width: GlassEnvironment.hairlineOf(context),
                         ),
                       ),
                       child: Text(
@@ -572,8 +602,9 @@ class _SearchPillState extends State<_SearchPill> {
   }
 }
 
-class _SortDropdownButton extends StatefulWidget {
+class _SortDropdownButton extends StatelessWidget {
   const _SortDropdownButton({
+    required this.hostBridge,
     required this.currentSort,
     required this.foldersFirst,
     required this.compact,
@@ -582,6 +613,9 @@ class _SortDropdownButton extends StatefulWidget {
     required this.onToggleFoldersFirst,
   });
 
+  static const String _foldersFirstAction = 'folders_first';
+
+  final HostPlatformBridge hostBridge;
   final VideoSort currentSort;
   final bool foldersFirst;
   final bool compact;
@@ -590,130 +624,68 @@ class _SortDropdownButton extends StatefulWidget {
   final VoidCallback onToggleFoldersFirst;
 
   @override
-  State<_SortDropdownButton> createState() => _SortDropdownButtonState();
-}
-
-class _SortDropdownButtonState extends State<_SortDropdownButton> {
-  static const String _foldersFirstAction = '__folders_first__';
-
-  @override
   Widget build(BuildContext context) {
-    final palette = widget.palette;
-    return Semantics(
-      button: true,
-      label: 'Sort by ${widget.currentSort.label}',
-      hint: 'Opens sort order menu',
-      child: PopupMenuButton<Object>(
-        key: const Key('toolbar_sort_button'),
-        tooltip: 'Sort files',
-        borderRadius: BorderRadius.circular(GlassRadii.pill),
-        onSelected: (value) {
-          if (value == _foldersFirstAction) {
-            widget.onToggleFoldersFirst();
-          } else if (value is VideoSort) {
-            widget.onSelected(value);
-          }
-        },
-        position: PopupMenuPosition.under,
-        offset: const Offset(0, GlassSpace.xsPlus),
-        itemBuilder: (context) => <PopupMenuEntry<Object>>[
-          ...VideoSort.values.map(
-            (option) => PopupMenuItem<Object>(
-              value: option,
-              height: GlassControl.height,
-              child: Row(
-                children: <Widget>[
-                  SizedBox(
-                    width: GlassControl.menuCheckColumn,
-                    child: option == widget.currentSort
-                        ? Icon(
-                            Icons.check_rounded,
-                            size: GlassControl.iconSmall,
-                            color: palette.accentText,
-                          )
-                        : null,
-                  ),
-                  Flexible(
-                    child: Text(
-                      option.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GlassText.body(
-                        weight: option == widget.currentSort
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                        color: palette.textPrimary,
-                      ),
-                    ),
-                  ),
-                ],
+    return NativeMenuTrigger(
+      key: const Key('toolbar_sort_button'),
+      hostBridge: hostBridge,
+      semanticLabel: 'Sort by ${currentSort.label}',
+      semanticHint: 'Opens sort order menu',
+      tooltip: 'Sort files',
+      items: <NativeMenuEntry>[
+        for (final option in VideoSort.values)
+          NativeMenuEntry(
+            id: 'sort:${option.apiKey}',
+            title: option.label,
+            checked: option == currentSort,
+          ),
+        const NativeMenuEntry.separator(),
+        NativeMenuEntry(
+          id: _foldersFirstAction,
+          title: 'Keep Folders First',
+          checked: foldersFirst,
+        ),
+      ],
+      onSelected: (id) {
+        if (id == _foldersFirstAction) {
+          onToggleFoldersFirst();
+          return;
+        }
+        if (!id.startsWith('sort:')) return;
+        final key = id.substring('sort:'.length);
+        final picked = VideoSort.values
+            .where((s) => s.apiKey == key)
+            .firstOrNull;
+        if (picked != null) onSelected(picked);
+      },
+      child: GlassPill(
+        focusable: false,
+        staticLabel: true,
+        child: ExcludeSemantics(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                Icons.swap_vert_rounded,
+                size: GlassControl.iconSmall,
+                color: palette.textSecondary,
               ),
-            ),
-          ),
-          const PopupMenuDivider(height: GlassSpace.sm),
-          PopupMenuItem<Object>(
-            key: const Key('toolbar_folders_first_menu_item'),
-            value: _foldersFirstAction,
-            height: GlassControl.height,
-            child: Row(
-              children: <Widget>[
-                SizedBox(
-                  width: GlassControl.menuCheckColumn,
-                  child: widget.foldersFirst
-                      ? Icon(
-                          Icons.check_rounded,
-                          size: GlassControl.iconSmall,
-                          color: palette.accentText,
-                        )
-                      : null,
-                ),
-                Flexible(
-                  child: Text(
-                    'Keep Folders First',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GlassText.body(
-                      weight: widget.foldersFirst
-                          ? FontWeight.w600
-                          : FontWeight.w400,
-                      color: palette.textPrimary,
-                    ),
+              if (!compact) ...<Widget>[
+                const SizedBox(width: GlassSpace.xsPlus),
+                Text(
+                  currentSort.label,
+                  style: GlassText.callout(
+                    weight: FontWeight.w500,
+                    color: palette.textPrimary,
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
-        child: GlassPill(
-          focusable: false,
-          staticLabel: true,
-          child: ExcludeSemantics(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(
-                  Icons.swap_vert_rounded,
-                  size: GlassControl.iconSmall,
-                  color: palette.textSecondary,
-                ),
-                if (!widget.compact) ...<Widget>[
-                  const SizedBox(width: GlassSpace.xsPlus),
-                  Text(
-                    widget.currentSort.label,
-                    style: GlassText.callout(
-                      weight: FontWeight.w500,
-                      color: palette.textPrimary,
-                    ),
-                  ),
-                ],
-                const SizedBox(width: GlassSpace.xs),
-                Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  size: GlassControl.iconSmall,
-                  color: palette.textTertiary,
-                ),
-              ],
-            ),
+              const SizedBox(width: GlassSpace.xs),
+              Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: GlassControl.iconSmall,
+                color: palette.textTertiary,
+              ),
+            ],
           ),
         ),
       ),
@@ -749,7 +721,7 @@ class _ThumbnailSizeSlider extends StatelessWidget {
             borderRadius: BorderRadius.circular(GlassRadii.pill),
             border: Border.all(
               color: palette.hairlineBorder,
-              width: GlassControl.hairlineOf(context),
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
           child: Row(
@@ -850,21 +822,11 @@ class _SyncButtonState extends State<_SyncButton>
       }
     } else if (_spinController != null) {
       _repeating = false;
-      final remaining = (1.0 - _spinController!.value).clamp(0.0, 1.0);
-      if (_ambientEnabled && remaining > 0.02 && _spinController!.isAnimating) {
-        final ms = (remaining * GlassAmbientMotion.spin.inMilliseconds)
-            .round()
-            .clamp(90, 520);
+      if (_ambientEnabled && _spinController!.isAnimating) {
         unawaited(
-          _spinController!
-              .animateTo(
-                1.0,
-                duration: Duration(milliseconds: ms),
-                curve: Curves.easeOutCubic,
-              )
-              .then((_) {
-                if (mounted && !_repeating) _spinController?.value = 0.0;
-              }),
+          finishSpin(_spinController!, GlassAmbientMotion.spin).then((_) {
+            if (mounted && !_repeating) _spinController?.value = 0.0;
+          }),
         );
       } else {
         _spinController!
@@ -887,7 +849,10 @@ class _SyncButtonState extends State<_SyncButton>
 
     Widget syncIcon = const Icon(Icons.sync_rounded);
     if (_spinController != null && _ambientEnabled) {
-      syncIcon = RotationTransition(turns: _spinController!, child: syncIcon);
+      // Its own layer: the spin must not repaint the pill on every frame.
+      syncIcon = RepaintBoundary(
+        child: RotationTransition(turns: _spinController!, child: syncIcon),
+      );
     }
 
     return GlassPill(

@@ -226,7 +226,22 @@ Future<ui.Image> _translucentBackdrop() async {
   return out;
 }
 
+TestDefaultBinaryMessenger get _messenger =>
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
 void main() {
+  // Every bridge subscribes to the accessibility channel on construction;
+  // without a host side, dispose() throws from whichever test is running.
+  const a11yChannel = EventChannel('drive_glass/accessibility');
+  setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    _messenger.setMockStreamHandler(
+      a11yChannel,
+      MockStreamHandler.inline(onListen: (_, _) {}),
+    );
+  });
+  tearDown(() => _messenger.setMockStreamHandler(a11yChannel, null));
+
   for (final (label, asset) in <(String, String)>[
     ('shaded', LiquidGlass.shadedAsset),
     ('path traced', LiquidGlass.pathTracedAsset),
@@ -601,6 +616,7 @@ void main() {
               child: LiquidGlassBackdrop(
                 radius: 12,
                 dark: true,
+                reduced: false,
                 style: LiquidGlassStyle(tint: 0.5, specularAmbient: 0.14),
                 child: SizedBox.expand(),
               ),
@@ -616,18 +632,13 @@ void main() {
       );
     });
 
-    testWidgets('Reduce Motion clears the pointer lamp and stops its frames', (
-      tester,
-    ) async {
-      await load(tester);
-      addTearDown(() {
-        GlassMotion.reduced = false;
+    testWidgets(
+      'Reduce Motion keeps the pointer lamp unlit and schedules no frames',
+      (tester) async {
+        await load(tester);
+        addTearDown(LiquidGlass.clearPointersForTest);
         LiquidGlass.clearPointersForTest();
-      });
-      GlassMotion.reduced = false;
-      LiquidGlass.clearPointersForTest();
-      await tester.pumpWidget(
-        const Directionality(
+        Widget surface({required bool reduced}) => Directionality(
           textDirection: TextDirection.ltr,
           child: Center(
             child: SizedBox(
@@ -636,40 +647,37 @@ void main() {
               child: LiquidGlassBackdrop(
                 radius: 12,
                 dark: true,
-                style: LiquidGlassStyle(tint: 0.5),
-                child: SizedBox.expand(),
+                reduced: reduced,
+                style: const LiquidGlassStyle(tint: 0.5),
+                child: const SizedBox.expand(),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pump();
-      final viewId = tester.view.viewId;
-      final at = tester.getCenter(find.byType(LiquidGlassBackdrop));
-      PointerEvent hover(Offset p) =>
-          PointerHoverEvent(viewId: viewId, position: p);
+        );
+        await tester.pumpWidget(surface(reduced: false));
+        await tester.pump();
+        final viewId = tester.view.viewId;
+        final at = tester.getCenter(find.byType(LiquidGlassBackdrop));
+        PointerEvent hover(Offset p) =>
+            PointerHoverEvent(viewId: viewId, position: p);
 
-      // Control: with motion on, a pointer over the glass lights it.
-      LiquidGlass.handlePointerForTest(hover(at));
-      expect(LiquidGlass.hasPointerForView(viewId), isTrue);
-      expect(tester.binding.hasScheduledFrame, isTrue);
-      await tester.pump();
+        // Control: with motion on, a pointer over the glass schedules a frame.
+        LiquidGlass.handlePointerForTest(hover(at));
+        expect(LiquidGlass.hasPointerForView(viewId), isTrue);
+        expect(tester.binding.hasScheduledFrame, isTrue);
+        await tester.pump();
+        LiquidGlass.clearPointersForTest();
 
-      // Reduce Motion: the lamp goes, with one frame to repaint without it.
-      GlassMotion.reduced = true;
-      LiquidGlass.handlePointerForTest(hover(at + const Offset(4, 0)));
-      expect(LiquidGlass.hasPointerForView(viewId), isFalse);
-      expect(tester.binding.hasScheduledFrame, isTrue);
-      await tester.pump();
-
-      // Then pointer motion is ignored and schedules nothing.
-      for (var dx = 0.0; dx < 20; dx += 5) {
-        LiquidGlass.handlePointerForTest(hover(at + Offset(dx, 2)));
-      }
-      expect(LiquidGlass.hasPointerForView(viewId), isFalse);
-      expect(tester.binding.hasScheduledFrame, isFalse);
-      expect(tester.takeException(), isNull);
-    });
+        // Reduce Motion: the surface ignores the pointer entirely.
+        await tester.pumpWidget(surface(reduced: true));
+        await tester.pump();
+        for (var dx = 0.0; dx < 20; dx += 5) {
+          LiquidGlass.handlePointerForTest(hover(at + Offset(dx, 2)));
+        }
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('a faded adaptive surface still paints its shadow', (
       tester,
@@ -738,16 +746,10 @@ void main() {
       }
       return null;
     });
-    const a11yChannel = EventChannel('drive_glass/accessibility');
-    messenger.setMockStreamHandler(
-      a11yChannel,
-      MockStreamHandler.inline(onListen: (_, _) {}),
-    );
     MacosHostBridge.debugForceNativePlatformViews = true;
     addTearDown(() {
       MacosHostBridge.debugForceNativePlatformViews = false;
       messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
-      messenger.setMockStreamHandler(a11yChannel, null);
     });
     final bridge = MacosHostBridge();
     addTearDown(bridge.dispose);
@@ -915,71 +917,73 @@ void main() {
       },
     );
 
-    testWidgets(
-      'VideoGridCard upgrades play pill to LiquidGlassPlayButtonBackdrop',
-      (tester) async {
-        const sampleVideo = DriveFile(
-          id: 'vid_lens_1',
-          name: 'Lens Demo.mp4',
-          parentId: 'root',
-          relPath: 'Lens Demo.mp4',
-          inMyDrive: true,
-          mimeType: 'video/mp4',
-          size: 1024 * 1024,
-          modifiedTime: '2026-01-01T00:00:00Z',
-          durationMs: 65000,
-          width: 1920,
-          height: 1080,
-          thumbStatus: 'none',
-          lastOpened: 0,
-        );
+    testWidgets('VideoGridCard paints its play pill without a backdrop lens', (
+      tester,
+    ) async {
+      const sampleVideo = DriveFile(
+        id: 'vid_lens_1',
+        name: 'Lens Demo.mp4',
+        parentId: 'root',
+        relPath: 'Lens Demo.mp4',
+        inMyDrive: true,
+        mimeType: 'video/mp4',
+        size: 1024 * 1024,
+        modifiedTime: '2026-01-01T00:00:00Z',
+        durationMs: 65000,
+        width: 1920,
+        height: 1080,
+        thumbStatus: 'none',
+        lastOpened: 0,
+      );
 
-        Widget buildCard() => MaterialApp(
-          theme: DriveGlassTheme.build(
-            brightness: Brightness.dark,
-            accentColor: const Color(0xFF0A84FF),
-          ),
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 260,
-                height: 220,
-                child: VideoGridCard(
-                  video: sampleVideo,
-                  thumbsDirPath: '/tmp',
-                  targetCardWidth: 260,
-                  selected: true,
-                  showFolderPath: false,
-                  onPlay: () {},
-                  onDownload: () {},
-                  onQuickLook: () {},
-                  onRevealInFinder: () {},
-                  onCopyPath: () {},
-                  onOpenInDriveWeb: () {},
-                  onSelect: () {},
-                ),
+      Widget buildCard() => MaterialApp(
+        theme: DriveGlassTheme.build(
+          brightness: Brightness.dark,
+          accentColor: const Color(0xFF0A84FF),
+        ),
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 260,
+              height: 220,
+              child: VideoGridCard(
+                video: sampleVideo,
+                thumbsDirPath: '/tmp',
+                targetCardWidth: 260,
+                selected: true,
+                showFolderPath: false,
+                onPlay: () {},
+                onDownload: () {},
+                onQuickLook: () {},
+                onRevealInFinder: () {},
+                onCopyPath: () {},
+                onOpenInDriveWeb: () {},
+                onSelect: () {},
               ),
             ),
           ),
-        );
+        ),
+      );
 
-        // Before shader loads: fallback gradient pill, no backdrop widget.
-        await tester.pumpWidget(buildCard());
-        await tester.pump();
-        expect(find.byType(LiquidGlassPlayButtonBackdrop), findsNothing);
+      // Before shader loads: the tokenised gradient pill.
+      await tester.pumpWidget(buildCard());
+      await tester.pump();
+      expect(find.byType(LiquidGlassPlayButtonBackdrop), findsNothing);
 
-        // Once shader loads: VideoGridCard upgrades to the custom lens shader.
-        final loading = LiquidGlass.debugUsePlayButton(
-          LiquidGlass.playButtonAsset,
-        );
-        await tester.pump();
-        await tester.runAsync(() => loading);
-        await tester.pump();
-        expect(LiquidGlass.playButtonReady.value, isTrue);
-        expect(find.byType(LiquidGlassPlayButtonBackdrop), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      },
-    );
+      // Once the shader loads, the grid card still paints the gradient: a
+      // live lens here is one extra backdrop pass per hovered card, re-taken
+      // every frame while the grid scrolls (P1-4). The lens itself stays
+      // tested for a single docked play button.
+      final loading = LiquidGlass.debugUsePlayButton(
+        LiquidGlass.playButtonAsset,
+      );
+      await tester.pump();
+      await tester.runAsync(() => loading);
+      await tester.pump();
+      expect(LiquidGlass.playButtonReady.value, isTrue);
+      expect(find.byType(LiquidGlassPlayButtonBackdrop), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

@@ -4,6 +4,9 @@ import 'dart:io';
 
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
+
+import '../../core/perf/span_probe.dart';
+
 import 'package:path/path.dart' as p;
 
 import '../../core/logging/app_logger.dart';
@@ -801,6 +804,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(_persistTabsSession());
   }
 
+  /// Moves the active tab [delta] places along the strip (-1 left, +1 right).
+  void moveActiveTab(int delta) {
+    final from = activeTabIndex;
+    if (from < 0 || delta == 0) return;
+    final to = from + delta;
+    if (to < 0 || to >= _browsers.length) return;
+    reorderTab(from, to);
+  }
+
   void reopenClosedTab() {
     if (_closedTabs.isEmpty) return;
     final restored = _closedTabs.removeLast();
@@ -827,12 +839,26 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Timer? _tabsSessionTimer;
 
-  /// Debounced: scroll ticks and every requery call this, so a burst writes
-  /// the session once. [dispose] flushes a pending write.
-  void persistTabsSessionSoon() {
+  /// The session as last written: scheduling a write for a session that has
+  /// not changed since says nothing to the disk.
+  String? _writtenTabsSession;
+
+  /// Debounced write for a session change: tab opened, closed, reordered,
+  /// navigated. [dispose] flushes a pending write.
+  void persistTabsSessionSoon() =>
+      _scheduleTabsSessionWrite(GlassAmbientMotion.tabsSessionDebounce);
+
+  /// Debounced write after a scroll. A scroll moves only the per-tab offsets,
+  /// and the pauses between one fling's throws are not places to persist, so
+  /// this waits [GlassAmbientMotion.tabsSessionSettle] instead of writing at
+  /// every pause.
+  void persistTabsSessionAfterScroll() =>
+      _scheduleTabsSessionWrite(GlassAmbientMotion.tabsSessionSettle);
+
+  void _scheduleTabsSessionWrite(Duration delay) {
     if (_disposed || _isInitializing) return;
     _tabsSessionTimer?.cancel();
-    _tabsSessionTimer = Timer(const Duration(milliseconds: 400), () {
+    _tabsSessionTimer = Timer(delay, () {
       _tabsSessionTimer = null;
       unawaited(_persistTabsSession());
     });
@@ -871,6 +897,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final safeIdx = decoded.activeTabIndex.clamp(0, _browsers.length - 1);
       activeBrowser.value = _browsers[safeIdx];
       _hasRestoredTabsSession = true;
+      // What is already stored is the baseline: restoring it must not write it
+      // back.
+      _writtenTabsSession = TabsSessionData.encode(tabs, activeTabIndex);
       for (final old in oldBrowsers) {
         old.dispose();
       }
@@ -887,15 +916,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   // replace them with defaults.
   Future<void> _persistTabsSession() async {
     if (_disposed || _isInitializing) return;
+    final span = SpanProbe.begin('persist.tabs');
     try {
       final json = TabsSessionData.encode(tabs, activeTabIndex);
+      if (json == _writtenTabsSession) return;
       await libraryService.saveTabsSessionJson(json);
+      _writtenTabsSession = json;
     } catch (e) {
       AppLogger.instance.warn(
         'GalleryController',
         'Save tabs session failed',
         e,
       );
+    } finally {
+      span?.end();
     }
   }
 
@@ -1132,6 +1166,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _persistUiPreferences() async {
     if (_disposed || _isInitializing) return;
+    final span = SpanProbe.begin('persist.uiprefs');
     try {
       await libraryService.saveUiPreferences(_uiPreferences);
     } catch (e) {
@@ -1140,6 +1175,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         'Save UI preferences failed',
         e,
       );
+    } finally {
+      span?.end();
     }
   }
 
@@ -1290,12 +1327,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _restartPrefsTimer();
   }
 
-  void setSidebarCollapsed(bool collapsed) {
+  void setSidebarCollapsed(bool collapsed, {bool persist = true}) {
     if (_sidebarCollapsed == collapsed) return;
     _sidebarCollapsed = collapsed;
-    _uiPreferences = _uiPreferences.copyWith(sidebarCollapsed: collapsed);
+    if (persist) {
+      _uiPreferences = _uiPreferences.copyWith(sidebarCollapsed: collapsed);
+      unawaited(_persistUiPreferences());
+    }
     _notify();
-    unawaited(_persistUiPreferences());
   }
 
   void toggleSidebarCollapsed() => setSidebarCollapsed(!_sidebarCollapsed);
@@ -5056,22 +5095,39 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         onAction: onAction,
       ),
     );
-    while (_toasts.length > 3) {
-      final removed = _toasts.removeAt(0);
-      _toastTimers.remove(removed.id)?.cancel();
+    // Failures stay until they are read: they are the only report of a failed
+    // trash, rename, star or tag write, and they are never evicted silently.
+    if (resolved != ToastSeverity.error) {
+      var evictable = _toasts.where((t) => !t.isError).length;
+      while (evictable > 3) {
+        final removed = _toasts.indexWhere((t) => !t.isError);
+        if (removed < 0) break;
+        _toastTimers.remove(_toasts.removeAt(removed).id)?.cancel();
+        evictable--;
+      }
+      _toastTimers[id] = Timer(
+        onAction == null
+            ? GlassAmbientMotion.toastDwell
+            : GlassAmbientMotion.toastDwellWithAction,
+        () {
+          if (_disposed) return;
+          _toastTimers.remove(id);
+          _toasts.removeWhere((t) => t.id == id);
+          if (_undoToastId == id) _undoToastId = null;
+          _publishToasts();
+        },
+      );
     }
-    _toastTimers[id] = Timer(
-      Duration(milliseconds: onAction == null ? 3400 : 6000),
-      () {
-        if (_disposed) return;
-        _toastTimers.remove(id);
-        _toasts.removeWhere((t) => t.id == id);
-        if (_undoToastId == id) _undoToastId = null;
-        _publishToasts();
-      },
-    );
     _publishToasts();
     return id;
+  }
+
+  /// Clears the persistent failure toasts — the Task panel's Issues list
+  /// asks for this when the user has read them.
+  void dismissIssues() {
+    for (final toast in _toasts.where((t) => t.isError).toList()) {
+      dismissToast(toast.id);
+    }
   }
 
   void dismissToast(int id) {

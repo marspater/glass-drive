@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/platform/glass_environment.dart';
 import '../theme/drive_glass_theme.dart';
 
 /// Custom-painted multi-facet Glass Drive Display P3 triangle prism emblem.
@@ -20,15 +21,23 @@ class DrivePrismEmblem extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: CustomPaint(painter: _DrivePrismPainter(isDark: isDark)),
+      child: CustomPaint(
+        painter: _DrivePrismPainter(
+          isDark: isDark,
+          hairline: GlassEnvironment.hairlineOf(context),
+        ),
+      ),
     );
   }
 }
 
 class _DrivePrismPainter extends CustomPainter {
-  const _DrivePrismPainter({required this.isDark});
+  const _DrivePrismPainter({required this.isDark, required this.hairline});
 
   final bool isDark;
+
+  /// One physical pixel, from the environment.
+  final double hairline;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -210,7 +219,7 @@ class _DrivePrismPainter extends CustomPainter {
       innerPath,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(GlassControl.hairline, ribbonStroke * 0.14)
+        ..strokeWidth = math.max(hairline, ribbonStroke * 0.14)
         ..color = GlassMedia.onMedia.withValues(alpha: 0.52),
     );
 
@@ -241,7 +250,7 @@ class _DrivePrismPainter extends CustomPainter {
     // Top-lit outer Display P3 specular hairline rim on the emblem squircle.
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = GlassControl.hairline
+      ..strokeWidth = hairline
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
@@ -251,7 +260,7 @@ class _DrivePrismPainter extends CustomPainter {
           GlassMedia.onMedia.withValues(alpha: 0.26),
         ],
       ).createShader(rect);
-    canvas.drawRRect(rRect.deflate(GlassControl.hairline * 0.5), borderPaint);
+    canvas.drawRRect(rRect.deflate(hairline * 0.5), borderPaint);
   }
 
   @override

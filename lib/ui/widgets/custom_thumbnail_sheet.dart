@@ -10,6 +10,7 @@ import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
 import 'thumbnail_image.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// One candidate frame shown in the 5-frame strip of [CustomThumbnailSheet].
 class ThumbnailCandidateFrame {
@@ -318,6 +319,12 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     }
   }
 
+  /// The default button: apply the chosen frame, if there is one.
+  void _submit() {
+    if (_selectedImagePath == null || _applying) return;
+    unawaited(_apply());
+  }
+
   void _selectCandidate(int index) {
     final candidate = _candidates[index];
     if (candidate.imagePath == null) {
@@ -364,7 +371,6 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
     final file = widget.file;
     final score = _score;
     final hasDuration = file.isVideo && file.durationMs > 0;
@@ -374,6 +380,9 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+        // Return is the sheet's default button: choose the frame.
+        const SingleActivator(LogicalKeyboardKey.enter): _submit,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): _submit,
       },
       child: Focus(
         autofocus: true,
@@ -382,11 +391,14 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
           explicitChildNodes: true,
           label: 'Choose thumbnail for ${file.name}',
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 580, maxHeight: 580),
+            constraints: BoxConstraints(
+              maxWidth: GlassSheet.thumbnail.width,
+              maxHeight: GlassSheet.thumbnail.height,
+            ),
             child: GlassSurface(
               key: const Key('custom_thumbnail_sheet'),
               hostBridge: widget.hostBridge,
-              variant: GlassVariant.popover,
+              variant: GlassVariant.sheet,
               elevated: true,
               child: Padding(
                 padding: const EdgeInsets.all(GlassSpace.lgPlus),
@@ -452,9 +464,9 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                   child: AspectRatio(
                                     aspectRatio: 16 / 9,
                                     child: AnimatedSwitcher(
-                                      duration: reduced
-                                          ? Duration.zero
-                                          : GlassMotion.fast,
+                                      duration: GlassEnvironment.motionOf(
+                                        context,
+                                      ).fast,
                                       child: _buildPreviewImage(palette),
                                     ),
                                   ),
@@ -462,7 +474,6 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                 final qualityCard = _buildQualityCard(
                                   palette,
                                   score,
-                                  reduced,
                                 );
                                 if (constraints.maxWidth < 440) {
                                   return Column(
@@ -478,7 +489,10 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                 return Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
-                                    SizedBox(width: 216, child: preview),
+                                    SizedBox(
+                                      width: GlassControl.thumbnailPreviewWidth,
+                                      child: preview,
+                                    ),
                                     const SizedBox(width: GlassSpace.mdPlus),
                                     Expanded(child: qualityCard),
                                   ],
@@ -635,7 +649,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                 ),
                                 border: Border.all(
                                   color: palette.hairlineBorder,
-                                  width: GlassControl.hairline,
+                                  width: GlassEnvironment.hairlineOf(context),
                                 ),
                               ),
                               child: Row(
@@ -643,7 +657,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                                   ExcludeSemantics(
                                     child: Icon(
                                       Icons.image_outlined,
-                                      size: 18,
+                                      size: GlassControl.iconRow,
                                       color: palette.textSecondary,
                                     ),
                                   ),
@@ -746,7 +760,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
           child: Center(
             child: Icon(
               Icons.broken_image_outlined,
-              size: 28,
+              size: GlassControl.iconPlaceholder,
               color: palette.textTertiary,
             ),
           ),
@@ -763,11 +777,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
     );
   }
 
-  Widget _buildQualityCard(
-    DriveGlassPalette palette,
-    double? score,
-    bool reduced,
-  ) {
+  Widget _buildQualityCard(DriveGlassPalette palette, double? score) {
     final pct = score == null ? null : (score.clamp(0.0, 1.0) * 100).round();
     final color = score == null
         ? palette.textTertiary
@@ -786,7 +796,7 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
           borderRadius: BorderRadius.circular(GlassRadii.control),
           border: Border.all(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
         child: Column(
@@ -799,16 +809,14 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
                   style: GlassText.overline(color: palette.textTertiary),
                 ),
                 const Spacer(),
-                Container(
+                GlassBadge(
+                  label: grade,
+                  color: color,
                   padding: const EdgeInsets.symmetric(
                     horizontal: GlassSpace.xsPlus,
                     vertical: GlassSpace.xxs,
                   ),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(GlassRadii.pill),
-                  ),
-                  child: Text(grade, style: GlassText.micro(color: color)),
+                  textStyle: GlassText.micro(color: color),
                 ),
               ],
             ),
@@ -824,32 +832,11 @@ class _CustomThumbnailSheetState extends State<CustomThumbnailSheet> {
             ),
             if (score != null) ...<Widget>[
               const SizedBox(height: GlassSpace.xsPlus),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(GlassRadii.pill),
-                child: SizedBox(
-                  height: 5,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      ColoredBox(color: palette.controlHoverSurface),
-                      TweenAnimationBuilder<double>(
-                        tween: Tween<double>(end: score.clamp(0.0, 1.0)),
-                        duration: reduced ? Duration.zero : GlassMotion.slow,
-                        curve: GlassMotion.standard,
-                        builder: (context, value, _) => FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: value,
-                          child: AnimatedContainer(
-                            duration: reduced
-                                ? Duration.zero
-                                : GlassMotion.base,
-                            color: color,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              GlassMeterBar(
+                value: score,
+                color: color,
+                trackColor: palette.controlHoverSurface,
+                height: 5,
               ),
             ],
             if (_reason != null && _reason!.isNotEmpty) ...<Widget>[
@@ -906,7 +893,7 @@ class _CandidateTile extends StatelessWidget {
         : (candidate.score!.clamp(0.0, 1.0) * 100).round();
     return GlassPressable(
       onTap: onTap,
-      pressScale: 0.97,
+      pressScale: GlassMotion.pressScaleIcon,
       borderRadius: GlassRadii.small,
       selected: selected,
       excludeChildSemantics: true,
@@ -915,7 +902,7 @@ class _CandidateTile extends StatelessWidget {
           '${scorePct != null ? ', quality $scorePct percent' : ''}'
           '${candidate.isBest ? ', recommended' : ''}',
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: reduced ? Duration.zero : GlassMotion.fast,
+        duration: GlassEnvironment.motionOf(context).fast,
         decoration: BoxDecoration(
           color: palette.cardInsetSurface,
           borderRadius: BorderRadius.circular(GlassRadii.small),
@@ -923,7 +910,9 @@ class _CandidateTile extends StatelessWidget {
             color: selected
                 ? palette.accent
                 : (hovered ? palette.strongHairline : palette.hairlineBorder),
-            width: selected ? GlassControl.focusedField : GlassControl.hairline,
+            width: selected
+                ? GlassControl.focusedField
+                : GlassEnvironment.hairlineOf(context),
           ),
         ),
         child: ClipRRect(
@@ -948,7 +937,7 @@ class _CandidateTile extends StatelessWidget {
                           if (syncLoaded || reduced) return child;
                           return AnimatedOpacity(
                             opacity: frame == null ? 0.0 : 1.0,
-                            duration: GlassMotion.fast,
+                            duration: GlassEnvironment.motionOf(context).fast,
                             curve: GlassMotion.standard,
                             child: child,
                           );
@@ -958,7 +947,7 @@ class _CandidateTile extends StatelessWidget {
                           child: Center(
                             child: Icon(
                               Icons.movie_outlined,
-                              size: 16,
+                              size: GlassControl.iconLarge,
                               color: palette.textTertiary,
                             ),
                           ),

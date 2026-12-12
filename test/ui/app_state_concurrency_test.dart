@@ -245,6 +245,7 @@ void main() {
       controller: c,
       onFocusSearch: () {},
       isEditingText: () => false,
+      hostBridge: host,
     );
     AppCommand paste() =>
         registry.getCommands().firstWhere((x) => x.id == 'edit.pasteFiles');

@@ -72,14 +72,22 @@ class DiagnosticsState extends ChangeNotifier {
     String? home,
   }) : _readAppLog = readAppLog ?? _readAppLogTail,
        _home = home ?? Platform.environment['HOME'] ?? '' {
-    unawaited(refreshLocal());
+    final local = refreshLocal();
+    final Future<void> remoteProbe;
     if (_c.diagnostics?.rc == null) {
+      remoteProbe = Future<void>.value();
       remote = auth = const {'status': 'not available: rc is not configured'};
     } else {
       // "Not tested" beside a working drive reads as a fault: just test.
-      unawaited(testRemote());
+      remoteProbe = testRemote();
     }
+    ready = Future.wait<void>(<Future<void>>[local, remoteProbe]);
+    unawaited(ready);
   }
+
+  /// Settles once the open-time probes (local refresh, remote test) finish,
+  /// so an export taken straight from the menu holds real values.
+  late final Future<void> ready;
 
   final GalleryController _c;
   final Future<String> Function() _readAppLog;

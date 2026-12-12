@@ -13,8 +13,6 @@ import 'package:material_ui/material_ui.dart';
 import 'fakes.dart';
 
 void main() {
-  tearDown(() => GlassMotion.reduced = false);
-
   group('HostAccessibilityScope', () {
     late ValueNotifier<HostAccessibility> host;
     late int appBuilds;
@@ -71,8 +69,8 @@ void main() {
 
       expect(MediaQuery.disableAnimationsOf(home(tester)), isTrue);
       expect(MotionScope.isReduced(home(tester)), isTrue);
-      expect(GlassMotion.reduced, isTrue);
-      expect(GlassMotion.base, Duration.zero);
+      expect(GlassEnvironment.motionOf(home(tester)).reduced, isTrue);
+      expect(GlassEnvironment.motionOf(home(tester)).base, Duration.zero);
     });
 
     testWidgets('Reduce Transparency reaches GlassEnvironment', (tester) async {

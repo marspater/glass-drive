@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drive_glass/data/drive_api_client.dart';
@@ -151,6 +152,27 @@ void _undoTests() {
   });
 }
 
+void _overlapTests() {
+  test('an undo never jumps ahead of a newer one still owed', () async {
+    expect(await (await _svc.rename('a', _xMp4)).settled, isTrue);
+    expect(await (await _svc.rename('a', _yMp4)).settled, isTrue);
+    _drive.failNext(403, reason: _refused);
+    unawaited(_svc.undo()); // y -> x: refused, kept for a retry
+    unawaited(_svc.undo()); // x -> a: must wait for that one, not jump it
+    await _settle();
+    expect(_names(), [_yMp4, _bMp4]);
+
+    await _svc.undo(); // y -> x, retried
+    await _settle();
+    expect(_names(), [_xMp4, _bMp4]);
+
+    await _svc.undo(); // x -> a
+    await _settle();
+    expect(_names(), [_aMp4, _bMp4]);
+    expect(_svc.canUndo, isFalse);
+  });
+}
+
 void _redoTests() {
   test('a partly failed redo leaves Undo for what it redid', () async {
     final r = await _svc.renameAll({'a': _xMp4, 'b': _yMp4});
@@ -221,5 +243,6 @@ void main() {
   setUp(_setUp);
   tearDown(_tearDown);
   _undoTests();
+  _overlapTests();
   _redoTests();
 }

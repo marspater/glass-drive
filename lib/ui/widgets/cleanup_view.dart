@@ -12,6 +12,7 @@ import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_toolbar.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 export 'duplicates_view.dart' show TrashConfirmItem, TrashConfirmationItem;
 
@@ -419,7 +420,7 @@ class _CleanupViewState extends State<CleanupView> {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),
@@ -614,7 +615,7 @@ class _CleanupViewState extends State<CleanupView> {
                         ExcludeSemantics(
                           child: Icon(
                             Icons.folder_outlined,
-                            size: 14,
+                            size: GlassControl.iconSmall,
                             color: palette.textTertiary,
                           ),
                         ),
@@ -862,7 +863,7 @@ class _CleanupViewState extends State<CleanupView> {
             borderRadius: BorderRadius.circular(GlassRadii.card),
             side: BorderSide(
               color: palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
         ),
@@ -904,8 +905,7 @@ class _CleanupViewState extends State<CleanupView> {
               )
             else
               for (final (i, f) in files.indexed) ...<Widget>[
-                if (i > 0)
-                  Divider(height: GlassSpace.md, color: palette.hairlineBorder),
+                if (i > 0) const GlassDivider(spacing: GlassSpace.md),
                 GlassPressable(
                   onTap: widget.onInspectFile == null
                       ? null
@@ -1009,7 +1009,7 @@ class _SuggestionCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),
@@ -1019,17 +1019,7 @@ class _SuggestionCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: accentColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(GlassRadii.control),
-                ),
-                child: ExcludeSemantics(
-                  child: Icon(icon, size: 18, color: accentColor),
-                ),
-              ),
+              GlassIconTile(icon: icon, tint: accentColor),
               const SizedBox(width: GlassSpace.md),
               Expanded(
                 child: Column(

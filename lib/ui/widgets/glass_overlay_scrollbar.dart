@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/drive_glass_theme.dart';
-import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Single sleek macOS-style overlay scrollbar with zero `Scrollbar`/`RawScrollbar`
 /// duplication.
@@ -22,7 +22,7 @@ class GlassOverlayScrollbar extends StatefulWidget {
       bottom: GlassSpace.md,
       right: GlassSpace.xs,
     ),
-    this.minThumbLength = 34.0,
+    this.minThumbLength = GlassScrollbar.minThumbLength,
   });
 
   final ScrollController controller;
@@ -169,6 +169,28 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
     widget.controller.jumpTo(target);
   }
 
+  /// Moves one viewport toward a track click, never past the ends.
+  void _pageToward(double tapY, double thumbTop, double thumbHeight) {
+    if (!widget.controller.hasClients || _maxScrollExtent <= 0.5) return;
+    final page = math.max(_viewportDimension * 0.9, 1.0);
+    final down = tapY > thumbTop + thumbHeight / 2;
+    final target = (widget.controller.offset + (down ? page : -page)).clamp(
+      0.0,
+      _maxScrollExtent,
+    );
+    if (GlassEnvironment.motionOf(context).reduced) {
+      widget.controller.jumpTo(target);
+    } else {
+      unawaited(
+        widget.controller.animateTo(
+          target,
+          duration: GlassEnvironment.motionOf(context).base,
+          curve: GlassMotion.standard,
+        ),
+      );
+    }
+  }
+
   void _handleDragEnd(DragEndDetails details) {
     setState(() => _dragging = false);
     _scheduleAutoFade();
@@ -177,7 +199,6 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
     final hasTrack = _hasTrack(_maxScrollExtent, _viewportDimension);
     final expanded = _hovered || _dragging;
 
@@ -194,7 +215,7 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
               top: widget.padding.top,
               bottom: widget.padding.bottom,
               right: widget.padding.right,
-              width: 14,
+              width: GlassScrollbar.hitStrip,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final trackHeight = constraints.maxHeight;
@@ -220,7 +241,11 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                   final thumbTop = trackScrollable * fraction;
 
                   final thumbColor = palette.textPrimary.withValues(
-                    alpha: _dragging ? 0.54 : (_hovered ? 0.40 : 0.22),
+                    alpha: _dragging
+                        ? GlassScrollbar.thumbAlphaDrag
+                        : (_hovered
+                              ? GlassScrollbar.thumbAlphaHover
+                              : GlassScrollbar.thumbAlpha),
                   );
 
                   return MouseRegion(
@@ -235,50 +260,62 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                       setState(() => _hovered = false);
                       _scheduleAutoFade();
                     },
-                    child: AnimatedOpacity(
-                      opacity: (_visible || expanded) ? 1.0 : 0.0,
-                      duration: reduced ? Duration.zero : GlassMotion.base,
-                      curve: GlassMotion.standard,
-                      child: Stack(
-                        children: <Widget>[
-                          Positioned(
-                            top: thumbTop,
-                            right: GlassSpace.xxs,
-                            height: thumbHeight,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onVerticalDragStart: _handleDragStart,
-                              onVerticalDragUpdate: (d) =>
-                                  _handleDragUpdate(d, trackScrollable),
-                              onVerticalDragEnd: _handleDragEnd,
-                              child: Center(
-                                child: AnimatedContainer(
-                                  duration: reduced
-                                      ? Duration.zero
-                                      : GlassMotion.fast,
-                                  curve: GlassMotion.standard,
-                                  width: expanded ? 8.0 : 5.5,
-                                  height: thumbHeight,
-                                  decoration: BoxDecoration(
-                                    color: thumbColor,
-                                    borderRadius: BorderRadius.circular(
-                                      GlassRadii.pill,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      // A click on the track pages toward the pointer; a press
+                      // on the thumb becomes its drag and never reaches here.
+                      onTapUp: (details) => _pageToward(
+                        details.localPosition.dy,
+                        thumbTop,
+                        thumbHeight,
+                      ),
+                      child: AnimatedOpacity(
+                        opacity: (_visible || expanded) ? 1.0 : 0.0,
+                        duration: GlassEnvironment.motionOf(context).base,
+                        curve: GlassMotion.standard,
+                        child: Stack(
+                          children: <Widget>[
+                            Positioned(
+                              top: thumbTop,
+                              right: GlassSpace.xxs,
+                              height: thumbHeight,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onVerticalDragStart: _handleDragStart,
+                                onVerticalDragUpdate: (d) =>
+                                    _handleDragUpdate(d, trackScrollable),
+                                onVerticalDragEnd: _handleDragEnd,
+                                child: Center(
+                                  child: AnimatedContainer(
+                                    duration: GlassEnvironment.motionOf(context)
+                                        .fast,
+                                    curve: GlassMotion.standard,
+                                    width: expanded
+                                        ? GlassScrollbar.thumbWidthExpanded
+                                        : GlassScrollbar.thumbWidth,
+                                    height: thumbHeight,
+                                    decoration: BoxDecoration(
+                                      color: thumbColor,
+                                      borderRadius: BorderRadius.circular(
+                                        GlassRadii.pill,
+                                      ),
+                                      border: expanded
+                                          ? Border.all(
+                                              color: palette.textPrimary
+                                                  .withValues(alpha: 0.2),
+                                              width:
+                                                  GlassEnvironment.hairlineOf(
+                                                    context,
+                                                  ),
+                                            )
+                                          : null,
                                     ),
-                                    border: expanded
-                                        ? Border.all(
-                                            color: palette.textPrimary
-                                                .withValues(alpha: 0.2),
-                                            width: GlassControl.hairlineOf(
-                                              context,
-                                            ),
-                                          )
-                                        : null,
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   );

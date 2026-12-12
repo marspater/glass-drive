@@ -309,7 +309,7 @@ void main() {
     expect(tester.getSize(hover), tester.getSize(find.byKey(const Key('s0'))));
   });
 
-  testWidgets('a modal ramps its backdrop blur outside any fading layer', (
+  testWidgets('a modal keeps one backdrop filter and no fading layer', (
     tester,
   ) async {
     Widget at(Widget? modal) =>
@@ -324,7 +324,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       seen.add('${tester.widget<BackdropFilter>(blur).filter}');
     }
-    expect(seen.length, greaterThan(3), reason: 'the blur grows per frame');
+    expect(
+      seen.length,
+      1,
+      reason: 'a per-frame sigma allocates a backdrop layer every frame',
+    );
     expect(
       find.ancestor(
         of: blur,
@@ -334,6 +338,7 @@ void main() {
         ),
       ),
       findsNothing,
+      reason: 'a blur inside a fading layer sees nothing and pops in late',
     );
     await tester.pumpAndSettle();
   });
@@ -350,7 +355,7 @@ void main() {
     await tester.pumpWidget(at(modal));
     await tester.pumpAndSettle();
     await tester.pumpWidget(at(null));
-    await tester.pump(GlassMotion.base ~/ 2);
+    await tester.pump(GlassMotion.baseDuration ~/ 2);
     final scale = tester
         .widget<Transform>(
           find
@@ -553,7 +558,6 @@ void main() {
   testWidgets('Reduce Motion mid-run settles switch, highlight and modal', (
     tester,
   ) async {
-    addTearDown(() => GlassMotion.reduced = false);
     Widget at({required bool on, required bool reduced, Widget? modal}) =>
         motionHost(
           SizedBox(
@@ -585,17 +589,18 @@ void main() {
       onDismiss: () {},
       child: const SizedBox(key: Key('m'), width: 50, height: 50),
     );
+    // The host publishes the dialog's opacity as a fade scope its glass
+    // surfaces read; the dialog itself is never wrapped in an opacity layer.
     double modalOpacity() => tester
-        .widget<FadeTransition>(
+        .widget<GlassFadeScope>(
           find
               .ancestor(
                 of: find.byKey(const Key('m')),
-                matching: find.byType(FadeTransition),
+                matching: find.byType(GlassFadeScope),
               )
               .first,
         )
-        .opacity
-        .value;
+        .content;
 
     await tester.pumpWidget(at(on: false, reduced: false));
     await tester.pumpWidget(at(on: true, reduced: false, modal: modal));

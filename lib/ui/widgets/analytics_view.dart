@@ -9,6 +9,7 @@ import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_toolbar.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Quota summary shown in both [AnalyticsView] and the sidebar footer meter.
 class StorageQuotaInfo {
@@ -213,11 +214,14 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   ),
                   const SizedBox(height: GlassSpace.lg),
                   if (widget.isLoading && data == null)
-                    _buildLoadingSkeleton(palette)
+                    _buildLoadingSkeleton(
+                      palette,
+                      GlassEnvironment.hairlineOf(context),
+                    )
                   else if (data == null)
                     _buildEmpty(palette)
                   else ...<Widget>[
-                    _buildQuotaSummaryCard(palette, data, reduced),
+                    _buildQuotaSummaryCard(palette, data),
                     const SizedBox(height: GlassSpace.md),
                     _buildCategoryBreakdownCard(palette, data, reduced),
                     const SizedBox(height: GlassSpace.md),
@@ -265,7 +269,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                               data.topFolders.isNotEmpty;
                           final resCard = data.resolutionTiers.isEmpty
                               ? null
-                              : _buildResolutionCard(palette, data, reduced);
+                              : _buildResolutionCard(palette, data);
                           final foldersCard = data.topFolders.isEmpty
                               ? null
                               : _buildTopFoldersCard(palette, data);
@@ -301,7 +305,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
     );
   }
 
-  Widget _buildLoadingSkeleton(DriveGlassPalette palette) {
+  Widget _buildLoadingSkeleton(DriveGlassPalette palette, double hairline) {
     Widget cardSkeleton({required double height}) => Container(
       height: height,
       padding: const EdgeInsets.all(GlassSpace.lg),
@@ -309,10 +313,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
         color: palette.cardSurface,
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(GlassRadii.card),
-          side: BorderSide(
-            color: palette.hairlineBorder,
-            width: GlassControl.hairline,
-          ),
+          side: BorderSide(color: palette.hairlineBorder, width: hairline),
         ),
       ),
       child: Column(
@@ -439,7 +440,6 @@ class _AnalyticsViewState extends State<AnalyticsView> {
   Widget _buildQuotaSummaryCard(
     DriveGlassPalette palette,
     StorageAnalyticsData data,
-    bool reduced,
   ) {
     final quota = data.quota;
     final used = quota?.usedBytes ?? data.totalIndexedBytes;
@@ -517,34 +517,11 @@ class _AnalyticsViewState extends State<AnalyticsView> {
             ),
             if (limit > 0) ...<Widget>[
               const SizedBox(height: GlassSpace.md),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(GlassRadii.pill),
-                child: SizedBox(
-                  height: 10,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      ColoredBox(color: palette.controlSurface),
-                      TweenAnimationBuilder<double>(
-                        tween: Tween<double>(end: quota!.usedFraction),
-                        duration: reduced ? Duration.zero : GlassMotion.slow,
-                        curve: GlassMotion.standard,
-                        builder: (_, factor, _) => FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: factor,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: barColor,
-                              borderRadius: BorderRadius.circular(
-                                GlassRadii.pill,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              GlassMeterBar(
+                value: quota!.usedFraction,
+                color: barColor,
+                trackColor: palette.controlSurface,
+                height: 10,
               ),
             ],
           ],
@@ -582,7 +559,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
               height: 16,
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(begin: reduced ? 1.0 : 0.0, end: 1.0),
-                duration: reduced ? Duration.zero : GlassMotion.slow,
+                duration: GlassEnvironment.motionOf(context).slow,
                 curve: GlassMotion.standard,
                 builder: (_, reveal, _) => CustomPaint(
                   painter: _CategoryStackedBarPainter(
@@ -639,6 +616,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   : CustomPaint(
                       painter: _MonthlyBarChartPainter(
                         points: points,
+                        hairline: GlassEnvironment.hairlineOf(context),
                         barColor: palette.accent,
                         gridColor: palette.hairlineBorder,
                         labelColor: palette.textTertiary,
@@ -696,6 +674,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   : CustomPaint(
                       painter: _SnapshotTrendPainter(
                         points: points,
+                        hairline: GlassEnvironment.hairlineOf(context),
                         lineColor: palette.statusGreen,
                         gridColor: palette.hairlineBorder,
                         labelColor: palette.textTertiary,
@@ -722,7 +701,6 @@ class _AnalyticsViewState extends State<AnalyticsView> {
   Widget _buildResolutionCard(
     DriveGlassPalette palette,
     StorageAnalyticsData data,
-    bool reduced,
   ) {
     final total = data.resolutionTiers.fold<int>(0, (s, t) => s + t.bytes);
     return _AnalyticsCard(
@@ -750,37 +728,15 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                 ),
                 const SizedBox(width: GlassSpace.xs),
                 Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(GlassRadii.pill),
-                    child: SizedBox(
-                      height: 6,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: <Widget>[
-                          ColoredBox(color: palette.controlSurface),
-                          TweenAnimationBuilder<double>(
-                            tween: Tween<double>(
-                              end: total <= 0
-                                  ? 0.0
-                                  : (tier.bytes / total).clamp(0.0, 1.0),
-                            ),
-                            duration: reduced
-                                ? Duration.zero
-                                : GlassMotion.slow,
-                            curve: GlassMotion.standard,
-                            builder: (_, factor, _) => FractionallySizedBox(
-                              alignment: Alignment.centerLeft,
-                              widthFactor: factor,
-                              child: ColoredBox(
-                                color: tier.label == '4K'
-                                    ? palette.badge4kGold
-                                    : palette.accent,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                  child: GlassMeterBar(
+                    value: total <= 0
+                        ? 0.0
+                        : (tier.bytes / total).clamp(0.0, 1.0),
+                    color: tier.label == '4K'
+                        ? palette.badge4kGold
+                        : palette.accent,
+                    trackColor: palette.controlSurface,
+                    height: 6,
                   ),
                 ),
                 const SizedBox(width: GlassSpace.smPlus),
@@ -831,7 +787,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                     ExcludeSemantics(
                       child: Icon(
                         Icons.folder_outlined,
-                        size: 15,
+                        size: GlassControl.iconBody,
                         color: palette.accentText,
                       ),
                     ),
@@ -905,7 +861,7 @@ class _AnalyticsCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),
@@ -956,12 +912,9 @@ class _CategoryRow extends StatelessWidget {
     return Row(
       children: <Widget>[
         Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(GlassSpace.xs),
-          ),
+          width: GlassControl.dot,
+          height: GlassControl.dot,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: GlassSpace.sm),
         Expanded(
@@ -1063,6 +1016,7 @@ class _CategoryStackedBarPainter extends CustomPainter {
 class _MonthlyBarChartPainter extends CustomPainter {
   const _MonthlyBarChartPainter({
     required this.points,
+    required this.hairline,
     required this.barColor,
     required this.gridColor,
     required this.labelColor,
@@ -1070,6 +1024,9 @@ class _MonthlyBarChartPainter extends CustomPainter {
   });
 
   final List<AnalyticsMonthlyPoint> points;
+
+  /// One physical pixel, from the environment.
+  final double hairline;
   final Color barColor;
   final Color gridColor;
   final Color labelColor;
@@ -1089,7 +1046,7 @@ class _MonthlyBarChartPainter extends CustomPainter {
 
     final gridPaint = Paint()
       ..color = gridColor
-      ..strokeWidth = GlassControl.hairline;
+      ..strokeWidth = hairline;
     for (var i = 0; i <= 2; i++) {
       final y = topPad + (chartHeight * i / 2);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
@@ -1148,6 +1105,7 @@ class _MonthlyBarChartPainter extends CustomPainter {
 class _SnapshotTrendPainter extends CustomPainter {
   const _SnapshotTrendPainter({
     required this.points,
+    required this.hairline,
     required this.lineColor,
     required this.gridColor,
     required this.labelColor,
@@ -1155,6 +1113,9 @@ class _SnapshotTrendPainter extends CustomPainter {
   });
 
   final List<DailySnapshotPoint> points;
+
+  /// One physical pixel, from the environment.
+  final double hairline;
   final Color lineColor;
   final Color gridColor;
   final Color labelColor;
@@ -1181,7 +1142,7 @@ class _SnapshotTrendPainter extends CustomPainter {
 
     final gridPaint = Paint()
       ..color = gridColor
-      ..strokeWidth = GlassControl.hairline;
+      ..strokeWidth = hairline;
     for (var i = 0; i <= 2; i++) {
       final y = topPad + (chartHeight * i / 2);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);

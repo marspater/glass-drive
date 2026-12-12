@@ -51,6 +51,21 @@ class MacosHostBridge implements HostPlatformBridge {
               );
             },
           );
+      _windowChromeSub = _windowStateEventChannel
+          .receiveBroadcastStream()
+          .map(WindowChromeState.fromMap)
+          .listen(
+            (WindowChromeState state) {
+              _windowChromeNotifier.value = state;
+            },
+            onError: (Object error) {
+              AppLogger.instance.warn(
+                'MacosHostBridge',
+                'window_state stream error',
+                error.toString(),
+              );
+            },
+          );
     }
   }
 
@@ -82,15 +97,21 @@ class MacosHostBridge implements HostPlatformBridge {
   static const EventChannel _accessibilityEventChannel = EventChannel(
     'drive_glass/accessibility',
   );
+  static const EventChannel _windowStateEventChannel = EventChannel(
+    'drive_glass/window_state',
+  );
   static const String _glassViewType = 'drive_glass/glass_surface';
 
   final StreamController<DroppedFilesEvent> _droppedFilesEventController =
       StreamController<DroppedFilesEvent>.broadcast();
   final ValueNotifier<bool> _windowActiveNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<WindowChromeState> _windowChromeNotifier =
+      ValueNotifier<WindowChromeState>(WindowChromeState.unknown);
   StreamSubscription<bool>? _windowActiveSub;
   final ValueNotifier<HostAccessibility> _accessibilityNotifier =
       ValueNotifier<HostAccessibility>(HostAccessibility.none);
   StreamSubscription<Object?>? _accessibilitySub;
+  StreamSubscription<WindowChromeState>? _windowChromeSub;
   Stream<int>? _accentColorStream;
   Stream<P3ColorData>? _accentColorP3Stream;
   Stream<bool>? _windowActiveStream;
@@ -100,6 +121,9 @@ class MacosHostBridge implements HostPlatformBridge {
     _windowActiveSub = null;
     await _accessibilitySub?.cancel();
     _accessibilitySub = null;
+    await _windowChromeSub?.cancel();
+    _windowChromeSub = null;
+    _windowChromeNotifier.dispose();
     await _droppedFilesEventController.close();
     _windowActiveNotifier.dispose();
     _accessibilityNotifier.dispose();
@@ -403,6 +427,52 @@ class MacosHostBridge implements HostPlatformBridge {
 
   @override
   ValueListenable<bool> get windowActive => _windowActiveNotifier;
+
+  @override
+  ValueListenable<WindowChromeState> get windowChrome => _windowChromeNotifier;
+
+  @override
+  Future<void> arrangeWindow(WindowArrangement arrangement) async {
+    if (!_useNativePlatformViews) return;
+    try {
+      await _methodChannel.invokeMethod<void>(
+        'arrangeWindow',
+        <String, dynamic>{'arrangement': arrangement.bridgeName},
+      );
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
+
+  @override
+  Future<void> zoomWindow() async {
+    if (!_useNativePlatformViews) return;
+    await _invokeWindowCommand('zoomWindow');
+  }
+
+  @override
+  Future<void> toggleWindowFullScreen() async {
+    if (!_useNativePlatformViews) return;
+    await _invokeWindowCommand('toggleWindowFullScreen');
+  }
+
+  @override
+  Future<void> performTitlebarDoubleClick() async {
+    if (!_useNativePlatformViews) return;
+    await _invokeWindowCommand('performTitlebarDoubleClick');
+  }
+
+  Future<void> _invokeWindowCommand(String method) async {
+    try {
+      await _methodChannel.invokeMethod<void>(method);
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
 
   @override
   Stream<bool> get windowActiveChanges {
@@ -866,6 +936,7 @@ class MacosHostBridge implements HostPlatformBridge {
         brightness: resolvedBrightness,
         elevated: elevated,
         highContrast: highContrast,
+        hairline: GlassEnvironment.hairlineOf(context),
       );
       final reduceTransparency = GlassEnvironment.reduceTransparencyOf(context);
       if (!_useNativePlatformViews) {
@@ -878,13 +949,15 @@ class MacosHostBridge implements HostPlatformBridge {
       }
 
       final double cornerRadius = borderRadius.topLeft.x;
+      // One corner for every renderer: the superellipse is the silhouette
+      // whether the native material, the frost or the shader paints it, so the
+      // `LiquidGlass.ready` flip no longer changes the curve. The optical
+      // shader's SDF is a rounded rectangle; at the same radius its boundary
+      // encloses the superellipse (they meet on the 45 degree corner diagonal
+      // and the superellipse is inside elsewhere), so the shader never sees a
+      // face outside its own shape and the visible corner stays the
+      // superellipse.
       final ShapeBorder squircle = RoundedSuperellipseBorder(
-        borderRadius: borderRadius,
-      );
-      // The optical SDF and shadow use rounded
-      // rectangles: where the shader is the glass, clip to that geometry.
-      // The native fallback keeps the superellipse.
-      final ShapeBorder opticalShape = RoundedRectangleBorder(
         borderRadius: borderRadius,
       );
       // Reduce Transparency paints the tint at full opacity with the spec
@@ -925,6 +998,10 @@ class MacosHostBridge implements HostPlatformBridge {
         creationParamsCodec: const StandardMessageCodec(),
       );
 
+      // The content layer (sheets, inspectors) is frost only: no shader, no
+      // Apple material, no refraction under long text.
+      final bool frostOnly = !spec.shaderEligible;
+
       // Sidebar sits over the desktop backdrop where AppKit's NSGlassEffectView
       // refracts behind-window content directly (in Light or High Contrast
       // mode, add a clean frosted wash so text remains crisp).
@@ -940,7 +1017,8 @@ class MacosHostBridge implements HostPlatformBridge {
         if (reduceTransparency) {
           foreground = DecoratedBox(decoration: fill);
         }
-      } else if (reduceTransparency ||
+      } else if (frostOnly ||
+          reduceTransparency ||
           variant != GlassVariant.sidebar ||
           !isDark ||
           highContrast) {
@@ -957,7 +1035,8 @@ class MacosHostBridge implements HostPlatformBridge {
         // The sidebar keeps its wash: what shows through it is the desktop
         // behind the window, which a backdrop filter cannot sample.
         foreground =
-            reduceTransparency ||
+            frostOnly ||
+                reduceTransparency ||
                 _perfNoFrost ||
                 variant == GlassVariant.sidebar
             ? frost
@@ -969,6 +1048,7 @@ class MacosHostBridge implements HostPlatformBridge {
                     : LiquidGlassBackdrop(
                         radius: cornerRadius,
                         dark: isDark,
+                        reduced: GlassEnvironment.motionOf(context).reduced,
                         style: LiquidGlassStyle(
                           tint: spec.tintOpacity,
                           tintColor: spec.tintColor,
@@ -993,21 +1073,22 @@ class MacosHostBridge implements HostPlatformBridge {
       final bool shaderIsGlass =
           !reduceTransparency &&
           child != null &&
+          spec.shaderEligible &&
           variant != GlassVariant.sidebar &&
           !_perfNoFrost;
       final Widget surface = ValueListenableBuilder<bool>(
         valueListenable: LiquidGlass.ready,
         builder: (context, ready, _) => ClipPath(
-          clipper: ShapeBorderClipper(
-            shape: ready && shaderIsGlass ? opticalShape : squircle,
-          ),
+          clipper: ShapeBorderClipper(shape: squircle),
           child: Stack(
             fit: StackFit.passthrough,
             children: <Widget>[
               // Kept in the same slot in both modes: the opaque path has no
               // AppKit material behind it, and shifting the content would
               // remount it.
-              if (!reduceTransparency && !(ready && shaderIsGlass))
+              if (!reduceTransparency &&
+                  !frostOnly &&
+                  !(ready && shaderIsGlass))
                 Positioned.fill(child: nativeGlass)
               else
                 const SizedBox.shrink(),

@@ -136,7 +136,7 @@ void main() {
         } else if (i is PlatformMenuItemGroup) {
           final hit = find0(i.members);
           if (hit != null) return hit;
-        } else if (i.label == label) {
+        } else if (i.label.replaceFirst(RegExp('^(✓|\u2007) '), '') == label) {
           return i;
         }
       }
@@ -246,16 +246,18 @@ void main() {
     expect(c.selectedIds, <String>['vid_root_4k']);
   });
 
-  testWidgets('S-13: Cmd+A selects folders too when only files are selected', (
-    tester,
-  ) async {
+  testWidgets('S-13: Cmd+A selects folders too and stays put; Shift+Cmd+A '
+      'deselects', (tester) async {
     await pumpShell(tester);
     c.selectItem('vid_root_4k');
     c.selectItem('vid_root_portrait', toggle: true);
     await tester.pumpAndSettle();
     await key(tester, LogicalKeyboardKey.keyA, meta: true);
     expect(c.selection.length, 4);
+    // Finder's Select All is idempotent: a second press keeps everything.
     await key(tester, LogicalKeyboardKey.keyA, meta: true);
+    expect(c.selection.length, 4);
+    await key(tester, LogicalKeyboardKey.keyA, meta: true, shift: true);
     expect(c.selection.isEmpty, isTrue);
   });
 
@@ -268,6 +270,7 @@ void main() {
       onFocusSearch: () {},
       isEditingText: () => false,
       onOpenBulkRename: () {},
+      hostBridge: host,
     );
     AppCommand command(String id) =>
         registry.getCommands().firstWhere((x) => x.id == id);
@@ -681,8 +684,6 @@ void main() {
   });
 
   group('toast exit', () {
-    tearDown(() => GlassMotion.reduced = false);
-
     Finder dismiss(int id) => find.byKey(Key('toast_dismiss_$id'));
 
     testWidgets('a dismissed toast fades out, taking no input, then goes', (
