@@ -636,6 +636,7 @@ void main() {
           controller: controller,
           onFocusSearch: () {},
           isEditingText: () => false,
+          hostBridge: host,
         );
 
         final initialMenus = registry.getPlatformMenus();

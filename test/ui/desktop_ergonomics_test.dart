@@ -254,6 +254,7 @@ void main() {
       unawaited(c.initialize());
       final registry = CommandRegistry(
         controller: c,
+        hostBridge: host,
         onFocusSearch: () {},
         isEditingText: () => false,
       );

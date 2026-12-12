@@ -146,6 +146,83 @@ final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
   }
 }
 
+/// Reports what the Window menu items have to know: whether the window is in
+/// full screen, zoomed between its own size and the visible frame, or sitting in
+/// a fill or tile.
+final class WindowStateStreamHandler: NSObject, FlutterStreamHandler {
+  private weak var window: NSWindow?
+  private var eventSink: FlutterEventSink?
+  private var observers: [NSObjectProtocol] = []
+
+  init(window: NSWindow?) {
+    self.window = window
+    super.init()
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    removeObservers()
+    self.eventSink = events
+    let center = NotificationCenter.default
+    observers = [
+      MainFlutterWindow.windowStateDidChange,
+      NSWindow.didResizeNotification,
+      NSWindow.didMoveNotification,
+      NSWindow.didEndLiveResizeNotification,
+    ].map { name in
+      center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.emit()
+        }
+      }
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.emit()
+    }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    dispose()
+    return nil
+  }
+
+  func dispose() {
+    removeObservers()
+    eventSink = nil
+  }
+
+  private func emit() {
+    let state = self.state()
+    eventSink?(state.dictionary)
+  }
+
+  private func state() -> WindowStateSnapshot {
+    guard let window else {
+      return WindowStateSnapshot(arrangement: nil, isZoomed: false, isFullScreen: false)
+    }
+    if let glassWindow = window as? MainFlutterWindow {
+      return glassWindow.windowState
+    }
+    return WindowStateSnapshot(
+      arrangement: nil,
+      isZoomed: false,
+      isFullScreen: window.styleMask.contains(.fullScreen)
+    )
+  }
+
+  private func removeObservers() {
+    let center = NotificationCenter.default
+    for observer in observers {
+      center.removeObserver(observer)
+    }
+    observers.removeAll()
+  }
+
+  deinit {
+    dispose()
+  }
+}
+
 final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
   private let useDisplayP3: Bool
   private var eventSink: FlutterEventSink?
@@ -621,6 +698,7 @@ final class HostBridgePlugin: NSObject {
   static let accentP3EventChannelName = "drive_glass/accent_color_p3"
   static let windowActiveEventChannelName = "drive_glass/window_active"
   static let accessibilityEventChannelName = "drive_glass/accessibility"
+  static let windowStateEventChannelName = "drive_glass/window_state"
   static let glassViewType = "drive_glass/glass_surface"
 
   private weak var window: NSWindow?
@@ -630,6 +708,8 @@ final class HostBridgePlugin: NSObject {
   private let windowActiveEventChannel: FlutterEventChannel
   private let accessibilityEventChannel: FlutterEventChannel
   private let accessibilityStreamHandler = AccessibilityDisplayStreamHandler()
+  private let windowStateEventChannel: FlutterEventChannel
+  private let windowStateStreamHandler: WindowStateStreamHandler
   private let accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
   private let accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
   private let windowActiveStreamHandler: WindowActiveStreamHandler
@@ -669,7 +749,12 @@ final class HostBridgePlugin: NSObject {
       name: Self.accessibilityEventChannelName,
       binaryMessenger: registrar.messenger
     )
+    self.windowStateEventChannel = FlutterEventChannel(
+      name: Self.windowStateEventChannelName,
+      binaryMessenger: registrar.messenger
+    )
     self.windowActiveStreamHandler = WindowActiveStreamHandler(window: window)
+    self.windowStateStreamHandler = WindowStateStreamHandler(window: window)
     super.init()
 
     registrar.register(DriveGlassSurfaceFactory(), withId: Self.glassViewType)
@@ -677,6 +762,7 @@ final class HostBridgePlugin: NSObject {
     accentP3EventChannel.setStreamHandler(accentP3StreamHandler)
     windowActiveEventChannel.setStreamHandler(windowActiveStreamHandler)
     accessibilityEventChannel.setStreamHandler(accessibilityStreamHandler)
+    windowStateEventChannel.setStreamHandler(windowStateStreamHandler)
     methodChannel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
     }
@@ -698,10 +784,12 @@ final class HostBridgePlugin: NSObject {
     accentP3EventChannel.setStreamHandler(nil)
     windowActiveEventChannel.setStreamHandler(nil)
     accessibilityEventChannel.setStreamHandler(nil)
+    windowStateEventChannel.setStreamHandler(nil)
     accentStreamHandler.dispose()
     accentP3StreamHandler.dispose()
     windowActiveStreamHandler.dispose()
     accessibilityStreamHandler.dispose()
+    windowStateStreamHandler.dispose()
     quickLookController.updatePreviewURLs([], initialIndex: 0)
     if QLPreviewPanel.sharedPreviewPanelExists(),
        let panel = QLPreviewPanel.shared() {
@@ -1159,6 +1247,40 @@ final class HostBridgePlugin: NSObject {
     case "isWindowActive":
       DispatchQueue.main.async { [weak self] in
         result(self?.window?.isKeyWindow ?? true)
+      }
+
+    case "getWindowState":
+      DispatchQueue.main.async { [weak self] in
+        result((self?.window as? MainFlutterWindow)?.windowState.dictionary ?? [:])
+      }
+
+    case "arrangeWindow":
+      let raw = (call.arguments as? [String: Any])?["arrangement"] as? String
+      guard let raw, let arrangement = WindowArrangement(rawValue: raw) else {
+        result(FlutterError(code: "INVALID_ARGS", message: "Unknown window arrangement", details: raw))
+        return
+      }
+      DispatchQueue.main.async { [weak self] in
+        (self?.window as? MainFlutterWindow)?.arrange(arrangement)
+        result(nil)
+      }
+
+    case "zoomWindow":
+      DispatchQueue.main.async { [weak self] in
+        (self?.window as? MainFlutterWindow)?.zoomWindow()
+        result(nil)
+      }
+
+    case "toggleWindowFullScreen":
+      DispatchQueue.main.async { [weak self] in
+        (self?.window as? MainFlutterWindow)?.toggleWindowFullScreen()
+        result(nil)
+      }
+
+    case "performTitlebarDoubleClick":
+      DispatchQueue.main.async { [weak self] in
+        (self?.window as? MainFlutterWindow)?.performTitlebarDoubleClick()
+        result(nil)
       }
 
     case "closeWindow":
