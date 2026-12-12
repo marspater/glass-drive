@@ -683,6 +683,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   });
 
   void newTab({FileQuery? initialQuery}) {
+    // The saved session replaces every tab once it loads.
+    if (_isInitializing) return;
     final queryToUse =
         initialQuery ??
         FileQuery(
@@ -765,6 +767,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> closeWindow() => hostBridge.closeWindow();
 
   void duplicateTab(int index) {
+    // The saved session replaces every tab once it loads.
+    if (_isInitializing) return;
     if (index < 0 || index >= _browsers.length) return;
     final source = _browsers[index];
     final copy = source.cloneWithId(_allocateTabId());
@@ -781,6 +785,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void selectTab(int index) {
+    // The saved session replaces every tab once it loads.
+    if (_isInitializing) return;
     if (index < 0 || index >= _browsers.length || index == activeTabIndex) {
       return;
     }
@@ -814,6 +820,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void reopenClosedTab() {
+    // The saved session replaces every tab once it loads.
+    if (_isInitializing) return;
     if (_closedTabs.isEmpty) return;
     final restored = _closedTabs.removeLast();
     final created = BrowserState(
@@ -3221,25 +3229,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> copyVideoPath(DriveFile video) async {
-    String text;
-    if (video.inMyDrive) {
-      final resolved = await libraryService.resolveLocalFilePath(video.relPath);
-      if (resolved != null && resolved.isNotEmpty) {
-        text = resolved;
+    try {
+      String text;
+      if (video.inMyDrive) {
+        final resolved = await libraryService.resolveLocalFilePath(
+          video.relPath,
+        );
+        if (resolved != null && resolved.isNotEmpty) {
+          text = resolved;
+        } else {
+          final mountRoot = libraryService.mountDirPath.endsWith('/')
+              ? libraryService.mountDirPath.substring(
+                  0,
+                  libraryService.mountDirPath.length - 1,
+                )
+              : libraryService.mountDirPath;
+          text = '$mountRoot/${video.relPath}';
+        }
       } else {
-        final mountRoot = libraryService.mountDirPath.endsWith('/')
-            ? libraryService.mountDirPath.substring(
-                0,
-                libraryService.mountDirPath.length - 1,
-              )
-            : libraryService.mountDirPath;
-        text = '$mountRoot/${video.relPath}';
+        text = video.driveWebUrl;
       }
-    } else {
-      text = video.driveWebUrl;
+      await hostBridge.copyToClipboard(text);
+      showToast('Copied path to clipboard');
+    } catch (e) {
+      if (!_disposed) showToast('Could not copy path.', isError: true);
     }
-    await hostBridge.copyToClipboard(text);
-    showToast('Copied path to clipboard');
   }
 
   Future<void> openInDriveWeb(DriveFile video) async {

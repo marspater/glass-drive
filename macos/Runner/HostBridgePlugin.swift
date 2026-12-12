@@ -1234,16 +1234,6 @@ final class HostBridgePlugin: NSObject {
         }
       }
 
-    case "isWindowActive":
-      DispatchQueue.main.async { [weak self] in
-        result(self?.window?.isKeyWindow ?? true)
-      }
-
-    case "getWindowState":
-      DispatchQueue.main.async { [weak self] in
-        result((self?.window as? MainFlutterWindow)?.windowState.dictionary ?? [:])
-      }
-
     case "arrangeWindow":
       let raw = (call.arguments as? [String: Any])?["arrangement"] as? String
       guard let raw, let arrangement = WindowArrangement(rawValue: raw) else {

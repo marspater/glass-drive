@@ -73,3 +73,6 @@ service-account*.json
 
 # SonarScanner working dir
 .scannerwork/
+
+# Golden test failure output
+test/goldens/failures/

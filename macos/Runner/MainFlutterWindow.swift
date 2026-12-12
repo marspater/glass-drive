@@ -241,12 +241,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     guard !styleMask.contains(.fullScreen) else { return }
     guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return }
     if WindowGeometry.isFilled(frame, in: visible) {
-      let previous = restoreFrame ?? NSRect(
-        x: visible.midX - Self.defaultWindowSize.width / 2,
-        y: visible.midY - Self.defaultWindowSize.height / 2,
-        width: Self.defaultWindowSize.width,
-        height: Self.defaultWindowSize.height
-      )
+      let previous = restoreFrame ?? WindowGeometry.defaultFrame(visible: visible, minimum: minSize)
       restoreFrame = nil
       arrangement = nil
       apply(previous, animate: true)

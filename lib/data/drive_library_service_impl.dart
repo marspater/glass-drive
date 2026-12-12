@@ -363,7 +363,11 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         fetchThumbnails: taskCentre == null,
         onStatus: _emitSyncStatus,
         onIsolateSpawned: (isolate) {
-          _activeSyncIsolate = isolate;
+          if (_disposed) {
+            isolate.kill(priority: Isolate.immediate);
+          } else {
+            _activeSyncIsolate = isolate;
+          }
         },
       );
     } catch (e, st) {
