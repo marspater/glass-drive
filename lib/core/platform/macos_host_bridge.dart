@@ -1009,7 +1009,10 @@ class MacosHostBridge implements HostPlatformBridge {
       // Impeller canvas, so layer an Impeller BackdropFilter frost underneath.
       // Reduce Transparency needs a wash even over the desktop: there is no
       // material behind it to carry the tint.
-      Widget? foreground;
+      // The content goes in as it is unless a wash replaces it: the dark
+      // sidebar over the desktop material has neither, so its widgets must
+      // still be painted or the panel comes up empty.
+      Widget? foreground = child;
       if (child == null) {
         if (reduceTransparency) {
           foreground = DecoratedBox(decoration: fill);
