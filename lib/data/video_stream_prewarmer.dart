@@ -129,7 +129,7 @@ const int imagePrewarmMaxBytes = 32 * 1024 * 1024;
 
 /// What a selection warms: the whole picture, the video head/tail, or only the
 /// parent directory listing (non-media, or a picture over the cap).
-enum _PrewarmKind { video, image, directory }
+enum PrewarmKind { video, image, directory }
 
 /// Lists the parent folder of [relPath] so rclone's cold directory lookups are
 /// cached before the file is opened. Runs in the isolate. Returns whether the
@@ -186,6 +186,21 @@ PrewarmOutcome prewarmImagePathSync(
   }
 }
 
+/// One prewarm pass: lists the parent folder, then warms [relPath] as [kind].
+/// Runs in the isolate.
+PrewarmOutcome prewarmSync(String mountDir, String relPath, PrewarmKind kind) {
+  final listed = warmParentDirSync(mountDir, relPath);
+  return switch (kind) {
+    PrewarmKind.video => prewarmVideoPathSync(mountDir, relPath),
+    PrewarmKind.image => prewarmImagePathSync(mountDir, relPath),
+    PrewarmKind.directory => (
+      warmed: listed,
+      layout: MediaBoxLayout.unknown,
+      bytesRead: 0,
+    ),
+  };
+}
+
 /// Debounced, single-flight, isolate-backed VFS cache prewarmer for selected
 /// mounted videos and pictures.
 ///
@@ -214,7 +229,7 @@ class VideoStreamPrewarmer {
            enabledOverride ?? !Platform.environment.containsKey('FLUTTER_TEST'),
        _runner = runnerOverride == null
            ? _defaultRunner
-           : ((mountDir, relPath, kind) => kind == _PrewarmKind.directory
+           : ((mountDir, relPath, kind) => kind == PrewarmKind.directory
                  ? Future<PrewarmOutcome>.value((
                      warmed: false,
                      layout: MediaBoxLayout.unknown,
@@ -229,7 +244,7 @@ class VideoStreamPrewarmer {
   final Future<PrewarmOutcome> Function(
     String mountDir,
     String relPath,
-    _PrewarmKind kind,
+    PrewarmKind kind,
   )
   _runner;
 
@@ -238,24 +253,13 @@ class VideoStreamPrewarmer {
   int _cacheGeneration = 0;
   bool _inFlight = false;
   bool _disposed = false;
-  ({String key, String mountDir, String relPath, _PrewarmKind kind})? _pending;
+  ({String key, String mountDir, String relPath, PrewarmKind kind})? _pending;
 
   static Future<PrewarmOutcome> _defaultRunner(
     String mountDir,
     String relPath,
-    _PrewarmKind kind,
-  ) => Isolate.run(() {
-    final listed = warmParentDirSync(mountDir, relPath);
-    return switch (kind) {
-      _PrewarmKind.video => prewarmVideoPathSync(mountDir, relPath),
-      _PrewarmKind.image => prewarmImagePathSync(mountDir, relPath),
-      _PrewarmKind.directory => (
-        warmed: listed,
-        layout: MediaBoxLayout.unknown,
-        bytesRead: 0,
-      ),
-    };
-  });
+    PrewarmKind kind,
+  ) => Isolate.run(() => prewarmSync(mountDir, relPath, kind));
 
   /// Schedules a debounced background prewarm for [video] on [mountDir].
   /// Calling again replaces any unstarted timer; rapid arrowing causes zero
@@ -273,10 +277,10 @@ class VideoStreamPrewarmer {
     if (_warmedKeys.contains(key)) return;
 
     final kind = video.isVideo
-        ? _PrewarmKind.video
+        ? PrewarmKind.video
         : (video.isImage && video.size <= imagePrewarmMaxBytes
-              ? _PrewarmKind.image
-              : _PrewarmKind.directory);
+              ? PrewarmKind.image
+              : PrewarmKind.directory);
     _debounceTimer = Timer(debounce, () {
       if (_disposed) return;
       _enqueue(
@@ -308,7 +312,7 @@ class VideoStreamPrewarmer {
     required String key,
     required String mountDir,
     required String relPath,
-    required _PrewarmKind kind,
+    required PrewarmKind kind,
   }) {
     if (_warmedKeys.contains(key)) return;
     if (_inFlight) {
@@ -323,7 +327,7 @@ class VideoStreamPrewarmer {
     required String key,
     required String mountDir,
     required String relPath,
-    required _PrewarmKind kind,
+    required PrewarmKind kind,
   }) async {
     _inFlight = true;
     final gen = _cacheGeneration;

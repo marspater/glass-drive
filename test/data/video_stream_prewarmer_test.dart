@@ -466,5 +466,43 @@ void main() {
       expect(warmParentDirSync(dir.path, 'a.png'), isTrue);
       expect(warmParentDirSync(dir.path, 'gone/a.png'), isFalse);
     });
+
+    test('warmParentDirSync reports a folder it cannot list', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_dir_');
+      final sub = Directory('${dir.path}/locked')..createSync();
+      File('${sub.path}/a.png').writeAsBytesSync(Uint8List(1));
+      // Search but no read: the file resolves, the listing fails.
+      await Process.run('chmod', ['311', sub.path]);
+      addTearDown(() async {
+        await Process.run('chmod', ['755', sub.path]);
+        await dir.delete(recursive: true);
+      });
+      expect(warmParentDirSync(dir.path, 'locked/a.png'), isFalse);
+    });
+
+    test('prewarmSync warms by kind', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_kind_');
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/a.png').writeAsBytes(Uint8List(3000));
+      await File('${dir.path}/b.mp4').writeAsBytes(Uint8List(100));
+      await File('${dir.path}/c.pdf').writeAsBytes(Uint8List(1));
+
+      final image = prewarmSync(dir.path, 'a.png', PrewarmKind.image);
+      expect(image.warmed, isTrue);
+      expect(image.bytesRead, 3000);
+
+      final video = prewarmSync(dir.path, 'b.mp4', PrewarmKind.video);
+      expect(video.warmed, isTrue);
+      expect(video.bytesRead, 100);
+
+      expect(
+        prewarmSync(dir.path, 'c.pdf', PrewarmKind.directory).warmed,
+        isTrue,
+      );
+      expect(
+        prewarmSync(dir.path, 'gone/c.pdf', PrewarmKind.directory).warmed,
+        isFalse,
+      );
+    });
   });
 }

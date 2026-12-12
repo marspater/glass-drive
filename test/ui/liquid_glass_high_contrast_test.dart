@@ -10,23 +10,7 @@ void main() {
   testWidgets('shader glass keeps the spec border in high contrast only', (
     tester,
   ) async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-          SystemChannels.platform_views,
-          (call) async => null,
-        );
-    MacosHostBridge.debugForceNativePlatformViews = true;
-    addTearDown(() {
-      MacosHostBridge.debugForceNativePlatformViews = false;
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform_views, null);
-      LiquidGlass.ready.value = false;
-    });
-    final loading = LiquidGlass.debugUse(LiquidGlass.shadedAsset);
-    await tester.pump();
-    await tester.runAsync(() => loading);
-    final bridge = MacosHostBridge();
-    addTearDown(bridge.dispose);
+    final bridge = await _shaderGlassBridge(tester);
 
     for (final highContrast in <bool>[true, false]) {
       await tester.pumpWidget(
@@ -84,23 +68,7 @@ void main() {
   });
 
   testWidgets('a contrast change keeps the content mounted', (tester) async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-          SystemChannels.platform_views,
-          (call) async => null,
-        );
-    MacosHostBridge.debugForceNativePlatformViews = true;
-    addTearDown(() {
-      MacosHostBridge.debugForceNativePlatformViews = false;
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform_views, null);
-      LiquidGlass.ready.value = false;
-    });
-    final loading = LiquidGlass.debugUse(LiquidGlass.shadedAsset);
-    await tester.pump();
-    await tester.runAsync(() => loading);
-    final bridge = MacosHostBridge();
-    addTearDown(bridge.dispose);
+    final bridge = await _shaderGlassBridge(tester);
 
     Future<State> pumpWith(bool highContrast) async {
       await tester.pumpWidget(
@@ -132,6 +100,28 @@ void main() {
     expect(await pumpWith(false), same(before));
     expect(tester.takeException(), isNull);
   });
+}
+
+/// A host bridge whose glass is the loaded shader, torn down with the test.
+Future<MacosHostBridge> _shaderGlassBridge(WidgetTester tester) async {
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (call) async => null,
+      );
+  MacosHostBridge.debugForceNativePlatformViews = true;
+  addTearDown(() {
+    MacosHostBridge.debugForceNativePlatformViews = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform_views, null);
+    LiquidGlass.ready.value = false;
+  });
+  final loading = LiquidGlass.debugUse(LiquidGlass.shadedAsset);
+  await tester.pump();
+  await tester.runAsync(() => loading);
+  final bridge = MacosHostBridge();
+  addTearDown(bridge.dispose);
+  return bridge;
 }
 
 class _Probe extends StatefulWidget {
