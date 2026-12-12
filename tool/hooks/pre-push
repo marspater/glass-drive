@@ -7,26 +7,65 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 # repo, reports 0.0.0-unknown, rebuilds its tool and fails version solving.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
 
-# A linked worktree's push exports GIT_DIR, and the Flutter tool reads it as its
-# own repository, so it reports version 0.0.0-unknown and the pubspec SDK
-# constraint fails. The gates run against the working tree, not that env.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+# pubspec pins the Flutter release the tests are written against, and the SDK on
+# PATH may be older. Prefer a binary that satisfies the pin, so a push never
+# ends in a solver trace; when none does, say which one to use and stop.
+PINNED_FLUTTER="${HOME}/flutter-3.50.3/bin/flutter"
+min_flutter=$(sed -n '/^[[:space:]]*flutter:/p' pubspec.yaml |
+  grep -Eo '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
 
-echo "pre-push: dart format"
-if ! dart format --output=none --set-exit-if-changed lib test tool; then
-  echo "pre-push: dart format found unformatted files, push aborted. Run: dart format lib test tool, or bypass with: git push --no-verify" >&2
+# True when version $1 is at least version $2.
+at_least() {
+  awk -v v="$1" -v m="$2" 'BEGIN {
+    split(v, a, "[.-]"); split(m, b, "[.-]");
+    for (i = 1; i <= 3; i++) {
+      if (a[i] + 0 > b[i] + 0) exit 0;
+      if (a[i] + 0 < b[i] + 0) exit 1;
+    }
+    exit 0;
+  }'
+}
+
+# The release a Flutter binary reports, or nothing.
+flutter_version() {
+  "$1" --version 2>/dev/null | awk '/^Flutter /{print $2; exit}'
+}
+
+FLUTTER=flutter
+if [ -n "$min_flutter" ]; then
+  have=$(flutter_version flutter)
+  if [ -z "$have" ] || ! at_least "$have" "$min_flutter"; then
+    pinned=$(flutter_version "$PINNED_FLUTTER")
+    if [ -n "$pinned" ] && at_least "$pinned" "$min_flutter"; then
+      FLUTTER="$PINNED_FLUTTER"
+    else
+      echo "pre-push: flutter ${have:-not found} on PATH does not satisfy pubspec's Flutter >=${min_flutter}; the pinned SDK is ${PINNED_FLUTTER}. Run the gate with it, then push again:" >&2
+      echo "  PATH=\"${PINNED_FLUTTER%/bin/flutter}/bin:\$PATH\" git push" >&2
+      exit 1
+    fi
+  fi
+fi
+
+case "$FLUTTER" in
+  */*) DART="$(dirname "$FLUTTER")/dart" ;;
+  *) DART=dart ;;
+esac
+
+echo "pre-push: dart format ($("$DART" --version 2>&1 | head -1) via $FLUTTER)"
+if ! "$DART" format --output=none --set-exit-if-changed lib test tool; then
+  echo "pre-push: dart format found unformatted files, push aborted. Run: $DART format lib test tool, or bypass with: git push --no-verify" >&2
   exit 1
 fi
 
 echo "pre-push: flutter analyze"
-if ! flutter analyze; then
+if ! "$FLUTTER" analyze; then
   echo "pre-push: flutter analyze failed, push aborted. Fix the issues, or bypass with: git push --no-verify" >&2
   exit 1
 fi
 
 echo "pre-push: flutter test"
 # The e2e file runs only its offline guard self-check without GLASS_DRIVE_E2E.
-if ! env -u GLASS_DRIVE_E2E -u E2E_MODE flutter test test tool/drive_e2e/drive_e2e_test.dart tool/perf/frame_stats_test.dart; then
+if ! env -u GLASS_DRIVE_E2E -u E2E_MODE "$FLUTTER" test test tool/drive_e2e/drive_e2e_test.dart tool/perf/frame_stats_test.dart; then
   echo "pre-push: flutter test failed, push aborted. Fix the tests, or bypass with: git push --no-verify" >&2
   exit 1
 fi

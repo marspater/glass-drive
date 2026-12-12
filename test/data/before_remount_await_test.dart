@@ -60,8 +60,13 @@ void main() {
           await gate.future;
         },
       );
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-      expect(entered, isTrue);
+      // Wait for the pause itself, not for a fixed slice of wall clock: under
+      // a full suite the apply path can take longer than any such slice.
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (!entered && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(entered, isTrue, reason: 'the pause was never entered');
       expect(marker.existsSync(), isFalse, reason: 'still waiting on the stop');
 
       gate.complete();

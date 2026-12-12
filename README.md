@@ -14,11 +14,17 @@ Google Drive's power, macOS Liquid Glass craft.
 
 ## Build and run
 
+`pubspec.yaml` requires Flutter 3.50.3 or newer, and the SDK on `PATH` may be older. The pinned SDK lives at `~/flutter-3.50.3`; put it first for every command in this repo:
+
 ```sh
+export PATH="$HOME/flutter-3.50.3/bin:$PATH"   # or prefix each command below
+
 flutter pub get
 flutter run -d macos        # debug run
 flutter build macos         # release build
 ```
+
+Without it, `pub get`, `flutter analyze` and the pre-push gate fail version solving rather than running.
 
 ## Tests
 
@@ -28,7 +34,7 @@ flutter analyze
 flutter test
 ```
 
-A local pre-push gate runs all three before every push. It lives in `tool/hooks/pre-push`. Enable it once per clone (a symlink, so a global `core.hooksPath` that chains to `.git/hooks` keeps working):
+A local pre-push gate runs all three before every push. It lives in `tool/hooks/pre-push`, and it picks up the pinned SDK itself when the `flutter` on `PATH` is older than `pubspec.yaml` requires. Enable it once per clone (a symlink, so a global `core.hooksPath` that chains to `.git/hooks` keeps working):
 
 ```sh
 ln -sf ../../tool/hooks/pre-push .git/hooks/pre-push
