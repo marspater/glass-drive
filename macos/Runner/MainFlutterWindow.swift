@@ -5,7 +5,6 @@ import Quartz
 
 final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   private var hostBridgePlugin: HostBridgePlugin?
-  private var didApplyInitialFrame = false
   private(set) var lastLeftMouseEvent: NSEvent?
   private var titlebarFrameObserver: NSObjectProtocol?
   private var isInFullScreenTransition = false
@@ -93,6 +92,24 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     self.toolbarStyle = .unifiedCompact
 
     self.contentViewController = flutterViewController
+    let visibleFrames = NSScreen.screens.map(\.visibleFrame)
+    // A frame that is exactly the old default was never a user choice; treat
+    // it as absent so an existing install picks up the wider default once.
+    let restoredFrame = Self.storedWindowFrame().flatMap {
+      Self.isLegacyDefaultSize($0.size) ? nil : $0
+    }
+    if let restored = restoredFrame, isFrameSane(restored) {
+      self.setFrame(
+        Self.clampedWindowFrame(
+          restored,
+          visibleFrames: visibleFrames,
+          minSize: self.minSize
+        ),
+        display: true
+      )
+    } else {
+      self.setFrame(initialWindowFrame(current: self.frame), display: true)
+    }
     self.delegate = self
 
     RegisterGeneratedPlugins(registry: flutterViewController)
