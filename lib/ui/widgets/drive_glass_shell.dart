@@ -904,7 +904,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       c.detailsPinned;
 
   /// Below this window width a docked panel would leave the grid one column.
-  static const double _dockDetailsMinWidth = 1200;
+  static const double _dockDetailsMinWidth = GlassWindow.panelDockMinWidth;
 
   /// Jointly clamps sidebar width against available window width so sidebar +
   /// preview panel never starve the main workspace on narrow windows.
@@ -955,6 +955,15 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   bool _detailsReserveSpace(BuildContext context, GalleryController c) =>
       _detailsPinned(c) &&
       MediaQuery.sizeOf(context).width >= _dockDetailsMinWidth;
+
+  /// The preview panel, docked or floating: the same widget either way.
+  Widget _previewPanel(BuildContext context, GalleryController controller) =>
+      PreviewPanel(
+        controller: controller,
+        hostBridge: widget.hostBridge,
+        onOpenBulkRename: _openBulkRenameDialog,
+        maxWidth: _previewMaxWidth(context, controller),
+      );
 
   /// The File / Folder details panel, or null.
   Widget? _detailsPanel(GalleryController c, DriveGlassPalette palette) {
@@ -1675,6 +1684,12 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         ? 0.0
         : math.min(controller.sidebarWidth, sidebarMaxW);
     final windowWidth = MediaQuery.sizeOf(context).width;
+    // A docked preview at the minimum window leaves the grid under one card,
+    // so below the dock threshold it floats over the grid instead.
+    final previewDocked =
+        controller.previewPanelOpen &&
+        controller.activeSection == WorkspaceSection.browser &&
+        windowWidth >= GlassWindow.panelDockMinWidth;
     if (controller.searchPopoverOpen) {
       _scheduleSearchPopoverClamp(withFollowUp: true);
     }
@@ -2058,6 +2073,23 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                           ),
                                     ),
                                   ),
+                                  if (controller.previewPanelOpen &&
+                                      controller.activeSection ==
+                                          WorkspaceSection.browser &&
+                                      !previewDocked)
+                                    Positioned(
+                                      key: const Key('preview_panel_overlay'),
+                                      top: topChromeHeight + GlassSpace.xl,
+                                      right: GlassSpace.windowInset,
+                                      bottom: GlassSpace.windowInset,
+                                      child: FocusTraversalOrder(
+                                        order: const NumericFocusOrder(4.5),
+                                        child: _previewPanel(
+                                          context,
+                                          controller,
+                                        ),
+                                      ),
+                                    ),
                                   Positioned(
                                     left: GlassSpace.lg,
                                     right: details == null
@@ -2105,21 +2137,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                 ],
                               ),
                             ),
-                            if (controller.previewPanelOpen &&
-                                controller.activeSection ==
-                                    WorkspaceSection.browser)
+                            if (previewDocked)
                               // Never shown with the details panel (order 4).
                               FocusTraversalOrder(
                                 order: const NumericFocusOrder(4.5),
-                                child: PreviewPanel(
-                                  controller: controller,
-                                  hostBridge: widget.hostBridge,
-                                  onOpenBulkRename: _openBulkRenameDialog,
-                                  maxWidth: _previewMaxWidth(
-                                    context,
-                                    controller,
-                                  ),
-                                ),
+                                child: _previewPanel(context, controller),
                               ),
                           ],
                         ),

@@ -465,6 +465,40 @@ abstract final class GlassSheet {
   static const double shortListMaxHeight = 200;
 }
 
+/// Window and chrome breakpoints. Each one names the width at which the shell
+/// changes how it arranges itself, so narrow windows degrade by rule instead of
+/// by truncation.
+abstract final class GlassWindow {
+  /// The smallest window the app allows (843x525, Mars's floor).
+  static const double minimumWidth = 843;
+  static const double minimumHeight = 525;
+
+  /// Below this the preview and details panels float over the grid instead of
+  /// taking a column of their own: docking them at the minimum width leaves
+  /// the grid ~290 pt, below one card.
+  static const double panelDockMinWidth = 1200;
+
+  /// Below this the sidebar collapses itself while a side panel is open, so
+  /// the grid keeps a card column instead of losing both.
+  static const double sidebarAutoCollapseWidth = 1000;
+
+  /// Toolbar ladder, measured on the toolbar's own content width.
+  static const double toolbarNarrowWidth = 540;
+  static const double toolbarHistoryWidth = 600;
+  static const double toolbarUltraCompactWidth = 740;
+  static const double toolbarCompactWidth = 960;
+  static const double toolbarTightWidth = 1140;
+  static const double toolbarRecursiveLabelWidth = 1240;
+  static const double toolbarFoldersFirstLabelWidth = 1280;
+
+  /// Narrowest the search field itself may get before the capsule drops its
+  /// leading glyph, so a query never renders into a 9 pt sliver.
+  static const double searchFieldMinWidth = 56;
+
+  /// How many tab pills fit before the strip stops shrinking them.
+  static const double tabStripMinTabWidth = 96;
+}
+
 /// Command palette metrics.
 abstract final class GlassPalette {
   /// Height of one result row, and the extent the list scrolls by.

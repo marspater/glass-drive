@@ -80,12 +80,17 @@ class GlassToolbar extends StatelessWidget {
                     builder: (context, constraints) {
                       // Upload, New Folder and the view toggle need room: labels go first.
                       final maxWidth = constraints.maxWidth;
-                      final compact = maxWidth < 960;
-                      final ultraCompact = maxWidth < 740;
-                      final narrow = maxWidth < 540;
-                      final tightDesktop = maxWidth < 1140;
-                      final showRecursiveLabel = maxWidth >= 1240;
-                      final showFoldersFirstLabel = maxWidth >= 1280;
+                      final compact =
+                          maxWidth < GlassWindow.toolbarCompactWidth;
+                      final ultraCompact =
+                          maxWidth < GlassWindow.toolbarUltraCompactWidth;
+                      final narrow = maxWidth < GlassWindow.toolbarNarrowWidth;
+                      final tightDesktop =
+                          maxWidth < GlassWindow.toolbarTightWidth;
+                      final showRecursiveLabel =
+                          maxWidth >= GlassWindow.toolbarRecursiveLabelWidth;
+                      final showFoldersFirstLabel =
+                          maxWidth >= GlassWindow.toolbarFoldersFirstLabelWidth;
                       final gap = ultraCompact
                           ? GlassSpace.xs
                           : (tightDesktop ? GlassSpace.xsPlus : GlassSpace.sm);
@@ -131,7 +136,8 @@ class GlassToolbar extends StatelessWidget {
                             onTap: controller.toggleSidebarCollapsed,
                           ),
                           SizedBox(width: gap),
-                          if (maxWidth >= 600) ...<Widget>[
+                          if (maxWidth >=
+                              GlassWindow.toolbarHistoryWidth) ...<Widget>[
                             GlassPill(
                               key: const Key('toolbar_back_button'),
                               icon: Icons.chevron_left_rounded,
@@ -229,7 +235,8 @@ class GlassToolbar extends StatelessWidget {
                                   controller.toggleFoldersFirst,
                             ),
                           ],
-                          if (maxWidth >= 540) ...<Widget>[
+                          if (maxWidth >=
+                              GlassWindow.toolbarNarrowWidth) ...<Widget>[
                             SizedBox(width: gap),
                             ValueListenableBuilder<double>(
                               valueListenable: controller.browser.cardMinWidth,
@@ -468,16 +475,25 @@ class _SearchPillState extends State<_SearchPill> {
             final innerWidth = innerConstraints.maxWidth;
             final showFullShortcut = innerWidth >= 166;
             final showCompactShortcut = !showFullShortcut && innerWidth >= 96;
+            // Keep the field itself usable: in a narrow capsule the magnifier
+            // yields before the query renders into a sliver.
+            final showLeadingIcon =
+                innerWidth - _iconSize - GlassSpace.xsPlus >=
+                GlassWindow.searchFieldMinWidth;
             return Row(
               children: <Widget>[
-                ExcludeSemantics(
-                  child: Icon(
-                    Icons.search_rounded,
-                    size: _iconSize,
-                    color: focused ? palette.accentText : palette.textSecondary,
+                if (showLeadingIcon) ...<Widget>[
+                  ExcludeSemantics(
+                    child: Icon(
+                      Icons.search_rounded,
+                      size: _iconSize,
+                      color: focused
+                          ? palette.accentText
+                          : palette.textSecondary,
+                    ),
                   ),
-                ),
-                const SizedBox(width: GlassSpace.xsPlus),
+                  const SizedBox(width: GlassSpace.xsPlus),
+                ],
                 Expanded(
                   child: Semantics(
                     textField: true,
