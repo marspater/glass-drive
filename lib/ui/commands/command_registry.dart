@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/smart_folder_rules.dart';
+import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../utils/formatters.dart';
 import '../../core/models/drive_models.dart';
@@ -120,13 +121,17 @@ class CommandMenuState {
     required this.canUndoBulkRename,
     required this.selectedSmartFolderId,
     required this.smartFolderSignature,
+    required this.windowChrome,
   });
 
   // Without an UploadService a paste still relinks or copies into the mount.
   static bool _pasteAllowed(GalleryController controller) =>
       controller.uploads == null || controller.uploadRefusal == null;
 
-  factory CommandMenuState.fromController(GalleryController controller) {
+  factory CommandMenuState.fromController(
+    GalleryController controller, {
+    WindowChromeState windowChrome = WindowChromeState.unknown,
+  }) {
     final inBrowser = controller.activeSection == WorkspaceSection.browser;
     final selected = inBrowser ? controller.selectedVideo : null;
     final selection = controller.selection;
@@ -183,6 +188,7 @@ class CommandMenuState {
       canUndoBulkRename: controller.canUndoBulkRename,
       selectedSmartFolderId: controller.selectedSmartFolderId,
       smartFolderSignature: sfSig,
+      windowChrome: windowChrome,
     );
   }
 
@@ -227,6 +233,9 @@ class CommandMenuState {
   final int? selectedSmartFolderId;
   final String smartFolderSignature;
 
+  /// What the native window is doing; the Window menu's titles follow it.
+  final WindowChromeState windowChrome;
+
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
@@ -266,7 +275,8 @@ class CommandMenuState {
         other.canReopenClosedTab == canReopenClosedTab &&
         other.canUndoBulkRename == canUndoBulkRename &&
         other.selectedSmartFolderId == selectedSmartFolderId &&
-        other.smartFolderSignature == smartFolderSignature;
+        other.smartFolderSignature == smartFolderSignature &&
+        other.windowChrome == windowChrome;
   }
 
   @override
@@ -307,6 +317,7 @@ class CommandMenuState {
     canUndoBulkRename,
     selectedSmartFolderId,
     smartFolderSignature,
+    windowChrome,
   ]);
 }
 
@@ -345,11 +356,15 @@ class CommandRegistry {
     this.onOpenNewSmartFolder,
     this.isShortcutBlocked,
     this.isModalOpen,
+    required this.hostBridge,
   });
 
   final GalleryController controller;
   final VoidCallback onFocusSearch;
   final bool Function() isEditingText;
+
+  /// Where the window commands go, and the window state their titles follow.
+  final HostPlatformBridge hostBridge;
 
   /// Whether the shortcut of the command with this id must fall through
   /// (a text field or modal has the keyboard); checked per key event.
@@ -411,7 +426,10 @@ class CommandRegistry {
   }
 
   void _ensureFresh() {
-    final nextState = CommandMenuState.fromController(controller);
+    final nextState = CommandMenuState.fromController(
+      controller,
+      windowChrome: hostBridge.windowChrome.value,
+    );
     if (_cachedState == nextState && _cachedMenus.isNotEmpty) {
       return;
     }
@@ -1063,6 +1081,66 @@ class CommandRegistry {
         execute: _triggerSync,
       ),
 
+      // Window arrangement: the same set the green button's menu offers.
+      AppCommand(
+        id: 'window.zoom',
+        label: 'Zoom',
+        category: CommandCategory.window,
+        keywords: const <String>['zoom', 'maximise', 'maximize', 'grow', 'fit'],
+        execute: () => unawaited(hostBridge.zoomWindow()),
+      ),
+      AppCommand(
+        id: 'window.fill',
+        label: 'Fill',
+        category: CommandCategory.window,
+        keywords: const <String>['fill', 'screen', 'expand', 'zoom'],
+        execute: () =>
+            unawaited(hostBridge.arrangeWindow(WindowArrangement.fill)),
+      ),
+      AppCommand(
+        id: 'window.tileLeft',
+        label: 'Tile Window to Left of Screen',
+        category: CommandCategory.window,
+        keywords: const <String>['tile', 'left', 'half', 'split', 'arrange'],
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.arrowLeft,
+          meta: true,
+          control: true,
+        ),
+        shortcutLabel: '⌃⌘←',
+        execute: () =>
+            unawaited(hostBridge.arrangeWindow(WindowArrangement.tileLeft)),
+      ),
+      AppCommand(
+        id: 'window.tileRight',
+        label: 'Tile Window to Right of Screen',
+        category: CommandCategory.window,
+        keywords: const <String>['tile', 'right', 'half', 'split', 'arrange'],
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.arrowRight,
+          meta: true,
+          control: true,
+        ),
+        shortcutLabel: '⌃⌘→',
+        execute: () =>
+            unawaited(hostBridge.arrangeWindow(WindowArrangement.tileRight)),
+      ),
+      AppCommand(
+        id: 'window.toggleFullScreen',
+        label: state.windowChrome.isFullScreen
+            ? 'Exit Full Screen'
+            : 'Enter Full Screen',
+        category: CommandCategory.window,
+        keywords: const <String>['full screen', 'fullscreen', 'immersive'],
+        shortcut: const SingleActivator(
+          LogicalKeyboardKey.keyF,
+          meta: true,
+          control: true,
+        ),
+        shortcutLabel: '⌃⌘F',
+        execute: () => unawaited(hostBridge.toggleWindowFullScreen()),
+      ),
+
       // Window / Tabs
       AppCommand(
         id: 'window.newTab',
@@ -1166,9 +1244,8 @@ class CommandRegistry {
     ]);
     final windowItems = _providedItems(const <PlatformProvidedMenuItemType>[
       PlatformProvidedMenuItemType.minimizeWindow,
-      PlatformProvidedMenuItemType.zoomWindow,
-      PlatformProvidedMenuItemType.toggleFullScreen,
     ]);
+    final windowChrome = state.windowChrome;
 
     return <PlatformMenu>[
       PlatformMenu(
@@ -1676,6 +1753,67 @@ class CommandRegistry {
         menus: <PlatformMenuItem>[
           if (windowItems.isNotEmpty)
             PlatformMenuItemGroup(members: windowItems),
+          // Zoom and Fill: the bordered window filling the screen, not the
+          // borderless full screen takeover below.
+          PlatformMenuItemGroup(
+            members: <PlatformMenuItem>[
+              PlatformMenuItem(
+                label: 'Zoom',
+                onSelected: _m(() => unawaited(hostBridge.zoomWindow())),
+              ),
+              PlatformMenuItem(
+                label: 'Fill',
+                onSelected: _m(
+                  () => unawaited(
+                    hostBridge.arrangeWindow(WindowArrangement.fill),
+                  ),
+                ),
+              ),
+              PlatformMenuItem(
+                label: 'Tile Window to Left of Screen',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.arrowLeft,
+                  meta: true,
+                  control: true,
+                ),
+                onSelected: _m(
+                  () => unawaited(
+                    hostBridge.arrangeWindow(WindowArrangement.tileLeft),
+                  ),
+                ),
+              ),
+              PlatformMenuItem(
+                label: 'Tile Window to Right of Screen',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.arrowRight,
+                  meta: true,
+                  control: true,
+                ),
+                onSelected: _m(
+                  () => unawaited(
+                    hostBridge.arrangeWindow(WindowArrangement.tileRight),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          PlatformMenuItemGroup(
+            members: <PlatformMenuItem>[
+              PlatformMenuItem(
+                label: windowChrome.isFullScreen
+                    ? 'Exit Full Screen'
+                    : 'Enter Full Screen',
+                shortcut: const SingleActivator(
+                  LogicalKeyboardKey.keyF,
+                  meta: true,
+                  control: true,
+                ),
+                onSelected: _m(
+                  () => unawaited(hostBridge.toggleWindowFullScreen()),
+                ),
+              ),
+            ],
+          ),
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(

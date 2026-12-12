@@ -268,6 +268,7 @@ void main() {
       onFocusSearch: () {},
       isEditingText: () => false,
       onOpenBulkRename: () {},
+      hostBridge: host,
     );
     AppCommand command(String id) =>
         registry.getCommands().firstWhere((x) => x.id == id);
