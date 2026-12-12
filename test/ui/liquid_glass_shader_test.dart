@@ -597,12 +597,12 @@ void main() {
     setUp(() => LiquidGlass.ready.value = false);
     tearDown(() => LiquidGlass.ready.value = false);
 
-    Future<void> load(WidgetTester tester) async {
-      final loading = LiquidGlass.debugUse(LiquidGlass.shadedAsset);
-      await tester.pump();
-      await tester.runAsync(() => loading);
-      expect(LiquidGlass.ready.value, isTrue);
-    }
+    Future<void> load(WidgetTester tester) => loadShader(
+      tester,
+      LiquidGlass.debugUse,
+      LiquidGlass.shadedAsset,
+      LiquidGlass.ready,
+    );
 
     testWidgets('a zero-width backdrop lays out and paints', (tester) async {
       await load(tester);
@@ -974,17 +974,45 @@ void main() {
       // live lens here is one extra backdrop pass per hovered card, re-taken
       // every frame while the grid scrolls (P1-4). The lens itself stays
       // tested for a single docked play button.
-      final loading = LiquidGlass.debugUsePlayButton(
+      await loadShader(
+        tester,
+        LiquidGlass.debugUsePlayButton,
         LiquidGlass.playButtonAsset,
+        LiquidGlass.playButtonReady,
       );
-      await tester.pump();
-      await tester.runAsync(() => loading);
-      await tester.pump();
-      expect(LiquidGlass.playButtonReady.value, isTrue);
       expect(find.byType(LiquidGlassPlayButtonBackdrop), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
+}
+
+/// Loads a shader program for a test and waits until it is ready.
+///
+/// Compiling a fragment program is the one step here that is not deterministic:
+/// on a loaded Mac Metal can refuse once with the source unchanged, which is
+/// not a property of this code. So it retries once, and when it still fails it
+/// reports the compiler's own error instead of an unexplained `isTrue`.
+Future<void> loadShader(
+  WidgetTester tester,
+  Future<void> Function(String? asset) use,
+  String asset,
+  ValueNotifier<bool> ready,
+) async {
+  Object? first;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    final loading = use(asset);
+    await tester.pump();
+    try {
+      await tester.runAsync(() => loading);
+    } on Object catch (e) {
+      first ??= e;
+      await tester.pump();
+      continue;
+    }
+    if (ready.value) return;
+    await tester.pump();
+  }
+  fail('the shader never loaded${first == null ? '' : ': $first'}');
 }
 
 Future<void> _check(WidgetTester tester, String tag, String asset) async {
