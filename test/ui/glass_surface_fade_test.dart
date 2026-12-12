@@ -3,6 +3,7 @@ import 'package:drive_glass/core/platform/macos_host_bridge.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:drive_glass/ui/widgets/motion_scope.dart';
+import 'package:drive_glass/core/platform/glass_environment.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -41,7 +42,7 @@ void main() {
     setUp(() {
       controller = AnimationController(
         vsync: const TestVSync(),
-        duration: GlassMotion.surface,
+        duration: GlassMotionData.full.surface,
       );
     });
 
@@ -115,7 +116,7 @@ void main() {
       await tester.pump();
       controller.reverse();
       await tester.pump();
-      await tester.pump(GlassMotion.base ~/ 3);
+      await tester.pump(GlassMotionData.full.base ~/ 3);
 
       expect(
         minOpacityAbove(

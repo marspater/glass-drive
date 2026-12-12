@@ -14,6 +14,7 @@ import 'file_list_view.dart' show KeyboardReveal;
 import 'glass_controls.dart';
 import 'motion_scope.dart';
 import 'thumbnail_image.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Pure GPU-accelerated Flutter (Impeller) video/file grid card.
 ///
@@ -675,7 +676,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                 scale: scale,
                 spring: _pressed ? GlassSprings.press : GlassSprings.release,
                 child: AnimatedContainer(
-                  duration: reduced ? Duration.zero : GlassMotion.base,
+                  duration: GlassEnvironment.motionOf(context).base,
                   curve: GlassMotion.standard,
                   transform: Matrix4.translationValues(0, liftY, 0),
                   decoration: ShapeDecoration(
@@ -696,7 +697,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
                             ? GlassControl.focusRing
                             : (_hovered
                                   ? GlassControl.borderHover
-                                  : GlassControl.hairline),
+                                  : GlassEnvironment.hairlineOf(context)),
                       ),
                     ),
                     shadows: _perfNoShadow
@@ -722,12 +723,13 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                   false,
                             ),
                             borderRadius:
-                                GlassRadii.card - GlassControl.hairline,
+                                GlassRadii.card -
+                                GlassEnvironment.hairlineOf(context),
                           )
                         : null,
                     child: ClipRSuperellipse(
                       borderRadius: BorderRadius.circular(
-                        GlassRadii.card - GlassControl.hairline,
+                        GlassRadii.card - GlassEnvironment.hairlineOf(context),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -828,9 +830,10 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                         builder: (context, shown) =>
                                             AnimatedOpacity(
                                               opacity: shown ? 1.0 : 0.0,
-                                              duration: reduced
-                                                  ? Duration.zero
-                                                  : GlassMotion.base,
+                                              duration:
+                                                  GlassEnvironment.motionOf(
+                                                    context,
+                                                  ).base,
                                               curve: GlassMotion.standard,
                                               child: DecoratedBox(
                                                 decoration: const BoxDecoration(
@@ -907,9 +910,9 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                           shown: showOverlays,
                                           builder: (context, shown) => AnimatedOpacity(
                                             opacity: shown ? 1.0 : 0.0,
-                                            duration: reduced
-                                                ? Duration.zero
-                                                : GlassMotion.fast,
+                                            duration: GlassEnvironment.motionOf(
+                                              context,
+                                            ).fast,
                                             child: IgnorePointer(
                                               ignoring: !showOverlays,
                                               child: Row(
@@ -970,9 +973,10 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                             builder: (context, shown) =>
                                                 AnimatedOpacity(
                                                   opacity: shown ? 1.0 : 0.0,
-                                                  duration: reduced
-                                                      ? Duration.zero
-                                                      : GlassMotion.fast,
+                                                  duration:
+                                                      GlassEnvironment.motionOf(
+                                                        context,
+                                                      ).fast,
                                                   child: IgnorePointer(
                                                     ignoring: !showStar,
                                                     child: _CardStarButton(
@@ -1242,11 +1246,10 @@ class _FrostedPlayPill extends StatelessWidget {
             GlassMedia.glassMid,
             GlassMedia.scrimSoft,
           ],
-          stops: const <double>[0.0, 0.45, 1.0],
         ),
         border: Border.all(
           color: GlassMedia.glassRim,
-          width: GlassControl.hairline,
+          width: GlassEnvironment.hairlineOf(context),
         ),
         boxShadow: shadows,
       ),
@@ -1306,7 +1309,10 @@ class _ResolutionBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(GlassRadii.badge),
-        border: Border.all(color: borderColor, width: GlassControl.hairline),
+        border: Border.all(
+          color: borderColor,
+          width: GlassEnvironment.hairlineOf(context),
+        ),
       ),
       child: Text(
         label,
@@ -1343,7 +1349,7 @@ class _TranslucentOverlayPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.badge),
         border: Border.all(
           color: GlassMedia.hairline,
-          width: GlassControl.hairline,
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Row(
@@ -1386,7 +1392,6 @@ class _CardQuickActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MotionScope.isReduced(context);
     return GlassPressable(
       focusable: false, // inside the card's own tab stop
       semanticLabel: semanticLabel,
@@ -1396,7 +1401,7 @@ class _CardQuickActionButton extends StatelessWidget {
       onTap: onTap,
       pressScale: GlassMotion.pressScaleIcon,
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: reduced ? Duration.zero : GlassMotion.fast,
+        duration: GlassEnvironment.motionOf(context).fast,
         width: GlassControl.mediaButton,
         height: GlassControl.mediaButton,
         decoration: BoxDecoration(
@@ -1404,7 +1409,7 @@ class _CardQuickActionButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(borderRadius),
           border: Border.all(
             color: hovered ? GlassMedia.hoverRim : GlassMedia.highlight,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
         child: Icon(
@@ -1435,7 +1440,6 @@ class _CardStarButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MotionScope.isReduced(context);
     final label = starred
         ? 'Remove $videoName from Favorites'
         : 'Add $videoName to Favorites';
@@ -1449,7 +1453,7 @@ class _CardStarButton extends StatelessWidget {
       onTap: onTap,
       pressScale: GlassMotion.pressScaleIcon,
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: reduced ? Duration.zero : GlassMotion.fast,
+        duration: GlassEnvironment.motionOf(context).fast,
         width: GlassControl.mediaButton,
         height: GlassControl.mediaButton,
         decoration: BoxDecoration(
@@ -1461,7 +1465,7 @@ class _CardStarButton extends StatelessWidget {
             color: starred
                 ? heartColor.withValues(alpha: GlassMedia.statusRimAlpha)
                 : (hovered ? GlassMedia.hoverRim : GlassMedia.highlight),
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
         child: GlassFavoriteHeart(
@@ -1508,7 +1512,7 @@ class _CardTagChipsRow extends StatelessWidget {
                 borderRadius: BorderRadius.circular(GlassRadii.pill),
                 border: Border.all(
                   color: palette.hairlineBorder,
-                  width: GlassControl.hairline,
+                  width: GlassEnvironment.hairlineOf(context),
                 ),
               ),
               child: Text(

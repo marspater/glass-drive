@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/platform/glass_environment.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
@@ -196,11 +197,13 @@ class _ShareSheetState extends State<ShareSheet> {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
     final emailText = _email.text.trim();
     final showEmailHint = emailText.isNotEmpty && !_valid;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
+      constraints: BoxConstraints(
+        maxWidth: GlassSheet.sharing.width,
+        maxHeight: GlassSheet.sharing.height,
+      ),
       child: GlassSurface(
         key: const Key('share_sheet'),
         hostBridge: widget.hostBridge,
@@ -237,10 +240,12 @@ class _ShareSheetState extends State<ShareSheet> {
               ),
               const SizedBox(height: GlassSpace.md),
               ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 240),
+                constraints: const BoxConstraints(
+                  maxHeight: GlassSheet.listMaxHeight,
+                ),
                 child: SingleChildScrollView(
                   child: AnimatedSwitcher(
-                    duration: reduced ? Duration.zero : GlassMotion.fast,
+                    duration: GlassEnvironment.motionOf(context).fast,
                     // Both children are top-aligned in the scroll view: the
                     // default centred stack shrinks the list while the
                     // skeleton is still leaving.
@@ -346,7 +351,7 @@ class _ShareSheetState extends State<ShareSheet> {
                 ),
               ),
               Container(
-                height: GlassControl.hairline,
+                height: GlassEnvironment.hairlineOf(context),
                 margin: const EdgeInsets.symmetric(vertical: GlassSpace.md),
                 color: palette.hairlineBorder,
               ),

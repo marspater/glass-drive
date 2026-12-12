@@ -9,6 +9,7 @@ import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
 import 'glass_toolbar.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Quota summary shown in both [AnalyticsView] and the sidebar footer meter.
 class StorageQuotaInfo {
@@ -213,7 +214,10 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   ),
                   const SizedBox(height: GlassSpace.lg),
                   if (widget.isLoading && data == null)
-                    _buildLoadingSkeleton(palette)
+                    _buildLoadingSkeleton(
+                      palette,
+                      GlassEnvironment.hairlineOf(context),
+                    )
                   else if (data == null)
                     _buildEmpty(palette)
                   else ...<Widget>[
@@ -301,7 +305,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
     );
   }
 
-  Widget _buildLoadingSkeleton(DriveGlassPalette palette) {
+  Widget _buildLoadingSkeleton(DriveGlassPalette palette, double hairline) {
     Widget cardSkeleton({required double height}) => Container(
       height: height,
       padding: const EdgeInsets.all(GlassSpace.lg),
@@ -309,10 +313,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
         color: palette.cardSurface,
         shape: RoundedSuperellipseBorder(
           borderRadius: BorderRadius.circular(GlassRadii.card),
-          side: BorderSide(
-            color: palette.hairlineBorder,
-            width: GlassControl.hairline,
-          ),
+          side: BorderSide(color: palette.hairlineBorder, width: hairline),
         ),
       ),
       child: Column(
@@ -558,7 +559,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
               height: 16,
               child: TweenAnimationBuilder<double>(
                 tween: Tween<double>(begin: reduced ? 1.0 : 0.0, end: 1.0),
-                duration: reduced ? Duration.zero : GlassMotion.slow,
+                duration: GlassEnvironment.motionOf(context).slow,
                 curve: GlassMotion.standard,
                 builder: (_, reveal, _) => CustomPaint(
                   painter: _CategoryStackedBarPainter(
@@ -615,6 +616,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   : CustomPaint(
                       painter: _MonthlyBarChartPainter(
                         points: points,
+                        hairline: GlassEnvironment.hairlineOf(context),
                         barColor: palette.accent,
                         gridColor: palette.hairlineBorder,
                         labelColor: palette.textTertiary,
@@ -672,6 +674,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   : CustomPaint(
                       painter: _SnapshotTrendPainter(
                         points: points,
+                        hairline: GlassEnvironment.hairlineOf(context),
                         lineColor: palette.statusGreen,
                         gridColor: palette.hairlineBorder,
                         labelColor: palette.textTertiary,
@@ -858,7 +861,7 @@ class _AnalyticsCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(GlassRadii.card),
           side: BorderSide(
             color: palette.hairlineBorder,
-            width: GlassControl.hairline,
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
       ),
@@ -1013,6 +1016,7 @@ class _CategoryStackedBarPainter extends CustomPainter {
 class _MonthlyBarChartPainter extends CustomPainter {
   const _MonthlyBarChartPainter({
     required this.points,
+    required this.hairline,
     required this.barColor,
     required this.gridColor,
     required this.labelColor,
@@ -1020,6 +1024,9 @@ class _MonthlyBarChartPainter extends CustomPainter {
   });
 
   final List<AnalyticsMonthlyPoint> points;
+
+  /// One physical pixel, from the environment.
+  final double hairline;
   final Color barColor;
   final Color gridColor;
   final Color labelColor;
@@ -1039,7 +1046,7 @@ class _MonthlyBarChartPainter extends CustomPainter {
 
     final gridPaint = Paint()
       ..color = gridColor
-      ..strokeWidth = GlassControl.hairline;
+      ..strokeWidth = hairline;
     for (var i = 0; i <= 2; i++) {
       final y = topPad + (chartHeight * i / 2);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
@@ -1098,6 +1105,7 @@ class _MonthlyBarChartPainter extends CustomPainter {
 class _SnapshotTrendPainter extends CustomPainter {
   const _SnapshotTrendPainter({
     required this.points,
+    required this.hairline,
     required this.lineColor,
     required this.gridColor,
     required this.labelColor,
@@ -1105,6 +1113,9 @@ class _SnapshotTrendPainter extends CustomPainter {
   });
 
   final List<DailySnapshotPoint> points;
+
+  /// One physical pixel, from the environment.
+  final double hairline;
   final Color lineColor;
   final Color gridColor;
   final Color labelColor;
@@ -1131,7 +1142,7 @@ class _SnapshotTrendPainter extends CustomPainter {
 
     final gridPaint = Paint()
       ..color = gridColor
-      ..strokeWidth = GlassControl.hairline;
+      ..strokeWidth = hairline;
     for (var i = 0; i <= 2; i++) {
       final y = topPad + (chartHeight * i / 2);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);

@@ -47,6 +47,7 @@ import 'tab_strip.dart';
 import 'task_panel.dart';
 import 'thumbnail_image.dart';
 import 'video_card.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Width of the docked details panel plus its right window inset, matching
 /// [PreviewPanel] so the grid's own horizontal padding gives both right-hand
@@ -657,7 +658,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     if (withFollowUp) {
       _searchClampFollowUp?.cancel();
       _searchClampFollowUp = Timer(
-        GlassMotion.base + const Duration(milliseconds: 30),
+        GlassEnvironment.motionOf(context).base +
+            const Duration(milliseconds: 30),
         () {
           if (mounted && widget.controller.searchPopoverOpen) {
             _scheduleSearchPopoverClamp();
@@ -1178,7 +1180,6 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
   Widget _buildGridLayer(GalleryController controller) {
     final section = controller.activeSection;
-    final reduced = MotionScope.isReduced(context);
     final Widget content;
     if (section == WorkspaceSection.duplicates) {
       content = _buildDuplicatesLayer(controller);
@@ -1208,7 +1209,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       );
     }
     return AnimatedSwitcher(
-      duration: reduced ? Duration.zero : GlassMotion.base,
+      duration: GlassEnvironment.motionOf(context).base,
       switchInCurve: GlassMotion.standard,
       switchOutCurve: GlassMotion.exit,
       // A view fading out takes no clicks or keys, so a confirmation in it
@@ -1678,7 +1679,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       );
     }
 
-    final reduced = MotionScope.isReduced(context);
+    final reduced = GlassEnvironment.motionOf(context).reduced;
     final sidebarMaxW = _sidebarMaxWidth(context, controller);
     final effectiveSidebarWidth = controller.sidebarCollapsed
         ? 0.0
@@ -1749,12 +1750,12 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                     child: FocusTraversalOrder(
                                       order: const NumericFocusOrder(4),
                                       child: AnimatedSwitcher(
-                                        duration: reduced
-                                            ? Duration.zero
-                                            : GlassMotion.surface,
-                                        reverseDuration: reduced
-                                            ? Duration.zero
-                                            : GlassMotion.base,
+                                        duration: GlassEnvironment.motionOf(
+                                          context,
+                                        ).surface,
+                                        reverseDuration:
+                                            GlassEnvironment.motionOf(context)
+                                                .base,
                                         // The panel's content fades; its glass
                                         // stays opaque, so the inspector never
                                         // paints tint-only while it slides in.
@@ -1859,9 +1860,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                     ),
                                   // Floating Liquid Glass Tab Strip + Toolbar header stack.
                                   AnimatedPositioned(
-                                    duration: reduced
-                                        ? Duration.zero
-                                        : GlassMotion.slow,
+                                    duration: GlassEnvironment.motionOf(context)
+                                        .slow,
                                     curve: GlassMotion.standard,
                                     top: GlassSpace.windowInset,
                                     left: tabStripLeftInset,
@@ -1946,12 +1946,14 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                             child: KeyedSubtree(
                                               key: _searchPopoverKey,
                                               child: AnimatedSwitcher(
-                                                duration: reduced
-                                                    ? Duration.zero
-                                                    : GlassMotion.base,
-                                                reverseDuration: reduced
-                                                    ? Duration.zero
-                                                    : GlassMotion.fast,
+                                                duration:
+                                                    GlassEnvironment.motionOf(
+                                                      context,
+                                                    ).base,
+                                                reverseDuration:
+                                                    GlassEnvironment.motionOf(
+                                                      context,
+                                                    ).fast,
                                                 transitionBuilder:
                                                     (
                                                       child,
@@ -2069,9 +2071,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                     child: IgnorePointer(
                                       ignoring: !_dropHighlightVisible,
                                       child: AnimatedSwitcher(
-                                        duration: reduced
-                                            ? Duration.zero
-                                            : GlassMotion.base,
+                                        duration: GlassEnvironment.motionOf(
+                                          context,
+                                        ).base,
                                         child: _dropHighlightVisible
                                             ? _DropTargetHighlightOverlay(
                                                 key: const Key(
@@ -2158,7 +2160,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                           hudVisible &&
                           (windowWidth - toastLeft) < _toastBesideHudMinWidth;
                       return AnimatedPositioned(
-                        duration: reduced ? Duration.zero : GlassMotion.slow,
+                        duration: GlassEnvironment.motionOf(context).slow,
                         curve: GlassMotion.standard,
                         left: toastLeft,
                         right: hudVisible && !narrowForBoth
@@ -2760,12 +2762,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                       ListenableBuilder(
                         listenable: controller.app,
                         builder: (context, _) {
-                          final reduced = MotionScope.isReduced(context);
                           return SliverToBoxAdapter(
                             child: AnimatedSize(
-                              duration: reduced
-                                  ? Duration.zero
-                                  : GlassMotion.base,
+                              duration: GlassEnvironment.motionOf(context).base,
                               curve: GlassMotion.standard,
                               alignment: Alignment.topCenter,
                               child: !controller.hasActionableRecoveryBanner
@@ -2792,13 +2791,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                           controller.browser,
                         ]),
                         builder: (context, _) {
-                          final reduced = MotionScope.isReduced(context);
                           final err = controller.loadError;
                           return SliverToBoxAdapter(
                             child: AnimatedSize(
-                              duration: reduced
-                                  ? Duration.zero
-                                  : GlassMotion.base,
+                              duration: GlassEnvironment.motionOf(context).base,
                               curve: GlassMotion.standard,
                               alignment: Alignment.topCenter,
                               child: err == null
@@ -2843,9 +2839,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                                             .statusRimHighContrast
                                                       : GlassAlpha.statusRim,
                                                 ),
-                                                width: GlassControl.hairlineOf(
-                                                  context,
-                                                ),
+                                                width:
+                                                    GlassEnvironment.hairlineOf(
+                                                      context,
+                                                    ),
                                               ),
                                             ),
                                           ),
@@ -3063,9 +3060,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                             ),
                                             border: Border.all(
                                               color: palette.hairlineBorder,
-                                              width: GlassControl.hairlineOf(
-                                                context,
-                                              ),
+                                              width:
+                                                  GlassEnvironment.hairlineOf(
+                                                    context,
+                                                  ),
                                             ),
                                           ),
                                           child: Text(
@@ -3468,9 +3466,10 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                             // instant under Reduce Motion.
                             child: TweenAnimationBuilder<double>(
                               tween: Tween<double>(begin: 0.0, end: 1.0),
-                              duration: MotionScope.isReduced(context)
+                              duration:
+                                  GlassEnvironment.motionOf(context).reduced
                                   ? Duration.zero
-                                  : GlassMotion.base,
+                                  : GlassEnvironment.motionOf(context).base,
                               curve: GlassMotion.standard,
                               builder: (context, t, child) => FadeTransition(
                                 opacity: AlwaysStoppedAnimation<double>(t),
@@ -3527,7 +3526,7 @@ class _SkeletonCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(GlassRadii.card),
             side: BorderSide(
               color: palette.hairlineBorder,
-              width: GlassControl.hairlineOf(context),
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
         ),
@@ -3937,7 +3936,7 @@ class _RecoveryBanner extends StatelessWidget {
                     ? GlassAlpha.statusRimHighContrast
                     : GlassAlpha.statusBannerRim,
               ),
-              width: GlassControl.hairlineOf(context),
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
         ),
@@ -3967,7 +3966,7 @@ class _RecoveryBanner extends StatelessWidget {
                     detail,
                     style: GlassText.caption(
                       color: palette.textSecondary,
-                      height: 1.35,
+                      height: GlassType.lineBody,
                     ),
                   ),
                   const SizedBox(height: GlassSpace.smPlus),
@@ -4135,7 +4134,7 @@ class _FilterChipPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
           color: palette.accentBorder,
-          width: GlassControl.hairlineOf(context),
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Row(
@@ -4247,7 +4246,7 @@ class _EmptyGalleryState extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: GlassText.body(
                   color: palette.textSecondary,
-                  height: 1.4,
+                  height: GlassType.lineAiry,
                 ),
               ),
               const SizedBox(height: GlassSpace.lgPlus),
@@ -4319,7 +4318,7 @@ class _ToastStackState extends State<_ToastStack> {
     super.didUpdateWidget(oldWidget);
     if (identical(widget.toasts, oldWidget.toasts)) return;
     final live = {for (final t in widget.toasts) t.id: t};
-    final reduced = MotionScope.isReduced(context);
+    final reduced = GlassEnvironment.motionOf(context).reduced;
     final next = <GalleryToast>[];
     for (final t in _shown) {
       final now = live.remove(t.id);
@@ -4356,7 +4355,7 @@ class _ToastStackState extends State<_ToastStack> {
             TweenAnimationBuilder<double>(
               key: ValueKey<String>('leaving_${toast.id}'),
               tween: Tween<double>(begin: 1.0, end: 0.0),
-              duration: GlassMotion.base,
+              duration: GlassEnvironment.motionOf(context).base,
               curve: GlassMotion.exit,
               onEnd: () => _gone(toast.id),
               builder: (context, t, child) => FadeTransition(
@@ -4436,7 +4435,7 @@ class _AnimatedToastItem extends StatelessWidget {
       ),
     };
 
-    final reduced = MotionScope.isReduced(context);
+    final reduced = GlassEnvironment.motionOf(context).reduced;
     final severityLabel = switch (toast.resolvedSeverity) {
       ToastSeverity.error => 'Error',
       ToastSeverity.warning => 'Warning',
@@ -4459,7 +4458,7 @@ class _AnimatedToastItem extends StatelessWidget {
           borderRadius: BorderRadius.circular(GlassRadii.control),
           side: BorderSide(
             color: borderColor,
-            width: GlassControl.hairlineOf(context),
+            width: GlassEnvironment.hairlineOf(context),
           ),
         ),
         shadows: GlassElevation.floating,
@@ -4486,7 +4485,7 @@ class _AnimatedToastItem extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: GlassText.callout(
                     color: GlassMedia.onMedia,
-                    height: 1.32,
+                    height: GlassType.lineTight,
                   ),
                 ),
               ),
@@ -4526,7 +4525,7 @@ class _AnimatedToastItem extends StatelessWidget {
           ? card
           : TweenAnimationBuilder<double>(
               tween: Tween<double>(begin: 0.0, end: 1.0),
-              duration: GlassMotion.surface,
+              duration: GlassEnvironment.motionOf(context).surface,
               curve: GlassMotion.spring,
               builder: (context, t, child) => FadeTransition(
                 opacity: AlwaysStoppedAnimation<double>(t.clamp(0.0, 1.0)),
@@ -4609,8 +4608,8 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     value: widget.collapsed ? 0.0 : 1.0,
-    duration: GlassMotion.slow,
-    reverseDuration: GlassMotion.base,
+    duration: GlassEnvironment.motionOf(context).slow,
+    reverseDuration: GlassEnvironment.motionOf(context).base,
   );
 
   final GlobalKey _childKey = GlobalKey();
@@ -4655,7 +4654,7 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
     // Before the child unmounts or shrinks: the pane beside the slot travels
     // by the width the slot is about to lose.
     _probeFullWidth();
-    final reduced = MotionScope.isReduced(context);
+    final reduced = GlassEnvironment.motionOf(context).reduced;
     if (reduced) {
       _controller.value = widget.collapsed ? 0.0 : 1.0;
     } else if (widget.collapsed) {

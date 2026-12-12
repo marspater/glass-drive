@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
+import '../../core/platform/glass_environment.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
@@ -11,7 +12,6 @@ import '../utils/formatters.dart';
 import 'file_artwork.dart';
 import 'glass_controls.dart';
 import 'glass_overlay_scrollbar.dart';
-import 'motion_scope.dart';
 import 'native_menu_trigger.dart';
 import 'thumbnail_image.dart';
 
@@ -233,7 +233,6 @@ class _PreviewPanelState extends State<PreviewPanel> {
     DriveGlassPalette palette,
   ) {
     final controller = widget.controller;
-    final reduced = MotionScope.isReduced(context);
     final dimensions = (file.width > 0 && file.height > 0)
         ? '${file.width} × ${file.height}${file.resolutionLabel.isNotEmpty ? ' (${file.resolutionLabel})' : ''}'
         : null;
@@ -293,7 +292,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
               borderRadius: GlassRadii.small,
               onTap: () => unawaited(controller.toggleStar(file)),
               builder: (context, hovered, _) => AnimatedContainer(
-                duration: reduced ? Duration.zero : GlassMotion.fast,
+                duration: GlassEnvironment.motionOf(context).fast,
                 width: GlassControl.previewButton,
                 height: GlassControl.previewButton,
                 decoration: BoxDecoration(
@@ -307,7 +306,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                     color: file.starred
                         ? palette.starredBorder
                         : palette.hairlineBorder,
-                    width: GlassControl.hairline,
+                    width: GlassEnvironment.hairlineOf(context),
                   ),
                 ),
                 child: GlassFavoriteHeart(
@@ -436,7 +435,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
               borderRadius: BorderRadius.circular(GlassRadii.menu),
               side: BorderSide(
                 color: palette.hairlineBorder,
-                width: GlassControl.hairline,
+                width: GlassEnvironment.hairlineOf(context),
               ),
             ),
           ),
@@ -624,7 +623,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                       : palette.controlSurface,
                   border: Border.all(
                     color: palette.strongHairline,
-                    width: GlassControl.hairline,
+                    width: GlassEnvironment.hairlineOf(context),
                   ),
                 ),
                 child: Icon(
@@ -857,7 +856,6 @@ class _ColorLabelDotButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MotionScope.isReduced(context);
     final name = GlassColorLabels.displayName(label);
     return GlassPressable(
       semanticLabel: '$name color label',
@@ -868,7 +866,7 @@ class _ColorLabelDotButton extends StatelessWidget {
       onTap: onTap,
       pressScale: GlassMotion.pressScaleIcon,
       builder: (context, hovered, _) => AnimatedContainer(
-        duration: reduced ? Duration.zero : GlassMotion.fast,
+        duration: GlassEnvironment.motionOf(context).fast,
         width: GlassControl.swatch,
         height: GlassControl.swatch,
         decoration: BoxDecoration(
@@ -926,7 +924,7 @@ class _RemovableTagChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(GlassRadii.pill),
         border: Border.all(
           color: palette.accentBorderSoft,
-          width: GlassControl.hairline,
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Row(

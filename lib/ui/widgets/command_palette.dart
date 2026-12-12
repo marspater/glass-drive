@@ -6,7 +6,7 @@ import '../commands/command_registry.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
-import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Liquid Glass Command Palette overlay (`⌘K`) powered by [CommandRegistry].
 ///
@@ -183,7 +183,7 @@ class _CommandPaletteState extends State<CommandPalette> {
             constraints: const BoxConstraints(
               maxWidth: 580,
               minWidth: 320,
-              maxHeight: 460,
+              maxHeight: GlassPalette.maxHeight,
             ),
             child: GlassSurface(
               key: const Key('command_palette_surface'),
@@ -265,7 +265,7 @@ class _CommandPaletteState extends State<CommandPalette> {
                                 ),
                                 border: Border.all(
                                   color: palette.hairlineBorder,
-                                  width: GlassControl.hairlineOf(context),
+                                  width: GlassEnvironment.hairlineOf(context),
                                 ),
                               ),
                               child: Text(
@@ -503,7 +503,6 @@ class _CommandPaletteRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MotionScope.isReduced(context);
     final enabled = command.enabled && command.execute != null;
     final labelStyle = GlassText.body(
       weight: selected ? FontWeight.w600 : FontWeight.w500,
@@ -537,7 +536,7 @@ class _CommandPaletteRow extends StatelessWidget {
           child: SizedBox(
             height: GlassControl.paletteRowHeight,
             child: AnimatedContainer(
-              duration: reduced ? Duration.zero : GlassMotion.fast,
+              duration: GlassEnvironment.motionOf(context).fast,
               curve: GlassMotion.standard,
               margin: const EdgeInsets.symmetric(vertical: GlassSpace.xxs),
               padding: const EdgeInsets.symmetric(
@@ -681,7 +680,7 @@ class _FooterHint extends StatelessWidget {
             borderRadius: BorderRadius.circular(GlassRadii.badge),
             border: Border.all(
               color: palette.hairlineBorder,
-              width: GlassControl.hairlineOf(context),
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
           child: Text(

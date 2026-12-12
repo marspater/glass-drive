@@ -355,7 +355,7 @@ void main() {
     await tester.pumpWidget(at(modal));
     await tester.pumpAndSettle();
     await tester.pumpWidget(at(null));
-    await tester.pump(GlassMotion.base ~/ 2);
+    await tester.pump(GlassMotion.baseDuration ~/ 2);
     final scale = tester
         .widget<Transform>(
           find
@@ -558,7 +558,6 @@ void main() {
   testWidgets('Reduce Motion mid-run settles switch, highlight and modal', (
     tester,
   ) async {
-    addTearDown(() => GlassMotion.reduced = false);
     Widget at({required bool on, required bool reduced, Widget? modal}) =>
         motionHost(
           SizedBox(

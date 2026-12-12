@@ -12,6 +12,7 @@ import '../utils/formatters.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
 import 'task_panel.dart';
+import '../../core/platform/glass_environment.dart';
 
 export 'glass_controls.dart' show SheenProgressBar;
 
@@ -56,7 +57,6 @@ class _FloatingHudState extends State<FloatingHud> {
 
   Widget _buildHud(BuildContext context) {
     final controller = widget.controller;
-    final reduced = MotionScope.isReduced(context);
     final live = controller.taskCentre.live;
     final byFile = <String, TaskRecord>{
       for (final t in live)
@@ -105,8 +105,8 @@ class _FloatingHudState extends State<FloatingHud> {
         active.any((t) => !controller.isHudDismissed(t));
 
     return AnimatedSwitcher(
-      duration: reduced ? Duration.zero : GlassMotion.surface,
-      reverseDuration: reduced ? Duration.zero : GlassMotion.base,
+      duration: GlassEnvironment.motionOf(context).surface,
+      reverseDuration: GlassEnvironment.motionOf(context).base,
       // The switcher hands out an uncurved 0..1 (its default curves are
       // linear), so the choreography below can run the slide on the spring
       // while the content fades on a curve that never overshoots: an opacity
@@ -590,7 +590,7 @@ class _DownloadJobRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(_hudRowRadius),
         border: Border.all(
           color: palette.hairlineBorder,
-          width: GlassControl.hairlineOf(context),
+          width: GlassEnvironment.hairlineOf(context),
         ),
       ),
       child: Column(

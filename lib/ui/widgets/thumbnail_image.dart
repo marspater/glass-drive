@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../theme/drive_glass_theme.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 /// Lets cards ask for a thumbnail that is still pending: the request jumps
 /// the background backlog. Absent when nothing fetches thumbnails.
@@ -182,7 +183,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
                 MotionScope.isReduced(context) ||
                     ScrollMotionScope.isMoving(context)
                 ? Duration.zero
-                : GlassMotion.base,
+                : GlassEnvironment.motionOf(context).base,
             curve: GlassMotion.standard,
             child: child,
           ),

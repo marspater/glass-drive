@@ -12,8 +12,6 @@ double _scaleOf(WidgetTester tester, Finder within) => tester
     .value;
 
 void main() {
-  tearDown(() => GlassMotion.reduced = false);
-
   test('SpringCurve overshoots, settles on 1 and stays ordered by bounce', () {
     const bouncy = SpringCurve(bounce: 0.42);
     const calm = SpringCurve(bounce: 0);
@@ -220,9 +218,11 @@ void main() {
   });
 
   testWidgets('reduced motion jumps instead of springing', (tester) async {
-    GlassMotion.reduced = true;
     Widget at(double s) => MaterialApp(
-      home: SpringScale(scale: s, child: const SizedBox()),
+      home: MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: SpringScale(scale: s, child: const SizedBox()),
+      ),
     );
     await tester.pumpWidget(at(1));
     await tester.pumpWidget(at(1.4));

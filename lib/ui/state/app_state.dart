@@ -841,7 +841,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   void persistTabsSessionSoon() {
     if (_disposed || _isInitializing) return;
     _tabsSessionTimer?.cancel();
-    _tabsSessionTimer = Timer(const Duration(milliseconds: 400), () {
+    _tabsSessionTimer = Timer(GlassAmbientMotion.tabsSessionDebounce, () {
       _tabsSessionTimer = null;
       unawaited(_persistTabsSession());
     });
@@ -5076,7 +5076,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         evictable--;
       }
       _toastTimers[id] = Timer(
-        Duration(milliseconds: onAction == null ? 3400 : 6000),
+        onAction == null
+            ? GlassAmbientMotion.toastDwell
+            : GlassAmbientMotion.toastDwellWithAction,
         () {
           if (_disposed) return;
           _toastTimers.remove(id);

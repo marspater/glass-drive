@@ -8,6 +8,7 @@ import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import 'motion_scope.dart';
+import '../../core/platform/glass_environment.dart';
 
 export '../state/diagnostics_state.dart'
     show buildDiagnosticsReport, readLogTail;
@@ -111,11 +112,10 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
   }
 
   Future<void> _export() async {
-    final reduced = MotionScope.isReduced(context);
     final ok = await showGeneralDialog<bool>(
       context: context,
       barrierColor: Colors.transparent,
-      transitionDuration: reduced ? Duration.zero : GlassMotion.surface,
+      transitionDuration: GlassEnvironment.motionOf(context).surface,
       pageBuilder: (ctx, _, _) => GlassModalScrim(
         semanticLabel: 'Export diagnostics confirmation',
         onDismiss: () => Navigator.of(ctx).pop(false),
@@ -182,7 +182,7 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
             borderRadius: BorderRadius.circular(GlassRadii.control),
             border: Border.all(
               color: widget.palette.hairlineBorder,
-              width: GlassControl.hairline,
+              width: GlassEnvironment.hairlineOf(context),
             ),
           ),
           child: Column(

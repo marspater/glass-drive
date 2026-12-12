@@ -7,6 +7,7 @@ import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import '../utils/formatters.dart';
+import '../../core/platform/glass_environment.dart';
 
 class _QuickFilterChipSpec {
   const _QuickFilterChipSpec({
@@ -235,7 +236,7 @@ class SearchPopover extends StatelessWidget {
                                   color: palette.accentBorder.withValues(
                                     alpha: 0.45,
                                   ),
-                                  width: GlassControl.hairlineOf(context),
+                                  width: GlassEnvironment.hairlineOf(context),
                                 ),
                               ),
                               child: Text(

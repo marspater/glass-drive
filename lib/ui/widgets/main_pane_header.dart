@@ -2,10 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart'
     show DurationFilter, NativeMenuEntry, QualityFilter;
+import '../../core/platform/glass_environment.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
-import 'motion_scope.dart';
 import 'native_menu_trigger.dart';
 
 class BreadcrumbSegment {
@@ -157,7 +157,6 @@ class MainPaneHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final reduced = MotionScope.isReduced(context);
     final filtered =
         type != HeaderTypeFilter.all ||
         modified != HeaderModifiedFilter.any ||
@@ -228,7 +227,7 @@ class MainPaneHeader extends StatelessWidget {
           label: statusLine,
           excludeSemantics: true,
           child: AnimatedSwitcher(
-            duration: reduced ? Duration.zero : GlassMotion.base,
+            duration: GlassEnvironment.motionOf(context).base,
             switchInCurve: GlassMotion.standard,
             switchOutCurve: GlassMotion.exit,
             child: Align(
