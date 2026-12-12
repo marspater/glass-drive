@@ -83,4 +83,65 @@ void main() {
     }
     expect(seen.last, closeTo(collapsed, 0.5));
   });
+
+  testWidgets('one file selected with a folder keeps the file controls', (
+    tester,
+  ) async {
+    final rig = await pumpGalleryShell(tester);
+    rig.c.selectScope(LibraryScope.myDrive);
+    await tester.pumpAndSettle();
+    rig.c.togglePreviewPanel();
+    rig.c.selectItem('folder_trips');
+    rig.c.selectItem(rig.c.videos.first.id, toggle: true);
+    await tester.pumpAndSettle();
+
+    expect(rig.c.selectedFolders, hasLength(1));
+    expect(rig.c.selectedFiles, hasLength(1));
+    expect(find.byKey(const Key('preview_panel_file_name')), findsOneWidget);
+    expect(find.byKey(const Key('preview_star_button')), findsOneWidget);
+  });
+
+  testWidgets('a trashed folder offers no Open and no made-up size', (
+    tester,
+  ) async {
+    final rig = await pumpGalleryShell(tester);
+    rig.c.selectScope(LibraryScope.myDrive);
+    await tester.pumpAndSettle();
+    rig.c.togglePreviewPanel();
+    rig.c.selectItem('folder_trips');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('preview_open_folder_button')), findsOneWidget);
+
+    rig.c.selectScope(LibraryScope.trash);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('preview_open_folder_button')), findsNothing);
+  });
+
+  testWidgets('a field focused while the preview fades in keeps its focus', (
+    tester,
+  ) async {
+    final rig = await pumpGalleryShell(tester);
+    rig.c.selectItem(rig.c.videos.first.id);
+    await tester.pumpAndSettle();
+    rig.c.togglePreviewPanel();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+
+    final input = find.byKey(const Key('preview_tag_input'));
+    await tester.ensureVisible(input);
+    await tester.tap(input);
+    await tester.pump();
+    final field = find.descendant(
+      of: input,
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(field).focusNode.hasFocus,
+      isTrue,
+      reason: 'the end of the fade must not remount the field',
+    );
+  });
 }

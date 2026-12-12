@@ -52,9 +52,24 @@ class TabStrip extends StatefulWidget {
 class _TabStripState extends State<TabStrip> {
   final Map<String, FocusNode> _tabFocusNodes = <String, FocusNode>{};
 
+  /// Tab ids in the order live reorders have left them since the last build.
+  /// Pointer events can outrun the rebuild, so a second reorder is worked out
+  /// from this, not from positions the first one already changed.
+  List<String>? _liveOrder;
+
+  void _moveDraggedOver(String draggedId, String targetId) {
+    final order = _liveOrder ??= <String>[for (final tab in tabs) tab.id];
+    final from = order.indexOf(draggedId);
+    final to = order.indexOf(targetId);
+    if (from < 0 || to < 0 || from == to) return;
+    order.insert(to, order.removeAt(from));
+    onReorderTab(from, to);
+  }
+
   @override
   void didUpdateWidget(covariant TabStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _liveOrder = null;
     final ids = widget.tabs.map((tab) => tab.id).toSet();
     for (final id in _tabFocusNodes.keys.toList()) {
       if (!ids.contains(id)) _tabFocusNodes.remove(id)?.dispose();
@@ -200,14 +215,8 @@ class _TabStripState extends State<TabStrip> {
                                 // takes this tab's place the moment it is
                                 // dragged over it, so the strip shows where
                                 // it will land before the button is released.
-                                onDraggedOver: (draggedId) {
-                                  final from = tabs.indexWhere(
-                                    (tab) => tab.id == draggedId,
-                                  );
-                                  if (from >= 0 && from != i) {
-                                    onReorderTab(from, i);
-                                  }
-                                },
+                                onDraggedOver: (draggedId) =>
+                                    _moveDraggedOver(draggedId, tabs[i].id),
                                 onSecondaryTap: (pos) =>
                                     unawaited(_showTabContextMenu(pos, i)),
                               ),

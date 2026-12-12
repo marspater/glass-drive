@@ -41,6 +41,22 @@ void main() {
         if (dst.existsSync()) dst.deleteSync();
         if (src.existsSync()) await src.copy(dst.path);
       }
+      // The copied rows say their thumbnails exist, so the benchmark needs the
+      // files too. An APFS clone costs no time or space and keeps every write
+      // out of the live folder.
+      final thumbsCopy = Directory(p.join(copyDir.path, 'thumbs'));
+      if (thumbsCopy.existsSync()) thumbsCopy.deleteSync(recursive: true);
+      final liveThumbs = Directory(p.join(appDir, 'thumbs'));
+      if (liveThumbs.existsSync()) {
+        final clone = await Process.run('/bin/cp', <String>[
+          '-cR',
+          liveThumbs.path,
+          thumbsCopy.path,
+        ]);
+        if (clone.exitCode != 0) {
+          fail('could not clone the thumbnails: ${clone.stderr}');
+        }
+      }
     });
 
     final library = DriveLibraryServiceImpl(

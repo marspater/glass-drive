@@ -62,7 +62,7 @@ void main() {
       expect(tree, findsOneWidget, reason: 'a docked sidebar has its tree');
       expect(handle, findsOneWidget);
       expect(
-        find.byKey(const Key('scope_videos')),
+        find.byKey(const Key('scope_allVideos')),
         findsOneWidget,
         reason: 'the docked sidebar shows its labelled rows',
       );
@@ -84,7 +84,9 @@ void main() {
     // blank-shell regression.
     final cards = find.byWidgetPredicate((widget) {
       final key = widget.key;
-      return key is ValueKey<String> && key.value.startsWith('video_card_');
+      return key is ValueKey<String> &&
+          (key.value.startsWith('video_card_') ||
+              key.value.startsWith('subfolder_card_'));
     });
     final emptyState = find.byKey(const Key('empty_gallery_state'));
     // A cold index takes a few seconds to hand the grid its first rows, so

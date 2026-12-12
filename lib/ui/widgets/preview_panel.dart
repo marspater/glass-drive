@@ -190,8 +190,7 @@ class _PreviewPanelState extends State<PreviewPanel> {
                                           controller: controller,
                                           palette: palette,
                                         )
-                                      : selectedFiles.length == 1 &&
-                                            selectedFolders.isEmpty
+                                      : selectedFiles.length == 1
                                       ? _buildSingleFileBody(
                                           context,
                                           selectedFiles.first,
@@ -821,7 +820,11 @@ class _FolderPreviewBody extends StatelessWidget {
           ),
           const SizedBox(height: GlassSpace.xs),
           Text(
-            '${_items(totalItems)} · ${formatBytes(totalBytes)} total',
+            // Trash lists folders without their sizes: say nothing rather
+            // than "0 B".
+            totalBytes > 0
+                ? '${_items(totalItems)} · ${formatBytes(totalBytes)} total'
+                : _items(totalItems),
             style: GlassText.caption(
               color: palette.textSecondary,
               tabular: true,
@@ -898,18 +901,22 @@ class _FolderPreviewBody extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(height: GlassSpace.md),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: GlassPill(
-            key: const Key('preview_open_folder_button'),
-            chip: true,
-            prominent: true,
-            icon: Icons.folder_open_rounded,
-            label: 'Open',
-            onTap: () => controller.navigateToFolder(folder.id),
+        // A trashed folder cannot be opened: navigating would leave Trash
+        // and show live files, as the grid and the keyboard already refuse.
+        if (controller.query.scope != LibraryScope.trash) ...<Widget>[
+          const SizedBox(height: GlassSpace.md),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: GlassPill(
+              key: const Key('preview_open_folder_button'),
+              chip: true,
+              prominent: true,
+              icon: Icons.folder_open_rounded,
+              label: 'Open',
+              onTap: () => controller.navigateToFolder(folder.id),
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
