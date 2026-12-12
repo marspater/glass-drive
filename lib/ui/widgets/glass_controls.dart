@@ -2886,6 +2886,50 @@ class TitlebarDoubleClickRegion extends StatelessWidget {
   }
 }
 
+/// A file's colour label: its hue as a swatch, and its silhouette when the
+/// system asks for differentiation without colour.
+///
+/// The label's whole meaning is its hue, so with macOS Differentiate Without
+/// Colour on the swatch is replaced by [GlassColorLabels.glyphFor]. Callers
+/// own the semantics: both sites already announce the label name.
+class GlassColorLabelCue extends StatelessWidget {
+  const GlassColorLabelCue({
+    super.key,
+    required this.label,
+    required this.swatch,
+    this.size = GlassControl.dot,
+    this.glow = true,
+  });
+
+  final String? label;
+  final Color swatch;
+  final double size;
+  final bool glow;
+
+  @override
+  Widget build(BuildContext context) {
+    final glyph = GlassEnvironment.differentiateWithoutColorOf(context)
+        ? GlassColorLabels.glyphFor(label)
+        : null;
+    if (glyph != null) {
+      return ExcludeSemantics(
+        child: Icon(glyph, size: size, color: swatch),
+      );
+    }
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: swatch,
+          boxShadow: glow ? GlassElevation.dotGlow(swatch) : null,
+        ),
+      ),
+    );
+  }
+}
+
 /// Exposes [child], a [SelectableText] showing [text], to assistive clients as
 /// static text.
 ///

@@ -1049,32 +1049,18 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                     GlassColorLabels.displayName(
                                                       video.colorLabel!,
                                                     ),
-                                                child: Container(
+                                                child: GlassColorLabelCue(
                                                   key: Key(
                                                     'video_color_label_${video.id}',
                                                   ),
-                                                  width: GlassControl.dot,
-                                                  height: GlassControl.dot,
-                                                  margin: const EdgeInsets.only(
-                                                    right: GlassSpace.xsPlus,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    shape: BoxShape.circle,
-                                                    color:
-                                                        GlassColorLabels.swatchFor(
-                                                          video.colorLabel,
-                                                          fallback: palette
-                                                              .textTertiary,
-                                                        ),
-                                                    boxShadow:
-                                                        GlassElevation.dotGlow(
-                                                          GlassColorLabels.swatchFor(
-                                                            video.colorLabel,
-                                                            fallback: palette
-                                                                .textTertiary,
-                                                          ),
-                                                        ),
-                                                  ),
+                                                  label: video.colorLabel,
+                                                  swatch:
+                                                      GlassColorLabels.swatchFor(
+                                                        video.colorLabel,
+                                                        fallback: palette
+                                                            .textTertiary,
+                                                      ),
+                                                  size: GlassControl.iconTiny,
                                                 ),
                                               ),
                                             ],

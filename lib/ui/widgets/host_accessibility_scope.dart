@@ -36,6 +36,7 @@ class HostAccessibilityScope extends StatelessWidget {
             motion: GlassMotionData.from(reduced: a11y.reduceMotion),
             reduceTransparency: a11y.reduceTransparency,
             increaseContrast: a11y.increaseContrast,
+            differentiateWithoutColor: a11y.differentiateWithoutColor,
             badge: GlassBadgeAlphas.of(highContrast: a11y.increaseContrast),
             child: child!,
           ),
