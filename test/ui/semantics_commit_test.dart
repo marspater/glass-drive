@@ -25,6 +25,24 @@ SemanticsCommitNode _node(
   lockedTextField: lockedTextField,
 );
 
+/// 0 > [1 > 3 > 4], 2 — the shape a move has to carry across.
+final Map<int, SemanticsCommitNode> _nestedTree = <int, SemanticsCommitNode>{
+  0: _node(<int>[1, 2]),
+  1: _node(<int>[3]),
+  2: _node(<int>[]),
+  3: _node(<int>[4]),
+  4: _node(<int>[]),
+};
+
+/// The same tree with node 3 moved under node 2.
+final Map<int, SemanticsCommitNode> _movedNestedTree =
+    <int, SemanticsCommitNode>{
+      1: _node(<int>[]),
+      2: _node(<int>[3]),
+      3: _node(<int>[4]),
+      4: _node(<int>[]),
+    };
+
 void main() {
   final binding = SemanticsCommitCheckBinding.ensureInitialized();
 
@@ -93,18 +111,8 @@ void main() {
 
     test('flags a moved subtree whose descendants are not resent', () {
       ledger
-        ..replay(<int, SemanticsCommitNode>{
-          0: _node(<int>[1, 2]),
-          1: _node(<int>[3]),
-          2: _node(<int>[]),
-          3: _node(<int>[4]),
-          4: _node(<int>[]),
-        })
-        ..replay(<int, SemanticsCommitNode>{
-          1: _node(<int>[]),
-          2: _node(<int>[3]),
-          3: _node(<int>[4]),
-        });
+        ..replay(_nestedTree)
+        ..replay(Map<int, SemanticsCommitNode>.of(_movedNestedTree)..remove(4));
 
       expect(ledger.violations, <String>[
         'commit 2: node 3 claims 4, which is neither sent nor in the tree',
@@ -113,19 +121,8 @@ void main() {
 
     test('accepts a moved subtree that resends its descendants', () {
       ledger
-        ..replay(<int, SemanticsCommitNode>{
-          0: _node(<int>[1, 2]),
-          1: _node(<int>[3]),
-          2: _node(<int>[]),
-          3: _node(<int>[4]),
-          4: _node(<int>[]),
-        })
-        ..replay(<int, SemanticsCommitNode>{
-          1: _node(<int>[]),
-          2: _node(<int>[3]),
-          3: _node(<int>[4]),
-          4: _node(<int>[]),
-        });
+        ..replay(_nestedTree)
+        ..replay(_movedNestedTree);
 
       expect(ledger.violations, isEmpty);
     });
