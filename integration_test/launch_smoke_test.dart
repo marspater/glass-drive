@@ -49,8 +49,11 @@ void main() {
 
     // First-frame content, measured the way AX would see it: the tabs and the
     // toolbar expose semantics nodes once the shell has painted.
-    final semantics = tester.binding.pipelineOwner.semanticsOwner;
-    expect(semantics, isNotNull, reason: 'the shell publishes semantics');
+    expect(
+      RendererBinding.instance.rootPipelineOwner.semanticsOwner,
+      isNotNull,
+      reason: 'the shell publishes semantics',
+    );
     expect(tester.takeException(), isNull);
   });
 }
