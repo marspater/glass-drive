@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show BindingBase;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
@@ -108,7 +109,12 @@ class SmoothPanBinding extends WidgetsFlutterBinding {
   );
   bool _frameRequested = false;
 
-  static void ensureInitialized() => SmoothPanBinding();
+  /// Installs this binding unless one is already up, as under
+  /// `integration_test`, where a second binding fails an assert and the app
+  /// never reaches `runApp`.
+  static void ensureInitialized() {
+    if (BindingBase.debugBindingType() == null) SmoothPanBinding();
+  }
 
   void _requestFrame() {
     if (_frameRequested) return;

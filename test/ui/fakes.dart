@@ -32,7 +32,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     List<OpenWithApp>? defaultOpenWithApps,
     Map<String, List<OpenWithApp>>? openWithAppsByPath,
     List<String>? initialPasteboardFiles,
-    List<String>? initialUploadPickerFiles,
     this.pickedDownloadDirectory,
     this.nextContextMenuResult,
     this.onShowContextMenu,
@@ -57,9 +56,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
        openWithAppsByPath = openWithAppsByPath ?? <String, List<OpenWithApp>>{},
        pasteboardFiles = List<String>.of(
          initialPasteboardFiles ?? const <String>[],
-       ),
-       uploadPickerFiles = List<String>.of(
-         initialUploadPickerFiles ?? const <String>[],
        );
 
   final int initialAccentArgb;
@@ -72,7 +68,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   List<OpenWithApp> defaultOpenWithApps;
   final Map<String, List<OpenWithApp>> openWithAppsByPath;
   List<String> pasteboardFiles;
-  List<String> uploadPickerFiles;
   String? pickedDownloadDirectory;
   String? nextContextMenuResult;
   String? Function(
@@ -105,7 +100,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   final List<String> quickLookPaths = <String>[];
   final List<({List<String> filePaths, int initialIndex})> quickLookFilesCalls =
       <({List<String> filePaths, int initialIndex})>[];
-  final List<String> openedInIinaPaths = <String>[];
   final List<(String filePath, String? playerAppPath)> openedInPlayerCalls =
       <(String, String?)>[];
   final List<({String filePath, String appPath})> openWithAppCalls =
@@ -127,8 +121,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
       >[];
   final List<List<String>> fileDragCalls = <List<String>>[];
   final List<List<String>> copiedPasteboardFiles = <List<String>>[];
-  final List<({bool allowDirectories, bool allowMultiple})> uploadPickerCalls =
-      <({bool allowDirectories, bool allowMultiple})>[];
   int pickDownloadDirectoryCalls = 0;
   int pasteCalls = 0;
   final List<({String title, String body, String? identifier})>
@@ -228,9 +220,6 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
         playerAppPath != null &&
         playerAppPath.isNotEmpty) {
       return false;
-    }
-    if (playerAppPath == null || playerAppPath.contains('IINA')) {
-      openedInIinaPaths.add(filePath);
     }
     return true;
   }

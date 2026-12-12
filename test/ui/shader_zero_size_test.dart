@@ -48,10 +48,6 @@ void main() {
                           style: LiquidGlassStyle(tint: 0.25),
                           child: SizedBox.expand(),
                         ),
-                      if (LiquidGlass.playButtonReady.value)
-                        const LiquidGlassPlayButtonBackdrop(
-                          child: SizedBox.expand(),
-                        ),
                       GlassSurface(
                         hostBridge: bridge,
                         variant: GlassVariant.toolbar,

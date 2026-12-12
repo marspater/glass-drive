@@ -20,8 +20,20 @@ void main() {
   testWidgets('the app launches with a window, a shell and a whole sidebar', (
     tester,
   ) async {
+    // main() installs the app's logging error handler; the test binding needs
+    // its own back, or a failed expectation is reported as an assert and the
+    // run hangs.
+    final testOnError = FlutterError.onError;
     app_main.main();
-    await tester.pumpAndSettle(const Duration(seconds: 2));
+    FlutterError.onError = testOnError;
+    // The live app never settles (pointer lamp, polling, the mount watcher),
+    // so pumpAndSettle would hang: pump until the shell is up, then a beat
+    // more for the window frame and the first layout.
+    final strip = find.byKey(const Key('tab_strip_surface'));
+    for (var waited = 0; waited < 40 && strip.evaluate().isEmpty; waited++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    await tester.pump(const Duration(seconds: 1));
 
     final view = tester.view;
     final size = view.physicalSize / view.devicePixelRatio;
@@ -39,8 +51,9 @@ void main() {
       reason: 'the window received its derived frame, not the nib size',
     );
 
+    // Disposed at the end of the body: a tear-down runs after the binding's
+    // end-of-test check for live handles.
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
 
     // The shell drew: the strip and the toolbar, not a bare canvas.
     expect(find.byKey(const Key('tab_strip_surface')), findsOneWidget);
@@ -110,5 +123,6 @@ void main() {
       reason: 'the shell publishes semantics',
     );
     expect(tester.takeException(), isNull);
+    semantics.dispose();
   });
 }

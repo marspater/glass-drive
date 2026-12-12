@@ -86,9 +86,6 @@ abstract final class LiquidGlass {
   /// Experiment: the same surface as a small path tracer. Same uniforms.
   static const String pathTracedAsset = 'shaders/liquid_glass_rt.frag';
 
-  /// Custom convex droplet shader for circular video-card play buttons.
-  static const String playButtonAsset = 'shaders/liquid_glass_play_button.frag';
-
   /// Dev builds opt in with `--dart-define=GLASS_RT=true`.
   static const bool pathTraced = bool.fromEnvironment('GLASS_RT');
 
@@ -98,14 +95,10 @@ abstract final class LiquidGlass {
   static const double _scatter = 3;
 
   static ui.FragmentProgram? _program;
-  static ui.FragmentProgram? _playButtonProgram;
   static bool _pointerRouteAdded = false;
 
   /// Turns true once the shader can be used; surfaces listen and upgrade.
   static final ValueNotifier<bool> ready = ValueNotifier<bool>(false);
-
-  /// Turns true once the play-button lens shader can be used.
-  static final ValueNotifier<bool> playButtonReady = ValueNotifier<bool>(false);
 
   /// Where the pointer is in each window, in physical pixels: the glass's
   /// moving light.
@@ -142,22 +135,6 @@ abstract final class LiquidGlass {
             );
           }
         }(),
-      if (_playButtonProgram == null)
-        () async {
-          try {
-            _playButtonProgram = await ui.FragmentProgram.fromAsset(
-              playButtonAsset,
-            );
-            _ensurePointerRoute();
-            playButtonReady.value = true;
-          } on Object catch (e) {
-            AppLogger.instance.warn(
-              'LiquidGlass',
-              'Liquid Glass play-button shader unavailable',
-              e,
-            );
-          }
-        }(),
     ];
     if (loads.isNotEmpty) {
       await Future.wait<void>(loads);
@@ -174,19 +151,6 @@ abstract final class LiquidGlass {
     if (asset == null) return;
     _program = await ui.FragmentProgram.fromAsset(asset);
     ready.value = true;
-  }
-
-  /// Loads or unloads the play-button lens shader in tests.
-  @visibleForTesting
-  static Future<void> debugUsePlayButton(String? asset) async {
-    playButtonReady.value = false;
-    await SchedulerBinding.instance.endOfFrame;
-    if (asset == null) {
-      _playButtonProgram = null;
-      return;
-    }
-    _playButtonProgram = await ui.FragmentProgram.fromAsset(asset);
-    playButtonReady.value = true;
   }
 
   @visibleForTesting
@@ -782,7 +746,9 @@ class _LiquidGlassLayer extends BackdropFilterLayer
     final pointer = reduced ? null : LiquidGlass._pointers[viewId];
     _window = r;
     _reach = style.bevel * 14 * scale; // matches `reach` in the shaders
-    final tintColor = style.tintColor;
+    final tintColor = style.tintColor?.withValues(
+      colorSpace: ui.ColorSpace.sRGB,
+    );
     _shader
       ..setFloat(2, r.left)
       ..setFloat(3, r.top)
@@ -835,234 +801,6 @@ class _LiquidGlassLayer extends BackdropFilterLayer
               inner: ui.ImageFilter.blur(
                 sigmaX: frost,
                 sigmaY: frost,
-                tileMode: ui.TileMode.clamp,
-              ),
-            ),
-      blendMode: blendMode,
-      oldLayer: engineLayer as ui.BackdropFilterEngineLayer?,
-    );
-    addChildrenToScene(builder);
-    builder.pop();
-  }
-}
-
-/// Custom convex liquid-glass lens backdrop for circular video-card play
-/// buttons. Clip to a circle (e.g. [ClipOval]). Requires
-/// [LiquidGlass.playButtonReady].
-class LiquidGlassPlayButtonBackdrop extends SingleChildRenderObjectWidget {
-  const LiquidGlassPlayButtonBackdrop({
-    super.key,
-    this.ior = 1.52,
-    this.strength = 0.88,
-    this.blurSigma = 4.5,
-    this.reduced = false,
-    required Widget super.child,
-  });
-
-  final double ior;
-  final double strength;
-  final double blurSigma;
-
-  /// Reduce Motion: the lens stops tracking the pointer.
-  final bool reduced;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderLiquidGlassPlayButton(
-        program: LiquidGlass._playButtonProgram!,
-        ior: ior,
-        strength: strength,
-        blurSigma: blurSigma,
-        reduced: reduced,
-        viewId: View.maybeOf(context)?.viewId ?? 0,
-      );
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    covariant RenderObject renderObject,
-  ) {
-    (renderObject as _RenderLiquidGlassPlayButton)
-      ..reduced = reduced
-      ..ior = ior
-      ..strength = strength
-      ..blurSigma = blurSigma
-      ..viewId = View.maybeOf(context)?.viewId ?? 0;
-  }
-}
-
-class _RenderLiquidGlassPlayButton extends RenderProxyBox {
-  _RenderLiquidGlassPlayButton({
-    required this._program,
-    required this._reduced,
-    required this._ior,
-    required this._strength,
-    required this._blurSigma,
-    required this._viewId,
-  });
-
-  final ui.FragmentProgram _program;
-  bool _reduced;
-  ui.FragmentShader? _shader;
-
-  set reduced(bool v) {
-    if (v == _reduced) return;
-    _reduced = v;
-    markNeedsPaint();
-  }
-
-  double _ior;
-  set ior(double v) {
-    if (v == _ior) return;
-    _ior = v;
-    markNeedsPaint();
-  }
-
-  double _strength;
-  set strength(double v) {
-    if (v == _strength) return;
-    _strength = v;
-    markNeedsPaint();
-  }
-
-  double _blurSigma;
-  set blurSigma(double v) {
-    if (v == _blurSigma) return;
-    _blurSigma = v;
-    markNeedsPaint();
-  }
-
-  int _viewId;
-  set viewId(int v) {
-    if (v == _viewId) return;
-    _viewId = v;
-    markNeedsPaint();
-  }
-
-  @override
-  bool get alwaysNeedsCompositing => child != null;
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    if (child == null) {
-      layer = null;
-      return;
-    }
-    final box = offset & size;
-    // Allocate the GPU FragmentShader lazily on first paint so hidden cards
-    // (AnimatedOpacity opacity == 0) in a 120Hz grid hold zero shader handles.
-    final shader = _shader ??= _program.fragmentShader();
-    final lens =
-        (layer as _LiquidGlassPlayButtonLayer?) ??
-        _LiquidGlassPlayButtonLayer(shader);
-    lens
-      ..rect = box
-      ..ior = _ior
-      ..strength = _strength
-      ..blurSigma = _blurSigma
-      ..viewId = _viewId
-      ..reduced = _reduced;
-    layer = lens;
-    context.pushLayer(lens, super.paint, offset);
-  }
-
-  @override
-  void dispose() {
-    _shader?.dispose();
-    _shader = null;
-    super.dispose();
-  }
-}
-
-class _LiquidGlassPlayButtonLayer extends BackdropFilterLayer
-    implements _PointerLitSurface {
-  _LiquidGlassPlayButtonLayer(this._shader);
-
-  final ui.FragmentShader _shader;
-
-  Rect rect = Rect.zero;
-  double ior = 1.52;
-  double strength = 0.88;
-  double blurSigma = 4.5;
-  bool reduced = false;
-
-  @override
-  bool get pointerLit => !reduced;
-  @override
-  int viewId = 0;
-
-  Rect _window = Rect.zero;
-  double _reach = 0;
-
-  @override
-  Rect get windowRect => _window;
-
-  @override
-  double get lightReach => _reach;
-
-  @override
-  bool get alwaysNeedsAddToScene => true;
-
-  @override
-  void attach(covariant Object owner) {
-    super.attach(owner);
-    LiquidGlass._surfaces.add(this);
-  }
-
-  @override
-  void detach() {
-    LiquidGlass._surfaces.remove(this);
-    super.detach();
-  }
-
-  @override
-  void addToScene(ui.SceneBuilder builder) {
-    final ancestors = <ContainerLayer>[];
-    for (ContainerLayer? p = parent; p != null; p = p.parent) {
-      ancestors.add(p);
-    }
-    final toWindow = Matrix4.identity();
-    var faded = false;
-    var nested = false;
-    for (var i = ancestors.length - 1; i >= 0; i--) {
-      final layer = ancestors[i];
-      layer.applyTransform(i == 0 ? this : ancestors[i - 1], toWindow);
-      if (_LiquidGlassLayer._ownPass(layer)) faded = true;
-      if (layer is BackdropFilterLayer) nested = true;
-    }
-    final r = MatrixUtils.transformRect(toWindow, rect);
-    final radiusPx = math.max(math.min(r.width, r.height) * 0.5, 1.0);
-    final pointer = reduced ? null : LiquidGlass._pointers[viewId];
-    _window = r;
-    _reach = radiusPx * 4.5;
-    _shader
-      ..setFloat(2, r.left)
-      ..setFloat(3, r.top)
-      ..setFloat(4, r.width)
-      ..setFloat(5, r.height)
-      ..setFloat(6, ior)
-      ..setFloat(7, strength)
-      ..setFloat(8, faded ? 1.0 : 0.0)
-      ..setFloat(9, pointer?.dx ?? 0.0)
-      ..setFloat(10, pointer?.dy ?? 0.0)
-      ..setFloat(11, pointer == null ? 0.0 : 1.0);
-    if (!ui.ImageFilter.isShaderFilterSupported) {
-      engineLayer = null;
-      addChildrenToScene(builder);
-      return;
-    }
-    final optics = ui.ImageFilter.shader(
-      _shader,
-      filterQuality: ui.FilterQuality.low,
-    );
-    engineLayer = builder.pushBackdropFilter(
-      nested || blurSigma <= 0
-          ? optics
-          : ui.ImageFilter.compose(
-              outer: optics,
-              inner: ui.ImageFilter.blur(
-                sigmaX: blurSigma,
-                sigmaY: blurSigma,
                 tileMode: ui.TileMode.clamp,
               ),
             ),

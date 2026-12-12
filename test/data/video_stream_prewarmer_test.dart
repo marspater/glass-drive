@@ -47,6 +47,12 @@ DriveFile _video(String id, String relPath, {int size = 1024 * 1024}) =>
       lastOpened: 0,
     );
 
+DriveFile _file(String id, String relPath, String mime, int size) =>
+    _video(id, relPath, size: size).copyWith(mimeType: mime);
+
+const _png = 'a.png';
+const _jpg = 'a.jpg';
+
 void main() {
   group('classifyMediaHeader', () {
     test('detects faststart MP4 when moov precedes mdat', () {
@@ -194,7 +200,7 @@ void main() {
         debounce: const Duration(milliseconds: 20),
         maxRemembered: 2,
         enabledOverride: true,
-        runnerOverride: (mountDir, relPath) async {
+        runnerOverride: (mountDir, relPath, _) async {
           calls.add('$mountDir/$relPath');
           return (
             warmed: true,
@@ -233,7 +239,7 @@ void main() {
         final prewarmer = VideoStreamPrewarmer(
           debounce: const Duration(milliseconds: 10),
           enabledOverride: true,
-          runnerOverride: (mountDir, relPath) async {
+          runnerOverride: (mountDir, relPath, _) async {
             calls.add(relPath);
             if (calls.length == 1) {
               await firstGate.future;
@@ -291,7 +297,7 @@ void main() {
       final prewarmer = VideoStreamPrewarmer(
         debounce: const Duration(milliseconds: 30),
         enabledOverride: true,
-        runnerOverride: (_, _) async {
+        runnerOverride: (_, _, _) async {
           ran = true;
           return (warmed: true, layout: MediaBoxLayout.fastStart, bytesRead: 1);
         },
@@ -309,7 +315,7 @@ void main() {
         final prewarmer = VideoStreamPrewarmer(
           debounce: const Duration(milliseconds: 45),
           enabledOverride: true,
-          runnerOverride: (_, relPath) async {
+          runnerOverride: (_, relPath, _) async {
             calls.add(relPath);
             return (
               warmed: true,
@@ -342,7 +348,7 @@ void main() {
           debounce: const Duration(milliseconds: 5),
           timeout: const Duration(milliseconds: 25),
           enabledOverride: true,
-          runnerOverride: (_, relPath) {
+          runnerOverride: (_, relPath, _) {
             calls.add(relPath);
             if (relPath == 'stalled.mp4') return stalled.future;
             return Future<PrewarmOutcome>.value((
@@ -380,7 +386,7 @@ void main() {
       final prewarmer = VideoStreamPrewarmer(
         debounce: const Duration(milliseconds: 5),
         enabledOverride: true,
-        runnerOverride: (_, _) {
+        runnerOverride: (_, _, _) {
           calls++;
           if (calls == 1) return gate.future;
           return Future<PrewarmOutcome>.value((
@@ -410,6 +416,145 @@ void main() {
       prewarmer.schedule(video: vid, mountDir: '/m');
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(calls, 2);
+    });
+
+    test(
+      'dispatches pictures up to the cap as images, the rest as folders',
+      () async {
+        final calls = <(String, PrewarmKind)>[];
+        final prewarmer = VideoStreamPrewarmer(
+          debounce: const Duration(milliseconds: 5),
+          enabledOverride: true,
+          runnerOverride: (_, relPath, kind) async {
+            calls.add((relPath, kind));
+            return (warmed: true, layout: MediaBoxLayout.unknown, bytesRead: 1);
+          },
+        );
+        addTearDown(prewarmer.dispose);
+
+        Future<void> select(DriveFile f) async {
+          prewarmer.schedule(video: f, mountDir: '/m');
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+
+        final pdf = _file('d', 'doc.pdf', 'application/pdf', 1024);
+        await select(_file('i', _jpg, 'image/jpeg', imagePrewarmMaxBytes));
+        await select(
+          _file('j', 'big.jpg', 'image/jpeg', imagePrewarmMaxBytes + 1),
+        );
+        await select(pdf);
+        // A folder listing is never remembered: the same file lists again.
+        await select(pdf);
+        expect(calls, <(String, PrewarmKind)>[
+          (_jpg, PrewarmKind.image),
+          ('big.jpg', PrewarmKind.directory),
+          ('doc.pdf', PrewarmKind.directory),
+          ('doc.pdf', PrewarmKind.directory),
+        ]);
+      },
+    );
+
+    test('a queued selection keeps its own kind', () async {
+      final gate = Completer<PrewarmOutcome>();
+      final calls = <(String, PrewarmKind)>[];
+      final prewarmer = VideoStreamPrewarmer(
+        debounce: const Duration(milliseconds: 5),
+        enabledOverride: true,
+        runnerOverride: (_, relPath, kind) {
+          calls.add((relPath, kind));
+          if (calls.length == 1) return gate.future;
+          return Future<PrewarmOutcome>.value((
+            warmed: true,
+            layout: MediaBoxLayout.unknown,
+            bytesRead: 1,
+          ));
+        },
+      );
+      addTearDown(prewarmer.dispose);
+
+      prewarmer.schedule(video: _video('v', 'clip.mp4'), mountDir: '/m');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      prewarmer.schedule(
+        video: _file('i', _jpg, 'image/jpeg', 1024),
+        mountDir: '/m',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(calls, <(String, PrewarmKind)>[('clip.mp4', PrewarmKind.video)]);
+
+      gate.complete((
+        warmed: true,
+        layout: MediaBoxLayout.fastStart,
+        bytesRead: 1,
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(calls, <(String, PrewarmKind)>[
+        ('clip.mp4', PrewarmKind.video),
+        (_jpg, PrewarmKind.image),
+      ]);
+    });
+
+    test('prewarmImagePathSync reads the whole picture', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_img_');
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/$_png').writeAsBytes(Uint8List(2500000));
+      final outcome = prewarmImagePathSync(dir.path, _png);
+      expect(outcome.warmed, isTrue);
+      expect(outcome.bytesRead, 2500000);
+    });
+
+    test('prewarmImagePathSync skips a file that grew past the cap', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_img_');
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/$_png').writeAsBytes(Uint8List(4096));
+      final outcome = prewarmImagePathSync(dir.path, _png, maxBytes: 4095);
+      expect(outcome.warmed, isFalse);
+      expect(outcome.bytesRead, 0);
+    });
+
+    test('warmParentDirSync reports whether the listing succeeded', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_dir_');
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/$_png').writeAsBytes(Uint8List(1));
+      expect(warmParentDirSync(dir.path, _png), isTrue);
+      expect(warmParentDirSync(dir.path, 'gone/$_png'), isFalse);
+    });
+
+    test('warmParentDirSync reports a folder it cannot list', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_dir_');
+      final sub = Directory('${dir.path}/locked')..createSync();
+      File('${sub.path}/$_png').writeAsBytesSync(Uint8List(1));
+      // Search but no read: the file resolves, the listing fails.
+      await Process.run('chmod', ['311', sub.path]);
+      addTearDown(() async {
+        await Process.run('chmod', ['755', sub.path]);
+        await dir.delete(recursive: true);
+      });
+      expect(warmParentDirSync(dir.path, 'locked/$_png'), isFalse);
+    });
+
+    test('prewarmSync warms by kind', () async {
+      final dir = await Directory.systemTemp.createTemp('glass_prewarm_kind_');
+      addTearDown(() => dir.delete(recursive: true));
+      await File('${dir.path}/$_png').writeAsBytes(Uint8List(3000));
+      await File('${dir.path}/b.mp4').writeAsBytes(Uint8List(100));
+      await File('${dir.path}/c.pdf').writeAsBytes(Uint8List(1));
+
+      final image = prewarmSync(dir.path, _png, PrewarmKind.image);
+      expect(image.warmed, isTrue);
+      expect(image.bytesRead, 3000);
+
+      final video = prewarmSync(dir.path, 'b.mp4', PrewarmKind.video);
+      expect(video.warmed, isTrue);
+      expect(video.bytesRead, 100);
+
+      expect(
+        prewarmSync(dir.path, 'c.pdf', PrewarmKind.directory).warmed,
+        isTrue,
+      );
+      expect(
+        prewarmSync(dir.path, 'gone/c.pdf', PrewarmKind.directory).warmed,
+        isFalse,
+      );
     });
   });
 }
