@@ -8,7 +8,6 @@ import 'package:http/http.dart' as http;
 
 import 'support/fileops_harness.dart';
 
-const _bMp4 = 'b.mp4';
 const _notTrashed = '"trashed":false';
 const _msub = 'msub';
 const _fTxt = 'f.txt';
@@ -215,44 +214,33 @@ void _newFolderTests() {
     );
   });
 
-  test('a merge never puts items in a New Folder that Drive refused while '
-      'the merge waited for it', () async {
+  test('a reviewed merge whose New Folder Drive refused while the merge '
+      'waited for it moves the items next to it, never into it', () async {
     _seedMergeTree();
-    fx.addFile('y', _bMp4, 'p2');
-    // Holds the names lock with a review left open.
-    final review = Completer<ConflictBatchResolution?>();
-    final holding = fx.svc.moveBatch(
-      ['b'],
-      'p2',
-      onBatchConflict: (_) => review.future,
-    );
-    await pumpEventQueue();
-    final made = fx.svc.newFolder('e', name: 'Sub');
+    _hookNewFolderPost(busyResponse);
+    _hookNewFolderPost(refusedResponse);
+    final folder = (await fx.svc.newFolder('e', name: 'Sub')).newIds.single;
     await fx.until(
-      () => fx.drive.log.any((r) => r.url.path.endsWith('generateIds')),
+      () =>
+          fx.centre.live
+              .singleWhere((t) => t.args['name'] == 'New Folder')
+              .state ==
+          TaskState.retrying,
     );
-    await pumpEventQueue();
-    final post = Completer<http.Response>();
-    fx.once.add((
-      (r) => r.method == 'POST' && r.url.path.endsWith(_filesPath),
-      () => post.future,
-    ));
-    // Asked before the folder exists, planned once it does.
-    final merging = fx.svc.move(['m'], 'p2', onConflict: mergeConflict);
-    review.complete(const ConflictBatchResolution(cancelled: true));
-    await holding;
-    final folder = (await made).newIds.single;
-    await pumpEventQueue();
-    post.complete(refusedResponse());
-    Object? outcome;
-    try {
-      outcome = await (await merging).settled;
-    } on FileOpException catch (e) {
-      outcome = e;
-    }
+
+    final merging = fx.svc.moveBatch(
+      ['m'],
+      'p2',
+      onBatchConflict: (_) async => const ConflictBatchResolution(
+        folderDefault: ConflictResolution(action: ConflictAction.merge),
+      ),
+    );
+    await fx.advance(const Duration(minutes: 10));
+    expect(await (await merging).settled, isTrue);
     await fx.settleAll();
-    expect(outcome, isA<FileOpException>());
+    // Beside the folder Drive refused, never inside it.
     expect(fx.drive.items['f']!.parents, [_msub]);
+    expect(fx.drive.items[_msub]!.parents, ['e']);
     expect(
       fx.db.select(
         "SELECT 1 FROM operations WHERE json_extract(payload, "
@@ -261,6 +249,43 @@ void _newFolderTests() {
       ),
       isEmpty,
     );
+  });
+
+  test('Keep Both is asked for while a New Folder under the destination is '
+      'still on its way', () async {
+    _seedMergeTree();
+    final post = Completer<http.Response>();
+    fx.once.add((
+      (r) => r.method == 'POST' && r.url.path.endsWith(_filesPath),
+      () => post.future,
+    ));
+    // The creation is applied locally and stuck on its POST: unsettled.
+    unawaited(fx.svc.newFolder('e', name: 'Sub'));
+    await fx.until(
+      () => fx.db
+          .select(
+            "SELECT 1 FROM folders WHERE name = 'Sub' AND parent_id = 'e'",
+          )
+          .isNotEmpty,
+    );
+    await fx.until(
+      () => fx.centre.live.any((t) => t.state == TaskState.running),
+    );
+    expect(fx.svc.pendingIds, isNotEmpty);
+
+    var asked = 0;
+    Future<ConflictResolution?> keepBoth(NameConflict _) async {
+      asked++;
+      return const ConflictResolution(action: ConflictAction.keepBoth);
+    }
+
+    final moving = fx.svc.move(['m'], 'p2', onConflict: keepBoth);
+    await pumpEventQueue();
+    // The dialog cannot wait for a folder this answer never enters.
+    expect(asked, 1);
+    post.complete(http.Response('{}', 200));
+    await fx.settleAll();
+    expect(await (await moving).settled, isTrue);
   });
 }
 
