@@ -2542,3 +2542,28 @@ class _RenderEqualSlotRow extends RenderBox
     defaultPaint(context, offset);
   }
 }
+
+/// Exposes [child], a [SelectableText] showing [text], to assistive clients as
+/// static text.
+///
+/// Flutter's macOS accessibility bridge aborts the app with
+/// `-[AXPlatformNodeCocoa startEditing]: unrecognized selector` when the value
+/// of a read-only text field changes while an assistive client is attached
+/// (flutter/flutter#196761, open; engine fix in flutter/flutter#196583).
+/// Every [SelectableText] is such a field. Mouse and keyboard selection are
+/// unaffected. Remove once the app is on an engine carrying that fix.
+class StaticTextSemantics extends StatelessWidget {
+  const StaticTextSemantics({
+    super.key,
+    required this.text,
+    required this.child,
+  });
+
+  final String text;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(label: text, excludeSemantics: true, child: child);
+  }
+}

@@ -2135,7 +2135,10 @@ class FileOperationsService extends ChangeNotifier {
   _Item? _find(String id) {
     final f = _db.select(
       'SELECT name, parent_id, trashed, starred, 0 AS folder FROM files WHERE id = ?1 '
-      'UNION ALL SELECT name, parent_id, trashed, 0, 1 FROM folders WHERE id = ?1',
+      'UNION ALL SELECT name, parent_id, trashed, 0, 1 FROM folders WHERE id = ?1 '
+      // A stale upload temporary is not a library item, so it has no star.
+      'UNION ALL SELECT name, parent_id, trashed, 0, 0 '
+      'FROM transient_artifacts WHERE id = ?1',
       [id],
     ).firstOrNull;
     if (f == null) return null;

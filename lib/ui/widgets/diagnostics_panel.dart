@@ -298,24 +298,27 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
                       ),
                       const SizedBox(width: GlassSpace.xsPlus),
                       Expanded(
-                        child: SelectableText.rich(
-                          TextSpan(
-                            text: '$key: ',
-                            children: <InlineSpan>[
-                              TextSpan(
-                                text: '$value',
-                                style: GlassText.mono(
-                                  color: switch (tone) {
-                                    DiagnosticTone.good => pal.statusGreen,
-                                    DiagnosticTone.warn => pal.statusAmber,
-                                    DiagnosticTone.bad => pal.statusRed,
-                                    DiagnosticTone.neutral => pal.textPrimary,
-                                  },
+                        child: StaticTextSemantics(
+                          text: '$key: $value',
+                          child: SelectableText.rich(
+                            TextSpan(
+                              text: '$key: ',
+                              children: <InlineSpan>[
+                                TextSpan(
+                                  text: '$value',
+                                  style: GlassText.mono(
+                                    color: switch (tone) {
+                                      DiagnosticTone.good => pal.statusGreen,
+                                      DiagnosticTone.warn => pal.statusAmber,
+                                      DiagnosticTone.bad => pal.statusRed,
+                                      DiagnosticTone.neutral => pal.textPrimary,
+                                    },
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
+                            style: GlassText.mono(color: pal.textSecondary),
                           ),
-                          style: GlassText.mono(color: pal.textSecondary),
                         ),
                       ),
                     ],
