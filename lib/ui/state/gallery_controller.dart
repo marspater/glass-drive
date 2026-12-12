@@ -401,6 +401,11 @@ class GalleryController extends ChangeNotifier {
   void setSidebarWidth(double width) => app.setSidebarWidth(width);
   void setSidebarCollapsed(bool collapsed) =>
       app.setSidebarCollapsed(collapsed);
+
+  /// Collapses or restores the sidebar for the window, without overwriting the
+  /// user's stored preference: the auto rule is transient by design.
+  void setSidebarCollapsedTransient(bool collapsed) =>
+      app.setSidebarCollapsed(collapsed, persist: false);
   void toggleSidebarCollapsed() => app.toggleSidebarCollapsed();
   bool get storageCollapsed => app.storageCollapsed;
   void toggleStorageCollapsed() => app.toggleStorageCollapsed();

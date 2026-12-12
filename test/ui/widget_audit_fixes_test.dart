@@ -377,7 +377,9 @@ void main() {
     testWidgets('a capped preview panel reverses from its visible width', (
       tester,
     ) async {
-      await pumpShell(tester, size: const Size(960, 800));
+      // Just above the auto-collapse width: the sidebar still docks and the
+      // window is narrow enough to cap the preview.
+      await pumpShell(tester, size: const Size(1040, 800));
       c.setPreviewPanelOpen(true);
       c.setPreviewPanelWidth(GalleryController.maxPreviewPanelWidth);
       await tester.pumpAndSettle();
@@ -403,18 +405,16 @@ void main() {
     testWidgets('a capped sidebar reverses from its visible width', (
       tester,
     ) async {
-      await pumpShell(tester, size: const Size(860, 800));
-      c.setPreviewPanelOpen(true);
+      // The window no longer caps the sidebar anywhere it is docked: the band
+      // where that happened (below ~950) is now the auto-collapse zone, so the
+      // cap under test is the sidebar's own maximum.
+      await pumpShell(tester, size: const Size(1440, 800));
       c.setSidebarWidth(GalleryController.maxSidebarWidth);
       await tester.pumpAndSettle();
       final shown = tester
           .getSize(find.byKey(const Key('glass_sidebar_container')))
           .width;
-      expect(
-        shown,
-        lessThan(GalleryController.maxSidebarWidth),
-        reason: 'the window caps the sidebar below its own maximum',
-      );
+      expect(shown, GalleryController.maxSidebarWidth);
       expect(
         await reversalAtCap(
           tester,

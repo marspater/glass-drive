@@ -143,6 +143,31 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   Timer? _searchClampFollowUp;
   bool _tasksOpen = false;
 
+  /// The sidebar's collapsed state as the user last set it. The auto rule
+  /// changes the visible state below [GlassWindow.sidebarAutoCollapseWidth]
+  /// without touching this, so widening the window or closing the preview
+  /// restores exactly what the user asked for.
+  bool _baseSidebarCollapsed = false;
+
+  /// Whether the shell is inside the narrow class (preview open and window
+  /// below the auto-collapse width). A manual choice is scoped to its class:
+  /// leaving it re-arms the rule.
+  bool _narrowSidebarClass = false;
+
+  /// The user's explicit choice while in the narrow class, until the class
+  /// changes again.
+  bool? _manualNarrowSidebarChoice;
+
+  /// Guards the listener from mistaking the rule's own change for a user one.
+  bool _applyingSidebarRule = false;
+
+  /// The collapsed value as this shell last saw it, whether it set it itself
+  /// or the user did. A change against this is a user action.
+  bool _lastSeenSidebarCollapsed = false;
+
+  /// One post-frame application of the rule at a time.
+  bool _sidebarRuleScheduled = false;
+
   /// The item the share sheet is open for.
   String? _shareId;
 
@@ -213,6 +238,8 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     _commandRegistry = _createCommandRegistry();
     _lastActiveTabId = widget.controller.activeTab.id;
     _lastSearchQuery = widget.controller.query.searchQuery;
+    _baseSidebarCollapsed = widget.controller.sidebarCollapsed;
+    _lastSeenSidebarCollapsed = _baseSidebarCollapsed;
     _subscribeDroppedFiles();
     widget.controller.conflictPrompt = _promptConflict;
     widget.controller.app.conflictReviewPrompt = _promptConflictReview;
@@ -346,8 +373,59 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   }
 
   void _onAppChanged() {
+    final collapsed = widget.controller.sidebarCollapsed;
+    if (!_applyingSidebarRule && collapsed != _lastSeenSidebarCollapsed) {
+      _baseSidebarCollapsed = collapsed;
+      if (_narrowSidebarClass) _manualNarrowSidebarChoice = collapsed;
+    }
+    _lastSeenSidebarCollapsed = collapsed;
     if (_initializing == widget.controller.isInitializing) return;
     setState(() => _initializing = !_initializing);
+  }
+
+  /// Keeps the sidebar honest at narrow widths: with the preview open there is
+  /// no room for both, so the sidebar yields. A manual choice wins until the
+  /// width class changes again.
+  void _syncSidebarForWidth(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final narrow =
+        widget.controller.previewPanelOpen &&
+        widget.controller.activeSection == WorkspaceSection.browser &&
+        width < GlassWindow.sidebarAutoCollapseWidth;
+    if (narrow != _narrowSidebarClass) {
+      _narrowSidebarClass = narrow;
+      _manualNarrowSidebarChoice = null;
+    }
+    final want = narrow
+        ? (_manualNarrowSidebarChoice ?? true)
+        : _baseSidebarCollapsed;
+    if (want == widget.controller.sidebarCollapsed || _sidebarRuleScheduled) {
+      return;
+    }
+    // The change notifies listeners that rebuild this shell, so it cannot run
+    // inside build.
+    _sidebarRuleScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _sidebarRuleScheduled = false;
+      if (!mounted) return;
+      final current = MediaQuery.sizeOf(context).width;
+      final stillNarrow =
+          widget.controller.previewPanelOpen &&
+          widget.controller.activeSection == WorkspaceSection.browser &&
+          current < GlassWindow.sidebarAutoCollapseWidth;
+      if (stillNarrow != _narrowSidebarClass) {
+        _narrowSidebarClass = stillNarrow;
+        _manualNarrowSidebarChoice = null;
+      }
+      final target = stillNarrow
+          ? (_manualNarrowSidebarChoice ?? true)
+          : _baseSidebarCollapsed;
+      if (target == widget.controller.sidebarCollapsed) return;
+      _applyingSidebarRule = true;
+      widget.controller.setSidebarCollapsedTransient(target);
+      _applyingSidebarRule = false;
+      _lastSeenSidebarCollapsed = target;
+    });
   }
 
   @override
@@ -1695,6 +1773,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     }
 
     final reduced = GlassEnvironment.motionOf(context).reduced;
+    _syncSidebarForWidth(context);
     final sidebarMaxW = _sidebarMaxWidth(context, controller);
     final effectiveSidebarWidth = controller.sidebarCollapsed
         ? 0.0

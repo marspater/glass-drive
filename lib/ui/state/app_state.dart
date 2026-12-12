@@ -1327,12 +1327,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     _restartPrefsTimer();
   }
 
-  void setSidebarCollapsed(bool collapsed) {
+  void setSidebarCollapsed(bool collapsed, {bool persist = true}) {
     if (_sidebarCollapsed == collapsed) return;
     _sidebarCollapsed = collapsed;
-    _uiPreferences = _uiPreferences.copyWith(sidebarCollapsed: collapsed);
+    if (persist) {
+      _uiPreferences = _uiPreferences.copyWith(sidebarCollapsed: collapsed);
+      unawaited(_persistUiPreferences());
+    }
     _notify();
-    unawaited(_persistUiPreferences());
   }
 
   void toggleSidebarCollapsed() => setSidebarCollapsed(!_sidebarCollapsed);
