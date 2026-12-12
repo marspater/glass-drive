@@ -2550,3 +2550,39 @@ class _RenderEqualSlotRow extends RenderBox
     defaultPaint(context, offset);
   }
 }
+
+/// The double-click a macOS title bar answers, for the Flutter drag regions
+/// that cover it: AppKit never sees those presses.
+///
+/// The detector sits behind [child] rather than around it. Wrapping the controls
+/// in it would put every button in a double-tap arena, and their single clicks
+/// would wait for a second tap that never comes.
+class TitlebarDoubleClickRegion extends StatelessWidget {
+  const TitlebarDoubleClickRegion({
+    super.key,
+    required this.hostBridge,
+    required this.child,
+    this.detectorKey,
+  });
+
+  final HostPlatformBridge hostBridge;
+  final Widget child;
+  final Key? detectorKey;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(
+          child: GestureDetector(
+            key: detectorKey,
+            behavior: HitTestBehavior.opaque,
+            onDoubleTap: () =>
+                unawaited(hostBridge.performTitlebarDoubleClick()),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}

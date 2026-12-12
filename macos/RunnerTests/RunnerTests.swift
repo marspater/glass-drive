@@ -1159,3 +1159,108 @@ private func playerTestFile(_ name: String) -> URL {
     coordinator.dispose()
   }
 }
+
+/// The window's arrangement maths. These frames are what the Window menu, the
+/// green button and a double-click on the title bar apply, so they are checked
+/// without a window on screen.
+@Suite struct WindowGeometryTests {
+  private let display = NSRect(x: 0, y: 0, width: 1710, height: 1074)
+
+  @Test func minimumSizeNeverExceedsWhatAHalfTileLeaves() {
+    let minimum = WindowGeometry.minimumSize(visibleFrames: [display])
+    #expect(minimum.width == 843)
+    #expect(minimum.height == 525)
+  }
+
+  @Test func minimumSizeKeepsTheDesignFloorOnALargeDisplay() {
+    let minimum = WindowGeometry.minimumSize(
+      visibleFrames: [NSRect(x: 0, y: 0, width: 2560, height: 1440)]
+    )
+    #expect(minimum == WindowGeometry.designMinimum)
+  }
+
+  @Test func minimumSizeFollowsTheSmallestDisplay() {
+    let minimum = WindowGeometry.minimumSize(
+      visibleFrames: [NSRect(x: 0, y: 0, width: 2560, height: 1440), display]
+    )
+    #expect(minimum.width == 843)
+  }
+
+  @Test func minimumSizeFallsBackToTheDesignFloorWithoutScreens() {
+    #expect(WindowGeometry.minimumSize(visibleFrames: []) == WindowGeometry.designMinimum)
+  }
+
+  @Test func fillTakesTheWholeVisibleFrame() {
+    let frame = WindowGeometry.frame(for: .fill, in: display, minimum: NSSize(width: 843, height: 525))
+    #expect(frame == display)
+    #expect(WindowGeometry.isFilled(frame, in: display))
+  }
+
+  @Test func tilesTakeHalfEachWithAGutter() {
+    let minimum = NSSize(width: 843, height: 525)
+    let left = WindowGeometry.frame(for: .tileLeft, in: display, minimum: minimum)
+    let right = WindowGeometry.frame(for: .tileRight, in: display, minimum: minimum)
+
+    #expect(left.width == 843)
+    #expect(right.width == 843)
+    #expect(left.minX == display.minX + WindowGeometry.tileGutter)
+    #expect(right.maxX == display.maxX - WindowGeometry.tileGutter)
+    #expect(left.height == display.height - 2 * WindowGeometry.tileGutter)
+    #expect(left.minY == display.minY + WindowGeometry.tileGutter)
+    // The two halves do not overlap and leave one gutter between them.
+    #expect(right.minX - left.maxX >= WindowGeometry.tileGutter - 1)
+  }
+
+  @Test func aTileNeverGoesBelowTheWindowMinimum() {
+    let narrow = NSRect(x: 0, y: 0, width: 1400, height: 900)
+    let frame = WindowGeometry.frame(
+      for: .tileLeft,
+      in: narrow,
+      minimum: NSSize(width: 960, height: 640)
+    )
+    #expect(frame.width == 960)
+    #expect(frame.height == narrow.height - 2 * WindowGeometry.tileGutter)
+    #expect(frame.maxX <= narrow.maxX)
+  }
+
+  @Test func anArrangedFrameIsNotReportedAsFilledUnlessItCoversTheScreen() {
+    let tile = WindowGeometry.frame(for: .tileLeft, in: display, minimum: NSSize(width: 843, height: 525))
+    #expect(!WindowGeometry.isFilled(tile, in: display))
+  }
+
+  @Test func theLegacyAutosaveRestoresTheUntiledFrame() {
+    // What AppKit wrote for the window that could no longer be resized.
+    let autosave = """
+      8 8 960 648 0 0 1710 1074 {"tilingState":{"tilingPosition":3,\
+      "normalizedSize":1,"untiledFrame":"{{344, 234}, {961, 649}}"}}
+      """
+    let frame = WindowGeometry.legacyFrame(fromAutosave: autosave)
+    #expect(frame == NSRect(x: 344, y: 234, width: 961, height: 649))
+  }
+
+  @Test func theLegacyAutosaveWithoutATilingStateKeepsItsFrame() {
+    let frame = WindowGeometry.legacyFrame(fromAutosave: "120 140 1280 800 0 0 1710 1074")
+    #expect(frame == NSRect(x: 120, y: 140, width: 1280, height: 800))
+  }
+
+  @Test func aLegacyAutosaveThatCannotBeReadIsIgnored() {
+    for text in ["", "   ", "not a frame", "0 0 0 0"] {
+      #expect(WindowGeometry.legacyFrame(fromAutosave: text) == nil)
+    }
+  }
+
+  @Test func aStoredFrameRoundTrips() {
+    let frame = NSRect(x: 100, y: -20, width: 1200, height: 780)
+    #expect(WindowGeometry.frame(fromStored: NSStringFromRect(frame)) == frame)
+    #expect(WindowGeometry.frame(fromStored: "") == nil)
+  }
+
+  @Test func doubleClickFollowsAppleActionOnDoubleClick() {
+    #expect(WindowGeometry.titlebarDoubleClickAction("Minimize") == .minimize)
+    #expect(WindowGeometry.titlebarDoubleClickAction("None") == .none)
+    #expect(WindowGeometry.titlebarDoubleClickAction("Maximize") == .maximize)
+    // Unset or unrecognised is macOS's own default.
+    #expect(WindowGeometry.titlebarDoubleClickAction(nil) == .maximize)
+    #expect(WindowGeometry.titlebarDoubleClickAction("Collapse") == .maximize)
+  }
+}

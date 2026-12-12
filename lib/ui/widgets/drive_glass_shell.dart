@@ -216,6 +216,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     widget.controller.app.conflictReviewPrompt = _promptConflictReview;
     _initializing = widget.controller.isInitializing;
     widget.controller.app.addListener(_onAppChanged);
+    widget.hostBridge.windowChrome.addListener(_onWindowChromeChanged);
+  }
+
+  /// Enter Full Screen becomes Exit Full Screen, and the check state of the
+  /// arrangements follows the window, so the menu is rebuilt when it moves.
+  void _onWindowChromeChanged() {
+    setState(() {});
   }
 
   CommandRegistry _createCommandRegistry() {
@@ -230,6 +237,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       onOpenNewSmartFolder: _openNewSmartFolderDialog,
       isShortcutBlocked: _shortcutBlocked,
       isModalOpen: () => _modalOpen,
+      hostBridge: widget.hostBridge,
     );
   }
 
@@ -341,6 +349,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   @override
   void didUpdateWidget(DriveGlassShell old) {
     super.didUpdateWidget(old);
+    if (old.hostBridge != widget.hostBridge) {
+      old.hostBridge.windowChrome.removeListener(_onWindowChromeChanged);
+      widget.hostBridge.windowChrome.addListener(_onWindowChromeChanged);
+    }
     if (old.controller != widget.controller) {
       _commandRegistry = _createCommandRegistry();
       _lastActiveTabId = widget.controller.activeTab.id;
@@ -374,6 +386,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       widget.controller.app.conflictReviewPrompt = null;
     }
     widget.controller.app.removeListener(_onAppChanged);
+    widget.hostBridge.windowChrome.removeListener(_onWindowChromeChanged);
     for (final c in _conflicts) {
       c.answer.complete(null);
     }

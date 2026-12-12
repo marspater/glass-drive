@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:drive_glass/core/models/drive_models.dart';
@@ -410,6 +410,46 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   }
 
   @override
+  ValueListenable<WindowChromeState> get windowChrome => windowChromeNotifier;
+
+  /// What the native window reports; a test sets it to check the Window menu.
+  final ValueNotifier<WindowChromeState> windowChromeNotifier =
+      ValueNotifier<WindowChromeState>(WindowChromeState.unknown);
+
+  /// Window commands in the order the UI asked for them.
+  final List<String> windowCommands = <String>[];
+
+  @override
+  Future<void> arrangeWindow(WindowArrangement arrangement) async {
+    windowCommands.add('arrange:${arrangement.bridgeName}');
+    windowChromeNotifier.value = WindowChromeState(
+      arrangement: arrangement,
+      isZoomed: windowChromeNotifier.value.isZoomed,
+      isFullScreen: windowChromeNotifier.value.isFullScreen,
+    );
+  }
+
+  @override
+  Future<void> zoomWindow() async {
+    windowCommands.add('zoom');
+  }
+
+  @override
+  Future<void> toggleWindowFullScreen() async {
+    windowCommands.add('fullScreen');
+    windowChromeNotifier.value = WindowChromeState(
+      arrangement: windowChromeNotifier.value.arrangement,
+      isZoomed: windowChromeNotifier.value.isZoomed,
+      isFullScreen: !windowChromeNotifier.value.isFullScreen,
+    );
+  }
+
+  @override
+  Future<void> performTitlebarDoubleClick() async {
+    windowCommands.add('titlebarDoubleClick');
+  }
+
+  @override
   Future<ThumbnailScoreResult?> scoreThumbnail(
     String path, {
     bool waitForTextModel = false,
@@ -498,6 +538,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     await droppedFilesEventsController.close();
     await windowActiveController.close();
     windowActiveNotifier.dispose();
+    windowChromeNotifier.dispose();
   }
 }
 
