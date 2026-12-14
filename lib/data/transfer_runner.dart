@@ -185,7 +185,7 @@ int materializeLocalSource(String src) {
 final _driveId = RegExp(r'^[A-Za-z0-9_-]+$');
 
 /// `<remote>,root_folder_id=<id>:` addresses a Drive folder by id, so a stale
-/// `rel_path` can never misroute a transfer (docs/phase4/spikes.md).
+/// `rel_path` can never misroute a transfer.
 String driveFolderFs(String remote, String folderId) {
   // A stray `,` or `:` would change backend options or the path.
   if (!_driveId.hasMatch(folderId)) {

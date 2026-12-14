@@ -14,17 +14,13 @@ Google Drive's power, macOS Liquid Glass craft.
 
 ## Build and run
 
-`pubspec.yaml` requires Flutter 3.50.3 or newer, and the SDK on `PATH` may be older. The pinned SDK lives at `~/flutter-3.50.3`; put it first for every command in this repo:
+`pubspec.yaml` requires Flutter 3.50.3 or newer. The Homebrew SDK on `PATH` satisfies it (`flutter upgrade` keeps it current):
 
 ```sh
-export PATH="$HOME/flutter-3.50.3/bin:$PATH"   # or prefix each command below
-
 flutter pub get
 flutter run -d macos        # debug run
 flutter build macos         # release build
 ```
-
-Without it, `pub get`, `flutter analyze` and the pre-push gate fail version solving rather than running.
 
 ## Tests
 
@@ -34,7 +30,7 @@ flutter analyze
 flutter test
 ```
 
-A local pre-push gate lives in `tool/hooks/pre-push` and picks up the pinned SDK itself when the `flutter` on `PATH` is older than `pubspec.yaml` requires. Every push runs `dart format` and `flutter analyze`; the full suite, plus a release build and arm64 `xcodebuild test` when the push touches `macos/`, runs on the one push before a PR is called ready:
+A local pre-push gate lives in `tool/hooks/pre-push` and stops with a clear message when the `flutter` on `PATH` is older than `pubspec.yaml` requires. Every push runs `dart format` and `flutter analyze`; the full suite, plus a release build and arm64 `xcodebuild test` when the push touches `macos/`, runs on the one push before a PR is called ready:
 
 ```sh
 GLASS_DRIVE_FULL_GATE=1 git push

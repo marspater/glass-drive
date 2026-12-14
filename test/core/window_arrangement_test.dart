@@ -30,15 +30,6 @@ void main() {
       expect(state.arrangement, WindowArrangement.tileLeft);
       expect(state.isZoomed, isFalse);
       expect(state.isFullScreen, isFalse);
-      expect(state.isFilled, isFalse);
-    });
-
-    test('treats a fill or a zoom as covering the screen', () {
-      expect(
-        const WindowChromeState(arrangement: WindowArrangement.fill).isFilled,
-        isTrue,
-      );
-      expect(const WindowChromeState(isZoomed: true).isFilled, isTrue);
     });
 
     test('falls back to the unknown state for a map it cannot read', () {

@@ -34,14 +34,12 @@ class _FailingCancelRunner implements TaskRunner {
 }
 
 void main() {
-  group('scanThumbsDirAsync & getLibraryStatsAsync', () {
+  group('scanThumbsDirAsync', () {
     late Directory tmp;
-    late String dbPath;
     late String thumbsDir;
 
     setUp(() {
       tmp = Directory.systemTemp.createTempSync('data_errors_test_');
-      dbPath = p.join(tmp.path, 'library.db');
       thumbsDir = p.join(tmp.path, 'thumbs');
       Directory(thumbsDir).createSync(recursive: true);
     });
@@ -71,22 +69,6 @@ void main() {
       final missing = p.join(tmp.path, 'missing_thumbs');
       final scan = await scanThumbsDirAsync(missing);
       expect(scan, (files: 0, bytes: 0));
-    });
-
-    test('getLibraryStatsAsync matches synchronous getLibraryStats', () async {
-      File(p.join(thumbsDir, 'thumb1.jpg'))
-          .writeAsBytesSync(List.filled(12, 1));
-      final db = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbsDir);
-      addTearDown(db.close);
-      db.initialize();
-
-      final syncStats = db.getLibraryStats();
-      final asyncStats = await db.getLibraryStatsAsync();
-
-      expect(asyncStats.thumbFiles, 1);
-      expect(asyncStats.thumbDiskBytes, 12);
-      expect(asyncStats.thumbFiles, syncStats.thumbFiles);
-      expect(asyncStats.thumbDiskBytes, syncStats.thumbDiskBytes);
     });
   });
 

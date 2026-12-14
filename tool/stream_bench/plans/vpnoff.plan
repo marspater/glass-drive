@@ -1,4 +1,4 @@
-# VPN-off column for docs/phase2/streaming.md: today's line vs the recommended
+# VPN-off column of the streaming measurements: today's line vs the recommended
 # line, as the player sees it (~6 GB of Drive traffic with the VPN on).
 profile best --vfs-read-chunk-size 128M
 

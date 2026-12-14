@@ -1249,7 +1249,7 @@ class RcloneBackendSettings {
       vfsCacheMaxAge: '24h',
       vfsCacheMaxSize: '10G',
       vfsCacheMinFreeSpace: '10G',
-      vfsReadChunkSize: '128M', // measured: docs/phase2/streaming.md
+      vfsReadChunkSize: '128M', // measured, not rclone's default
       vfsReadChunkSizeLimit: '256M',
       vfsReadAhead: '16M',
       bufferSize: '16M',
@@ -1856,8 +1856,7 @@ enum RcloneProfile {
       presets.firstWhere((p) => _same(p.applyTo(s), s), orElse: () => custom);
 
   /// The pre-Phase-2 defaults become the measured ones, each on its own and
-  /// whatever else was tweaked: 1M read chunks -> 128M, 4G cache -> 10G
-  /// (docs/phase2/streaming.md).
+  /// whatever else was tweaked: 1M read chunks -> 128M, 4G cache -> 10G.
   /// Version 2 raised the folder listing cache from 15m to 24h. Only the old
   /// default moves; any other saved value is the user's own.
   static RcloneBackendSettings upgradeTo2(RcloneBackendSettings s) =>
@@ -2047,10 +2046,6 @@ class DuplicateScanResult {
   int get visuallySimilarCount => groups
       .where((g) => g.confidence == DuplicateConfidence.visuallySimilar)
       .length;
-
-  List<DuplicateGroup> groupsFor(DuplicateConfidence? filter) => filter == null
-      ? groups
-      : groups.where((g) => g.confidence == filter).toList();
 }
 
 enum StorageCategory {

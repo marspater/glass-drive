@@ -193,9 +193,6 @@ class SubfolderMosaicCard extends StatefulWidget {
 
   /// Toggles generic Liquid Glass folder artwork for this individual folder.
   final VoidCallback? onToggleGenericArt;
-
-  /// Height below the 16:9 thumbnail: label row plus the density's inset.
-  static double metaHeightFor(GlassDensity d) => 22 + 2 * d.metaInset;
   final HostPlatformBridge? hostBridge;
   final VoidCallback? onOpenInNewTab;
   final VoidCallback? onGetInfo;

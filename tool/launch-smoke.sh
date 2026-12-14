@@ -15,8 +15,6 @@ if pgrep -x 'Glass Drive' >/dev/null; then
   exit 1
 fi
 
-export PATH=/Users/marspater/flutter-3.50.3/bin:$PATH
-
 # The test asserts the derived default frame, so the stored one is set aside
 # for the run and put back afterwards, whatever the outcome. It is also saved
 # to a file first: a hard kill skips the EXIT trap, and the next run restores

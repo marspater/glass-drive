@@ -231,12 +231,20 @@ void main() {
       expect(result.probableCount, 1);
       expect(result.visuallySimilarCount, 1);
 
-      final prob = result.groupsFor(DuplicateConfidence.probable).single;
+      final prob = result.groups
+          .where((group) => group.confidence == DuplicateConfidence.probable)
+          .toList()
+          .single;
       expect(prob.recommendedKeeperId, 'p_tagged'); // tagged > oldest
       expect(prob.keeperReason, contains('Tagged'));
       expect(prob.reclaimableBytes, 12000);
 
-      final vis = result.groupsFor(DuplicateConfidence.visuallySimilar).single;
+      final vis = result.groups
+          .where(
+            (group) => group.confidence == DuplicateConfidence.visuallySimilar,
+          )
+          .toList()
+          .single;
       expect(vis.files.map((f) => f.id).toSet(), {'v_shared', 'v_starred'});
       expect(vis.recommendedKeeperId, 'v_shared'); // shared > starred
       expect(vis.keeperReason, 'Shared with others');
@@ -324,8 +332,12 @@ void main() {
       scan = await svc.scanDuplicates();
       expect(scan.confirmedCount, 1);
       expect(scan.probableCount, 0);
-      final confirmed = scan
-          .groupsFor(DuplicateConfidence.confirmedIdentical)
+      final confirmed = scan.groups
+          .where(
+            (group) =>
+                group.confidence == DuplicateConfidence.confirmedIdentical,
+          )
+          .toList()
           .single;
       expect(confirmed.files.map((f) => f.id).toSet(), {'h1', 'h2'});
 

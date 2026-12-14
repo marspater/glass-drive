@@ -11,10 +11,6 @@ void main() {
     expect(GlassControl.hairlineForDpr(3.0), closeTo(1.0 / 3.0, 1e-9));
     expect(GlassControl.hairlineForDpr(0.0), GlassControl.hairline);
     expect(GlassControl.hairlineForDpr(double.nan), GlassControl.hairline);
-
-    expect(GlassControl.snapToPhysicalPixel(0.75, 2.0), 1.0);
-    expect(GlassControl.snapToPhysicalPixel(0.4, 2.0), 0.5);
-    expect(GlassControl.snapToPhysicalPixel(0.0, 2.0), 0.0);
   });
 
   test('GlassMaterialSpec.resolve raises tint and rim for high contrast', () {

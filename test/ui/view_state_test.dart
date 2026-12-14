@@ -215,7 +215,8 @@ void main() {
     for (final d in GlassDensity.values.reversed) {
       controller.setDensity(d);
       await tester.pumpAndSettle();
-      expect(meta(), closeTo(SubfolderMosaicCard.metaHeightFor(d), 0.01));
+      // Label row plus the density's inset, above and below.
+      expect(meta(), closeTo(22 + 2 * d.metaInset, 0.01));
       // The name row's own padding follows the density too, so the label
       // fits the height the grid reserves for it.
       final rowPad = tester
@@ -233,10 +234,6 @@ void main() {
         expect(gap(), closeTo(d.gridSpacing, 0.5));
       }
     }
-    expect(
-      SubfolderMosaicCard.metaHeightFor(GlassDensity.compact),
-      lessThan(SubfolderMosaicCard.metaHeightFor(GlassDensity.comfortable)),
-    );
   });
 
   testWidgets('view options are restored at launch and saved on change', (

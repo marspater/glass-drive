@@ -76,3 +76,10 @@ service-account*.json
 
 # Golden test failure output
 test/goldens/failures/
+
+# Local research records and one-off spike scripts: kept on disk, not published
+/docs/phase*/
+/tool/net_toggle/
+/tool/rc_gate/spike_root_folder_id.sh
+/tool/perf/run_phase3_session.sh
+/docs/audit/2026-12-12-audit-closure.md

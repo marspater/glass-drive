@@ -1422,7 +1422,7 @@ for _ in {1..150}; do
 done
 
 # locallocks: rclone serves no NLM, so forwarded locks fail and every
-# xattr/FinderInfo write fails with EPERM (docs/phase2/finder-8058.md).
+# xattr/FinderInfo write fails with EPERM.
 /sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT},actimeo=1,nonegnamecache,locallocks" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
 
 wait "\${RCLONE_PID}"

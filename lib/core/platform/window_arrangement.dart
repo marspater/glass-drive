@@ -41,9 +41,6 @@ class WindowChromeState {
   final bool isZoomed;
   final bool isFullScreen;
 
-  /// The window already covers the screen without being in full screen.
-  bool get isFilled => arrangement == WindowArrangement.fill || isZoomed;
-
   /// Reads the host bridge's report. A payload that is not a map at all leaves
   /// the unknown state; a key the host left out is simply false.
   factory WindowChromeState.fromMap(Object? map) => switch (map) {

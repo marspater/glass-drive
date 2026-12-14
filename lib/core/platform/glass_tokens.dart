@@ -86,9 +86,6 @@ abstract final class GlassType {
 
   /// Line height of a centred lede under a title, where the copy breathes.
   static const double lineAiry = 1.4;
-
-  static const double trackingTight = -0.30;
-  static const double trackingDisplay = -0.45;
 }
 
 /// Interaction motion. Ambient loops (shimmer, breathing, spin) use
@@ -152,9 +149,6 @@ abstract final class GlassMotion {
   /// [surfaceExitShare] of an exit, when the content has almost gone.
   static double glassOpacity(double content, {required bool exiting}) =>
       exiting ? (content / surfaceExitShare).clamp(0.0, 1.0) : 1.0;
-
-  /// Press feedback of a label-bearing control: the text must not scale.
-  static const double pressScaleLabel = 1.0;
 
   /// Hover lift of an icon-only control (text would blur when scaled).
   static const double iconHoverScale = 1.08;
@@ -299,23 +293,6 @@ abstract final class GlassControl {
   static double hairlineOf(BuildContext context) =>
       hairlineForDpr(MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0);
 
-  /// Snaps [logicalWidth] to the nearest physical pixel for [devicePixelRatio]
-  /// (at least 1 physical pixel when [logicalWidth] > 0).
-  static double snapToPhysicalPixel(
-    double logicalWidth,
-    double devicePixelRatio,
-  ) {
-    if (!devicePixelRatio.isFinite || devicePixelRatio <= 0) {
-      return logicalWidth;
-    }
-    if (logicalWidth <= 0) return 0.0;
-    final pixels = math.max(
-      1.0,
-      (logicalWidth * devicePixelRatio).roundToDouble(),
-    );
-    return pixels / devicePixelRatio;
-  }
-
   static const double borderHover = 1.0;
   static const double focusedField = 1.8;
 
@@ -388,9 +365,6 @@ abstract final class GlassControl {
   static const double playGlyphIcon = 25.0;
   static const double webGlyphIcon = 19.0;
 
-  /// Leading check column in popup menus.
-  static const double menuCheckColumn = 18.0;
-
   /// Label column of the preview panel's metadata rows.
   static const double previewLabelColumn = 88.0;
 
@@ -410,7 +384,6 @@ abstract final class GlassControl {
 
   /// Browser tab pills share one width; longer titles end in an ellipsis.
   static const double tabWidth = 160.0;
-  static const double tabMinHeight = 28.0;
 
   /// Horizontal gap between a tab pill and the bar's edge, and between two
   /// pills. Small, so the pill's corner nests into the bar's corner.
@@ -551,10 +524,6 @@ abstract final class GlassSheet {
 /// changes how it arranges itself, so narrow windows degrade by rule instead of
 /// by truncation.
 abstract final class GlassWindow {
-  /// The smallest window the app allows (843x525, Mars's floor).
-  static const double minimumWidth = 843;
-  static const double minimumHeight = 525;
-
   /// Below this the preview and details panels float over the grid instead of
   /// taking a column of their own: docking them at the minimum width leaves
   /// the grid ~290 pt, below one card.
@@ -576,9 +545,6 @@ abstract final class GlassWindow {
   /// Narrowest the search field itself may get before the capsule drops its
   /// leading glyph, so a query never renders into a 9 pt sliver.
   static const double searchFieldMinWidth = 56;
-
-  /// How many tab pills fit before the strip stops shrinking them.
-  static const double tabStripMinTabWidth = 96;
 }
 
 /// Command palette metrics.
@@ -1075,10 +1041,6 @@ abstract final class GlassFolderArtPalette {
   /// Artwork line and emblem: paper on dark tones, ink on light ones.
   static const Color docPaper = Color(0xFFFFFFFF);
   static const Color docInk = Color(0xFF1A2030);
-
-  /// [docPaper] or [docInk] for [brightness].
-  static Color docMark(Brightness brightness) =>
-      docMarkFor(brightness == Brightness.dark);
 
   /// [docPaper] on a dark surface, [docInk] on a light one.
   static Color docMarkFor(bool isDark) => isDark ? docPaper : docInk;

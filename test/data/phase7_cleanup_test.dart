@@ -343,9 +343,19 @@ void main() {
     expect(fakeDrive.log, isEmpty);
     expect(result.lastSync, '2026-11-27T05:00:00Z');
 
-    final confirmed = result.groupsFor(DuplicateConfidence.confirmedIdentical);
-    final probable = result.groupsFor(DuplicateConfidence.probable);
-    final visual = result.groupsFor(DuplicateConfidence.visuallySimilar);
+    final confirmed = result.groups
+        .where(
+          (group) => group.confidence == DuplicateConfidence.confirmedIdentical,
+        )
+        .toList();
+    final probable = result.groups
+        .where((group) => group.confidence == DuplicateConfidence.probable)
+        .toList();
+    final visual = result.groups
+        .where(
+          (group) => group.confidence == DuplicateConfidence.visuallySimilar,
+        )
+        .toList();
 
     expect(confirmed, hasLength(1));
     expect(confirmed.single.confidence.label, 'Confirmed Identical');
@@ -403,8 +413,11 @@ void main() {
     );
 
     // Remove only the non-keeper duplicate and empty folder through FileOperationsService.trash.
-    final confirmedGroup = dupScan
-        .groupsFor(DuplicateConfidence.confirmedIdentical)
+    final confirmedGroup = dupScan.groups
+        .where(
+          (group) => group.confidence == DuplicateConfidence.confirmedIdentical,
+        )
+        .toList()
         .single;
     final removableIds = <String>[
       for (final f in confirmedGroup.removableFiles) f.id,
@@ -603,7 +616,12 @@ void main() {
     );
 
     final before = await svc.scanDuplicates();
-    expect(before.groupsFor(DuplicateConfidence.probable), hasLength(1));
+    expect(
+      before.groups
+          .where((group) => group.confidence == DuplicateConfidence.probable)
+          .toList(),
+      hasLength(1),
+    );
 
     final hashTask = await svc.queueDuplicateHashVerification(['h1', 'h2']);
     final thumbTasks = await svc.queueThumbnailQualityScan(fileIds: ['h1']);
@@ -628,10 +646,20 @@ void main() {
     // Stage 3 hash verification promoted the Probable pair to Confirmed Identical.
     final after = await svc.scanDuplicates();
     expect(
-      after.groupsFor(DuplicateConfidence.confirmedIdentical),
+      after.groups
+          .where(
+            (group) =>
+                group.confidence == DuplicateConfidence.confirmedIdentical,
+          )
+          .toList(),
       hasLength(1),
     );
-    expect(after.groupsFor(DuplicateConfidence.probable), isEmpty);
+    expect(
+      after.groups
+          .where((group) => group.confidence == DuplicateConfidence.probable)
+          .toList(),
+      isEmpty,
+    );
 
     // Snapshot persisted in SQLite.
     final snapshots = await svc.getStorageSnapshots();

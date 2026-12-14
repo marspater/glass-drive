@@ -123,7 +123,6 @@ void main() {
     });
 
     test('press and line height tokens are sane', () {
-      expect(GlassMotion.pressScaleLabel, 1.0);
       expect(GlassMotion.pressScaleIcon, lessThan(1.0));
       expect(GlassMotion.pressScaleIcon, greaterThan(0.8));
       expect(GlassType.lineTight, lessThan(GlassType.lineBody));
@@ -159,14 +158,6 @@ void main() {
     });
 
     test('folder art marks flip with the theme', () {
-      expect(
-        GlassFolderArtPalette.docMark(Brightness.dark),
-        GlassFolderArtPalette.docPaper,
-      );
-      expect(
-        GlassFolderArtPalette.docMark(Brightness.light),
-        GlassFolderArtPalette.docInk,
-      );
       expect(
         GlassFolderArtPalette.docMarkFor(true),
         GlassFolderArtPalette.docPaper,

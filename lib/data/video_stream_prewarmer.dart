@@ -204,7 +204,7 @@ PrewarmOutcome prewarmSync(String mountDir, String relPath, PrewarmKind kind) {
 /// Debounced, single-flight, isolate-backed VFS cache prewarmer for selected
 /// mounted videos and pictures.
 ///
-/// Implements the app-side TTFF optimization from `docs/phase2/streaming.md`:
+/// The app-side time-to-first-frame optimization:
 /// selecting a video warms the cold NFS directory `stat` + first 64 KiB chunk,
 /// and for index-at-end MP4/MKV files also pre-reads the trailing 1 MiB so the
 /// `moov`/Cues index is already cached in rclone's VFS before IINA opens it.

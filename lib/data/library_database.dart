@@ -1290,14 +1290,6 @@ class LibraryDatabase {
     });
   }
 
-  /// Async variant of [getLibraryStats] that scans [thumbsDirPath] off the UI
-  /// isolate via [Isolate.run].
-  Future<LibraryStats> getLibraryStatsAsync() async {
-    final dir = thumbsDirPath;
-    final scan = await Isolate.run(() => scanThumbsDir(dir));
-    return getLibraryStats(thumbScan: scan);
-  }
-
   void markFileOpened(String videoId) {
     withSqliteBusyRetry(() {
       final epochSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
