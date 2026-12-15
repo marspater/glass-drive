@@ -514,6 +514,8 @@ class SnapshotRunner implements TaskRunner {
         db.close();
       }
     });
+    // Close() may have landed while the isolate ran: record nothing then.
+    if (_closed) return;
     ctx.progress(1.0);
     onRecorded?.call(snap);
   }

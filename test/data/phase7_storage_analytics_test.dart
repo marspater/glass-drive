@@ -320,6 +320,31 @@ void main() {
     expect(StorageAnalyticsService(db).getSnapshots(), isEmpty);
   });
 
+  test(
+    'a run held in the isolate while close() lands records nothing',
+    () async {
+      final recorded = <StorageSnapshot>[];
+      final runner = SnapshotRunner(
+        dbPath: dbPath,
+        now: () => DateTime.utc(2026, 12, 6, 9),
+        onRecorded: recorded.add,
+      );
+      // Hold the write lock so the isolate stops at its snapshot write, then
+      // close the runner while it waits there.
+      db.execute('BEGIN IMMEDIATE');
+      final run = runner.run(_record(), _Ctx());
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      runner.close();
+      db.execute('COMMIT');
+      await run;
+
+      // The isolate's own write cannot be cancelled, but a closed runner
+      // records nothing once it returns.
+      expect(recorded, isEmpty);
+      expect(StorageAnalyticsService(db).getSnapshots(), hasLength(1));
+    },
+  );
+
   test('a second snapshot on the same day updates it in place', () async {
     final analytics = StorageAnalyticsService(db);
     final first = analytics.recordDailySnapshot(
