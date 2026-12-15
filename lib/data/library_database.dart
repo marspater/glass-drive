@@ -16,6 +16,27 @@ import '../core/platform/path_utils.dart';
 import '../core/models/smart_folder_rules.dart';
 import 'smart_search_parser.dart';
 
+/// How many thumbnails a subfolder card previews.
+const int _previewLimit = 4;
+
+/// Keeps the best [_previewLimit] thumbnails per card while chunks stream in,
+/// so one subfolder with thousands of thumbnails never buffers them all.
+void _keepPreview(
+  Map<String, List<({String id, String modifiedTime})>> top,
+  String subfolderId,
+  ({String id, String modifiedTime}) item,
+) {
+  final list = top.putIfAbsent(
+    subfolderId,
+    () => <({String id, String modifiedTime})>[],
+  );
+  list.add(item);
+  if (list.length > _previewLimit) {
+    list.sort((a, b) => b.modifiedTime.compareTo(a.modifiedTime));
+    list.length = _previewLimit;
+  }
+}
+
 /// Maps a `files` row (joined with `file_local`) to a [DriveFile]. Columns a
 /// caller does not select default to zero or empty, so queries can select only
 /// the fields they need.
@@ -142,8 +163,16 @@ T withSqliteBusyRetry<T>(
 
 /// Runs [body] inside `BEGIN IMMEDIATE`, committing on return and rolling
 /// back on any throw. Wrap in [withSqliteBusyRetry] to retry when busy.
-T inImmediateTransaction<T>(Database db, T Function() body) {
-  db.execute('BEGIN IMMEDIATE;');
+T inImmediateTransaction<T>(Database db, T Function() body) =>
+    _inTransaction(db, 'BEGIN IMMEDIATE;', body);
+
+/// Runs [body] inside a read transaction, so every statement in it sees one
+/// snapshot even while the sync commits.
+T inReadTransaction<T>(Database db, T Function() body) =>
+    _inTransaction(db, 'BEGIN;', body);
+
+T _inTransaction<T>(Database db, String begin, T Function() body) {
+  db.execute(begin);
   try {
     final r = body();
     db.execute('COMMIT;');
@@ -159,6 +188,11 @@ T inImmediateTransaction<T>(Database db, T Function() body) {
     rethrow;
   }
 }
+
+/// Exclusive end of an in-memory page. The sum saturates at [total], so a
+/// [limit] near the int maximum cannot wrap negative.
+int _pageEnd(int offset, int limit, int total) =>
+    offset + math.min(limit, total - offset);
 
 /// Brings the schema to the latest version (see migrations.dart), backing up
 /// existing data first. Throws [StateError] for a DB from a newer app.
@@ -530,7 +564,7 @@ class LibraryDatabase {
       return a.ordinal.compareTo(b.ordinal);
     });
     final total = matched.length;
-    final end = math.min(offset + limit, total);
+    final end = _pageEnd(offset, limit, total);
     return (
       videos: offset < total
           ? <DriveFile>[
@@ -674,10 +708,13 @@ class LibraryDatabase {
               // Walk the folder tree in Dart (tiny vs files) so counts and
               // previews hit idx_files_parent_scope without scanning root
               // files or joining `files` twice.
+              // Every folder edge, trashed ones included: a live file can sit
+              // under a trashed folder (restored on its own), and it still
+              // belongs to this card. The `$live` file filters below drop the
+              // trashed files themselves.
               final allFolderParents = <(String, String?)>[
                 for (final r in db.select(
-                  'SELECT id, parent_id FROM folders '
-                  'WHERE in_my_drive = 1 AND trashed = 0',
+                  'SELECT id, parent_id FROM folders WHERE in_my_drive = 1',
                 ))
                   (r['id'] as String, r['parent_id'] as String?),
               ];
@@ -750,12 +787,10 @@ class LibraryDatabase {
                 )) {
                   final sfId = descendantToSf[r['pid'] as String];
                   if (sfId == null) continue;
-                  (previewCandidates[sfId] ??=
-                          <({String id, String modifiedTime})>[])
-                      .add((
-                        id: r['file_id'] as String,
-                        modifiedTime: (r['m'] as String?) ?? '',
-                      ));
+                  _keepPreview(previewCandidates, sfId, (
+                    id: r['file_id'] as String,
+                    modifiedTime: (r['m'] as String?) ?? '',
+                  ));
                 }
               }
 
@@ -780,30 +815,29 @@ class LibraryDatabase {
                           (bytesBySubfolder[sfId] ?? 0) +
                           ((r['sz'] as int?) ?? 0);
                       if (r['ts'] == 'ok') {
-                        (previewCandidates[sfId] ??=
-                                <({String id, String modifiedTime})>[])
-                            .add((
-                              id: r['file_id'] as String,
-                              modifiedTime: (r['m'] as String?) ?? '',
-                            ));
+                        _keepPreview(previewCandidates, sfId, (
+                          id: r['file_id'] as String,
+                          modifiedTime: (r['m'] as String?) ?? '',
+                        ));
                       }
                     }
                   }
                 }
               }
 
-              final previewsBySubfolder = <String, List<String>>{};
-              for (final MapEntry(key: sfId, value: items)
-                  in previewCandidates.entries) {
-                if (items.length > 1) {
-                  items.sort(
-                    (a, b) => b.modifiedTime.compareTo(a.modifiedTime),
-                  );
-                }
-                previewsBySubfolder[sfId] = <String>[
-                  for (final item in items.take(4)) item.id,
-                ];
-              }
+              final previewsBySubfolder = <String, List<String>>{
+                for (final MapEntry(key: sfId, value: items)
+                    in previewCandidates.entries)
+                  sfId: <String>[
+                    for (final item
+                        in (items.toList()..sort(
+                              (a, b) =>
+                                  b.modifiedTime.compareTo(a.modifiedTime),
+                            ))
+                            .take(_previewLimit))
+                      item.id,
+                  ],
+              };
 
               for (final sf in subRows) {
                 final sfId = sf['id'] as String;
@@ -967,6 +1001,7 @@ class LibraryDatabase {
 
       List<DriveFile> videos;
       int total;
+      var tagsAttached = false;
 
       final needsLocalJoin = baseWhereClause.contains('l.');
       final lightFrom = needsLocalJoin ? _fileFrom : 'files f';
@@ -1077,35 +1112,40 @@ class LibraryDatabase {
       } else if (isNaturalNameSort) {
         final descending = query.sort == VideoSort.nameDesc;
         if (limit <= 1000) {
-          // Paginated natural sort: fetch only sort columns, then hydrate the page.
-          final lightRows = db.select('''
+          // Paginated natural sort: fetch only sort columns, then hydrate the
+          // page. Both run in one read snapshot, so a delete between them
+          // cannot surface an empty page with a non-zero total.
+          final page = inReadTransaction(db, () {
+            final lightRows = db.select('''
             SELECT f.id, f.name, f.mime_type
             FROM $lightFrom
             WHERE $baseWhereClause
             ''', args);
-          final keys = <({String id, String name, int folderRank})>[
-            for (final r in lightRows)
-              (
-                id: r['id'] as String,
-                name: (r['name'] as String?) ?? '',
-                folderRank:
-                    query.foldersFirst && r['mime_type'] == folderMimeType
-                    ? 0
-                    : 1,
+            final keys = <({String id, String name, int folderRank})>[
+              for (final r in lightRows)
+                (
+                  id: r['id'] as String,
+                  name: (r['name'] as String?) ?? '',
+                  folderRank:
+                      query.foldersFirst && r['mime_type'] == folderMimeType
+                      ? 0
+                      : 1,
+                ),
+            ];
+            keys.sort(
+              (a, b) => _compareNaturalEntry(
+                a.folderRank,
+                a.name,
+                b.folderRank,
+                b.name,
+                descending: descending,
               ),
-          ];
-          keys.sort(
-            (a, b) => _compareNaturalEntry(
-              a.folderRank,
-              a.name,
-              b.folderRank,
-              b.name,
-              descending: descending,
-            ),
-          );
-          total = keys.length;
-          final end = math.min(offset + limit, total);
-          if (offset < total) {
+            );
+            final total = keys.length;
+            final end = _pageEnd(offset, limit, total);
+            if (offset >= total) {
+              return (videos: const <DriveFile>[], total: total);
+            }
             final pageIds = <String>[
               for (var i = offset; i < end; i++) keys[i].id,
             ];
@@ -1127,10 +1167,16 @@ class LibraryDatabase {
                 byId[v.id] = v;
               }
             }
-            videos = <DriveFile>[for (final id in pageIds) ?byId[id]];
-          } else {
-            videos = const <DriveFile>[];
-          }
+            return (
+              videos: _attachTags(db, <DriveFile>[
+                for (final id in pageIds) ?byId[id],
+              ]),
+              total: total,
+            );
+          });
+          videos = page.videos;
+          total = page.total;
+          tagsAttached = true;
         } else {
           // Extract sort keys once to avoid O(N log N) SQLite row map lookups.
           final rows = db.select('''
@@ -1159,7 +1205,7 @@ class LibraryDatabase {
             ),
           );
           total = entries.length;
-          final end = math.min(offset + limit, total);
+          final end = _pageEnd(offset, limit, total);
           videos = offset < total
               ? <DriveFile>[
                   for (var i = offset; i < end; i++)
@@ -1195,7 +1241,7 @@ class LibraryDatabase {
         }
       }
 
-      videos = _attachTags(db, videos);
+      if (!tagsAttached) videos = _attachTags(db, videos);
 
       stopwatch.stop();
       return FileQueryResult(

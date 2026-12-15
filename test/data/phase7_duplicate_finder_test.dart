@@ -751,23 +751,24 @@ void main() {
           'duration_ms': 60000,
           'created_time': '2026-01-01T00:00:00Z',
         },
-        // Group 2: same 1080p resolution, higher bitrate wins.
+        // Group 2: same 1080p resolution. The smaller file is the higher
+        // bitrate one, so a keeper picked by size would be the wrong answer.
         {
           'id': 'b_high',
           'name': 'Scene_Master.mp4',
-          'size': 500000,
+          'size': 300000,
           'width': 1920,
           'height': 1080,
-          'duration_ms': 60000,
+          'duration_ms': 30000,
           'created_time': '2026-06-01T00:00:00Z',
         },
         {
           'id': 'b_low',
           'name': 'Scene_Compressed.mp4',
-          'size': 80000,
+          'size': 500000,
           'width': 1920,
           'height': 1080,
-          'duration_ms': 60000,
+          'duration_ms': 55000,
           'created_time': '2026-01-01T00:00:00Z',
         },
       ]);
@@ -853,6 +854,210 @@ void main() {
         expect(gPath.keeperReason, 'Cleaner file path');
       },
     );
+  });
+
+  group('Name and checksum guards', () {
+    test('a codec token is not a take number', () {
+      upsertFiles(db, [
+        _file('x265', 'Holiday_Beach_Clip.x265.mp4', 4096),
+        _file('hevc', 'Holiday_Beach_Clip.HEVC.mp4', 4096),
+      ]);
+
+      final res = DuplicateFinder(db).scan(includeVisuallySimilar: false);
+      expect(res.probableCount, 1);
+      expect(res.groups.single.files.map((f) => f.id).toSet(), {
+        'x265',
+        'hevc',
+      });
+    });
+
+    test('DNxHR is not the same codec as DNxHD', () {
+      upsertFiles(db, [
+        _file('hr', 'Holiday_Beach_Clip.DNxHR.mp4', 4096),
+        _file('hd', 'Holiday_Beach_Clip.DNxHD.mp4', 4096),
+      ]);
+
+      final res = DuplicateFinder(db).scan(includeVisuallySimilar: false);
+      expect(res.probableCount, 0);
+    });
+
+    test('two checksum subgroups of one bucket get distinct group ids', () {
+      // One shared SHA-256, contradicting SHA-1s: the bucket splits into two
+      // subgroups that both describe themselves by the same checksum.
+      upsertFiles(db, [
+        {
+          'id': 'a1',
+          'name': 'A1.mp4',
+          'size': 5000,
+          'sha256': 'same',
+          'sha1': 'x',
+        },
+        {
+          'id': 'a2',
+          'name': 'A2.mp4',
+          'size': 5000,
+          'sha256': 'same',
+          'sha1': 'x',
+        },
+        {
+          'id': 'b1',
+          'name': 'B1.mp4',
+          'size': 5000,
+          'sha256': 'same',
+          'sha1': 'y',
+        },
+        {
+          'id': 'b2',
+          'name': 'B2.mp4',
+          'size': 5000,
+          'sha256': 'same',
+          'sha1': 'y',
+        },
+      ]);
+
+      final confirmed = [
+        for (final g in DuplicateFinder(
+          db,
+        ).scan(includeVisuallySimilar: false).groups)
+          if (g.confidence == DuplicateConfidence.confirmedIdentical) g,
+      ];
+      expect(confirmed, hasLength(2));
+      expect(confirmed.map((g) => g.id).toSet(), hasLength(2));
+    });
+
+    test('an all-wildcard bucket still pairs across its sub-buckets', () {
+      upsertFiles(db, [
+        // An extension but no dimensions, each with its own SHA-256 so the
+        // bucket cannot take the fully-compatible path.
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'ext_$i',
+            'name': 'Holiday.mp4',
+            'size': 7000,
+            'mime_type': 'video/mp4',
+            'duration_ms': 20000,
+            'sha256': 'ext_hash_$i',
+          },
+        // Dimensions but no extension, and no checksums at all.
+        for (var i = 0; i < 40; i++)
+          {
+            'id': 'dims_$i',
+            'name': 'Holiday',
+            'size': 7000,
+            'mime_type': 'video/mp4',
+            'duration_ms': 20000,
+            'width': 1920,
+            'height': 1080,
+          },
+        // A third wildcard sub-bucket: it pairs with the dimensioned copies,
+        // never with the extension ones.
+        {
+          'id': 'other',
+          'name': 'Holiday.mkv',
+          'size': 7000,
+          'mime_type': 'video/mp4',
+          'duration_ms': 20000,
+        },
+      ]);
+
+      final res = DuplicateFinder(db).scan(includeVisuallySimilar: false);
+      final grouped = res.groups
+          .expand((g) => g.files)
+          .map((f) => f.id)
+          .toSet();
+      expect(grouped, contains('other'));
+      expect(grouped, contains('dims_0'));
+      expect(grouped.any((id) => id.startsWith('ext_')), isFalse);
+    });
+
+    test('an impossibly wide threshold still finds a close pair', () {
+      // Over 128 distinct hashes take the BK-tree path, and the first hash is
+      // its root: these two are only reachable through the branch pruning, so
+      // a radius that overflows past zero loses them.
+      _inTransaction(db, () {
+        upsertFiles(db, [
+          for (var i = 0; i < 200; i++)
+            {
+              'id': 'wide_$i',
+              'name': 'W_$i.mp4',
+              'size': 10000 + i,
+              'mime_type': 'video/mp4',
+              // The root's length is incompatible with the pair's.
+              'duration_ms': i == 0 ? 5000 : (i >= 198 ? 60000 : 5000),
+            },
+        ]);
+        const target = 0x1122334455667788;
+        _insertPhashes(db, [
+          for (var i = 0; i < 200; i++)
+            (
+              'wide_$i',
+              switch (i) {
+                0 => 0x246813579BDF0246,
+                198 => target,
+                199 => target ^ 0xFF,
+                _ => (i * 0x9E3779B97F4A7C15) ^ 0x5555555555555555,
+              },
+            ),
+        ]);
+      });
+
+      final res = DuplicateFinder(db)
+          .scan(maxHammingDistance: 0x7FFFFFFFFFFFFFFF);
+      expect(
+        res.groups.any(
+          (g) =>
+              g.files.any((f) => f.id == 'wide_198') &&
+              g.files.any((f) => f.id == 'wide_199'),
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('Multi-index hashing radius', () {
+    for (final distance in <int>[10, 12]) {
+      test('finds a planted pair exactly $distance bits apart', () {
+        _inTransaction(db, () {
+          upsertFiles(db, [
+            for (var i = 0; i < 160; i++)
+              {
+                'id': 'mih_$i',
+                'name': 'M_$i.mp4',
+                'size': 20000 + i,
+                'mime_type': 'video/mp4',
+                'duration_ms': 20000,
+              },
+          ]);
+          const target = 0x1122334455667788;
+          _insertPhashes(db, [
+            for (var i = 0; i < 160; i++)
+              (
+                'mih_$i',
+                switch (i) {
+                  100 => target,
+                  130 => target ^ ((1 << distance) - 1),
+                  _ => (i * 0x9E3779B97F4A7C15) ^ 0x5555555555555555,
+                },
+              ),
+          ]);
+        });
+
+        bool paired(Set<DuplicateGroup> groups) => groups.any(
+          (g) =>
+              g.files.any((f) => f.id == 'mih_100') &&
+              g.files.any((f) => f.id == 'mih_130'),
+        );
+
+        // A zero-radius probe cannot reach this pair; the band radii must.
+        final atThreshold = DuplicateFinder(db)
+            .scan(maxHammingDistance: distance);
+        expect(paired(atThreshold.groups.toSet()), isTrue);
+
+        final under = DuplicateFinder(db)
+            .scan(maxHammingDistance: distance - 1);
+        expect(paired(under.groups.toSet()), isFalse);
+      });
+    }
   });
 
   group('Dense bucket fast paths', () {

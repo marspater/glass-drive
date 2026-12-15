@@ -137,7 +137,7 @@ class DuplicateFinder {
     'vp8': 'vp8',
     'prores': 'prores',
     'dnxhd': 'dnxhd',
-    'dnxhr': 'dnxhd',
+    'dnxhr': 'dnxhr',
     'mjpeg': 'mjpeg',
     'aac': 'aac',
     'ac3': 'ac3',
@@ -421,9 +421,12 @@ class DuplicateFinder {
         for (final members in cleanSubgroups) {
           if (members.length < 2) continue;
           final matchMeta = _describeConfirmedMatch(members);
+          // Two subgroups of one checksum must not share an id: the shell
+          // keys its cards by it.
+          final sortedIds = members.map((m) => m.file.id).toList()..sort();
           groups.add(
             _buildGroup(
-              id: 'confirmed_${matchMeta.key}',
+              id: 'confirmed_${sortedIds.first}',
               confidence: DuplicateConfidence.confirmedIdentical,
               members: members,
               matchReason: matchMeta.reason,
@@ -441,16 +444,7 @@ class DuplicateFinder {
   static List<List<_Candidate>> _splitConflictingHashSubgroups(
     List<_Candidate> members,
   ) {
-    var hasConflict = false;
-    for (var i = 0; i < members.length && !hasConflict; i++) {
-      for (var j = i + 1; j < members.length; j++) {
-        if (_haveConflictingHashes(members[i], members[j])) {
-          hasConflict = true;
-          break;
-        }
-      }
-    }
-    if (!hasConflict) return <List<_Candidate>>[members];
+    if (_hasNoHashConflict(members)) return <List<_Candidate>>[members];
 
     // Partition into maximal conflict-free cliques starting from highest priority.
     final ordered = List<_Candidate>.of(members)..sort(_compareKeeperPriority);
@@ -582,7 +576,11 @@ class DuplicateFinder {
                   pool[idx].file.height == 0)
                 idx,
           ];
-          if (wildcards.isNotEmpty && wildcards.length < indices.length) {
+          if (wildcards.length == indices.length) {
+            // Every row is a wildcard, so the sub-bucket keys cannot pair them:
+            // link the distinct sub-buckets against each other instead.
+            _collectWildcardNameEdges(pool, sub.values, edges);
+          } else if (wildcards.isNotEmpty) {
             for (final w in wildcards) {
               for (final other in indices) {
                 if (w == other) continue;
@@ -652,14 +650,11 @@ class DuplicateFinder {
   /// True when every pair of [indices] passes [_areProbableMatch], so the
   /// group links completely without comparing every pair.
   static bool _isFullyProbable(List<_Candidate> pool, List<int> indices) {
+    if (!_hasNoHashConflict(indices.map((i) => pool[i]))) return false;
+
     String? category;
     String? ext;
     String? codec;
-    String? sha256;
-    String? sha1;
-    String? md5;
-    String? localSha256;
-    String? localMd5;
     var minDuration = 0;
     var maxDuration = 0;
     var width = 0;
@@ -683,16 +678,6 @@ class DuplicateFinder {
       }
       if (!sameOrFirst(codec, c.codecSignature)) return false;
       codec = c.codecSignature;
-      if (!sameOrFirst(sha256, c.effectiveSha256)) return false;
-      sha256 = c.effectiveSha256;
-      if (!sameOrFirst(sha1, c.sha1)) return false;
-      sha1 = c.sha1;
-      if (!sameOrFirst(md5, c.effectiveMd5)) return false;
-      md5 = c.effectiveMd5;
-      if (!sameOrFirst(localSha256, c.localSha256)) return false;
-      localSha256 = c.localSha256;
-      if (!sameOrFirst(localMd5, c.localMd5)) return false;
-      localMd5 = c.localMd5;
 
       final duration = c.file.durationMs;
       if (duration > 0) {
@@ -735,6 +720,26 @@ class DuplicateFinder {
         final b = indices[j];
         if (_areProbableMatch(pool[a], pool[b])) {
           edges.add(_WeightedEdge(a, b, 0));
+        }
+      }
+    }
+  }
+
+  /// Links identical-name rows whose wildcard metadata put them in different
+  /// sub-buckets, each pair once.
+  static void _collectWildcardNameEdges(
+    List<_Candidate> pool,
+    Iterable<List<int>> subBuckets,
+    List<_WeightedEdge> edges,
+  ) {
+    final groups = subBuckets.toList(growable: false);
+    for (var g = 0; g < groups.length; g++) {
+      for (var h = g + 1; h < groups.length; h++) {
+        for (final a in groups[g]) {
+          for (final b in groups[h]) {
+            if (!_areProbableMatch(pool[a], pool[b])) continue;
+            edges.add(a < b ? _WeightedEdge(a, b, 0) : _WeightedEdge(b, a, 0));
+          }
         }
       }
     }
@@ -1016,7 +1021,7 @@ class DuplicateFinder {
     // Fallback for wider thresholds (> 14): iterative BK-tree avoids O(N^2).
     _findCloseHashPairsBkTree(
       uniqueHashes: uniqueHashes,
-      maxHammingDistance: maxHammingDistance,
+      rawMaxHammingDistance: maxHammingDistance,
       onPair: onPair,
     );
   }
@@ -1122,9 +1127,12 @@ class DuplicateFinder {
 
   static void _findCloseHashPairsBkTree({
     required List<int> uniqueHashes,
-    required int maxHammingDistance,
+    required int rawMaxHammingDistance,
     required void Function(int u, int v, int dist) onPair,
   }) {
+    // 64 bits is every possible distance; a bigger threshold would make
+    // `d + maxHammingDistance` overflow negative and prune every branch.
+    final maxHammingDistance = rawMaxHammingDistance.clamp(0, 64);
     final nodes = <_BkNode>[_BkNode(hash: uniqueHashes[0], index: 0)];
     final stack = <int>[];
 
@@ -1438,6 +1446,35 @@ class DuplicateFinder {
     return _nameSimilarity(a.normalizedName, b.normalizedName) >= 0.72;
   }
 
+  /// True when no two of [members] carry different values for the same
+  /// checksum: one pass, remembering the first non-null value per field.
+  static bool _hasNoHashConflict(Iterable<_Candidate> members) {
+    String? sha256;
+    String? sha1;
+    String? md5;
+    String? localSha256;
+    String? localMd5;
+
+    // Only two different non-null values contradict each other; a null field
+    // carries no evidence either way.
+    bool first(String? current, String? next) =>
+        current == null || next == null || current == next;
+
+    for (final c in members) {
+      if (!first(sha256, c.effectiveSha256)) return false;
+      sha256 = c.effectiveSha256;
+      if (!first(sha1, c.sha1)) return false;
+      sha1 = c.sha1;
+      if (!first(md5, c.effectiveMd5)) return false;
+      md5 = c.effectiveMd5;
+      if (!first(localSha256, c.localSha256)) return false;
+      localSha256 = c.localSha256;
+      if (!first(localMd5, c.localMd5)) return false;
+      localMd5 = c.localMd5;
+    }
+    return true;
+  }
+
   static bool _haveConflictingHashes(_Candidate a, _Candidate b) {
     bool differs(String? x, String? y) => x != null && y != null && x != y;
 
@@ -1687,13 +1724,16 @@ class DuplicateFinder {
     s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
 
     final numbers = <String>[];
-    for (final m in RegExp(r'\d+').allMatches(s)) {
-      numbers.add(m.group(0)!);
-    }
     final codecs = <String>{};
     for (final token in s.split(' ')) {
       if (_codecTokenMap[token] case final canonical?) {
         codecs.add(canonical);
+        // `x265` and `h264` name a codec, not a take: counting their digits
+        // would block a real match against an `HEVC` copy.
+        continue;
+      }
+      for (final m in RegExp(r'\d+').allMatches(token)) {
+        numbers.add(m.group(0)!);
       }
     }
     final sortedCodecs = codecs.toList()..sort();
@@ -1868,6 +1908,52 @@ class _UnionFind {
   }
 }
 
+/// The indexed row a content hash is verified against.
+typedef IndexedRevision = ({
+  String relPath,
+  int size,
+  String modifiedTime,
+  String? version,
+});
+
+/// What [cacheVerifiedDigest] needs: sendable, so it can cross to an isolate.
+typedef VerifiedDigest = ({
+  String dbPath,
+  String fileId,
+  int size,
+  String modifiedTime,
+  String? version,
+  String payload,
+});
+
+/// Re-checks the indexed revision and stores the verified digests in one step,
+/// on its own connection so a busy DB never blocks the caller's isolate.
+///
+/// Returns false, storing nothing, when the row changed since it was hashed.
+bool cacheVerifiedDigest(VerifiedDigest digest) {
+  final conn = openLibraryDatabase(digest.dbPath);
+  try {
+    final current = conn.select(
+      'SELECT size, modified_time, version FROM files '
+      'WHERE id = ? AND trashed = 0',
+      [digest.fileId],
+    ).firstOrNull;
+    if (current == null ||
+        current['size'] != digest.size ||
+        current['modified_time'] != digest.modifiedTime ||
+        current['version']?.toString() != digest.version) {
+      return false;
+    }
+    conn.execute('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)', [
+      '$localHashMetaPrefix${digest.fileId}',
+      digest.payload,
+    ]);
+    return true;
+  } finally {
+    conn.close();
+  }
+}
+
 /// Runs opt-in Stage 3 content hash verification tasks on [TaskCentre].
 class ContentHashRunner implements TaskRunner {
   ContentHashRunner({
@@ -1910,18 +1996,13 @@ class ContentHashRunner implements TaskRunner {
         throw const TaskError('Cancelled');
       }
       final fileId = fileIds[i];
-      final row = withSqliteBusyRetry(
-        () => db.select(
-          'SELECT rel_path, size, modified_time, version FROM files WHERE id = ? AND trashed = 0',
-          [fileId],
-        ),
-      ).firstOrNull;
+      final row = _indexedRevision(db, fileId);
       if (row == null) throw const TaskError('File no longer indexed');
 
-      final relPath = (row['rel_path'] as String?) ?? '';
-      final size = (row['size'] as int?) ?? 0;
-      final modTime = (row['modified_time'] as String?) ?? '';
-      final indexedVersion = row['version']?.toString();
+      final relPath = row.relPath;
+      final size = row.size;
+      final modTime = row.modifiedTime;
+      final indexedVersion = row.version;
       final api = driveClient?.call();
       final resolver = resolveLocalPath;
       ({String version, int size, String modifiedTime})? before;
@@ -1960,22 +2041,6 @@ class ContentHashRunner implements TaskRunner {
           retryable: true,
         );
       }
-      final current = withSqliteBusyRetry(
-        () => db.select(
-          'SELECT size, modified_time, version FROM files WHERE id = ? AND trashed = 0',
-          [fileId],
-        ),
-      ).firstOrNull;
-      if (current == null ||
-          current['size'] != size ||
-          current['modified_time'] != modTime ||
-          current['version']?.toString() != indexedVersion) {
-        throw const TaskError(
-          'Indexed file changed during verification',
-          retryable: true,
-        );
-      }
-
       final payload = jsonEncode(<String, Object?>{
         'size': size,
         'modifiedTime': modTime,
@@ -1983,12 +2048,30 @@ class ContentHashRunner implements TaskRunner {
         'sha256': hashes.sha256,
         'md5': hashes.md5,
       });
-      withSqliteBusyRetry(() {
-        db.execute('INSERT OR REPLACE INTO meta(key, value) VALUES(?, ?)', [
-          '$localHashMetaPrefix$fileId',
-          payload,
-        ]);
-      });
+      // The revision re-check and the cache write are one step, and a busy DB
+      // must not block the UI: both run in a short-lived isolate. Only locals
+      // are captured, so the closure stays sendable.
+      final path = dbPath;
+      final id = fileId;
+      final expectedSize = size;
+      final expectedModTime = modTime;
+      final expectedVersion = indexedVersion;
+      final verified = await Isolate.run(
+        () => cacheVerifiedDigest((
+          dbPath: path,
+          fileId: id,
+          size: expectedSize,
+          modifiedTime: expectedModTime,
+          version: expectedVersion,
+          payload: payload,
+        )),
+      );
+      if (!verified) {
+        throw const TaskError(
+          'Indexed file changed during verification',
+          retryable: true,
+        );
+      }
       doneIds.add(fileId);
       ctx.progress((i + 1) / fileIds.length);
     }
@@ -1996,6 +2079,24 @@ class ContentHashRunner implements TaskRunner {
     if (doneIds.isNotEmpty) {
       onCompleted?.call(doneIds);
     }
+  }
+
+  /// The row a hash is verified against, read with a busy retry.
+  static IndexedRevision? _indexedRevision(Database db, String fileId) {
+    final row = withSqliteBusyRetry(
+      () => db.select(
+        'SELECT rel_path, size, modified_time, version FROM files '
+        'WHERE id = ? AND trashed = 0',
+        [fileId],
+      ),
+    ).firstOrNull;
+    if (row == null) return null;
+    return (
+      relPath: (row['rel_path'] as String?) ?? '',
+      size: (row['size'] as int?) ?? 0,
+      modifiedTime: (row['modified_time'] as String?) ?? '',
+      version: row['version']?.toString(),
+    );
   }
 
   Future<({String sha256, String md5})> _hashLocalFileInIsolate(
