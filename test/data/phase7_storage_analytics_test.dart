@@ -268,9 +268,11 @@ void main() {
 
     svc.updateBackendSettings(a.copyWith(remoteName: 'work'));
     expect(svc.driveApiClient, isNull);
-    expect(StorageAnalyticsService(db).getCachedQuota(), isNull);
+    // The worker drops the cache off the UI isolate; reads wait for it, and
+    // the row is gone once they have.
     // No rclone.conf at the new path: no client, nothing stale returned.
     expect(await svc.getDriveQuota(), isNull);
+    expect(StorageAnalyticsService(db).getCachedQuota(), isNull);
   });
 
   test(
