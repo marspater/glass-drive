@@ -1784,13 +1784,11 @@ class FileOperationsService extends ChangeNotifier {
       ...unmade,
     }, label);
     await _claim(b);
-    // Drive refused one meanwhile: it is gone, so nothing may go in it.
-    if (unmade.any((f) => _find(f) == null)) {
-      _settle(b, false);
-      throw const FileOpException('That folder is no longer available.');
-    }
-    // A held prompt let [requireFolder] be trashed meanwhile.
-    if (requireFolder != null && !_folderAvailable(requireFolder)) {
+    // Drive refused one meanwhile: it is gone, so nothing may go in it, and a
+    // held prompt may have let the destination itself be trashed.
+    final destTrashed =
+        requireFolder != null && !_folderAvailable(requireFolder);
+    if (unmade.any((f) => _find(f) == null) || destTrashed) {
       _settle(b, false);
       throw const FileOpException('That folder is no longer available.');
     }
