@@ -15,6 +15,27 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'fake_drive.dart';
 
+/// A standalone record for a runner invoked without a [TaskCentre].
+TaskRecord _record() => TaskRecord(
+  kind: snapshotKind,
+  key: 'snapshot:closed',
+  cls: TaskClass.maintenance,
+  createdAt: DateTime.utc(2026, 12, 5),
+  persistent: false,
+);
+
+/// The [TaskContext] a snapshot run never needs to report through.
+class _Ctx implements TaskContext {
+  @override
+  bool get isCancelled => false;
+
+  @override
+  void progress(double fraction) {}
+
+  @override
+  void saveResume(Map<String, Object?> resume) {}
+}
+
 void main() {
   late Directory tmp;
   late String dbPath;
@@ -281,6 +302,23 @@ void main() {
       expect(multi.map((s) => s.label), ['2026-11-27', '2026-12-02']);
     },
   );
+
+  test('a closed snapshot runner records nothing', () async {
+    // Production leaves `onRecorded` unset, so the test supplies the callback
+    // the runner would call, to prove a closed runner never reaches it.
+    final recorded = <StorageSnapshot>[];
+    final runner = SnapshotRunner(
+      dbPath: dbPath,
+      now: () => DateTime.utc(2026, 12, 5, 9),
+      onRecorded: recorded.add,
+    )..close();
+
+    await expectLater(runner.run(_record(), _Ctx()), throwsA(isA<TaskError>()));
+    await pumpEventQueue();
+
+    expect(recorded, isEmpty);
+    expect(StorageAnalyticsService(db).getSnapshots(), isEmpty);
+  });
 
   test('a second snapshot on the same day updates it in place', () async {
     final analytics = StorageAnalyticsService(db);

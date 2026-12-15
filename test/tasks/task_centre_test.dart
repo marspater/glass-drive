@@ -774,6 +774,48 @@ void main() {
     db.close();
   });
 
+  test('tasks queued behind a cancelled reattach still start', () {
+    final db = _db();
+    final store = TaskStore(db);
+    late int running;
+    _withCentre(store: store, (async, centre, runner) {
+      running = _add(centre, 'r', TaskClass.transfer, persistent: true).id;
+      async.flushMicrotasks();
+      // A metadata task at the class cap keeps the next one queued, so the
+      // restart below loads one running row, one paused row and one queued one.
+      _add(centre, 'blocker', TaskClass.metadata, persistent: true);
+      async.flushMicrotasks();
+      _add(centre, 'q', TaskClass.metadata, persistent: true);
+      async.flushMicrotasks();
+    });
+    fakeAsync((async) {
+      final runner = FakeRunner();
+      final centre = TaskCentre(
+        runners: [runner],
+        store: store,
+        now: () => _t0.add(async.elapsed),
+      );
+      final hold = Completer<void>();
+      runner.reattachHold = hold;
+      runner.reattachResults[running] = TaskState.running;
+      centre.restore().ignore();
+      async.flushMicrotasks();
+
+      centre.cancel(running);
+      async.flushMicrotasks();
+      hold.complete();
+      async.flushMicrotasks();
+
+      // The cancelled row's answer is dropped, and the row restore had not
+      // reached yet still launches: dropping the answer must not skip the pump.
+      expect(runner.started, isNot(contains(running)));
+      expect(runner.started, hasLength(1));
+      expect(centre.live.map((t) => t.key), contains('q'));
+      centre.dispose();
+    });
+    db.close();
+  });
+
   test('a task cancelled while its reattach answers never launches', () {
     final db = _db();
     final store = TaskStore(db);
