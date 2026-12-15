@@ -81,8 +81,13 @@ void main() {
     );
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method != 'moveToTrash') return null;
-      trashed.add((call.arguments as Map)['path']);
-      return true;
+      final args = call.arguments;
+      if (args is! Map<Object?, Object?>) return null;
+      if (args['path'] case final String path) {
+        trashed.add(path);
+        return true;
+      }
+      return null;
     });
     return (
       db: db,

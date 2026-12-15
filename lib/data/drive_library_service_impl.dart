@@ -213,6 +213,14 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   String get mountDirPath => _mountDirPath;
 
+  /// Spawns a DB worker. Replaceable in tests to make an attempt fail.
+  @visibleForTesting
+  static Future<LibraryDbWorker> Function({
+    required String dbPath,
+    required String thumbsDirPath,
+  })?
+  debugSpawn;
+
   Future<LibraryDbWorker> _ensureDbWorker() async {
     if (_disposed) {
       throw StateError('DriveLibraryServiceImpl is disposed');
@@ -245,10 +253,13 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       if (_disposed) {
         throw StateError('DriveLibraryServiceImpl is disposed');
       }
-      final spawned = LibraryDbWorker.spawn(
-        dbPath: _dbPath,
-        thumbsDirPath: _thumbsDirPath,
-      );
+      final spawn = debugSpawn;
+      final spawned = spawn == null
+          ? LibraryDbWorker.spawn(
+              dbPath: _dbPath,
+              thumbsDirPath: _thumbsDirPath,
+            )
+          : spawn(dbPath: _dbPath, thumbsDirPath: _thumbsDirPath);
       _dbWorkerFuture = spawned;
       try {
         final worker = await spawned;
@@ -293,9 +304,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       // The first apply is launch-time settings, not a switch.
       if (_settingsApplied) {
         driveApiClient = null;
-        if (!_disposed) {
-          _db.deleteMeta(driveQuotaMetaKey);
-        }
+        if (!_disposed) _quotaClear = _clearCachedQuota();
       }
     }
     _settingsApplied = true;
@@ -731,6 +740,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   @override
   Future<DriveStorageQuota?> getDriveQuota({bool forceRefresh = false}) async {
+    final clearing = _quotaClear;
+    if (clearing != null) await clearing;
     final worker = await _ensureDbWorker();
     final raw = await worker.getMeta(driveQuotaMetaKey);
     final cached = _parseCachedQuota(raw);
@@ -739,15 +750,23 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     }
 
     var client = driveApiClient;
-    if (client == null && await File(_rcloneConfPath).exists()) {
-      client = _ownedDriveApiClient = driveApiClient = DriveApiClient(
-        tokens: GoogleTokenManager(
-          rcloneConfPath: _rcloneConfPath,
-          remoteName: _remoteName,
-        ),
-        gate: rateGate,
-        client: _httpClient,
-      );
+    if (client == null) {
+      final confPath = _rcloneConfPath;
+      final confExists = await File(confPath).exists();
+      if (_disposed) return cached;
+      // Another call may have installed a client while this awaited, and the
+      // account may have changed: reuse theirs, and only build for this config.
+      client = driveApiClient;
+      if (client == null && confExists && confPath == _rcloneConfPath) {
+        client = _ownedDriveApiClient = driveApiClient = DriveApiClient(
+          tokens: GoogleTokenManager(
+            rcloneConfPath: confPath,
+            remoteName: _remoteName,
+          ),
+          gate: rateGate,
+          client: _httpClient,
+        );
+      }
     }
     if (client == null) return cached;
 
@@ -770,6 +789,23 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     }
   }
 
+  /// Set when a remote switch drops the cached quota. Reads await it, so a
+  /// stale quota is never served while the worker write is still in flight.
+  Future<void>? _quotaClear;
+
+  Future<void> _clearCachedQuota() async {
+    try {
+      final worker = await _ensureDbWorker();
+      await worker.deleteMeta(driveQuotaMetaKey);
+    } on Object catch (e) {
+      AppLogger.instance.warn(
+        'DriveLibraryService',
+        'Could not clear the cached Drive quota',
+        e,
+      );
+    }
+  }
+
   static DriveStorageQuota? _parseCachedQuota(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     try {
@@ -780,7 +816,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         ),
         _ => null,
       };
-    } catch (_) {
+    } on Object catch (e) {
+      // The payload never reaches the log: only what went wrong.
+      AppLogger.instance.warn(
+        'DriveLibraryService',
+        'Ignoring unreadable cached Drive quota (${e.runtimeType})',
+      );
       return null;
     }
   }
@@ -805,6 +846,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     return Isolate.run(() {
       final db = openLibraryDatabase(path);
       try {
+        // A thumbnails dir can exist before anything migrated this file.
+        ensureLibrarySchema(db);
         return CleanupAssistant(db, thumbsDirPath: thumbs).buildReport(
           vfsCacheBytes: vfsCacheBytes ?? 0,
           topInformationalLimit: topInformationalLimit,
@@ -822,6 +865,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     return Isolate.run(() async {
       final db = openLibraryDatabase(path);
       try {
+        ensureLibrarySchema(db);
         return await CleanupAssistant(
           db,
           thumbsDirPath: thumbs,
@@ -851,9 +895,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     try {
       await _getOrCreateWriteClient().setStarred(fileId, starred);
     } catch (_) {
+      // Never reopen a worker after dispose: settle the rollback through the
+      // worker this call already holds, and only while the service is live.
       if (prev != null && !_disposed) {
-        final revertWorker = await _ensureDbWorker();
-        await revertWorker.setFileStarred(fileId, prev);
+        await worker.setFileStarred(fileId, prev);
       }
       rethrow;
     }

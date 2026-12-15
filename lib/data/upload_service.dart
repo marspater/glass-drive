@@ -13,7 +13,7 @@ import '../core/models/drive_models.dart';
 import '../core/tasks/task_models.dart';
 import 'file_operations_service.dart' show ConflictBulkRule;
 import 'index_writer.dart';
-import 'library_database.dart' show withSqliteBusyRetry;
+import 'library_database.dart' show openLibraryDatabase, withSqliteBusyRetry;
 import '../core/platform/rclone_rc_client.dart';
 import 'task_centre.dart';
 import 'task_store.dart';
@@ -365,6 +365,7 @@ class UploadService {
     this._restoreExisting,
     this._onMessage,
     this._rc,
+    this._dbPath,
     DateTime Function()? now,
     TimerFactory? timer,
   }) : _now = now ?? DateTime.now,
@@ -378,6 +379,11 @@ class UploadService {
   static const _resolveWait = Duration(seconds: 5);
 
   final Database _db;
+
+  /// Where [_db] lives, so a settled task's row can be rewritten off the UI
+  /// isolate. Null keeps those writes on this isolate.
+  final String? _dbPath;
+
   final TaskCentre _tasks;
   final RcloneBackendSettings Function() _settings;
   final Future<void> Function(String existingId) _trashExisting;
@@ -1892,16 +1898,45 @@ class UploadService {
     if (!hadReplaced && !hadTxId) return;
     t.args.remove('replaced');
     t.args.remove('replacementTxId');
-    if (t.persistent && t.id > 0) {
-      try {
-        TaskStore(_db).update(t);
-      } on SqliteException catch (e) {
-        AppLogger.instance.warn(
-          'UploadService',
-          'Could not clear replacement args for task ${t.id}',
-          e,
-        );
-      }
+    if (!t.persistent || t.id <= 0) return;
+    final path = _dbPath;
+    // Any pending rollback was saved before this call, so the clear can land
+    // off the UI isolate without reordering the two writes.
+    if (path == null) {
+      _persistSettledTask(t);
+    } else {
+      unawaited(_persistSettledTaskOffUi(path, t));
+    }
+  }
+
+  void _persistSettledTask(TaskRecord t) {
+    try {
+      TaskStore(_db).update(t);
+    } on SqliteException catch (e) {
+      AppLogger.instance.warn(
+        'UploadService',
+        'Could not clear replacement args for task ${t.id}',
+        e,
+      );
+    }
+  }
+
+  Future<void> _persistSettledTaskOffUi(String path, TaskRecord t) async {
+    try {
+      await Isolate.run(() {
+        final db = openLibraryDatabase(path);
+        try {
+          TaskStore(db).update(t);
+        } finally {
+          db.close();
+        }
+      });
+    } on Object catch (e) {
+      AppLogger.instance.warn(
+        'UploadService',
+        'Could not clear replacement args for task ${t.id}',
+        e,
+      );
     }
   }
 

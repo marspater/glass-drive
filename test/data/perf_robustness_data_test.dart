@@ -387,7 +387,7 @@ void main() {
       expect(stats.thumbDiskBytes, 300);
     });
 
-    test('failed LibraryDbWorker spawn does not poison subsequent initialize calls', () async {
+    test('a failed initialize does not poison the next one', () async {
       final tmp = Directory.systemTemp.createTempSync('gd_spawn_fail_');
       addTearDown(() => tmp.deleteSync(recursive: true));
       // Put a regular file where the parent directory of dbPath would be so
@@ -406,6 +406,34 @@ void main() {
       blocker.deleteSync();
       await service.initialize();
       expect((await service.getFolderTree()).totalMyDrive, 0);
+    });
+
+    test('a failed worker spawn is retried by the next call', () async {
+      final (:service, dbPath: _, thumbsDir: _) = _openService(
+        'gd_spawn_retry_',
+      );
+      await service.initialize();
+      // Kill the worker initialize spawned, so the next call has to spawn one.
+      final worker = await service.debugEnsureDbWorker();
+      worker.killForTest();
+      await worker.responsesClosedForTest.timeout(const Duration(seconds: 5));
+
+      var attempts = 0;
+      DriveLibraryServiceImpl.debugSpawn =
+          ({required String dbPath, required String thumbsDirPath}) {
+            if (attempts++ == 0) throw StateError('spawn refused');
+            return LibraryDbWorker.spawn(
+              dbPath: dbPath,
+              thumbsDirPath: thumbsDirPath,
+            );
+          };
+      addTearDown(() => DriveLibraryServiceImpl.debugSpawn = null);
+
+      await expectLater(service.getFolderTree(), throwsA(isA<StateError>()));
+      expect(attempts, 1);
+      // The failed attempt is not cached: the next call spawns a fresh worker.
+      expect((await service.getFolderTree()).totalMyDrive, 0);
+      expect(attempts, 2);
     });
   });
 }
