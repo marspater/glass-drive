@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
-import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/core/platform/rclone_rc_client.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';

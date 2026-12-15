@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/drive_library_service_impl.dart';
 import 'package:drive_glass/data/library_database.dart';
-import 'package:drive_glass/data/path_utils.dart';
+import 'package:drive_glass/core/platform/path_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 

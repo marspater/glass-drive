@@ -1,5 +1,5 @@
 import 'package:drive_glass/core/models/drive_models.dart';
-import 'package:drive_glass/data/smart_folder_rules.dart';
+import 'package:drive_glass/core/models/smart_folder_rules.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 

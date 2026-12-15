@@ -705,4 +705,43 @@ void main() {
       centre.dispose();
     });
   });
+
+  test('T-13: progress ticks coalesce while state changes notify at once', () {
+    _withCentre((async, centre, runner) {
+      TaskContext? ctx;
+      final done = Completer<void>();
+      runner.body = (t, c) {
+        ctx = c;
+        return done.future;
+      };
+      _add(centre, 'dl:1', TaskClass.transfer);
+      async.flushMicrotasks();
+      expect(ctx, isNotNull);
+
+      var notifications = 0;
+      centre.addListener(() => notifications++);
+
+      // A burst of progress ticks within one window notifies once.
+      for (var i = 1; i <= 20; i++) {
+        ctx!.progress(i / 40);
+      }
+      expect(notifications, 0);
+      async.elapse(TaskCentre.progressCoalesce);
+      expect(notifications, 1);
+
+      // Identical progress value does not schedule a notification.
+      ctx!.progress(20 / 40);
+      async.elapse(TaskCentre.progressCoalesce);
+      expect(notifications, 1);
+
+      // A state change cancels any pending progress timer and notifies at once.
+      ctx!.progress(0.75);
+      expect(notifications, 1);
+      done.complete();
+      async.flushMicrotasks();
+      expect(notifications, 2);
+      async.elapse(TaskCentre.progressCoalesce);
+      expect(notifications, 2);
+    });
+  });
 }

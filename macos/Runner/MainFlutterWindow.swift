@@ -597,7 +597,8 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     let wantsMove = modifierFlags.contains(.command)
       && !modifierFlags.contains(.option)
       && !sourceMask.isDisjoint(with: [.move, .generic])
-    let safe: [NSDragOperation] = [.copy, .generic]
+    // Prefer `.generic` for moves so AppKit does not display a `+` copy badge.
+    let safe: [NSDragOperation] = wantsMove ? [.generic, .copy] : [.copy, .generic]
     guard let appKitOperation = safe.first(where: { sourceMask.contains($0) }) else {
       return ([], [])
     }

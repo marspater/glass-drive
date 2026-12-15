@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/tasks/task_models.dart';
 import 'library_database.dart';
@@ -47,31 +48,136 @@ class DuplicateFinder {
 
   final Database _db;
 
-  static final Uint8List _popcountByte = _buildPopcountTable();
+  static final Uint8List _popcount16 = _buildPopcount16Table();
 
-  static Uint8List _buildPopcountTable() {
-    final table = Uint8List(256);
-    for (var i = 0; i < 256; i++) {
-      var v = i;
-      var c = 0;
-      while (v != 0) {
-        c += v & 1;
-        v >>= 1;
-      }
-      table[i] = c;
+  static const Set<String> _archivePathTokens = <String>{
+    'archive',
+    'archives',
+    'backup',
+    'backups',
+    'bak',
+    'copy',
+    'copies',
+    'downloads',
+    'dup',
+    'dups',
+    'duplicate',
+    'duplicates',
+    'inbox',
+    'old',
+    'temp',
+    'tmp',
+    'trash',
+  };
+
+  static const Map<String, String> _extensionAliases = <String, String>{
+    'jpeg': 'jpg',
+    'tiff': 'tif',
+    'mpeg': 'mpg',
+    'htm': 'html',
+  };
+
+  static const Set<String> _videoExtensions = <String>{
+    'mp4',
+    'mov',
+    'mkv',
+    'avi',
+    'webm',
+    'm4v',
+    'mpg',
+    'mpeg',
+    'wmv',
+    'flv',
+    'ts',
+    'm2ts',
+    '3gp',
+  };
+
+  static const Set<String> _imageExtensions = <String>{
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'heic',
+    'heif',
+    'gif',
+    'bmp',
+    'tif',
+    'tiff',
+    'raw',
+    'dng',
+    'cr2',
+    'nef',
+    'arw',
+    'avif',
+  };
+
+  static const Set<String> _audioExtensions = <String>{
+    'mp3',
+    'aac',
+    'm4a',
+    'flac',
+    'wav',
+    'ogg',
+    'opus',
+    'wma',
+    'aiff',
+  };
+
+  static const Map<String, String> _codecTokenMap = <String, String>{
+    'x264': 'h264',
+    'h264': 'h264',
+    'avc': 'h264',
+    'x265': 'h265',
+    'h265': 'h265',
+    'hevc': 'h265',
+    'av1': 'av1',
+    'vp9': 'vp9',
+    'vp8': 'vp8',
+    'prores': 'prores',
+    'dnxhd': 'dnxhd',
+    'dnxhr': 'dnxhd',
+    'mjpeg': 'mjpeg',
+    'aac': 'aac',
+    'ac3': 'ac3',
+    'eac3': 'eac3',
+    'dts': 'dts',
+    'flac': 'flac',
+    'mp3': 'mp3',
+    'opus': 'opus',
+    'pcm': 'pcm',
+    '4k': '2160p',
+    'uhd': '2160p',
+    '2160p': '2160p',
+    '1440p': '1440p',
+    'qhd': '1440p',
+    '1080p': '1080p',
+    'fhd': '1080p',
+    '720p': '720p',
+    'hd': '720p',
+    '480p': '480p',
+    '360p': '360p',
+    'hdr': 'hdr',
+    'sdr': 'sdr',
+    'raw': 'raw',
+  };
+
+  static Uint8List _buildPopcount16Table() {
+    final table = Uint8List(65536);
+    for (var i = 1; i < 65536; i++) {
+      table[i] = table[i >> 1] + (i & 1);
     }
     return table;
   }
 
   /// Hamming distance between two 64-bit perceptual hashes.
   static int hammingDistance(int a, int b) {
-    var x = a ^ b;
-    var dist = 0;
-    for (var i = 0; i < 8; i++) {
-      dist += _popcountByte[x & 0xFF];
-      x >>>= 8;
-    }
-    return dist;
+    final x = a ^ b;
+    if (x == 0) return 0;
+    return _popcount16[x & 0xFFFF] +
+        _popcount16[(x >>> 16) & 0xFFFF] +
+        _popcount16[(x >>> 32) & 0xFFFF] +
+        _popcount16[(x >>> 48) & 0xFFFF];
   }
 
   /// Runs Stages 1, 2, and 4 on the shared SQLite index in `< 2 s` for 5k files.
@@ -115,14 +221,17 @@ class DuplicateFinder {
                f.md5, f.sha1, f.sha256, f.owner_email, f.shared, f.drive_id, f.version,
                COALESCE(l.thumb_status, 'pending') AS thumb_status,
                COALESCE(l.last_opened, 0) AS last_opened,
-               l.thumb_score, l.phash
+               l.thumb_score, l.phash,
+               COALESCE(l.rating, 0) AS rating, l.color_label
         FROM files f
         LEFT JOIN file_local l ON l.file_id = f.id
-        WHERE f.trashed = 0 AND (f.size > 0 OR l.phash IS NOT NULL)
+        WHERE COALESCE(f.trashed, 0) = 0
+          AND COALESCE(f.mime_type, '') != 'application/vnd.google-apps.folder'
+          AND (f.size > 0 OR l.phash IS NOT NULL)
           -- Only the user's own files: a copy someone shared, or one in a
           -- shared drive, is neither safe to keep nor theirs to trash.
-          AND NOT (f.owned_by_me = 0
-                   AND (f.shared = 1 OR COALESCE(f.drive_id, '') != ''))
+          AND NOT (COALESCE(f.owned_by_me, 0) = 0
+                   AND (COALESCE(f.shared, 0) = 1 OR COALESCE(f.drive_id, '') != ''))
       ''');
 
       final candidates = <_Candidate>[];
@@ -156,26 +265,26 @@ class DuplicateFinder {
           driveId: r['drive_id'] as String?,
           thumbScore: (r['thumb_score'] as num?)?.toDouble(),
           phash: r['phash'] as int?,
+          rating: (r['rating'] as int?) ?? 0,
+          colorLabel: r['color_label'] as String?,
         );
         final lh = localHashes[id];
         final validLocal =
             lh != null &&
+                size > 0 &&
                 lh.size == size &&
                 lh.modifiedTime == modTime &&
                 (r['version'] == null || lh.version == r['version'].toString())
             ? lh
             : null;
-        final c = _Candidate(
+        final candidate = _buildCandidate(
           file: file,
           tagCount: tagCounts[id] ?? 0,
-          localSha256: validLocal?.sha256,
-          localMd5: validLocal?.md5,
-          normalizedName: _normalizeName(file.name),
-          createdSortKey: _dateSortKey(file.createdTime, file.modifiedTime),
+          localHash: validLocal,
         );
-        candidates.add(c);
+        candidates.add(candidate);
         if (size > 0) {
-          sizeBuckets.putIfAbsent(size, () => <_Candidate>[]).add(c);
+          sizeBuckets.putIfAbsent(size, () => <_Candidate>[]).add(candidate);
         }
       }
 
@@ -183,176 +292,27 @@ class DuplicateFinder {
       final groups = <DuplicateGroup>[];
 
       // Stage 2: Provider checksum & verified Stage 3 local hash match.
-      for (final bucket in sizeBuckets.values) {
-        if (bucket.length < 2) continue;
+      _findConfirmedDuplicates(
+        sizeBuckets: sizeBuckets,
+        assignedIds: assignedIds,
+        groups: groups,
+      );
 
-        final remaining = List<_Candidate>.of(bucket);
-        void groupByHash(
-          String? Function(_Candidate c) extractor,
-          String reason,
-        ) {
-          final byHash = <String, List<_Candidate>>{};
-          for (final c in remaining) {
-            if (assignedIds.contains(c.file.id)) continue;
-            final h = extractor(c)?.trim().toLowerCase();
-            if (h == null || h.isEmpty) continue;
-            byHash.putIfAbsent(h, () => <_Candidate>[]).add(c);
-          }
-          for (final entry in byHash.entries) {
-            if (entry.value.length < 2) continue;
-            groups.add(
-              _buildGroup(
-                id: 'confirmed_${entry.key}',
-                confidence: DuplicateConfidence.confirmedIdentical,
-                members: entry.value,
-                matchReason: reason,
-                checksumVerified: true,
-              ),
-            );
-            for (final m in entry.value) {
-              assignedIds.add(m.file.id);
-            }
-          }
-        }
+      // Stage 4a: Probable duplicates (same size + specs + compatible format + similar name).
+      _findProbableDuplicates(
+        sizeBuckets: sizeBuckets,
+        assignedIds: assignedIds,
+        groups: groups,
+      );
 
-        groupByHash((c) => c.file.sha256, 'Matching SHA-256 checksum');
-        groupByHash((c) => c.file.sha1, 'Matching SHA-1 checksum');
-        groupByHash((c) => c.file.md5, 'Matching MD5 checksum');
-        groupByHash((c) => c.localSha256, 'Verified local SHA-256 hash');
-        groupByHash((c) => c.localMd5, 'Verified local MD5 hash');
-      }
-
-      // Stage 4a: Probable duplicates (same size + duration/res + similar name).
-      for (final bucket in sizeBuckets.values) {
-        final pool = <_Candidate>[
-          for (final c in bucket)
-            if (!assignedIds.contains(c.file.id)) c,
-        ];
-        if (pool.length < 2) continue;
-
-        final n = pool.length;
-        final uf = _UnionFind(n);
-        for (var i = 0; i < n; i++) {
-          for (var j = i + 1; j < n; j++) {
-            if (_areProbableMatch(pool[i], pool[j])) {
-              uf.union(i, j);
-            }
-          }
-        }
-        for (final component in uf.components()) {
-          if (component.length < 2) continue;
-          final members = <_Candidate>[for (final idx in component) pool[idx]];
-          final sortedIds = members.map((m) => m.file.id).toList()..sort();
-          groups.add(
-            _buildGroup(
-              id: 'probable_${sortedIds.first}',
-              confidence: DuplicateConfidence.probable,
-              members: members,
-              matchReason: 'Same size, media specs & similar name',
-            ),
-          );
-          for (final m in members) {
-            assignedIds.add(m.file.id);
-          }
-        }
-      }
-
-      // Stage 4b: Visually similar (Hamming distance <= maxHammingDistance on phash).
-      if (includeVisuallySimilar) {
-        // A near-uniform frame (dark, white) hashes to almost all 0 or 1 bits
-        // and would chain unrelated videos together.
-        bool informative(int h) {
-          final ones = hammingDistance(h, 0);
-          return ones > 2 && ones < 62;
-        }
-
-        final visualPool = <_Candidate>[
-          for (final c in candidates)
-            if (!assignedIds.contains(c.file.id) &&
-                c.file.phash != null &&
-                informative(c.file.phash!))
-              c,
-        ];
-        if (visualPool.length >= 2) {
-          final n = visualPool.length;
-          final uf = _UnionFind(n);
-          final minDistForComponent = <int, int>{};
-
-          if (maxHammingDistance <= 10) {
-            // Pigeonhole multi-index hashing: 11 bands across 64 bits
-            // guarantees >= 1 exact 6-bit (or 4-bit) band match for d <= 10.
-            final bands = List<Map<int, List<int>>>.generate(
-              11,
-              (_) => <int, List<int>>{},
-            );
-            for (var i = 0; i < n; i++) {
-              final h = visualPool[i].file.phash!;
-              for (var b = 0; b < 11; b++) {
-                final chunk = _bandChunk(h, b);
-                bands[b].putIfAbsent(chunk, () => <int>[]).add(i);
-              }
-            }
-            final checkedPairs = <int>{};
-            for (var i = 0; i < n; i++) {
-              final h1 = visualPool[i].file.phash!;
-              for (var b = 0; b < 11; b++) {
-                final bucket = bands[b][_bandChunk(h1, b)];
-                if (bucket == null || bucket.length < 2) continue;
-                for (final j in bucket) {
-                  if (j <= i) continue;
-                  final pairKey = (i << 20) | j;
-                  if (!checkedPairs.add(pairKey)) continue;
-                  final d = hammingDistance(h1, visualPool[j].file.phash!);
-                  if (d <= maxHammingDistance) {
-                    uf.union(i, j);
-                    final root = uf.find(i);
-                    final prev = minDistForComponent[root];
-                    if (prev == null || d < prev) {
-                      minDistForComponent[root] = d;
-                    }
-                  }
-                }
-              }
-            }
-          } else {
-            for (var i = 0; i < n; i++) {
-              final h1 = visualPool[i].file.phash!;
-              for (var j = i + 1; j < n; j++) {
-                final d = hammingDistance(h1, visualPool[j].file.phash!);
-                if (d <= maxHammingDistance) {
-                  uf.union(i, j);
-                }
-              }
-            }
-          }
-
-          for (final component in uf.components()) {
-            if (component.length < 2) continue;
-            final members = <_Candidate>[
-              for (final idx in component) visualPool[idx],
-            ];
-            var minDist = maxHammingDistance;
-            for (var i = 0; i < members.length; i++) {
-              for (var j = i + 1; j < members.length; j++) {
-                final d = hammingDistance(
-                  members[i].file.phash!,
-                  members[j].file.phash!,
-                );
-                if (d < minDist) minDist = d;
-              }
-            }
-            final sortedIds = members.map((m) => m.file.id).toList()..sort();
-            groups.add(
-              _buildGroup(
-                id: 'visual_${sortedIds.first}',
-                confidence: DuplicateConfidence.visuallySimilar,
-                members: members,
-                matchReason: 'Visually similar (Hamming distance $minDist)',
-                hammingDistance: minDist,
-              ),
-            );
-          }
-        }
+      // Stage 4b: Visually similar (complete-linkage Hamming <= maxHammingDistance).
+      if (includeVisuallySimilar && maxHammingDistance >= 0) {
+        _findVisuallySimilarDuplicates(
+          candidates: candidates,
+          assignedIds: assignedIds,
+          groups: groups,
+          maxHammingDistance: maxHammingDistance,
+        );
       }
 
       groups.sort((a, b) {
@@ -377,10 +337,973 @@ class DuplicateFinder {
     });
   }
 
-  static int _bandChunk(int hash, int bandIndex) {
-    final shift = bandIndex * 6;
-    final mask = bandIndex == 10 ? 0xF : 0x3F;
-    return (hash >>> shift) & mask;
+  static _Candidate _buildCandidate({
+    required DriveFile file,
+    required int tagCount,
+    required _LocalHashRecord? localHash,
+  }) {
+    final remoteSha256 = _normHash(file.sha256);
+    final remoteSha1 = _normHash(file.sha1);
+    final remoteMd5 = _normHash(file.md5);
+
+    var localSha256 = _normHash(localHash?.sha256);
+    var localMd5 = _normHash(localHash?.md5);
+    // Discard cached local hashes if they disagree with provider checksums.
+    if (remoteSha256 != null &&
+        localSha256 != null &&
+        remoteSha256 != localSha256) {
+      localSha256 = null;
+    }
+    if (remoteMd5 != null && localMd5 != null && remoteMd5 != localMd5) {
+      localMd5 = null;
+    }
+
+    final parsedName = _parseNameInfo(file.name);
+    final ext = _normalizedExtension(file.name);
+    final category = _mediaCategory(file.mimeType, ext);
+    final pathPenalty = _computePathPenalty(
+      file.relPath,
+      hadCopyMarker: parsedName.hadCopyMarker,
+    );
+    final metadataScore =
+        (file.width > 0 && file.height > 0 ? 1 : 0) +
+        (file.durationMs > 0 ? 1 : 0) +
+        (file.thumbScore != null ? 1 : 0) +
+        ((file.createdTime ?? '').trim().isNotEmpty ? 1 : 0);
+
+    return _Candidate(
+      file: file,
+      tagCount: tagCount,
+      sha256: remoteSha256,
+      sha1: remoteSha1,
+      md5: remoteMd5,
+      localSha256: localSha256,
+      localMd5: localMd5,
+      effectiveSha256: remoteSha256 ?? localSha256,
+      effectiveMd5: remoteMd5 ?? localMd5,
+      normalizedName: parsedName.normalized,
+      numericSignature: parsedName.numericSignature,
+      codecSignature: parsedName.codecSignature,
+      normalizedExt: ext,
+      mediaCategory: category,
+      resolutionPixels: file.width > 0 && file.height > 0
+          ? file.width * file.height
+          : 0,
+      bitrate: file.durationMs > 0 ? file.size / file.durationMs : 0.0,
+      pathPenalty: pathPenalty,
+      metadataScore: metadataScore,
+      createdSortKey: _dateSortKey(file.createdTime, file.modifiedTime),
+    );
+  }
+
+  static String? _normHash(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim().toLowerCase();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static void _findConfirmedDuplicates({
+    required Map<int, List<_Candidate>> sizeBuckets,
+    required Set<String> assignedIds,
+    required List<DuplicateGroup> groups,
+  }) {
+    for (final bucket in sizeBuckets.values) {
+      if (bucket.length < 2) continue;
+
+      final n = bucket.length;
+      final uf = _UnionFind(n);
+
+      void unionByHash(String? Function(_Candidate c) extractor) {
+        final byHash = <String, List<int>>{};
+        for (var i = 0; i < n; i++) {
+          final h = extractor(bucket[i]);
+          if (h == null) continue;
+          byHash.putIfAbsent(h, () => <int>[]).add(i);
+        }
+        for (final indices in byHash.values) {
+          if (indices.length < 2) continue;
+          final first = indices.first;
+          for (var k = 1; k < indices.length; k++) {
+            uf.union(first, indices[k]);
+          }
+        }
+      }
+
+      unionByHash((c) => c.effectiveSha256);
+      unionByHash((c) => c.sha1);
+      unionByHash((c) => c.effectiveMd5);
+
+      for (final component in uf.components()) {
+        if (component.length < 2) continue;
+        final rawMembers = <_Candidate>[
+          for (final idx in component) bucket[idx],
+        ];
+        // Split any component with conflicting hashes (corrupt metadata/collisions).
+        final cleanSubgroups = _splitConflictingHashSubgroups(rawMembers);
+        for (final members in cleanSubgroups) {
+          if (members.length < 2) continue;
+          final matchMeta = _describeConfirmedMatch(members);
+          groups.add(
+            _buildGroup(
+              id: 'confirmed_${matchMeta.key}',
+              confidence: DuplicateConfidence.confirmedIdentical,
+              members: members,
+              matchReason: matchMeta.reason,
+              checksumVerified: true,
+            ),
+          );
+          for (final m in members) {
+            assignedIds.add(m.file.id);
+          }
+        }
+      }
+    }
+  }
+
+  static List<List<_Candidate>> _splitConflictingHashSubgroups(
+    List<_Candidate> members,
+  ) {
+    var hasConflict = false;
+    for (var i = 0; i < members.length && !hasConflict; i++) {
+      for (var j = i + 1; j < members.length; j++) {
+        if (_haveConflictingHashes(members[i], members[j])) {
+          hasConflict = true;
+          break;
+        }
+      }
+    }
+    if (!hasConflict) return <List<_Candidate>>[members];
+
+    // Partition into maximal conflict-free cliques starting from highest priority.
+    final ordered = List<_Candidate>.of(members)..sort(_compareKeeperPriority);
+    final subgroups = <List<_Candidate>>[];
+    for (final c in ordered) {
+      var placed = false;
+      for (final sub in subgroups) {
+        final compatible = sub.every(
+          (other) =>
+              !_haveConflictingHashes(c, other) && _shareAnyHash(c, other),
+        );
+        if (compatible) {
+          sub.add(c);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        subgroups.add(<_Candidate>[c]);
+      }
+    }
+    return subgroups;
+  }
+
+  static bool _shareAnyHash(_Candidate a, _Candidate b) {
+    return (a.effectiveSha256 != null &&
+            a.effectiveSha256 == b.effectiveSha256) ||
+        (a.sha1 != null && a.sha1 == b.sha1) ||
+        (a.effectiveMd5 != null && a.effectiveMd5 == b.effectiveMd5);
+  }
+
+  static ({String key, String reason}) _describeConfirmedMatch(
+    List<_Candidate> members,
+  ) {
+    final sha256Counts = <String, int>{};
+    final sha1Counts = <String, int>{};
+    final md5Counts = <String, int>{};
+    var usedLocalSha256 = false;
+    var usedLocalMd5 = false;
+
+    for (final m in members) {
+      if (m.effectiveSha256 case final s?) {
+        sha256Counts[s] = (sha256Counts[s] ?? 0) + 1;
+        if (m.sha256 == null && m.localSha256 != null) usedLocalSha256 = true;
+      }
+      if (m.sha1 case final s?) {
+        sha1Counts[s] = (sha1Counts[s] ?? 0) + 1;
+      }
+      if (m.effectiveMd5 case final s?) {
+        md5Counts[s] = (md5Counts[s] ?? 0) + 1;
+        if (m.md5 == null && m.localMd5 != null) usedLocalMd5 = true;
+      }
+    }
+
+    for (final MapEntry(:key, :value) in sha256Counts.entries) {
+      if (value >= 2) {
+        return (
+          key: key,
+          reason: usedLocalSha256
+              ? 'Verified local SHA-256 hash'
+              : 'Matching SHA-256 checksum',
+        );
+      }
+    }
+    for (final MapEntry(:key, :value) in sha1Counts.entries) {
+      if (value >= 2) {
+        return (key: key, reason: 'Matching SHA-1 checksum');
+      }
+    }
+    for (final MapEntry(:key, :value) in md5Counts.entries) {
+      if (value >= 2) {
+        return (
+          key: key,
+          reason: usedLocalMd5
+              ? 'Verified local MD5 hash'
+              : 'Matching MD5 checksum',
+        );
+      }
+    }
+    final ids = members.map((m) => m.file.id).toList()..sort();
+    return (key: ids.first, reason: 'Matching checksum');
+  }
+
+  static void _findProbableDuplicates({
+    required Map<int, List<_Candidate>> sizeBuckets,
+    required Set<String> assignedIds,
+    required List<DuplicateGroup> groups,
+  }) {
+    for (final bucket in sizeBuckets.values) {
+      final pool = <_Candidate>[
+        for (final c in bucket)
+          if (!assignedIds.contains(c.file.id) && c.normalizedName.isNotEmpty)
+            c,
+      ];
+      if (pool.length < 2) continue;
+
+      final n = pool.length;
+      final edges = <_WeightedEdge>[];
+
+      // Group by normalized name first so exact matches take O(N) without Levenshtein.
+      final byName = <String, List<int>>{};
+      for (var i = 0; i < n; i++) {
+        byName.putIfAbsent(pool[i].normalizedName, () => <int>[]).add(i);
+      }
+
+      for (final indices in byName.values) {
+        if (indices.length < 2) continue;
+        // Sub-bucket very large identical-name groups by extension/resolution to avoid O(N^2).
+        if (indices.length > 64) {
+          final sub = <String, List<int>>{};
+          for (final idx in indices) {
+            final c = pool[idx];
+            final key = '${c.normalizedExt}|${c.file.width}x${c.file.height}';
+            sub.putIfAbsent(key, () => <int>[]).add(idx);
+          }
+          for (final sIndices in sub.values) {
+            _collectExactNameEdges(pool, sIndices, edges);
+          }
+          // Still check wildcard-ext/0x0 items against named sub-buckets if any exist.
+          final wildcards = <int>[
+            for (final idx in indices)
+              if (pool[idx].normalizedExt.isEmpty ||
+                  pool[idx].file.width == 0 ||
+                  pool[idx].file.height == 0)
+                idx,
+          ];
+          if (wildcards.isNotEmpty && wildcards.length < indices.length) {
+            for (final w in wildcards) {
+              for (final other in indices) {
+                if (w == other) continue;
+                final a = w < other ? w : other;
+                final b = w < other ? other : w;
+                if (_areProbableMatch(pool[a], pool[b])) {
+                  edges.add(_WeightedEdge(a, b, 0));
+                }
+              }
+            }
+          }
+        } else {
+          _collectExactNameEdges(pool, indices, edges);
+        }
+      }
+
+      // Fuzzy name matching across distinct normalized names in the same size bucket.
+      if (byName.length >= 2) {
+        _collectFuzzyNameEdges(pool, byName, edges);
+      }
+
+      if (edges.isEmpty) continue;
+
+      // Sort edges deterministically: exact names (dist 0) first, then highest similarity.
+      edges.sort((a, b) {
+        final dCmp = a.weight.compareTo(b.weight);
+        if (dCmp != 0) return dCmp;
+        final idA = pool[a.u].file.id;
+        final idB = pool[b.u].file.id;
+        final c1 = idA.compareTo(idB);
+        if (c1 != 0) return c1;
+        return pool[a.v].file.id.compareTo(pool[b.v].file.id);
+      });
+
+      final clusters = _completeLinkageCluster(
+        nodeCount: n,
+        edges: edges,
+        canMerge: (clusterA, clusterB) {
+          for (final x in clusterA) {
+            for (final y in clusterB) {
+              if (!_areProbableMatch(pool[x], pool[y])) return false;
+            }
+          }
+          return true;
+        },
+      );
+
+      for (final component in clusters) {
+        if (component.length < 2) continue;
+        final members = <_Candidate>[for (final idx in component) pool[idx]];
+        final sortedIds = members.map((m) => m.file.id).toList()..sort();
+        groups.add(
+          _buildGroup(
+            id: 'probable_${sortedIds.first}',
+            confidence: DuplicateConfidence.probable,
+            members: members,
+            matchReason: 'Same size, media specs & similar name',
+          ),
+        );
+        for (final m in members) {
+          assignedIds.add(m.file.id);
+        }
+      }
+    }
+  }
+
+  static void _collectExactNameEdges(
+    List<_Candidate> pool,
+    List<int> indices,
+    List<_WeightedEdge> edges,
+  ) {
+    for (var i = 0; i < indices.length; i++) {
+      final a = indices[i];
+      for (var j = i + 1; j < indices.length; j++) {
+        final b = indices[j];
+        if (_areProbableMatch(pool[a], pool[b])) {
+          edges.add(_WeightedEdge(a, b, 0));
+        }
+      }
+    }
+  }
+
+  static void _collectFuzzyNameEdges(
+    List<_Candidate> pool,
+    Map<String, List<int>> byName,
+    List<_WeightedEdge> edges,
+  ) {
+    final nameEntries = byName.entries.toList()
+      ..sort((a, b) => a.key.length.compareTo(b.key.length));
+
+    // When a bucket has many distinct names of the exact same byte size,
+    // use a character-bigram inverted index to avoid O(M^2) Levenshtein checks.
+    final useBigramIndex = nameEntries.length > 64;
+    final bigramIndex = useBigramIndex ? <int, List<int>>{} : null;
+    if (bigramIndex != null) {
+      for (var i = 0; i < nameEntries.length; i++) {
+        final name = nameEntries[i].key;
+        if (name.length < 2) continue;
+        for (var k = 0; k < name.length - 1; k++) {
+          final bg = (name.codeUnitAt(k) << 16) | name.codeUnitAt(k + 1);
+          final list = bigramIndex.putIfAbsent(bg, () => <int>[]);
+          if (list.isEmpty || list.last != i) list.add(i);
+        }
+      }
+    }
+
+    final seenCandidate = useBigramIndex ? Int32List(nameEntries.length) : null;
+    if (seenCandidate != null) {
+      seenCandidate.fillRange(0, seenCandidate.length, -1);
+    }
+
+    for (var i = 0; i < nameEntries.length; i++) {
+      final nameA = nameEntries[i].key;
+      final repA = pool[nameEntries[i].value.first];
+      final maxPartnerLen = (nameA.length / 0.72).floor();
+
+      void checkPartner(int j) {
+        if (j <= i) return;
+        final nameB = nameEntries[j].key;
+        if (nameB.length > maxPartnerLen) return;
+        final repB = pool[nameEntries[j].value.first];
+        if (repA.numericSignature != repB.numericSignature) return;
+        if (repA.codecSignature != repB.codecSignature) return;
+
+        final maxLen = math.max(nameA.length, nameB.length);
+        final maxAllowedDist = (maxLen * 0.28 + 1e-9).floor();
+        if (_charBagLowerBound(nameA, nameB) > maxAllowedDist) return;
+
+        final sim = _nameSimilarity(nameA, nameB);
+        if (sim < 0.72) return;
+        final weight = ((1.0 - sim) * 1000).round();
+        for (final idxA in nameEntries[i].value) {
+          for (final idxB in nameEntries[j].value) {
+            if (_areProbableMatch(pool[idxA], pool[idxB])) {
+              edges.add(
+                idxA < idxB
+                    ? _WeightedEdge(idxA, idxB, weight)
+                    : _WeightedEdge(idxB, idxA, weight),
+              );
+            }
+          }
+        }
+      }
+
+      if (bigramIndex != null && nameA.length >= 2) {
+        for (var k = 0; k < nameA.length - 1; k++) {
+          final bg = (nameA.codeUnitAt(k) << 16) | nameA.codeUnitAt(k + 1);
+          final bucket = bigramIndex[bg];
+          if (bucket == null) continue;
+          for (final j in bucket) {
+            if (j <= i || seenCandidate![j] == i) continue;
+            seenCandidate[j] = i;
+            checkPartner(j);
+          }
+        }
+      } else {
+        for (var j = i + 1; j < nameEntries.length; j++) {
+          if (nameEntries[j].key.length > maxPartnerLen) break;
+          checkPartner(j);
+        }
+      }
+    }
+  }
+
+  static int _charBagLowerBound(String a, String b) {
+    final counts = <int, int>{};
+    for (var i = 0; i < a.length; i++) {
+      final c = a.codeUnitAt(i);
+      counts[c] = (counts[c] ?? 0) + 1;
+    }
+    for (var i = 0; i < b.length; i++) {
+      final c = b.codeUnitAt(i);
+      counts[c] = (counts[c] ?? 0) - 1;
+    }
+    var pos = 0;
+    var neg = 0;
+    for (final v in counts.values) {
+      if (v > 0) {
+        pos += v;
+      } else if (v < 0) {
+        neg -= v;
+      }
+    }
+    return math.max(pos, neg);
+  }
+
+  static void _findVisuallySimilarDuplicates({
+    required List<_Candidate> candidates,
+    required Set<String> assignedIds,
+    required List<DuplicateGroup> groups,
+    required int maxHammingDistance,
+  }) {
+    final visualPool = <_Candidate>[
+      for (final c in candidates)
+        if (!assignedIds.contains(c.file.id) &&
+            c.file.size > 0 &&
+            c.file.phash != null &&
+            _isInformativePhash(c.file.phash!))
+          c,
+    ];
+    if (visualPool.length < 2) return;
+
+    // Deduplicate identical phashes first so thousands of identical-phash
+    // files never cause O(N^2) cross-comparisons.
+    final uniqueHashes = <int>[];
+    final hashToIndex = <int, int>{};
+    final hashBuckets = <List<int>>[];
+    for (var i = 0; i < visualPool.length; i++) {
+      final h = visualPool[i].file.phash!;
+      var uIdx = hashToIndex[h];
+      if (uIdx == null) {
+        uIdx = uniqueHashes.length;
+        uniqueHashes.add(h);
+        hashToIndex[h] = uIdx;
+        hashBuckets.add(<int>[i]);
+      } else {
+        hashBuckets[uIdx].add(i);
+      }
+    }
+
+    final uf = _UnionFind(visualPool.length);
+    final crossHashEdges = <({int uHash, int vHash, int dist})>[];
+
+    // Connect identical-phash files that are visually compatible.
+    for (final bucket in hashBuckets) {
+      if (bucket.length < 2) continue;
+      for (var i = 0; i < bucket.length; i++) {
+        for (var j = i + 1; j < bucket.length; j++) {
+          if (_areVisuallyCompatible(
+            visualPool[bucket[i]],
+            visualPool[bucket[j]],
+          )) {
+            uf.union(bucket[i], bucket[j]);
+          }
+        }
+      }
+    }
+
+    if (maxHammingDistance > 0 && uniqueHashes.length >= 2) {
+      _findCloseHashPairs(
+        uniqueHashes: uniqueHashes,
+        maxHammingDistance: maxHammingDistance,
+        onPair: (u, v, dist) {
+          crossHashEdges.add((uHash: u, vHash: v, dist: dist));
+          for (final idxA in hashBuckets[u]) {
+            for (final idxB in hashBuckets[v]) {
+              if (_areVisuallyCompatible(visualPool[idxA], visualPool[idxB])) {
+                uf.union(idxA, idxB);
+              }
+            }
+          }
+        },
+      );
+    }
+
+    // Index pairwise distances for fast lookup during component clustering.
+    final pairDistances = <int, int>{};
+    for (final e in crossHashEdges) {
+      final key = e.uHash < e.vHash
+          ? (e.uHash << 30) | e.vHash
+          : (e.vHash << 30) | e.uHash;
+      pairDistances[key] = e.dist;
+    }
+
+    for (final component in uf.components()) {
+      if (component.length < 2) continue;
+
+      if (component.length == 2) {
+        final a = visualPool[component[0]];
+        final b = visualPool[component[1]];
+        final dist = hammingDistance(a.file.phash!, b.file.phash!);
+        if (dist <= maxHammingDistance && _areVisuallyCompatible(a, b)) {
+          final members = <_Candidate>[a, b];
+          final sortedIds = members.map((m) => m.file.id).toList()..sort();
+          groups.add(
+            _buildGroup(
+              id: 'visual_${sortedIds.first}',
+              confidence: DuplicateConfidence.visuallySimilar,
+              members: members,
+              matchReason: 'Visually similar (Hamming distance $dist)',
+              hammingDistance: dist,
+            ),
+          );
+        }
+        continue;
+      }
+
+      // Break any transitive chains (T-10) via complete-linkage clustering:
+      // every pair inside a resulting group must be compatible and <= maxHammingDistance.
+      final clusters = _clusterVisualComponent(
+        component: component,
+        visualPool: visualPool,
+        hashToIndex: hashToIndex,
+        pairDistances: pairDistances,
+        maxHammingDistance: maxHammingDistance,
+      );
+
+      for (final cluster in clusters) {
+        if (cluster.length < 2) continue;
+        final members = <_Candidate>[
+          for (final idx in cluster) visualPool[idx],
+        ];
+        final stats = _visualGroupDistanceStats(members);
+        final sortedIds = members.map((m) => m.file.id).toList()..sort();
+        final reason = stats.minDist == stats.maxDist
+            ? 'Visually similar (Hamming distance ${stats.minDist})'
+            : 'Visually similar (Hamming distance ${stats.minDist}–${stats.maxDist})';
+        groups.add(
+          _buildGroup(
+            id: 'visual_${sortedIds.first}',
+            confidence: DuplicateConfidence.visuallySimilar,
+            members: members,
+            matchReason: reason,
+            hammingDistance: stats.minDist,
+          ),
+        );
+      }
+    }
+  }
+
+  /// A near-uniform frame (dark, white) hashes to almost all 0 or 1 bits
+  /// and would chain unrelated videos together.
+  static bool _isInformativePhash(int h) {
+    final ones = hammingDistance(h, 0);
+    return ones > 2 && ones < 62;
+  }
+
+  static void _findCloseHashPairs({
+    required List<int> uniqueHashes,
+    required int maxHammingDistance,
+    required void Function(int u, int v, int dist) onPair,
+  }) {
+    final uCount = uniqueHashes.length;
+    if (uCount <= 128) {
+      for (var i = 0; i < uCount; i++) {
+        final h1 = uniqueHashes[i];
+        for (var j = i + 1; j < uCount; j++) {
+          final d = hammingDistance(h1, uniqueHashes[j]);
+          if (d <= maxHammingDistance) {
+            onPair(i, j, d);
+          }
+        }
+      }
+      return;
+    }
+
+    if (maxHammingDistance <= 14) {
+      _findCloseHashPairsMih(
+        uniqueHashes: uniqueHashes,
+        maxHammingDistance: maxHammingDistance,
+        onPair: onPair,
+      );
+      return;
+    }
+
+    // Fallback for wider thresholds (> 14): iterative BK-tree avoids O(N^2).
+    _findCloseHashPairsBkTree(
+      uniqueHashes: uniqueHashes,
+      maxHammingDistance: maxHammingDistance,
+      onPair: onPair,
+    );
+  }
+
+  /// Multi-Index Hashing (Norouzi et al.) using flat CSR arrays.
+  ///
+  /// Uses 4 x 16-bit bands for [maxHammingDistance] <= 11 and 5 x 13/12-bit
+  /// bands for 12..14, guaranteeing 100% recall with O(1) bucket probes and
+  /// zero per-pair Set allocations.
+  static void _findCloseHashPairsMih({
+    required List<int> uniqueHashes,
+    required int maxHammingDistance,
+    required void Function(int u, int v, int dist) onPair,
+  }) {
+    final uCount = uniqueHashes.length;
+    // Choose band widths and per-band error radii m_b so sum(m_b + 1) > d.
+    final List<int> widths;
+    final List<int> shifts;
+    final List<int> bandRadii;
+    if (maxHammingDistance <= 11) {
+      widths = const <int>[16, 16, 16, 16];
+      shifts = const <int>[0, 16, 32, 48];
+      bandRadii = switch (maxHammingDistance) {
+        <= 3 => const <int>[0, 0, 0, 0],
+        4 => const <int>[1, 0, 0, 0],
+        5 => const <int>[1, 1, 0, 0],
+        6 => const <int>[1, 1, 1, 0],
+        7 => const <int>[1, 1, 1, 1],
+        8 => const <int>[2, 1, 1, 1],
+        9 => const <int>[2, 2, 1, 1],
+        10 => const <int>[2, 2, 2, 1],
+        _ => const <int>[2, 2, 2, 2],
+      };
+    } else {
+      widths = const <int>[13, 13, 13, 13, 12];
+      shifts = const <int>[0, 13, 26, 39, 52];
+      bandRadii = switch (maxHammingDistance) {
+        12 => const <int>[2, 2, 2, 1, 1],
+        13 => const <int>[2, 2, 2, 2, 1],
+        _ => const <int>[2, 2, 2, 2, 2],
+      };
+    }
+
+    final bandCount = widths.length;
+    final masks = <int>[for (final w in widths) (1 << w) - 1];
+    final heads = List<Int32List>.generate(
+      bandCount,
+      (b) => Int32List(1 << widths[b])..fillRange(0, 1 << widths[b], -1),
+    );
+    final nexts = List<Int32List>.generate(
+      bandCount,
+      (_) => Int32List(uCount)..fillRange(0, uCount, -1),
+    );
+    final seenEpoch = Int32List(uCount)..fillRange(0, uCount, -1);
+
+    for (var i = 0; i < uCount; i++) {
+      final h = uniqueHashes[i];
+      for (var b = 0; b < bandCount; b++) {
+        final width = widths[b];
+        final chunk = (h >>> shifts[b]) & masks[b];
+        final radius = bandRadii[b];
+        final headTable = heads[b];
+        final nextTable = nexts[b];
+
+        void scanBucket(int probeChunk) {
+          var j = headTable[probeChunk];
+          while (j != -1) {
+            if (seenEpoch[j] != i) {
+              seenEpoch[j] = i;
+              final d = hammingDistance(h, uniqueHashes[j]);
+              if (d <= maxHammingDistance) {
+                onPair(j, i, d);
+              }
+            }
+            j = nextTable[j];
+          }
+        }
+
+        scanBucket(chunk);
+        if (radius >= 1) {
+          for (var k = 0; k < width; k++) {
+            scanBucket(chunk ^ (1 << k));
+          }
+        }
+        if (radius >= 2) {
+          for (var k1 = 0; k1 < width; k1++) {
+            final c1 = chunk ^ (1 << k1);
+            for (var k2 = k1 + 1; k2 < width; k2++) {
+              scanBucket(c1 ^ (1 << k2));
+            }
+          }
+        }
+      }
+
+      // Insert i into all band tables after querying 0..i-1.
+      for (var b = 0; b < bandCount; b++) {
+        final chunk = (h >>> shifts[b]) & masks[b];
+        nexts[b][i] = heads[b][chunk];
+        heads[b][chunk] = i;
+      }
+    }
+  }
+
+  static void _findCloseHashPairsBkTree({
+    required List<int> uniqueHashes,
+    required int maxHammingDistance,
+    required void Function(int u, int v, int dist) onPair,
+  }) {
+    final nodes = <_BkNode>[_BkNode(hash: uniqueHashes[0], index: 0)];
+    final stack = <int>[];
+
+    for (var i = 1; i < uniqueHashes.length; i++) {
+      final h = uniqueHashes[i];
+      stack
+        ..clear()
+        ..add(0);
+      while (stack.isNotEmpty) {
+        final node = nodes[stack.removeLast()];
+        final d = hammingDistance(h, node.hash);
+        if (d <= maxHammingDistance) {
+          onPair(node.index, i, d);
+        }
+        final lo = d - maxHammingDistance;
+        final hi = d + maxHammingDistance;
+        for (final MapEntry(:key, :value) in node.children.entries) {
+          if (key >= lo && key <= hi) {
+            stack.add(value);
+          }
+        }
+      }
+
+      var cur = 0;
+      while (true) {
+        final d = hammingDistance(h, nodes[cur].hash);
+        final next = nodes[cur].children[d];
+        if (next == null) {
+          nodes[cur].children[d] = nodes.length;
+          nodes.add(_BkNode(hash: h, index: i));
+          break;
+        }
+        cur = next;
+      }
+    }
+  }
+
+  static List<List<int>> _clusterVisualComponent({
+    required List<int> component,
+    required List<_Candidate> visualPool,
+    required Map<int, int> hashToIndex,
+    required Map<int, int> pairDistances,
+    required int maxHammingDistance,
+  }) {
+    final k = component.length;
+    final edges = <_WeightedEdge>[];
+    for (var a = 0; a < k; a++) {
+      final idxA = component[a];
+      final candA = visualPool[idxA];
+      final uHash = hashToIndex[candA.file.phash!]!;
+      for (var b = a + 1; b < k; b++) {
+        final idxB = component[b];
+        final candB = visualPool[idxB];
+        if (!_areVisuallyCompatible(candA, candB)) continue;
+        final vHash = hashToIndex[candB.file.phash!]!;
+        final int dist;
+        if (uHash == vHash) {
+          dist = 0;
+        } else {
+          final key = uHash < vHash
+              ? (uHash << 30) | vHash
+              : (vHash << 30) | uHash;
+          final cached = pairDistances[key];
+          if (cached == null) continue;
+          dist = cached;
+        }
+        if (dist <= maxHammingDistance) {
+          edges.add(_WeightedEdge(a, b, dist));
+        }
+      }
+    }
+
+    if (edges.isEmpty) return const <List<int>>[];
+
+    edges.sort((a, b) {
+      final dCmp = a.weight.compareTo(b.weight);
+      if (dCmp != 0) return dCmp;
+      final idCmp = visualPool[component[a.u]].file.id.compareTo(
+        visualPool[component[b.u]].file.id,
+      );
+      if (idCmp != 0) return idCmp;
+      return visualPool[component[a.v]].file.id.compareTo(
+        visualPool[component[b.v]].file.id,
+      );
+    });
+
+    // Track distinct phashes + duration bounds per cluster for fast O(1)/O(U^2) merge checks.
+    final clusterHashes = List<Set<int>>.generate(
+      k,
+      (i) => <int>{visualPool[component[i]].file.phash!},
+    );
+    final clusterMinDur = List<int>.generate(
+      k,
+      (i) => visualPool[component[i]].file.durationMs,
+    );
+    final clusterMaxDur = List<int>.generate(
+      k,
+      (i) => visualPool[component[i]].file.durationMs,
+    );
+    final clusterCat = List<String>.generate(
+      k,
+      (i) => visualPool[component[i]].mediaCategory,
+    );
+
+    final localClusters = _completeLinkageCluster(
+      nodeCount: k,
+      edges: edges,
+      canMergeIds: (cidA, cidB) {
+        final catA = clusterCat[cidA];
+        final catB = clusterCat[cidB];
+        if (catA.isNotEmpty && catB.isNotEmpty && catA != catB) {
+          return false;
+        }
+        final minA = clusterMinDur[cidA];
+        final minB = clusterMinDur[cidB];
+        if (minA > 0 && minB > 0) {
+          final mergedMin = math.min(minA, minB);
+          final mergedMax = math.max(clusterMaxDur[cidA], clusterMaxDur[cidB]);
+          if (!_compatibleDurations(mergedMin, mergedMax)) return false;
+        }
+        for (final ha in clusterHashes[cidA]) {
+          for (final hb in clusterHashes[cidB]) {
+            if (hammingDistance(ha, hb) > maxHammingDistance) {
+              return false;
+            }
+          }
+        }
+        return true;
+      },
+      onMerged: (keepCid, dropCid) {
+        clusterHashes[keepCid].addAll(clusterHashes[dropCid]);
+        if (clusterCat[keepCid].isEmpty) {
+          clusterCat[keepCid] = clusterCat[dropCid];
+        }
+        final minB = clusterMinDur[dropCid];
+        if (minB > 0) {
+          clusterMinDur[keepCid] = clusterMinDur[keepCid] > 0
+              ? math.min(clusterMinDur[keepCid], minB)
+              : minB;
+          clusterMaxDur[keepCid] = math.max(
+            clusterMaxDur[keepCid],
+            clusterMaxDur[dropCid],
+          );
+        }
+      },
+    );
+
+    return <List<int>>[
+      for (final cluster in localClusters)
+        <int>[for (final localIdx in cluster) component[localIdx]],
+    ];
+  }
+
+  static ({int minDist, int maxDist}) _visualGroupDistanceStats(
+    List<_Candidate> members,
+  ) {
+    final distinct = <int>[];
+    final seen = <int>{};
+    var hasIdenticalPhashPair = false;
+    for (final m in members) {
+      final h = m.file.phash!;
+      if (!seen.add(h)) {
+        hasIdenticalPhashPair = true;
+      } else {
+        distinct.add(h);
+      }
+    }
+    if (distinct.length <= 1) {
+      return (minDist: 0, maxDist: 0);
+    }
+    var minDist = hasIdenticalPhashPair ? 0 : 64;
+    var maxDist = 0;
+    for (var i = 0; i < distinct.length; i++) {
+      for (var j = i + 1; j < distinct.length; j++) {
+        final d = hammingDistance(distinct[i], distinct[j]);
+        if (d < minDist) minDist = d;
+        if (d > maxDist) maxDist = d;
+      }
+    }
+    return (minDist: minDist, maxDist: maxDist);
+  }
+
+  static List<List<int>> _completeLinkageCluster({
+    required int nodeCount,
+    required List<_WeightedEdge> edges,
+    bool Function(List<int> clusterA, List<int> clusterB)? canMerge,
+    bool Function(int cidA, int cidB)? canMergeIds,
+    void Function(int keepCid, int dropCid)? onMerged,
+  }) {
+    final clusterOf = List<int>.generate(nodeCount, (i) => i);
+    final members = List<List<int>>.generate(nodeCount, (i) => <int>[i]);
+
+    for (final edge in edges) {
+      final ca = clusterOf[edge.u];
+      final cb = clusterOf[edge.v];
+      if (ca == cb) continue;
+
+      final listA = members[ca];
+      final listB = members[cb];
+      if (canMergeIds != null && !canMergeIds(ca, cb)) continue;
+      if (canMerge != null && !canMerge(listA, listB)) continue;
+
+      // Merge smaller cluster into larger cluster for amortized O(N log N) updates.
+      final (keep, drop) = listA.length >= listB.length ? (ca, cb) : (cb, ca);
+      final dropList = members[drop];
+      members[keep].addAll(dropList);
+      for (final idx in dropList) {
+        clusterOf[idx] = keep;
+      }
+      members[drop] = const <int>[];
+      onMerged?.call(keep, drop);
+    }
+
+    return <List<int>>[
+      for (final m in members)
+        if (m.length >= 2) m,
+    ];
+  }
+
+  static bool _areVisuallyCompatible(_Candidate a, _Candidate b) {
+    if (a.mediaCategory.isNotEmpty &&
+        b.mediaCategory.isNotEmpty &&
+        a.mediaCategory != b.mediaCategory) {
+      return false;
+    }
+    final da = a.file.durationMs;
+    final db = b.file.durationMs;
+    if (da > 0 && db > 0 && !_compatibleDurations(da, db)) {
+      return false;
+    }
+    return true;
+  }
+
+  static bool _compatibleDurations(int da, int db) {
+    final minD = math.min(da, db);
+    final maxD = math.max(da, db);
+    return maxD <= minD * 2 + 5000;
   }
 
   static bool _areProbableMatch(_Candidate a, _Candidate b) {
@@ -388,6 +1311,18 @@ class DuplicateFinder {
 
     final fa = a.file;
     final fb = b.file;
+    if (a.mediaCategory.isNotEmpty &&
+        b.mediaCategory.isNotEmpty &&
+        a.mediaCategory != b.mediaCategory) {
+      return false;
+    }
+    if (a.normalizedExt.isNotEmpty &&
+        b.normalizedExt.isNotEmpty &&
+        a.normalizedExt != b.normalizedExt) {
+      return false;
+    }
+    if (a.codecSignature != b.codecSignature) return false;
+
     if (fa.durationMs > 0 &&
         fb.durationMs > 0 &&
         (fa.durationMs - fb.durationMs).abs() > 1000) {
@@ -404,21 +1339,18 @@ class DuplicateFinder {
       return false;
     }
     if (a.normalizedName == b.normalizedName) return true;
+    if (a.numericSignature != b.numericSignature) return false;
     return _nameSimilarity(a.normalizedName, b.normalizedName) >= 0.72;
   }
 
   static bool _haveConflictingHashes(_Candidate a, _Candidate b) {
-    bool differs(String? x, String? y) =>
-        x != null &&
-        x.isNotEmpty &&
-        y != null &&
-        y.isNotEmpty &&
-        x.toLowerCase() != y.toLowerCase();
+    bool differs(String? x, String? y) => x != null && y != null && x != y;
 
-    return differs(a.file.sha256, b.file.sha256) ||
-        differs(a.file.sha1, b.file.sha1) ||
-        differs(a.file.md5, b.file.md5) ||
-        differs(a.localSha256, b.localSha256);
+    return differs(a.effectiveSha256, b.effectiveSha256) ||
+        differs(a.sha1, b.sha1) ||
+        differs(a.effectiveMd5, b.effectiveMd5) ||
+        differs(a.localSha256, b.localSha256) ||
+        differs(a.localMd5, b.localMd5);
   }
 
   static DuplicateGroup _buildGroup({
@@ -429,10 +1361,26 @@ class DuplicateFinder {
     bool checksumVerified = false,
     int? hammingDistance,
   }) {
-    final sorted = List<_Candidate>.of(members)..sort(_compareKeeperPriority);
+    final compareQuality = confidence == DuplicateConfidence.visuallySimilar;
+    final useBitrate =
+        compareQuality && members.every((m) => m.file.durationMs > 0);
+    final sorted = List<_Candidate>.of(members)
+      ..sort(
+        (a, b) => _compareKeeperPriority(
+          a,
+          b,
+          compareQuality: compareQuality,
+          useBitrate: useBitrate,
+        ),
+      );
     final keeper = sorted.first;
     final runnerUp = sorted[1];
-    final keeperReason = _explainKeeper(keeper, runnerUp);
+    final keeperReason = _explainKeeper(
+      keeper,
+      runnerUp,
+      compareQuality: compareQuality,
+      useBitrate: useBitrate,
+    );
 
     var reclaimable = 0;
     for (var i = 1; i < sorted.length; i++) {
@@ -452,28 +1400,76 @@ class DuplicateFinder {
     );
   }
 
-  /// Priority: shared > starred > tagged > oldest > inMyDrive > id.
-  static int _compareKeeperPriority(_Candidate a, _Candidate b) {
+  /// Strict weak ordering over per-candidate scalar properties:
+  /// shared > starred > rating > tagged > colorLabel > (visuallySimilar:
+  /// resolution > bitrate/size) > watched > oldest > inMyDrive > cleaner path >
+  /// metadata completeness > id.
+  static int _compareKeeperPriority(
+    _Candidate a,
+    _Candidate b, {
+    bool compareQuality = false,
+    bool useBitrate = false,
+  }) {
     if (a.file.shared != b.file.shared) return a.file.shared ? -1 : 1;
     if (a.file.starred != b.file.starred) return a.file.starred ? -1 : 1;
+    if (a.file.rating != b.file.rating) {
+      return b.file.rating.compareTo(a.file.rating);
+    }
     final aTagged = a.tagCount > 0;
     final bTagged = b.tagCount > 0;
     if (aTagged != bTagged) return aTagged ? -1 : 1;
     if (a.tagCount != b.tagCount) return b.tagCount.compareTo(a.tagCount);
+    final aColor = (a.file.colorLabel ?? '').trim().isNotEmpty;
+    final bColor = (b.file.colorLabel ?? '').trim().isNotEmpty;
+    if (aColor != bColor) return aColor ? -1 : 1;
+
+    if (compareQuality) {
+      if (a.resolutionPixels != b.resolutionPixels) {
+        return b.resolutionPixels.compareTo(a.resolutionPixels);
+      }
+      if (useBitrate) {
+        final rateCmp = b.bitrate.compareTo(a.bitrate);
+        if (rateCmp != 0) return rateCmp;
+      } else if (a.file.size != b.file.size) {
+        return b.file.size.compareTo(a.file.size);
+      }
+    }
+
+    final aWatched = a.file.lastOpened > 0;
+    final bWatched = b.file.lastOpened > 0;
+    if (aWatched != bWatched) return aWatched ? -1 : 1;
+    if (aWatched && a.file.lastOpened != b.file.lastOpened) {
+      return b.file.lastOpened.compareTo(a.file.lastOpened);
+    }
+
     final dateCmp = a.createdSortKey.compareTo(b.createdSortKey);
     if (dateCmp != 0) return dateCmp;
     if (a.file.inMyDrive != b.file.inMyDrive) {
       return a.file.inMyDrive ? -1 : 1;
     }
+    if (a.pathPenalty != b.pathPenalty) {
+      return a.pathPenalty.compareTo(b.pathPenalty);
+    }
+    if (a.metadataScore != b.metadataScore) {
+      return b.metadataScore.compareTo(a.metadataScore);
+    }
     return a.file.id.compareTo(b.file.id);
   }
 
-  static String _explainKeeper(_Candidate keeper, _Candidate runnerUp) {
+  static String _explainKeeper(
+    _Candidate keeper,
+    _Candidate runnerUp, {
+    bool compareQuality = false,
+    bool useBitrate = false,
+  }) {
     if (keeper.file.shared && !runnerUp.file.shared) {
       return 'Shared with others';
     }
     if (keeper.file.starred && !runnerUp.file.starred) {
       return 'Starred favorite';
+    }
+    if (keeper.file.rating > runnerUp.file.rating) {
+      return 'Rated ${keeper.file.rating}/5';
     }
     if (keeper.tagCount > 0 && runnerUp.tagCount == 0) {
       return 'Tagged (${keeper.tagCount})';
@@ -481,11 +1477,38 @@ class DuplicateFinder {
     if (keeper.tagCount > runnerUp.tagCount) {
       return 'Most tagged (${keeper.tagCount})';
     }
+    if ((keeper.file.colorLabel ?? '').trim().isNotEmpty &&
+        (runnerUp.file.colorLabel ?? '').trim().isEmpty) {
+      return 'Color labeled';
+    }
+    if (compareQuality) {
+      if (keeper.resolutionPixels > runnerUp.resolutionPixels) {
+        final label = keeper.file.resolutionLabel;
+        return label.isNotEmpty
+            ? 'Higher resolution ($label)'
+            : 'Higher resolution';
+      }
+      if (useBitrate && keeper.bitrate > runnerUp.bitrate) {
+        return 'Higher bitrate';
+      }
+      if (!useBitrate && keeper.file.size > runnerUp.file.size) {
+        return 'Larger file size';
+      }
+    }
+    if (keeper.file.lastOpened > runnerUp.file.lastOpened) {
+      return 'Recently watched';
+    }
     if (keeper.createdSortKey.compareTo(runnerUp.createdSortKey) < 0) {
       return 'Oldest copy';
     }
     if (keeper.file.inMyDrive && !runnerUp.file.inMyDrive) {
       return 'In My Drive';
+    }
+    if (keeper.pathPenalty < runnerUp.pathPenalty) {
+      return 'Cleaner file path';
+    }
+    if (keeper.metadataScore > runnerUp.metadataScore) {
+      return 'More complete metadata';
     }
     return 'Primary copy';
   }
@@ -497,18 +1520,95 @@ class DuplicateFinder {
     return m.isNotEmpty ? m : '9999-99-99T99:99:99Z';
   }
 
-  static String _normalizeName(String raw) {
+  static String _normalizedExtension(String rawName) {
+    final trimmed = rawName.trim().toLowerCase();
+    final slash = trimmed.lastIndexOf('/');
+    final base = slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+    final dot = base.lastIndexOf('.');
+    if (dot <= 0 || dot == base.length - 1) return '';
+    final ext = base.substring(dot + 1);
+    return _extensionAliases[ext] ?? ext;
+  }
+
+  static String _mediaCategory(String mimeType, String ext) {
+    final m = mimeType.trim().toLowerCase();
+    if (m.startsWith('video/')) return 'video';
+    if (m.startsWith('image/')) return 'image';
+    if (m.startsWith('audio/')) return 'audio';
+    if (m == 'application/pdf') return 'pdf';
+    if (_videoExtensions.contains(ext)) return 'video';
+    if (_imageExtensions.contains(ext)) return 'image';
+    if (_audioExtensions.contains(ext)) return 'audio';
+    if (ext == 'pdf') return 'pdf';
+    return '';
+  }
+
+  static int _computePathPenalty(
+    String relPath, {
+    required bool hadCopyMarker,
+  }) {
+    var penalty = hadCopyMarker ? 5 : 0;
+    final trimmed = relPath.trim();
+    if (trimmed.isEmpty) return penalty;
+    final segments = trimmed.split('/').where((s) => s.isNotEmpty).toList();
+    // Deeper nesting adds a light penalty (+1 per parent folder).
+    if (segments.length > 1) {
+      penalty += segments.length - 1;
+      for (var i = 0; i < segments.length - 1; i++) {
+        final seg = segments[i].toLowerCase();
+        if (_archivePathTokens.contains(seg)) {
+          penalty += 10;
+        }
+      }
+    }
+    return penalty;
+  }
+
+  static ({
+    String normalized,
+    String numericSignature,
+    String codecSignature,
+    bool hadCopyMarker,
+  })
+  _parseNameInfo(String raw) {
     var s = raw.trim().toLowerCase();
     final dot = s.lastIndexOf('.');
     if (dot > 0) {
       s = s.substring(0, dot);
     }
-    s = s.replaceFirst(RegExp(r'^copy of\s+'), '');
-    s = s.replaceAll(RegExp(r'\s*\(\d+\)\s*$'), '');
-    s = s.replaceAll(RegExp(r'[\s_-]+copy(\s+\d+)?$'), '');
+    final beforeCopyStrip = s;
+    s = s.replaceFirst(RegExp(r'^copy(?:\s+\(\d+\))?\s+of\s+'), '');
+    // Strip repeated trailing copy markers like "Clip - Copy (2)" or "Clip (1) (2)".
+    while (true) {
+      final next = s
+          .replaceAll(RegExp(r'\s*\((?:copy|\d+)\)\s*$'), '')
+          .replaceAll(RegExp(r'[\s_-]+copy(?:\s+\d+)?$'), '');
+      if (next == s) break;
+      s = next;
+    }
+    final hadCopyMarker = s != beforeCopyStrip;
+
     s = s.replaceAll(RegExp(r'[_\-.]+'), ' ');
     s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
-    return s;
+
+    final numbers = <String>[];
+    for (final m in RegExp(r'\d+').allMatches(s)) {
+      numbers.add(m.group(0)!);
+    }
+    final codecs = <String>{};
+    for (final token in s.split(' ')) {
+      if (_codecTokenMap[token] case final canonical?) {
+        codecs.add(canonical);
+      }
+    }
+    final sortedCodecs = codecs.toList()..sort();
+
+    return (
+      normalized: s,
+      numericSignature: numbers.join('|'),
+      codecSignature: sortedCodecs.join('|'),
+      hadCopyMarker: hadCopyMarker,
+    );
   }
 
   static double _nameSimilarity(String a, String b) {
@@ -541,21 +1641,63 @@ class DuplicateFinder {
   }
 }
 
+class _WeightedEdge {
+  const _WeightedEdge(this.u, this.v, this.weight);
+
+  final int u;
+  final int v;
+  final int weight;
+}
+
+class _BkNode {
+  _BkNode({required this.hash, required this.index});
+
+  final int hash;
+  final int index;
+  final Map<int, int> children = <int, int>{};
+}
+
 class _Candidate {
   const _Candidate({
     required this.file,
     required this.tagCount,
+    required this.sha256,
+    required this.sha1,
+    required this.md5,
     required this.localSha256,
     required this.localMd5,
+    required this.effectiveSha256,
+    required this.effectiveMd5,
     required this.normalizedName,
+    required this.numericSignature,
+    required this.codecSignature,
+    required this.normalizedExt,
+    required this.mediaCategory,
+    required this.resolutionPixels,
+    required this.bitrate,
+    required this.pathPenalty,
+    required this.metadataScore,
     required this.createdSortKey,
   });
 
   final DriveFile file;
   final int tagCount;
+  final String? sha256;
+  final String? sha1;
+  final String? md5;
   final String? localSha256;
   final String? localMd5;
+  final String? effectiveSha256;
+  final String? effectiveMd5;
   final String normalizedName;
+  final String numericSignature;
+  final String codecSignature;
+  final String normalizedExt;
+  final String mediaCategory;
+  final int resolutionPixels;
+  final double bitrate;
+  final int pathPenalty;
+  final int metadataScore;
   final String createdSortKey;
 }
 
@@ -572,20 +1714,44 @@ class _LocalHashRecord {
     if (raw == null || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map) return null;
-      final size = (decoded['size'] as num?)?.toInt();
-      final modTime = decoded['modifiedTime'] as String?;
-      final sha256 = decoded['sha256'] as String?;
-      final md5 = decoded['md5'] as String?;
-      if (size == null || modTime == null || sha256 == null) return null;
+      if (decoded is! Map<Object?, Object?>) return null;
+      final size = switch (decoded['size']) {
+        final num n => n.toInt(),
+        _ => null,
+      };
+      final modTime = switch (decoded['modifiedTime']) {
+        final String s => s,
+        _ => null,
+      };
+      final sha256 = switch (decoded['sha256']) {
+        final String s => s.trim(),
+        _ => '',
+      };
+      final md5 = switch (decoded['md5']) {
+        final String s => s.trim(),
+        _ => '',
+      };
+      if (size == null || modTime == null || (sha256.isEmpty && md5.isEmpty)) {
+        return null;
+      }
+      final version = switch (decoded['version']) {
+        final String s => s,
+        final num n => n.toString(),
+        _ => null,
+      };
       return _LocalHashRecord(
         size: size,
         modifiedTime: modTime,
         sha256: sha256,
-        md5: md5 ?? '',
-        version: decoded['version'] as String?,
+        md5: md5,
+        version: version,
       );
-    } catch (_) {
+    } on FormatException catch (e) {
+      AppLogger.instance.warn(
+        'DuplicateFinder',
+        'Ignoring malformed local hash record',
+        e,
+      );
       return null;
     }
   }
@@ -720,9 +1886,11 @@ class ContentHashRunner implements TaskRunner {
           retryable: true,
         );
       }
-      final current = db.select(
-        'SELECT size, modified_time, version FROM files WHERE id = ? AND trashed = 0',
-        [fileId],
+      final current = withSqliteBusyRetry(
+        () => db.select(
+          'SELECT size, modified_time, version FROM files WHERE id = ? AND trashed = 0',
+          [fileId],
+        ),
       ).firstOrNull;
       if (current == null ||
           current['size'] != size ||

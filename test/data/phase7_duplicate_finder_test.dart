@@ -389,6 +389,561 @@ void main() {
     // into a failure on a busy machine. 20 s is the quiet-machine budget.
     expect(result.elapsedMs, lessThan(20000 * loadBucket()));
   });
+
+  group('Transitive chaining prevention (T-10)', () {
+    test('visually similar chain A~B~C with d(A,C) > threshold never merges A and C', () {
+      const hA = 0x0F0F0F0F0F0F0F0F;
+      const hB = hA ^ 0xFF; // d(A, B) = 8 <= 10
+      const hC = hB ^ 0xFF00; // d(B, C) = 8 <= 10, d(A, C) = 16 > 10
+      upsertFiles(db, [
+        {'id': 'a', 'name': 'A.mp4', 'mime_type': 'video/mp4', 'size': 1000},
+        {'id': 'b', 'name': 'B.mp4', 'mime_type': 'video/mp4', 'size': 2000},
+        {'id': 'c', 'name': 'C.mp4', 'mime_type': 'video/mp4', 'size': 3000},
+      ]);
+      db.execute(
+        "INSERT INTO file_local(file_id, phash) VALUES('a', ?), ('b', ?), ('c', ?)",
+        [hA, hB, hC],
+      );
+
+      final res = DuplicateFinder(db).scan();
+      expect(res.visuallySimilarCount, 1);
+      final group = res.groups.single;
+      expect(group.files.length, 2);
+      // Every pair inside the group must respect the threshold.
+      for (var i = 0; i < group.files.length; i++) {
+        for (var j = i + 1; j < group.files.length; j++) {
+          expect(
+            DuplicateFinder.hammingDistance(
+              group.files[i].phash!,
+              group.files[j].phash!,
+            ),
+            lessThanOrEqualTo(10),
+          );
+        }
+      }
+      expect(
+        group.files.map((f) => f.id).toSet(),
+        isNot(containsAll(<String>['a', 'c'])),
+      );
+    });
+
+    test('4-node chain A-B-C-D splits into non-chaining pairs and keeps tight cliques intact', () {
+      const hA = 0x3333333333333333;
+      const hB = hA ^ 0x1F; // d(A,B) = 5
+      const hC = hB ^ (0x3F << 8); // d(B,C) = 6, d(A,C) = 11
+      const hD = hC ^ (0x1F << 16); // d(C,D) = 5, d(B,D) = 11, d(A,D) = 16
+
+      // Genuine 3-member clique where all pairwise distances <= 8.
+      const c1 = 0x5A5A5A5A5A5A5A5A;
+      const c2 = c1 ^ 0x0F; // d=4
+      const c3 = c1 ^ 0xF0; // d=4 from c1, d=8 from c2
+
+      upsertFiles(db, [
+        {'id': 'n_a', 'name': 'A.mp4', 'size': 1001},
+        {'id': 'n_b', 'name': 'B.mp4', 'size': 1002},
+        {'id': 'n_c', 'name': 'C.mp4', 'size': 1003},
+        {'id': 'n_d', 'name': 'D.mp4', 'size': 1004},
+        {'id': 'q_1', 'name': 'Q1.mp4', 'size': 2001},
+        {'id': 'q_2', 'name': 'Q2.mp4', 'size': 2002},
+        {'id': 'q_3', 'name': 'Q3.mp4', 'size': 2003},
+      ]);
+      db.execute(
+        "INSERT INTO file_local(file_id, phash) VALUES "
+        "('n_a', ?), ('n_b', ?), ('n_c', ?), ('n_d', ?), "
+        "('q_1', ?), ('q_2', ?), ('q_3', ?)",
+        [hA, hB, hC, hD, c1, c2, c3],
+      );
+
+      final res = DuplicateFinder(db).scan();
+      final visualGroups = res.groups
+          .where((g) => g.confidence == DuplicateConfidence.visuallySimilar)
+          .toList();
+      final idSets = [
+        for (final g in visualGroups) g.files.map((f) => f.id).toSet(),
+      ];
+      expect(
+        idSets,
+        containsAll(<Set<String>>[
+          {'n_a', 'n_b'},
+          {'n_c', 'n_d'},
+          {'q_1', 'q_2', 'q_3'},
+        ]),
+      );
+    });
+
+    test('probable matching does not chain across conflicting resolutions or hashes via bridge row', () {
+      upsertFiles(db, [
+        {
+          'id': 'res_1080',
+          'name': 'Trip.mp4',
+          'size': 50000,
+          'width': 1920,
+          'height': 1080,
+        },
+        {
+          'id': 'res_unknown',
+          'name': 'Trip (1).mp4',
+          'size': 50000,
+          'width': 0,
+          'height': 0,
+        },
+        {
+          'id': 'res_720',
+          'name': 'Trip (2).mp4',
+          'size': 50000,
+          'width': 1280,
+          'height': 720,
+        },
+        {'id': 'hash_1', 'name': 'Clip.mp4', 'size': 60000, 'md5': 'aaa'},
+        {'id': 'hash_none', 'name': 'Clip (1).mp4', 'size': 60000},
+        {'id': 'hash_2', 'name': 'Clip (2).mp4', 'size': 60000, 'md5': 'bbb'},
+      ]);
+
+      final res = DuplicateFinder(db).scan();
+      for (final g in res.groups) {
+        final ids = g.files.map((f) => f.id).toSet();
+        expect(ids.containsAll({'res_1080', 'res_720'}), isFalse);
+        expect(ids.containsAll({'hash_1', 'hash_2'}), isFalse);
+      }
+    });
+  });
+
+  group('Accuracy, edge cases, and partial hashes', () {
+    test('matches cross-source remote MD5 with local Stage 3 MD5 and multi-algo chains', () {
+      upsertFiles(db, [
+        {
+          'id': 'remote_md5',
+          'name': 'Asset.mp4',
+          'size': 4096,
+          'modified_time': '2026-01-01T00:00:00Z',
+          'md5': 'deadbeef01',
+        },
+        {
+          'id': 'local_md5_only',
+          'name': 'Asset copy.mp4',
+          'size': 4096,
+          'modified_time': '2026-01-02T00:00:00Z',
+        },
+        {
+          'id': 'both_algos',
+          'name': 'Mix.mp4',
+          'size': 8192,
+          'sha256': 'sha_mix',
+          'md5': 'md5_mix',
+        },
+        {
+          'id': 'only_sha',
+          'name': 'Mix (1).mp4',
+          'size': 8192,
+          'sha256': 'sha_mix',
+        },
+        {
+          'id': 'only_md5',
+          'name': 'Mix (2).mp4',
+          'size': 8192,
+          'md5': 'md5_mix',
+        },
+        // Stale/conflicting local hash must be ignored.
+        {
+          'id': 'stale_local',
+          'name': 'BadLocal.mp4',
+          'size': 2048,
+          'modified_time': '2026-01-01T00:00:00Z',
+          'md5': 'real_md5',
+        },
+        {
+          'id': 'other_md5',
+          'name': 'Other.mp4',
+          'size': 2048,
+          'modified_time': '2026-01-01T00:00:00Z',
+          'md5': 'wrong_md5',
+        },
+      ]);
+      upsertMeta(db, {
+        '${localHashMetaPrefix}local_md5_only': '{"size":4096,"modifiedTime":"2026-01-02T00:00:00Z","md5":"DEADBEEF01"}',
+        '${localHashMetaPrefix}stale_local': '{"size":2048,"modifiedTime":"2026-01-01T00:00:00Z","sha256":"x","md5":"wrong_md5"}',
+        '${localHashMetaPrefix}corrupt': '{not-json',
+      });
+
+      final res = DuplicateFinder(db).scan();
+      expect(res.confirmedCount, 2);
+      final groupsByIds = [
+        for (final g in res.groups) g.files.map((f) => f.id).toSet(),
+      ];
+      expect(
+        groupsByIds,
+        containsAll(<Set<String>>[
+          {'remote_md5', 'local_md5_only'},
+          {'both_algos', 'only_sha', 'only_md5'},
+        ]),
+      );
+    });
+
+    test('rejects zero-byte files, same-name different-codec/container, numbered takes, and cross-media collisions', () {
+      upsertFiles(db, [
+        // Zero-byte files even with informative phash are never grouped.
+        {'id': 'z1', 'name': 'Zero1.mp4', 'size': 0, 'mime_type': 'video/mp4'},
+        {'id': 'z2', 'name': 'Zero2.mp4', 'size': 0, 'mime_type': 'video/mp4'},
+        // Same name & size, different container/extension -> NOT probable.
+        {
+          'id': 'ext_mp4',
+          'name': 'Movie.mp4',
+          'size': 50000,
+          'mime_type': 'video/mp4',
+        },
+        {
+          'id': 'ext_mkv',
+          'name': 'Movie.mkv',
+          'size': 50000,
+          'mime_type': 'video/x-matroska',
+        },
+        // Same name & size, different codec tag -> NOT probable.
+        {'id': 'c_264', 'name': 'Film_x264.mp4', 'size': 60000},
+        {'id': 'c_265', 'name': 'Film_x265.mp4', 'size': 60000},
+        {'id': 'r_1080', 'name': 'Show_1080p.mp4', 'size': 70000},
+        {'id': 'r_720', 'name': 'Show_720p.mp4', 'size': 70000},
+        // Sequential takes -> NOT probable.
+        {'id': 't1', 'name': 'Take_01.mp4', 'size': 80000},
+        {'id': 't2', 'name': 'Take_02.mp4', 'size': 80000},
+        // Cross-media same phash -> NOT visually similar.
+        {
+          'id': 'vid_x',
+          'name': 'Clip.mp4',
+          'size': 10000,
+          'mime_type': 'video/mp4',
+          'duration_ms': 60000,
+        },
+        {
+          'id': 'img_x',
+          'name': 'Poster.jpg',
+          'size': 10001,
+          'mime_type': 'image/jpeg',
+        },
+        // Extreme duration mismatch -> NOT visually similar.
+        {
+          'id': 'vid_short',
+          'name': 'Intro.mp4',
+          'size': 12000,
+          'mime_type': 'video/mp4',
+          'duration_ms': 5000,
+        },
+        {
+          'id': 'vid_long',
+          'name': 'Feature.mp4',
+          'size': 900000,
+          'mime_type': 'video/mp4',
+          'duration_ms': 3600000,
+        },
+        // Valid copy marker variants -> ARE probable.
+        {'id': 'cp1', 'name': 'Holiday.mp4', 'size': 95000},
+        {
+          'id': 'cp2',
+          'name': 'Copy (2) of Holiday - Copy (1).mp4',
+          'size': 95000,
+        },
+        // Trashed & folder rows excluded.
+        {'id': 'tr1', 'name': 'Holiday.mp4', 'size': 95000, 'trashed': 1},
+        {
+          'id': 'fld1',
+          'name': 'Holiday.mp4',
+          'size': 95000,
+          'mime_type': 'application/vnd.google-apps.folder',
+        },
+      ]);
+      const sharedPhash = 0x123456789ABCDEF0;
+      db.execute(
+        "INSERT INTO file_local(file_id, phash) VALUES "
+        "('z1', ?), ('z2', ?), ('vid_x', ?), ('img_x', ?), "
+        "('vid_short', ?), ('vid_long', ?)",
+        [
+          sharedPhash,
+          sharedPhash,
+          0x2468ACE02468ACE0,
+          0x2468ACE02468ACE0,
+          0x369CF0369CF0369C,
+          0x369CF0369CF0369C,
+        ],
+      );
+
+      final res = DuplicateFinder(db).scan();
+      expect(res.visuallySimilarCount, 0);
+      expect(res.probableCount, 1);
+      expect(res.groups.single.files.map((f) => f.id).toSet(), {'cp1', 'cp2'});
+    });
+  });
+
+  group('Keeper recommendation scoring', () {
+    test('visually similar prefers higher resolution, then higher bitrate, over date and watched', () {
+      upsertFiles(db, [
+        // Group 1: 4K newer beats watched older 720p.
+        {
+          'id': 'k_4k',
+          'name': 'Drone_4K.mp4',
+          'size': 800000,
+          'width': 3840,
+          'height': 2160,
+          'duration_ms': 60000,
+          'created_time': '2026-06-01T00:00:00Z',
+        },
+        {
+          'id': 'k_720_watched',
+          'name': 'Drone_720p.mp4',
+          'size': 200000,
+          'width': 1280,
+          'height': 720,
+          'duration_ms': 60000,
+          'created_time': '2026-01-01T00:00:00Z',
+        },
+        // Group 2: same 1080p resolution, higher bitrate wins.
+        {
+          'id': 'b_high',
+          'name': 'Scene_Master.mp4',
+          'size': 500000,
+          'width': 1920,
+          'height': 1080,
+          'duration_ms': 60000,
+          'created_time': '2026-06-01T00:00:00Z',
+        },
+        {
+          'id': 'b_low',
+          'name': 'Scene_Compressed.mp4',
+          'size': 80000,
+          'width': 1920,
+          'height': 1080,
+          'duration_ms': 60000,
+          'created_time': '2026-01-01T00:00:00Z',
+        },
+      ]);
+      db.execute(
+        "INSERT INTO file_local(file_id, last_opened, phash) VALUES "
+        "('k_4k', 0, ?), ('k_720_watched', 1700000000, ?), "
+        "('b_high', 0, ?), ('b_low', 0, ?)",
+        [
+          0x1122334455667788,
+          0x1122334455667789,
+          0x22446688AACCEE00,
+          0x22446688AACCEE01,
+        ],
+      );
+
+      final res = DuplicateFinder(db).scan();
+      final g1 = res.groups.firstWhere(
+        (g) => g.files.any((f) => f.id == 'k_4k'),
+      );
+      expect(g1.recommendedKeeperId, 'k_4k');
+      expect(g1.keeperReason, 'Higher resolution (4K)');
+
+      final g2 = res.groups.firstWhere(
+        (g) => g.files.any((f) => f.id == 'b_high'),
+      );
+      expect(g2.recommendedKeeperId, 'b_high');
+      expect(g2.keeperReason, 'Higher bitrate');
+    });
+
+    test(
+      'respects rating, watched state, and cleaner path on identical copies',
+      () {
+        upsertFiles(db, [
+          // Rating beats tagged & oldest.
+          {
+            'id': 'r_rated',
+            'name': 'R.mp4',
+            'size': 1000,
+            'md5': 'm1',
+            'created_time': '2026-05-01T00:00:00Z',
+          },
+          {
+            'id': 'r_tagged',
+            'name': 'R (1).mp4',
+            'size': 1000,
+            'md5': 'm1',
+            'created_time': '2026-01-01T00:00:00Z',
+          },
+          // Watched beats oldest when not rated/tagged.
+          {
+            'id': 'w_opened',
+            'name': 'W.mp4',
+            'size': 2000,
+            'md5': 'm2',
+            'created_time': '2026-05-01T00:00:00Z',
+          },
+          {
+            'id': 'w_unopened',
+            'name': 'W (1).mp4',
+            'size': 2000,
+            'md5': 'm2',
+            'created_time': '2026-01-01T00:00:00Z',
+          },
+          // Cleaner path beats Archive folder when dates tie.
+          {
+            'id': 'p_clean',
+            'name': 'Clip.mp4',
+            'rel_path': 'Videos/Clip.mp4',
+            'size': 3000,
+            'md5': 'm3',
+            'created_time': '2026-01-01T00:00:00Z',
+          },
+          {
+            'id': 'p_archive',
+            'name': 'Clip (1).mp4',
+            'rel_path': 'Videos/Archive/Clip (1).mp4',
+            'size': 3000,
+            'md5': 'm3',
+            'created_time': '2026-01-01T00:00:00Z',
+          },
+        ]);
+        db.execute("INSERT INTO tags(id, name) VALUES(1, 'Keep')");
+        db.execute(
+          "INSERT INTO file_tags(file_id, tag_id) VALUES('r_tagged', 1)",
+        );
+        db.execute(
+          "INSERT INTO file_local(file_id, rating, last_opened) VALUES "
+          "('r_rated', 5, 0), ('w_opened', 0, 1700000100)",
+        );
+
+        final res = DuplicateFinder(db).scan();
+        final gRated = res.groups.firstWhere(
+          (g) => g.files.any((f) => f.id == 'r_rated'),
+        );
+        expect(gRated.recommendedKeeperId, 'r_rated');
+        expect(gRated.keeperReason, 'Rated 5/5');
+
+        final gWatched = res.groups.firstWhere(
+          (g) => g.files.any((f) => f.id == 'w_opened'),
+        );
+        expect(gWatched.recommendedKeeperId, 'w_opened');
+        expect(gWatched.keeperReason, 'Recently watched');
+
+        final gPath = res.groups.firstWhere(
+          (g) => g.files.any((f) => f.id == 'p_clean'),
+        );
+        expect(gPath.recommendedKeeperId, 'p_clean');
+        expect(gPath.keeperReason, 'Cleaner file path');
+      },
+    );
+  });
+
+  group('Scaling performance (16k+ files & adversarial buckets)', () {
+    test('16,000-file library with dense buckets and BK-tree threshold stays sub-quadratic', () {
+      db.execute('BEGIN IMMEDIATE;');
+      try {
+        final rows = <Map<String, Object?>>[];
+        // 500 distinct-named files all sharing the same byte size (tests O(N) probable pre-filter).
+        for (var i = 0; i < 500; i++) {
+          rows.add({
+            'id': 'same_size_$i',
+            'name': 'Event_${String.fromCharCode(65 + (i % 26))}_${i * 7}.mp4',
+            'size': 777777,
+            'mime_type': 'video/mp4',
+            'duration_ms': 10000,
+            'width': 1920,
+            'height': 1080,
+          });
+        }
+        // Remaining 15,500 files with unique sizes and well-spaced phashes, plus 2 planted visual pairs.
+        for (var i = 0; i < 15500; i++) {
+          rows.add({
+            'id': 'lib_$i',
+            'name': 'Media_$i.mp4',
+            'size': 1000000 + i,
+            'mime_type': 'video/mp4',
+            'duration_ms': 30000,
+          });
+        }
+        upsertFiles(db, rows);
+
+        final stmt = db.prepare(
+          'INSERT INTO file_local(file_id, phash) VALUES(?, ?)',
+        );
+        for (var i = 0; i < 15500; i++) {
+          final int phash;
+          if (i == 15499) {
+            // Planted match to lib_0 at Hamming distance 8.
+            phash = (0x246813579BDF0246) ^ 0xFF;
+          } else if (i == 0) {
+            phash = 0x246813579BDF0246;
+          } else {
+            // Well-separated golden-ratio mix guarantees >= 14 bits apart from planted pair.
+            phash = (i * 0x9E3779B97F4A7C15) ^ 0x5555555555555555;
+          }
+          stmt.execute(['lib_$i', phash]);
+        }
+        stmt.close();
+        db.execute('COMMIT;');
+      } catch (_) {
+        db.execute('ROLLBACK;');
+        rethrow;
+      }
+
+      final mihRes = DuplicateFinder(db).scan();
+      expect(mihRes.scannedFiles, 16000);
+      expect(
+        mihRes.groups.any(
+          (g) =>
+              g.confidence == DuplicateConfidence.visuallySimilar &&
+              g.files.any((f) => f.id == 'lib_0') &&
+              g.files.any((f) => f.id == 'lib_15499'),
+        ),
+        isTrue,
+      );
+      expect(mihRes.elapsedMs, lessThan(15000 * loadBucket()));
+
+      // Also exercise the 5-band MIH path (12 <= maxHammingDistance <= 14) on 16k files.
+      final mih5Res = DuplicateFinder(db).scan(maxHammingDistance: 12);
+      expect(
+        mih5Res.groups.any(
+          (g) =>
+              g.confidence == DuplicateConfidence.visuallySimilar &&
+              g.files.any((f) => f.id == 'lib_0') &&
+              g.files.any((f) => f.id == 'lib_15499'),
+        ),
+        isTrue,
+      );
+      expect(mih5Res.elapsedMs, lessThan(15000 * loadBucket()));
+    });
+
+    test(
+      'BK-tree fallback (maxHammingDistance > 14) finds wide-threshold matches',
+      () {
+        db.execute('BEGIN IMMEDIATE;');
+        try {
+          final rows = <Map<String, Object?>>[
+            for (var i = 0; i < 300; i++)
+              {'id': 'bk_$i', 'name': 'BK_$i.mp4', 'size': 10000 + i},
+          ];
+          upsertFiles(db, rows);
+          final stmt = db.prepare(
+            'INSERT INTO file_local(file_id, phash) VALUES(?, ?)',
+          );
+          const target = 0x1122334455667788;
+          for (var i = 0; i < 300; i++) {
+            final phash = switch (i) {
+              0 => target,
+              299 => target ^ 0x7FFF, // Hamming distance 15
+              _ => (i * 0x9E3779B97F4A7C15) ^ 0xAAAAAAAA55555555,
+            };
+            stmt.execute(['bk_$i', phash]);
+          }
+          stmt.close();
+          db.execute('COMMIT;');
+        } catch (_) {
+          db.execute('ROLLBACK;');
+          rethrow;
+        }
+
+        final bkRes = DuplicateFinder(db).scan(maxHammingDistance: 15);
+        expect(
+          bkRes.groups.any(
+            (g) =>
+                g.confidence == DuplicateConfidence.visuallySimilar &&
+                g.files.any((f) => f.id == 'bk_0') &&
+                g.files.any((f) => f.id == 'bk_299'),
+          ),
+          isTrue,
+        );
+      },
+    );
+  });
 }
 
 /// How many times slower a run may be than on a quiet machine, from the load

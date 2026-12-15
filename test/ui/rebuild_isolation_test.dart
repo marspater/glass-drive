@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/drive_glass_app.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
@@ -85,6 +86,7 @@ void main() {
       lib.emitDownloadProgress(videoId, size * pct ~/ 100);
       await tester.pump();
     }
+    await tester.pump(TaskCentre.progressCoalesce);
     expect(find.text('70%'), findsOneWidget, reason: 'the ticks landed');
   }
 

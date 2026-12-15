@@ -901,10 +901,15 @@ class _DuplicatesViewState extends State<DuplicatesView> {
               () => _activeFilter = _activeFilter == tier ? null : tier,
             ),
           ),
-        if (visibleEligible.isNotEmpty)
+        if (visibleEligible.isNotEmpty) ...<Widget>[
+          Container(
+            width: GlassEnvironment.hairlineOf(context),
+            height: GlassSpace.lgPlus,
+            margin: const EdgeInsets.symmetric(horizontal: GlassSpace.xxs),
+            color: palette.hairlineBorder,
+          ),
           GlassPill(
             key: const Key('dup_select_all_redundant'),
-            chip: true,
             action: true,
             active: allSelected,
             toggled: allSelected,
@@ -922,6 +927,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
               }
             }),
           ),
+        ],
       ],
     );
   }

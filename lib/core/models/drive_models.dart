@@ -74,6 +74,7 @@ String addedSortKey(DriveFile f) {
 
 /// Natural numeric, case-insensitive string comparison (e.g. `clip2` < `clip10`).
 int compareNatural(String a, String b) {
+  if (identical(a, b)) return 0;
   var ia = 0;
   var ib = 0;
   final la = a.length;
@@ -122,6 +123,15 @@ int compareNatural(String a, String b) {
       if (rawLenA != rawLenB) {
         return rawLenA.compareTo(rawLenB);
       }
+      continue;
+    }
+
+    if (ca < 0x80 && cb < 0x80) {
+      final fa = (ca >= 0x41 && ca <= 0x5A) ? ca + 0x20 : ca;
+      final fb = (cb >= 0x41 && cb <= 0x5A) ? cb + 0x20 : cb;
+      if (fa != fb) return fa < fb ? -1 : 1;
+      ia++;
+      ib++;
       continue;
     }
 
@@ -912,6 +922,10 @@ class BreadcrumbItem {
 }
 
 class FileQuery {
+  /// Default row limit for queries. High enough that personal libraries load
+  /// without silent truncation while keeping a finite upper bound.
+  static const int defaultLimit = 250000;
+
   const FileQuery({
     this.scope = LibraryScope.myDrive,
     this.folderId = '',
@@ -921,7 +935,7 @@ class FileQuery {
     this.sort = VideoSort.createdDesc,
     this.foldersFirst = true,
     this.smartFolderId,
-    this.limit = 5000,
+    this.limit = defaultLimit,
     this.offset = 0,
     this.kind = FileKindFilter.all,
     this.modifiedAfter,

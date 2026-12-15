@@ -426,7 +426,6 @@ class _AnalyticsViewState extends State<AnalyticsView> {
             if (widget.onSyncNow != null)
               GlassSpinRefreshPill(
                 key: const Key('analytics_sync_now'),
-                prominent: true,
                 icon: Icons.sync_rounded,
                 label: 'Sync Now',
                 onTap: widget.onSyncNow,

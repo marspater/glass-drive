@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/perf/perf_marks.dart';
-import '../../data/smart_folder_rules.dart';
+import '../../core/models/smart_folder_rules.dart';
 import '../../data/upload_service.dart';
 import '../widgets/main_pane_header.dart' show HeaderModifiedFilter;
 import 'app_state.dart';

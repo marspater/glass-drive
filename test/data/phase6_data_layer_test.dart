@@ -13,7 +13,7 @@ import 'package:drive_glass/data/drive_sync_isolate.dart';
 import 'package:drive_glass/data/drive_write_client.dart';
 import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/rclone_config.dart';
-import 'package:drive_glass/data/smart_folder_rules.dart';
+import 'package:drive_glass/core/models/smart_folder_rules.dart';
 
 import '../ui/fakes.dart';
 import 'fake_drive.dart';

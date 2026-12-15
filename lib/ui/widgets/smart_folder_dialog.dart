@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
-import '../../data/smart_folder_rules.dart';
+import '../../core/models/smart_folder_rules.dart';
 import '../theme/drive_glass_theme.dart';
 import 'glass_controls.dart';
 import '../../core/platform/glass_environment.dart';

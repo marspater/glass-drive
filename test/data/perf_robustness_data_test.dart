@@ -1,0 +1,374 @@
+import 'dart:io';
+
+import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/core/models/smart_folder_rules.dart';
+import 'package:drive_glass/data/drive_library_service_impl.dart';
+import 'package:drive_glass/data/library_database.dart';
+import 'package:drive_glass/data/migrations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  group('Natural sort & paginated query parity', () {
+    test(
+      'compareNatural handles ASCII case, numbers, leading zeros, and Unicode',
+      () {
+        final input = <String>[
+          'clip10.mp4',
+          'Clip2.mp4',
+          'clip02.mp4',
+          'clip1.mp4',
+          'café.mp4',
+          'Café_2.mp4',
+          'ALPHA.mp4',
+          'alpha.mp4',
+        ];
+        final sorted = List<String>.of(input)..sort(compareNatural);
+        expect(sorted, <String>[
+          'ALPHA.mp4',
+          'alpha.mp4',
+          'café.mp4',
+          'Café_2.mp4',
+          'clip1.mp4',
+          'Clip2.mp4',
+          'clip02.mp4',
+          'clip10.mp4',
+        ]);
+      },
+    );
+
+    test(
+      'paginated natural sort (limit <= 1000) matches full-result natural sort',
+      () {
+        final tmp = Directory.systemTemp.createTempSync('gd_natsort_');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+        final dbPath = p.join(tmp.path, 'lib.db');
+        final thumbs = p.join(tmp.path, 'thumbs')
+          ..let((d) => Directory(d).createSync());
+        final lib = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbs)
+          ..initialize();
+        addTearDown(lib.close);
+
+        final db = lib.database;
+        db.execute('BEGIN IMMEDIATE');
+        db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root')");
+        db.execute('''
+          INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed)
+          VALUES ('f1', 'Folder 10', 'root', 'Folder 10', 1, 0),
+                 ('f2', 'folder 2', 'root', 'folder 2', 1, 0)
+        ''');
+        final stmt = db.prepare('''
+          INSERT INTO files(
+            id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time
+          ) VALUES (?, ?, 'root', ?, 1, ?, ?, '2026-06-01T00:00:00Z')
+        ''');
+        stmt.execute([
+          'f1',
+          'Folder 10',
+          'Folder 10',
+          LibraryDatabase.folderMimeType,
+          0,
+        ]);
+        stmt.execute([
+          'f2',
+          'folder 2',
+          'folder 2',
+          LibraryDatabase.folderMimeType,
+          0,
+        ]);
+        for (var i = 1; i <= 45; i++) {
+          final name = i.isEven ? 'Clip $i.mp4' : 'clip ${46 - i}.mp4';
+          stmt.execute(['v$i', name, name, 'video/mp4', i * 100]);
+        }
+        stmt.close();
+        db.execute('COMMIT');
+
+        for (final sort in <VideoSort>[VideoSort.nameAsc, VideoSort.nameDesc]) {
+          for (final foldersFirst in <bool>[true, false]) {
+            final full = lib.queryFiles(
+              FileQuery(sort: sort, foldersFirst: foldersFirst, limit: 5000),
+            );
+            final page1 = lib.queryFiles(
+              FileQuery(sort: sort, foldersFirst: foldersFirst, limit: 15),
+            );
+            final page2 = lib.queryFiles(
+              FileQuery(
+                sort: sort,
+                foldersFirst: foldersFirst,
+                limit: 15,
+                offset: 15,
+              ),
+            );
+            final page3 = lib.queryFiles(
+              FileQuery(
+                sort: sort,
+                foldersFirst: foldersFirst,
+                limit: 15,
+                offset: 30,
+              ),
+            );
+            final combined = <String>[
+              ...page1.files.map((f) => f.id),
+              ...page2.files.map((f) => f.id),
+              ...page3.files.map((f) => f.id),
+            ];
+            expect(page1.total, full.total);
+            expect(combined, full.files.take(45).map((f) => f.id).toList());
+          }
+        }
+      },
+    );
+  });
+
+  group('Schema v6 indexes, stats/tree aggregation & batch tags', () {
+    test('v6 creates expected indexes and queries use them', () {
+      final tmp = Directory.systemTemp.createTempSync('gd_v6_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final dbPath = p.join(tmp.path, 'lib.db');
+      final db = openLibraryDatabase(dbPath);
+      addTearDown(db.close);
+      ensureLibrarySchema(db);
+
+      expect(latestLibrarySchemaVersion, greaterThanOrEqualTo(6));
+      final indexNames = <String>{
+        for (final r in db.select(
+          "SELECT name FROM sqlite_master WHERE type = 'index'",
+        ))
+          r['name'] as String,
+      };
+      expect(
+        indexNames,
+        containsAll(<String>[
+          'idx_folders_scope',
+          'idx_files_parent_scope',
+          'idx_files_md5',
+          'idx_files_name_nocase',
+          'idx_file_local_pending',
+          'idx_file_local_unscored',
+          'idx_file_tags_tag',
+        ]),
+      );
+
+      final planPending = db
+          .select(
+            "EXPLAIN QUERY PLAN SELECT file_id FROM file_local WHERE thumb_status = 'pending'",
+          )
+          .map((r) => '${r['detail']}')
+          .join(' ');
+      expect(planPending, contains('idx_file_local_pending'));
+
+      final planTagDelete = db
+          .select('EXPLAIN QUERY PLAN DELETE FROM file_tags WHERE tag_id = 1')
+          .map((r) => '${r['detail']}')
+          .join(' ');
+      expect(planTagDelete, contains('idx_file_tags_tag'));
+    });
+
+    test('getLibraryStats, getFolderTree, and setFilesTags remain exact', () {
+      final tmp = Directory.systemTemp.createTempSync('gd_stats_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final dbPath = p.join(tmp.path, 'lib.db');
+      final thumbs = p.join(tmp.path, 'thumbs')
+        ..let((d) => Directory(d).createSync());
+      final lib = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbs)
+        ..initialize();
+      addTearDown(lib.close);
+
+      final db = lib.database;
+      db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root')");
+      db.execute('''
+        INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed)
+        VALUES ('f1', 'Sub', 'root', 'Sub', 1, 0)
+      ''');
+      db.execute('''
+        INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, trashed) VALUES
+        ('v1', 'a.mp4', 'root', 'a.mp4', 1, 'video/mp4', 0),
+        ('v2', 'b.mp4', 'f1', 'Sub/b.mp4', 1, 'video/mp4', 0),
+        ('v3', 'c.mp4', 'f1', 'Sub/c.mp4', 1, 'video/mp4', 0),
+        ('v4', 's.mp4', 'other', '', 0, 'video/mp4', 0),
+        ('v5', 't.mp4', 'root', 't.mp4', 1, 'video/mp4', 1),
+        ('i1', 'p.jpg', 'root', 'p.jpg', 1, 'image/jpeg', 0)
+      ''');
+      db.execute('''
+        INSERT INTO file_local(file_id, thumb_status, last_opened) VALUES
+        ('v1', 'ok', 100),
+        ('v2', 'failed', 0),
+        ('v3', 'none', 0),
+        ('v4', 'ok', 200)
+      ''');
+
+      final stats = lib.getLibraryStats(thumbScan: (files: 2, bytes: 512));
+      expect(stats.totalVideos, 4);
+      expect(stats.myDriveVideos, 3);
+      expect(stats.sharedOnlyVideos, 1);
+      expect(stats.thumbsOk, 2);
+      expect(stats.thumbsFailed, 1);
+      expect(stats.thumbsNone, 1);
+      expect(stats.thumbFiles, 2);
+      expect(stats.thumbDiskBytes, 512);
+
+      final tree = lib.getFolderTree();
+      expect(tree.rootDirectCount, 1);
+      expect(tree.totalMyDrive, 3);
+      expect(tree.totalShared, 1);
+      expect(tree.totalRecent, 2);
+      expect(tree.folders.single.totalCount, 2);
+
+      lib.setFilesTags(['v1', 'v2', 'v3'], addTags: ['Travel', '4K']);
+      lib.setFilesTags(['v2'], removeTags: ['travel']);
+      final all = lib.queryFiles(
+        const FileQuery(scope: LibraryScope.allVideos, sort: VideoSort.nameAsc),
+      );
+      final byId = {for (final f in all.files) f.id: f};
+      expect(byId['v1']!.tags, <String>['4K', 'Travel']);
+      expect(byId['v2']!.tags, <String>['4K']);
+      expect(byId['v3']!.tags, <String>['4K', 'Travel']);
+    });
+  });
+
+  group('LibraryDbWorker isolation, death recovery & spawn retry', () {
+    test(
+      'DriveLibraryServiceImpl respawns a killed LibraryDbWorker transparently',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('gd_respawn_');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+        final dbPath = p.join(tmp.path, 'library.db');
+        final thumbs = p.join(tmp.path, 'thumbs')
+          ..let((d) => Directory(d).createSync());
+        final service = DriveLibraryServiceImpl(
+          dbPath: dbPath,
+          thumbsDirPath: thumbs,
+          mountDirPath: p.join(tmp.path, 'mount'),
+        );
+        addTearDown(service.dispose);
+
+        await service.initialize();
+        await service.saveRecentSearch('tokyo');
+        expect(await service.getRecentSearches(), <String>['tokyo']);
+
+        final deadWorker = await service.debugEnsureDbWorker();
+        deadWorker.killForTest();
+        await deadWorker.responsesClosedForTest.timeout(
+          const Duration(seconds: 5),
+        );
+        expect(deadWorker.isClosed, isTrue);
+
+        // Next calls automatically respawn a healthy worker and succeed.
+        final searches = await service.getRecentSearches();
+        expect(searches, <String>['tokyo']);
+        final freshWorker = await service.debugEnsureDbWorker();
+        expect(identical(freshWorker, deadWorker), isFalse);
+        expect(freshWorker.isClosed, isFalse);
+
+        final tree = await service.getFolderTree();
+        expect(tree.totalMyDrive, 0);
+      },
+    );
+
+    test('DriveLibraryServiceImpl exercises worker-backed preferences, tags, smart folders, and thumb cache clear', () async {
+      final tmp = Directory.systemTemp.createTempSync('gd_worker_ops_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final dbPath = p.join(tmp.path, 'library.db');
+      final thumbs = p.join(tmp.path, 'thumbs')
+        ..let((d) => Directory(d).createSync());
+      final service = DriveLibraryServiceImpl(
+        dbPath: dbPath,
+        thumbsDirPath: thumbs,
+        mountDirPath: p.join(tmp.path, 'mount'),
+      );
+      addTearDown(service.dispose);
+      await service.initialize();
+
+      final db = openLibraryDatabase(dbPath);
+      db.execute(
+        "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type) "
+        "VALUES ('f1', 'Test.mp4', 'root', 'Test.mp4', 1, 'video/mp4')",
+      );
+      db.close();
+      File(p.join(thumbs, 'f1.jpg')).writeAsBytesSync(List<int>.filled(300, 1));
+      File(p.join(thumbs, 'orphan.jpg'))
+          .writeAsBytesSync(List<int>.filled(300, 2));
+
+      await service.markFileOpened('f1');
+      final file = await service.getFile('f1');
+      expect(file?.lastOpened, greaterThan(0));
+
+      await service.saveUiPreferences(
+        const UiPreferences(sidebarWidth: 310, foldersFirst: false),
+      );
+      expect((await service.getUiPreferences()).sidebarWidth, 310);
+
+      await service.saveViewPrefs(<String, Object?>{'mode': 'list'});
+      expect((await service.getViewPrefs())['mode'], 'list');
+
+      await service.saveTabsSessionJson('{"tabs":[]}');
+      expect(await service.getTabsSessionJson(), '{"tabs":[]}');
+
+      final tag = await service.createTag('Action');
+      expect((await service.getAllTags()).map((t) => t.name), <String>[
+        'Action',
+      ]);
+      await service.setFilesTags(['f1'], addTags: ['Action']);
+      await service.setFilesRating(['f1'], 5);
+      await service.setFilesColorLabel(['f1'], 'blue');
+      final updated = await service.getFile('f1');
+      expect(updated?.tags, <String>['Action']);
+      expect(updated?.rating, 5);
+      expect(updated?.colorLabel, 'blue');
+      await service.deleteTag(tag.id);
+      expect(await service.getAllTags(), isEmpty);
+
+      final sf = await service.saveSmartFolder(
+        const SmartFolder(
+          name: '4K Clips',
+          rules: SmartFolderGroup(
+            rules: <SmartFolderRule>[
+              SmartFolderRule(
+                field: SmartRuleField.resolution,
+                operator: SmartRuleOperator.equals,
+                value: '4K',
+              ),
+            ],
+          ),
+        ),
+      );
+      expect((await service.getSmartFolders()).single.id, sf.id);
+      await service.deleteSmartFolder(sf.id!);
+      expect(await service.getSmartFolders(), isEmpty);
+
+      final freed = await service.clearThumbnailCache(orphanedOnly: true);
+      expect(freed, 300);
+      expect(File(p.join(thumbs, 'orphan.jpg')).existsSync(), isFalse);
+      expect(File(p.join(thumbs, 'f1.jpg')).existsSync(), isTrue);
+
+      final stats = await service.getLibraryStats();
+      expect(stats.thumbFiles, 1);
+      expect(stats.thumbDiskBytes, 300);
+    });
+
+    test('failed LibraryDbWorker spawn does not poison subsequent initialize calls', () async {
+      final tmp = Directory.systemTemp.createTempSync('gd_spawn_fail_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      // Put a regular file where the parent directory of dbPath would be so
+      // openLibraryDatabase fails during initialize(), then replace it.
+      final blocker = File(p.join(tmp.path, 'slot'))..writeAsStringSync('x');
+      final dbPath = p.join(blocker.path, 'library.db');
+      final service = DriveLibraryServiceImpl(
+        dbPath: dbPath,
+        thumbsDirPath: p.join(tmp.path, 'thumbs'),
+        mountDirPath: p.join(tmp.path, 'mount'),
+      );
+      addTearDown(service.dispose);
+
+      await expectLater(service.initialize(), throwsA(anything));
+
+      blocker.deleteSync();
+      await service.initialize();
+      expect((await service.getFolderTree()).totalMyDrive, 0);
+    });
+  });
+}
+
+extension<T> on T {
+  void let(void Function(T) fn) => fn(this);
+}

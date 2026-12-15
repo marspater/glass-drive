@@ -9,7 +9,7 @@ import 'package:drive_glass/data/file_operations_service.dart';
 import 'package:drive_glass/data/index_writer.dart';
 import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/operation_journal.dart';
-import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/core/platform/rclone_rc_client.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;

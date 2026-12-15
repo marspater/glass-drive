@@ -15,7 +15,7 @@ import 'dart:io';
 
 // Relative so the gate can compile a copy outside the package (no pub get).
 // ignore: avoid_relative_lib_imports
-import '../../lib/data/rclone_rc_client.dart';
+import '../../lib/core/platform/rclone_rc_client.dart';
 
 const _group = 'task/gate';
 const _remote = 'gdrive:';

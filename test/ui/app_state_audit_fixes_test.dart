@@ -234,4 +234,120 @@ void main() {
     expect(c.app.tabs.map((t) => t.id), contains('tab_7'));
     expect(lib.savedUiPreferencesCalls, isEmpty);
   });
+
+  testWidgets('retryDownload strips stale replaced and replacementTxId args', (
+    tester,
+  ) async {
+    final runner = FakeRunner(TransferRunner.uploadKind);
+    await start(tester, runners: <TaskRunner>[runner]);
+    final failed = centre.enqueue(
+      TransferRunner.uploadKind,
+      key: 'upload:root/replace_live.mov',
+      cls: TaskClass.transfer,
+      args: <String, Object?>{
+        'op': 'uploadFile',
+        'src': '/tmp/replace_live.mov',
+        'name': 'replace_live.mov',
+        'destFolderId': 'root',
+        'destRelPath': '',
+        'remote': 'gdrive',
+        'replaced': <String>['old_1'],
+        'replacementTxId': 'tx_1',
+      },
+      persistent: false,
+    );
+    await tester.pump();
+    runner.fail(failed.id, const TaskError('boom'));
+    await tester.pump();
+
+    await c.app.retryDownload(
+      DownloadJob(
+        id: 'upload_${failed.id}',
+        name: 'replace_live.mov',
+        relPath: 'replace_live.mov',
+        destPath: '',
+        state: DownloadState.error,
+        startedAt: DateTime(2026),
+        totalBytes: 1,
+      ),
+    );
+    await tester.pump();
+    expect(failed.args.containsKey('replaced'), isFalse);
+    expect(failed.args.containsKey('replacementTxId'), isFalse);
+
+    final cancelled = centre.enqueue(
+      TransferRunner.uploadKind,
+      key: 'upload:root/replace_dead.mov',
+      cls: TaskClass.transfer,
+      args: <String, Object?>{
+        'op': 'uploadFile',
+        'src': '/tmp/replace_dead.mov',
+        'name': 'replace_dead.mov',
+        'destFolderId': 'root',
+        'destRelPath': '',
+        'remote': 'gdrive',
+        'replaced': <String>['old_2'],
+        'replacementTxId': 'tx_2',
+      },
+      persistent: false,
+    );
+    await tester.pump();
+    centre.cancel(cancelled.id);
+    await tester.pump();
+
+    await c.app.retryDownload(
+      DownloadJob(
+        id: 'upload_${cancelled.id}',
+        name: 'replace_dead.mov',
+        relPath: 'replace_dead.mov',
+        destPath: '',
+        state: DownloadState.cancelled,
+        startedAt: DateTime(2026),
+        totalBytes: 1,
+      ),
+    );
+    await tester.pump();
+    final reEnqueued = centre.live.singleWhere(
+      (t) => t.key == 'upload:root/replace_dead.mov',
+    );
+    expect(reEnqueued.args.containsKey('replaced'), isFalse);
+    expect(reEnqueued.args.containsKey('replacementTxId'), isFalse);
+  });
+
+  testWidgets('fallback move drop informs the user that originals stay', (
+    tester,
+  ) async {
+    final fallbackLib = FakeDriveLibraryService();
+    final fallbackHost = FakeHostPlatformBridge();
+    final fallbackMount = FakeMountController();
+    final fallbackCentre = TaskCentre(runners: const <TaskRunner>[]);
+    final fallbackController = GalleryController(
+      libraryService: fallbackLib,
+      hostBridge: fallbackHost,
+      mountController: fallbackMount,
+      taskCentre: fallbackCentre,
+    );
+    addTearDown(() async {
+      fallbackController.dispose();
+      fallbackCentre.dispose();
+      await fallbackLib.dispose();
+      await fallbackHost.dispose();
+    });
+    await fallbackController.initialize();
+    await tester.pump();
+
+    await fallbackController.app.handleDroppedFiles(<String>[
+      '/tmp/fallback_move.mov',
+    ], move: true);
+    await tester.pump();
+    expect(fallbackLib.uploadedFileBatches.single.localPaths, <String>[
+      '/tmp/fallback_move.mov',
+    ]);
+    expect(
+      fallbackController.app.toasts.value.map((t) => t.message),
+      contains(
+        contains('originals kept: move to Trash requires the upload service'),
+      ),
+    );
+  });
 }

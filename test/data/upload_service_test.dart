@@ -908,4 +908,51 @@ void main() {
     expect(secret.existsSync(), isTrue);
     expect(link.existsSync(), isTrue);
   });
+
+  test(
+    'failed replace strips replacement args so retry never re-restores',
+    () async {
+      svc.dispose();
+      tasks.dispose();
+      final store = TaskStore(db);
+      tasks = TaskCentre(runners: [runner], store: store);
+      svc = UploadService(
+        db: db,
+        tasks: tasks,
+        settings: () => settings,
+        trashExisting: (id) async => trashed.add(id),
+        restoreExisting: (ids) async => restored.addAll(ids),
+        kickSync: () async => true,
+        rc: rc,
+        now: () => now,
+      );
+
+      final t = (await svc.plan(
+        [local('A.mov')],
+        'F1',
+        (c) async => const UploadConflictResolution(
+          action: UploadConflictAction.replace,
+        ),
+      )).single;
+      await waitFor(() => runner.started.contains(t.id));
+      expect(t.args['replaced'], ['E1']);
+      expect(t.args['replacementTxId'], isNotNull);
+
+      runner.fail(t.id, const TaskError('upload failed'));
+      await waitFor(() => restored.length == 1);
+      expect(t.args.containsKey('replaced'), isFalse);
+      expect(t.args.containsKey('replacementTxId'), isFalse);
+      final persisted = store.history().singleWhere((r) => r.id == t.id);
+      expect(persisted.args.containsKey('replaced'), isFalse);
+      expect(persisted.args.containsKey('replacementTxId'), isFalse);
+
+      restored.clear();
+      tasks.retry(t.id);
+      await waitFor(() => runner.started.where((id) => id == t.id).length == 2);
+      runner.fail(t.id, const TaskError('second failure'));
+      await waitFor(() => t.state == TaskState.failed);
+      await pumpEventQueue();
+      expect(restored, isEmpty);
+    },
+  );
 }

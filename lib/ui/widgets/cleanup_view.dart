@@ -1053,7 +1053,9 @@ class _SuggestionCard extends StatelessWidget {
                           child: Text(
                             savingsLabel,
                             style: GlassText.calloutStrong(
-                              color: palette.textPrimary,
+                              color: savingsLabel == '0 B'
+                                  ? palette.textTertiary
+                                  : palette.textPrimary,
                               tabular: true,
                             ),
                           ),

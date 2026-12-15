@@ -16,6 +16,7 @@ import 'index_writer.dart';
 import 'library_database.dart' show withSqliteBusyRetry;
 import '../core/platform/rclone_rc_client.dart';
 import 'task_centre.dart';
+import 'task_store.dart';
 import 'transfer_runner.dart';
 
 // Upload-prefixed so they never clash with file_operations_service.dart's
@@ -1837,6 +1838,7 @@ class UploadService {
           for (final e in _loadPending())
             if (e['taskId'] != t.id && (txId == null || e['txId'] != txId)) e,
         ]);
+        _clearReplacementArgs(t);
       } else if (t.args['replaced'] case final List<Object?> ids
           when ids.isNotEmpty) {
         // The replacement never arrived: persist the rollback before calling
@@ -1863,6 +1865,7 @@ class UploadService {
           'phase': 'restore_needed',
         });
         _savePending(pending);
+        _clearReplacementArgs(t);
         unawaited(retryPendingRestorations());
       } else {
         final txId = t.args['replacementTxId'];
@@ -1872,12 +1875,34 @@ class UploadService {
             if (e['taskId'] != t.id && (txId == null || e['txId'] != txId)) e,
         ];
         if (cleaned.length != before.length) _savePending(cleaned);
+        _clearReplacementArgs(t);
       }
     }
     // A failed or stopped folder upload may still have landed some files.
     unawaited(
       _refresh({for (final t in ended) t.args['destRelPath']! as String}),
     );
+  }
+
+  /// Strips one-shot replacement metadata once [t] has settled so a manual
+  /// retry cannot re-use stale replaced Drive IDs or transaction IDs.
+  void _clearReplacementArgs(TaskRecord t) {
+    final hadReplaced = t.args.containsKey('replaced');
+    final hadTxId = t.args.containsKey('replacementTxId');
+    if (!hadReplaced && !hadTxId) return;
+    t.args.remove('replaced');
+    t.args.remove('replacementTxId');
+    if (t.persistent && t.id > 0) {
+      try {
+        TaskStore(_db).update(t);
+      } on SqliteException catch (e) {
+        AppLogger.instance.warn(
+          'UploadService',
+          'Could not clear replacement args for task ${t.id}',
+          e,
+        );
+      }
+    }
   }
 
   /// What a failed folder Replace may have left: once its rclone job

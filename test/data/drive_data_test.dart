@@ -8,7 +8,7 @@ import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/data/drive_library_service_impl.dart';
 import 'package:drive_glass/data/drive_sync_isolate.dart';
 import 'package:drive_glass/data/library_database.dart';
-import 'package:drive_glass/data/path_utils.dart';
+import 'package:drive_glass/core/platform/path_utils.dart';
 import 'package:drive_glass/data/rclone_config.dart';
 import 'package:drive_glass/data/rclone_downloader.dart';
 import 'package:drive_glass/data/smart_search_parser.dart';
@@ -588,6 +588,33 @@ token = {"access_token":"ya29.old","token_type":"Bearer","refresh_token":"1//0g_
       expect(res.files.map((v) => v.id), <String>['bulk_2500']);
       expect(res.queryElapsedMs, lessThan(20));
     });
+
+    test(
+      'default query returns all rows past 5,000 without truncation',
+      () async {
+        final db = openLibraryDatabase(dbPath);
+        db.execute('BEGIN IMMEDIATE;');
+        final stmt = db.prepare('''
+        INSERT INTO files(
+          id, name, parent_id, rel_path, in_my_drive, mime_type, size,
+          modified_time, duration_ms, width, height
+        ) VALUES(?, ?, 'f_japan', ?, 1, 'video/mp4', 100000, '2026-11-01T00:00:00Z', 60000, 1920, 1080)
+      ''');
+        for (var i = 0; i < 5500; i++) {
+          final name = 'Clip_$i.mp4';
+          stmt.execute(['bulk_$i', name, 'Trips/Japan/$name']);
+        }
+        stmt.close();
+        db.execute('COMMIT;');
+        db.close();
+
+        final res = await service.queryFiles(
+          const FileQuery(scope: LibraryScope.allVideos),
+        );
+        expect(res.total, greaterThan(5000));
+        expect(res.files.length, res.total);
+      },
+    );
 
     group('scopes', () {
       Future<List<String>> ids(FileQuery q) async =>

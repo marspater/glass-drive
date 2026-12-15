@@ -352,22 +352,17 @@ class LibraryDatabase {
       );
 
       final directCounts = <String, int>{};
+      var totalMyDrive = 0;
       for (final row in db.select(
         'SELECT f.parent_id, COUNT(*) AS cnt FROM files f '
         'WHERE f.in_my_drive = 1 AND $_liveVideo GROUP BY f.parent_id',
       )) {
         final pid = (row['parent_id'] as String?) ?? rootId;
-        directCounts[pid] = (row['cnt'] as int?) ?? 0;
+        final cnt = (row['cnt'] as int?) ?? 0;
+        directCounts[pid] = cnt;
+        totalMyDrive += cnt;
       }
 
-      final totalMyDrive =
-          (db
-                  .select(
-                    'SELECT COUNT(*) AS c FROM files f WHERE f.in_my_drive = 1 AND $_liveVideo',
-                  )
-                  .first['c']
-              as int?) ??
-          0;
       final totalShared =
           (db
                   .select(
@@ -450,7 +445,7 @@ class LibraryDatabase {
     return withSqliteBusyRetry(() {
       final db = _conn;
       final rootId = _readRootId(db);
-      final limit = query.limit.clamp(1, 5000);
+      final limit = math.max(1, query.limit);
       final offset = math.max(0, query.offset);
 
       final parsed = SmartSearchParser.parse(query.searchQuery);
@@ -574,54 +569,138 @@ class LibraryDatabase {
               [targetFolder],
             );
             if (subRows.isNotEmpty) {
-              // One query per kind instead of two per subfolder. Each tree is
-              // walked by parent id, not rel_path prefix: same-named siblings
-              // share a rel_path. UNION stops at a parent cycle. A file whose
-              // parent has no folders row still counts by its rel_path. Two
-              // joins, not one OR: an OR join scans `sub` once per file.
-              const subtree =
-                  'WITH RECURSIVE sub(sf_id, id, rp) AS ('
-                  "SELECT id, id, COALESCE(rel_path, '') FROM folders "
-                  'WHERE parent_id = ? AND in_my_drive = 1 AND trashed = 0 '
-                  'UNION SELECT sub.sf_id, c.id, sub.rp FROM folders c '
-                  'JOIN sub ON c.parent_id = sub.id), '
-                  'hit(sf_id, fid) AS ('
-                  'SELECT sub.sf_id, f.id FROM sub '
-                  'JOIN files f ON f.parent_id = sub.id '
-                  'UNION ALL SELECT sub.sf_id, o.id FROM ('
-                  'SELECT f.id, f.rel_path FROM files f '
-                  "WHERE f.rel_path != '' AND NOT EXISTS "
-                  '(SELECT 1 FROM folders x WHERE x.id = f.parent_id)) o '
-                  'JOIN sub ON sub.id = sub.sf_id AND '
-                  "instr(o.rel_path, sub.rp || '/') = 1) ";
-              const subtreeJoin = 'hit sub JOIN files f ON f.id = sub.fid';
-              const subfolderWhere = 'f.in_my_drive = 1';
+              // Walk the folder tree in Dart (tiny vs files) so counts and
+              // previews hit idx_files_parent_scope without scanning root
+              // files or joining `files` twice.
+              final allFolderParents = <(String, String?)>[
+                for (final r in db.select(
+                  'SELECT id, parent_id FROM folders '
+                  'WHERE in_my_drive = 1 AND trashed = 0',
+                ))
+                  (r['id'] as String, r['parent_id'] as String?),
+              ];
+              final childrenByParent = <String, List<String>>{};
+              for (final (fid, pid) in allFolderParents) {
+                if (pid != null && pid.isNotEmpty) {
+                  (childrenByParent[pid] ??= <String>[]).add(fid);
+                }
+              }
+
+              final descendantToSf = <String, String>{};
+              final subPaths = <(String sfId, String prefix)>[];
+              for (final sf in subRows) {
+                final sfId = sf['id'] as String;
+                final rp = (sf['rel_path'] as String?) ?? '';
+                if (rp.isNotEmpty) subPaths.add((sfId, '$rp/'));
+                final queue = <String>[sfId];
+                descendantToSf[sfId] = sfId;
+                while (queue.isNotEmpty) {
+                  final cur = queue.removeLast();
+                  for (final child
+                      in childrenByParent[cur] ?? const <String>[]) {
+                    if (!descendantToSf.containsKey(child)) {
+                      descendantToSf[child] = sfId;
+                      queue.add(child);
+                    }
+                  }
+                }
+              }
+
               final countBySubfolder = <String, int>{};
               final bytesBySubfolder = <String, int>{};
-              for (final r in db.select(
-                '${subtree}SELECT sub.sf_id AS sf_id, COUNT(f.id) AS c, '
-                'COALESCE(SUM(f.size), 0) AS total_bytes FROM $subtreeJoin '
-                'WHERE $subfolderWhere AND $live GROUP BY sub.sf_id',
-                [targetFolder],
-              )) {
-                final sfId = r['sf_id'] as String;
-                countBySubfolder[sfId] = (r['c'] as int?) ?? 0;
-                bytesBySubfolder[sfId] = (r['total_bytes'] as int?) ?? 0;
+              final previewCandidates =
+                  <String, List<({String id, String modifiedTime})>>{};
+
+              final descendantIds = descendantToSf.keys.toList(growable: false);
+              for (var i = 0; i < descendantIds.length; i += 500) {
+                final chunk = descendantIds.sublist(
+                  i,
+                  math.min(i + 500, descendantIds.length),
+                );
+                final placeholders = List<String>.filled(
+                  chunk.length,
+                  '?',
+                ).join(', ');
+
+                for (final r in db.select(
+                  'SELECT f.parent_id AS pid, COUNT(*) AS c, '
+                  'COALESCE(SUM(f.size), 0) AS total_bytes FROM files f '
+                  'WHERE f.parent_id IN ($placeholders) AND f.in_my_drive = 1 '
+                  'AND $live GROUP BY f.parent_id',
+                  chunk,
+                )) {
+                  final sfId = descendantToSf[r['pid'] as String];
+                  if (sfId == null) continue;
+                  countBySubfolder[sfId] =
+                      (countBySubfolder[sfId] ?? 0) + ((r['c'] as int?) ?? 0);
+                  bytesBySubfolder[sfId] =
+                      (bytesBySubfolder[sfId] ?? 0) +
+                      ((r['total_bytes'] as int?) ?? 0);
+                }
+
+                for (final r in db.select(
+                  'SELECT f.parent_id AS pid, f.id AS file_id, '
+                  'f.modified_time AS m FROM files f '
+                  'JOIN file_local l ON l.file_id = f.id '
+                  'WHERE f.parent_id IN ($placeholders) AND f.in_my_drive = 1 '
+                  "AND $live AND l.thumb_status = 'ok'",
+                  chunk,
+                )) {
+                  final sfId = descendantToSf[r['pid'] as String];
+                  if (sfId == null) continue;
+                  (previewCandidates[sfId] ??=
+                          <({String id, String modifiedTime})>[])
+                      .add((
+                        id: r['file_id'] as String,
+                        modifiedTime: (r['m'] as String?) ?? '',
+                      ));
+                }
+              }
+
+              // Orphans whose parent has no folders row (e.g. partial sync)
+              // still count by rel_path; root files never belong here.
+              if (subPaths.isNotEmpty) {
+                for (final r in db.select(
+                  'SELECT f.id AS file_id, f.rel_path AS rp, f.size AS sz, '
+                  'f.modified_time AS m, $_thumbStatus AS ts '
+                  'FROM $_fileFrom '
+                  'WHERE f.in_my_drive = 1 AND $live '
+                  "AND f.rel_path != '' AND f.parent_id != ?1 "
+                  'AND NOT EXISTS (SELECT 1 FROM folders x WHERE x.id = f.parent_id)',
+                  [rootId],
+                )) {
+                  final rp = (r['rp'] as String?) ?? '';
+                  for (final (sfId, prefix) in subPaths) {
+                    if (rp.startsWith(prefix)) {
+                      countBySubfolder[sfId] =
+                          (countBySubfolder[sfId] ?? 0) + 1;
+                      bytesBySubfolder[sfId] =
+                          (bytesBySubfolder[sfId] ?? 0) +
+                          ((r['sz'] as int?) ?? 0);
+                      if (r['ts'] == 'ok') {
+                        (previewCandidates[sfId] ??=
+                                <({String id, String modifiedTime})>[])
+                            .add((
+                              id: r['file_id'] as String,
+                              modifiedTime: (r['m'] as String?) ?? '',
+                            ));
+                      }
+                    }
+                  }
+                }
               }
 
               final previewsBySubfolder = <String, List<String>>{};
-              for (final r in db.select(
-                '${subtree}SELECT sf_id, file_id FROM ('
-                'SELECT sub.sf_id AS sf_id, f.id AS file_id, ROW_NUMBER() OVER '
-                '(PARTITION BY sub.sf_id ORDER BY f.modified_time DESC) AS rn '
-                'FROM $subtreeJoin LEFT JOIN file_local l ON l.file_id = f.id '
-                "WHERE $subfolderWhere AND $live AND $_thumbStatus = 'ok'"
-                ') WHERE rn <= 4 ORDER BY sf_id, rn',
-                [targetFolder],
-              )) {
-                (previewsBySubfolder[r['sf_id'] as String] ??= <String>[]).add(
-                  r['file_id'] as String,
-                );
+              for (final MapEntry(key: sfId, value: items)
+                  in previewCandidates.entries) {
+                if (items.length > 1) {
+                  items.sort(
+                    (a, b) => b.modifiedTime.compareTo(a.modifiedTime),
+                  );
+                }
+                previewsBySubfolder[sfId] = <String>[
+                  for (final item in items.take(4)) item.id,
+                ];
               }
 
               for (final sf in subRows) {
@@ -787,8 +866,10 @@ class LibraryDatabase {
       List<DriveFile> videos;
       int total;
 
+      final needsLocalJoin = baseWhereClause.contains('l.');
+      final lightFrom = needsLocalJoin ? _fileFrom : 'files f';
       if (ftsQuery != null) {
-        // Primary FTS5 query
+        // Primary FTS5 query; hydrate DriveFile only for the returned slice.
         final ftsRows = db.select(
           '''
           SELECT $_fileCols
@@ -803,25 +884,30 @@ class LibraryDatabase {
           [...args, ftsQuery],
         );
 
-        final matched = <({DriveFile video, int score, int ordinal})>[
-          for (final (ordinal, r) in ftsRows.indexed)
-            () {
-              final v = _videoFromRow(r);
-              return (
-                video: v,
-                ordinal: ordinal,
-                score: SmartSearchParser.scoreVideo(
-                  name: v.name,
-                  relPath: v.relPath,
-                  parsed: parsed,
-                ),
-              );
-            }(),
-        ];
+        final matched =
+            <
+              ({Row row, String name, int folderRank, int score, int ordinal})
+            >[];
+        for (final (ordinal, r) in ftsRows.indexed) {
+          final name = r['name'] as String;
+          final relPath = (r['rel_path'] as String?) ?? '';
+          final folderRank =
+              query.foldersFirst && r['mime_type'] == folderMimeType ? 0 : 1;
+          matched.add((
+            row: r,
+            name: name,
+            folderRank: folderRank,
+            ordinal: ordinal,
+            score: SmartSearchParser.scoreVideo(
+              name: name,
+              relPath: relPath,
+              parsed: parsed,
+            ),
+          ));
+        }
 
         // Typo-tolerant fuzzy fallback when FTS5 yields 0 hits
         if (fuzzy && matched.isEmpty && _hasFuzzyTerms(parsed)) {
-          final seenIds = <String>{for (final m in matched) m.video.id};
           final candidateRows = db.select('''
             SELECT $_fileCols
           FROM $_fileFrom
@@ -830,8 +916,6 @@ class LibraryDatabase {
             ''', args);
 
           for (final r in candidateRows) {
-            final vid = r['id'] as String;
-            if (seenIds.contains(vid)) continue;
             final name = r['name'] as String;
             final relPath = (r['rel_path'] as String?) ?? '';
             final allTermsFuzzy = parsed.freeTerms.every(
@@ -842,13 +926,18 @@ class LibraryDatabase {
               ),
             );
             if (allTermsFuzzy) {
-              final v = _videoFromRow(r);
+              final folderRank =
+                  query.foldersFirst && r['mime_type'] == folderMimeType
+                  ? 0
+                  : 1;
               matched.add((
-                video: v,
+                row: r,
+                name: name,
+                folderRank: folderRank,
                 ordinal: matched.length,
                 score: SmartSearchParser.scoreVideo(
-                  name: v.name,
-                  relPath: v.relPath,
+                  name: name,
+                  relPath: relPath,
                   parsed: parsed,
                   isFuzzy: true,
                 ),
@@ -858,15 +947,17 @@ class LibraryDatabase {
         }
 
         // Stable rank sort (higher score first; preserve SQL/natural tie-break)
+        final descending = query.sort == VideoSort.nameDesc;
         matched.sort((a, b) {
           final scoreCmp = b.score.compareTo(a.score);
           if (scoreCmp != 0) return scoreCmp;
           if (isNaturalNameSort) {
-            return _compareNaturalFiles(
-              a.video,
-              b.video,
-              descending: query.sort == VideoSort.nameDesc,
-              foldersFirst: query.foldersFirst,
+            return _compareNaturalEntry(
+              a.folderRank,
+              a.name,
+              b.folderRank,
+              b.name,
+              descending: descending,
             );
           }
           return a.ordinal.compareTo(b.ordinal);
@@ -874,7 +965,10 @@ class LibraryDatabase {
         total = matched.length;
         final end = math.min(offset + limit, total);
         videos = offset < total
-            ? <DriveFile>[for (var i = offset; i < end; i++) matched[i].video]
+            ? <DriveFile>[
+                for (var i = offset; i < end; i++)
+                  _videoFromRow(matched[i].row),
+              ]
             : const <DriveFile>[];
       } else if (parsed.exactPhrases.isNotEmpty) {
         final rows = db.select('''
@@ -883,30 +977,38 @@ class LibraryDatabase {
           WHERE $baseWhereClause
           ORDER BY $sortSql
           ''', args);
-        final matched = <({DriveFile video, int score, int ordinal})>[
-          for (final (ordinal, r) in rows.indexed)
-            () {
-              final v = _videoFromRow(r);
-              return (
-                video: v,
-                ordinal: ordinal,
-                score: SmartSearchParser.scoreVideo(
-                  name: v.name,
-                  relPath: v.relPath,
-                  parsed: parsed,
-                ),
-              );
-            }(),
-        ];
+        final matched =
+            <
+              ({Row row, String name, int folderRank, int score, int ordinal})
+            >[];
+        for (final (ordinal, r) in rows.indexed) {
+          final name = r['name'] as String;
+          final relPath = (r['rel_path'] as String?) ?? '';
+          final folderRank =
+              query.foldersFirst && r['mime_type'] == folderMimeType ? 0 : 1;
+          matched.add((
+            row: r,
+            name: name,
+            folderRank: folderRank,
+            ordinal: ordinal,
+            score: SmartSearchParser.scoreVideo(
+              name: name,
+              relPath: relPath,
+              parsed: parsed,
+            ),
+          ));
+        }
+        final descending = query.sort == VideoSort.nameDesc;
         matched.sort((a, b) {
           final scoreCmp = b.score.compareTo(a.score);
           if (scoreCmp != 0) return scoreCmp;
           if (isNaturalNameSort) {
-            return _compareNaturalFiles(
-              a.video,
-              b.video,
-              descending: query.sort == VideoSort.nameDesc,
-              foldersFirst: query.foldersFirst,
+            return _compareNaturalEntry(
+              a.folderRank,
+              a.name,
+              b.folderRank,
+              b.name,
+              descending: descending,
             );
           }
           return a.ordinal.compareTo(b.ordinal);
@@ -914,56 +1016,130 @@ class LibraryDatabase {
         total = matched.length;
         final end = math.min(offset + limit, total);
         videos = offset < total
-            ? <DriveFile>[for (var i = offset; i < end; i++) matched[i].video]
-            : const <DriveFile>[];
-      } else if (isNaturalNameSort) {
-        // A result set cannot be reordered in place, so it is copied once.
-        final rows = List<Row>.of(
-          db.select('''
-          SELECT $_fileCols
-          FROM $_fileFrom
-          WHERE $baseWhereClause
-          ''', args),
-        );
-        // Order the rows themselves: the natural sort needs a name and a
-        // folder flag, not a parsed file, so only the page is hydrated.
-        rows.sort(
-          (a, b) => _compareNaturalRows(
-            a,
-            b,
-            descending: query.sort == VideoSort.nameDesc,
-            foldersFirst: query.foldersFirst,
-          ),
-        );
-        total = rows.length;
-        final end = math.min(offset + limit, total);
-        videos = offset < total
             ? <DriveFile>[
-                for (final row in rows.sublist(offset, end)) _videoFromRow(row),
+                for (var i = offset; i < end; i++)
+                  _videoFromRow(matched[i].row),
               ]
             : const <DriveFile>[];
+      } else if (isNaturalNameSort) {
+        final descending = query.sort == VideoSort.nameDesc;
+        if (limit <= 1000) {
+          // Paginated natural sort: fetch only sort columns, then hydrate the page.
+          final lightRows = db.select('''
+            SELECT f.id, f.name, f.mime_type
+            FROM $lightFrom
+            WHERE $baseWhereClause
+            ''', args);
+          final keys = <({String id, String name, int folderRank})>[
+            for (final r in lightRows)
+              (
+                id: r['id'] as String,
+                name: (r['name'] as String?) ?? '',
+                folderRank:
+                    query.foldersFirst && r['mime_type'] == folderMimeType
+                    ? 0
+                    : 1,
+              ),
+          ];
+          keys.sort(
+            (a, b) => _compareNaturalEntry(
+              a.folderRank,
+              a.name,
+              b.folderRank,
+              b.name,
+              descending: descending,
+            ),
+          );
+          total = keys.length;
+          final end = math.min(offset + limit, total);
+          if (offset < total) {
+            final pageIds = <String>[
+              for (var i = offset; i < end; i++) keys[i].id,
+            ];
+            final byId = <String, DriveFile>{};
+            for (var i = 0; i < pageIds.length; i += 500) {
+              final chunk = pageIds.sublist(
+                i,
+                math.min(i + 500, pageIds.length),
+              );
+              final placeholders = List<String>.filled(
+                chunk.length,
+                '?',
+              ).join(', ');
+              for (final r in db.select(
+                'SELECT $_fileCols FROM $_fileFrom WHERE f.id IN ($placeholders)',
+                chunk,
+              )) {
+                final v = _videoFromRow(r);
+                byId[v.id] = v;
+              }
+            }
+            videos = <DriveFile>[for (final id in pageIds) ?byId[id]];
+          } else {
+            videos = const <DriveFile>[];
+          }
+        } else {
+          // Extract sort keys once to avoid O(N log N) SQLite row map lookups.
+          final rows = db.select('''
+            SELECT $_fileCols
+            FROM $_fileFrom
+            WHERE $baseWhereClause
+            ''', args);
+          final entries = <({Row row, String name, int folderRank})>[
+            for (final r in rows)
+              (
+                row: r,
+                name: (r['name'] as String?) ?? '',
+                folderRank:
+                    query.foldersFirst && r['mime_type'] == folderMimeType
+                    ? 0
+                    : 1,
+              ),
+          ];
+          entries.sort(
+            (a, b) => _compareNaturalEntry(
+              a.folderRank,
+              a.name,
+              b.folderRank,
+              b.name,
+              descending: descending,
+            ),
+          );
+          total = entries.length;
+          final end = math.min(offset + limit, total);
+          videos = offset < total
+              ? <DriveFile>[
+                  for (var i = offset; i < end; i++)
+                    _videoFromRow(entries[i].row),
+                ]
+              : const <DriveFile>[];
+        }
       } else {
         total =
             (db
                     .select(
-                      'SELECT COUNT(*) AS c FROM $_fileFrom WHERE $baseWhereClause',
+                      'SELECT COUNT(*) AS c FROM $lightFrom WHERE $baseWhereClause',
                       args,
                     )
                     .first['c']
                 as int?) ??
             0;
 
-        final rows = db.select(
-          '''
-          SELECT $_fileCols
-          FROM $_fileFrom
-          WHERE $baseWhereClause
-          ORDER BY $sortSql
-          LIMIT ? OFFSET ?
-          ''',
-          [...args, limit, offset],
-        );
-        videos = <DriveFile>[for (final r in rows) _videoFromRow(r)];
+        if (total == 0 || offset >= total) {
+          videos = const <DriveFile>[];
+        } else {
+          final rows = db.select(
+            '''
+            SELECT $_fileCols
+            FROM $_fileFrom
+            WHERE $baseWhereClause
+            ORDER BY $sortSql
+            LIMIT ? OFFSET ?
+            ''',
+            [...args, limit, offset],
+          );
+          videos = <DriveFile>[for (final r in rows) _videoFromRow(r)];
+        }
       }
 
       videos = _attachTags(db, videos);
@@ -1190,38 +1366,16 @@ class LibraryDatabase {
   /// The folder mime type, so a row can be tested without being parsed.
   static const String folderMimeType = 'application/vnd.google-apps.folder';
 
-  /// The natural-name order over raw rows, so a name sort never hydrates the
-  /// rows it only compares.
-  static int _compareNaturalRows(
-    Row a,
-    Row b, {
+  /// Natural-name comparison over pre-extracted folder rank and name.
+  static int _compareNaturalEntry(
+    int aFolderRank,
+    String aName,
+    int bFolderRank,
+    String bName, {
     required bool descending,
-    required bool foldersFirst,
   }) {
-    if (foldersFirst) {
-      final af = a['mime_type'] == folderMimeType ? 0 : 1;
-      final bf = b['mime_type'] == folderMimeType ? 0 : 1;
-      if (af != bf) return af.compareTo(bf);
-    }
-    final cmp = compareNatural(
-      a['name'] as String? ?? '',
-      b['name'] as String? ?? '',
-    );
-    return descending ? -cmp : cmp;
-  }
-
-  static int _compareNaturalFiles(
-    DriveFile a,
-    DriveFile b, {
-    required bool descending,
-    required bool foldersFirst,
-  }) {
-    if (foldersFirst) {
-      final af = a.isFolder ? 0 : 1;
-      final bf = b.isFolder ? 0 : 1;
-      if (af != bf) return af.compareTo(bf);
-    }
-    final cmp = compareNatural(a.name, b.name);
+    if (aFolderRank != bFolderRank) return aFolderRank.compareTo(bFolderRank);
+    final cmp = compareNatural(aName, bName);
     return descending ? -cmp : cmp;
   }
 
@@ -1229,44 +1383,21 @@ class LibraryDatabase {
   LibraryStats getLibraryStats({({int files, int bytes})? thumbScan}) {
     return withSqliteBusyRetry(() {
       final db = _conn;
-      final total =
-          (db
-                  .select('SELECT COUNT(*) AS c FROM files f WHERE $_liveVideo')
-                  .first['c']
-              as int?) ??
-          0;
-      final myDrive =
-          (db
-                  .select(
-                    'SELECT COUNT(*) AS c FROM files f WHERE f.in_my_drive = 1 AND $_liveVideo',
-                  )
-                  .first['c']
-              as int?) ??
-          0;
-      final thumbsOk =
-          (db
-                  .select(
-                    "SELECT COUNT(*) AS c FROM $_fileFrom WHERE $_thumbStatus = 'ok' AND $_liveVideo",
-                  )
-                  .first['c']
-              as int?) ??
-          0;
-      final thumbsFailed =
-          (db
-                  .select(
-                    "SELECT COUNT(*) AS c FROM $_fileFrom WHERE $_thumbStatus = 'failed' AND $_liveVideo",
-                  )
-                  .first['c']
-              as int?) ??
-          0;
-      final thumbsNone =
-          (db
-                  .select(
-                    "SELECT COUNT(*) AS c FROM $_fileFrom WHERE $_thumbStatus = 'none' AND $_liveVideo",
-                  )
-                  .first['c']
-              as int?) ??
-          0;
+      final counts = db.select('''
+        SELECT
+          COUNT(*) AS total,
+          COALESCE(SUM(CASE WHEN f.in_my_drive = 1 THEN 1 ELSE 0 END), 0) AS my_drive,
+          COALESCE(SUM(CASE WHEN $_thumbStatus = 'ok' THEN 1 ELSE 0 END), 0) AS thumbs_ok,
+          COALESCE(SUM(CASE WHEN $_thumbStatus = 'failed' THEN 1 ELSE 0 END), 0) AS thumbs_failed,
+          COALESCE(SUM(CASE WHEN $_thumbStatus = 'none' THEN 1 ELSE 0 END), 0) AS thumbs_none
+        FROM $_fileFrom
+        WHERE $_liveVideo
+      ''').first;
+      final total = (counts['total'] as int?) ?? 0;
+      final myDrive = (counts['my_drive'] as int?) ?? 0;
+      final thumbsOk = (counts['thumbs_ok'] as int?) ?? 0;
+      final thumbsFailed = (counts['thumbs_failed'] as int?) ?? 0;
+      final thumbsNone = (counts['thumbs_none'] as int?) ?? 0;
       final lastSyncRows = db.select(
         "SELECT value FROM meta WHERE key = 'last_sync'",
       );
@@ -1403,6 +1534,12 @@ class LibraryDatabase {
         key,
         value,
       ]);
+    });
+  }
+
+  void deleteMeta(String key) {
+    withSqliteBusyRetry(() {
+      _conn.execute('DELETE FROM meta WHERE key = ?', [key]);
     });
   }
 
@@ -1635,37 +1772,50 @@ class LibraryDatabase {
     withSqliteBusyRetry(() {
       final db = _conn;
       inImmediateTransaction(db, () {
-        for (final tagName in toAdd) {
-          db.execute(
+        if (toAdd.isNotEmpty) {
+          final insertTagStmt = db.prepare(
             'INSERT INTO tags(name) VALUES(?) ON CONFLICT(name) DO NOTHING',
-            [tagName],
           );
-          final tagId =
-              db.select(
-                    'SELECT id FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
-                    [tagName],
-                  ).first['id']
-                  as int;
-          for (final fid in cleanIds) {
-            db.execute(
-              'INSERT OR IGNORE INTO file_tags(file_id, tag_id) VALUES(?, ?)',
-              [fid, tagId],
-            );
+          final lookupTagStmt = db.prepare(
+            'SELECT id FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
+          );
+          final addFileTagStmt = db.prepare(
+            'INSERT OR IGNORE INTO file_tags(file_id, tag_id) VALUES(?, ?)',
+          );
+          try {
+            for (final tagName in toAdd) {
+              insertTagStmt.execute([tagName]);
+              final tagId = lookupTagStmt.select([tagName]).first['id'] as int;
+              for (final fid in cleanIds) {
+                addFileTagStmt.execute([fid, tagId]);
+              }
+            }
+          } finally {
+            insertTagStmt.close();
+            lookupTagStmt.close();
+            addFileTagStmt.close();
           }
         }
 
-        for (final tagName in toRemove) {
-          final rows = db.select(
+        if (toRemove.isNotEmpty) {
+          final lookupTagStmt = db.prepare(
             'SELECT id FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1',
-            [tagName],
           );
-          if (rows.isEmpty) continue;
-          final tagId = rows.first['id'] as int;
-          for (final fid in cleanIds) {
-            db.execute(
-              'DELETE FROM file_tags WHERE file_id = ? AND tag_id = ?',
-              [fid, tagId],
-            );
+          final removeFileTagStmt = db.prepare(
+            'DELETE FROM file_tags WHERE file_id = ? AND tag_id = ?',
+          );
+          try {
+            for (final tagName in toRemove) {
+              final rows = lookupTagStmt.select([tagName]);
+              if (rows.isEmpty) continue;
+              final tagId = rows.first['id'] as int;
+              for (final fid in cleanIds) {
+                removeFileTagStmt.execute([fid, tagId]);
+              }
+            }
+          } finally {
+            lookupTagStmt.close();
+            removeFileTagStmt.close();
           }
         }
       });
@@ -2022,17 +2172,12 @@ typedef _DbWorkerInitArgs = ({
   SendPort port,
 });
 
-typedef _DbWorkerRequest = ({
-  int id,
-  String op,
-  FileQuery? query,
-  SendPort replyTo,
-});
+typedef _DbWorkerRequest = ({int id, String op, Object? arg, SendPort replyTo});
 
 typedef _DbWorkerReply = ({int id, Object? result, Object? error});
 
 /// Persistent background isolate hosting a [LibraryDatabase] connection for
-/// non-blocking [initialize], [getFolderTree], and [queryFiles] calls.
+/// non-blocking library reads and writes off the UI isolate.
 class LibraryDbWorker {
   LibraryDbWorker._(this._isolate, this._workerPort, this._responses) {
     _responses.listen(_handleResponse, onDone: _responsesDone.complete);
@@ -2045,6 +2190,9 @@ class LibraryDbWorker {
   int _nextId = 0;
   final _responsesDone = Completer<void>();
   bool _closed = false;
+
+  /// Whether this worker has been closed or its background isolate has exited.
+  bool get isClosed => _closed;
 
   static Future<LibraryDbWorker> spawn({
     required String dbPath,
@@ -2111,19 +2259,14 @@ class LibraryDbWorker {
     }
   }
 
-  Future<T> _request<T>(String op, {FileQuery? query}) async {
+  Future<T> _request<T>(String op, [Object? arg]) async {
     if (_closed) {
       throw StateError('LibraryDbWorker is closed');
     }
     final id = _nextId++;
     final completer = Completer<Object?>();
     _pending[id] = completer;
-    _workerPort.send((
-      id: id,
-      op: op,
-      query: query,
-      replyTo: _responses.sendPort,
-    ));
+    _workerPort.send((id: id, op: op, arg: arg, replyTo: _responses.sendPort));
     final result = await completer.future;
     return result as T;
   }
@@ -2134,7 +2277,130 @@ class LibraryDbWorker {
       _request<FolderTreeResult>('getFolderTree');
 
   Future<FileQueryResult> queryFiles(FileQuery query) =>
-      _request<FileQueryResult>('queryFiles', query: query);
+      _request<FileQueryResult>('queryFiles', query);
+
+  Future<LibraryStats> getLibraryStats() =>
+      _request<LibraryStats>('getLibraryStats');
+
+  Future<DriveFile?> findFileById(String fileId) =>
+      _request<DriveFile?>('findFileById', fileId);
+
+  Future<DriveFile?> findFileByRelPath(String relPath) =>
+      _request<DriveFile?>('findFileByRelPath', relPath);
+
+  Future<DriveFile?> findFileByMd5(String md5) =>
+      _request<DriveFile?>('findFileByMd5', md5);
+
+  Future<DriveFile?> findFileByNameAndSizeOrModTime(
+    String name, {
+    int? size,
+    String? modifiedTime,
+  }) => _request<DriveFile?>('findFileByNameAndSizeOrModTime', (
+    name: name,
+    size: size,
+    modifiedTime: modifiedTime,
+  ));
+
+  Future<void> markFileOpened(String videoId) =>
+      _request<void>('markFileOpened', videoId);
+
+  Future<List<String>> getRecentSearches() =>
+      _request<List<String>>('getRecentSearches');
+
+  Future<void> saveRecentSearch(String query) =>
+      _request<void>('saveRecentSearch', query);
+
+  Future<void> clearRecentSearches() => _request<void>('clearRecentSearches');
+
+  Future<Map<String, Object?>> getViewPrefs() =>
+      _request<Map<String, Object?>>('getViewPrefs');
+
+  Future<void> saveViewPrefs(Map<String, Object?> prefs) =>
+      _request<void>('saveViewPrefs', prefs);
+
+  Future<UiPreferences> getUiPreferences() =>
+      _request<UiPreferences>('getUiPreferences');
+
+  Future<void> saveUiPreferences(UiPreferences prefs) =>
+      _request<void>('saveUiPreferences', prefs);
+
+  Future<String?> getTabsSessionJson() =>
+      _request<String?>('getTabsSessionJson');
+
+  Future<void> saveTabsSessionJson(String json) =>
+      _request<void>('saveTabsSessionJson', json);
+
+  Future<bool?> setFileStarred(String fileId, bool starred) =>
+      _request<bool?>('setFileStarred', (fileId: fileId, starred: starred));
+
+  Future<List<TagItem>> getAllTags() => _request<List<TagItem>>('getAllTags');
+
+  Future<TagItem> createTag(String name, {String? color}) =>
+      _request<TagItem>('createTag', (name: name, color: color));
+
+  Future<void> deleteTag(int id) => _request<void>('deleteTag', id);
+
+  Future<void> setFilesTags(
+    List<String> fileIds, {
+    List<String> addTags = const <String>[],
+    List<String> removeTags = const <String>[],
+  }) => _request<void>('setFilesTags', (
+    fileIds: fileIds,
+    addTags: addTags,
+    removeTags: removeTags,
+  ));
+
+  Future<void> setFilesRating(List<String> fileIds, int rating) =>
+      _request<void>('setFilesRating', (fileIds: fileIds, rating: rating));
+
+  Future<void> setFilesColorLabel(List<String> fileIds, String? colorLabel) =>
+      _request<void>('setFilesColorLabel', (
+        fileIds: fileIds,
+        colorLabel: colorLabel,
+      ));
+
+  Future<List<SmartFolder>> getSmartFolders() =>
+      _request<List<SmartFolder>>('getSmartFolders');
+
+  Future<SmartFolder> saveSmartFolder(SmartFolder folder) =>
+      _request<SmartFolder>('saveSmartFolder', folder);
+
+  Future<void> deleteSmartFolder(int id) =>
+      _request<void>('deleteSmartFolder', id);
+
+  Future<String?> getMeta(String key) => _request<String?>('getMeta', key);
+
+  Future<void> setMeta(String key, String value) =>
+      _request<void>('setMeta', (key: key, value: value));
+
+  Future<void> deleteMeta(String key) => _request<void>('deleteMeta', key);
+
+  Future<bool> hasChangesToken() => _request<bool>('hasChangesToken');
+
+  Future<void> clearThumbnailScores() => _request<void>('clearThumbnailScores');
+
+  Future<List<String>> getUnscoredThumbnailIds({int limit = 5000}) =>
+      _request<List<String>>('getUnscoredThumbnailIds', limit);
+
+  Future<String?> renameFileLocally(String fileId, String newName) =>
+      _request<String?>('renameFileLocally', (
+        fileId: fileId,
+        newName: newName,
+      ));
+
+  Future<void> updateFileExternalMetadata({
+    required String fileId,
+    String? relPath,
+    int? size,
+    String? modifiedTime,
+    String? md5,
+  }) => _request<void>('updateFileExternalMetadata', (
+    fileId: fileId,
+    relPath: relPath,
+    size: size,
+    modifiedTime: modifiedTime,
+    md5: md5,
+  ));
 
   Future<void> close() async {
     if (_closed) return;
@@ -2145,7 +2411,7 @@ class LibraryDbWorker {
     _workerPort.send((
       id: id,
       op: 'close',
-      query: null,
+      arg: null,
       replyTo: _responses.sendPort,
     ));
     try {
@@ -2172,8 +2438,7 @@ class LibraryDbWorker {
       thumbsDirPath: args.thumbsDirPath,
     );
     await for (final message in requests) {
-      if (message
-          is! ({int id, String op, FileQuery? query, SendPort replyTo})) {
+      if (message is! ({int id, String op, Object? arg, SendPort replyTo})) {
         continue;
       }
       final _DbWorkerRequest req = message;
@@ -2183,11 +2448,208 @@ class LibraryDbWorker {
             db.initialize();
             req.replyTo.send((id: req.id, result: null, error: null));
           case 'getFolderTree':
-            final tree = db.getFolderTree();
-            req.replyTo.send((id: req.id, result: tree, error: null));
+            req.replyTo.send((
+              id: req.id,
+              result: db.getFolderTree(),
+              error: null,
+            ));
           case 'queryFiles':
-            final result = db.queryFiles(req.query!);
-            req.replyTo.send((id: req.id, result: result, error: null));
+            req.replyTo.send((
+              id: req.id,
+              result: db.queryFiles(req.arg! as FileQuery),
+              error: null,
+            ));
+          case 'getLibraryStats':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getLibraryStats(),
+              error: null,
+            ));
+          case 'findFileById':
+            req.replyTo.send((
+              id: req.id,
+              result: db.findFileById(req.arg! as String),
+              error: null,
+            ));
+          case 'findFileByRelPath':
+            req.replyTo.send((
+              id: req.id,
+              result: db.findFileByRelPath(req.arg! as String),
+              error: null,
+            ));
+          case 'findFileByMd5':
+            req.replyTo.send((
+              id: req.id,
+              result: db.findFileByMd5(req.arg! as String),
+              error: null,
+            ));
+          case 'findFileByNameAndSizeOrModTime':
+            final a =
+                req.arg! as ({String name, int? size, String? modifiedTime});
+            req.replyTo.send((
+              id: req.id,
+              result: db.findFileByNameAndSizeOrModTime(
+                a.name,
+                size: a.size,
+                modifiedTime: a.modifiedTime,
+              ),
+              error: null,
+            ));
+          case 'markFileOpened':
+            db.markFileOpened(req.arg! as String);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'getRecentSearches':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getRecentSearches(),
+              error: null,
+            ));
+          case 'saveRecentSearch':
+            db.saveRecentSearch(req.arg! as String);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'clearRecentSearches':
+            db.clearRecentSearches();
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'getViewPrefs':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getViewPrefs(),
+              error: null,
+            ));
+          case 'saveViewPrefs':
+            db.saveViewPrefs(req.arg! as Map<String, Object?>);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'getUiPreferences':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getUiPreferences(),
+              error: null,
+            ));
+          case 'saveUiPreferences':
+            db.saveUiPreferences(req.arg! as UiPreferences);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'getTabsSessionJson':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getTabsSessionJson(),
+              error: null,
+            ));
+          case 'saveTabsSessionJson':
+            db.saveTabsSessionJson(req.arg! as String);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'setFileStarred':
+            final a = req.arg! as ({String fileId, bool starred});
+            req.replyTo.send((
+              id: req.id,
+              result: db.setFileStarred(a.fileId, a.starred),
+              error: null,
+            ));
+          case 'getAllTags':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getAllTags(),
+              error: null,
+            ));
+          case 'createTag':
+            final a = req.arg! as ({String name, String? color});
+            req.replyTo.send((
+              id: req.id,
+              result: db.createTag(a.name, color: a.color),
+              error: null,
+            ));
+          case 'deleteTag':
+            db.deleteTag(req.arg! as int);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'setFilesTags':
+            final a =
+                req.arg!
+                    as ({
+                      List<String> fileIds,
+                      List<String> addTags,
+                      List<String> removeTags,
+                    });
+            db.setFilesTags(
+              a.fileIds,
+              addTags: a.addTags,
+              removeTags: a.removeTags,
+            );
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'setFilesRating':
+            final a = req.arg! as ({List<String> fileIds, int rating});
+            db.setFilesRating(a.fileIds, a.rating);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'setFilesColorLabel':
+            final a = req.arg! as ({List<String> fileIds, String? colorLabel});
+            db.setFilesColorLabel(a.fileIds, a.colorLabel);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'getSmartFolders':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getSmartFolders(),
+              error: null,
+            ));
+          case 'saveSmartFolder':
+            req.replyTo.send((
+              id: req.id,
+              result: db.saveSmartFolder(req.arg! as SmartFolder),
+              error: null,
+            ));
+          case 'deleteSmartFolder':
+            db.deleteSmartFolder(req.arg! as int);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'getMeta':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getMeta(req.arg! as String),
+              error: null,
+            ));
+          case 'setMeta':
+            final a = req.arg! as ({String key, String value});
+            db.setMeta(a.key, a.value);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'deleteMeta':
+            db.deleteMeta(req.arg! as String);
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'hasChangesToken':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getMeta('changes_token') != null,
+              error: null,
+            ));
+          case 'clearThumbnailScores':
+            db.clearThumbnailScores();
+            req.replyTo.send((id: req.id, result: null, error: null));
+          case 'getUnscoredThumbnailIds':
+            req.replyTo.send((
+              id: req.id,
+              result: db.getUnscoredThumbnailIds(limit: req.arg! as int),
+              error: null,
+            ));
+          case 'renameFileLocally':
+            final a = req.arg! as ({String fileId, String newName});
+            req.replyTo.send((
+              id: req.id,
+              result: db.renameFileLocally(a.fileId, a.newName),
+              error: null,
+            ));
+          case 'updateFileExternalMetadata':
+            final a =
+                req.arg!
+                    as ({
+                      String fileId,
+                      String? relPath,
+                      int? size,
+                      String? modifiedTime,
+                      String? md5,
+                    });
+            db.updateFileExternalMetadata(
+              fileId: a.fileId,
+              relPath: a.relPath,
+              size: a.size,
+              modifiedTime: a.modifiedTime,
+              md5: a.md5,
+            );
+            req.replyTo.send((id: req.id, result: null, error: null));
           case 'close':
             db.close();
             requests.close();

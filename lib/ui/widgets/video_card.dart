@@ -477,26 +477,43 @@ class _VideoGridCardState extends State<VideoGridCard> {
     _dragTriggered = false;
   }
 
-  TextSpan _buildHighlightedSpan({
-    required String text,
-    required List<String> terms,
-    required TextStyle baseStyle,
-    required DriveGlassPalette palette,
-  }) {
+  static final Map<String, RegExp> _highlightRegexCache = <String, RegExp>{};
+
+  static RegExp? _highlightRegexFor(List<String> terms) {
+    if (terms.isEmpty) return null;
+    final rawKey = terms.join('\u0000');
+    final cached = _highlightRegexCache[rawKey];
+    if (cached != null) return cached;
+
     final cleaned = terms
         .map((t) => t.trim())
         .where((t) => t.isNotEmpty)
         .toSet()
         .toList();
-    if (cleaned.isEmpty) {
-      return TextSpan(text: text, style: baseStyle);
-    }
+    if (cleaned.isEmpty) return null;
 
     cleaned.sort((a, b) => b.length.compareTo(a.length));
     final pattern = RegExp(
       cleaned.map(RegExp.escape).join('|'),
       caseSensitive: false,
     );
+    if (_highlightRegexCache.length >= 16) {
+      _highlightRegexCache.remove(_highlightRegexCache.keys.first);
+    }
+    _highlightRegexCache[rawKey] = pattern;
+    return pattern;
+  }
+
+  TextSpan _buildHighlightedSpan({
+    required String text,
+    required List<String> terms,
+    required TextStyle baseStyle,
+    required DriveGlassPalette palette,
+  }) {
+    final pattern = _highlightRegexFor(terms);
+    if (pattern == null) {
+      return TextSpan(text: text, style: baseStyle);
+    }
     final matches = pattern.allMatches(text);
     if (matches.isEmpty) {
       return TextSpan(text: text, style: baseStyle);

@@ -12,7 +12,7 @@ import 'package:drive_glass/data/bulk_rename_engine.dart';
 import 'package:drive_glass/data/drive_library_service_impl.dart';
 import 'package:drive_glass/data/drive_write_client.dart';
 import 'package:drive_glass/data/library_database.dart';
-import 'package:drive_glass/data/smart_folder_rules.dart';
+import 'package:drive_glass/core/models/smart_folder_rules.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 
