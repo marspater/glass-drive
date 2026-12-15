@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/network_path.dart';
 import 'package:drive_glass/data/network_watch.dart';
-import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/core/platform/rclone_rc_client.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/rclone_config.dart';
 import 'package:drive_glass/data/transfer_runner.dart';

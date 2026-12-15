@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../../core/models/drive_models.dart';
-import '../../data/smart_folder_rules.dart';
+import '../../core/models/smart_folder_rules.dart';
 import '../utils/formatters.dart';
 
 /// Pure, immutable data model for a single browser tab.
@@ -233,7 +233,6 @@ FileQuery videoQueryFromJson(Map<String, dynamic> json) {
       }
     }
   }
-  final rawLimit = json['limit'];
   final rawOffset = json['offset'];
   return FileQuery(
     scope: scope,
@@ -244,7 +243,7 @@ FileQuery videoQueryFromJson(Map<String, dynamic> json) {
     sort: VideoSort.fromApiKey(json['sort'] as String?),
     foldersFirst: (json['foldersFirst'] as bool?) ?? true,
     smartFolderId: (json['smartFolderId'] as num?)?.toInt(),
-    limit: rawLimit is num ? rawLimit.toInt().clamp(1, 5000) : 5000,
+    // Saved tabs do not restore legacy `limit` values (e.g. the old 5,000 cap).
     offset: rawOffset is num ? mathMaxZero(rawOffset.toInt()) : 0,
   );
 }

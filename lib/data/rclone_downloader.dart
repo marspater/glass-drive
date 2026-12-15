@@ -276,12 +276,13 @@ class RcloneDownloader {
         }
       }
 
+      // A malformed byte must not fail a transfer that exited 0.
       stdoutSub = proc.stdout
-          .transform(utf8.decoder)
+          .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
           .listen(handleLine);
       stderrSub = proc.stderr
-          .transform(utf8.decoder)
+          .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
           .listen(handleLine);
       // Taken now: a pipe that closes before the process exits would be

@@ -681,8 +681,9 @@ private func playerTestFile(_ name: String) -> URL {
     expectDrop(finder, [.option, .command], intent: .copy, appKit: .copy)
     expectDrop([.generic], [], intent: .copy, appKit: .generic)
 
-    // Only a Command-drag moves, and AppKit still hears a harmless operation.
-    expectDrop(finder, [.command], intent: .move, appKit: .copy)
+    // Only a Command-drag moves, and AppKit still hears a harmless operation
+    // (preferring `.generic` over `.copy` so no `+` copy badge appears).
+    expectDrop(finder, [.command], intent: .move, appKit: .generic)
     expectDrop([.generic], [.command], intent: .move, appKit: .generic)
     expectDrop([.copy, .move], [.command], intent: .move, appKit: .copy)
 
@@ -1174,22 +1175,20 @@ private func playerTestFile(_ name: String) -> URL {
       // The queued open is never awaited here; its result is not checked.
     }
     try? await Task.sleep(nanoseconds: 200_000_000)
-    lock.lock()
-    #expect(calls == ["a.mp4"])
-    let release = firstCompletion
-    lock.unlock()
+    let release = lock.withLock {
+      #expect(calls == ["a.mp4"])
+      return firstCompletion
+    }
     release?(true)
     let deadline = Date().addingTimeInterval(3)
     while Date() < deadline {
-      lock.lock()
-      let n = calls.count
-      lock.unlock()
+      let n = lock.withLock { calls.count }
       if n >= 2 { break }
       try? await Task.sleep(nanoseconds: 20_000_000)
     }
-    lock.lock()
-    #expect(calls == ["a.mp4", "b.mp4"])
-    lock.unlock()
+    lock.withLock {
+      #expect(calls == ["a.mp4", "b.mp4"])
+    }
     coordinator.dispose()
   }
 
@@ -1221,10 +1220,73 @@ private func playerTestFile(_ name: String) -> URL {
       coordinator.enqueue(fileURL: playerTestFile("b.mp4"), appURL: iinaURL) { continuation.resume(returning: $0) }
     }
     #expect(second)
-    lock.lock()
-    #expect(calls == ["a.mp4", "b.mp4"])
-    lock.unlock()
+    lock.withLock {
+      #expect(calls == ["a.mp4", "b.mp4"])
+    }
     coordinator.dispose()
+  }
+
+  @MainActor
+  @Test func glassSurfaceFactoryConfiguresLiquidGlassAndPassthroughOnMacOS27() throws {
+    let factory = DriveGlassSurfaceFactory()
+    for variant in ["sidebar", "toolbar", "hud", "popover"] {
+      let view = factory.create(
+        withViewIdentifier: 1,
+        arguments: [
+          "variant": variant,
+          "cornerRadius": 16.0,
+          "brightness": "dark",
+        ]
+      )
+      let passthrough = try #require(view as? PassthroughGlassContainerView)
+      #expect(passthrough.hitTest(NSPoint(x: 10, y: 10)) == nil)
+
+      if #available(macOS 26.0, *) {
+        let container = try #require(passthrough.subviews.first as? NSGlassEffectContainerView)
+        let glassView = try #require(container.contentView as? NSGlassEffectView)
+        #expect(glassView.cornerRadius == 16.0)
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+          #expect(!glassView.effectIsInteractive)
+        }
+        #endif
+      }
+    }
+  }
+
+  private static let quickLookPathA = "/tmp/a.jpg"
+  private static let quickLookPathB = "/tmp/b.jpg"
+  private static let quickLookPathC = "/tmp/c.jpg"
+  private static let quickLookMissingPath = "/tmp/missing.jpg"
+
+  private func quickLookSelection(
+    _ paths: [String],
+    initialIndex: Int,
+    fileExists: (String) -> Bool = { _ in true }
+  ) -> (urls: [URL], initialIndex: Int) {
+    HostBridgePlugin.resolveQuickLookSelection(
+      filePaths: paths,
+      initialIndex: initialIndex,
+      fileExists: fileExists
+    )
+  }
+
+  @Test func quickLookSelectionPreservesExactIndexWhenDuplicatePathsExist() {
+    let paths = [Self.quickLookPathA, Self.quickLookPathB, Self.quickLookPathA]
+    let first = quickLookSelection(paths, initialIndex: 0)
+    #expect(first.urls.map(\.path) == paths)
+    #expect(first.initialIndex == 0)
+
+    let second = quickLookSelection(paths, initialIndex: 2)
+    #expect(second.initialIndex == 2)
+
+    let missingTarget = quickLookSelection(
+      [Self.quickLookMissingPath, Self.quickLookPathB, Self.quickLookPathC],
+      initialIndex: 0,
+      fileExists: { $0 != Self.quickLookMissingPath }
+    )
+    #expect(missingTarget.urls.map(\.path) == [Self.quickLookPathB, Self.quickLookPathC])
+    #expect(missingTarget.initialIndex == 0)
   }
 }
 

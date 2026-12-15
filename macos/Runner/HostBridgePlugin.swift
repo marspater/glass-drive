@@ -1625,26 +1625,40 @@ final class HostBridgePlugin: NSObject {
     return payload
   }
 
+  static func resolveQuickLookSelection(
+    filePaths: [String],
+    initialIndex: Int,
+    fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+  ) -> (urls: [URL], initialIndex: Int) {
+    var existingURLs: [URL] = []
+    var resolvedInitialIndex = 0
+    var matchedTarget = false
+
+    for (index, path) in filePaths.enumerated() where !path.isEmpty && fileExists(path) {
+      if index == initialIndex {
+        resolvedInitialIndex = existingURLs.count
+        matchedTarget = true
+      }
+      existingURLs.append(URL(fileURLWithPath: path))
+    }
+    if !matchedTarget, !existingURLs.isEmpty {
+      resolvedInitialIndex = min(max(0, initialIndex), existingURLs.count - 1)
+    }
+    return (existingURLs, resolvedInitialIndex)
+  }
+
   private func presentQuickLook(
     filePaths: [String],
     initialIndex: Int,
     result: @escaping FlutterResult
   ) {
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      let fm = FileManager.default
-      var existingURLs: [URL] = []
-      var resolvedInitialIndex = 0
-      let targetPath = filePaths.indices.contains(initialIndex) ? filePaths[initialIndex] : nil
-
-      for path in filePaths where !path.isEmpty && fm.fileExists(atPath: path) {
-        if path == targetPath {
-          resolvedInitialIndex = existingURLs.count
-        }
-        existingURLs.append(URL(fileURLWithPath: path))
-      }
-      if targetPath == nil, !existingURLs.isEmpty {
-        resolvedInitialIndex = min(max(0, initialIndex), existingURLs.count - 1)
-      }
+      let selection = Self.resolveQuickLookSelection(
+        filePaths: filePaths,
+        initialIndex: initialIndex
+      )
+      let existingURLs = selection.urls
+      let resolvedInitialIndex = selection.initialIndex
       DispatchQueue.main.async {
         guard let self = self, !existingURLs.isEmpty else {
           result(nil)

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:drive_glass/core/models/drive_models.dart';
-import 'package:drive_glass/data/smart_folder_rules.dart';
+import 'package:drive_glass/core/models/smart_folder_rules.dart';
 import 'package:drive_glass/ui/drive_glass_app.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
 

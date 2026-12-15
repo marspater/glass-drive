@@ -478,34 +478,7 @@ class CleanupAssistant {
       ''',
       [limit],
     );
-    return <DriveFile>[
-      for (final r in rows)
-        DriveFile(
-          id: r['id'] as String,
-          name: r['name'] as String,
-          parentId: r['parent_id'] as String?,
-          relPath: (r['rel_path'] as String?) ?? '',
-          inMyDrive: ((r['in_my_drive'] as int?) ?? 0) == 1,
-          mimeType: (r['mime_type'] as String?) ?? '',
-          size: (r['size'] as int?) ?? 0,
-          modifiedTime: (r['modified_time'] as String?) ?? '',
-          durationMs: (r['duration_ms'] as int?) ?? 0,
-          width: (r['width'] as int?) ?? 0,
-          height: (r['height'] as int?) ?? 0,
-          thumbStatus: (r['thumb_status'] as String?) ?? 'pending',
-          lastOpened: (r['last_opened'] as int?) ?? 0,
-          createdTime: r['created_time'] as String?,
-          starred: ((r['starred'] as int?) ?? 0) == 1,
-          md5: r['md5'] as String?,
-          sha1: r['sha1'] as String?,
-          sha256: r['sha256'] as String?,
-          ownerEmail: r['owner_email'] as String?,
-          shared: ((r['shared'] as int?) ?? 0) == 1,
-          driveId: r['drive_id'] as String?,
-          thumbScore: (r['thumb_score'] as num?)?.toDouble(),
-          phash: r['phash'] as int?,
-        ),
-    ];
+    return <DriveFile>[for (final r in rows) driveFileFromRow(r)];
   }
 
   /// Live upload temporaries recorded by the sync. They are deliberately not

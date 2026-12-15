@@ -9,7 +9,7 @@ import '../../core/tasks/task_models.dart';
 import '../../data/bulk_rename_engine.dart';
 import '../../data/drive_api_client.dart' show DrivePermission;
 import '../../data/file_operations_service.dart';
-import '../../data/smart_folder_rules.dart';
+import '../../core/models/smart_folder_rules.dart';
 import '../../data/task_centre.dart';
 import '../../data/transfer_runner.dart';
 import '../../data/upload_service.dart';

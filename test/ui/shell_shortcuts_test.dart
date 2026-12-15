@@ -4,7 +4,7 @@ import 'package:drive_glass/ui/commands/command_registry.dart';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/host_platform_bridge.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
-import 'package:drive_glass/data/smart_folder_rules.dart';
+import 'package:drive_glass/core/models/smart_folder_rules.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
@@ -448,6 +448,26 @@ void main() {
     final toast = order.indexOf(tester.renderObject(find.text('Apply failed')));
     expect(scrim, isNonNegative);
     expect(toast, greaterThan(scrim));
+    expect(c.settingsOpen, isTrue);
+  });
+
+  testWidgets('F-08: toast action is clickable while a modal is open', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.toggleSettings();
+    await tester.pumpAndSettle();
+    var ran = false;
+    c.showToast(
+      'Moved to Trash',
+      actionLabel: 'Undo',
+      onAction: () => ran = true,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(ran, isTrue);
+    expect(find.text('Moved to Trash'), findsNothing);
     expect(c.settingsOpen, isTrue);
   });
 

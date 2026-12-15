@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 
 import 'package:drive_glass/core/models/drive_models.dart';
-import 'package:drive_glass/data/smart_folder_rules.dart';
+import 'package:drive_glass/core/models/smart_folder_rules.dart';
 import 'package:drive_glass/ui/state/tab_state.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/data/bulk_rename_engine.dart';

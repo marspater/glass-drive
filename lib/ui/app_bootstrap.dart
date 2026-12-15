@@ -44,6 +44,7 @@ FileServices buildFileServices({
   required GalleryController controller,
   required Future<bool> Function() kickSync,
   RcloneRcClient? rc,
+  String? dbPath,
 }) {
   final c = controller;
   final ops = FileOperationsService(
@@ -60,6 +61,7 @@ FileServices buildFileServices({
   );
   final uploads = UploadService(
     db: db,
+    dbPath: dbPath,
     tasks: tasks,
     settings: () => c.backendSettings,
     // Replace uploads only once Drive has the old item in the Trash.
@@ -305,6 +307,7 @@ class AppBootstrap {
               lib.driveApiClient = drive;
               return buildFileServices(
                 db: taskDb!,
+                dbPath: _defaultLibraryDbPath(),
                 drive: drive,
                 tasks: taskCentre,
                 runner: opRunner,

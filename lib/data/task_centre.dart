@@ -46,6 +46,10 @@ class TaskCentre extends ChangeNotifier {
   static const scrollSettle = Duration(milliseconds: 250);
   static const scrollHoldMax = Duration(seconds: 10);
 
+  /// Coalescing window for [TaskContext.progress] notifications. State changes
+  /// still notify immediately.
+  static const progressCoalesce = Duration(milliseconds: 100);
+
   /// How long a stopped run waits for its runner's cancel before it settles
   /// anyway. Above two rc requests (`job/status`, `job/stop`) at the client's
   /// 5 s timeout.
@@ -88,6 +92,7 @@ class TaskCentre extends ChangeNotifier {
   void Function()? onNetworkError;
   Timer? _wakeTimer;
   Timer? _scrollTimer;
+  Timer? _progressTimer;
   var _disposed = false;
   var _pumping = false;
   var _repump = false;
@@ -114,6 +119,7 @@ class TaskCentre extends ChangeNotifier {
     if (store == null) return;
     store.prune(_now());
     for (final t in store.loadLive()) {
+      if (_disposed) return;
       if (_all.containsKey(t.id)) continue;
       _seq[t.id] = _nextSeq++;
       _all[t.id] = t;
@@ -128,6 +134,8 @@ class TaskCentre extends ChangeNotifier {
           break; // paused stays paused
       }
     }
+    // Cleaned up while a runner was still answering its reattach.
+    if (_disposed) return;
     _changed();
     _pump();
   }
@@ -393,6 +401,8 @@ class TaskCentre extends ChangeNotifier {
     _disposed = true;
     _wakeTimer?.cancel();
     _scrollTimer?.cancel();
+    _progressTimer?.cancel();
+    _progressTimer = null;
     for (final run in _runs.values) {
       run.deadline?.cancel();
     }
@@ -671,6 +681,10 @@ class TaskCentre extends ChangeNotifier {
       );
       s = TaskState.paused;
     }
+    if (_disposed) return;
+    // Cancelled, cleared or re-enqueued while the runner answered: its answer
+    // is about a task that is no longer this one, so nothing may launch.
+    if (!identical(_all[t.id], t) || t.state.isTerminal) return;
     switch (s) {
       case TaskState.running:
         _launch(t, runner!); // resumes polling; not a new attempt
@@ -715,10 +729,24 @@ class TaskCentre extends ChangeNotifier {
     }
   }
 
+  void _progressChanged() {
+    if (_disposed) return;
+    if (_batchDepth > 0) {
+      _batchDirty = true;
+      return;
+    }
+    _progressTimer ??= _timer(progressCoalesce, () {
+      _progressTimer = null;
+      _changed();
+    });
+  }
+
   void _changed() {
     if (_batchDepth > 0) {
       _batchDirty = true;
     } else if (!_disposed) {
+      _progressTimer?.cancel();
+      _progressTimer = null;
       notifyListeners();
     }
   }
@@ -763,8 +791,9 @@ class _Context implements TaskContext {
   @override
   void progress(double fraction) {
     if (_forgotten) return;
+    if (_t.progress == fraction) return;
     _t.progress = fraction;
-    _centre._changed();
+    _centre._progressChanged();
   }
 
   @override

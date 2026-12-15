@@ -400,11 +400,21 @@ class FileOperationsService extends ChangeNotifier {
   /// Ids with unsettled ops ("Saving…").
   Set<String> get pendingIds => Set.unmodifiable(_latest.keys);
 
+  var _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     _tasks.removeListener(_onTasks);
     _recoveryTimer?.cancel();
     super.dispose();
+  }
+
+  /// Refreshes the UI unless the service is gone: async continuations and the
+  /// recovery timer can land after it.
+  void _notify() {
+    if (_disposed) return;
+    notifyListeners();
   }
 
   // ---- actions ----
@@ -564,12 +574,16 @@ class FileOperationsService extends ChangeNotifier {
           ),
         );
         if (plan == null) return _cancelled(items.length);
+        // The prompt let the destination be trashed, or its New Folder
+        // reverted: nothing may be committed into a folder that is gone.
+        _checkFolder(destFolderId);
         return _commit(
           'Move',
           plan.intents,
           applied: plan.applied,
           skipped: items.length - plan.applied,
           requireCreated: plan.unmadeTargets,
+          requireFolder: destFolderId,
         );
       },
     );
@@ -898,7 +912,7 @@ class FileOperationsService extends ChangeNotifier {
     if (from.isEmpty) return false;
     final e = from.removeLast();
     final older = {for (final x in from) x.batchId};
-    notifyListeners();
+    _notify();
     // Keeps the entry so the user can retry, below any newer one.
     final redoEpoch = _redoEpoch;
     void putBack() {
@@ -907,14 +921,14 @@ class FileOperationsService extends ChangeNotifier {
       // Entries not in `older` were pushed since: e goes below the first.
       final at = from.indexWhere((x) => !older.contains(x.batchId));
       from.insert(at < 0 ? from.length : at, e);
-      notifyListeners();
+      _notify();
     }
 
     // Kept, still owed, below the newer entries that touch its items.
     void holdBack() {
       final at = from.indexWhere((x) => x.ids.any(e.ids.contains));
       from.insert(at < 0 ? from.length : at, e);
-      notifyListeners();
+      _notify();
     }
 
     final b = _Batch('undo:${e.batchId}', e.ids, e.label);
@@ -958,7 +972,7 @@ class FileOperationsService extends ChangeNotifier {
         if (ok) return;
         if (!_journal.canUndoBatch(b.id)) {
           to.removeWhere((x) => x.batchId == b.id);
-          notifyListeners(); // putBack may return before notifying
+          _notify(); // putBack may return before notifying
         }
         putBack();
       }),
@@ -983,8 +997,10 @@ class FileOperationsService extends ChangeNotifier {
   /// before the first sync. When the probe fails (offline, signed out) it
   /// returns and retries after 30 s, 1, 2 … 15 min; it is safe to call
   /// again, for instance when a sync finishes.
-  Future<void> recoverAtLaunch() =>
-      _recovering ??= _recover().whenComplete(() => _recovering = null);
+  Future<void> recoverAtLaunch() {
+    if (_disposed) return Future<void>.value();
+    return _recovering ??= _recover().whenComplete(() => _recovering = null);
+  }
 
   /// Blocks the ids of unfinished ops until recovery settles them, while
   /// loading complete journal batches (including already-settled ops) so
@@ -1037,7 +1053,7 @@ class FileOperationsService extends ChangeNotifier {
   }
 
   Future<void> _recover() async {
-    if (_recovered) return;
+    if (_recovered || _disposed) return;
     _recoveryTimer?.cancel();
     final RecoveryReport report;
     try {
@@ -1052,9 +1068,13 @@ class FileOperationsService extends ChangeNotifier {
         e,
         st,
       );
+      // Nothing may be scheduled once the service is gone.
+      if (_disposed) return;
       _recoveryTimer = _timer(delay, () => unawaited(recoverAtLaunch()));
       return;
     }
+    // The await let the service be disposed: stop before touching anything.
+    if (_disposed) return;
     _recovered = true;
     for (final id in report.completed) {
       _flagFolder(_journal.get(id));
@@ -1457,10 +1477,6 @@ class FileOperationsService extends ChangeNotifier {
     final gone = _foldersWithin(placed)
         .where((folder) => _find(folder) == null)
         .toSet();
-    // ignore: avoid_print
-    print(
-      'DBG within=${_foldersWithin(placed)} gone=$gone ids=${placed.unmadeIds}',
-    );
     final answers = <String, ConflictResolution>{...placed.answers};
     for (final folder in gone) {
       final id = placed.unmadeIds[folder];
@@ -1760,8 +1776,12 @@ class FileOperationsService extends ChangeNotifier {
     bool undoable = true,
     String? joins,
     Set<String> requireCreated = const {},
+    String? requireFolder,
   }) async {
     if (intents.isEmpty) return _cancelled(skipped);
+    // A prompt answered after dispose must settle the caller, not claim a
+    // batch the closed centre can never run.
+    if (_disposed) return _cancelled(skipped);
     // A folder the dialog merged into while Drive did not have it yet: the
     // wait above saw it settle, so check it exists before recording against it.
     final unmade = {..._unmadeTargets(intents), ...requireCreated};
@@ -1771,8 +1791,11 @@ class FileOperationsService extends ChangeNotifier {
       ...unmade,
     }, label);
     await _claim(b);
-    // Drive refused one meanwhile: it is gone, so nothing may go in it.
-    if (unmade.any((f) => _find(f) == null)) {
+    // Drive refused one meanwhile: it is gone, so nothing may go in it, and a
+    // held prompt may have let the destination itself be trashed.
+    final destTrashed =
+        requireFolder != null && !_folderAvailable(requireFolder);
+    if (unmade.any((f) => _find(f) == null) || destTrashed) {
       _settle(b, false);
       throw const FileOpException('That folder is no longer available.');
     }
@@ -1841,7 +1864,7 @@ class FileOperationsService extends ChangeNotifier {
       _onIndexChanged();
       stacks();
       _enqueue(b, b.opIds);
-      notifyListeners();
+      _notify();
     }
   }
 
@@ -1865,7 +1888,7 @@ class FileOperationsService extends ChangeNotifier {
     for (final id in b.ids) {
       _latest[id] = b;
     }
-    notifyListeners();
+    _notify();
   }
 
   /// Each folder [intents] put items in that Drive does not have yet.
@@ -1899,7 +1922,7 @@ class FileOperationsService extends ChangeNotifier {
     if (b.done.isCompleted) return;
     b.done.complete(ok);
     _latest.removeWhere((_, v) => v == b);
-    notifyListeners();
+    _notify();
   }
 
   String _newBatchId() =>
@@ -2319,11 +2342,16 @@ class FileOperationsService extends ChangeNotifier {
               .firstOrNull?['value']
           as String?;
 
+  /// Whether [id] is My Drive's root or an untrashed indexed folder.
+  bool _folderAvailable(String id) {
+    if (id == _rootId()) return true;
+    final r = _db.select('SELECT trashed FROM folders WHERE id = ?', [id]);
+    return r.isNotEmpty && r.single['trashed'] != 1;
+  }
+
   /// Throws unless [id] is My Drive's root or an untrashed indexed folder.
   void _checkFolder(String id) {
-    if (id == _rootId()) return;
-    final r = _db.select('SELECT trashed FROM folders WHERE id = ?', [id]);
-    if (r.isEmpty || r.single['trashed'] == 1) {
+    if (!_folderAvailable(id)) {
       throw const FileOpException('That folder is no longer available.');
     }
   }

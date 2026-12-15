@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
@@ -110,6 +111,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   bool _disposed = false;
   Isolate? _activeSyncIsolate;
   Timer? _pollTimer;
+  bool _pollChecking = false;
   bool _hasChangesToken = false;
   int _quietFailures = 0;
   int _pollsToSkip = 0;
@@ -211,15 +213,73 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   @override
   String get mountDirPath => _mountDirPath;
 
-  Future<LibraryDbWorker> _ensureDbWorker() {
+  /// Spawns a DB worker. Replaceable in tests to make an attempt fail.
+  @visibleForTesting
+  static Future<LibraryDbWorker> Function({
+    required String dbPath,
+    required String thumbsDirPath,
+  })?
+  debugSpawn;
+
+  Future<LibraryDbWorker> _ensureDbWorker() async {
     if (_disposed) {
       throw StateError('DriveLibraryServiceImpl is disposed');
     }
-    return _dbWorkerFuture ??= LibraryDbWorker.spawn(
-      dbPath: _dbPath,
-      thumbsDirPath: _thumbsDirPath,
-    );
+    while (true) {
+      final existing = _dbWorkerFuture;
+      if (existing != null) {
+        try {
+          final worker = await existing;
+          if (_disposed) {
+            throw StateError('DriveLibraryServiceImpl is disposed');
+          }
+          if (!worker.isClosed) {
+            return worker;
+          }
+          if (identical(_dbWorkerFuture, existing)) {
+            _dbWorkerFuture = null;
+          }
+        } catch (_) {
+          if (identical(_dbWorkerFuture, existing)) {
+            _dbWorkerFuture = null;
+          }
+          rethrow;
+        }
+        // A peer that awaited the same dead worker may have already stored a
+        // replacement; re-read the cache rather than spawning a second worker
+        // that nothing closes.
+        continue;
+      }
+      if (_disposed) {
+        throw StateError('DriveLibraryServiceImpl is disposed');
+      }
+      final spawn = debugSpawn;
+      final spawned = spawn == null
+          ? LibraryDbWorker.spawn(
+              dbPath: _dbPath,
+              thumbsDirPath: _thumbsDirPath,
+            )
+          : spawn(dbPath: _dbPath, thumbsDirPath: _thumbsDirPath);
+      _dbWorkerFuture = spawned;
+      try {
+        final worker = await spawned;
+        if (_disposed) {
+          await worker.close();
+          throw StateError('DriveLibraryServiceImpl is disposed');
+        }
+        return worker;
+      } catch (_) {
+        if (identical(_dbWorkerFuture, spawned)) {
+          _dbWorkerFuture = null;
+        }
+        rethrow;
+      }
+    }
   }
+
+  /// Exposes the active DB worker so tests can simulate worker exit/respawn.
+  @visibleForTesting
+  Future<LibraryDbWorker> debugEnsureDbWorker() => _ensureDbWorker();
 
   @override
   Future<void> initialize() async {
@@ -244,11 +304,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       // The first apply is launch-time settings, not a switch.
       if (_settingsApplied) {
         driveApiClient = null;
-        withSqliteBusyRetry(
-          () => _db.database.execute('DELETE FROM meta WHERE key = ?', [
-            driveQuotaMetaKey,
-          ]),
-        );
+        if (!_disposed) {
+          // Readers must see no quota from the old remote at once: the
+          // worker's delete is async, the invalidation is not.
+          driveQuotaCacheClears++;
+          _quotaClear = _clearCachedQuota();
+        }
       }
     }
     _settingsApplied = true;
@@ -259,6 +320,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   DriveWriteClient _getOrCreateWriteClient() {
+    if (_disposed) {
+      throw StateError('DriveLibraryServiceImpl is disposed');
+    }
     final injected = _injectedWriteClient;
     if (injected != null) return injected;
     return _ownedWriteClient ??= DriveWriteClient.fromRcloneConfig(
@@ -283,17 +347,20 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   @override
   Future<LibraryStats> getLibraryStats() async {
-    final dir = _thumbsDirPath;
-    final scan = await Isolate.run(() => scanThumbsDir(dir));
-    return _db.getLibraryStats(thumbScan: scan);
+    final worker = await _ensureDbWorker();
+    return worker.getLibraryStats();
   }
 
   @override
-  Future<DriveFile?> getFile(String fileId) async => _db.findFileById(fileId);
+  Future<DriveFile?> getFile(String fileId) async {
+    final worker = await _ensureDbWorker();
+    return worker.findFileById(fileId);
+  }
 
   @override
   Future<void> markFileOpened(String videoId) async {
-    _db.markFileOpened(videoId);
+    final worker = await _ensureDbWorker();
+    await worker.markFileOpened(videoId);
   }
 
   @override
@@ -321,7 +388,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     _syncRunning = true;
     // Polls start with the first sync, so a session that never syncs
     // (auto-sync off, benchmarks) never polls Drive.
-    _pollTimer ??= Timer.periodic(const Duration(seconds: 60), (_) => _poll());
+    _pollTimer ??= Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => unawaited(_poll()),
+    );
 
     _emitSyncStatus(
       SyncStatus(
@@ -337,14 +407,32 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   /// Quiet changes-feed check, once a full sync has stored a changes token.
-  void _poll() {
-    if (_disposed || _syncRunning) return;
+  Future<void> _poll() async {
+    if (_disposed || _syncRunning || _pollChecking) return;
     if (_pollsToSkip > 0) {
       _pollsToSkip--;
       return;
     }
-    _hasChangesToken = _hasChangesToken || hasChangesToken(_dbPath);
-    if (_hasChangesToken) unawaited(startSync(quiet: true));
+    _pollChecking = true;
+    try {
+      if (!_hasChangesToken) {
+        final worker = await _ensureDbWorker();
+        _hasChangesToken = await worker.hasChangesToken();
+      }
+      if (!_disposed && !_syncRunning && _hasChangesToken) {
+        await startSync(quiet: true);
+      }
+    } on Object catch (e) {
+      if (!_disposed) {
+        AppLogger.instance.warn(
+          'DriveLibraryService',
+          'Background poll check failed',
+          e,
+        );
+      }
+    } finally {
+      _pollChecking = false;
+    }
   }
 
   Future<void> _runSync({
@@ -443,25 +531,32 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   @override
   Future<List<String>> getRecentSearches() async {
-    return _db.getRecentSearches();
+    final worker = await _ensureDbWorker();
+    return worker.getRecentSearches();
   }
 
   @override
   Future<void> saveRecentSearch(String query) async {
-    _db.saveRecentSearch(query);
+    final worker = await _ensureDbWorker();
+    await worker.saveRecentSearch(query);
   }
 
   @override
   Future<void> clearRecentSearches() async {
-    _db.clearRecentSearches();
+    final worker = await _ensureDbWorker();
+    await worker.clearRecentSearches();
   }
 
   @override
-  Future<Map<String, Object?>> getViewPrefs() async => _db.getViewPrefs();
+  Future<Map<String, Object?>> getViewPrefs() async {
+    final worker = await _ensureDbWorker();
+    return worker.getViewPrefs();
+  }
 
   @override
   Future<void> saveViewPrefs(Map<String, Object?> prefs) async {
-    _db.saveViewPrefs(prefs);
+    final worker = await _ensureDbWorker();
+    await worker.saveViewPrefs(prefs);
   }
 
   TaskCentre _requireTaskCentre() {
@@ -572,12 +667,13 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     bool force = false,
   }) async {
     final centre = _requireTaskCentre();
+    final worker = await _ensureDbWorker();
     if (fileIds == null &&
-        _db.getMeta('thumb_score_version') != thumbScoreVersion) {
-      _db.clearThumbnailScores();
-      _db.setMeta('thumb_score_version', thumbScoreVersion);
+        await worker.getMeta('thumb_score_version') != thumbScoreVersion) {
+      await worker.clearThumbnailScores();
+      await worker.setMeta('thumb_score_version', thumbScoreVersion);
     }
-    final ids = fileIds ?? _db.getUnscoredThumbnailIds();
+    final ids = fileIds ?? await worker.getUnscoredThumbnailIds();
     if (ids.isEmpty) return const <TaskRecord>[];
     final tasks = <TaskRecord>[];
     centre.batch(() {
@@ -652,28 +748,45 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
   @override
   Future<DriveStorageQuota?> getDriveQuota({bool forceRefresh = false}) async {
-    final analytics = StorageAnalyticsService(_db.database);
-    final cached = analytics.getCachedQuota();
+    final clearing = _quotaClear;
+    if (clearing != null) await clearing;
+    final worker = await _ensureDbWorker();
+    final raw = await worker.getMeta(driveQuotaMetaKey);
+    final cached = _parseCachedQuota(raw);
     if (!forceRefresh && cached != null) {
       return cached;
     }
 
     var client = driveApiClient;
-    if (client == null && File(_rcloneConfPath).existsSync()) {
-      client = _ownedDriveApiClient = driveApiClient = DriveApiClient(
-        tokens: GoogleTokenManager(
-          rcloneConfPath: _rcloneConfPath,
-          remoteName: _remoteName,
-        ),
-        gate: rateGate,
-        client: _httpClient,
-      );
+    if (client == null) {
+      final confPath = _rcloneConfPath;
+      final confExists = await File(confPath).exists();
+      if (_disposed) return cached;
+      // Another call may have installed a client while this awaited, and the
+      // account may have changed: reuse theirs, and only build for this config.
+      client = driveApiClient;
+      if (client == null && confExists && confPath == _rcloneConfPath) {
+        client = _ownedDriveApiClient = driveApiClient = DriveApiClient(
+          tokens: GoogleTokenManager(
+            rcloneConfPath: confPath,
+            remoteName: _remoteName,
+          ),
+          gate: rateGate,
+          client: _httpClient,
+        );
+      }
     }
     if (client == null) return cached;
 
     try {
       final fresh = await client.getStorageQuota();
-      analytics.saveCachedQuota(fresh);
+      if (!_disposed) {
+        final activeWorker = await _ensureDbWorker();
+        await activeWorker.setMeta(
+          driveQuotaMetaKey,
+          jsonEncode(fresh.toJson()),
+        );
+      }
       return fresh;
     } on Object catch (e) {
       AppLogger.instance.warn(
@@ -681,6 +794,46 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         'Failed to refresh Drive quota: $e',
       );
       return cached;
+    }
+  }
+
+  /// Set when a remote switch drops the cached quota. Reads await it, so a
+  /// stale quota is never served while the worker write is still in flight.
+  Future<void>? _quotaClear;
+
+  Future<void> _clearCachedQuota() async {
+    try {
+      final worker = await _ensureDbWorker();
+      await worker.deleteMeta(driveQuotaMetaKey);
+    } on Object catch (e) {
+      AppLogger.instance.warn(
+        'DriveLibraryService',
+        'Could not clear the cached Drive quota',
+        e,
+      );
+    } finally {
+      // The last clear to land re-opens the cache; an earlier one must not.
+      driveQuotaCacheClears--;
+    }
+  }
+
+  static DriveStorageQuota? _parseCachedQuota(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return switch (jsonDecode(raw)) {
+        final Map<String, dynamic> m => DriveStorageQuota.fromJson(m),
+        final Map<Object?, Object?> m => DriveStorageQuota.fromJson(
+          m.cast<String, dynamic>(),
+        ),
+        _ => null,
+      };
+    } on Object catch (e) {
+      // The payload never reaches the log: only what went wrong.
+      AppLogger.instance.warn(
+        'DriveLibraryService',
+        'Ignoring unreadable cached Drive quota (${e.runtimeType})',
+      );
+      return null;
     }
   }
 
@@ -704,6 +857,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     return Isolate.run(() {
       final db = openLibraryDatabase(path);
       try {
+        // A thumbnails dir can exist before anything migrated this file.
+        ensureLibrarySchema(db);
         return CleanupAssistant(db, thumbsDirPath: thumbs).buildReport(
           vfsCacheBytes: vfsCacheBytes ?? 0,
           topInformationalLimit: topInformationalLimit,
@@ -715,44 +870,71 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
-  Future<int> clearThumbnailCache({bool orphanedOnly = false}) async =>
-      CleanupAssistant(
-        _db.database,
-        thumbsDirPath: _thumbsDirPath,
-      ).clearThumbnailCache(orphanedOnly: orphanedOnly);
+  Future<int> clearThumbnailCache({bool orphanedOnly = false}) {
+    final path = _dbPath;
+    final thumbs = _thumbsDirPath;
+    return Isolate.run(() async {
+      final db = openLibraryDatabase(path);
+      try {
+        ensureLibrarySchema(db);
+        return await CleanupAssistant(
+          db,
+          thumbsDirPath: thumbs,
+        ).clearThumbnailCache(orphanedOnly: orphanedOnly);
+      } finally {
+        db.close();
+      }
+    });
+  }
 
   @override
   Future<UiPreferences> getUiPreferences() async {
-    return _db.getUiPreferences();
+    final worker = await _ensureDbWorker();
+    return worker.getUiPreferences();
   }
 
   @override
   Future<void> saveUiPreferences(UiPreferences prefs) async {
-    _db.saveUiPreferences(prefs);
+    final worker = await _ensureDbWorker();
+    await worker.saveUiPreferences(prefs);
   }
 
   @override
   Future<void> setFileStarred(String fileId, bool starred) async {
-    final prev = _db.setFileStarred(fileId, starred);
+    final worker = await _ensureDbWorker();
+    final prev = await worker.setFileStarred(fileId, starred);
+    if (_disposed) {
+      throw StateError('DriveLibraryServiceImpl is disposed');
+    }
     try {
       await _getOrCreateWriteClient().setStarred(fileId, starred);
     } catch (_) {
-      if (prev != null) {
-        _db.setFileStarred(fileId, prev);
+      // Never reopen a worker after dispose: settle the rollback through the
+      // worker this call already holds, and only while the service is live.
+      if (prev != null && !_disposed) {
+        await worker.setFileStarred(fileId, prev);
       }
       rethrow;
     }
   }
 
   @override
-  Future<List<TagItem>> getAllTags() async => _db.getAllTags();
+  Future<List<TagItem>> getAllTags() async {
+    final worker = await _ensureDbWorker();
+    return worker.getAllTags();
+  }
 
   @override
-  Future<TagItem> createTag(String name, {String? color}) async =>
-      _db.createTag(name, color: color);
+  Future<TagItem> createTag(String name, {String? color}) async {
+    final worker = await _ensureDbWorker();
+    return worker.createTag(name, color: color);
+  }
 
   @override
-  Future<void> deleteTag(int id) async => _db.deleteTag(id);
+  Future<void> deleteTag(int id) async {
+    final worker = await _ensureDbWorker();
+    await worker.deleteTag(id);
+  }
 
   @override
   Future<void> setFilesTags(
@@ -760,12 +942,18 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     List<String> addTags = const <String>[],
     List<String> removeTags = const <String>[],
   }) async {
-    _db.setFilesTags(fileIds, addTags: addTags, removeTags: removeTags);
+    final worker = await _ensureDbWorker();
+    await worker.setFilesTags(
+      fileIds,
+      addTags: addTags,
+      removeTags: removeTags,
+    );
   }
 
   @override
   Future<void> setFilesRating(List<String> fileIds, int rating) async {
-    _db.setFilesRating(fileIds, rating);
+    final worker = await _ensureDbWorker();
+    await worker.setFilesRating(fileIds, rating);
   }
 
   @override
@@ -773,18 +961,27 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     List<String> fileIds,
     String? colorLabel,
   ) async {
-    _db.setFilesColorLabel(fileIds, colorLabel);
+    final worker = await _ensureDbWorker();
+    await worker.setFilesColorLabel(fileIds, colorLabel);
   }
 
   @override
-  Future<List<SmartFolder>> getSmartFolders() async => _db.getSmartFolders();
+  Future<List<SmartFolder>> getSmartFolders() async {
+    final worker = await _ensureDbWorker();
+    return worker.getSmartFolders();
+  }
 
   @override
-  Future<SmartFolder> saveSmartFolder(SmartFolder folder) async =>
-      _db.saveSmartFolder(folder);
+  Future<SmartFolder> saveSmartFolder(SmartFolder folder) async {
+    final worker = await _ensureDbWorker();
+    return worker.saveSmartFolder(folder);
+  }
 
   @override
-  Future<void> deleteSmartFolder(int id) async => _db.deleteSmartFolder(id);
+  Future<void> deleteSmartFolder(int id) async {
+    final worker = await _ensureDbWorker();
+    await worker.deleteSmartFolder(id);
+  }
 
   @override
   Map<String, Set<String>> siblingNamesExcluding(Set<String> ids) =>
@@ -797,9 +994,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     if (renames.isEmpty) {
       return const <({String fileId, String newName})>[];
     }
+    final worker = await _ensureDbWorker();
     final filesById = <String, DriveFile>{};
     for (final entry in renames) {
-      final f = _db.findFileById(entry.fileId);
+      final f = await worker.findFileById(entry.fileId);
       if (f == null) {
         throw BulkRenameException('File not found: ${entry.fileId}');
       }
@@ -822,8 +1020,11 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       if (current.name == entry.newName) continue;
       try {
         await writeClient.renameFile(entry.fileId, entry.newName);
-        _db.renameFileLocally(entry.fileId, entry.newName);
+        // Drive already holds the new name, so the undo has to exist before the
+        // local update can fail.
         inverse.add((fileId: entry.fileId, newName: current.name));
+        final renameWorker = await _ensureDbWorker();
+        await renameWorker.renameFileLocally(entry.fileId, entry.newName);
       } catch (e) {
         throw BulkRenameException(
           e.toString(),
@@ -836,11 +1037,15 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   @override
-  Future<String?> getTabsSessionJson() async => _db.getTabsSessionJson();
+  Future<String?> getTabsSessionJson() async {
+    final worker = await _ensureDbWorker();
+    return worker.getTabsSessionJson();
+  }
 
   @override
   Future<void> saveTabsSessionJson(String json) async {
-    _db.saveTabsSessionJson(json);
+    final worker = await _ensureDbWorker();
+    await worker.saveTabsSessionJson(json);
   }
 
   @override
@@ -878,7 +1083,8 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
     final modifiedExternally = sizeChanged || timeChanged || md5Changed;
     if (modifiedExternally) {
-      _db.updateFileExternalMetadata(
+      final worker = await _ensureDbWorker();
+      await worker.updateFileExternalMetadata(
         fileId: file.id,
         size: snap.size,
         modifiedTime: snap.modifiedUtc.toIso8601String(),
@@ -902,13 +1108,14 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     if (localPath.isEmpty) return null;
     final mountAbs = p.normalize(p.absolute(_mountDirPath));
     final targetAbs = p.normalize(p.absolute(localPath));
+    final worker = await _ensureDbWorker();
 
     String? relPathInMount;
     if (p.isWithin(mountAbs, targetAbs)) {
       relPathInMount = p
           .relative(targetAbs, from: mountAbs)
           .replaceAll('\\', '/');
-      final byPath = _db.findFileByRelPath(relPathInMount);
+      final byPath = await worker.findFileByRelPath(relPathInMount);
       if (byPath != null) {
         final snap = await Isolate.run(
           () => _probeLocalFile(targetAbs, computeMd5: false),
@@ -919,12 +1126,13 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
               indexedTime == null ||
               snap.modifiedUtc.difference(indexedTime).inSeconds.abs() > 2;
           if (snap.size != byPath.size || timeDiff) {
-            _db.updateFileExternalMetadata(
+            final updateWorker = await _ensureDbWorker();
+            await updateWorker.updateFileExternalMetadata(
               fileId: byPath.id,
               size: snap.size,
               modifiedTime: snap.modifiedUtc.toIso8601String(),
             );
-            return _db.findFileById(byPath.id) ?? byPath;
+            return await updateWorker.findFileById(byPath.id) ?? byPath;
           }
         }
         return byPath;
@@ -937,11 +1145,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     );
     if (snap == null) return null;
 
+    final lookupWorker = await _ensureDbWorker();
     DriveFile? match;
     if (snap.md5 != null && snap.md5!.isNotEmpty) {
-      match = _db.findFileByMd5(snap.md5!);
+      match = await lookupWorker.findFileByMd5(snap.md5!);
     }
-    match ??= _db.findFileByNameAndSizeOrModTime(
+    match ??= await lookupWorker.findFileByNameAndSizeOrModTime(
       p.basename(targetAbs),
       size: snap.size,
       modifiedTime: snap.modifiedUtc.toIso8601String(),
@@ -959,14 +1168,15 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       if (await Isolate.run(() => File(oldPath).existsSync())) return null;
     }
 
-    _db.updateFileExternalMetadata(
+    final saveWorker = await _ensureDbWorker();
+    await saveWorker.updateFileExternalMetadata(
       fileId: match.id,
       relPath: relPathInMount,
       size: snap.size,
       modifiedTime: snap.modifiedUtc.toIso8601String(),
       md5: snap.md5,
     );
-    return _db.findFileById(match.id) ?? match;
+    return await saveWorker.findFileById(match.id) ?? match;
   }
 
   @override

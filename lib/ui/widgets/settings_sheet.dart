@@ -1985,11 +1985,9 @@ class _ApplyBadge extends StatelessWidget {
   final DriveGlassPalette palette;
 
   @override
-  Widget build(BuildContext context) => Text(
-    live ? 'Live' : 'Remount',
-    style: GlassText.captionStrong(
-      color: live ? palette.statusGreen : palette.statusAmber,
-    ),
+  Widget build(BuildContext context) => GlassBadge(
+    label: live ? 'Live' : 'Remount',
+    color: live ? palette.statusGreen : palette.statusAmber,
   );
 }
 

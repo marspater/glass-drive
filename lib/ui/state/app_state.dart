@@ -23,8 +23,9 @@ import '../../data/drive_api_client.dart';
 import '../../data/file_operations_service.dart';
 import '../../data/operation_journal.dart' show OpExecutionError;
 import '../../data/network_watch.dart' show NetworkWatch;
-import '../../data/rclone_rc_client.dart' show RcException, RcloneRcClient;
-import '../../data/smart_folder_rules.dart';
+import '../../core/platform/rclone_rc_client.dart'
+    show RcException, RcloneRcClient;
+import '../../core/models/smart_folder_rules.dart';
 import '../../data/task_centre.dart';
 import '../../data/thumbnail_fetcher.dart';
 import '../../data/thumbnail_quality_runner.dart'
@@ -240,6 +241,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   StreamSubscription<int>? _accentArgbSub;
   StreamSubscription<SyncStatus>? _syncSub;
   StreamSubscription<DroppedFilesEvent>? _droppedFilesSub;
+  Completer<void>? _startupReady;
 
   Timer? _syncAutoDismissTimer;
   final Map<int, Timer> _toastTimers = <int, Timer>{};
@@ -949,6 +951,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> initialize() async {
+    final startupReady = _startupReady = Completer<void>();
     try {
       // Quitting inside the save debounce would drop the last view change.
       _lifecycle = AppLifecycleListener(
@@ -1049,6 +1052,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       // The grid is ready; unfinished ops from the last run still go to
       // Drive before the first sync (recovery may wait on the network).
       _isInitializing = false;
+      if (!startupReady.isCompleted) startupReady.complete();
       _notify();
       await _recoverOps();
 
@@ -1067,6 +1071,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       initError ??= e.toString();
     } finally {
       _isInitializing = false;
+      if (!startupReady.isCompleted) startupReady.complete();
       _notify();
       PerfMarks.markAfterNextFrame('first_grid');
       if (!Platform.environment.containsKey('FLUTTER_TEST')) {
@@ -3043,6 +3048,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     if (externalPaths.isEmpty) return;
+    if (_startupReady case final ready? when !ready.isCompleted) {
+      await ready.future;
+      if (_disposed) return;
+    }
     // Same path as the toolbar Upload: refusal, conflicts, task progress.
     if (uploads != null) {
       return uploadItems(
@@ -3074,10 +3083,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final destLabel = targetFolderRelPath.isEmpty
           ? 'My Drive'
           : targetFolderRelPath.split('/').last;
+      final added = uploaded == 1
+          ? 'Added 1 file to $destLabel'
+          : 'Added $uploaded files to $destLabel';
       showToast(
-        uploaded == 1
-            ? 'Added 1 file to $destLabel'
-            : 'Added $uploaded files to $destLabel',
+        move
+            ? '$added (originals kept: move to Trash requires the upload service)'
+            : added,
       );
       unawaited(triggerSync());
     } else {
@@ -3285,14 +3297,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final live = _liveTransfer(job.id);
       if (live != null &&
           (live.state == TaskState.failed || live.state == TaskState.paused)) {
+        if (live.args.containsKey('replaced') ||
+            live.args.containsKey('replacementTxId')) {
+          live.args
+            ..remove('replaced')
+            ..remove('replacementTxId');
+        }
         taskCentre.retry(live.id);
       } else if (live == null) {
         _transfers.remove(rec.id);
+        final retryArgs = Map<String, Object?>.of(rec.args)
+          ..remove('replaced')
+          ..remove('replacementTxId');
         taskCentre.enqueue(
           rec.kind,
           key: rec.key,
           cls: TaskClass.transfer,
-          args: rec.args,
+          args: retryArgs,
         );
       }
       showToast('Retrying: ${job.name}');
@@ -4159,15 +4180,47 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         f.id: f.name,
     };
     try {
+      const maxConcurrentChecks = 4;
+      final results = List<bool?>.filled(ids.length, null);
+      var nextIndex = 0;
+      Object? firstError;
+      StackTrace? firstStack;
+
+      Future<void> worker() async {
+        while (!_disposed && firstError == null) {
+          final index = nextIndex++;
+          if (index >= ids.length) return;
+          try {
+            results[index] = await drive.isFolderEmpty(ids[index]);
+          } on Object catch (e, st) {
+            if (firstError == null) {
+              firstError = e;
+              firstStack = st;
+            }
+            return;
+          }
+        }
+      }
+
+      final workerCount = ids.length < maxConcurrentChecks
+          ? ids.length
+          : maxConcurrentChecks;
+      await Future.wait<void>(<Future<void>>[
+        for (var i = 0; i < workerCount; i++) worker(),
+      ]);
+      if (_disposed) return;
+      if (firstError != null) {
+        Error.throwWithStackTrace(firstError!, firstStack!);
+      }
+
       final empty = <String>[];
       final skipped = <String>[];
-      for (final id in ids) {
-        if (await drive.isFolderEmpty(id)) {
-          empty.add(id);
+      for (var i = 0; i < ids.length; i++) {
+        if (results[i] == true) {
+          empty.add(ids[i]);
         } else {
-          skipped.add(names[id] ?? id);
+          skipped.add(names[ids[i]] ?? ids[i]);
         }
-        if (_disposed) return;
       }
       if (skipped.isNotEmpty) {
         showToast(
@@ -4237,7 +4290,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         tab.clearInspectedFolderIfIn(idSet);
         // Only a tab still on the folder it was read on; it may have moved.
         if (insideTrashed[tab] == tab.query.folderId) {
-          tab.selectScope(LibraryScope.myDrive);
+          tab.selectScope(tab.query.scope);
         }
       }
     }
@@ -5200,6 +5253,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     conflictReviewPrompt = null;
     while (_mountSettingsWaiters.isNotEmpty) {
       _mountSettingsWaiters.removeFirst().complete();
+    }
+    if (_startupReady case final ready? when !ready.isCompleted) {
+      ready.complete();
     }
     _disposeFileServices();
     for (final b in _browsers) {

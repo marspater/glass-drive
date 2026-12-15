@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/core/platform/rclone_rc_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _main = 'main';

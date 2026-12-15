@@ -440,13 +440,14 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       ? p3Color(0.12, 0.135, 0.175, 0.95)
       : p3Color(0.10, 0.11, 0.14, 0.94);
 
-  /// Six-color Display P3 categorical palette for analytics charts.
+  /// Seven-color Display P3 categorical palette for analytics charts.
   List<Color> get chartSeries => <Color>[
     accent,
     statusGreen,
     statusAmber,
     isDark ? p3Color(0.72, 0.44, 1.0) : p3Color(0.56, 0.24, 0.86),
     isDark ? p3Color(0.22, 0.80, 0.88) : p3Color(0.05, 0.50, 0.60),
+    isDark ? p3Color(0.98, 0.42, 0.62) : p3Color(0.80, 0.16, 0.42),
     textTertiary,
   ];
 

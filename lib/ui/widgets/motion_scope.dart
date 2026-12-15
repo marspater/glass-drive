@@ -505,12 +505,22 @@ class SpringScale extends StatefulWidget {
 }
 
 class _SpringScaleState extends State<SpringScale>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController.unbounded(
-    value: widget.scale,
-    vsync: this,
-  );
+    with TickerProviderStateMixin {
+  AnimationController? _controller;
   bool _reduced = false;
+
+  void _handleStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed &&
+        _controller != null &&
+        !_controller!.isAnimating) {
+      setState(_disposeController);
+    }
+  }
+
+  void _disposeController() {
+    _controller?.dispose();
+    _controller = null;
+  }
 
   @override
   void didChangeDependencies() {
@@ -519,7 +529,7 @@ class _SpringScaleState extends State<SpringScale>
     if (reduced != _reduced) {
       _reduced = reduced;
       if (_reduced) {
-        _controller.value = widget.scale;
+        _disposeController();
       }
     }
   }
@@ -529,10 +539,14 @@ class _SpringScaleState extends State<SpringScale>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scale != widget.scale) {
       if (_reduced) {
-        _controller.value = widget.scale;
+        _disposeController();
       } else {
+        final controller = _controller ??= AnimationController.unbounded(
+          value: oldWidget.scale,
+          vsync: this,
+        )..addStatusListener(_handleStatus);
         springTo(
-          _controller,
+          controller,
           widget.scale,
           widget.spring ?? GlassSprings.hover,
           reduced: _reduced,
@@ -543,16 +557,20 @@ class _SpringScaleState extends State<SpringScale>
 
   @override
   void dispose() {
-    _controller.dispose();
+    _disposeController();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => ScaleTransition(
-    scale: _controller,
-    alignment: widget.alignment,
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    final Animation<double> scale =
+        _controller ?? AlwaysStoppedAnimation<double>(widget.scale);
+    return ScaleTransition(
+      scale: scale,
+      alignment: widget.alignment,
+      child: widget.child,
+    );
+  }
 }
 
 class _SpringPop extends StatefulWidget {

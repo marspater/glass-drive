@@ -20,6 +20,7 @@ final List<Migration> libraryMigrations = [
   (toVersion: 3, apply: _v3),
   (toVersion: 4, apply: _v4),
   (toVersion: 5, apply: _v5),
+  (toVersion: 6, apply: _v6),
 ];
 
 int get latestLibrarySchemaVersion => libraryMigrations.last.toVersion;
@@ -140,6 +141,27 @@ void _v5(Database db) {
   db.execute('DELETE FROM files WHERE id IN (SELECT value FROM json_each(?))', [
     jsonEncode(moved),
   ]);
+}
+
+/// Adds covering and partial indexes for folder browsing, pending/unscored
+/// thumbnail lookups, tag deletion, and relink/duplicate lookups.
+void _v6(Database db) {
+  db.execute('''
+    CREATE INDEX IF NOT EXISTS idx_folders_scope
+      ON folders(in_my_drive, trashed, parent_id);
+    CREATE INDEX IF NOT EXISTS idx_files_parent_scope
+      ON files(parent_id, in_my_drive, trashed, mime_type);
+    CREATE INDEX IF NOT EXISTS idx_files_md5
+      ON files(md5 COLLATE NOCASE) WHERE md5 IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_files_name_nocase
+      ON files(name COLLATE NOCASE);
+    CREATE INDEX IF NOT EXISTS idx_file_local_pending
+      ON file_local(file_id) WHERE thumb_status = 'pending';
+    CREATE INDEX IF NOT EXISTS idx_file_local_unscored
+      ON file_local(file_id) WHERE thumb_status = 'ok' AND thumb_score IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_file_tags_tag
+      ON file_tags(tag_id);
+  ''');
 }
 
 void _v2(Database db) {

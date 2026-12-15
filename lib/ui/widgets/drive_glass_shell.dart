@@ -13,7 +13,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../../data/drive_api_client.dart' show DrivePermission;
 import '../../data/file_operations_service.dart'
     show ConflictAction, NameConflict;
-import '../../data/smart_folder_rules.dart';
+import '../../core/models/smart_folder_rules.dart';
 import '../../data/upload_service.dart' show UploadPlaceholder;
 import '../state/gallery_controller.dart';
 import '../theme/drive_glass_theme.dart';
@@ -2315,8 +2315,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                     child: FocusTraversalOrder(
                       order: const NumericFocusOrder(6),
                       child: IgnorePointer(
-                        ignoring:
-                            activeModal != null || pendingConflict != null,
+                        ignoring: pendingConflict != null,
                         child: ValueListenableBuilder<List<GalleryToast>>(
                           valueListenable: controller.app.toasts,
                           builder: (context, toasts, _) => _ToastStack(
@@ -2475,15 +2474,38 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
   final GlobalKey _foldersSliverKey = GlobalKey();
   final GlobalKey _itemsSliverKey = GlobalKey();
 
+  late Listenable _folderArtListenable;
+  late Listenable _folderCardListenable;
+  late Listenable _loadErrorListenable;
+
+  void _syncListenables() {
+    final c = widget.controller;
+    _folderArtListenable = Listenable.merge(<Listenable>[
+      c.app.genericFolderArt,
+      c.app.genericArtFolderIds,
+    ]);
+    _folderCardListenable = Listenable.merge(<Listenable>[
+      c.app.genericFolderArt,
+      c.app.genericArtFolderIds,
+      widget.keyboardFocusEpoch,
+    ]);
+    _loadErrorListenable = Listenable.merge(<Listenable>[c.app, c.browser]);
+  }
+
   @override
   void initState() {
     super.initState();
+    _syncListenables();
     widget.keyboardFocusEpoch.addListener(_onKeyboardNavigate);
   }
 
   @override
   void didUpdateWidget(_GalleryContentGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.keyboardFocusEpoch != widget.keyboardFocusEpoch) {
+      _syncListenables();
+    }
     if (oldWidget.keyboardFocusEpoch != widget.keyboardFocusEpoch) {
       oldWidget.keyboardFocusEpoch.removeListener(_onKeyboardNavigate);
       widget.keyboardFocusEpoch.addListener(_onKeyboardNavigate);
@@ -2935,10 +2957,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                         },
                       ),
                       ListenableBuilder(
-                        listenable: Listenable.merge(<Listenable>[
-                          controller.app,
-                          controller.browser,
-                        ]),
+                        listenable: _loadErrorListenable,
                         builder: (context, _) {
                           final err = controller.loadError;
                           return SliverToBoxAdapter(
@@ -3084,11 +3103,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                 return RubberBandItem(
                                   id: folder.id,
                                   child: ListenableBuilder(
-                                    listenable: Listenable.merge(<Listenable>[
-                                      controller.app.genericFolderArt,
-                                      controller.app.genericArtFolderIds,
-                                      widget.keyboardFocusEpoch,
-                                    ]),
+                                    listenable: _folderCardListenable,
                                     builder: (context, _) => SubfolderMosaicCard(
                                       key: Key('subfolder_card_${folder.id}'),
                                       folder: folder,
@@ -3413,10 +3428,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                   return RubberBandItem(
                                     id: folder.id,
                                     child: ListenableBuilder(
-                                      listenable: Listenable.merge(<Listenable>[
-                                        controller.app.genericFolderArt,
-                                        controller.app.genericArtFolderIds,
-                                      ]),
+                                      listenable: _folderArtListenable,
                                       builder: (context, _) => SubfolderMosaicCard(
                                         key: Key('subfolder_card_${folder.id}'),
                                         folder: folder,

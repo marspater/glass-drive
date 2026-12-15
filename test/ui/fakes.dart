@@ -12,9 +12,9 @@ import 'package:drive_glass/data/bulk_rename_engine.dart';
 import 'package:drive_glass/data/drive_api_client.dart';
 import 'package:drive_glass/data/file_operations_service.dart';
 import 'package:drive_glass/data/operation_journal.dart' show DriveItemState;
-import 'package:drive_glass/data/path_utils.dart';
-import 'package:drive_glass/data/rclone_rc_client.dart';
-import 'package:drive_glass/data/smart_folder_rules.dart';
+import 'package:drive_glass/core/platform/path_utils.dart';
+import 'package:drive_glass/core/platform/rclone_rc_client.dart';
+import 'package:drive_glass/core/models/smart_folder_rules.dart';
 import 'package:drive_glass/data/upload_service.dart';
 
 /// Lightweight fake [HostPlatformBridge] recording every platform call, Display

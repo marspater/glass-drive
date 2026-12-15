@@ -8,7 +8,7 @@ import 'package:path/path.dart' as p;
 import '../../core/logging/app_logger.dart';
 import '../../core/platform/network_path.dart';
 import '../../data/network_watch.dart';
-import '../../data/rclone_rc_client.dart';
+import '../../core/platform/rclone_rc_client.dart';
 import 'gallery_controller.dart';
 
 /// One redacted text file: summary JSON, app log, mount log. Secrets become

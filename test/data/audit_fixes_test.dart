@@ -6,7 +6,7 @@ import 'package:drive_glass/data/drive_api_client.dart';
 import 'package:drive_glass/data/drive_rate_gate.dart';
 import 'package:drive_glass/data/drive_write_client.dart';
 import 'package:drive_glass/data/rclone_config.dart';
-import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/core/platform/rclone_rc_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';

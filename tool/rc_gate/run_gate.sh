@@ -136,7 +136,7 @@ timed() {
 
 # ---------- setup ----------
 BEFORE=$(snapshot)
-mkdir -p "$T"/{mnt,cache,cache0,dl/s1,dl/s2,dl/s3,dl/bulk,s0/src,s0/dst,src/tool/rc_gate,src/lib/data}
+mkdir -p "$T"/{mnt,cache,cache0,dl/s1,dl/s2,dl/s3,dl/bulk,s0/src,s0/dst,src/tool/rc_gate,src/lib/core/platform}
 chmod 700 "$T"
 cp "$LIVE_CONF" "$T/rclone.conf"
 chmod 600 "$T/rclone.conf"
@@ -145,7 +145,7 @@ chmod 700 "$RC_GATE_DIR"
 
 # Compile the helper outside the repo so no pub get or build hooks run here.
 cp "$REPO/tool/rc_gate/rc_gate.dart" "$T/src/tool/rc_gate/"
-cp "$REPO/lib/data/rclone_rc_client.dart" "$T/src/lib/data/"
+cp "$REPO/lib/core/platform/rclone_rc_client.dart" "$T/src/lib/core/platform/"
 (cd "$T" && dart compile exe src/tool/rc_gate/rc_gate.dart -o "$T/rc_gate" >/dev/null)
 
 /usr/bin/sqlite3 -readonly "$LIBRARY_DB" "VACUUM INTO '$T/lib.db'"

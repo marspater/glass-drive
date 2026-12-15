@@ -139,7 +139,10 @@ void main() {
     c.app.transferTicks.addListener(onTick);
     ctx.progress(0.25);
     ctx.progress(0.5);
-    expect(ticks, 2);
+    await Future<void>.delayed(
+      TaskCentre.progressCoalesce + const Duration(milliseconds: 20),
+    );
+    expect(ticks, 1);
     expect(coarse, 0);
 
     finish.complete();

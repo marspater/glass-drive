@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:drive_glass/ui/commands/command_registry.dart';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
-import 'package:drive_glass/data/smart_folder_rules.dart';
+import 'package:drive_glass/core/models/smart_folder_rules.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';

@@ -15,6 +15,27 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'fake_drive.dart';
 
+/// A standalone record for a runner invoked without a [TaskCentre].
+TaskRecord _record() => TaskRecord(
+  kind: snapshotKind,
+  key: 'snapshot:closed',
+  cls: TaskClass.maintenance,
+  createdAt: DateTime.utc(2026, 12, 5),
+  persistent: false,
+);
+
+/// The [TaskContext] a snapshot run never needs to report through.
+class _Ctx implements TaskContext {
+  @override
+  bool get isCancelled => false;
+
+  @override
+  void progress(double fraction) {}
+
+  @override
+  void saveResume(Map<String, Object?> resume) {}
+}
+
 void main() {
   late Directory tmp;
   late String dbPath;
@@ -247,9 +268,14 @@ void main() {
 
     svc.updateBackendSettings(a.copyWith(remoteName: 'work'));
     expect(svc.driveApiClient, isNull);
-    expect(StorageAnalyticsService(db).getCachedQuota(), isNull);
+    // A report built before the worker's delete lands must not embed the
+    // previous remote's quota.
+    expect(StorageAnalyticsService(db).loadReport().quota, isNull);
+    // The worker drops the cache off the UI isolate; reads wait for it, and
+    // the row is gone once they have.
     // No rclone.conf at the new path: no client, nothing stale returned.
     expect(await svc.getDriveQuota(), isNull);
+    expect(StorageAnalyticsService(db).getCachedQuota(), isNull);
   });
 
   test(
@@ -279,6 +305,48 @@ void main() {
           .recordDailySnapshot(now: DateTime.utc(2026, 12, 2));
       final multi = await svc.getStorageSnapshots();
       expect(multi.map((s) => s.label), ['2026-11-27', '2026-12-02']);
+    },
+  );
+
+  test('a closed snapshot runner records nothing', () async {
+    // Production leaves `onRecorded` unset, so the test supplies the callback
+    // the runner would call, to prove a closed runner never reaches it.
+    final recorded = <StorageSnapshot>[];
+    final runner = SnapshotRunner(
+      dbPath: dbPath,
+      now: () => DateTime.utc(2026, 12, 5, 9),
+      onRecorded: recorded.add,
+    )..close();
+
+    await expectLater(runner.run(_record(), _Ctx()), throwsA(isA<TaskError>()));
+    await pumpEventQueue();
+
+    expect(recorded, isEmpty);
+    expect(StorageAnalyticsService(db).getSnapshots(), isEmpty);
+  });
+
+  test(
+    'a run held in the isolate while close() lands records nothing',
+    () async {
+      final recorded = <StorageSnapshot>[];
+      final runner = SnapshotRunner(
+        dbPath: dbPath,
+        now: () => DateTime.utc(2026, 12, 6, 9),
+        onRecorded: recorded.add,
+      );
+      // Hold the write lock so the isolate stops at its snapshot write, then
+      // close the runner while it waits there.
+      db.execute('BEGIN IMMEDIATE');
+      final run = runner.run(_record(), _Ctx());
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      runner.close();
+      db.execute('COMMIT');
+      await run;
+
+      // The isolate's own write cannot be cancelled, but a closed runner
+      // records nothing once it returns.
+      expect(recorded, isEmpty);
+      expect(StorageAnalyticsService(db).getSnapshots(), hasLength(1));
     },
   );
 

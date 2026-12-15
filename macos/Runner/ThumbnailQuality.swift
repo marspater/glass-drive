@@ -92,7 +92,7 @@ enum ThumbnailQuality {
 
   private static let textModelLock = NSLock()
   private static var textModelReady = false
-  private static let textModelQueue = DispatchQueue(label: "com.driveglass.text_model", qos: .utility)
+  private static let textModelQueue = DispatchQueue(label: "com.driveglass.text_model", qos: .userInitiated)
 
   /// macOS compiles the text model the first time an app reads text, and again
   /// once its cache is gone (an OS update): that took 50 to 105 s. Runs once,
@@ -146,7 +146,13 @@ enum ThumbnailQuality {
   /// Corner watermarks are off-centre and small, so they do not count.
   static func isIntroCard(cgImage: CGImage) -> Bool {
     let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
+    if #available(macOS 27.0, *) {
+      // On macOS 27.3, Vision's .accurate text recognizer stalls in
+      // VNCRImageReaderDetector and fails; .fast completes in <1s.
+      request.recognitionLevel = .fast
+    } else {
+      request.recognitionLevel = .accurate
+    }
     request.usesLanguageCorrection = false
     do {
       try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])

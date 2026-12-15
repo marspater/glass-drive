@@ -179,9 +179,11 @@ class GlassToolbar extends StatelessWidget {
                             onSubmitted: onSubmitSearch,
                             onClear: onClearSearch,
                             onOpenCommandPalette: onOpenCommandPalette,
-                            hint: isVideoScope(controller.query.scope)
-                                ? 'Search videos, 4k, >10m…'
-                                : 'Search files',
+                            hint: (narrow || ultraCompact || tightDesktop)
+                                ? 'Search'
+                                : (isVideoScope(controller.query.scope)
+                                      ? 'Search videos, 4k, >10m…'
+                                      : 'Search files'),
                           ),
                           if (controller.query.scope == LibraryScope.myDrive &&
                               maxWidth >= 540) ...<Widget>[

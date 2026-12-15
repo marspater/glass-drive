@@ -47,9 +47,15 @@ class FakeRunner implements TaskRunner {
     pending.remove(t.id)?.completeError(const TaskError('stopped'));
   }
 
+  /// When set, [reattach] waits for it before answering.
+  Completer<void>? reattachHold;
+
   @override
-  Future<TaskState> reattach(TaskRecord t) async =>
-      reattachResults[t.id] ?? TaskState.paused;
+  Future<TaskState> reattach(TaskRecord t) async {
+    final hold = reattachHold;
+    if (hold != null) await hold.future;
+    return reattachResults[t.id] ?? TaskState.paused;
+  }
 
   void complete(int id) => pending.remove(id)!.complete();
   void fail(int id, TaskError e) => pending.remove(id)!.completeError(e);

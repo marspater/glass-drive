@@ -9,7 +9,7 @@ import 'package:drive_glass/data/file_operations_service.dart';
 import 'package:drive_glass/data/index_writer.dart';
 import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/operation_journal.dart';
-import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/core/platform/rclone_rc_client.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -74,6 +74,7 @@ void main() {
   late int indexChanges, kicks;
   late Set<TaskRecord> seen;
   var built = false;
+  var disposedInTest = false;
 
   Timer timer(Duration d, void Function() cb) {
     final t = _ManualTimer(now.add(d), cb);
@@ -133,6 +134,7 @@ void main() {
     kicks = 0;
     seen = {};
     built = false;
+    disposedInTest = false;
     drive = FakeDrive()
       ..items['p1'] = FakeItem(name: 'P1', mimeType: _folderMime)
       ..items['p2'] = FakeItem(name: 'P2', mimeType: _folderMime)
@@ -180,7 +182,7 @@ void main() {
   tearDown(() {
     // Nothing is ever deleted on Drive: only trash.
     expect(drive.log.where((r) => r.method == 'DELETE'), isEmpty);
-    svc.dispose();
+    if (!disposedInTest) svc.dispose();
     centre.dispose();
     db.close();
     tmp.deleteSync(recursive: true);
@@ -865,5 +867,42 @@ void main() {
         expect(drive.items['a']!.trashed, isFalse);
       },
     );
+  });
+
+  group('destination revalidation', () {
+    test(
+      'a destination trashed during the conflict prompt is not moved into',
+      () async {
+        addFile('x', 'a.mp4', 'p2');
+        await expectLater(
+          svc.move(
+            ['a'],
+            'p2',
+            onConflict: (_) async {
+              db.execute("UPDATE folders SET trashed = 1 WHERE id = 'p2'");
+              return const ConflictResolution(action: ConflictAction.keepBoth);
+            },
+          ),
+          throwsA(isA<FileOpException>()),
+        );
+        expect(ops(), 0);
+        expect(file('a')['parent_id'], 'p1');
+        expect(drive.items['a']!.parents, ['p1']);
+      },
+    );
+  });
+
+  group('dispose', () {
+    test('a prompt answered after dispose settles without notifying', () async {
+      addFile('x', 'a.mp4', 'p2');
+      final held = Completer<ConflictResolution?>();
+      final pending = svc.move(['a'], 'p2', onConflict: (_) => held.future);
+      await pumpEventQueue();
+      svc.dispose();
+      disposedInTest = true;
+      held.complete(const ConflictResolution(action: ConflictAction.keepBoth));
+      expect(await pending, isA<OpResult>());
+      await pumpEventQueue();
+    });
   });
 }

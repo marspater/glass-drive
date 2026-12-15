@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/migrations.dart';
-import 'package:drive_glass/data/rclone_rc_client.dart';
+import 'package:drive_glass/core/platform/rclone_rc_client.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
 import 'package:drive_glass/data/upload_service.dart';

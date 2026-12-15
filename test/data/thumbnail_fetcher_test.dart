@@ -6,7 +6,8 @@ import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/index_writer.dart';
 import 'package:drive_glass/data/library_database.dart';
-import 'package:drive_glass/data/path_utils.dart' show isValidThumbnailBytes;
+import 'package:drive_glass/core/platform/path_utils.dart'
+    show isValidThumbnailBytes;
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/thumbnail_fetcher.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
