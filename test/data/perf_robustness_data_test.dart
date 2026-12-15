@@ -7,6 +7,7 @@ import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/migrations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   group('Natural sort & paginated query parity', () {
@@ -43,12 +44,11 @@ void main() {
         final lib = _openLibrary('gd_natsort_').lib;
         final db = lib.database;
         db.execute('BEGIN IMMEDIATE');
-        db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root')");
-        db.execute('''
-          INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed)
-          VALUES ('f1', 'Folder 10', 'root', 'Folder 10', 1, 0),
-                 ('f2', 'folder 2', 'root', 'folder 2', 1, 0)
-        ''');
+        _seedRoot(db);
+        _seedFolders(db, [
+          (id: 'f1', name: 'Folder 10', parentId: 'root'),
+          (id: 'f2', name: 'folder 2', parentId: 'root'),
+        ]);
         final stmt = db.prepare('''
           INSERT INTO files(
             id, name, parent_id, rel_path, in_my_drive, mime_type, size, modified_time
@@ -159,27 +159,70 @@ void main() {
     test('getLibraryStats, getFolderTree, and setFilesTags remain exact', () {
       final lib = _openLibrary('gd_stats_').lib;
       final db = lib.database;
-      db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root')");
-      db.execute('''
-        INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed)
-        VALUES ('f1', 'Sub', 'root', 'Sub', 1, 0)
-      ''');
-      db.execute('''
-        INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, trashed) VALUES
-        ('v1', 'a.mp4', 'root', 'a.mp4', 1, 'video/mp4', 0),
-        ('v2', 'b.mp4', 'f1', 'Sub/b.mp4', 1, 'video/mp4', 0),
-        ('v3', 'c.mp4', 'f1', 'Sub/c.mp4', 1, 'video/mp4', 0),
-        ('v4', 's.mp4', 'other', '', 0, 'video/mp4', 0),
-        ('v5', 't.mp4', 'root', 't.mp4', 1, 'video/mp4', 1),
-        ('i1', 'p.jpg', 'root', 'p.jpg', 1, 'image/jpeg', 0)
-      ''');
-      db.execute('''
-        INSERT INTO file_local(file_id, thumb_status, last_opened) VALUES
-        ('v1', 'ok', 100),
-        ('v2', 'failed', 0),
-        ('v3', 'none', 0),
-        ('v4', 'ok', 200)
-      ''');
+      _seedRoot(db);
+      _seedFolders(db, [(id: 'f1', name: 'Sub', parentId: 'root')]);
+      _seedFiles(db, [
+        (
+          id: 'v1',
+          name: 'a.mp4',
+          parentId: 'root',
+          relPath: 'a.mp4',
+          inMyDrive: true,
+          mime: 'video/mp4',
+          trashed: 0,
+        ),
+        (
+          id: 'v2',
+          name: 'b.mp4',
+          parentId: 'f1',
+          relPath: 'Sub/b.mp4',
+          inMyDrive: true,
+          mime: 'video/mp4',
+          trashed: 0,
+        ),
+        (
+          id: 'v3',
+          name: 'c.mp4',
+          parentId: 'f1',
+          relPath: 'Sub/c.mp4',
+          inMyDrive: true,
+          mime: 'video/mp4',
+          trashed: 0,
+        ),
+        (
+          id: 'v4',
+          name: 's.mp4',
+          parentId: 'other',
+          relPath: '',
+          inMyDrive: false,
+          mime: 'video/mp4',
+          trashed: 0,
+        ),
+        (
+          id: 'v5',
+          name: 't.mp4',
+          parentId: 'root',
+          relPath: 't.mp4',
+          inMyDrive: true,
+          mime: 'video/mp4',
+          trashed: 1,
+        ),
+        (
+          id: 'i1',
+          name: 'p.jpg',
+          parentId: 'root',
+          relPath: 'p.jpg',
+          inMyDrive: true,
+          mime: 'image/jpeg',
+          trashed: 0,
+        ),
+      ]);
+      _seedLocal(db, [
+        (fileId: 'v1', status: 'ok', lastOpened: 100),
+        (fileId: 'v2', status: 'failed', lastOpened: 0),
+        (fileId: 'v3', status: 'none', lastOpened: 0),
+        (fileId: 'v4', status: 'ok', lastOpened: 200),
+      ]);
 
       final stats = lib.getLibraryStats(thumbScan: (files: 2, bytes: 512));
       expect(stats.totalVideos, 4);
@@ -272,15 +315,20 @@ void main() {
       await service.initialize();
 
       final db = openLibraryDatabase(dbPath);
-      db.execute(
-        "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type) "
-        "VALUES ('f1', 'Test.mp4', 'root', 'Test.mp4', 1, 'video/mp4')",
-      );
+      _seedFiles(db, [
+        (
+          id: 'f1',
+          name: 'Test.mp4',
+          parentId: 'root',
+          relPath: 'Test.mp4',
+          inMyDrive: true,
+          mime: 'video/mp4',
+          trashed: 0,
+        ),
+      ]);
       db.close();
-      File(p.join(thumbsDir, 'f1.jpg'))
-          .writeAsBytesSync(List<int>.filled(300, 1));
-      File(p.join(thumbsDir, 'orphan.jpg'))
-          .writeAsBytesSync(List<int>.filled(300, 2));
+      _writeThumb(thumbsDir, 'f1.jpg', 1);
+      _writeThumb(thumbsDir, 'orphan.jpg', 2);
 
       await service.markFileOpened('f1');
       final file = await service.getFile('f1');
@@ -365,6 +413,73 @@ void main() {
 extension<T> on T {
   void let(void Function(T) fn) => fn(this);
 }
+
+typedef _SeedFile = ({
+  String id,
+  String name,
+  String parentId,
+  String relPath,
+  bool inMyDrive,
+  String mime,
+  int trashed,
+});
+
+/// Points the index at My Drive's root.
+void _seedRoot(Database db) =>
+    db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root')");
+
+/// Adds untrashed folders straight to the index, named after themselves.
+void _seedFolders(
+  Database db,
+  List<({String id, String name, String parentId})> rows,
+) {
+  final stmt = db.prepare(
+    'INSERT INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) '
+    'VALUES (?, ?, ?, ?, 1, 0)',
+  );
+  for (final r in rows) {
+    stmt.execute([r.id, r.name, r.parentId, r.name]);
+  }
+  stmt.close();
+}
+
+/// Adds files straight to the index, without touching the FTS mirror.
+void _seedFiles(Database db, List<_SeedFile> rows) {
+  final stmt = db.prepare(
+    'INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type, '
+    'trashed) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  );
+  for (final r in rows) {
+    stmt.execute([
+      r.id,
+      r.name,
+      r.parentId,
+      r.relPath,
+      r.inMyDrive ? 1 : 0,
+      r.mime,
+      r.trashed,
+    ]);
+  }
+  stmt.close();
+}
+
+/// Adds local thumbnail state straight to the index.
+void _seedLocal(
+  Database db,
+  List<({String fileId, String status, int lastOpened})> rows,
+) {
+  final stmt = db.prepare(
+    'INSERT INTO file_local(file_id, thumb_status, last_opened) VALUES (?, ?, ?)',
+  );
+  for (final r in rows) {
+    stmt.execute([r.fileId, r.status, r.lastOpened]);
+  }
+  stmt.close();
+}
+
+/// Writes a 300-byte thumbnail of [fill] bytes, as the fetcher would.
+void _writeThumb(String thumbsDir, String name, int fill) =>
+    File(p.join(thumbsDir, name)).writeAsBytesSync(List<int>.filled(300, fill));
 
 /// Opens a [LibraryDatabase] on a fresh temp directory; the test's teardown
 /// closes it and removes the directory.

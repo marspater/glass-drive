@@ -481,6 +481,66 @@ class LibraryDatabase {
     });
   }
 
+  /// One scored search match: the row plus the tie-breaks the ranking needs.
+  ({Row row, String name, int folderRank, int score, int ordinal})
+  _matchedEntry(
+    Row r, {
+    required ParsedSmartSearch parsed,
+    required bool foldersFirst,
+    required int ordinal,
+    bool fuzzy = false,
+  }) {
+    final name = r['name'] as String;
+    return (
+      row: r,
+      name: name,
+      folderRank: foldersFirst && r['mime_type'] == folderMimeType ? 0 : 1,
+      ordinal: ordinal,
+      score: SmartSearchParser.scoreVideo(
+        name: name,
+        relPath: (r['rel_path'] as String?) ?? '',
+        parsed: parsed,
+        isFuzzy: fuzzy,
+      ),
+    );
+  }
+
+  /// Ranks the scored matches, then returns their total and the requested page.
+  ({List<DriveFile> videos, int total}) _rankedPage(
+    List<({Row row, String name, int folderRank, int score, int ordinal})>
+    matched,
+    FileQuery query, {
+    required bool isNaturalNameSort,
+    required int offset,
+    required int limit,
+  }) {
+    final descending = query.sort == VideoSort.nameDesc;
+    matched.sort((a, b) {
+      final scoreCmp = b.score.compareTo(a.score);
+      if (scoreCmp != 0) return scoreCmp;
+      if (isNaturalNameSort) {
+        return _compareNaturalEntry(
+          a.folderRank,
+          a.name,
+          b.folderRank,
+          b.name,
+          descending: descending,
+        );
+      }
+      return a.ordinal.compareTo(b.ordinal);
+    });
+    final total = matched.length;
+    final end = math.min(offset + limit, total);
+    return (
+      videos: offset < total
+          ? <DriveFile>[
+              for (var i = offset; i < end; i++) _videoFromRow(matched[i].row),
+            ]
+          : const <DriveFile>[],
+      total: total,
+    );
+  }
+
   /// [fuzzy] false skips the slow typo-tolerant fallback (see [needsFuzzy]).
   FileQueryResult queryFiles(FileQuery query, {bool fuzzy = true}) {
     final stopwatch = Stopwatch()..start();
@@ -931,21 +991,14 @@ class LibraryDatabase {
               ({Row row, String name, int folderRank, int score, int ordinal})
             >[];
         for (final (ordinal, r) in ftsRows.indexed) {
-          final name = r['name'] as String;
-          final relPath = (r['rel_path'] as String?) ?? '';
-          final folderRank =
-              query.foldersFirst && r['mime_type'] == folderMimeType ? 0 : 1;
-          matched.add((
-            row: r,
-            name: name,
-            folderRank: folderRank,
-            ordinal: ordinal,
-            score: SmartSearchParser.scoreVideo(
-              name: name,
-              relPath: relPath,
+          matched.add(
+            _matchedEntry(
+              r,
               parsed: parsed,
+              foldersFirst: query.foldersFirst,
+              ordinal: ordinal,
             ),
-          ));
+          );
         }
 
         // Typo-tolerant fuzzy fallback when FTS5 yields 0 hits
@@ -968,50 +1021,29 @@ class LibraryDatabase {
               ),
             );
             if (allTermsFuzzy) {
-              final folderRank =
-                  query.foldersFirst && r['mime_type'] == folderMimeType
-                  ? 0
-                  : 1;
-              matched.add((
-                row: r,
-                name: name,
-                folderRank: folderRank,
-                ordinal: matched.length,
-                score: SmartSearchParser.scoreVideo(
-                  name: name,
-                  relPath: relPath,
+              matched.add(
+                _matchedEntry(
+                  r,
                   parsed: parsed,
-                  isFuzzy: true,
+                  foldersFirst: query.foldersFirst,
+                  ordinal: matched.length,
+                  fuzzy: true,
                 ),
-              ));
+              );
             }
           }
         }
 
-        // Stable rank sort (higher score first; preserve SQL/natural tie-break)
-        final descending = query.sort == VideoSort.nameDesc;
-        matched.sort((a, b) {
-          final scoreCmp = b.score.compareTo(a.score);
-          if (scoreCmp != 0) return scoreCmp;
-          if (isNaturalNameSort) {
-            return _compareNaturalEntry(
-              a.folderRank,
-              a.name,
-              b.folderRank,
-              b.name,
-              descending: descending,
-            );
-          }
-          return a.ordinal.compareTo(b.ordinal);
-        });
-        total = matched.length;
-        final end = math.min(offset + limit, total);
-        videos = offset < total
-            ? <DriveFile>[
-                for (var i = offset; i < end; i++)
-                  _videoFromRow(matched[i].row),
-              ]
-            : const <DriveFile>[];
+        // Stable rank sort: higher score first, then the natural tie-break.
+        final ranked = _rankedPage(
+          matched,
+          query,
+          isNaturalNameSort: isNaturalNameSort,
+          offset: offset,
+          limit: limit,
+        );
+        videos = ranked.videos;
+        total = ranked.total;
       } else if (parsed.exactPhrases.isNotEmpty) {
         final rows = db.select('''
           SELECT $_fileCols
@@ -1024,45 +1056,24 @@ class LibraryDatabase {
               ({Row row, String name, int folderRank, int score, int ordinal})
             >[];
         for (final (ordinal, r) in rows.indexed) {
-          final name = r['name'] as String;
-          final relPath = (r['rel_path'] as String?) ?? '';
-          final folderRank =
-              query.foldersFirst && r['mime_type'] == folderMimeType ? 0 : 1;
-          matched.add((
-            row: r,
-            name: name,
-            folderRank: folderRank,
-            ordinal: ordinal,
-            score: SmartSearchParser.scoreVideo(
-              name: name,
-              relPath: relPath,
+          matched.add(
+            _matchedEntry(
+              r,
               parsed: parsed,
+              foldersFirst: query.foldersFirst,
+              ordinal: ordinal,
             ),
-          ));
+          );
         }
-        final descending = query.sort == VideoSort.nameDesc;
-        matched.sort((a, b) {
-          final scoreCmp = b.score.compareTo(a.score);
-          if (scoreCmp != 0) return scoreCmp;
-          if (isNaturalNameSort) {
-            return _compareNaturalEntry(
-              a.folderRank,
-              a.name,
-              b.folderRank,
-              b.name,
-              descending: descending,
-            );
-          }
-          return a.ordinal.compareTo(b.ordinal);
-        });
-        total = matched.length;
-        final end = math.min(offset + limit, total);
-        videos = offset < total
-            ? <DriveFile>[
-                for (var i = offset; i < end; i++)
-                  _videoFromRow(matched[i].row),
-              ]
-            : const <DriveFile>[];
+        final ranked = _rankedPage(
+          matched,
+          query,
+          isNaturalNameSort: isNaturalNameSort,
+          offset: offset,
+          limit: limit,
+        );
+        videos = ranked.videos;
+        total = ranked.total;
       } else if (isNaturalNameSort) {
         final descending = query.sort == VideoSort.nameDesc;
         if (limit <= 1000) {
