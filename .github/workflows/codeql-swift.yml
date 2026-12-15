@@ -28,7 +28,13 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancelling a CodeQL job does not cancel its upload: the job still publishes
+  # a SARIF marked "unsuccessful execution" with no results, and that errored
+  # analysis becomes the newest one for its category, which is what the code
+  # scanning banner reports. Let the analysis in flight finish; GitHub already
+  # drops older *pending* runs in the group, so a burst of pushes collapses to
+  # the run in progress plus the newest queued one.
+  cancel-in-progress: false
 
 jobs:
   analyze:
