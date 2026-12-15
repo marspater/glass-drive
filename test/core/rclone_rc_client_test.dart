@@ -16,21 +16,31 @@ void main() {
       0,
     );
     addTearDown(server.close);
-    server.listen((socket) {
-      socket.listen((_) {});
-      // 0xFF inside the JSON string is not valid UTF-8.
-      socket.add(<int>[
-        ...utf8.encode(
-          'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
-          'Connection: close\r\n\r\n{"v":12,"note":"',
-        ),
-        0xFF,
-        ...utf8.encode('"}'),
-      ]);
-      unawaited(socket.close());
+    final client = RcloneRcClient(socketPath);
+    addTearDown(client.close);
+    final subscriptions = <StreamSubscription<Object?>>[];
+    addTearDown(() async {
+      for (final subscription in subscriptions) {
+        await subscription.cancel();
+      }
     });
+    subscriptions.add(
+      server.listen((socket) {
+        subscriptions.add(socket.listen((_) {}));
+        // 0xFF inside the JSON string is not valid UTF-8.
+        socket.add(<int>[
+          ...utf8.encode(
+            'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+            'Connection: close\r\n\r\n{"v":12,"note":"',
+          ),
+          0xFF,
+          ...utf8.encode('"}'),
+        ]);
+        unawaited(socket.close());
+      }),
+    );
 
-    final reply = await RcloneRcClient(socketPath).call('core/version');
+    final reply = await client.call('core/version');
     expect(reply['v'], 12);
     expect(reply['note'], '\uFFFD');
   });

@@ -1068,9 +1068,13 @@ class FileOperationsService extends ChangeNotifier {
         e,
         st,
       );
+      // Nothing may be scheduled once the service is gone.
+      if (_disposed) return;
       _recoveryTimer = _timer(delay, () => unawaited(recoverAtLaunch()));
       return;
     }
+    // The await let the service be disposed: stop before touching anything.
+    if (_disposed) return;
     _recovered = true;
     for (final id in report.completed) {
       _flagFolder(_journal.get(id));
@@ -1775,6 +1779,9 @@ class FileOperationsService extends ChangeNotifier {
     String? requireFolder,
   }) async {
     if (intents.isEmpty) return _cancelled(skipped);
+    // A prompt answered after dispose must settle the caller, not claim a
+    // batch the closed centre can never run.
+    if (_disposed) return _cancelled(skipped);
     // A folder the dialog merged into while Drive did not have it yet: the
     // wait above saw it settle, so check it exists before recording against it.
     final unmade = {..._unmadeTargets(intents), ...requireCreated};

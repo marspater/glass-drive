@@ -320,6 +320,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   }
 
   DriveWriteClient _getOrCreateWriteClient() {
+    if (_disposed) {
+      throw StateError('DriveLibraryServiceImpl is disposed');
+    }
     final injected = _injectedWriteClient;
     if (injected != null) return injected;
     return _ownedWriteClient ??= DriveWriteClient.fromRcloneConfig(
@@ -900,6 +903,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<void> setFileStarred(String fileId, bool starred) async {
     final worker = await _ensureDbWorker();
     final prev = await worker.setFileStarred(fileId, starred);
+    if (_disposed) {
+      throw StateError('DriveLibraryServiceImpl is disposed');
+    }
     try {
       await _getOrCreateWriteClient().setStarred(fileId, starred);
     } catch (_) {
