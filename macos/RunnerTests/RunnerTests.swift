@@ -1254,29 +1254,38 @@ private func playerTestFile(_ name: String) -> URL {
     }
   }
 
-  @Test func quickLookSelectionPreservesExactIndexWhenDuplicatePathsExist() {
-    let paths = ["/tmp/a.jpg", "/tmp/b.jpg", "/tmp/a.jpg"]
-    let first = HostBridgePlugin.resolveQuickLookSelection(
+  private static let quickLookPathA = "/tmp/a.jpg"
+  private static let quickLookPathB = "/tmp/b.jpg"
+  private static let quickLookPathC = "/tmp/c.jpg"
+  private static let quickLookMissingPath = "/tmp/missing.jpg"
+
+  private func quickLookSelection(
+    _ paths: [String],
+    initialIndex: Int,
+    fileExists: (String) -> Bool = { _ in true }
+  ) -> (urls: [URL], initialIndex: Int) {
+    HostBridgePlugin.resolveQuickLookSelection(
       filePaths: paths,
-      initialIndex: 0,
-      fileExists: { _ in true }
+      initialIndex: initialIndex,
+      fileExists: fileExists
     )
+  }
+
+  @Test func quickLookSelectionPreservesExactIndexWhenDuplicatePathsExist() {
+    let paths = [Self.quickLookPathA, Self.quickLookPathB, Self.quickLookPathA]
+    let first = quickLookSelection(paths, initialIndex: 0)
     #expect(first.urls.map(\.path) == paths)
     #expect(first.initialIndex == 0)
 
-    let second = HostBridgePlugin.resolveQuickLookSelection(
-      filePaths: paths,
-      initialIndex: 2,
-      fileExists: { _ in true }
-    )
+    let second = quickLookSelection(paths, initialIndex: 2)
     #expect(second.initialIndex == 2)
 
-    let missingTarget = HostBridgePlugin.resolveQuickLookSelection(
-      filePaths: ["/tmp/missing.jpg", "/tmp/b.jpg", "/tmp/c.jpg"],
+    let missingTarget = quickLookSelection(
+      [Self.quickLookMissingPath, Self.quickLookPathB, Self.quickLookPathC],
       initialIndex: 0,
-      fileExists: { $0 != "/tmp/missing.jpg" }
+      fileExists: { $0 != Self.quickLookMissingPath }
     )
-    #expect(missingTarget.urls.map(\.path) == ["/tmp/b.jpg", "/tmp/c.jpg"])
+    #expect(missingTarget.urls.map(\.path) == [Self.quickLookPathB, Self.quickLookPathC])
     #expect(missingTarget.initialIndex == 0)
   }
 }
