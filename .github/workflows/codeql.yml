@@ -16,7 +16,10 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A cancelled CodeQL job still uploads an "unsuccessful execution" analysis
+  # with no results, which the code scanning banner reports as a configuration
+  # error. Pending superseded runs are dropped by GitHub anyway.
+  cancel-in-progress: false
 
 jobs:
   analyze:
