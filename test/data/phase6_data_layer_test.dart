@@ -18,6 +18,13 @@ import 'package:drive_glass/core/models/smart_folder_rules.dart';
 import '../ui/fakes.dart';
 import 'fake_drive.dart';
 
+/// The `name` field of a Drive `files.update` rename payload, typed so the
+/// mock never handles a bare map.
+({String name}) renamePayload(String body) => switch (jsonDecode(body)) {
+  {'name': final String name} => (name: name),
+  _ => throw FormatException('Unexpected rename payload: $body'),
+};
+
 void main() {
   group('DriveWriteClient & Drive stars', () {
     test(
@@ -585,9 +592,9 @@ void main() {
           );
         }
         final id = req.url.pathSegments.last;
-        final body = jsonDecode(req.body) as Map<String, dynamic>;
-        patchedNames[id] = body['name'] as String;
-        return http.Response(jsonEncode({'id': id, 'name': body['name']}), 200);
+        final (:name) = renamePayload(req.body);
+        patchedNames[id] = name;
+        return http.Response(jsonEncode({'id': id, 'name': name}), 200);
       });
 
       final writeClient = DriveWriteClient.fromRcloneConfig(
@@ -656,15 +663,15 @@ void main() {
           );
         }
         final id = req.url.pathSegments.last;
-        final body = jsonDecode(req.body) as Map<String, dynamic>;
-        patchedNames[id] = body['name'] as String;
+        final (:name) = renamePayload(req.body);
+        patchedNames[id] = name;
         if (patchedNames.length == 2) {
           // Drive takes the second rename, then the worker goes away before
           // the local row is updated.
           await service.dispose();
           disposed = true;
         }
-        return http.Response(jsonEncode({'id': id, 'name': body['name']}), 200);
+        return http.Response(jsonEncode({'id': id, 'name': name}), 200);
       });
 
       final writeClient = DriveWriteClient.fromRcloneConfig(
