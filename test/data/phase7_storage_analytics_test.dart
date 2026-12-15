@@ -268,6 +268,9 @@ void main() {
 
     svc.updateBackendSettings(a.copyWith(remoteName: 'work'));
     expect(svc.driveApiClient, isNull);
+    // A report built before the worker's delete lands must not embed the
+    // previous remote's quota.
+    expect(StorageAnalyticsService(db).loadReport().quota, isNull);
     // The worker drops the cache off the UI isolate; reads wait for it, and
     // the row is gone once they have.
     // No rclone.conf at the new path: no client, nothing stale returned.

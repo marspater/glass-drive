@@ -11,6 +11,15 @@ import 'task_centre.dart';
 const String snapshotKind = 'snapshot';
 const String driveQuotaMetaKey = 'drive_storage_quota';
 
+/// Clears of the cached quota row still in flight. The delete runs on the DB
+/// worker, so a synchronous reader — a report built on the UI isolate — must
+/// ignore the row until the last clear lands, never serve the old remote's
+/// numbers.
+var driveQuotaCacheClears = 0;
+
+/// Whether a remote switch is still dropping the cached quota row.
+bool get driveQuotaCacheInvalidated => driveQuotaCacheClears > 0;
+
 String snapshotDateLabel(DateTime dt) {
   final u = dt.toUtc();
   final m = u.month.toString().padLeft(2, '0');
@@ -330,6 +339,7 @@ class StorageAnalyticsService {
   }
 
   DriveStorageQuota? getCachedQuota() {
+    if (driveQuotaCacheInvalidated) return null;
     final raw = _readMeta(driveQuotaMetaKey);
     if (raw == null || raw.isEmpty) return null;
     try {

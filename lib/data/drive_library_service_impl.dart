@@ -304,7 +304,12 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       // The first apply is launch-time settings, not a switch.
       if (_settingsApplied) {
         driveApiClient = null;
-        if (!_disposed) _quotaClear = _clearCachedQuota();
+        if (!_disposed) {
+          // Readers must see no quota from the old remote at once: the
+          // worker's delete is async, the invalidation is not.
+          driveQuotaCacheClears++;
+          _quotaClear = _clearCachedQuota();
+        }
       }
     }
     _settingsApplied = true;
@@ -803,6 +808,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         'Could not clear the cached Drive quota',
         e,
       );
+    } finally {
+      // The last clear to land re-opens the cache; an earlier one must not.
+      driveQuotaCacheClears--;
     }
   }
 
