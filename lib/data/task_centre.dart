@@ -119,6 +119,7 @@ class TaskCentre extends ChangeNotifier {
     if (store == null) return;
     store.prune(_now());
     for (final t in store.loadLive()) {
+      if (_disposed) return;
       if (_all.containsKey(t.id)) continue;
       _seq[t.id] = _nextSeq++;
       _all[t.id] = t;
@@ -133,6 +134,8 @@ class TaskCentre extends ChangeNotifier {
           break; // paused stays paused
       }
     }
+    // Cleaned up while a runner was still answering its reattach.
+    if (_disposed) return;
     _changed();
     _pump();
   }
@@ -678,6 +681,10 @@ class TaskCentre extends ChangeNotifier {
       );
       s = TaskState.paused;
     }
+    if (_disposed) return;
+    // Cancelled, cleared or re-enqueued while the runner answered: its answer
+    // is about a task that is no longer this one, so nothing may launch.
+    if (!identical(_all[t.id], t) || t.state.isTerminal) return;
     switch (s) {
       case TaskState.running:
         _launch(t, runner!); // resumes polling; not a new attempt

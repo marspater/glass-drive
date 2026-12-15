@@ -309,11 +309,13 @@ class ThumbnailRunner implements TaskRunner {
       // Never overwrite a user-chosen custom thumbnail that is present on disk.
       if (_hasProtectedCustomThumb(id)) return;
       if (!fromArgs) {
-        final row = _conn().select(
-          'SELECT f.modified_time AS m, l.thumb_status AS s FROM files f '
-          'LEFT JOIN file_local l ON l.file_id = f.id WHERE f.id = ?',
-          [id],
-        ).firstOrNull;
+        final row = withSqliteBusyRetry(
+          () => _conn().select(
+            'SELECT f.modified_time AS m, l.thumb_status AS s FROM files f '
+            'LEFT JOIN file_local l ON l.file_id = f.id WHERE f.id = ?',
+            [id],
+          ).firstOrNull,
+        );
         // Gone, or settled since the card saw it pending.
         if (row == null || (row['s'] ?? 'pending') != 'pending') return;
         modTime = (row['m'] as String?) ?? '';

@@ -242,6 +242,14 @@ void main() {
     expect(thumbGets().length, 1); // modifiedTime changed
   });
 
+  test('a file renamed to a macOS sidecar leaves the library', () async {
+    await sync();
+    expect(file('v1')['name'], 'clip.mp4');
+    feed([fileChange(_item('v1', '._clip.mp4', parent: 'f1'))]);
+    await sync();
+    expect(db.select("SELECT 1 FROM files WHERE id = 'v1'"), isEmpty);
+  });
+
   test('removed deletes the row and its thumbnail', () async {
     await sync();
     expect(thumb('v1').existsSync(), isTrue);

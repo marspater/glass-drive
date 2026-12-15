@@ -744,4 +744,64 @@ void main() {
       expect(notifications, 2);
     });
   });
+
+  test('restore that is disposed while a reattach answers starts nothing', () {
+    final db = _db();
+    final store = TaskStore(db);
+    late int running;
+    _withCentre(store: store, (async, centre, runner) {
+      running = _add(centre, 'r', TaskClass.transfer, persistent: true).id;
+      async.flushMicrotasks();
+      expect(runner.started, [running]);
+    });
+    fakeAsync((async) {
+      final runner = FakeRunner();
+      final centre = TaskCentre(
+        runners: [runner],
+        store: store,
+        now: () => _t0.add(async.elapsed),
+      );
+      final hold = Completer<void>();
+      runner.reattachHold = hold;
+      runner.reattachResults[running] = TaskState.running;
+      centre.restore().ignore();
+      async.flushMicrotasks();
+      centre.dispose();
+      hold.complete();
+      async.flushMicrotasks();
+      expect(runner.started, isEmpty);
+    });
+    db.close();
+  });
+
+  test('a task cancelled while its reattach answers never launches', () {
+    final db = _db();
+    final store = TaskStore(db);
+    late int running;
+    _withCentre(store: store, (async, centre, runner) {
+      running = _add(centre, 'r', TaskClass.transfer, persistent: true).id;
+      async.flushMicrotasks();
+    });
+    fakeAsync((async) {
+      final runner = FakeRunner();
+      final centre = TaskCentre(
+        runners: [runner],
+        store: store,
+        now: () => _t0.add(async.elapsed),
+      );
+      final hold = Completer<void>();
+      runner.reattachHold = hold;
+      runner.reattachResults[running] = TaskState.running;
+      centre.restore().ignore();
+      async.flushMicrotasks();
+      centre.cancel(running);
+      async.flushMicrotasks();
+      hold.complete();
+      async.flushMicrotasks();
+      expect(runner.started, isEmpty);
+      expect(centre.live, isEmpty);
+      centre.dispose();
+    });
+    db.close();
+  });
 }

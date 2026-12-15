@@ -169,7 +169,10 @@ class RcloneRcClient {
         req!.write(jsonEncode(params));
         final res = await req!.close();
         final body = StringBuffer();
-        reading = res.transform(utf8.decoder).listen(body.write);
+        // A malformed byte in rclone's reply must not fail the request.
+        reading = res
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .listen(body.write);
         await reading!.asFuture<void>();
         return _readReply(res, '$body');
       })().timeout(limit);

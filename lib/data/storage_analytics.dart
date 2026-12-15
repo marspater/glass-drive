@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:sqlite3/sqlite3.dart';
 
@@ -389,39 +390,43 @@ class StorageAnalyticsService {
     });
     final createdMs = stamp.millisecondsSinceEpoch;
 
-    return withSqliteBusyRetry(() {
-      final existing = _db.select(
-        'SELECT id FROM snapshots WHERE label = ? LIMIT 1',
-        [label],
-      );
-      final int id;
-      if (existing.isNotEmpty) {
-        id = existing.first['id'] as int;
-        _db.execute(
-          'UPDATE snapshots SET created_at = ?, data = ? WHERE id = ?',
-          [createdMs, payload, id],
+    // Read and write in one transaction: two runs of the same day must not
+    // both insert.
+    return withSqliteBusyRetry(
+      () => inImmediateTransaction(_db, () {
+        final existing = _db.select(
+          'SELECT id FROM snapshots WHERE label = ? LIMIT 1',
+          [label],
         );
-      } else {
-        _db.execute(
-          'INSERT INTO snapshots(created_at, label, data) VALUES(?, ?, ?)',
-          [createdMs, label, payload],
+        final int id;
+        if (existing.isNotEmpty) {
+          id = existing.first['id'] as int;
+          _db.execute(
+            'UPDATE snapshots SET created_at = ?, data = ? WHERE id = ?',
+            [createdMs, payload, id],
+          );
+        } else {
+          _db.execute(
+            'INSERT INTO snapshots(created_at, label, data) VALUES(?, ?, ?)',
+            [createdMs, label, payload],
+          );
+          id = _db.lastInsertRowId;
+        }
+        return StorageSnapshot(
+          id: id,
+          createdAt: stamp,
+          label: label,
+          totalBytes: report.totalBytes,
+          totalFiles: report.totalFiles,
+          myDriveBytes: report.myDriveBytes,
+          sharedBytes: report.sharedBytes,
+          trashedBytes: report.trashedBytes,
+          quotaUsedBytes: report.quota?.usageBytes,
+          quotaLimitBytes: report.quota?.limitBytes,
+          categoryBytes: categoryMap,
         );
-        id = _db.lastInsertRowId;
-      }
-      return StorageSnapshot(
-        id: id,
-        createdAt: stamp,
-        label: label,
-        totalBytes: report.totalBytes,
-        totalFiles: report.totalFiles,
-        myDriveBytes: report.myDriveBytes,
-        sharedBytes: report.sharedBytes,
-        trashedBytes: report.trashedBytes,
-        quotaUsedBytes: report.quota?.usageBytes,
-        quotaLimitBytes: report.quota?.limitBytes,
-        categoryBytes: categoryMap,
-      );
-    });
+      }),
+    );
   }
 
   StorageSnapshot? _parseSnapshot(Row r) {
@@ -488,7 +493,6 @@ class SnapshotRunner implements TaskRunner {
   final DateTime Function()? now;
   void Function(StorageSnapshot snapshot)? onRecorded;
 
-  Database? _db;
   bool _closed = false;
 
   @override
@@ -497,16 +501,21 @@ class SnapshotRunner implements TaskRunner {
   @override
   Future<void> run(TaskRecord t, TaskContext ctx) async {
     if (ctx.isCancelled) throw const TaskError('Cancelled');
-    final db = _conn();
-    final snap = StorageAnalyticsService(db)
-        .recordDailySnapshot(now: now?.call());
+    if (_closed) throw const TaskError('Closed');
+    // Opening SQLite and aggregating the whole library must not block the UI
+    // isolate. Only locals are captured, so the closure stays sendable.
+    final path = dbPath;
+    final at = now?.call();
+    final snap = await Isolate.run(() {
+      final db = openLibraryDatabase(path);
+      try {
+        return StorageAnalyticsService(db).recordDailySnapshot(now: at);
+      } finally {
+        db.close();
+      }
+    });
     ctx.progress(1.0);
     onRecorded?.call(snap);
-  }
-
-  Database _conn() {
-    if (_closed) throw const TaskError('Closed');
-    return _db ??= openLibraryDatabase(dbPath);
   }
 
   @override
@@ -515,9 +524,5 @@ class SnapshotRunner implements TaskRunner {
   @override
   Future<TaskState> reattach(TaskRecord t) async => TaskState.queued;
 
-  void close() {
-    _closed = true;
-    _db?.close();
-    _db = null;
-  }
+  void close() => _closed = true;
 }

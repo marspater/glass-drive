@@ -687,7 +687,10 @@ class _Sync {
           transient.add(f);
           // A file renamed into a temporary leaves the library.
           removed.add(id);
-        } else if (!isMacSidecar(f)) {
+        } else if (isMacSidecar(f)) {
+          // A file renamed to a sidecar leaves the library.
+          removed.add(id);
+        } else {
           files.add(f);
         }
       } else {
