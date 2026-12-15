@@ -12,6 +12,7 @@ import '../core/models/drive_models.dart';
 import '../core/tasks/task_models.dart';
 import 'library_database.dart';
 import 'drive_api_client.dart';
+import 'smart_search_parser.dart';
 import 'task_centre.dart';
 
 const String contentHashKind = 'content_hash';
@@ -241,33 +242,7 @@ class DuplicateFinder {
         final id = r['id'] as String;
         final size = (r['size'] as int?) ?? 0;
         final modTime = (r['modified_time'] as String?) ?? '';
-        final file = DriveFile(
-          id: id,
-          name: r['name'] as String,
-          parentId: r['parent_id'] as String?,
-          relPath: (r['rel_path'] as String?) ?? '',
-          inMyDrive: ((r['in_my_drive'] as int?) ?? 0) == 1,
-          mimeType: (r['mime_type'] as String?) ?? '',
-          size: size,
-          modifiedTime: modTime,
-          durationMs: (r['duration_ms'] as int?) ?? 0,
-          width: (r['width'] as int?) ?? 0,
-          height: (r['height'] as int?) ?? 0,
-          thumbStatus: (r['thumb_status'] as String?) ?? 'pending',
-          lastOpened: (r['last_opened'] as int?) ?? 0,
-          createdTime: r['created_time'] as String?,
-          starred: ((r['starred'] as int?) ?? 0) == 1,
-          md5: r['md5'] as String?,
-          sha1: r['sha1'] as String?,
-          sha256: r['sha256'] as String?,
-          ownerEmail: r['owner_email'] as String?,
-          shared: ((r['shared'] as int?) ?? 0) == 1,
-          driveId: r['drive_id'] as String?,
-          thumbScore: (r['thumb_score'] as num?)?.toDouble(),
-          phash: r['phash'] as int?,
-          rating: (r['rating'] as int?) ?? 0,
-          colorLabel: r['color_label'] as String?,
-        );
+        final file = driveFileFromRow(r);
         final lh = localHashes[id];
         final validLocal =
             lh != null &&
@@ -348,13 +323,16 @@ class DuplicateFinder {
 
     var localSha256 = _normHash(localHash?.sha256);
     var localMd5 = _normHash(localHash?.md5);
-    // Discard cached local hashes if they disagree with provider checksums.
-    if (remoteSha256 != null &&
-        localSha256 != null &&
-        remoteSha256 != localSha256) {
+    // A cached record describes one download, so a single contradiction with
+    // the provider invalidates both of its digests: the other one came from
+    // the same file and is no longer trustworthy either.
+    final contradictingLocal =
+        (remoteSha256 != null &&
+            localSha256 != null &&
+            remoteSha256 != localSha256) ||
+        (remoteMd5 != null && localMd5 != null && remoteMd5 != localMd5);
+    if (contradictingLocal) {
       localSha256 = null;
-    }
-    if (remoteMd5 != null && localMd5 != null && remoteMd5 != localMd5) {
       localMd5 = null;
     }
 
@@ -580,6 +558,11 @@ class DuplicateFinder {
 
       for (final indices in byName.values) {
         if (indices.length < 2) continue;
+        // Fully compatible identical-name buckets need no pair graph at all.
+        if (_isFullyProbable(pool, indices)) {
+          _addSpanningNameEdges(indices, edges);
+          continue;
+        }
         // Sub-bucket very large identical-name groups by extension/resolution to avoid O(N^2).
         if (indices.length > 64) {
           final sub = <String, List<int>>{};
@@ -663,6 +646,81 @@ class DuplicateFinder {
           assignedIds.add(m.file.id);
         }
       }
+    }
+  }
+
+  /// True when every pair of [indices] passes [_areProbableMatch], so the
+  /// group links completely without comparing every pair.
+  static bool _isFullyProbable(List<_Candidate> pool, List<int> indices) {
+    String? category;
+    String? ext;
+    String? codec;
+    String? sha256;
+    String? sha1;
+    String? md5;
+    String? localSha256;
+    String? localMd5;
+    var minDuration = 0;
+    var maxDuration = 0;
+    var width = 0;
+    var height = 0;
+    var dimsSeen = false;
+
+    bool sameOrFirst(String? current, String? next) =>
+        current == null || current == next;
+
+    for (final idx in indices) {
+      final c = pool[idx];
+      if (c.normalizedName.isEmpty) return false;
+
+      if (c.mediaCategory.isNotEmpty) {
+        if (!sameOrFirst(category, c.mediaCategory)) return false;
+        category = c.mediaCategory;
+      }
+      if (c.normalizedExt.isNotEmpty) {
+        if (!sameOrFirst(ext, c.normalizedExt)) return false;
+        ext = c.normalizedExt;
+      }
+      if (!sameOrFirst(codec, c.codecSignature)) return false;
+      codec = c.codecSignature;
+      if (!sameOrFirst(sha256, c.effectiveSha256)) return false;
+      sha256 = c.effectiveSha256;
+      if (!sameOrFirst(sha1, c.sha1)) return false;
+      sha1 = c.sha1;
+      if (!sameOrFirst(md5, c.effectiveMd5)) return false;
+      md5 = c.effectiveMd5;
+      if (!sameOrFirst(localSha256, c.localSha256)) return false;
+      localSha256 = c.localSha256;
+      if (!sameOrFirst(localMd5, c.localMd5)) return false;
+      localMd5 = c.localMd5;
+
+      final duration = c.file.durationMs;
+      if (duration > 0) {
+        if (minDuration == 0 || duration < minDuration) minDuration = duration;
+        if (duration > maxDuration) maxDuration = duration;
+      }
+      final w = c.file.width;
+      final h = c.file.height;
+      if (w > 0 && h > 0) {
+        if (dimsSeen && (w != width || h != height)) return false;
+        width = w;
+        height = h;
+        dimsSeen = true;
+      }
+    }
+
+    return minDuration == 0 || maxDuration - minDuration <= 1000;
+  }
+
+  /// Links a fully compatible group with a spanning chain: complete linkage
+  /// merges it into one cluster from those links alone, without retaining
+  /// O(k^2) edges.
+  static void _addSpanningNameEdges(
+    List<int> indices,
+    List<_WeightedEdge> edges,
+  ) {
+    for (var i = 1; i < indices.length; i++) {
+      edges.add(_WeightedEdge(indices[i - 1], indices[i], 0));
     }
   }
 
@@ -1112,6 +1170,13 @@ class DuplicateFinder {
     required int maxHammingDistance,
   }) {
     final k = component.length;
+    // A component whose files all share one informative hash has zero-distance
+    // edges only. When category and duration bounds already prove full
+    // compatibility, the whole component is one group and needs no edge graph.
+    if (_singleHashMerges(component, visualPool)) {
+      return <List<int>>[component];
+    }
+
     final edges = <_WeightedEdge>[];
     for (var a = 0; a < k; a++) {
       final idxA = component[a];
@@ -1218,6 +1283,36 @@ class DuplicateFinder {
       for (final cluster in localClusters)
         <int>[for (final localIdx in cluster) component[localIdx]],
     ];
+  }
+
+  /// True when every candidate in [component] shares one phash and their
+  /// categories and durations satisfy the merge guards for every pair.
+  static bool _singleHashMerges(
+    List<int> component,
+    List<_Candidate> visualPool,
+  ) {
+    final hash = visualPool[component.first].file.phash;
+    if (hash == null) return false;
+    var category = '';
+    var minDuration = 0;
+    var maxDuration = 0;
+    for (final idx in component) {
+      final c = visualPool[idx];
+      if (c.file.phash != hash) return false;
+      if (c.mediaCategory.isNotEmpty) {
+        if (category.isEmpty) {
+          category = c.mediaCategory;
+        } else if (category != c.mediaCategory) {
+          return false;
+        }
+      }
+      final duration = c.file.durationMs;
+      if (duration > 0) {
+        if (minDuration == 0 || duration < minDuration) minDuration = duration;
+        if (duration > maxDuration) maxDuration = duration;
+      }
+    }
+    return minDuration == 0 || _compatibleDurations(minDuration, maxDuration);
   }
 
   static ({int minDist, int maxDist}) _visualGroupDistanceStats(
@@ -1615,29 +1710,8 @@ class DuplicateFinder {
     if (a == b) return 1.0;
     final maxLen = math.max(a.length, b.length);
     if (maxLen == 0) return 1.0;
-    final dist = _levenshtein(a, b);
+    final dist = SmartSearchParser.levenshtein(a, b);
     return 1.0 - (dist / maxLen);
-  }
-
-  static int _levenshtein(String a, String b) {
-    if (a.isEmpty) return b.length;
-    if (b.isEmpty) return a.length;
-    var prev = List<int>.generate(b.length + 1, (i) => i);
-    var curr = List<int>.filled(b.length + 1, 0);
-    for (var i = 0; i < a.length; i++) {
-      curr[0] = i + 1;
-      for (var j = 0; j < b.length; j++) {
-        final cost = a.codeUnitAt(i) == b.codeUnitAt(j) ? 0 : 1;
-        curr[j + 1] = math.min(
-          math.min(curr[j] + 1, prev[j + 1] + 1),
-          prev[j] + cost,
-        );
-      }
-      final tmp = prev;
-      prev = curr;
-      curr = tmp;
-    }
-    return prev[b.length];
   }
 }
 
@@ -2032,8 +2106,70 @@ class ContentHashRunner implements TaskRunner {
   }
 }
 
+/// Shared 64-byte block streaming for the pure-Dart digests below.
+abstract class _BlockDigest {
+  final Uint8List _block = Uint8List(64);
+  int _blockLen = 0;
+  int _totalBytes = 0;
+
+  /// Whether the trailing 64-bit message length goes out most-significant byte
+  /// first, as SHA-256 specifies; MD5 writes it little-endian.
+  bool get _bigEndianLength;
+
+  void _processBlock(Uint8List block);
+
+  /// Renders the digest state words as lowercase hex.
+  String _hexDigest();
+
+  void add(List<int> data, [int start = 0, int? length]) {
+    final len = length ?? (data.length - start);
+    _totalBytes += len;
+    var offset = start;
+    var remaining = len;
+    while (remaining > 0) {
+      final take = math.min(64 - _blockLen, remaining);
+      for (var i = 0; i < take; i++) {
+        _block[_blockLen + i] = data[offset + i];
+      }
+      _blockLen += take;
+      offset += take;
+      remaining -= take;
+      if (_blockLen == 64) {
+        _processBlock(_block);
+        _blockLen = 0;
+      }
+    }
+  }
+
+  String finishHex() {
+    final totalBits = _totalBytes * 8;
+    _block[_blockLen++] = 0x80;
+    if (_blockLen > 56) {
+      for (var i = _blockLen; i < 64; i++) {
+        _block[i] = 0;
+      }
+      _processBlock(_block);
+      _blockLen = 0;
+    }
+    for (var i = _blockLen; i < 56; i++) {
+      _block[i] = 0;
+    }
+    final low = totalBits & 0xFFFFFFFF;
+    final high = (totalBits >>> 32) & 0xFFFFFFFF;
+    final first = _bigEndianLength ? high : low;
+    final second = _bigEndianLength ? low : high;
+    for (var i = 0; i < 4; i++) {
+      final shift = _bigEndianLength ? (3 - i) * 8 : i * 8;
+      _block[56 + i] = (first >> shift) & 0xFF;
+      _block[60 + i] = (second >> shift) & 0xFF;
+    }
+    _processBlock(_block);
+    return _hexDigest();
+  }
+}
+
 /// Pure-Dart streaming SHA-256 (FIPS 180-4) with zero external dependencies.
-class Sha256Digest {
+class Sha256Digest extends _BlockDigest {
   static const List<int> _k = <int>[
     0x428a2f98,
     0x71374491,
@@ -2111,56 +2247,13 @@ class Sha256Digest {
     0x1f83d9ab,
     0x5be0cd19,
   ]);
-  final Uint8List _block = Uint8List(64);
   final Uint32List _w = Uint32List(64);
-  int _blockLen = 0;
-  int _totalBytes = 0;
 
-  void add(List<int> data, [int start = 0, int? length]) {
-    final len = length ?? (data.length - start);
-    _totalBytes += len;
-    var offset = start;
-    var remaining = len;
-    while (remaining > 0) {
-      final take = math.min(64 - _blockLen, remaining);
-      for (var i = 0; i < take; i++) {
-        _block[_blockLen + i] = data[offset + i];
-      }
-      _blockLen += take;
-      offset += take;
-      remaining -= take;
-      if (_blockLen == 64) {
-        _processBlock(_block);
-        _blockLen = 0;
-      }
-    }
-  }
+  @override
+  bool get _bigEndianLength => true;
 
-  String finishHex() {
-    final totalBits = _totalBytes * 8;
-    _block[_blockLen++] = 0x80;
-    if (_blockLen > 56) {
-      for (var i = _blockLen; i < 64; i++) {
-        _block[i] = 0;
-      }
-      _processBlock(_block);
-      _blockLen = 0;
-    }
-    for (var i = _blockLen; i < 56; i++) {
-      _block[i] = 0;
-    }
-    final high = (totalBits >>> 32) & 0xFFFFFFFF;
-    final low = totalBits & 0xFFFFFFFF;
-    _block[56] = (high >> 24) & 0xFF;
-    _block[57] = (high >> 16) & 0xFF;
-    _block[58] = (high >> 8) & 0xFF;
-    _block[59] = high & 0xFF;
-    _block[60] = (low >> 24) & 0xFF;
-    _block[61] = (low >> 16) & 0xFF;
-    _block[62] = (low >> 8) & 0xFF;
-    _block[63] = low & 0xFF;
-    _processBlock(_block);
-
+  @override
+  String _hexDigest() {
     final sb = StringBuffer();
     for (var i = 0; i < 8; i++) {
       sb.write(_h[i].toRadixString(16).padLeft(8, '0'));
@@ -2170,6 +2263,7 @@ class Sha256Digest {
 
   static int _rotr(int x, int n) => ((x >>> n) | (x << (32 - n))) & 0xFFFFFFFF;
 
+  @override
   void _processBlock(Uint8List b) {
     for (var i = 0; i < 16; i++) {
       final j = i * 4;
@@ -2221,7 +2315,7 @@ class Sha256Digest {
 }
 
 /// Pure-Dart streaming MD5 (RFC 1321) with zero external dependencies.
-class Md5Digest {
+class Md5Digest extends _BlockDigest {
   static const List<int> _s = <int>[
     7,
     12,
@@ -2361,52 +2455,13 @@ class Md5Digest {
     0x98badcfe,
     0x10325476,
   ]);
-  final Uint8List _block = Uint8List(64);
   final Uint32List _m = Uint32List(16);
-  int _blockLen = 0;
-  int _totalBytes = 0;
 
-  void add(List<int> data, [int start = 0, int? length]) {
-    final len = length ?? (data.length - start);
-    _totalBytes += len;
-    var offset = start;
-    var remaining = len;
-    while (remaining > 0) {
-      final take = math.min(64 - _blockLen, remaining);
-      for (var i = 0; i < take; i++) {
-        _block[_blockLen + i] = data[offset + i];
-      }
-      _blockLen += take;
-      offset += take;
-      remaining -= take;
-      if (_blockLen == 64) {
-        _processBlock(_block);
-        _blockLen = 0;
-      }
-    }
-  }
+  @override
+  bool get _bigEndianLength => false;
 
-  String finishHex() {
-    final totalBits = _totalBytes * 8;
-    _block[_blockLen++] = 0x80;
-    if (_blockLen > 56) {
-      for (var i = _blockLen; i < 64; i++) {
-        _block[i] = 0;
-      }
-      _processBlock(_block);
-      _blockLen = 0;
-    }
-    for (var i = _blockLen; i < 56; i++) {
-      _block[i] = 0;
-    }
-    final low = totalBits & 0xFFFFFFFF;
-    final high = (totalBits >>> 32) & 0xFFFFFFFF;
-    for (var i = 0; i < 4; i++) {
-      _block[56 + i] = (low >> (i * 8)) & 0xFF;
-      _block[60 + i] = (high >> (i * 8)) & 0xFF;
-    }
-    _processBlock(_block);
-
+  @override
+  String _hexDigest() {
     final sb = StringBuffer();
     for (var i = 0; i < 4; i++) {
       final v = _h[i];
@@ -2419,6 +2474,7 @@ class Md5Digest {
 
   static int _rotl(int x, int n) => ((x << n) | (x >>> (32 - n))) & 0xFFFFFFFF;
 
+  @override
   void _processBlock(Uint8List b) {
     for (var i = 0; i < 16; i++) {
       final j = i * 4;

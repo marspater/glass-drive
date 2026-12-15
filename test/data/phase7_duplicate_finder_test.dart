@@ -347,9 +347,8 @@ void main() {
   );
 
   test('5,000-file staged duplicate scan completes in < 2 seconds', () {
-    db.execute('BEGIN IMMEDIATE;');
-    try {
-      final rows = <Map<String, Object?>>[
+    _inTransaction(db, () {
+      upsertFiles(db, [
         for (var i = 0; i < 5000; i++)
           {
             'id': 'file_$i',
@@ -360,24 +359,16 @@ void main() {
             'width': 1920,
             'height': 1080,
           },
-      ];
-      upsertFiles(db, rows);
-      final stmt = db.prepare(
-        'INSERT INTO file_local(file_id, phash) VALUES(?, ?)',
-      );
-      for (var i = 0; i < 5000; i++) {
-        // Every file gets a distinct phash spaced well apart except 2 pairs
-        final phash = i == 4999
-            ? 0x1000000000000000 ^ 0x7
-            : (i * 0x1000100010001);
-        stmt.execute(['file_$i', phash]);
-      }
-      stmt.close();
-      db.execute('COMMIT;');
-    } catch (_) {
-      db.execute('ROLLBACK;');
-      rethrow;
-    }
+      ]);
+      // Every file gets a distinct phash spaced well apart except 2 pairs.
+      _insertPhashes(db, [
+        for (var i = 0; i < 5000; i++)
+          (
+            'file_$i',
+            i == 4999 ? 0x1000000000000000 ^ 0x7 : (i * 0x1000100010001),
+          ),
+      ]);
+    });
 
     final result = DuplicateFinder(db).scan();
     expect(result.scannedFiles, 5000);
@@ -579,6 +570,72 @@ void main() {
       );
     });
 
+    test(
+      'a cached digest that contradicts the provider drops both digests',
+      () {
+        upsertFiles(db, [
+          {
+            'id': 'stale_sha',
+            'name': 'Stale.mp4',
+            'size': 4096,
+            'modified_time': '2026-01-01T00:00:00Z',
+            'md5': 'provider_md5',
+          },
+          {
+            'id': 'sha_only',
+            'name': 'Stale copy.mp4',
+            'size': 4096,
+            'modified_time': '2026-01-01T00:00:00Z',
+            'sha256': 'stale_sha',
+          },
+          {
+            'id': 'agreeing',
+            'name': 'Agree.mp4',
+            'size': 8192,
+            'modified_time': '2026-01-01T00:00:00Z',
+            'md5': 'agree_md5',
+          },
+          {
+            'id': 'agreeing_sha',
+            'name': 'Agree copy.mp4',
+            'size': 8192,
+            'modified_time': '2026-01-01T00:00:00Z',
+            'sha256': 'agree_sha',
+          },
+        ]);
+        upsertMeta(db, {
+          '${localHashMetaPrefix}stale_sha':
+              '{"size":4096,"modifiedTime":"2026-01-01T00:00:00Z",'
+              '"sha256":"stale_sha","md5":"outdated_md5"}',
+          '${localHashMetaPrefix}agreeing':
+              '{"size":8192,"modifiedTime":"2026-01-01T00:00:00Z",'
+              '"sha256":"agree_sha","md5":"agree_md5"}',
+        });
+
+        final res = DuplicateFinder(db).scan();
+        final confirmed = [
+          for (final g in res.groups)
+            if (g.confidence == DuplicateConfidence.confirmedIdentical)
+              g.files.map((f) => f.id).toSet(),
+        ];
+        // The cached record contradicted the provider MD5, so its SHA-256 is
+        // gone too and must not confirm a pair on its own.
+        expect(
+          confirmed.any(
+            (ids) => ids.contains('stale_sha') && ids.contains('sha_only'),
+          ),
+          isFalse,
+        );
+        // A record with no contradiction still matches across sources.
+        expect(
+          confirmed.any(
+            (ids) => ids.containsAll(<String>{'agreeing', 'agreeing_sha'}),
+          ),
+          isTrue,
+        );
+      },
+    );
+
     test('rejects zero-byte files, same-name different-codec/container, numbered takes, and cross-media collisions', () {
       upsertFiles(db, [
         // Zero-byte files even with informative phash are never grouped.
@@ -743,54 +800,29 @@ void main() {
     test(
       'respects rating, watched state, and cleaner path on identical copies',
       () {
+        // Rating beats tagged & oldest; watched beats oldest; a cleaner path
+        // beats an Archive folder when the dates tie.
         upsertFiles(db, [
-          // Rating beats tagged & oldest.
-          {
-            'id': 'r_rated',
-            'name': 'R.mp4',
-            'size': 1000,
-            'md5': 'm1',
-            'created_time': '2026-05-01T00:00:00Z',
-          },
-          {
-            'id': 'r_tagged',
-            'name': 'R (1).mp4',
-            'size': 1000,
-            'md5': 'm1',
-            'created_time': '2026-01-01T00:00:00Z',
-          },
-          // Watched beats oldest when not rated/tagged.
-          {
-            'id': 'w_opened',
-            'name': 'W.mp4',
-            'size': 2000,
-            'md5': 'm2',
-            'created_time': '2026-05-01T00:00:00Z',
-          },
-          {
-            'id': 'w_unopened',
-            'name': 'W (1).mp4',
-            'size': 2000,
-            'md5': 'm2',
-            'created_time': '2026-01-01T00:00:00Z',
-          },
-          // Cleaner path beats Archive folder when dates tie.
-          {
-            'id': 'p_clean',
-            'name': 'Clip.mp4',
-            'rel_path': 'Videos/Clip.mp4',
-            'size': 3000,
-            'md5': 'm3',
-            'created_time': '2026-01-01T00:00:00Z',
-          },
-          {
-            'id': 'p_archive',
-            'name': 'Clip (1).mp4',
-            'rel_path': 'Videos/Archive/Clip (1).mp4',
-            'size': 3000,
-            'md5': 'm3',
-            'created_time': '2026-01-01T00:00:00Z',
-          },
+          _file('r_rated', 'R.mp4', 1000, md5: 'm1', created: _newer),
+          _file('r_tagged', 'R (1).mp4', 1000, md5: 'm1', created: _older),
+          _file('w_opened', 'W.mp4', 2000, md5: 'm2', created: _newer),
+          _file('w_unopened', 'W (1).mp4', 2000, md5: 'm2', created: _older),
+          _file(
+            'p_clean',
+            'Clip.mp4',
+            3000,
+            md5: 'm3',
+            relPath: 'Videos/Clip.mp4',
+            created: _older,
+          ),
+          _file(
+            'p_archive',
+            'Clip (1).mp4',
+            3000,
+            md5: 'm3',
+            relPath: 'Videos/Archive/Clip (1).mp4',
+            created: _older,
+          ),
         ]);
         db.execute("INSERT INTO tags(id, name) VALUES(1, 'Keep')");
         db.execute(
@@ -823,10 +855,133 @@ void main() {
     );
   });
 
+  group('Dense bucket fast paths', () {
+    test('thousands of fully compatible same-name files form one group', () {
+      _inTransaction(db, () {
+        upsertFiles(db, [
+          for (var i = 0; i < 4000; i++)
+            {
+              'id': 'dense_$i',
+              'name': 'Holiday.mp4',
+              'size': 900000,
+              'mime_type': 'video/mp4',
+              'duration_ms': 30000,
+              'width': 1920,
+              'height': 1080,
+            },
+        ]);
+      });
+
+      final res = DuplicateFinder(db).scan(includeVisuallySimilar: false);
+
+      expect(res.groups, hasLength(1));
+      expect(res.groups.single.files, hasLength(4000));
+      // A fully compatible bucket links in linear time; retaining every pair
+      // of these 4,000 files costs far more than this budget.
+      expect(res.elapsedMs, lessThan(3000));
+    });
+
+    test('same-name files with different resolutions keep separate groups', () {
+      upsertFiles(db, [
+        for (var i = 0; i < 3; i++)
+          {
+            'id': 'wide_$i',
+            'name': 'Trip.mp4',
+            'size': 500000,
+            'mime_type': 'video/mp4',
+            'duration_ms': 40000,
+            'width': 1920,
+            'height': 1080,
+          },
+        for (var i = 0; i < 3; i++)
+          {
+            'id': 'small_$i',
+            'name': 'Trip.mp4',
+            'size': 500000,
+            'mime_type': 'video/mp4',
+            'duration_ms': 40000,
+            'width': 1280,
+            'height': 720,
+          },
+      ]);
+
+      final res = DuplicateFinder(db).scan(includeVisuallySimilar: false);
+      expect(res.groups, hasLength(2));
+      expect(res.groups.every((g) => g.files.length == 3), isTrue);
+      for (final g in res.groups) {
+        final ids = g.files.map((f) => f.id).toSet();
+        expect(
+          ids.every((id) => id.startsWith('wide_')) ||
+              ids.every((id) => id.startsWith('small_')),
+          isTrue,
+        );
+      }
+    });
+
+    test(
+      'one shared informative hash groups compatible files without edges',
+      () {
+        const hash = 0x0F0F0F0F0F0F0F0F;
+        _inTransaction(db, () {
+          upsertFiles(db, [
+            for (var i = 0; i < 4000; i++)
+              {
+                'id': 'one_$i',
+                'name': 'Clip_$i.mp4',
+                'size': 100000 + i,
+                'mime_type': 'video/mp4',
+                'duration_ms': 60000,
+              },
+          ]);
+          _insertPhashes(db, [for (var i = 0; i < 4000; i++) ('one_$i', hash)]);
+        });
+
+        final res = DuplicateFinder(db).scan();
+
+        expect(res.groups, hasLength(1));
+        expect(res.groups.single.files, hasLength(4000));
+        // One hash means zero-distance edges only: the component must not build
+        // and sort the 8,000,000 edges a pair graph would need.
+        expect(res.elapsedMs, lessThan(4000));
+      },
+    );
+
+    test('one shared hash splits when the durations cannot merge', () {
+      const hash = 0x0F0F0F0F0F0F0F0F;
+      _inTransaction(db, () {
+        upsertFiles(db, [
+          for (var i = 0; i < 3; i++)
+            {
+              'id': 'short_$i',
+              'name': 'Short_$i.mp4',
+              'size': 1000 + i,
+              'mime_type': 'video/mp4',
+              'duration_ms': 60000,
+            },
+          for (var i = 0; i < 3; i++)
+            {
+              'id': 'long_$i',
+              'name': 'Long_$i.mp4',
+              'size': 2000 + i,
+              'mime_type': 'video/mp4',
+              'duration_ms': 600000,
+            },
+        ]);
+        _insertPhashes(db, [
+          for (var i = 0; i < 3; i++) ('short_$i', hash),
+          for (var i = 0; i < 3; i++) ('long_$i', hash),
+        ]);
+      });
+
+      final res = DuplicateFinder(db).scan();
+      expect(res.groups, hasLength(2));
+      expect(res.groups.every((g) => g.files.length == 3), isTrue);
+    });
+  });
+
   group('Scaling performance (16k+ files & adversarial buckets)', () {
     test('16,000-file library with dense buckets and BK-tree threshold stays sub-quadratic', () {
-      db.execute('BEGIN IMMEDIATE;');
-      try {
+      _inTransaction(db, () {
         final rows = <Map<String, Object?>>[];
         // 500 distinct-named files all sharing the same byte size (tests O(N) probable pre-filter).
         for (var i = 0; i < 500; i++) {
@@ -852,28 +1007,21 @@ void main() {
         }
         upsertFiles(db, rows);
 
-        final stmt = db.prepare(
-          'INSERT INTO file_local(file_id, phash) VALUES(?, ?)',
-        );
-        for (var i = 0; i < 15500; i++) {
-          final int phash;
-          if (i == 15499) {
-            // Planted match to lib_0 at Hamming distance 8.
-            phash = (0x246813579BDF0246) ^ 0xFF;
-          } else if (i == 0) {
-            phash = 0x246813579BDF0246;
-          } else {
-            // Well-separated golden-ratio mix guarantees >= 14 bits apart from planted pair.
-            phash = (i * 0x9E3779B97F4A7C15) ^ 0x5555555555555555;
-          }
-          stmt.execute(['lib_$i', phash]);
-        }
-        stmt.close();
-        db.execute('COMMIT;');
-      } catch (_) {
-        db.execute('ROLLBACK;');
-        rethrow;
-      }
+        _insertPhashes(db, [
+          for (var i = 0; i < 15500; i++)
+            (
+              'lib_$i',
+              switch (i) {
+                // Planted match to lib_0 at Hamming distance 8.
+                15499 => 0x246813579BDF0246 ^ 0xFF,
+                0 => 0x246813579BDF0246,
+                // Well-separated golden-ratio mix guarantees >= 14 bits apart
+                // from the planted pair.
+                _ => (i * 0x9E3779B97F4A7C15) ^ 0x5555555555555555,
+              },
+            ),
+        ]);
+      });
 
       final mihRes = DuplicateFinder(db).scan();
       expect(mihRes.scannedFiles, 16000);
@@ -905,31 +1053,24 @@ void main() {
     test(
       'BK-tree fallback (maxHammingDistance > 14) finds wide-threshold matches',
       () {
-        db.execute('BEGIN IMMEDIATE;');
-        try {
-          final rows = <Map<String, Object?>>[
+        _inTransaction(db, () {
+          upsertFiles(db, [
             for (var i = 0; i < 300; i++)
               {'id': 'bk_$i', 'name': 'BK_$i.mp4', 'size': 10000 + i},
-          ];
-          upsertFiles(db, rows);
-          final stmt = db.prepare(
-            'INSERT INTO file_local(file_id, phash) VALUES(?, ?)',
-          );
+          ]);
           const target = 0x1122334455667788;
-          for (var i = 0; i < 300; i++) {
-            final phash = switch (i) {
-              0 => target,
-              299 => target ^ 0x7FFF, // Hamming distance 15
-              _ => (i * 0x9E3779B97F4A7C15) ^ 0xAAAAAAAA55555555,
-            };
-            stmt.execute(['bk_$i', phash]);
-          }
-          stmt.close();
-          db.execute('COMMIT;');
-        } catch (_) {
-          db.execute('ROLLBACK;');
-          rethrow;
-        }
+          _insertPhashes(db, [
+            for (var i = 0; i < 300; i++)
+              (
+                'bk_$i',
+                switch (i) {
+                  0 => target,
+                  299 => target ^ 0x7FFF, // Hamming distance 15
+                  _ => (i * 0x9E3779B97F4A7C15) ^ 0xAAAAAAAA55555555,
+                },
+              ),
+          ]);
+        });
 
         final bkRes = DuplicateFinder(db).scan(maxHammingDistance: 15);
         expect(
@@ -944,6 +1085,53 @@ void main() {
       },
     );
   });
+}
+
+const String _newer = '2026-05-01T00:00:00Z';
+const String _older = '2026-01-01T00:00:00Z';
+
+/// A `files` row for [upsertFiles]; only the fields a test sets differ from the
+/// column defaults.
+Map<String, Object?> _file(
+  String id,
+  String name,
+  int size, {
+  String? md5,
+  String? relPath,
+  String? created,
+}) => {
+  'id': id,
+  'name': name,
+  'size': size,
+  'md5': ?md5,
+  'rel_path': ?relPath,
+  'created_time': ?created,
+};
+
+/// Runs [body] in an immediate transaction, rolling back if it throws.
+void _inTransaction(Database db, void Function() body) {
+  db.execute('BEGIN IMMEDIATE;');
+  try {
+    body();
+    db.execute('COMMIT;');
+  } catch (_) {
+    db.execute('ROLLBACK;');
+    rethrow;
+  }
+}
+
+/// Writes one perceptual hash per `(fileId, phash)` pair.
+void _insertPhashes(Database db, Iterable<(String, int)> phashes) {
+  final stmt = db.prepare(
+    'INSERT INTO file_local(file_id, phash) VALUES(?, ?)',
+  );
+  try {
+    for (final (fileId, phash) in phashes) {
+      stmt.execute([fileId, phash]);
+    }
+  } finally {
+    stmt.close();
+  }
 }
 
 /// How many times slower a run may be than on a quiet machine, from the load

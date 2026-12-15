@@ -40,15 +40,7 @@ void main() {
     test(
       'paginated natural sort (limit <= 1000) matches full-result natural sort',
       () {
-        final tmp = Directory.systemTemp.createTempSync('gd_natsort_');
-        addTearDown(() => tmp.deleteSync(recursive: true));
-        final dbPath = p.join(tmp.path, 'lib.db');
-        final thumbs = p.join(tmp.path, 'thumbs')
-          ..let((d) => Directory(d).createSync());
-        final lib = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbs)
-          ..initialize();
-        addTearDown(lib.close);
-
+        final lib = _openLibrary('gd_natsort_').lib;
         final db = lib.database;
         db.execute('BEGIN IMMEDIATE');
         db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root')");
@@ -165,15 +157,7 @@ void main() {
     });
 
     test('getLibraryStats, getFolderTree, and setFilesTags remain exact', () {
-      final tmp = Directory.systemTemp.createTempSync('gd_stats_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
-      final dbPath = p.join(tmp.path, 'lib.db');
-      final thumbs = p.join(tmp.path, 'thumbs')
-        ..let((d) => Directory(d).createSync());
-      final lib = LibraryDatabase(dbPath: dbPath, thumbsDirPath: thumbs)
-        ..initialize();
-      addTearDown(lib.close);
-
+      final lib = _openLibrary('gd_stats_').lib;
       final db = lib.database;
       db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root')");
       db.execute('''
@@ -230,17 +214,7 @@ void main() {
     test(
       'DriveLibraryServiceImpl respawns a killed LibraryDbWorker transparently',
       () async {
-        final tmp = Directory.systemTemp.createTempSync('gd_respawn_');
-        addTearDown(() => tmp.deleteSync(recursive: true));
-        final dbPath = p.join(tmp.path, 'library.db');
-        final thumbs = p.join(tmp.path, 'thumbs')
-          ..let((d) => Directory(d).createSync());
-        final service = DriveLibraryServiceImpl(
-          dbPath: dbPath,
-          thumbsDirPath: thumbs,
-          mountDirPath: p.join(tmp.path, 'mount'),
-        );
-        addTearDown(service.dispose);
+        final service = _openService('gd_respawn_').service;
 
         await service.initialize();
         await service.saveRecentSearch('tokyo');
@@ -265,18 +239,36 @@ void main() {
       },
     );
 
+    test(
+      'two callers that meet the same dead worker share one replacement',
+      () async {
+        final service = _openService('gd_respawn_race_').service;
+        await service.initialize();
+
+        final deadWorker = await service.debugEnsureDbWorker();
+        deadWorker.killForTest();
+        await deadWorker.responsesClosedForTest.timeout(
+          const Duration(seconds: 5),
+        );
+
+        // Both calls start before either one stores its replacement.
+        final results = await Future.wait(<Future<LibraryDbWorker>>[
+          service.debugEnsureDbWorker(),
+          service.debugEnsureDbWorker(),
+        ]);
+
+        expect(results.first.isClosed, isFalse);
+        expect(identical(results.first, results.last), isTrue);
+        // The cached worker is the one both callers got, so dispose closes it.
+        expect(
+          identical(await service.debugEnsureDbWorker(), results.first),
+          isTrue,
+        );
+      },
+    );
+
     test('DriveLibraryServiceImpl exercises worker-backed preferences, tags, smart folders, and thumb cache clear', () async {
-      final tmp = Directory.systemTemp.createTempSync('gd_worker_ops_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
-      final dbPath = p.join(tmp.path, 'library.db');
-      final thumbs = p.join(tmp.path, 'thumbs')
-        ..let((d) => Directory(d).createSync());
-      final service = DriveLibraryServiceImpl(
-        dbPath: dbPath,
-        thumbsDirPath: thumbs,
-        mountDirPath: p.join(tmp.path, 'mount'),
-      );
-      addTearDown(service.dispose);
+      final (:service, :dbPath, :thumbsDir) = _openService('gd_worker_ops_');
       await service.initialize();
 
       final db = openLibraryDatabase(dbPath);
@@ -285,8 +277,9 @@ void main() {
         "VALUES ('f1', 'Test.mp4', 'root', 'Test.mp4', 1, 'video/mp4')",
       );
       db.close();
-      File(p.join(thumbs, 'f1.jpg')).writeAsBytesSync(List<int>.filled(300, 1));
-      File(p.join(thumbs, 'orphan.jpg'))
+      File(p.join(thumbsDir, 'f1.jpg'))
+          .writeAsBytesSync(List<int>.filled(300, 1));
+      File(p.join(thumbsDir, 'orphan.jpg'))
           .writeAsBytesSync(List<int>.filled(300, 2));
 
       await service.markFileOpened('f1');
@@ -338,8 +331,8 @@ void main() {
 
       final freed = await service.clearThumbnailCache(orphanedOnly: true);
       expect(freed, 300);
-      expect(File(p.join(thumbs, 'orphan.jpg')).existsSync(), isFalse);
-      expect(File(p.join(thumbs, 'f1.jpg')).existsSync(), isTrue);
+      expect(File(p.join(thumbsDir, 'orphan.jpg')).existsSync(), isFalse);
+      expect(File(p.join(thumbsDir, 'f1.jpg')).existsSync(), isTrue);
 
       final stats = await service.getLibraryStats();
       expect(stats.thumbFiles, 1);
@@ -371,4 +364,37 @@ void main() {
 
 extension<T> on T {
   void let(void Function(T) fn) => fn(this);
+}
+
+/// Opens a [LibraryDatabase] on a fresh temp directory; the test's teardown
+/// closes it and removes the directory.
+({LibraryDatabase lib, String thumbsDir}) _openLibrary(String prefix) {
+  final tmp = Directory.systemTemp.createTempSync(prefix);
+  addTearDown(() => tmp.deleteSync(recursive: true));
+  final thumbsDir = p.join(tmp.path, 'thumbs')
+    ..let((d) => Directory(d).createSync());
+  final lib = LibraryDatabase(
+    dbPath: p.join(tmp.path, 'lib.db'),
+    thumbsDirPath: thumbsDir,
+  )..initialize();
+  addTearDown(lib.close);
+  return (lib: lib, thumbsDir: thumbsDir);
+}
+
+/// Opens a [DriveLibraryServiceImpl] on a fresh temp directory; the test's
+/// teardown disposes it and removes the directory.
+({DriveLibraryServiceImpl service, String dbPath, String thumbsDir})
+_openService(String prefix) {
+  final tmp = Directory.systemTemp.createTempSync(prefix);
+  addTearDown(() => tmp.deleteSync(recursive: true));
+  final dbPath = p.join(tmp.path, 'library.db');
+  final thumbsDir = p.join(tmp.path, 'thumbs')
+    ..let((d) => Directory(d).createSync());
+  final service = DriveLibraryServiceImpl(
+    dbPath: dbPath,
+    thumbsDirPath: thumbsDir,
+    mountDirPath: p.join(tmp.path, 'mount'),
+  );
+  addTearDown(service.dispose);
+  return (service: service, dbPath: dbPath, thumbsDir: thumbsDir);
 }

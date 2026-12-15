@@ -16,6 +16,48 @@ import '../core/platform/path_utils.dart';
 import '../core/models/smart_folder_rules.dart';
 import 'smart_search_parser.dart';
 
+/// Maps a `files` row (joined with `file_local`) to a [DriveFile]. Columns a
+/// caller does not select default to zero or empty, so queries can select only
+/// the fields they need.
+DriveFile driveFileFromRow(Row r, {List<String> tags = const <String>[]}) {
+  int intOf(String column) =>
+      r.containsKey(column) ? (r[column] as int?) ?? 0 : 0;
+  String? textOf(String column) =>
+      r.containsKey(column) ? r[column] as String? : null;
+
+  return DriveFile(
+    id: r['id'] as String,
+    name: r['name'] as String,
+    parentId: textOf('parent_id'),
+    relPath: textOf('rel_path') ?? '',
+    inMyDrive: intOf('in_my_drive') == 1,
+    mimeType: textOf('mime_type') ?? '',
+    size: intOf('size'),
+    modifiedTime: textOf('modified_time') ?? '',
+    durationMs: intOf('duration_ms'),
+    width: intOf('width'),
+    height: intOf('height'),
+    thumbStatus: textOf('thumb_status') ?? 'pending',
+    lastOpened: intOf('last_opened'),
+    createdTime: textOf('created_time'),
+    starred: intOf('starred') == 1,
+    trashed: intOf('trashed') == 1,
+    md5: textOf('md5'),
+    sha1: textOf('sha1'),
+    sha256: textOf('sha256'),
+    ownerEmail: textOf('owner_email'),
+    shared: intOf('shared') == 1,
+    driveId: textOf('drive_id'),
+    thumbScore: r.containsKey('thumb_score')
+        ? (r['thumb_score'] as num?)?.toDouble()
+        : null,
+    phash: r.containsKey('phash') ? r['phash'] as int? : null,
+    rating: intOf('rating'),
+    colorLabel: textOf('color_label'),
+    tags: tags,
+  );
+}
+
 /// Opens a SQLite connection configured for WAL mode and safe concurrent access.
 Database openLibraryDatabase(String dbPath) {
   final parent = Directory(p.dirname(dbPath));
@@ -1294,35 +1336,7 @@ class LibraryDatabase {
   }
 
   DriveFile _videoFromRow(Row r, {List<String> tags = const <String>[]}) =>
-      DriveFile(
-        id: r['id'] as String,
-        name: r['name'] as String,
-        parentId: r['parent_id'] as String?,
-        relPath: (r['rel_path'] as String?) ?? '',
-        inMyDrive: ((r['in_my_drive'] as int?) ?? 0) == 1,
-        mimeType: (r['mime_type'] as String?) ?? '',
-        size: (r['size'] as int?) ?? 0,
-        modifiedTime: (r['modified_time'] as String?) ?? '',
-        durationMs: (r['duration_ms'] as int?) ?? 0,
-        width: (r['width'] as int?) ?? 0,
-        height: (r['height'] as int?) ?? 0,
-        thumbStatus: (r['thumb_status'] as String?) ?? 'pending',
-        lastOpened: (r['last_opened'] as int?) ?? 0,
-        createdTime: r['created_time'] as String?,
-        starred: ((r['starred'] as int?) ?? 0) == 1,
-        trashed: ((r['trashed'] as int?) ?? 0) == 1,
-        md5: r['md5'] as String?,
-        sha1: r['sha1'] as String?,
-        sha256: r['sha256'] as String?,
-        ownerEmail: r['owner_email'] as String?,
-        shared: ((r['shared'] as int?) ?? 0) == 1,
-        driveId: r['drive_id'] as String?,
-        thumbScore: (r['thumb_score'] as num?)?.toDouble(),
-        phash: r['phash'] as int?,
-        rating: (r['rating'] as int?) ?? 0,
-        colorLabel: r['color_label'] as String?,
-        tags: tags,
-      );
+      driveFileFromRow(r, tags: tags);
 
   List<DriveFile> _attachTags(Database db, List<DriveFile> files) {
     if (files.isEmpty) return files;

@@ -634,6 +634,128 @@ void main() {
       expect(afterUndo.files.first.relPath, 'Trips/old_one.mp4');
     });
 
+    test('a Drive-confirmed rename stays in completedInverse when the local update fails', () async {
+      final db = openLibraryDatabase(dbPath);
+      ensureLibrarySchema(db);
+      db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root_1')");
+      db.execute(
+        "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type) VALUES "
+        "('v1', 'old_one.mp4', 'root_1', 'old_one.mp4', 1, 'video/mp4'), "
+        "('v2', 'old_two.mp4', 'root_1', 'old_two.mp4', 1, 'video/mp4')",
+      );
+      db.close();
+
+      final patchedNames = <String, String>{};
+      var disposed = false;
+      late final DriveLibraryServiceImpl service;
+      final mockClient = MockClient((req) async {
+        if (req.url.host == 'oauth2.googleapis.com') {
+          return http.Response(
+            jsonEncode({'access_token': 'at', 'expires_in': 3600}),
+            200,
+          );
+        }
+        final id = req.url.pathSegments.last;
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        patchedNames[id] = body['name'] as String;
+        if (patchedNames.length == 2) {
+          // Drive takes the second rename, then the worker goes away before
+          // the local row is updated.
+          await service.dispose();
+          disposed = true;
+        }
+        return http.Response(jsonEncode({'id': id, 'name': body['name']}), 200);
+      });
+
+      final writeClient = DriveWriteClient.fromRcloneConfig(
+        rcloneConfPath: confPath,
+        httpClient: mockClient,
+        retryDelay: (_) => Duration.zero,
+      );
+      service = DriveLibraryServiceImpl(
+        dbPath: dbPath,
+        thumbsDirPath: thumbsDir,
+        rcloneConfPath: confPath,
+        writeClient: writeClient,
+      );
+      addTearDown(() async {
+        writeClient.close();
+        if (!disposed) await service.dispose();
+      });
+      await service.initialize();
+
+      await expectLater(
+        service.executeBulkRename(const [
+          (fileId: 'v1', newName: 'Kyoto_01.mp4'),
+          (fileId: 'v2', newName: 'Kyoto_02.mp4'),
+        ]),
+        throwsA(
+          isA<BulkRenameException>().having(
+            (e) => e.completedInverse,
+            'completedInverse',
+            const <({String fileId, String newName})>[
+              (fileId: 'v2', newName: 'old_two.mp4'),
+              (fileId: 'v1', newName: 'old_one.mp4'),
+            ],
+          ),
+        ),
+      );
+      expect(patchedNames, <String, String>{
+        'v1': 'Kyoto_01.mp4',
+        'v2': 'Kyoto_02.mp4',
+      });
+    });
+
+    test('a rename Drive rejects adds no undo entry', () async {
+      final db = openLibraryDatabase(dbPath);
+      ensureLibrarySchema(db);
+      db.execute("INSERT INTO meta(key, value) VALUES('root_id', 'root_1')");
+      db.execute(
+        "INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, mime_type) VALUES "
+        "('v1', 'old_one.mp4', 'root_1', 'old_one.mp4', 1, 'video/mp4')",
+      );
+      db.close();
+
+      final mockClient = MockClient((req) async {
+        if (req.url.host == 'oauth2.googleapis.com') {
+          return http.Response(
+            jsonEncode({'access_token': 'at', 'expires_in': 3600}),
+            200,
+          );
+        }
+        return http.Response('{"error":{"message":"server_error"}}', 500);
+      });
+      final writeClient = DriveWriteClient.fromRcloneConfig(
+        rcloneConfPath: confPath,
+        httpClient: mockClient,
+        retryDelay: (_) => Duration.zero,
+      );
+      final service = DriveLibraryServiceImpl(
+        dbPath: dbPath,
+        thumbsDirPath: thumbsDir,
+        rcloneConfPath: confPath,
+        writeClient: writeClient,
+      );
+      addTearDown(() async {
+        writeClient.close();
+        await service.dispose();
+      });
+      await service.initialize();
+
+      await expectLater(
+        service.executeBulkRename(const [
+          (fileId: 'v1', newName: 'Kyoto_01.mp4'),
+        ]),
+        throwsA(
+          isA<BulkRenameException>().having(
+            (e) => e.completedInverse,
+            'completedInverse',
+            isEmpty,
+          ),
+        ),
+      );
+    });
+
     test(
       'persists extended UiPreferences and tabs session JSON across launches',
       () async {

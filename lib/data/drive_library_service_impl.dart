@@ -237,6 +237,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
           }
           rethrow;
         }
+        // A peer that awaited the same dead worker may have already stored a
+        // replacement; re-read the cache rather than spawning a second worker
+        // that nothing closes.
+        continue;
       }
       if (_disposed) {
         throw StateError('DriveLibraryServiceImpl is disposed');
@@ -957,9 +961,11 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       if (current.name == entry.newName) continue;
       try {
         await writeClient.renameFile(entry.fileId, entry.newName);
+        // Drive already holds the new name, so the undo has to exist before the
+        // local update can fail.
+        inverse.add((fileId: entry.fileId, newName: current.name));
         final renameWorker = await _ensureDbWorker();
         await renameWorker.renameFileLocally(entry.fileId, entry.newName);
-        inverse.add((fileId: entry.fileId, newName: current.name));
       } catch (e) {
         throw BulkRenameException(
           e.toString(),
