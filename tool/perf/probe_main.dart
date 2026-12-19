@@ -97,6 +97,8 @@ Future<Map<String, Object?>> _runScenario(bool real) async {
       return _lookScenario(controller, shellMs, modal: true, popover: false);
     case 'details':
       return _detailsScenario(controller, shellMs);
+    case 'select':
+      return _selectScenario(controller, shellMs);
     case 'modal':
       return _modalScenario(controller, shellMs);
     case 'look-popover':
@@ -337,6 +339,47 @@ Future<Map<String, Object?>> _detailsScenario(
   return _base(
     report: <String, Object?>{
       'shell_ready_ms': shellMs,
+      'total_ms': totalMs,
+      'frames': _summarize(timings),
+      'fps': _fps(timings, totalMs, stamps),
+      'stalls': _stalls.take(),
+      'spans': SpanProbe.dump(),
+    },
+  );
+}
+
+/// Moves a single selection through 40 cards of the large folder with the
+/// details panel already open, at key-repeat pace.
+Future<Map<String, Object?>> _selectScenario(
+  GalleryController controller,
+  double shellMs,
+) async {
+  if (controller.sidebarCollapsed) controller.toggleSidebarCollapsed();
+  controller.navigateToFolder(kLargeFolderId);
+  await _until(
+    () =>
+        controller.query.folderId == kLargeFolderId &&
+        !controller.isLoadingVideos,
+  );
+  final videos = controller.videos;
+  controller.selectItem(videos.first.id);
+  await _sleep(600);
+  _frames.attach();
+  await _frames.take();
+  _stalls.reset();
+  SpanProbe.reset();
+  final sw = Stopwatch()..start();
+  for (var i = 1; i <= 40; i++) {
+    controller.selectItem(videos[i].id);
+    await _sleep(80);
+  }
+  final totalMs = sw.elapsedMicroseconds / 1000;
+  final stamps = _frames.stamps();
+  final timings = await _frames.take();
+  return _base(
+    report: <String, Object?>{
+      'shell_ready_ms': shellMs,
+      'items': videos.length,
       'total_ms': totalMs,
       'frames': _summarize(timings),
       'fps': _fps(timings, totalMs, stamps),
