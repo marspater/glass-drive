@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/logging/app_logger.dart';
@@ -1653,12 +1654,10 @@ class DuplicateFinder {
   }
 
   static String _normalizedExtension(String rawName) {
-    final trimmed = rawName.trim().toLowerCase();
-    final slash = trimmed.lastIndexOf('/');
-    final base = slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
-    final dot = base.lastIndexOf('.');
-    if (dot <= 0 || dot == base.length - 1) return '';
-    final ext = base.substring(dot + 1);
+    final base = p.posix.basename(rawName.trim().toLowerCase());
+    final dotExt = p.posix.extension(base);
+    if (dotExt.length <= 1) return '';
+    final ext = dotExt.substring(1);
     return _extensionAliases[ext] ?? ext;
   }
 
@@ -1704,9 +1703,9 @@ class DuplicateFinder {
   })
   _parseNameInfo(String raw) {
     var s = raw.trim().toLowerCase();
-    final dot = s.lastIndexOf('.');
-    if (dot > 0) {
-      s = s.substring(0, dot);
+    final dotExt = p.posix.extension(s);
+    if (dotExt.isNotEmpty) {
+      s = s.substring(0, s.length - dotExt.length);
     }
     final beforeCopyStrip = s;
     s = s.replaceFirst(RegExp(r'^copy(?:\s+\(\d+\))?\s+of\s+'), '');
@@ -2191,7 +2190,16 @@ class ContentHashRunner implements TaskRunner {
 
   Database _conn() {
     if (_closed) throw const TaskError('Closed');
-    return _db ??= openLibraryDatabase(dbPath);
+    final existing = _db;
+    if (existing != null) return existing;
+    final db = openLibraryDatabase(dbPath);
+    try {
+      ensureLibrarySchema(db);
+    } catch (_) {
+      db.close();
+      rethrow;
+    }
+    return _db = db;
   }
 
   @override

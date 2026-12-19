@@ -42,7 +42,7 @@ RcloneStatsUpdate? parseRcloneJsonLogLine(String line) {
     final totalBytes = (stats['totalBytes'] as num?)?.toInt() ?? 0;
     final speed = (stats['speed'] as num?)?.toDouble() ?? 0.0;
     final rawEta = stats['eta'];
-    final etaSeconds = rawEta is num ? rawEta.round() : null;
+    final etaSeconds = rawEta is num && rawEta.isFinite ? rawEta.round() : null;
 
     return RcloneStatsUpdate(
       bytes: bytes,
@@ -287,10 +287,18 @@ class RcloneDownloader {
           .listen(handleLine);
       // Taken now: a pipe that closes before the process exits would be
       // missed by a later asFuture and cost the full timeout.
-      final pipesDone = Future.wait(<Future<void>>[
-        stdoutSub.asFuture<void>(),
-        stderrSub.asFuture<void>(),
-      ]);
+      final pipesDone =
+          Future.wait(<Future<void>>[
+            stdoutSub.asFuture<void>(),
+            stderrSub.asFuture<void>(),
+          ]).catchError((Object e) {
+            AppLogger.instance.warn(
+              'RcloneDownloader',
+              'Error draining rclone output pipes for ${video.id}',
+              e,
+            );
+            return <void>[];
+          });
 
       final exitCode = await proc.exitCode;
       // Let both pipes drain so the last error line is not lost; bounded in
@@ -380,12 +388,21 @@ class RcloneDownloader {
     }
   }
 
+  void _stopProcess(Process proc) {
+    proc.kill();
+    final timer = Timer(const Duration(seconds: 2), () {
+      proc.kill(ProcessSignal.sigkill);
+    });
+    unawaited(proc.exitCode.whenComplete(timer.cancel));
+  }
+
   Future<void> cancelDownload(String videoId) async {
     _cancelledIds.add(videoId);
     _queuedIds.remove(videoId);
     _queue.removeWhere((v) => v.id == videoId);
     // The slot stays taken until rclone has exited: the run frees it.
-    _processes[videoId]?.kill();
+    final proc = _processes[videoId];
+    if (proc != null) _stopProcess(proc);
 
     final current = _jobs[videoId];
     if (current != null && current.state == DownloadState.downloading) {
@@ -426,7 +443,7 @@ class RcloneDownloader {
     _queuedIds.clear();
     _activeIds.clear();
     for (final proc in _processes.values) {
-      proc.kill();
+      _stopProcess(proc);
     }
     _processes.clear();
     await _controller.close();

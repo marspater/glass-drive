@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -607,6 +608,29 @@ class _FolderTreeBranch extends StatelessWidget {
           palette: palette,
           onToggleExpand: () => controller.toggleFolderExpanded(folder.id),
           onSelect: () => controller.navigateToFolder(folder.id),
+          customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
+            const CustomSemanticsAction(label: 'Open'): () =>
+                controller.navigateToFolder(folder.id),
+            const CustomSemanticsAction(label: 'Open in New Tab'): () =>
+                controller.openFolderInNewTab(folder.id),
+            const CustomSemanticsAction(label: 'Get Info'): () =>
+                controller.openFolderInspector(_asSubfolderCard()),
+            const CustomSemanticsAction(label: 'Reveal in Finder'): () =>
+                unawaited(hostBridge.revealInFinder(_mountedPath())),
+            const CustomSemanticsAction(label: 'Copy Path'): () {
+              unawaited(hostBridge.copyToClipboard(_mountedPath()));
+              controller.showToast('Copied folder path to clipboard');
+            },
+            const CustomSemanticsAction(label: 'Open in Drive Web'): () =>
+                unawaited(
+                  hostBridge.openUrl(
+                    'https://drive.google.com/drive/folders/${folder.id}',
+                  ),
+                ),
+            if (controller.fileOps != null)
+              const CustomSemanticsAction(label: 'Move to Trash'): () =>
+                  unawaited(controller.trashItems(<String>[folder.id])),
+          },
           onContextMenu: (pos, isMounted) {
             final folderPath = _mountedPath();
             final card = _asSubfolderCard();
@@ -820,6 +844,7 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
       position: position,
       items: items,
     );
+    if (!mounted) return;
     if (action == 'edit') {
       widget.onEdit?.call();
     } else if (action == 'delete') {
@@ -851,12 +876,22 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
         ? palette.accentSoft
         : (_hovered ? palette.controlSurface : Colors.transparent);
 
+    final customActions = <CustomSemanticsAction, VoidCallback>{
+      if (widget.onEdit != null)
+        const CustomSemanticsAction(label: 'Edit Smart Folder…'):
+            widget.onEdit!,
+      if (widget.onDelete != null)
+        const CustomSemanticsAction(label: 'Delete Smart Folder'):
+            widget.onDelete!,
+    };
+
     return Semantics(
       button: true,
       selected: selected,
       focused: _focused,
       label: 'Smart Folder ${widget.folder.name}',
       onTap: widget.onTap,
+      customSemanticsActions: customActions.isEmpty ? null : customActions,
       child: Focus(
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
@@ -867,6 +902,7 @@ class _SmartFolderTileState extends State<_SmartFolderTile> {
           onExit: (_) => setState(() => _hovered = false),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
             onTap: widget.onTap,
             onSecondaryTapDown: (d) =>
                 unawaited(_showContextMenu(d.globalPosition)),
@@ -1185,6 +1221,7 @@ class _FolderTreeRow extends StatefulWidget {
     required this.palette,
     required this.onToggleExpand,
     required this.onSelect,
+    this.customSemanticsActions,
     this.onContextMenu,
   });
 
@@ -1195,6 +1232,7 @@ class _FolderTreeRow extends StatefulWidget {
   final DriveGlassPalette palette;
   final VoidCallback onToggleExpand;
   final VoidCallback onSelect;
+  final Map<CustomSemanticsAction, VoidCallback>? customSemanticsActions;
   final void Function(Offset globalPosition, bool Function() isMounted)?
   onContextMenu;
 
@@ -1257,6 +1295,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                 : 'Press Right Arrow to expand or Enter to open')
           : 'Press Enter to open folder',
       onTap: widget.onSelect,
+      customSemanticsActions: widget.customSemanticsActions,
       child: Focus(
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
@@ -1272,6 +1311,7 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
             onExit: (_) => setState(() => _hovered = false),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
               onTap: widget.onSelect,
               onSecondaryTapDown: widget.onContextMenu == null
                   ? null
@@ -1329,9 +1369,11 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                                 label: widget.expanded
                                     ? 'Collapse ${widget.folder.name}'
                                     : 'Expand ${widget.folder.name}',
+                                onTap: widget.onToggleExpand,
                                 child: GestureDetector(
                                   key: Key('folder_expand_${widget.folder.id}'),
                                   behavior: HitTestBehavior.opaque,
+                                  excludeFromSemantics: true,
                                   onTap: widget.onToggleExpand,
                                   child: Center(
                                     child: AnimatedRotation(
@@ -1726,6 +1768,15 @@ class _SidebarStorageMeter extends StatelessWidget {
     final barColor = fraction >= 0.90
         ? palette.statusRed
         : (fraction >= 0.75 ? palette.statusAmber : palette.accent);
+    final quotaStatusLabel = hasLimit && fraction >= 0.90
+        ? 'Critical'
+        : (hasLimit && fraction >= 0.75 ? 'Warning' : null);
+    final showQuotaCue =
+        GlassEnvironment.differentiateWithoutColorOf(context) &&
+        quotaStatusLabel != null;
+    final quotaStatusIcon = fraction >= 0.90
+        ? Icons.error_outline_rounded
+        : Icons.warning_amber_rounded;
 
     final String usageText;
     if (q == null) {
@@ -1746,7 +1797,7 @@ class _SidebarStorageMeter extends StatelessWidget {
     return GlassPressable(
       key: const Key('sidebar_storage_meter'),
       semanticLabel:
-          'Drive Storage: $usageText. $freshnessText. Open Storage Analytics.',
+          'Drive Storage: $usageText${quotaStatusLabel != null ? ' ($quotaStatusLabel)' : ''}. $freshnessText. Open Storage Analytics.',
       excludeChildSemantics: true,
       tooltip: 'Open Storage Analytics',
       onTap: onTap,
@@ -1787,6 +1838,14 @@ class _SidebarStorageMeter extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (showQuotaCue) ...<Widget>[
+                  const SizedBox(width: GlassSpace.xs),
+                  Icon(
+                    quotaStatusIcon,
+                    size: GlassControl.iconCaption,
+                    color: barColor,
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: GlassSpace.xs),

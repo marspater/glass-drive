@@ -250,7 +250,11 @@ class _ConflictDialogState extends State<ConflictDialog> {
         const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
       },
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: hasComparison ? 580 : 440),
+        constraints: BoxConstraints(
+          maxWidth: hasComparison
+              ? GlassSheet.conflictComparisonWidth
+              : GlassSheet.conflictCompactWidth,
+        ),
         child: GlassSurface(
           key: const Key('conflict_dialog'),
           hostBridge: widget.hostBridge,

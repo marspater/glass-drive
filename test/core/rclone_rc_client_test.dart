@@ -44,4 +44,52 @@ void main() {
     expect(reply['v'], 12);
     expect(reply['note'], '\uFFFD');
   });
+
+  test('timed out rc call aborts the late request cleanly', () async {
+    final tmp = Directory.systemTemp.createTempSync('dg_rc_to_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final socketPath = p.join(tmp.path, 'rc.sock');
+    final server = await ServerSocket.bind(
+      InternetAddress(socketPath, type: InternetAddressType.unix),
+      0,
+    );
+    addTearDown(server.close);
+    final closed = Completer<void>();
+    final subscriptions = <StreamSubscription<Object?>>[];
+    addTearDown(() async {
+      for (final subscription in subscriptions) {
+        await subscription.cancel();
+      }
+    });
+    subscriptions.add(
+      server.listen((socket) {
+        subscriptions.add(
+          socket.listen(
+            (_) {},
+            onDone: () {
+              if (!closed.isCompleted) closed.complete();
+            },
+          ),
+        );
+      }),
+    );
+
+    final client = RcloneRcClient(
+      socketPath,
+      timeout: const Duration(milliseconds: 80),
+    );
+    addTearDown(client.close);
+
+    await expectLater(
+      () => client.call('rc/noop'),
+      throwsA(
+        isA<RcException>().having(
+          (e) => e.message,
+          'message',
+          contains('timed out'),
+        ),
+      ),
+    );
+    await closed.future.timeout(const Duration(seconds: 2));
+  });
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -134,6 +135,7 @@ class _TabStripState extends State<TabStrip> {
       position: globalPosition,
       items: items,
     );
+    if (!mounted) return;
     switch (action) {
       case 'duplicate':
         onDuplicateTab(index);
@@ -198,6 +200,7 @@ class _TabStripState extends State<TabStrip> {
                                 totalTabs: tabs.length,
                                 isActive: i == activeTabIndex,
                                 canClose: tabs.length > 1,
+                                canReopenClosedTab: canReopenClosedTab,
                                 palette: palette,
                                 onSelect: () => onSelectTab(i),
                                 onSelectAdjacent: (delta) {
@@ -210,7 +213,21 @@ class _TabStripState extends State<TabStrip> {
                                   if (tabs.isEmpty) return;
                                   _selectAndFocus(end ? tabs.length - 1 : 0);
                                 },
+                                onDuplicate: () => onDuplicateTab(i),
+                                onMoveLeft: i > 0
+                                    ? () {
+                                        onReorderTab(i, i - 1);
+                                        onSelectTab(i - 1);
+                                      }
+                                    : null,
+                                onMoveRight: i < tabs.length - 1
+                                    ? () {
+                                        onReorderTab(i, i + 1);
+                                        onSelectTab(i + 1);
+                                      }
+                                    : null,
                                 onClose: () => onCloseTab(i),
+                                onReopenClosedTab: onReopenClosedTab,
                                 // Live, as browsers do it: the dragged tab
                                 // takes this tab's place the moment it is
                                 // dragged over it, so the strip shows where
@@ -284,11 +301,16 @@ class _DraggableTabPill extends StatefulWidget {
     required this.totalTabs,
     required this.isActive,
     required this.canClose,
+    required this.canReopenClosedTab,
     required this.palette,
     required this.onSelect,
     required this.onSelectAdjacent,
     required this.onSelectBoundary,
+    required this.onDuplicate,
+    this.onMoveLeft,
+    this.onMoveRight,
     required this.onClose,
+    required this.onReopenClosedTab,
     required this.onDraggedOver,
     required this.onSecondaryTap,
   });
@@ -299,11 +321,16 @@ class _DraggableTabPill extends StatefulWidget {
   final int totalTabs;
   final bool isActive;
   final bool canClose;
+  final bool canReopenClosedTab;
   final DriveGlassPalette palette;
   final VoidCallback onSelect;
   final ValueChanged<int> onSelectAdjacent;
   final ValueChanged<bool> onSelectBoundary;
+  final VoidCallback onDuplicate;
+  final VoidCallback? onMoveLeft;
+  final VoidCallback? onMoveRight;
   final VoidCallback onClose;
+  final VoidCallback onReopenClosedTab;
   final ValueChanged<String> onDraggedOver;
   final ValueChanged<Offset> onSecondaryTap;
 
@@ -438,11 +465,14 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
     final baseIconColor = active ? palette.accentText : palette.textSecondary;
     final baseTextColor = active ? palette.textPrimary : palette.textSecondary;
 
-    // One fixed size and no motion: hover, focus or the close button never
-    // resize a tab.
+    final textScale = MediaQuery.textScalerOf(context)
+        .scale(1.0)
+        .clamp(1.0, 2.0);
+    // One fixed size per text scale and no motion: hover, focus or the close
+    // button never resize a tab.
     return Container(
       width: GlassControl.tabWidth,
-      height: TabStrip.height - 2 * GlassControl.tabInsetVertical,
+      height: (TabStrip.height - 2 * GlassControl.tabInsetVertical) * textScale,
       padding: const EdgeInsets.symmetric(
         horizontal: GlassSpace.sm,
         vertical: GlassSpace.xxs,
@@ -550,6 +580,19 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
 
   @override
   Widget build(BuildContext context) {
+    final customActions = <CustomSemanticsAction, VoidCallback>{
+      const CustomSemanticsAction(label: 'Duplicate Tab'): widget.onDuplicate,
+      if (widget.onMoveLeft != null)
+        const CustomSemanticsAction(label: 'Move Tab Left'): widget.onMoveLeft!,
+      if (widget.onMoveRight != null)
+        const CustomSemanticsAction(label: 'Move Tab Right'):
+            widget.onMoveRight!,
+      if (widget.canClose)
+        const CustomSemanticsAction(label: 'Close Tab'): widget.onClose,
+      if (widget.canReopenClosedTab)
+        const CustomSemanticsAction(label: 'Reopen Closed Tab'):
+            widget.onReopenClosedTab,
+    };
     final pill = Semantics(
       button: true,
       selected: widget.isActive,
@@ -558,6 +601,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
           'Tab ${widget.index + 1} of ${widget.totalTabs}: ${widget.tab.title}',
       hint: 'Click to switch tab, right-click for tab options, drag to reorder',
       onTap: widget.onSelect,
+      customSemanticsActions: customActions,
       child: Focus(
         focusNode: widget.focusNode,
         onFocusChange: (focused) {
@@ -582,6 +626,7 @@ class _DraggableTabPillState extends State<_DraggableTabPill> {
             },
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
               onTap: widget.isActive ? null : widget.onSelect,
               onSecondaryTapDown: (details) =>
                   widget.onSecondaryTap(details.globalPosition),

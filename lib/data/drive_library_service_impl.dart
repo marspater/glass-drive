@@ -110,6 +110,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   bool _syncRunning = false;
   bool _disposed = false;
   Isolate? _activeSyncIsolate;
+  int _settingsEpoch = 0;
   Timer? _pollTimer;
   bool _pollChecking = false;
   bool _hasChangesToken = false;
@@ -295,6 +296,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         ? 'gdrive'
         : settings.remoteName.trim();
     if (nextConf != _rcloneConfPath || nextRemote != _remoteName) {
+      _settingsEpoch++;
+      _activeSyncIsolate?.kill(priority: Isolate.immediate);
+      _activeSyncIsolate = null;
+      _syncRunning = false;
       // Picks queued under the old account must not go out under the new one.
       _hintLatest.clear();
       _ownedWriteClient?.close();
@@ -439,6 +444,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     required bool retryFailed,
     required bool quiet,
   }) async {
+    final syncEpoch = _settingsEpoch;
     try {
       await runDriveSyncInIsolate(
         dbPath: _dbPath,
@@ -451,7 +457,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         fetchThumbnails: taskCentre == null,
         onStatus: _emitSyncStatus,
         onIsolateSpawned: (isolate) {
-          if (_disposed) {
+          if (_disposed || syncEpoch != _settingsEpoch) {
             isolate.kill(priority: Isolate.immediate);
           } else {
             _activeSyncIsolate = isolate;
@@ -469,8 +475,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         syncErrorStatus(e, remoteName: _remoteName, quiet: quiet),
       );
     } finally {
-      _activeSyncIsolate = null;
-      _syncRunning = false;
+      if (syncEpoch == _settingsEpoch) {
+        _activeSyncIsolate = null;
+        _syncRunning = false;
+      }
     }
   }
 
@@ -736,10 +744,13 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   /// Runs [read] in an isolate on its own connection, off the UI isolate.
   Future<T> _withAnalytics<T>(T Function(StorageAnalyticsService) read) {
     final path = _dbPath;
+    final quotaInvalidated = driveQuotaCacheInvalidated;
     return Isolate.run(() {
       final db = openLibraryDatabase(path);
       try {
-        return read(StorageAnalyticsService(db));
+        return read(
+          StorageAnalyticsService(db, quotaInvalidated: quotaInvalidated),
+        );
       } finally {
         db.close();
       }
@@ -770,6 +781,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
           tokens: GoogleTokenManager(
             rcloneConfPath: confPath,
             remoteName: _remoteName,
+            httpClient: _httpClient,
           ),
           gate: rateGate,
           client: _httpClient,
@@ -1112,9 +1124,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
     String? relPathInMount;
     if (p.isWithin(mountAbs, targetAbs)) {
-      relPathInMount = p
-          .relative(targetAbs, from: mountAbs)
-          .replaceAll('\\', '/');
+      relPathInMount = p.posix.joinAll(
+        p.split(p.relative(targetAbs, from: mountAbs)),
+      );
       final byPath = await worker.findFileByRelPath(relPathInMount);
       if (byPath != null) {
         final snap = await Isolate.run(
@@ -1210,18 +1222,29 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
           destDirPath,
           p.basename(rawPath),
         );
+        if (destFile == null) {
+          AppLogger.instance.warn(
+            'DriveLibraryService',
+            'Could not find a unique destination name for ${p.basename(rawPath)}',
+          );
+          continue;
+        }
         try {
           srcFile.copySync(destFile.path);
           copied++;
-        } on FileSystemException {
-          // Skip files that fail to copy.
+        } on FileSystemException catch (e) {
+          AppLogger.instance.warn(
+            'DriveLibraryService',
+            'Failed to copy upload ${srcFile.path} to ${destFile.path}',
+            e,
+          );
         }
       }
       return copied;
     });
   }
 
-  static File _uniqueDestinationFile(String dirPath, String fileName) {
+  static File? _uniqueDestinationFile(String dirPath, String fileName) {
     var candidate = File(p.join(dirPath, fileName));
     if (!candidate.existsSync()) return candidate;
     final stem = p.basenameWithoutExtension(fileName);
@@ -1230,7 +1253,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
       candidate = File(p.join(dirPath, '$stem ($i)$ext'));
       if (!candidate.existsSync()) return candidate;
     }
-    return candidate;
+    return null;
   }
 
   static _LocalFileSnapshot? _probeLocalFile(
@@ -1259,7 +1282,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         final md5Bin = File('/sbin/md5');
         if (md5Bin.existsSync()) {
           digestComputed = true;
-          final res = Process.runSync('/sbin/md5', <String>['-q', path]);
+          final res = Process.runSync('/sbin/md5', <String>['-q', '--', path]);
           if (res.exitCode == 0) {
             final out = (res.stdout as String).trim();
             if (out.isNotEmpty) md5 = out;

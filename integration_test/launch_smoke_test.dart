@@ -14,6 +14,22 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+Future<void> pumpUntil(
+  WidgetTester tester,
+  bool Function() condition, {
+  required String reason,
+  Duration timeout = const Duration(seconds: 20),
+  Duration step = const Duration(milliseconds: 500),
+}) async {
+  final maxSteps = timeout.inMilliseconds ~/ step.inMilliseconds;
+  for (var waited = 0; waited < maxSteps && !condition(); waited++) {
+    await tester.pump(step);
+  }
+  if (!condition()) {
+    fail('Timed out after $timeout waiting for: $reason');
+  }
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -30,9 +46,11 @@ void main() {
     // so pumpAndSettle would hang: pump until the shell is up, then a beat
     // more for the window frame and the first layout.
     final strip = find.byKey(const Key('tab_strip_surface'));
-    for (var waited = 0; waited < 40 && strip.evaluate().isEmpty; waited++) {
-      await tester.pump(const Duration(milliseconds: 500));
-    }
+    await pumpUntil(
+      tester,
+      () => strip.evaluate().isNotEmpty,
+      reason: 'tab_strip_surface to mount',
+    );
     await tester.pump(const Duration(seconds: 1));
 
     final view = tester.view;
@@ -104,13 +122,12 @@ void main() {
     final emptyState = find.byKey(const Key('empty_gallery_state'));
     // A cold index takes a few seconds to hand the grid its first rows, so
     // the grid gets time; a shell that never fills still fails.
-    for (
-      var waited = 0;
-      waited < 30 && cards.evaluate().isEmpty && emptyState.evaluate().isEmpty;
-      waited++
-    ) {
-      await tester.pump(const Duration(milliseconds: 500));
-    }
+    await pumpUntil(
+      tester,
+      () => cards.evaluate().isNotEmpty || emptyState.evaluate().isNotEmpty,
+      timeout: const Duration(seconds: 15),
+      reason: 'gallery cards or empty_gallery_state to appear',
+    );
     expect(
       cards.evaluate().isNotEmpty || emptyState.evaluate().isNotEmpty,
       isTrue,

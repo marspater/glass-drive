@@ -12,14 +12,10 @@ const double gateMaxSpreadPct = 10;
 void main(List<String> args) {
   if (args.isEmpty) {
     stderr.writeln('usage: dart run tool/perf/spread.dart <run.json>...');
-    exit(64);
+    exitCode = 64;
+    return;
   }
-  final runs = [
-    for (final path in args)
-      _flatten(
-        jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>,
-      ),
-  ];
+  final runs = [for (final path in args) _flatten(_readJsonObject(path))];
   stdout.writeln(
     '${'metric'.padRight(34)} ${'median'.padLeft(9)} '
     '${'min'.padLeft(9)} ${'max'.padLeft(9)} ${'spread%'.padLeft(8)}',
@@ -48,23 +44,53 @@ void main(List<String> args) {
 
 String _f(double v) => v.toStringAsFixed(2).padLeft(9);
 
+Map<String, Object?> _readJsonObject(String path) {
+  final decoded = jsonDecode(File(path).readAsStringSync());
+  if (decoded is! Map<String, Object?>) {
+    throw FormatException('Expected JSON object in $path');
+  }
+  return decoded;
+}
+
 /// Flat numeric keys: `scenario.build|raster|frame.pNN`, `scenario.frames`,
 /// `scenario.over_budget_pct`, `latency_ms.*` and `memory_mb.*`.
-Map<String, double> _flatten(Map<String, dynamic> d) {
+Map<String, double> _flatten(Map<String, Object?> d) {
   final out = <String, double>{};
-  (d['scenarios'] as Map<String, dynamic>).forEach((s, raw) {
-    (raw as Map<String, dynamic>).forEach((k, v) {
-      if (v is Map) {
-        v.forEach((p, n) => out['$s.$k.$p'] = (n as num).toDouble());
+  final scenarios = d['scenarios'];
+  if (scenarios is! Map<String, Object?>) {
+    throw const FormatException('Expected "scenarios" object');
+  }
+  scenarios.forEach((s, raw) {
+    if (raw is! Map<String, Object?>) {
+      throw FormatException('Expected object for scenario "$s"');
+    }
+    raw.forEach((k, v) {
+      if (v is Map<String, Object?>) {
+        v.forEach((p, n) {
+          if (n is! num) {
+            throw FormatException('Expected number for "$s.$k.$p"');
+          }
+          out['$s.$k.$p'] = n.toDouble();
+        });
+      } else if (v is num) {
+        out['$s.$k'] = v.toDouble();
       } else {
-        out['$s.$k'] = (v as num).toDouble();
+        throw FormatException('Expected number or object for "$s.$k"');
       }
     });
   });
   for (final group in <String>['latency_ms', 'memory_mb']) {
-    (d[group] as Map<String, dynamic>? ?? const {}).forEach(
-      (k, v) => out['$group.$k'] = (v as num).toDouble(),
-    );
+    final section = d[group];
+    if (section == null) continue;
+    if (section is! Map<String, Object?>) {
+      throw FormatException('Expected "$group" object');
+    }
+    section.forEach((k, v) {
+      if (v is! num) {
+        throw FormatException('Expected number for "$group.$k"');
+      }
+      out['$group.$k'] = v.toDouble();
+    });
   }
   return out;
 }

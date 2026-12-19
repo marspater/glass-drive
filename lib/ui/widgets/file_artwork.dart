@@ -355,13 +355,15 @@ class GlassFileTypeBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bg = Color.lerp(
-      palette.isDark ? const Color(0xFF10131C) : const Color(0xFFF6F8FC),
+      palette.isDark
+          ? GlassFolderArtPalette.fileBadgeDarkBase
+          : GlassFolderArtPalette.fileBadgeLightBase,
       spec.primary,
       palette.isDark ? 0.34 : 0.16,
     )!;
     final fg = palette.isDark
-        ? const Color(0xFFFFFFFF)
-        : Color.lerp(spec.secondary, const Color(0xFF0A0C12), 0.35)!;
+        ? GlassFolderArtPalette.specular
+        : Color.lerp(spec.secondary, GlassFolderArtPalette.fileBadgeInk, 0.35)!;
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -396,7 +398,7 @@ class _GlassFileArtworkPainter extends CustomPainter {
     final primary = spec.primary;
     final secondary = spec.secondary;
     final glow = spec.glow;
-    const specular = Color(0xFFFFFFFF);
+    const specular = GlassFolderArtPalette.specular;
 
     // 1. Display P3 Liquid Glass backdrop.
     final bgTop = Color.lerp(
@@ -528,8 +530,9 @@ class _GlassFileArtworkPainter extends CustomPainter {
     canvas.drawRRect(
       rrect.shift(Offset(0, cardRect.height * 0.06)),
       Paint()
-        ..color = const Color(0xFF000000)
-            .withValues(alpha: isDark ? 0.36 : 0.14)
+        ..color = GlassFolderArtPalette.shade.withValues(
+          alpha: isDark ? 0.36 : 0.14,
+        )
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, cardRect.width * 0.09),
     );
     // Card glass fill
@@ -542,20 +545,20 @@ class _GlassFileArtworkPainter extends CustomPainter {
           colors: isDark
               ? <Color>[
                   Color.lerp(
-                    const Color(0xFF1E2433),
+                    GlassFolderArtPalette.fileCardDarkTop,
                     primary,
                     0.22,
                   )!.withValues(alpha: 0.92),
                   Color.lerp(
-                    const Color(0xFF131722),
+                    GlassFolderArtPalette.fileCardDarkBottom,
                     secondary,
                     0.18,
                   )!.withValues(alpha: 0.94),
                 ]
               : <Color>[
-                  const Color(0xFFFFFFFF).withValues(alpha: 0.95),
+                  GlassFolderArtPalette.specular.withValues(alpha: 0.95),
                   Color.lerp(
-                    const Color(0xFFF2F5FA),
+                    GlassFolderArtPalette.fileCardLightBottom,
                     primary,
                     0.08,
                   )!.withValues(alpha: 0.92),
@@ -572,7 +575,9 @@ class _GlassFileArtworkPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: <Color>[
-            const Color(0xFFFFFFFF).withValues(alpha: isDark ? 0.34 : 0.95),
+            GlassFolderArtPalette.specular.withValues(
+              alpha: isDark ? 0.34 : 0.95,
+            ),
             primary.withValues(alpha: isDark ? 0.28 : 0.30),
           ],
         ).createShader(cardRect),

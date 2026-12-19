@@ -7,7 +7,7 @@ import FlutterMacOS
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
-@preconcurrency @testable import Glass_Drive
+@testable import Glass_Drive
 
 private let playerTestAppURL = FileManager.default.temporaryDirectory
   .appendingPathComponent("IINA.app", isDirectory: true)
@@ -748,6 +748,79 @@ private func playerTestFile(_ name: String) -> URL {
     )
     #expect(shrunk.origin.x >= secondary.minX)
     #expect(shrunk.size == secondary.size)
+  }
+
+  @Test func zoomRestoreFrameClampsToVisibleBoundsAndFallsBackWhenOffscreen() {
+    let primary = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let secondary = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+    let minSize = NSSize(width: 960, height: 640)
+
+    // Oversized / partially off-screen restoreFrame is clamped into visible bounds.
+    let unclamped = NSRect(x: 700, y: -150, width: 1100, height: 950)
+    let clamped = MainFlutterWindow.clampedRestoreFrame(
+      unclamped,
+      fallbackVisible: primary,
+      visibleFrames: [primary],
+      minSize: minSize
+    )
+    #expect(clamped.minX >= primary.minX)
+    #expect(clamped.maxX <= primary.maxX)
+    #expect(clamped.minY >= primary.minY)
+    #expect(clamped.maxY <= primary.maxY)
+    #expect(clamped.width == 1100)
+    #expect(clamped.height == 900)
+
+    // Disconnected-display restoreFrame falls back to defaultFrame on active screen.
+    let disconnected = NSRect(x: 4000, y: 0, width: 1200, height: 800)
+    let fallback = MainFlutterWindow.clampedRestoreFrame(
+      disconnected,
+      fallbackVisible: primary,
+      visibleFrames: [primary, secondary],
+      minSize: minSize
+    )
+    #expect(fallback == WindowGeometry.defaultFrame(visible: primary, minimum: minSize))
+
+    // Nil restoreFrame also falls back to defaultFrame.
+    let fromNil = MainFlutterWindow.clampedRestoreFrame(
+      nil,
+      fallbackVisible: primary,
+      visibleFrames: [primary],
+      minSize: minSize
+    )
+    #expect(fromNil == WindowGeometry.defaultFrame(visible: primary, minimum: minSize))
+  }
+
+  @Test func trafficLightOriginXMirrorsForRightToLeftTitlebar() {
+    let containerWidth: CGFloat = 1000
+    let leftInset: CGFloat = 22
+    let pitch: CGFloat = 20
+    let buttonWidth: CGFloat = 14
+
+    let ltr = (0..<3).map {
+      MainFlutterWindow.trafficLightOriginX(
+        index: $0,
+        buttonWidth: buttonWidth,
+        containerWidth: containerWidth,
+        leftInset: leftInset,
+        buttonPitch: pitch,
+        isRightToLeft: false
+      )
+    }
+    #expect(ltr == [22, 42, 62])
+
+    let rtl = (0..<3).map {
+      MainFlutterWindow.trafficLightOriginX(
+        index: $0,
+        buttonWidth: buttonWidth,
+        containerWidth: containerWidth,
+        leftInset: leftInset,
+        buttonPitch: pitch,
+        isRightToLeft: true
+      )
+    }
+    #expect(rtl == [964, 944, 924])
+    // Close button trailing edge matches leftInset from the container's right edge.
+    #expect(containerWidth - (rtl[0] + buttonWidth) == leftInset)
   }
 
   @Test func inspectPathCapabilitiesDetectsCaseCollisionPermissionsAndSpace() throws {

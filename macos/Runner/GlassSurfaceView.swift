@@ -29,38 +29,46 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
     let variantRaw = params?["variant"] as? String ?? DriveGlassVariant.sidebar.rawValue
     let variant = DriveGlassVariant(rawValue: variantRaw) ?? .sidebar
     let cornerRadius = (params?["cornerRadius"] as? NSNumber)?.doubleValue ?? 0.0
-
-    let root = PassthroughGlassContainerView(frame: .zero)
-    root.wantsLayer = true
-    root.autoresizesSubviews = true
     let clampedRadius = max(0, CGFloat(cornerRadius))
-    if clampedRadius > 0 {
-      root.layer?.cornerRadius = clampedRadius
-      root.layer?.masksToBounds = true
-      if #available(macOS 10.15, *) {
-        root.layer?.cornerCurve = .continuous
+    let brightness = params?["brightness"] as? String
+    let highContrast = (params?["highContrast"] as? Bool) ?? false
+    let elevated = (params?["elevated"] as? Bool) ?? false
+    let parsedTint = Self.parseTokenizedTintColor(from: params)
+
+    return MainActor.assumeIsolated {
+      let root = PassthroughGlassContainerView(frame: .zero)
+      root.wantsLayer = true
+      root.autoresizesSubviews = true
+      if clampedRadius > 0 {
+        root.layer?.cornerRadius = clampedRadius
+        root.layer?.masksToBounds = true
+        if #available(macOS 10.15, *) {
+          root.layer?.cornerCurve = .continuous
+        }
       }
-    }
-    if let brightness = params?["brightness"] as? String {
-      root.appearance = NSAppearance(named: brightness == "light" ? .aqua : .darkAqua)
-    }
+      if let brightness {
+        root.appearance = NSAppearance(named: brightness == "light" ? .aqua : .darkAqua)
+      }
 
-    if #available(macOS 26.0, *) {
-      configureLiquidGlass(
-        in: root,
-        variant: variant,
-        cornerRadius: clampedRadius,
-        params: params
-      )
-    } else {
-      configureVisualEffectFallback(
-        in: root,
-        variant: variant,
-        cornerRadius: clampedRadius
-      )
-    }
+      if #available(macOS 26.0, *) {
+        Self.configureLiquidGlass(
+          in: root,
+          variant: variant,
+          cornerRadius: clampedRadius,
+          highContrast: highContrast,
+          elevated: elevated,
+          parsedTint: parsedTint
+        )
+      } else {
+        Self.configureVisualEffectFallback(
+          in: root,
+          variant: variant,
+          cornerRadius: clampedRadius
+        )
+      }
 
-    return root
+      return root
+    }
   }
 
   private static func parseTokenizedTintColor(from params: [String: Any]?) -> (color: NSColor?, hasAlphaZero: Bool) {
@@ -85,40 +93,29 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
     return (color, false)
   }
 
+  @MainActor
   @available(macOS 26.0, *)
-  private func configureLiquidGlass(
+  private static func configureLiquidGlass(
     in root: PassthroughGlassContainerView,
     variant: DriveGlassVariant,
     cornerRadius: CGFloat,
-    params: [String: Any]?
+    highContrast: Bool,
+    elevated: Bool,
+    parsedTint: (color: NSColor?, hasAlphaZero: Bool)
   ) {
     let container = NSGlassEffectContainerView(frame: root.bounds)
     container.autoresizingMask = [.width, .height]
     container.wantsLayer = true
     container.spacing = 0
-    if cornerRadius > 0 {
-      container.layer?.cornerRadius = cornerRadius
-      container.layer?.masksToBounds = true
-      container.layer?.cornerCurve = .continuous
-    }
 
     let glassView = NSGlassEffectView(frame: container.bounds)
     glassView.autoresizingMask = [.width, .height]
     glassView.wantsLayer = true
     glassView.cornerRadius = max(0, cornerRadius)
-    if cornerRadius > 0 {
-      glassView.layer?.cornerRadius = cornerRadius
-      glassView.layer?.masksToBounds = true
-      glassView.layer?.cornerCurve = .continuous
-    }
 
     let innerContent = NSView(frame: glassView.bounds)
     innerContent.autoresizingMask = [.width, .height]
     glassView.contentView = innerContent
-
-    let highContrast = (params?["highContrast"] as? Bool) ?? false
-    let elevated = (params?["elevated"] as? Bool) ?? false
-    let parsedTint = Self.parseTokenizedTintColor(from: params)
 
     switch variant {
     case .sidebar:
@@ -177,7 +174,8 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
     root.addSubview(container)
   }
 
-  private func configureVisualEffectFallback(
+  @MainActor
+  private static func configureVisualEffectFallback(
     in root: PassthroughGlassContainerView,
     variant: DriveGlassVariant,
     cornerRadius: CGFloat

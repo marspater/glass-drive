@@ -311,16 +311,18 @@ class CleanupAssistant {
       },
     );
     var freed = 0;
-    final candidates = <(File, String, bool)>[];
+    final candidates = <(File, String, bool, DateTime, int)>[];
     try {
       await for (final entity in dir.list(followLinks: false)) {
         if (entity is! File) continue;
         final name = p.basename(entity.path);
-        if (name.startsWith('.') || !name.endsWith('.jpg')) continue;
+        if (name.startsWith('.') || p.extension(name) != '.jpg') continue;
         final fileId = name.substring(0, name.length - 4);
         final isOrphan = !liveIds.contains(fileId);
         if (orphanedOnly && !isOrphan) continue;
-        candidates.add((entity, fileId, isOrphan));
+        final stat = await entity.stat();
+        if (stat.type != FileSystemEntityType.file) continue;
+        candidates.add((entity, fileId, isOrphan, stat.modified, stat.size));
       }
     } on FileSystemException catch (e) {
       // Process any files enumerated before the directory became unavailable.
@@ -331,24 +333,36 @@ class CleanupAssistant {
       );
     }
 
-    for (final (file, fileId, isOrphan) in candidates) {
-      if (!isOrphan) {
-        // Invalidate metadata before deleting its JPEG. Retrying a database
-        // write must never rescan files that have already been removed.
-        withSqliteBusyRetry(
-          () => _db.execute(
-            "UPDATE file_local SET thumb_status = 'pending', thumb_score = NULL, "
-            'phash = NULL, is_custom_thumb = 0 WHERE file_id = ?',
-            [fileId],
-          ),
-        );
-      }
+    for (final (file, fileId, isOrphan, seenModified, seenSize) in candidates) {
       try {
-        final len = await file.length();
-        await file.delete();
-        freed += len;
+        final deletedBytes = withSqliteBusyRetry(
+          () => inImmediateTransaction(_db, () {
+            final current = file.statSync();
+            if (current.type != FileSystemEntityType.file) return 0;
+            if (current.modified != seenModified || current.size != seenSize) {
+              return 0;
+            }
+            if (!isOrphan) {
+              final lockRow = _db.select(
+                'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
+                [fileId],
+              ).firstOrNull;
+              if (((lockRow?['is_custom_thumb'] as int?) ?? 0) != 0) {
+                return 0;
+              }
+              _db.execute(
+                "UPDATE file_local SET thumb_status = 'pending', thumb_score = NULL, "
+                'phash = NULL, is_custom_thumb = 0 WHERE file_id = ?',
+                [fileId],
+              );
+            }
+            file.deleteSync();
+            return current.size;
+          }),
+        );
+        freed += deletedBytes;
       } on FileSystemException catch (e) {
-        // A retained JPEG can be reused or refreshed on the next fetch.
+        // The transaction rolled back if delete failed, so metadata stays intact.
         AppLogger.instance.warn(
           'CleanupAssistant',
           'Failed to delete cached thumbnail ${file.path}',
@@ -419,7 +433,7 @@ class CleanupAssistant {
       await for (final entity in dir.list(followLinks: false)) {
         if (entity is! File) continue;
         final name = p.basename(entity.path);
-        if (name.startsWith('.') || !name.endsWith('.jpg')) continue;
+        if (name.startsWith('.') || p.extension(name) != '.jpg') continue;
         final fileId = name.substring(0, name.length - 4);
         var len = 0;
         try {

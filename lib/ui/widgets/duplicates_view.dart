@@ -1236,7 +1236,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     final filtered = _activeFilter != null;
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
+        constraints: const BoxConstraints(
+          maxWidth: GlassControl.emptyStateMaxWidth,
+        ),
         child: Padding(
           padding: const EdgeInsets.all(GlassSpace.xxl),
           child: Semantics(

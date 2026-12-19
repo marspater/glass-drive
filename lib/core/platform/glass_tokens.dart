@@ -479,6 +479,14 @@ abstract final class GlassControl {
   static const double ruleOperatorWidth = 152.0;
   static const double thumbnailPreviewWidth = 216.0;
 
+  /// Widest an empty-state callout grows inside the gallery or duplicates view.
+  static const double emptyStateMaxWidth = 380.0;
+
+  /// Search popover bounds and max width of each recent-search chip.
+  static const double searchPopoverMinWidth = 280.0;
+  static const double searchPopoverMaxWidth = 480.0;
+  static const double searchRecentChipMaxWidth = 200.0;
+
   /// Room a scroll tail leaves below the empty gallery state for the HUD.
   static const double emptyStateHudClearance = 112.0;
 }
@@ -513,6 +521,10 @@ abstract final class GlassSheet {
   /// Bulk rename: the widest.
   static const Size bulkRename = Size(780, 680);
 
+  /// Conflict dialog widths with and without side-by-side comparison.
+  static const double conflictCompactWidth = 440;
+  static const double conflictComparisonWidth = 580;
+
   /// Scrolling list inside a sheet (share, duplicates, move to).
   static const double listMaxHeight = 240;
 
@@ -534,9 +546,13 @@ abstract final class GlassWindow {
   static const double sidebarAutoCollapseWidth = 1000;
 
   /// Toolbar ladder, measured on the toolbar's own content width.
+  static const double toolbarPreviewToggleWidth = 260;
+  static const double toolbarSyncButtonWidth = 320;
+  static const double toolbarSortButtonWidth = 380;
   static const double toolbarNarrowWidth = 540;
   static const double toolbarHistoryWidth = 600;
   static const double toolbarUltraCompactWidth = 740;
+  static const double toolbarFoldersFirstToggleWidth = 760;
   static const double toolbarCompactWidth = 960;
   static const double toolbarTightWidth = 1140;
   static const double toolbarRecursiveLabelWidth = 1240;
@@ -551,6 +567,10 @@ abstract final class GlassWindow {
 abstract final class GlassPalette {
   /// Height of one result row, and the extent the list scrolls by.
   static const double itemExtent = 44;
+
+  /// Width bounds of the command palette.
+  static const double minWidth = 320;
+  static const double maxWidth = 580;
 
   /// Tallest the palette grows before it scrolls.
   static const double maxHeight = 460;
@@ -1041,6 +1061,14 @@ abstract final class GlassFolderArtPalette {
   /// Artwork line and emblem: paper on dark tones, ink on light ones.
   static const Color docPaper = Color(0xFFFFFFFF);
   static const Color docInk = Color(0xFF1A2030);
+
+  /// File-type badge and card base tones used by `file_artwork.dart`.
+  static const Color fileBadgeDarkBase = Color(0xFF10131C);
+  static const Color fileBadgeLightBase = Color(0xFFF6F8FC);
+  static const Color fileBadgeInk = Color(0xFF0A0C12);
+  static const Color fileCardDarkTop = Color(0xFF1E2433);
+  static const Color fileCardDarkBottom = Color(0xFF131722);
+  static const Color fileCardLightBottom = Color(0xFFF2F5FA);
 
   /// [docPaper] on a dark surface, [docInk] on a light one.
   static Color docMarkFor(bool isDark) => isDark ? docPaper : docInk;

@@ -619,80 +619,91 @@ class _RowState extends State<_Row> {
               onSecondaryTapDown: widget.onContextMenu == null
                   ? null
                   : (d) => widget.onContextMenu!(d.globalPosition),
-              child: Container(
-                height: widget.height,
-                padding: const EdgeInsets.symmetric(horizontal: GlassSpace.md),
-                decoration: BoxDecoration(
-                  color: widget.selected
-                      ? palette.accentSoft
-                      : _hovered
-                      ? palette.controlSurface
-                      : null,
-                  borderRadius: BorderRadius.circular(GlassRadii.small),
-                  border: _focused
-                      ? Border.all(
-                          color: palette.accent,
-                          width: GlassControl.focusRing,
-                        )
-                      : null,
-                ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final showModified = constraints.maxWidth >= 460;
-                    final showKind = constraints.maxWidth >= 340;
-                    final showSize = constraints.maxWidth >= 240;
-                    return Row(
-                      children: <Widget>[
-                        Icon(
-                          _iconFor(f),
-                          size: GlassControl.iconLarge,
-                          color: palette.textSecondary,
+              child: CustomPaint(
+                foregroundPainter:
+                    _focused &&
+                        FocusManager.instance.highlightMode ==
+                            FocusHighlightMode.traditional
+                    ? GlassFocusRingPainter(
+                        accent: palette.accent,
+                        contrastHalo: palette.focusHalo(
+                          highContrast:
+                              MediaQuery.maybeHighContrastOf(context) ?? false,
                         ),
-                        const SizedBox(width: GlassSpace.lg),
-                        Expanded(
-                          child: Text(
-                            f.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GlassText.body(color: palette.textPrimary),
+                        borderRadius: GlassRadii.small,
+                      )
+                    : null,
+                child: Container(
+                  height: widget.height,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: GlassSpace.md,
+                  ),
+                  decoration: BoxDecoration(
+                    color: widget.selected
+                        ? palette.accentSoft
+                        : _hovered
+                        ? palette.controlSurface
+                        : null,
+                    borderRadius: BorderRadius.circular(GlassRadii.small),
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final showModified = constraints.maxWidth >= 460;
+                      final showKind = constraints.maxWidth >= 340;
+                      final showSize = constraints.maxWidth >= 240;
+                      return Row(
+                        children: <Widget>[
+                          Icon(
+                            _iconFor(f),
+                            size: GlassControl.iconLarge,
+                            color: palette.textSecondary,
                           ),
-                        ),
-                        if (showKind)
-                          SizedBox(
-                            width: _kindWidth,
+                          const SizedBox(width: GlassSpace.lg),
+                          Expanded(
                             child: Text(
-                              kind,
+                              f.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: secondary,
+                              style: GlassText.body(color: palette.textPrimary),
                             ),
                           ),
-                        if (showSize)
-                          SizedBox(
-                            width: _sizeWidth,
-                            child: Text(
-                              sizeText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.end,
-                              style: secondary,
+                          if (showKind)
+                            SizedBox(
+                              width: _kindWidth,
+                              child: Text(
+                                kind,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: secondary,
+                              ),
                             ),
-                          ),
-                        if (showModified) ...<Widget>[
-                          const SizedBox(width: GlassSpace.md),
-                          SizedBox(
-                            width: _modifiedWidth,
-                            child: Text(
-                              modifiedText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: secondary,
+                          if (showSize)
+                            SizedBox(
+                              width: _sizeWidth,
+                              child: Text(
+                                sizeText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.end,
+                                style: secondary,
+                              ),
                             ),
-                          ),
+                          if (showModified) ...<Widget>[
+                            const SizedBox(width: GlassSpace.md),
+                            SizedBox(
+                              width: _modifiedWidth,
+                              child: Text(
+                                modifiedText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: secondary,
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
-                    );
-                  },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

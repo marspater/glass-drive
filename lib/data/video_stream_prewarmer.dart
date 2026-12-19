@@ -56,7 +56,7 @@ MediaBoxLayout classifyMediaHeader(Uint8List header) {
 
     int boxSize;
     if (size32 == 1) {
-      if (offset + 16 > header.length) break;
+      if (header.length - offset < 16) break;
       final hi = data.getUint32(offset + 8);
       final lo = data.getUint32(offset + 12);
       boxSize = (hi << 32) | lo;
@@ -65,7 +65,7 @@ MediaBoxLayout classifyMediaHeader(Uint8List header) {
     } else {
       boxSize = size32;
     }
-    if (boxSize < 8 || offset + boxSize > header.length) {
+    if (boxSize < 8 || boxSize > header.length - offset) {
       return sawIsoBox ? MediaBoxLayout.indexAtEnd : MediaBoxLayout.unknown;
     }
     offset += boxSize;

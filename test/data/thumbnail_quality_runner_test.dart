@@ -30,8 +30,9 @@ void main() {
         File(p.join(cands.path, name))..writeAsBytesSync([1]);
     final stale = frame('old_100.jpg')
       ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 2)));
-    final open = frame('v1_100.jpg');
-    final other = frame('v2_100.jpg');
+    final open = frame('v1_100_123_0.jpg');
+    final prefixed = frame('v10_100_123_0.jpg');
+    final other = frame('v2_100_123_0.jpg');
     final db = LibraryDatabase(
       dbPath: p.join(tmp.path, 'library.db'),
       thumbsDirPath: thumbs,
@@ -50,6 +51,7 @@ void main() {
 
     svc.discardCandidates('v1');
     expect(open.existsSync(), isFalse);
+    expect(prefixed.existsSync(), isTrue);
     expect(other.existsSync(), isTrue);
   });
 }

@@ -178,7 +178,10 @@ class SearchPopover extends StatelessWidget {
     final allDrive = controller.query.searchAllDrive;
 
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 480, minWidth: 280),
+      constraints: const BoxConstraints(
+        maxWidth: GlassControl.searchPopoverMaxWidth,
+        minWidth: GlassControl.searchPopoverMinWidth,
+      ),
       child: GlassSurface(
         key: const Key('search_popover_surface'),
         hostBridge: hostBridge,
@@ -344,7 +347,9 @@ class SearchPopover extends StatelessWidget {
                   children: <Widget>[
                     for (final term in recents.take(6))
                       ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 200),
+                        constraints: const BoxConstraints(
+                          maxWidth: GlassControl.searchRecentChipMaxWidth,
+                        ),
                         child: GlassPill(
                           chip: true,
                           action: true,

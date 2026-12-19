@@ -440,6 +440,20 @@ class DriveGlassPalette extends ThemeExtension<DriveGlassPalette> {
       ? p3Color(0.12, 0.135, 0.175, 0.95)
       : p3Color(0.10, 0.11, 0.14, 0.94);
 
+  /// Accent color calibrated for ≥4.5:1 WCAG AA contrast for action labels
+  /// sitting on [overlaySurface] (toasts) in both modes, even over a light
+  /// backdrop.
+  Color get toastActionText => _ensureContrast(
+    accent,
+    Color.alphaBlend(
+      overlaySurface,
+      (isDark ? canvasBackground : const Color(0xFFFFFFFF)).withValues(
+        colorSpace: overlaySurface.colorSpace,
+      ),
+    ),
+    minRatio: 4.7,
+  );
+
   /// Seven-color Display P3 categorical palette for analytics charts.
   List<Color> get chartSeries => <Color>[
     accent,

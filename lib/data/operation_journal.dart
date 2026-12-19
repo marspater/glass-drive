@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/logging/app_logger.dart';
@@ -72,8 +73,10 @@ class OpRow {
     } on FormatException {
       return null;
     }
-    if ((r['kind'], r['state'], r['file_id'], payload)
+    if ((r['id'], r['created_at'], r['kind'], r['state'], r['file_id'], payload)
         case (
+          int _,
+          int _,
           final String kind,
           final String state,
           String _,
@@ -410,7 +413,7 @@ class OperationJournal {
         ? ''
         : parentPath.isEmpty
         ? seg
-        : '$parentPath/$seg';
+        : p.posix.join(parentPath, seg);
     db.execute(
       'INSERT OR IGNORE INTO folders(id, name, parent_id, rel_path, in_my_drive, trashed) '
       'VALUES (?, ?, ?, ?, ?, 0)',
@@ -519,28 +522,48 @@ class OperationJournal {
     String batchId, {
     List<String> earlier = const [],
     bool Function(int opId)? keep,
-  }) => _tx(
-    () => [
-      for (final r in _undoable([...earlier, batchId]))
-        if (keep == null || keep(r['id'] as int))
-          if (jsonDecode(r['undo_payload'] as String) case {
-            'kind': final String kind,
-            'fileId': final String fileId,
-            'before': final Map<Object?, Object?> before,
-            'after': final Map<Object?, Object?> after,
-          })
-            _insert(
-              (
-                kind: OpKind.values.byName(kind),
-                fileId: fileId,
-                before: before.cast<String, Object?>(),
-                after: after.cast<String, Object?>(),
-              ),
-              'undo:$batchId',
-              r['id'] as int,
+  }) => _tx(() {
+    final ids = <int>[];
+    for (final r in _undoable([...earlier, batchId])) {
+      final opId = r['id'];
+      final rawUndo = r['undo_payload'];
+      if (opId is! int || rawUndo is! String) continue;
+      if (keep != null && !keep(opId)) continue;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(rawUndo);
+      } on FormatException catch (e) {
+        AppLogger.instance.warn(
+          'OperationJournal',
+          'Skipping malformed undo_payload for op $opId',
+          e,
+        );
+        continue;
+      }
+      if (decoded case {
+        'kind': final String kind,
+        'fileId': final String fileId,
+        'before': final Map<Object?, Object?> before,
+        'after': final Map<Object?, Object?> after,
+      }) {
+        final opKind = OpKind.values.asNameMap()[kind];
+        if (opKind == null) continue;
+        ids.add(
+          _insert(
+            (
+              kind: opKind,
+              fileId: fileId,
+              before: before.cast<String, Object?>(),
+              after: after.cast<String, Object?>(),
             ),
-    ],
-  );
+            'undo:$batchId',
+            opId,
+          ),
+        );
+      }
+    }
+    return ids;
+  });
 
   /// Whether [undoBatch] of [batchId] would record anything.
   bool canUndoBatch(String batchId) => _undoable([batchId]).isNotEmpty;

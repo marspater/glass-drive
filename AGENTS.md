@@ -34,6 +34,7 @@ flutter test test tool/drive_e2e/drive_e2e_test.dart tool/perf/frame_stats_test.
 - UI change: pixel goldens are tag-skipped, so also run `flutter test --run-skipped test/ui/golden` on macOS. Regenerate only on intent, with `--update-goldens`.
 - Change under `macos/`: `flutter build macos --debug --config-only`, then `xcodebuild test -workspace macos/Runner.xcworkspace -scheme Runner -destination 'platform=macOS'`.
 - `tool/launch-smoke.sh` launches the real app and refuses to run while Glass Drive is open. Do not quit the user's running app to run it.
+- Pre-push: `tool/hooks/pre-push` runs `dart format` and `flutter analyze` on every push; `GLASS_DRIVE_FULL_GATE=1 git push` runs the full suite (plus a release build and arm64 `xcodebuild test` when the push touches `macos/`).
 
 ## Dependencies
 

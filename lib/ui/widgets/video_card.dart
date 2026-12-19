@@ -686,6 +686,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
               });
             },
             child: GestureDetector(
+              excludeFromSemantics: true,
               onTapDown: (_) => setState(() => _pressed = true),
               onTapUp: (_) => setState(() => _pressed = false),
               onTapCancel: () => setState(() => _pressed = false),

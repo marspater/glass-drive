@@ -9,6 +9,8 @@ import 'package:drive_glass/ui/widgets/analytics_view.dart';
 import 'package:drive_glass/ui/widgets/cleanup_view.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/file_details_panel.dart';
+import 'package:drive_glass/ui/widgets/glass_controls.dart'
+    show GlassFocusRingPainter;
 import 'package:drive_glass/ui/widgets/main_pane_header.dart';
 import 'package:drive_glass/ui/widgets/subfolder_card.dart';
 import 'package:flutter/services.dart';
@@ -222,9 +224,9 @@ void main() {
         ),
       ),
     );
-    BorderSide ring() {
+    GlassFocusRingPainter? ring() {
       // The ring lives inside the chip's own trigger, which wraps the pill.
-      final box = tester.widget<DecoratedBox>(
+      final paint = tester.widget<CustomPaint>(
         find
             .descendant(
               of: find.byKey(const Key('chip_type')),
@@ -232,20 +234,22 @@ void main() {
             )
             .first,
       );
-      return ((box.decoration as ShapeDecoration).shape as StadiumBorder).side;
+      return paint.foregroundPainter as GlassFocusRingPainter?;
     }
 
-    expect(ring(), BorderSide.none);
-    for (var i = 0; i < 6 && ring() == BorderSide.none; i++) {
+    expect(ring(), isNull);
+    for (var i = 0; i < 6 && ring() == null; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
     }
     final palette = DriveGlassPalette.of(
       tester.element(find.byKey(const Key('chip_type'))),
     );
-    expect(ring().color, palette.accent);
-    expect(ring().color.a, 1.0);
-    expect(ring().width, GlassControl.focusRing);
+    expect(ring(), isNotNull);
+    expect(ring()!.accent, palette.accent);
+    expect(ring()!.accent.a, 1.0);
+    expect(ring()!.contrastHalo, palette.focusHalo());
+    expect(ring()!.borderRadius, GlassRadii.pill);
   });
 
   for (final scale in <double>[1.5, 2.0]) {

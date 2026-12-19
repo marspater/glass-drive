@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
+import 'glass_controls.dart' show GlassFocusRingPainter;
 
 /// A pill that opens the host's native `NSMenu` — the same menu every context
 /// menu uses, with real checkmarks — instead of a Material pop-up menu.
@@ -65,6 +66,7 @@ class _NativeMenuTriggerState extends State<NativeMenuTrigger> {
         items: widget.items,
         openWithApps: widget.openWithApps,
       );
+      if (!mounted) return;
       if (id != null) widget.onSelected(id);
     } finally {
       _showing = false;
@@ -92,7 +94,11 @@ class _NativeMenuTriggerState extends State<NativeMenuTrigger> {
         FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
     final child = widget.tooltip == null
         ? widget.child
-        : Tooltip(message: widget.tooltip!, child: widget.child);
+        : Tooltip(
+            message: widget.tooltip!,
+            excludeFromSemantics: widget.semanticLabel != null,
+            child: widget.child,
+          );
     return Semantics(
       button: true,
       label: widget.semanticLabel,
@@ -110,19 +116,18 @@ class _NativeMenuTriggerState extends State<NativeMenuTrigger> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapDown: (details) => unawaited(_show(details.globalPosition)),
-            child: DecoratedBox(
+            child: CustomPaint(
               key: const Key('menu_chip_focus_ring'),
-              position: DecorationPosition.foreground,
-              decoration: ShapeDecoration(
-                shape: StadiumBorder(
-                  side: _focused && keyboard
-                      ? BorderSide(
-                          color: palette.accent,
-                          width: GlassControl.focusRing,
-                        )
-                      : BorderSide.none,
-                ),
-              ),
+              foregroundPainter: _focused && keyboard
+                  ? GlassFocusRingPainter(
+                      accent: palette.accent,
+                      contrastHalo: palette.focusHalo(
+                        highContrast:
+                            MediaQuery.maybeHighContrastOf(context) ?? false,
+                      ),
+                      borderRadius: GlassRadii.pill,
+                    )
+                  : null,
               child: child,
             ),
           ),

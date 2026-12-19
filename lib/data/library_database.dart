@@ -273,7 +273,7 @@ bool needsFuzzy(FileQuery query) {
       for (final entity in dir.listSync(followLinks: false)) {
         if (entity is File) {
           final name = p.basename(entity.path);
-          if (!name.startsWith('.') && name.endsWith('.jpg')) {
+          if (!name.startsWith('.') && p.extension(name) == '.jpg') {
             files++;
             try {
               bytes += entity.lengthSync();
@@ -309,7 +309,7 @@ Future<({int files, int bytes})> scanThumbsDirAsync(String dirPath) async {
       await for (final entity in dir.list(followLinks: false)) {
         if (entity is File) {
           final name = p.basename(entity.path);
-          if (!name.startsWith('.') && name.endsWith('.jpg')) {
+          if (!name.startsWith('.') && p.extension(name) == '.jpg') {
             files++;
             try {
               bytes += await entity.length();

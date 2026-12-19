@@ -25,7 +25,7 @@ class DriveRateGate {
   Future<void> acquire({bool write = false}) {
     final w = write ? _writes : _reads;
     final f = w.tail.then((_) => _take(w));
-    w.tail = f;
+    w.tail = f.catchError((Object _) {});
     return f;
   }
 

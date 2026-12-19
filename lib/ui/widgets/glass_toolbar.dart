@@ -186,7 +186,8 @@ class GlassToolbar extends StatelessWidget {
                                       : 'Search files'),
                           ),
                           if (controller.query.scope == LibraryScope.myDrive &&
-                              maxWidth >= 540) ...<Widget>[
+                              maxWidth >=
+                                  GlassWindow.toolbarNarrowWidth) ...<Widget>[
                             SizedBox(width: gap),
                             GlassPill(
                               key: const Key('toolbar_recursive_toggle'),
@@ -206,7 +207,9 @@ class GlassToolbar extends StatelessWidget {
                               onTap: controller.toggleRecursive,
                             ),
                           ],
-                          if (maxWidth >= 760) ...<Widget>[
+                          if (maxWidth >=
+                              GlassWindow
+                                  .toolbarFoldersFirstToggleWidth) ...<Widget>[
                             SizedBox(width: gap),
                             GlassPill(
                               key: const Key('toolbar_folders_first_toggle'),
@@ -226,7 +229,8 @@ class GlassToolbar extends StatelessWidget {
                               onTap: controller.toggleFoldersFirst,
                             ),
                           ],
-                          if (maxWidth >= 380) ...<Widget>[
+                          if (maxWidth >=
+                              GlassWindow.toolbarSortButtonWidth) ...<Widget>[
                             SizedBox(width: gap),
                             _SortDropdownButton(
                               hostBridge: hostBridge,
@@ -257,7 +261,9 @@ class GlassToolbar extends StatelessWidget {
                                   ),
                             ),
                           ],
-                          if (maxWidth >= 260) ...<Widget>[
+                          if (maxWidth >=
+                              GlassWindow
+                                  .toolbarPreviewToggleWidth) ...<Widget>[
                             SizedBox(width: gap),
                             GlassPill(
                               key: const Key('toolbar_preview_toggle'),
@@ -295,7 +301,8 @@ class GlassToolbar extends StatelessWidget {
                               onTap: controller.toggleViewMode,
                             ),
                           ],
-                          if (maxWidth >= 540) ...<Widget>[
+                          if (maxWidth >=
+                              GlassWindow.toolbarNarrowWidth) ...<Widget>[
                             SizedBox(width: gap),
                             GlassPill(
                               key: const Key('toolbar_new_folder'),
@@ -309,7 +316,8 @@ class GlassToolbar extends StatelessWidget {
                                   : null,
                             ),
                           ],
-                          if (maxWidth >= 320) ...<Widget>[
+                          if (maxWidth >=
+                              GlassWindow.toolbarSyncButtonWidth) ...<Widget>[
                             SizedBox(width: gap),
                             _SyncButton(
                               status: controller.syncStatus,
@@ -715,6 +723,7 @@ class _ThumbnailSizeSlider extends StatelessWidget {
       label: 'Thumbnail size',
       child: Tooltip(
         message: 'Thumbnail size (${value.round()}px)',
+        excludeFromSemantics: true,
         // One height with the pills either side of it: a Material slider's own
         // 48pt impact area used to stretch this capsule past the row.
         child: Container(

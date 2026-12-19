@@ -262,6 +262,7 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                     },
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
+                      excludeFromSemantics: true,
                       // A click on the track pages toward the pointer; a press
                       // on the thumb becomes its drag and never reaches here.
                       onTapUp: (details) => _pageToward(
@@ -281,6 +282,7 @@ class _GlassOverlayScrollbarState extends State<GlassOverlayScrollbar> {
                               height: thumbHeight,
                               child: GestureDetector(
                                 behavior: HitTestBehavior.opaque,
+                                excludeFromSemantics: true,
                                 onVerticalDragStart: _handleDragStart,
                                 onVerticalDragUpdate: (d) =>
                                     _handleDragUpdate(d, trackScrollable),

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/tasks/task_models.dart';
 import 'drive_rate_gate.dart';
 import 'index_writer.dart';
@@ -73,11 +74,20 @@ bool _isGoogleHttps(Uri uri) =>
     uri.scheme == 'https' &&
     _googleHosts.any((d) => uri.host == d || uri.host.endsWith('.$d'));
 
+final RegExp _driveIdPattern = RegExp(r'^[A-Za-z0-9_-]+$');
+int _tmpFileCounter = 0;
+
+/// Whether [fileId] is safe to join into a local filename (`^[A-Za-z0-9_-]+$`).
+bool isValidDriveId(String fileId) => _driveIdPattern.hasMatch(fileId);
+
+/// Outcome of [downloadThumbnail].
+enum ThumbnailDownloadResult { saved, skipped, failed }
+
 /// One GET of [url]. A whole image ([isValidThumbnailBytes]) is written to
 /// `<fileId>.jpg` through a temp file and rename, so readers never see a
 /// partial file. Returns 200 when written, 0 for a 200 that was not one, 429 for any rate-limit
-/// answer, 400 without a request for a URL off Google, 304 when [guardDb]
-/// refused the write, else the HTTP status. Network errors are thrown.
+/// answer, 400 without a request for a URL off Google or an invalid [fileId],
+/// 304 when [guardDb] refused the write, else the HTTP status. Network errors are thrown.
 ///
 /// With [guardDb] the custom-thumbnail check and the rename run under one
 /// write lock, which the picker also holds while it writes its JPEG and lock,
@@ -91,6 +101,7 @@ Future<int> fetchThumbnailOnce({
   required String fileId,
   Database? guardDb,
 }) async {
+  if (!isValidDriveId(fileId)) return 400;
   final uri = Uri.tryParse(url);
   if (uri == null || !_isGoogleHttps(uri)) return 400;
   final resp = await client
@@ -107,15 +118,24 @@ Future<int> fetchThumbnailOnce({
   }
   if (resp.statusCode != 200) return resp.statusCode;
   if (!isValidThumbnailBytes(resp.bodyBytes)) return 0;
-  final tmp = File(p.join(thumbsDirPath, '.$fileId.jpg.tmp'));
+  final suffix =
+      '${pid}_${DateTime.now().microsecondsSinceEpoch}_${_tmpFileCounter++}';
+  final tmp = File(p.join(thumbsDirPath, '.$fileId.$suffix.jpg.tmp'));
+  final backup = File(p.join(thumbsDirPath, '.$fileId.$suffix.jpg.bak'));
   try {
     await tmp.writeAsBytes(resp.bodyBytes, flush: true);
     final dest = p.join(thumbsDirPath, '$fileId.jpg');
+    final destFile = File(dest);
     var renamed = false;
+    var backedUp = false;
     bool commit() {
       if (guardDb != null &&
           !mayReplaceThumbnail(guardDb, thumbsDirPath, fileId)) {
         return false;
+      }
+      if (destFile.existsSync()) {
+        destFile.renameSync(backup.path);
+        backedUp = true;
       }
       tmp.renameSync(dest);
       renamed = true;
@@ -124,13 +144,38 @@ Future<int> fetchThumbnailOnce({
 
     bool guardedCommit(Database db) {
       renamed = false;
+      backedUp = false;
       try {
         return inImmediateTransaction(db, commit);
       } catch (_) {
         // The rollback restored any lock it released, but not the rename:
-        // take the bytes back, or a retry would see this download as the
-        // user's pick behind a lock and refuse it.
-        if (renamed) File(dest).renameSync(tmp.path);
+        // restore the previous thumbnail if one existed, or remove the new
+        // bytes so a retry never mistakes them for a locked pick.
+        if (renamed) {
+          try {
+            if (backedUp && backup.existsSync()) {
+              backup.renameSync(dest);
+            } else if (destFile.existsSync()) {
+              destFile.renameSync(tmp.path);
+            }
+          } on FileSystemException catch (e) {
+            AppLogger.instance.warn(
+              'ThumbnailFetcher',
+              'Failed to roll back thumbnail rename for $fileId',
+              e,
+            );
+          }
+        } else if (backedUp && backup.existsSync() && !destFile.existsSync()) {
+          try {
+            backup.renameSync(dest);
+          } on FileSystemException catch (e) {
+            AppLogger.instance.warn(
+              'ThumbnailFetcher',
+              'Failed to restore backed-up thumbnail for $fileId',
+              e,
+            );
+          }
+        }
         rethrow;
       }
     }
@@ -138,19 +183,50 @@ Future<int> fetchThumbnailOnce({
     final committed = guardDb == null
         ? commit()
         : withSqliteBusyRetry(() => guardedCommit(guardDb));
+    if (backedUp) {
+      try {
+        if (backup.existsSync()) backup.deleteSync();
+      } on FileSystemException catch (e) {
+        AppLogger.instance.warn(
+          'ThumbnailFetcher',
+          'Failed to delete thumbnail backup ${backup.path}',
+          e,
+        );
+      }
+    }
     if (!committed) {
       try {
         if (tmp.existsSync()) tmp.deleteSync();
-      } on FileSystemException {
-        // Ignore cleanup error.
+      } on FileSystemException catch (e) {
+        AppLogger.instance.warn(
+          'ThumbnailFetcher',
+          'Failed to delete temp thumbnail ${tmp.path}',
+          e,
+        );
       }
       return 304;
     }
   } catch (_) {
     try {
       if (tmp.existsSync()) tmp.deleteSync();
-    } on FileSystemException {
-      // Ignore cleanup error.
+    } on FileSystemException catch (e) {
+      AppLogger.instance.warn(
+        'ThumbnailFetcher',
+        'Failed to delete temp thumbnail ${tmp.path}',
+        e,
+      );
+    }
+    try {
+      if (backup.existsSync() &&
+          !File(p.join(thumbsDirPath, '$fileId.jpg')).existsSync()) {
+        backup.renameSync(p.join(thumbsDirPath, '$fileId.jpg'));
+      }
+    } on FileSystemException catch (e) {
+      AppLogger.instance.warn(
+        'ThumbnailFetcher',
+        'Failed to restore thumbnail backup ${backup.path}',
+        e,
+      );
     }
     rethrow;
   }
@@ -185,6 +261,7 @@ int releaseLostCustomThumbs(
 ) {
   var released = 0;
   for (final id in fileIds) {
+    if (!isValidDriveId(id)) continue;
     final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
     if (thumb.existsSync() && thumb.lengthSync() > 200) continue;
     db.execute(
@@ -200,9 +277,11 @@ int releaseLostCustomThumbs(
 
 /// The sync isolate's own fetch (used when thumbnails are not task-centre
 /// work): retries 401 once with a fresh token, and 403, 429, 5xx and network
-/// errors twice with backoff. True when `<fileId>.jpg` was written; false
-/// too when [guardDb] refused the write (see [fetchThumbnailOnce]).
-Future<bool> downloadThumbnail({
+/// errors twice with backoff. Returns [ThumbnailDownloadResult.saved] when
+/// `<fileId>.jpg` was written, [ThumbnailDownloadResult.skipped] when
+/// [guardDb] refused the write (see [fetchThumbnailOnce]), or
+/// [ThumbnailDownloadResult.failed].
+Future<ThumbnailDownloadResult> downloadThumbnail({
   required http.Client client,
   required GoogleTokenManager tokenMgr,
   required String thumbsDirPath,
@@ -210,21 +289,28 @@ Future<bool> downloadThumbnail({
   required String thumbnailLink,
   Database? guardDb,
 }) async {
+  if (!isValidDriveId(fileId)) return ThumbnailDownloadResult.failed;
   final rng = math.Random();
   for (final url in thumbnailUrls(thumbnailLink)) {
+    var forceRefreshNext = false;
     for (var attempt = 0; attempt < 3; attempt++) {
       try {
+        final shouldRefresh = forceRefreshNext;
+        forceRefreshNext = false;
         final status = await fetchThumbnailOnce(
           client: client,
-          token: await tokenMgr.getToken(forceRefresh: attempt == 1),
+          token: await tokenMgr.getToken(forceRefresh: shouldRefresh),
           url: url,
           thumbsDirPath: thumbsDirPath,
           fileId: fileId,
           guardDb: guardDb,
         );
-        if (status == 200) return true;
-        if (status == 304) return false;
-        if (status == 401 && attempt == 0) continue;
+        if (status == 200) return ThumbnailDownloadResult.saved;
+        if (status == 304) return ThumbnailDownloadResult.skipped;
+        if (status == 401 && attempt == 0) {
+          forceRefreshNext = true;
+          continue;
+        }
         if ((status == 403 || status == 429 || status >= 500) && attempt < 2) {
           final delayMs = (600 * (1 << attempt)) + rng.nextInt(250);
           await Future<void>.delayed(Duration(milliseconds: delayMs));
@@ -241,7 +327,7 @@ Future<bool> downloadThumbnail({
       }
     }
   }
-  return false;
+  return ThumbnailDownloadResult.failed;
 }
 
 /// Runs `thumbnail` tasks: one Drive thumbnail per task, through the read

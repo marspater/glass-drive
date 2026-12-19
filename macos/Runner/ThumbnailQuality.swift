@@ -91,7 +91,7 @@ enum ThumbnailQuality {
   }
 
   private static let textModelLock = NSLock()
-  private static var textModelReady = false
+  nonisolated(unsafe) private static var textModelReady = false
   private static let textModelQueue = DispatchQueue(label: "com.driveglass.text_model", qos: .userInitiated)
 
   /// macOS compiles the text model the first time an app reads text, and again
@@ -113,7 +113,7 @@ enum ThumbnailQuality {
   }
 
   /// Loads the text model off the caller's thread, then calls [then].
-  static func loadTextModel(then: @escaping () -> Void = {}) {
+  static func loadTextModel(then: @escaping @Sendable () -> Void = {}) {
     textModelQueue.async {
       _ = textModelLoad
       then()
@@ -521,30 +521,55 @@ enum ThumbnailQuality {
 
   // MARK: - Private Helpers
 
+  private enum ReadSampleResult: Sendable {
+    case sample(bytes: [UInt8], presentationTimeStamp: CMTime)
+    case skipped
+    case endOfStream
+  }
+
+  private final class ResultBox<Value>: @unchecked Sendable {
+    // Written strictly before done.signal() and read strictly after done.wait().
+    var value: Result<Value, Error>?
+  }
+
+  private final class SequentialBox<Value>: @unchecked Sendable {
+    // Accessed sequentially by a single caller between done.signal()/done.wait().
+    let value: Value
+    init(_ value: Value) { self.value = value }
+  }
+
+  private final class DecodedImageBox: @unchecked Sendable {
+    // Written by VTDecompressionSessionDecodeFrame before WaitForAsynchronousFrames returns.
+    var image: CGImage?
+  }
+
   /// Runs async AVFoundation work from the synchronous thumbnail lanes. Blocks
   /// the calling thread, so never call it on the main thread or inside a task.
-  private static func wait<T>(for work: @escaping () async throws -> T) throws -> T {
+  private static func wait<T: Sendable>(
+    for work: @escaping @Sendable () async throws -> T
+  ) throws -> T {
     let done = DispatchSemaphore(value: 0)
-    var result: Result<T, Error>!
+    let box = ResultBox<T>()
     Task.detached(priority: Task.currentPriority) {
       do {
-        result = .success(try await work())
+        box.value = .success(try await work())
       } catch {
-        result = .failure(error)
+        box.value = .failure(error)
       }
       done.signal()
     }
     done.wait()
-    return try result.get()
+    return try box.value!.get()
   }
 
   /// Seconds of video in [asset]; nil when it has no video track or length.
   private static func videoDuration(of asset: AVAsset) -> Double? {
+    let assetBox = SequentialBox(asset)
     do {
       let seconds = try wait {
-        try await asset.loadTracks(withMediaType: .video).isEmpty
+        try await assetBox.value.loadTracks(withMediaType: .video).isEmpty
           ? 0.0
-          : asset.load(.duration).seconds
+          : assetBox.value.load(.duration).seconds
       }
       return seconds.isFinite && seconds > 0.0 ? seconds : nil
     } catch {
@@ -557,27 +582,49 @@ enum ThumbnailQuality {
     from generator: AVAssetImageGenerator,
     at time: CMTime
   ) throws -> (CGImage, CMTime) {
-    if #available(macOS 13.0, *) {
-      let frame = try wait { try await generator.image(at: time) }
-      return (frame.image, frame.actualTime)
-    }
-    var actualTime = CMTime.zero
-    let image = try generator.copyCGImage(at: time, actualTime: &actualTime)
-    return (image, actualTime)
+    let generatorBox = SequentialBox(generator)
+    let frame = try wait { try await generatorBox.value.image(at: time) }
+    return (frame.image, frame.actualTime)
+  }
+
+  private static func extractEncodedSample(from sample: CMSampleBuffer) -> ReadSampleResult {
+    guard let block = CMSampleBufferGetDataBuffer(sample) else { return .skipped }
+    let total = CMBlockBufferGetDataLength(block)
+    guard total > 0 else { return .skipped }
+    var bytes = [UInt8](repeating: 0, count: total)
+    guard CMBlockBufferCopyDataBytes(
+      block,
+      atOffset: 0,
+      dataLength: total,
+      destination: &bytes
+    ) == noErr else { return .skipped }
+    return .sample(
+      bytes: bytes,
+      presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sample)
+    )
   }
 
   /// Starts [reader] on [output] and returns a function that reads the next
-  /// sample, nil at the end.
+  /// encoded sample's bytes and PTS without escaping the underlying CMSampleBuffer.
   private static func startReading(
     _ reader: AVAssetReader,
     _ output: AVAssetReaderTrackOutput
-  ) throws -> () throws -> CMSampleBuffer? {
+  ) throws -> () throws -> ReadSampleResult {
     // The macOS 26 reader API first shipped with Swift 6.2 (Xcode 26).
     #if compiler(>=6.2)
       if #available(macOS 26.0, *) {
-        let provider = reader.outputProvider(for: output)
+        let providerBox = SequentialBox(reader.outputProvider(for: output))
         try reader.start()
-        return { try wait { try await provider.next()?.withUnsafeSampleBuffer { $0 } } }
+        return {
+          try wait {
+            guard let next = try await providerBox.value.next() else {
+              return .endOfStream
+            }
+            return next.withUnsafeSampleBuffer { sample in
+              extractEncodedSample(from: sample)
+            }
+          }
+        }
       }
     #endif
     output.alwaysCopiesSampleData = false
@@ -585,7 +632,12 @@ enum ThumbnailQuality {
     guard reader.startReading() else {
       throw reader.error ?? CocoaError(.fileReadUnknown)
     }
-    return { output.copyNextSampleBuffer() }
+    return {
+      guard let sample = output.copyNextSampleBuffer() else {
+        return .endOfStream
+      }
+      return extractEncodedSample(from: sample)
+    }
   }
 
   private static func sampleFramesWithAsset(
@@ -741,16 +793,19 @@ enum ThumbnailQuality {
   ) -> CGImage? {
     let reader: AVAssetReader
     let formats: [CMFormatDescription]
-    let nextSample: () throws -> CMSampleBuffer?
+    let nextSample: () throws -> ReadSampleResult
     do {
-      let loaded = try wait { () -> (AVAssetTrack, [CMFormatDescription])? in
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
-        return (track, try await track.load(.formatDescriptions))
+      let assetBox = SequentialBox(asset)
+      let loaded = try wait { () -> (SequentialBox<AVAssetTrack>, [CMFormatDescription])? in
+        guard let track = try await assetBox.value.loadTracks(withMediaType: .video).first else {
+          return nil
+        }
+        return (SequentialBox(track), try await track.load(.formatDescriptions))
       }
       guard let loaded else { return nil }
       formats = loaded.1
       reader = try AVAssetReader(asset: asset)
-      let output = AVAssetReaderTrackOutput(track: loaded.0, outputSettings: nil)
+      let output = AVAssetReaderTrackOutput(track: loaded.0.value, outputSettings: nil)
       guard reader.canAdd(output) else { return nil }
       reader.timeRange = CMTimeRange(start: time, duration: CMTime(seconds: 30, preferredTimescale: 600))
       nextSample = try startReading(reader, output)
@@ -795,23 +850,57 @@ enum ThumbnailQuality {
     let n = Int(lengthSize)
     guard n >= 1 && n <= 4 else { return nil }
 
-    func readSample() -> CMSampleBuffer? {
+    func readSample() -> ReadSampleResult {
       do {
         return try nextSample()
       } catch {
         NSLog("Glass Drive: decodeKeyframe read failed: %@", error.localizedDescription)
-        return nil
+        return .endOfStream
       }
     }
     var scanned = 0
-    while scanned < 900, let sample = readSample() {
-      scanned += 1
-      guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
-      let total = CMBlockBufferGetDataLength(block)
-      var bytes = [UInt8](repeating: 0, count: total)
-      guard total > n, CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: total, destination: &bytes) == noErr else { continue }
+    while scanned < 900 {
+      let readResult = readSample()
+      let bytes: [UInt8]
+      let presentationTimeStamp: CMTime
+      switch readResult {
+      case .endOfStream:
+        return nil
+      case .skipped:
+        scanned += 1
+        continue
+      case .sample(let sampleBytes, let pts):
+        scanned += 1
+        bytes = sampleBytes
+        presentationTimeStamp = pts
+      }
+      let total = bytes.count
+      guard total > n else { continue }
       let hasIDR = scanNALUnits(bytes, lengthSize: n, sps: &sps, pps: &pps)
       guard hasIDR, let currentSps = sps, let currentPps = pps else { continue }
+
+      var block: CMBlockBuffer?
+      guard CMBlockBufferCreateWithMemoryBlock(
+        allocator: nil,
+        memoryBlock: nil,
+        blockLength: total,
+        blockAllocator: nil,
+        customBlockSource: nil,
+        offsetToData: 0,
+        dataLength: total,
+        flags: 0,
+        blockBufferOut: &block
+      ) == noErr, let block else { continue }
+      let copied = bytes.withUnsafeBytes { raw -> OSStatus in
+        guard let baseAddress = raw.baseAddress else { return kCMBlockBufferBadPointerParameterErr }
+        return CMBlockBufferReplaceDataBytes(
+          with: baseAddress,
+          blockBuffer: block,
+          offsetIntoDestination: 0,
+          dataLength: total
+        )
+      }
+      guard copied == noErr else { continue }
 
       var format: CMFormatDescription?
       let made = currentSps.withUnsafeBufferPointer { s in currentPps.withUnsafeBufferPointer { p in
@@ -833,14 +922,16 @@ enum ThumbnailQuality {
       var session: VTDecompressionSession?
       guard VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil, imageBufferAttributes: [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA] as CFDictionary, outputCallback: nil, decompressionSessionOut: &session) == noErr, let session else { continue }
       defer { VTDecompressionSessionInvalidate(session) }
-      var image: CGImage?
+      let decoded = DecodedImageBox()
       VTDecompressionSessionDecodeFrame(session, sampleBuffer: frame, flags: [], infoFlagsOut: nil) { status, _, buffer, _, _ in
-        if status == noErr, let buffer { VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image) }
+        if status == noErr, let buffer {
+          VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &decoded.image)
+        }
       }
-      // The decoder may deliver the frame asynchronously; wait before reading [image].
+      // The decoder may deliver the frame asynchronously; wait before reading [decoded.image].
       VTDecompressionSessionWaitForAsynchronousFrames(session)
-      if let image {
-        actualTime = CMSampleBufferGetPresentationTimeStamp(sample)
+      if let image = decoded.image {
+        actualTime = presentationTimeStamp
         return image
       }
     }

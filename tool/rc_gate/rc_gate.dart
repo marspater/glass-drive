@@ -13,17 +13,40 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-// Relative so the gate can compile a copy outside the package (no pub get).
+// Relative so run_gate.sh can compile a copy outside the package (no pub get).
 // ignore: avoid_relative_lib_imports
 import '../../lib/core/platform/rclone_rc_client.dart';
 
 const _group = 'task/gate';
 const _remote = 'gdrive:';
+const _usage = '''
+usage:
+  rc_gate pick         <sock> <candidates.tsv> <out.sel> <want>
+  rc_gate start        <sock> <srcRemote-file> <dstDir> <state.json> [bwLimitFile]
+  rc_gate status       <sock> <state.json>
+  rc_gate attach       <sock> <state.json>
+  rc_gate recover      <sock> <state.json>
+  rc_gate bulk         <sock> <list.sel> <dstDir> <concurrency>
+  rc_gate final        <sock>
+  rc_gate options_live <sock> <srcRemote-file> <rclone.log>''';
 
 Future<void> main(List<String> args) async {
+  final cmd = args.isNotEmpty ? args[0] : null;
+  final need = switch (cmd) {
+    'pick' || 'start' || 'bulk' => 5,
+    'options_live' => 4,
+    'status' || 'attach' || 'recover' => 3,
+    'final' => 2,
+    _ => null,
+  };
+  if (need == null || args.length < need) {
+    stderr.writeln(_usage);
+    exitCode = 64;
+    return;
+  }
   final rc = RcloneRcClient(args[1], timeout: const Duration(seconds: 30));
   try {
-    final out = switch (args[0]) {
+    final out = switch (cmd) {
       'pick' => await _pick(rc, args[2], args[3], int.parse(args[4])),
       'start' => await _start(
         rc,
@@ -46,13 +69,35 @@ Future<void> main(List<String> args) async {
   }
 }
 
-Map<String, dynamic> _read(String path) =>
-    jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+Map<String, Object?> _read(String path) {
+  final decoded = jsonDecode(File(path).readAsStringSync());
+  if (decoded is! Map<String, Object?>) {
+    throw FormatException('Expected JSON object in $path');
+  }
+  return decoded;
+}
+
+int _requireInt(Map<String, Object?> st, String key) {
+  final v = st[key];
+  if (v is! int) {
+    throw FormatException('Expected int for "$key" in state');
+  }
+  return v;
+}
+
+String _requireString(Map<String, Object?> st, String key) {
+  final v = st[key];
+  if (v is! String) {
+    throw FormatException('Expected string for "$key" in state');
+  }
+  return v;
+}
 
 Future<int?> _remoteSize(RcloneRcClient rc, String remote) async {
   final r = await rc.call('operations/stat', {'fs': _remote, 'remote': remote});
   final item = r['item'];
-  return item is Map ? (item['Size'] as num?)?.toInt() : null;
+  final size = item is Map<String, Object?> ? item['Size'] : null;
+  return size is num ? size.toInt() : null;
 }
 
 /// Keeps candidates (`size<TAB>relPath`) that exist on Drive at that size.
@@ -126,9 +171,9 @@ Future<Map<String, Object?>> _start(
 
 Future<Map<String, Object?>> _status(
   RcloneRcClient rc,
-  Map<String, dynamic> st,
+  Map<String, Object?> st,
 ) async {
-  final s = await rc.jobStatus(st['jobid'] as int);
+  final s = await rc.jobStatus(_requireInt(st, 'jobid'));
   return {
     'found': s != null,
     'running': s != null && !s.finished,
@@ -139,10 +184,10 @@ Future<Map<String, Object?>> _status(
 /// Polls a job by id from a fresh process, as the app will after relaunch.
 Future<Map<String, Object?>> _attach(
   RcloneRcClient rc,
-  Map<String, dynamic> st, {
+  Map<String, Object?> st, {
   int? jobid,
 }) async {
-  final id = jobid ?? st['jobid'] as int;
+  final id = jobid ?? _requireInt(st, 'jobid');
   final sw = Stopwatch()..start();
   final first = await rc.jobStatus(id);
   final sameExecuteId = first?.executeId == st['executeId'];
@@ -170,7 +215,7 @@ Future<Map<String, Object?>> _attach(
     'localSize': localSize,
     'expectedSize': st['size'],
     'sizeMatch': localSize == st['size'],
-    'partials': _partials(st['dstDir'] as String),
+    'partials': _partials(_requireString(st, 'dstDir')),
     'seconds': sw.elapsedMilliseconds / 1000,
   };
 }
@@ -186,15 +231,15 @@ Future<Map<String, Object?>> _recover(
 ) async {
   final st = _read(statePath);
   final current = await rc.executeId();
-  final old = await rc.jobStatus(st['jobid'] as int);
+  final old = await rc.jobStatus(_requireInt(st, 'jobid'));
   final executeIdChanged = current != st['executeId'];
-  final partialsBefore = _partials(st['dstDir'] as String);
+  final partialsBefore = _partials(_requireString(st, 'dstDir'));
   if (!executeIdChanged) {
     return {'executeIdChanged': false, ...await _attach(rc, st)};
   }
   final job = await rc.startJob(
     'operations/copyfile',
-    _copyParams(st['remote'] as String, st['dstDir'] as String),
+    _copyParams(_requireString(st, 'remote'), _requireString(st, 'dstDir')),
     group: _group,
   );
   final next = {...st, 'jobid': job.id, 'executeId': job.executeId};
@@ -250,8 +295,12 @@ Future<Map<String, Object?>> _bulk(
 Future<Map<String, Object?>> _final(RcloneRcClient rc) async {
   final list = await rc.call('job/list');
   final all = await rc.call('core/stats');
+  final jobids = list['jobids'];
+  if (jobids is! List) {
+    throw const FormatException('Expected jobids list in job/list response');
+  }
   return {
-    'jobListLength': (list['jobids'] as List).length,
+    'jobListLength': jobids.length,
     'jobListReplyBytes': jsonEncode(list).length,
     'coreStatsErrors': all['errors'],
   };

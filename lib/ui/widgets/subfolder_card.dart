@@ -396,6 +396,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
               }
             },
             child: GestureDetector(
+              excludeFromSemantics: true,
               onTapDown: (_) => setState(() => _pressed = true),
               onTapUp: (_) => setState(() => _pressed = false),
               onTapCancel: () => setState(() => _pressed = false),

@@ -130,7 +130,10 @@ class TaskCentre extends ChangeNotifier {
           _queues[t.cls]!.add(t);
         case TaskState.running:
           await _reattach(t);
-        default:
+        case TaskState.paused ||
+            TaskState.done ||
+            TaskState.failed ||
+            TaskState.cancelled:
           break; // paused stays paused
       }
     }
@@ -723,9 +726,14 @@ class TaskCentre extends ChangeNotifier {
     t.updatedAt = _now();
     try {
       if (t.persistent) _store?.update(t);
-    } on SqliteException {
+    } on SqliteException catch (e) {
       // shortcut: a failed write (busy after retries) leaves the DB row stale
       // until the next state change; better than stranding the task in memory.
+      AppLogger.instance.warn(
+        'TaskCentre',
+        'Failed to persist task ${t.id} (${t.kind})',
+        e,
+      );
     }
   }
 

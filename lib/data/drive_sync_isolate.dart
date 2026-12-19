@@ -207,29 +207,64 @@ Map<String, dynamic> _statusToMap(SyncStatus s) => <String, dynamic>{
   ],
 };
 
-SyncStatus _statusFromMap(Map<String, dynamic> m) => SyncStatus(
-  running: m['running'] as bool? ?? false,
-  phase: SyncPhase.values[(m['phase'] as int?) ?? 0],
-  message: m['message'] as String? ?? '',
-  totalToFetch: m['totalToFetch'] as int? ?? 0,
-  fetched: m['fetched'] as int? ?? 0,
-  failed: m['failed'] as int? ?? 0,
-  error: m['error'] as String?,
-  errorKind: SyncErrorKind.values[(m['errorKind'] as int?) ?? 0],
-  recoveryActionLabel: m['recoveryActionLabel'] as String?,
-  recoveryCommand: m['recoveryCommand'] as String?,
-  updatedThumbVideoIds:
-      (m['updatedThumbVideoIds'] as List<dynamic>?)?.cast<String>() ??
-      const <String>[],
-  apiCalls: m['apiCalls'] as int? ?? 0,
-  rowsWritten: m['rowsWritten'] as int? ?? 0,
-  quiet: m['quiet'] as bool? ?? false,
-  pendingThumbs: [
-    for (final e in (m['pendingThumbs'] as List<dynamic>?) ?? const [])
-      if (e case [final String id, final String link, final String modTime])
-        (id: id, link: link, modTime: modTime),
-  ],
-);
+SyncStatus _statusFromMap(Map<String, dynamic> m) {
+  final phaseIdx = switch (m['phase']) {
+    final int i when i >= 0 && i < SyncPhase.values.length => i,
+    _ => 0,
+  };
+  final errorKindIdx = switch (m['errorKind']) {
+    final int i when i >= 0 && i < SyncErrorKind.values.length => i,
+    _ => 0,
+  };
+  return SyncStatus(
+    running: m['running'] is bool ? m['running'] as bool : false,
+    phase: SyncPhase.values[phaseIdx],
+    message: switch (m['message']) {
+      final String s => s,
+      _ => '',
+    },
+    totalToFetch: switch (m['totalToFetch']) {
+      final int i => i,
+      _ => 0,
+    },
+    fetched: switch (m['fetched']) {
+      final int i => i,
+      _ => 0,
+    },
+    failed: switch (m['failed']) {
+      final int i => i,
+      _ => 0,
+    },
+    error: m['error'] is String ? m['error'] as String : null,
+    errorKind: SyncErrorKind.values[errorKindIdx],
+    recoveryActionLabel: m['recoveryActionLabel'] is String
+        ? m['recoveryActionLabel'] as String
+        : null,
+    recoveryCommand: m['recoveryCommand'] is String
+        ? m['recoveryCommand'] as String
+        : null,
+    updatedThumbVideoIds: [
+      if (m['updatedThumbVideoIds'] case final List<Object?> ids)
+        for (final id in ids)
+          if (id is String) id,
+    ],
+    apiCalls: switch (m['apiCalls']) {
+      final int i => i,
+      _ => 0,
+    },
+    rowsWritten: switch (m['rowsWritten']) {
+      final int i => i,
+      _ => 0,
+    },
+    quiet: m['quiet'] is bool ? m['quiet'] as bool : false,
+    pendingThumbs: [
+      if (m['pendingThumbs'] case final List<Object?> list)
+        for (final e in list)
+          if (e case [final String id, final String link, final String modTime])
+            (id: id, link: link, modTime: modTime),
+    ],
+  );
+}
 
 const _folderMime = 'application/vnd.google-apps.folder';
 
@@ -441,9 +476,12 @@ Future<SyncStatus> runDriveSync({
       if (incremental) {
         progress(SyncPhase.listing, 'Re-listing Google Drive...');
       }
-      result = await sync.full(
-        (await sync.get('files/root', const {'fields': 'id'}))['id'] as String,
-      );
+      final rootResp = await sync.get('files/root', const {'fields': 'id'});
+      final rootId = rootResp['id'];
+      if (rootId is! String || rootId.isEmpty) {
+        throw const FormatException('Drive files/root response missing id.');
+      }
+      result = await sync.full(rootId);
     }
     rowsWritten = result.written;
 
@@ -477,7 +515,7 @@ Future<SyncStatus> runDriveSync({
       Future<void> worker() async {
         while (cursor < tasks.length) {
           final task = tasks[cursor++];
-          final ok = await downloadThumbnail(
+          final outcome = await downloadThumbnail(
             client: client,
             tokenMgr: tokenMgr,
             thumbsDirPath: thumbsDirPath,
@@ -485,14 +523,17 @@ Future<SyncStatus> runDriveSync({
             thumbnailLink: task.link,
             guardDb: db,
           );
-          if (ok) {
-            batchUpdates.add((task.id, 'ok', task.modTime));
-            updatedThumbVideoIds.add(task.id);
-            fetched++;
-          } else {
-            // Keeps modTime so the failure is retried only once the file changes.
-            batchUpdates.add((task.id, 'failed', task.modTime));
-            failed++;
+          switch (outcome) {
+            case ThumbnailDownloadResult.saved:
+              batchUpdates.add((task.id, 'ok', task.modTime));
+              updatedThumbVideoIds.add(task.id);
+              fetched++;
+            case ThumbnailDownloadResult.skipped:
+              break;
+            case ThumbnailDownloadResult.failed:
+              // Keeps modTime so the failure is retried only once the file changes.
+              batchUpdates.add((task.id, 'failed', task.modTime));
+              failed++;
           }
           if (batchUpdates.length >= 50) {
             flushUpdates();
@@ -587,17 +628,27 @@ class _Sync {
   /// match it: upserts, deletes what is gone, prunes orphan thumbnails.
   Future<_Result> full(String rootId) async {
     // Taken before listing, so edits made meanwhile replay next time.
-    final startToken =
-        (await get('changes/startPageToken', const {
-              'supportsAllDrives': 'true',
-            }))['startPageToken']
-            as String;
+    final startTokenResp = await get('changes/startPageToken', const {
+      'supportsAllDrives': 'true',
+    });
+    final startToken = startTokenResp['startPageToken'];
+    if (startToken is! String || startToken.isEmpty) {
+      throw const FormatException(
+        'Drive changes/startPageToken response missing token.',
+      );
+    }
     final folders = <String, Map<String, Object?>>{};
     final files = <Map<String, dynamic>>[];
     final transient = <Map<String, dynamic>>[];
     for (final f in await _listAllDriveItems(api, tokenMgr, _fileFields)) {
+      final id = f['id'];
+      if (id is! String || id.isEmpty) {
+        throw const FormatException(
+          'Google Drive file list returned an item without a valid id.',
+        );
+      }
       if (f['mimeType'] == _folderMime) {
-        folders[f['id'] as String] = _folderRow(f);
+        folders[id] = _folderRow(f);
       } else if (isTransientArtifact(f)) {
         transient.add(f);
       } else if (!isMacSidecar(f)) {
@@ -655,12 +706,19 @@ class _Sync {
 
     final latest = <String, Map<String, dynamic>?>{}; // null: removed
     for (final c in changes) {
-      final id = c['fileId'] as String?;
+      final id = c['fileId'];
       // The root is implicit in paths and is never a `folders` row.
-      if (id == null || id == rootId || c['changeType'] == 'drive') continue;
-      latest[id] = c['removed'] == true
-          ? null
-          : c['file'] as Map<String, dynamic>?;
+      if (id is! String ||
+          id.isEmpty ||
+          id == rootId ||
+          c['changeType'] == 'drive') {
+        continue;
+      }
+      if (c['removed'] == true) {
+        latest[id] = null;
+      } else if (c['file'] case final Map<String, dynamic> file) {
+        latest[id] = file;
+      }
     }
     if (latest.isEmpty) {
       withSqliteBusyRetry(() => upsertMeta(db, {'changes_token': newToken}));
@@ -762,8 +820,10 @@ class _Sync {
     String token,
   ) async {
     final changes = <Map<String, dynamic>>[];
+    final seenTokens = <String>{};
     var pageToken = token;
     while (true) {
+      seenTokens.add(pageToken);
       final data = await get('changes', <String, String>{
         'pageToken': pageToken,
         'pageSize': '1000',
@@ -778,9 +838,16 @@ class _Sync {
         ((data['changes'] as List<dynamic>?) ?? const <dynamic>[])
             .whereType<Map<String, dynamic>>(),
       );
-      final next = data['nextPageToken'] as String?;
-      if (next == null || next.isEmpty) {
-        return (changes, (data['newStartPageToken'] as String?) ?? pageToken);
+      final next = data['nextPageToken'];
+      if (next is! String || next.isEmpty) {
+        final newStart = data['newStartPageToken'];
+        return (
+          changes,
+          newStart is String && newStart.isNotEmpty ? newStart : pageToken,
+        );
+      }
+      if (!seenTokens.add(next)) {
+        throw StateError('Google Drive changes feed returned a cyclic token.');
       }
       pageToken = next;
     }
@@ -815,11 +882,13 @@ class _Sync {
     );
     for (final f in raw) {
       final row = _fileRow(f, resolve);
-      final id = row['id'] as String;
-      final modTime = row['modified_time'] as String;
-      final link = (f['thumbnailLink'] as String?) ?? '';
-      final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
-      final hasLocal = thumb.existsSync() && thumb.lengthSync() > 200;
+      final id = row['id'];
+      if (id is! String || id.isEmpty) continue;
+      final modTime = (row['modified_time'] as String?) ?? '';
+      final link = f['thumbnailLink'] is String
+          ? f['thumbnailLink'] as String
+          : '';
+      final hasLocal = isValidDriveId(id) && _hasLocalThumb(id);
       final (prevStatus, prevMod, isCustom) =
           prev[id] ?? const ('pending', '', false);
       batch.rows.add(row);
@@ -859,7 +928,22 @@ class _Sync {
     ];
   }
 
+  bool _hasLocalThumb(String id) {
+    final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
+    try {
+      return thumb.existsSync() && thumb.lengthSync() > 200;
+    } on FileSystemException catch (e) {
+      AppLogger.instance.warn(
+        'DriveSync',
+        'Failed to inspect local thumbnail ${thumb.path}',
+        e,
+      );
+      return false;
+    }
+  }
+
   void _deleteThumb(String id) {
+    if (!isValidDriveId(id)) return;
     try {
       final f = File(p.join(thumbsDirPath, '$id.jpg'));
       if (f.existsSync()) f.deleteSync();
@@ -875,7 +959,7 @@ class _Sync {
       for (final entity in Directory(thumbsDirPath).listSync()) {
         final name = p.basename(entity.path);
         if (entity is File &&
-            name.endsWith('.jpg') &&
+            p.extension(name) == '.jpg' &&
             !name.startsWith('.') &&
             !fileIds.contains(name.substring(0, name.length - 4))) {
           _deleteThumb(name.substring(0, name.length - 4));
@@ -924,7 +1008,7 @@ _Resolver _resolvePaths(
     for (final node in chain.reversed) {
       if (inMd) {
         final seg = rcloneSanitizeName(folders[node]!['name'] as String);
-        currPath = currPath.isNotEmpty ? '$currPath/$seg' : seg;
+        currPath = currPath.isNotEmpty ? p.posix.join(currPath, seg) : seg;
         pathCache[node] = (true, currPath);
       } else {
         pathCache[node] = const (false, '');
@@ -946,11 +1030,13 @@ _Resolver _resolvePaths(
   final (inMd, parentPath) = parent;
   if (!inMd) return (0, '');
   final seg = rcloneSanitizeName(name);
-  return (1, parentPath.isNotEmpty ? '$parentPath/$seg' : seg);
+  return (1, parentPath.isNotEmpty ? p.posix.join(parentPath, seg) : seg);
 }
 
-String? _firstParent(Map<String, dynamic> f) =>
-    (f['parents'] as List<dynamic>?)?.firstOrNull as String?;
+String? _firstParent(Map<String, dynamic> f) => switch (f['parents']) {
+  [final String first, ...] => first,
+  _ => null,
+};
 
 int _flag(Object? v) => v == true ? 1 : 0;
 
@@ -969,9 +1055,18 @@ Map<String, Object?> _fileRow(Map<String, dynamic> f, _Resolver resolve) {
   final parentId = _firstParent(f);
   final name = (f['name'] as String?) ?? 'Untitled';
   final (inMd, relPath) = _placeIn(resolve(parentId), name);
-  final video = f['videoMediaMetadata'] as Map<String, dynamic>?;
-  final media = video ?? f['imageMediaMetadata'] as Map<String, dynamic>?;
-  final owner = (f['owners'] as List<dynamic>?)?.firstOrNull;
+  final video = f['videoMediaMetadata'] is Map<String, dynamic>
+      ? f['videoMediaMetadata'] as Map<String, dynamic>
+      : null;
+  final media =
+      video ??
+      (f['imageMediaMetadata'] is Map<String, dynamic>
+          ? f['imageMediaMetadata'] as Map<String, dynamic>
+          : null);
+  final owner = switch (f['owners']) {
+    [final first, ...] => first,
+    _ => null,
+  };
   return <String, Object?>{
     'id': f['id'],
     'name': name,
@@ -1092,6 +1187,7 @@ Future<List<Map<String, dynamic>>> _listAllDriveItems(
   String fields,
 ) async {
   final items = <Map<String, dynamic>>[];
+  final seenTokens = <String>{};
   String? pageToken;
 
   while (true) {
@@ -1102,6 +1198,7 @@ Future<List<Map<String, dynamic>>> _listAllDriveItems(
       'includeItemsFromAllDrives': 'true',
     };
     if (pageToken != null && pageToken.isNotEmpty) {
+      seenTokens.add(pageToken);
       params['pageToken'] = pageToken;
     }
     final data = await _driveApiGet(client, tokenMgr, 'files', params);
@@ -1111,10 +1208,22 @@ Future<List<Map<String, dynamic>>> _listAllDriveItems(
     }
     final files = (data['files'] as List<dynamic>?) ?? const <dynamic>[];
     items.addAll(files.whereType<Map<String, dynamic>>());
-    pageToken = data['nextPageToken'] as String?;
-    if (pageToken == null || pageToken.isEmpty) {
+    final next = data['nextPageToken'];
+    if (next == null) {
       break;
     }
+    if (next is! String) {
+      throw const FormatException(
+        'Google Drive file list returned a non-string nextPageToken.',
+      );
+    }
+    if (next.isEmpty) {
+      break;
+    }
+    if (!seenTokens.add(next)) {
+      throw StateError('Google Drive file list returned a cyclic page token.');
+    }
+    pageToken = next;
   }
   return items;
 }

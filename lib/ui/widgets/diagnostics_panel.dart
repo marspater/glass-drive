@@ -126,29 +126,8 @@ class _DiagnosticsPanelState extends State<DiagnosticsPanel> {
           onConfirm: () => Navigator.of(ctx).pop(true),
         ),
       ),
-      transitionBuilder: (ctx, animation, _, child) {
-        if (MotionScope.isReduced(ctx)) return child;
-        final isEntering = animation.status != AnimationStatus.reverse;
-        final fade = animation.drive(
-          CurveTween(
-            curve: isEntering ? GlassMotion.surfaceFade : GlassMotion.exit,
-          ),
-        );
-        final scale = animation.drive(
-          Tween<double>(
-            begin: isEntering ? GlassMotion.enterScale : 0.94,
-            end: 1.0,
-          ).chain(
-            CurveTween(
-              curve: isEntering ? GlassMotion.springSoft : GlassMotion.exit,
-            ),
-          ),
-        );
-        return FadeTransition(
-          opacity: fade,
-          child: ScaleTransition(scale: scale, child: child),
-        );
-      },
+      transitionBuilder: (ctx, animation, _, child) =>
+          GlassSurfaceTransition(animation: animation, child: child),
     );
     if (ok != true || !mounted) return;
     await _model.export();
@@ -352,11 +331,11 @@ class _ExportConfirmDialog extends StatelessWidget {
     return Material(
       type: MaterialType.transparency,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
+        constraints: BoxConstraints(maxWidth: GlassSheet.prompt.width),
         child: GlassSurface(
           key: const Key('diagnostics_export_dialog'),
           hostBridge: hostBridge,
-          variant: GlassVariant.inspector,
+          variant: GlassVariant.sheet,
           elevated: true,
           child: Padding(
             padding: const EdgeInsets.all(GlassSpace.lgPlus),
@@ -379,7 +358,7 @@ class _ExportConfirmDialog extends StatelessWidget {
                   'names stay in, so check the file before sharing it.',
                   style: GlassText.callout(
                     color: palette.textSecondary,
-                    height: 1.4,
+                    height: GlassType.lineAiry,
                   ),
                 ),
                 const SizedBox(height: GlassSpace.lg),
@@ -398,6 +377,7 @@ class _ExportConfirmDialog extends StatelessWidget {
                       key: const Key('diagnostics_export_confirm'),
                       label: 'Export',
                       prominent: true,
+                      action: true,
                       onTap: onConfirm,
                     ),
                   ],

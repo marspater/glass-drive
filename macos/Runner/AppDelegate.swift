@@ -8,9 +8,9 @@ class AppDelegate: FlutterAppDelegate {
   // backend. Hold an OS-owned lock for the entire process, before Flutter
   // can restore or enqueue tasks. Never unlink the lock file: another
   // process could acquire a different inode while the original is locked.
-  private static var backendLockFD: Int32 = -1
+  @MainActor private static var backendLockFD: Int32 = -1
 
-  static func acquireBackendOwnership() -> Bool {
+  @MainActor static func acquireBackendOwnership() -> Bool {
     if backendLockFD >= 0 { return true }
     let directory = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent("Library/Application Support/DriveGallery", isDirectory: true)

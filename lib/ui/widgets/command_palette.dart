@@ -116,21 +116,21 @@ class _CommandPaletteState extends State<CommandPalette> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
-    final items = _filteredCommands();
     if (key == LogicalKeyboardKey.escape) {
       widget.onClose();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      _moveSelection(1, items);
+      _moveSelection(1, _filteredCommands());
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
-      _moveSelection(-1, items);
+      _moveSelection(-1, _filteredCommands());
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
+      final items = _filteredCommands();
       if (items.isNotEmpty) {
         final idx = _selected.value.clamp(0, items.length - 1);
         final cmd = items[idx];
@@ -181,8 +181,8 @@ class _CommandPaletteState extends State<CommandPalette> {
           alignment: const Alignment(0, -0.35),
           child: ConstrainedBox(
             constraints: const BoxConstraints(
-              maxWidth: 580,
-              minWidth: 320,
+              maxWidth: GlassPalette.maxWidth,
+              minWidth: GlassPalette.minWidth,
               maxHeight: GlassPalette.maxHeight,
             ),
             child: GlassSurface(
@@ -530,6 +530,7 @@ class _CommandPaletteRow extends StatelessWidget {
         onEnter: (_) => onHover(),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
           onTap: enabled ? onTap : null,
           // One row is exactly [GlassControl.paletteRowHeight] tall, the
           // extent the list paints and the keyboard scrolls by.

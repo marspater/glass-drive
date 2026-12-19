@@ -2063,6 +2063,7 @@ class GlassBadge extends StatelessWidget {
     return Semantics(
       liveRegion: true,
       container: true,
+      excludeSemantics: true,
       label: label,
       child: badge,
     );
@@ -2647,28 +2648,36 @@ class _GlassFavoriteHeartState extends State<GlassFavoriteHeart>
   );
 
   /// The halo and sparks of one add, restarted for each new one.
-  late final AnimationController _burst = AnimationController(
-    vsync: this,
-    duration: GlassEnvironment.motionOf(context).surface,
-  );
+  late final AnimationController _burst = AnimationController(vsync: this);
 
   /// The counter-tilt of a removal.
-  late final AnimationController _tilt = AnimationController(
-    vsync: this,
-    duration: GlassEnvironment.motionOf(context).base,
-  );
+  late final AnimationController _tilt = AnimationController(vsync: this);
 
   void _settle() {
-    _pop.value = 1.0;
-    _burst.value = 0.0;
-    _tilt.value = 0.0;
+    if (_pop.isAnimating || _pop.value != 1.0) _pop.value = 1.0;
+    if (_burst.isAnimating || _burst.value != 0.0) _burst.value = 0.0;
+    if (_tilt.isAnimating || _tilt.value != 0.0) _tilt.value = 0.0;
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Reduce Motion switched on mid-pop: settle at once.
-    if (GlassEnvironment.motionOf(context).reduced) _settle();
+    final motion = GlassEnvironment.motionOf(context);
+    _burst.duration = motion.surface;
+    _tilt.duration = motion.base;
+    // Reduce Motion switched on mid-pop: settle after the current build.
+    if (motion.reduced &&
+        (_pop.isAnimating ||
+            _pop.value != 1.0 ||
+            _burst.isAnimating ||
+            _burst.value != 0.0 ||
+            _tilt.isAnimating ||
+            _tilt.value != 0.0)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !GlassEnvironment.motionOf(context).reduced) return;
+        _settle();
+      });
+    }
   }
 
   @override

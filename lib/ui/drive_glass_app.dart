@@ -165,7 +165,14 @@ class _DriveGlassAppState extends State<DriveGlassApp> {
                     MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0,
                   ),
                 ),
-                builder: (context, child) => MotionScope(child: child!),
+                builder: (context, child) => ValueListenableBuilder<bool>(
+                  valueListenable: bootstrap.hostBridge.windowActive,
+                  child: child,
+                  builder: (context, windowActive, content) => MotionScope(
+                    isWindowActive: windowActive,
+                    child: content!,
+                  ),
+                ),
                 home: innerShell,
               );
             },

@@ -95,12 +95,16 @@ class _ConflictReviewState extends State<ConflictReview>
     super.dispose();
   }
 
-  void _settle() => setState(() {
-    _sliding = null;
-    _shown = _model.rows;
-  });
+  void _settle() {
+    if (!mounted) return;
+    setState(() {
+      _sliding = null;
+      _shown = _model.rows;
+    });
+  }
 
   void _onModel() {
+    if (!mounted) return;
     final before = _sliding == null ? _shown : null;
     final after = _model.rows;
     final added = before == null ? 0 : after.length - before.length;
@@ -196,8 +200,9 @@ class _ConflictReviewState extends State<ConflictReview>
                 child: Text(
                   'Review ${rows.length} '
                   '${rows.length == 1 ? 'conflict' : 'conflicts'}',
-                  style: GlassText.title(color: palette.textPrimary).copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                  style: GlassText.title(
+                    color: palette.textPrimary,
+                    tabular: true,
                   ),
                 ),
               ),
@@ -240,7 +245,10 @@ class _ConflictReviewState extends State<ConflictReview>
                         ? _narrowRowHeight
                         : _rowHeight;
                     return Container(
-                      height: _maxRows * rowHeight + 2 * GlassSpace.xsPlus + 2,
+                      height:
+                          _maxRows * rowHeight +
+                          2 * GlassSpace.xsPlus +
+                          2 * hairline,
                       clipBehavior: Clip.hardEdge,
                       decoration: BoxDecoration(
                         color: palette.fieldSurface,
@@ -481,18 +489,27 @@ class _OpenableState extends State<_Openable> {
               behavior: HitTestBehavior.opaque,
               onDoubleTap: () =>
                   _open(existing: HardwareKeyboard.instance.isAltPressed),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: _hovered ? palette.controlSurface : null,
-                  borderRadius: BorderRadius.circular(GlassRadii.small),
-                  border: _focused
-                      ? Border.all(
-                          color: palette.accent,
-                          width: GlassControl.focusRing,
-                        )
-                      : null,
+              child: CustomPaint(
+                foregroundPainter:
+                    _focused &&
+                        FocusManager.instance.highlightMode ==
+                            FocusHighlightMode.traditional
+                    ? GlassFocusRingPainter(
+                        accent: palette.accent,
+                        contrastHalo: palette.focusHalo(
+                          highContrast:
+                              MediaQuery.maybeHighContrastOf(context) ?? false,
+                        ),
+                        borderRadius: GlassRadii.small,
+                      )
+                    : null,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: _hovered ? palette.controlSurface : null,
+                    borderRadius: BorderRadius.circular(GlassRadii.small),
+                  ),
+                  child: widget.child,
                 ),
-                child: widget.child,
               ),
             ),
           ),

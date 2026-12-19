@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../core/logging/app_logger.dart';
 import 'library_database.dart' show inImmediateTransaction;
 import 'transient_artifacts.dart' show isTransientArtifactName;
 
@@ -348,6 +349,12 @@ void runLibraryMigrations(Database db) {
     inImmediateTransaction(db, () {
       // Another isolate may have migrated while we waited for the lock.
       current = _userVersion(db);
+      if (current > latest) {
+        throw StateError(
+          'Library database is schema version $current but this app only knows '
+          'version $latest. Update the app; refusing to open it.',
+        );
+      }
       if (current < m.toVersion) {
         m.apply(db);
         db.execute('PRAGMA user_version = ${m.toVersion};');
@@ -358,6 +365,7 @@ void runLibraryMigrations(Database db) {
 }
 
 String _two(int n) => n.toString().padLeft(2, '0');
+int _backupSeq = 0;
 
 void _backupBeforeMigrating(Database db, int from) {
   // `videos` is a table before v2 and a view after; `files` exists from v2.
@@ -372,9 +380,32 @@ void _backupBeforeMigrating(Database db, int from) {
   final stamp =
       '${t.year}${_two(t.month)}${_two(t.day)}${_two(t.hour)}${_two(t.minute)}${_two(t.second)}';
   final backup = '$path.bak-v$from-$stamp';
-  // A same-second backup from another isolate already covers this state.
+  // Write via a unique temp file so concurrent isolates never collide inside
+  // VACUUM INTO; a same-second backup already present covers this state.
   if (!File(backup).existsSync()) {
-    db.execute('VACUUM INTO ?', [backup]);
+    final tmp =
+        '$backup.tmp-$pid-${DateTime.now().microsecondsSinceEpoch}-${_backupSeq++}';
+    try {
+      db.execute('VACUUM INTO ?', [tmp]);
+      if (!File(backup).existsSync()) {
+        File(tmp).renameSync(backup);
+      }
+    } on FileSystemException {
+      if (!File(backup).existsSync()) rethrow;
+    } finally {
+      final tmpFile = File(tmp);
+      if (tmpFile.existsSync()) {
+        try {
+          tmpFile.deleteSync();
+        } on FileSystemException catch (e) {
+          AppLogger.instance.warn(
+            'Migrations',
+            'Failed to delete temp backup file $tmp',
+            e,
+          );
+        }
+      }
+    }
   }
   _pruneBackups(path);
 }

@@ -541,30 +541,31 @@ class _ConflictThumbnail extends StatelessWidget {
     );
   }
 
-  static bool _isImageName(String name) {
-    final lower = name.toLowerCase();
-    return lower.endsWith('.png') ||
-        lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.webp') ||
-        lower.endsWith('.heic') ||
-        lower.endsWith('.gif');
-  }
+  static const Set<String> _imageExtensions = <String>{
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.webp',
+    '.heic',
+    '.gif',
+  };
+
+  static const Set<String> _videoExtensions = <String>{'.mp4', '.mov', '.mkv'};
+
+  static bool _isImageName(String name) =>
+      _imageExtensions.contains(p.extension(name).toLowerCase());
 
   static IconData _iconForItem(String name, ConflictSideMetadata side) {
     if (side.isFolder) return Icons.folder_rounded;
-    final lower = name.toLowerCase();
+    final ext = p.extension(name).toLowerCase();
     final mime = side.mimeType?.toLowerCase() ?? '';
-    if (mime.startsWith('video/') ||
-        lower.endsWith('.mp4') ||
-        lower.endsWith('.mov') ||
-        lower.endsWith('.mkv')) {
+    if (mime.startsWith('video/') || _videoExtensions.contains(ext)) {
       return Icons.movie_rounded;
     }
-    if (mime == 'application/pdf' || lower.endsWith('.pdf')) {
+    if (mime == 'application/pdf' || ext == '.pdf') {
       return Icons.picture_as_pdf_rounded;
     }
-    if (mime.startsWith('image/') || _isImageName(lower)) {
+    if (mime.startsWith('image/') || _imageExtensions.contains(ext)) {
       return Icons.image_rounded;
     }
     return Icons.insert_drive_file_rounded;

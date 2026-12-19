@@ -163,11 +163,18 @@ class GoogleTokenManager {
     required this.rcloneConfPath,
     this.remoteName = 'gdrive',
     http.Client? httpClient,
-  }) : _client = httpClient ?? http.Client();
+  }) : _client = httpClient ?? http.Client(),
+       _ownsClient = httpClient == null;
 
   final String rcloneConfPath;
   final String remoteName;
   final http.Client _client;
+  final bool _ownsClient;
+
+  /// Closes the underlying HTTP client if this manager created it.
+  void close() {
+    if (_ownsClient) _client.close();
+  }
 
   String? _accessToken;
   DateTime _expiresAt = DateTime.fromMillisecondsSinceEpoch(0);

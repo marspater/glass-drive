@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import '../core/models/drive_models.dart';
 
@@ -131,6 +132,12 @@ class BulkRenameEngine {
     }
     if (name.contains('/')) {
       return 'Name cannot contain "/".';
+    }
+    if (name.contains('\x00')) {
+      return 'Name cannot contain NUL characters.';
+    }
+    if (name == '.' || name == '..') {
+      return 'Name cannot be "." or "..".';
     }
     if (name.length > maxFileNameLength) {
       return 'Name exceeds $maxFileNameLength characters.';
@@ -283,11 +290,11 @@ class BulkRenameEngine {
     required bool preserveExtension,
   }) {
     if (!preserveExtension) return (name, '');
-    final dotIdx = name.lastIndexOf('.');
-    if (dotIdx <= 0 || dotIdx == name.length - 1) {
+    final ext = p.posix.extension(name);
+    if (ext.length <= 1) {
       return (name, '');
     }
-    return (name.substring(0, dotIdx), name.substring(dotIdx));
+    return (name.substring(0, name.length - ext.length), ext);
   }
 
   static String _applyCaseTransform(

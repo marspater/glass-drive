@@ -119,7 +119,16 @@ class TaskStore {
     } on FormatException {
       return null;
     }
-    if (state == null || decoded is! Map<String, Object?>) return null;
+    final id = r['id'];
+    final kind = r['kind'];
+    final createdAt = r['created_at'];
+    if (state == null ||
+        decoded is! Map<String, Object?> ||
+        id is! int ||
+        kind is! String ||
+        createdAt is! int) {
+      return null;
+    }
     final p = decoded;
     final cls = TaskClass.values.asNameMap()[p['cls']];
     final key = p['key'];
@@ -127,23 +136,30 @@ class TaskStore {
     final notBefore = p['notBefore'];
     final updated = r['updated_at'];
     return TaskRecord(
-      kind: r['kind'] as String,
+      kind: kind,
       key: key,
       cls: cls,
-      createdAt: DateTime.fromMillisecondsSinceEpoch(r['created_at'] as int),
+      createdAt: DateTime.fromMillisecondsSinceEpoch(createdAt),
       updatedAt: updated is int
           ? DateTime.fromMillisecondsSinceEpoch(updated)
           : null,
-      priority: p['priority'] as int? ?? 0,
-      args: (p['args'] as Map?)?.cast<String, Object?>() ?? const {},
+      priority: p['priority'] is int ? p['priority'] as int : 0,
+      args:
+          (p['args'] is Map ? p['args'] as Map : null)
+              ?.cast<String, Object?>() ??
+          const {},
       state: state,
-      attempts: p['attempts'] as int? ?? 0,
+      attempts: p['attempts'] is int ? p['attempts'] as int : 0,
       notBefore: notBefore is int
           ? DateTime.fromMillisecondsSinceEpoch(notBefore)
           : null,
-      error: p['error'] as String?,
-      resume: (p['rc'] as Map?)?.cast<String, Object?>() ?? const {},
-      progress: (r['progress'] as num?)?.toDouble(),
-    )..id = r['id'] as int;
+      error: p['error'] is String ? p['error'] as String : null,
+      resume:
+          (p['rc'] is Map ? p['rc'] as Map : null)?.cast<String, Object?>() ??
+          const {},
+      progress: (r['progress'] is num
+          ? (r['progress'] as num).toDouble()
+          : null),
+    )..id = id;
   }
 }

@@ -282,8 +282,10 @@ class DriveApiClient implements DriveItemProbe {
   Future<List<DrivePermission>> permissions(String fileId) async {
     final out = <DrivePermission>[];
     final encodedId = Uri.encodeComponent(fileId);
+    final seenTokens = <String>{};
     String? page;
     do {
+      if (page != null) seenTokens.add(page);
       final r = await _send(
         'GET',
         'files/$encodedId/permissions',
@@ -293,12 +295,19 @@ class DriveApiClient implements DriveItemProbe {
         },
       );
       for (final p in (r['permissions'] as List? ?? const [])) {
-        if (p is Map<String, dynamic>) {
+        if (p is Map<String, dynamic> && p['id'] is String) {
           out.add(_permission(p));
         }
       }
-      page = r['nextPageToken'] as String?;
-    } while (page != null && page.isNotEmpty);
+      final next = r['nextPageToken'];
+      page = next is String && next.isNotEmpty ? next : null;
+      if (page != null && !seenTokens.add(page)) {
+        throw DriveWriteError(
+          'Google Drive permissions returned a cyclic page token',
+          retryable: false,
+        );
+      }
+    } while (page != null);
     return out;
   }
 
@@ -459,7 +468,10 @@ class DriveApiClient implements DriveItemProbe {
           )
           .timeout(const Duration(seconds: 30));
       if (response.statusCode == 401 && attempt == 0) {
-        await response.stream.drain<void>();
+        await response.stream.drain<void>().timeout(
+          const Duration(seconds: 10),
+          onTimeout: () {},
+        );
         continue;
       }
       if (response.statusCode != 200) {
@@ -488,15 +500,25 @@ class DriveApiClient implements DriveItemProbe {
     return DriveStorageQuota.fromJson(raw);
   }
 
-  static DrivePermission _permission(Map<String, dynamic> p) => (
-    id: p['id'] as String,
-    type: p['type'] as String? ?? '',
-    role: p['role'] as String? ?? '',
-    emailAddress: p['emailAddress'] as String?,
-    displayName: p['displayName'] as String?,
-    domain: p['domain'] as String?,
-    deleted: p['deleted'] == true,
-  );
+  static DrivePermission _permission(Map<String, dynamic> p) {
+    final id = p['id'];
+    if (id is! String || id.isEmpty) {
+      throw const FormatException('Drive permission missing string id');
+    }
+    return (
+      id: id,
+      type: p['type'] is String ? p['type'] as String : '',
+      role: p['role'] is String ? p['role'] as String : '',
+      emailAddress: p['emailAddress'] is String
+          ? p['emailAddress'] as String
+          : null,
+      displayName: p['displayName'] is String
+          ? p['displayName'] as String
+          : null,
+      domain: p['domain'] is String ? p['domain'] as String : null,
+      deleted: p['deleted'] == true,
+    );
+  }
 
   // ---- transport ----
 
@@ -573,6 +595,11 @@ class DriveApiClient implements DriveItemProbe {
         err = DriveWriteError(redactAndCap(e.message), retryable: true);
       } on TimeoutException {
         err = DriveWriteError('Google Drive timed out', retryable: true);
+      } on FormatException catch (e) {
+        err = DriveWriteError(
+          redactAndCap('Invalid Google Drive response: ${e.message}'),
+          retryable: true,
+        );
       }
       if (write || attempt >= 1 || !err.retryable) throw err;
       await Future<void>.delayed(

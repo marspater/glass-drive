@@ -450,10 +450,20 @@ class _AnalyticsViewState extends State<AnalyticsView> {
     final pctColor = pct != null && pct >= 90
         ? palette.statusRed
         : (pct != null && pct >= 75 ? palette.statusAmber : palette.accentText);
+    final showQuotaCue =
+        GlassEnvironment.differentiateWithoutColorOf(context) &&
+        pct != null &&
+        pct >= 75;
+    final quotaStatusLabel = pct != null && pct >= 90
+        ? 'Critical'
+        : (pct != null && pct >= 75 ? 'Warning' : null);
+    final quotaStatusIcon = pct != null && pct >= 90
+        ? Icons.error_outline_rounded
+        : Icons.warning_amber_rounded;
 
     return Semantics(
       label: limit > 0
-          ? 'Google Drive quota: ${formatBytes(used)} of ${formatBytes(limit)} used (${pct!.toStringAsFixed(1)} percent)'
+          ? 'Google Drive quota: ${formatBytes(used)} of ${formatBytes(limit)} used (${pct!.toStringAsFixed(1)} percent${quotaStatusLabel != null ? ', $quotaStatusLabel' : ''})'
           : 'Indexed storage: ${formatBytes(data.totalIndexedBytes)} across ${data.totalFiles} files',
       child: _AnalyticsCard(
         key: const Key('analytics_quota_card'),
@@ -504,13 +514,34 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                   ],
                 ),
                 if (pct != null)
-                  Text(
-                    '${pct.toStringAsFixed(1)}% used',
-                    style: GlassText.title(
-                      weight: FontWeight.w700,
-                      color: pctColor,
-                      tabular: true,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (showQuotaCue) ...<Widget>[
+                        ExcludeSemantics(
+                          child: Icon(
+                            quotaStatusIcon,
+                            size: GlassControl.iconBody,
+                            color: pctColor,
+                          ),
+                        ),
+                        const SizedBox(width: GlassSpace.xs),
+                      ],
+                      Flexible(
+                        child: Text(
+                          showQuotaCue && quotaStatusLabel != null
+                              ? '${pct.toStringAsFixed(1)}% used · $quotaStatusLabel'
+                              : '${pct.toStringAsFixed(1)}% used',
+                          softWrap: true,
+                          overflow: TextOverflow.ellipsis,
+                          style: GlassText.title(
+                            weight: FontWeight.w700,
+                            color: pctColor,
+                            tabular: true,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
               ],
             ),

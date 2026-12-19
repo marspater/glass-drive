@@ -27,6 +27,7 @@ class MacosHostBridge implements HostPlatformBridge {
   MacosHostBridge() {
     if (_useNativePlatformViews) {
       _methodChannel.setMethodCallHandler(_handleMethodCall);
+      _hasMethodCallHandler = true;
       _windowActiveSub = windowActiveChanges.listen(
         (active) {
           _windowActiveNotifier.value = active;
@@ -115,8 +116,13 @@ class MacosHostBridge implements HostPlatformBridge {
   Stream<int>? _accentColorStream;
   Stream<P3ColorData>? _accentColorP3Stream;
   Stream<bool>? _windowActiveStream;
+  bool _hasMethodCallHandler = false;
 
   Future<void> dispose() async {
+    if (_hasMethodCallHandler) {
+      _methodChannel.setMethodCallHandler(null);
+      _hasMethodCallHandler = false;
+    }
     await _windowActiveSub?.cancel();
     _windowActiveSub = null;
     await _accessibilitySub?.cancel();

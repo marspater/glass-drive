@@ -272,7 +272,7 @@ class MacosMountController implements MountController {
   @override
   Future<MountStatus> unmount() async {
     final settings = await loadSettings();
-    final mountDir = settings.mountDir;
+    final mountDir = _activeMountDir(settings);
     final initialMounted = await _isMounted(mountDir: mountDir);
     if (initialMounted != false) {
       // Uploads live in rclone's cache until written: stopping now strands them.
@@ -344,7 +344,7 @@ class MacosMountController implements MountController {
     _invalidateMountConfirmation();
     final settings = await loadSettings();
     final err = await _restartLaunchAgentAndWait(
-      mountDir: settings.mountDir,
+      mountDir: _activeMountDir(settings),
       join: true,
     );
     return _collectStatus(settings: settings, error: err);
@@ -545,7 +545,7 @@ class MacosMountController implements MountController {
     // Check both retained vfsMeta across all remotes (regardless of readOnly)
     // and live RC upload stats for the active mount.
     final settings = await loadSettings();
-    final mountedState = await _isMounted(mountDir: settings.mountDir);
+    final mountedState = await _isMounted(mountDir: _activeMountDir(settings));
     if (mountedState == null) {
       throw StateError(
         'Cannot confirm that no uploads are pending. Try again once the '
@@ -777,7 +777,12 @@ class MacosMountController implements MountController {
       }
     }
     if (existing != null) {
-      return ownPause == null ? existing : ownPause.then((_) => existing);
+      if (ownPause == null) return existing;
+      existing.ignore();
+      return () async {
+        await ownPause;
+        return await existing;
+      }();
     }
     final future = _performApplySettingsAndRemount(settings);
     _applyInFlight = future;
@@ -917,10 +922,15 @@ class MacosMountController implements MountController {
       );
 
       final prevSettings = await loadSettings();
-      await _restartLaunchAgentAndWait(mountDir: prevSettings.mountDir);
-      final error = restoreErr == null
+      final rollbackErr = await _restartLaunchAgentAndWait(
+        mountDir: _activeMountDir(prevSettings),
+      );
+      final baseError = restoreErr == null
           ? 'Remount failed ($mountErr). Rolled back to previous settings.'
           : 'Remount failed ($mountErr). $restoreErr.';
+      final error = rollbackErr == null
+          ? baseError
+          : '$baseError Rollback restart failed: $rollbackErr.';
       return MountApplyResult(
         success: false,
         status: await _collectStatus(settings: prevSettings, error: error),
@@ -1410,16 +1420,22 @@ $rcloneCmd
 RCLONE_PID=\$!
 
 # Wait up to 30 s for rclone NFS server to listen: a busy Mac needs over 10
+PORT_READY=0
 for _ in {1..150}; do
   if ! kill -0 "\${RCLONE_PID}" 2>/dev/null; then
     echo "rclone serve nfs exited early" >&2
     exit 1
   fi
   if /usr/bin/nc -z 127.0.0.1 "\${PORT}" 2>/dev/null; then
+    PORT_READY=1
     break
   fi
   sleep 0.2
 done
+if [[ "\${PORT_READY}" -ne 1 ]]; then
+  echo "rclone serve nfs did not listen on port \${PORT} within 30 s" >&2
+  exit 1
+fi
 
 # locallocks: rclone serves no NLM, so forwarded locks fail and every
 # xattr/FinderInfo write fails with EPERM.
@@ -1788,10 +1804,10 @@ Future<ProcessResult?> runProcessWithTimeout(
   final out = StringBuffer();
   final err = StringBuffer();
   final outSub = proc.stdout
-      .transform(systemEncoding.decoder)
+      .transform(const Utf8Decoder(allowMalformed: true))
       .listen(out.write);
   final errSub = proc.stderr
-      .transform(systemEncoding.decoder)
+      .transform(const Utf8Decoder(allowMalformed: true))
       .listen(err.write);
   try {
     // One deadline for exit and both pipes: a child that inherits stdout can

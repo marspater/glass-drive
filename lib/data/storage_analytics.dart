@@ -50,9 +50,10 @@ TaskRecord enqueueStorageSnapshot(
 /// Computes storage analytics strictly from the local SQLite index (`< 200 ms`
 /// for 5,000 files) without rescanning Drive.
 class StorageAnalyticsService {
-  StorageAnalyticsService(this._db);
+  StorageAnalyticsService(this._db, {this._quotaInvalidated = false});
 
   final Database _db;
+  final bool _quotaInvalidated;
 
   static final RegExp _ymRegex = RegExp(r'^\d{4}-\d{2}$');
 
@@ -339,7 +340,7 @@ class StorageAnalyticsService {
   }
 
   DriveStorageQuota? getCachedQuota() {
-    if (driveQuotaCacheInvalidated) return null;
+    if (_quotaInvalidated || driveQuotaCacheInvalidated) return null;
     final raw = _readMeta(driveQuotaMetaKey);
     if (raw == null || raw.isEmpty) return null;
     try {
@@ -516,10 +517,14 @@ class SnapshotRunner implements TaskRunner {
     // isolate. Only locals are captured, so the closure stays sendable.
     final path = dbPath;
     final at = now?.call();
+    final quotaInvalidated = driveQuotaCacheInvalidated;
     final snap = await Isolate.run(() {
       final db = openLibraryDatabase(path);
       try {
-        return StorageAnalyticsService(db).recordDailySnapshot(now: at);
+        return StorageAnalyticsService(
+          db,
+          quotaInvalidated: quotaInvalidated,
+        ).recordDailySnapshot(now: at);
       } finally {
         db.close();
       }

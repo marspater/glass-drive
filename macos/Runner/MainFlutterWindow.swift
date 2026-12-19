@@ -6,7 +6,7 @@ import Quartz
 final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination {
   private var hostBridgePlugin: HostBridgePlugin?
   private(set) var lastLeftMouseEvent: NSEvent?
-  private var titlebarFrameObserver: NSObjectProtocol?
+  nonisolated(unsafe) private var titlebarFrameObserver: NSObjectProtocol?
   private var isInFullScreenTransition = false
   private var isRepositioningTrafficLights = false
 
@@ -16,7 +16,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   private static let frameDefaultsKey = "GlassDriveWindowFrame"
   /// What AppKit's autosave wrote before the frame store was ours.
   private static let legacyAutosaveKey = "NSWindow Frame GlassDriveMainWindow"
-  static let windowStateDidChange = Notification.Name("GlassDriveWindowStateDidChange")
+  nonisolated static let windowStateDidChange = Notification.Name("GlassDriveWindowStateDidChange")
   /// The size this window falls back to when there is no screen to derive one
   /// from. The derived default lives in `WindowGeometry` (a 70% frame with a
   /// 1400x840 floor); this is that floor, so the two can never disagree.
@@ -53,81 +53,83 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
       return
     }
     #endif
-    guard AppDelegate.acquireBackendOwnership() else {
-      let alert = NSAlert()
-      alert.messageText = "Glass Drive backend is unavailable"
-      alert.informativeText = "Quit the other Glass Drive build before opening this one. If no other build is running, check access to the DriveGallery application support directory."
-      alert.addButton(withTitle: "Quit")
-      alert.runModal()
-      // Do not invoke applicationWillTerminate: this process owns no backend.
-      Darwin.exit(EXIT_FAILURE)
+    MainActor.assumeIsolated {
+      guard AppDelegate.acquireBackendOwnership() else {
+        let alert = NSAlert()
+        alert.messageText = "Glass Drive backend is unavailable"
+        alert.informativeText = "Quit the other Glass Drive build before opening this one. If no other build is running, check access to the DriveGallery application support directory."
+        alert.addButton(withTitle: "Quit")
+        alert.runModal()
+        // Do not invoke applicationWillTerminate: this process owns no backend.
+        Darwin.exit(EXIT_FAILURE)
+      }
+      let flutterViewController = FlutterViewController()
+
+      self.isOpaque = false
+      self.backgroundColor = .clear
+      flutterViewController.backgroundColor = .clear
+
+      // Preserve Display P3 wide color gamut without sRGB clamping.
+      self.colorSpace = .displayP3
+
+      self.styleMask.insert(.fullSizeContentView)
+      self.titlebarAppearsTransparent = true
+      self.titleVisibility = .hidden
+      self.titlebarSeparatorStyle = .none
+      self.isMovableByWindowBackground = false
+      self.appearance = nil
+      self.title = "Glass Drive"
+      // The window takes part in filling, tiling and full screen like any other
+      // macOS window: the green button's Fill and Move & Resize menu needs a
+      // resizable, full-screen-capable member of the window cycle.
+      self.collectionBehavior = [
+        .managed,
+        .participatesInCycle,
+        .fullScreenPrimary,
+        .fullScreenAllowsTiling,
+      ]
+      // AppKit's own state restoration restores the window frame, tiling state
+      // included, and it runs whatever `applicationSupportsSecureRestorableState`
+      // says. The frame store below is the single source of truth for the frame.
+      self.isRestorable = false
+      refreshMinimumSize()
+
+      let toolbar = NSToolbar(identifier: "GlassDriveMainToolbar")
+      self.toolbar = toolbar
+      self.toolbarStyle = .unifiedCompact
+
+      self.contentViewController = flutterViewController
+      let visibleFrames = NSScreen.screens.map(\.visibleFrame)
+      // A frame that is exactly the old default was never a user choice; treat
+      // it as absent so an existing install picks up the wider default once.
+      let restoredFrame = Self.storedWindowFrame().flatMap {
+        Self.isLegacyDefaultSize($0.size) ? nil : $0
+      }
+      if let restored = restoredFrame, isFrameSane(restored) {
+        self.setFrame(
+          Self.clampedWindowFrame(
+            restored,
+            visibleFrames: visibleFrames,
+            minSize: self.minSize
+          ),
+          display: true
+        )
+      } else {
+        self.setFrame(initialWindowFrame(current: self.frame), display: true)
+      }
+      self.delegate = self
+
+      RegisterGeneratedPlugins(registry: flutterViewController)
+      let registrar = flutterViewController.registrar(forPlugin: "GlassDriveHostBridge")
+      self.hostBridgePlugin = HostBridgePlugin(registrar: registrar, window: self)
+      self.registerForDraggedTypes([.fileURL])
+
+      super.awakeFromNib()
+
+      installTitlebarFrameObserver()
+      repositionTrafficLights()
+      Self.labelWindowButtons(of: self)
     }
-    let flutterViewController = FlutterViewController()
-
-    self.isOpaque = false
-    self.backgroundColor = .clear
-    flutterViewController.backgroundColor = .clear
-
-    // Preserve Display P3 wide color gamut without sRGB clamping.
-    self.colorSpace = .displayP3
-
-    self.styleMask.insert(.fullSizeContentView)
-    self.titlebarAppearsTransparent = true
-    self.titleVisibility = .hidden
-    self.titlebarSeparatorStyle = .none
-    self.isMovableByWindowBackground = false
-    self.appearance = nil
-    self.title = "Glass Drive"
-    // The window takes part in filling, tiling and full screen like any other
-    // macOS window: the green button's Fill and Move & Resize menu needs a
-    // resizable, full-screen-capable member of the window cycle.
-    self.collectionBehavior = [
-      .managed,
-      .participatesInCycle,
-      .fullScreenPrimary,
-      .fullScreenAllowsTiling,
-    ]
-    // AppKit's own state restoration restores the window frame, tiling state
-    // included, and it runs whatever `applicationSupportsSecureRestorableState`
-    // says. The frame store below is the single source of truth for the frame.
-    self.isRestorable = false
-    refreshMinimumSize()
-
-    let toolbar = NSToolbar(identifier: "GlassDriveMainToolbar")
-    self.toolbar = toolbar
-    self.toolbarStyle = .unifiedCompact
-
-    self.contentViewController = flutterViewController
-    let visibleFrames = NSScreen.screens.map(\.visibleFrame)
-    // A frame that is exactly the old default was never a user choice; treat
-    // it as absent so an existing install picks up the wider default once.
-    let restoredFrame = Self.storedWindowFrame().flatMap {
-      Self.isLegacyDefaultSize($0.size) ? nil : $0
-    }
-    if let restored = restoredFrame, isFrameSane(restored) {
-      self.setFrame(
-        Self.clampedWindowFrame(
-          restored,
-          visibleFrames: visibleFrames,
-          minSize: self.minSize
-        ),
-        display: true
-      )
-    } else {
-      self.setFrame(initialWindowFrame(current: self.frame), display: true)
-    }
-    self.delegate = self
-
-    RegisterGeneratedPlugins(registry: flutterViewController)
-    let registrar = flutterViewController.registrar(forPlugin: "GlassDriveHostBridge")
-    self.hostBridgePlugin = HostBridgePlugin(registrar: registrar, window: self)
-    self.registerForDraggedTypes([.fileURL])
-
-    super.awakeFromNib()
-
-    installTitlebarFrameObserver()
-    repositionTrafficLights()
-    Self.labelWindowButtons(of: self)
   }
 
   /// The names the window buttons carry for assistive technology. Under the
@@ -235,13 +237,34 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     publishWindowState()
   }
 
+  static func clampedRestoreFrame(
+    _ restoreFrame: NSRect?,
+    fallbackVisible: NSRect,
+    visibleFrames: [NSRect],
+    minSize: NSSize
+  ) -> NSRect {
+    guard let previous = restoreFrame,
+          previous.width > 0,
+          previous.height > 0,
+          visibleFrames.contains(where: { $0.intersects(previous) })
+    else {
+      return WindowGeometry.defaultFrame(visible: fallbackVisible, minimum: minSize)
+    }
+    return clampedWindowFrame(previous, visibleFrames: visibleFrames, minSize: minSize)
+  }
+
   /// Zoom, as the green button and a double-click on the title bar do it: out to
   /// the visible frame and back to the size the window had before.
   func zoomWindow() {
     guard !styleMask.contains(.fullScreen) else { return }
     guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return }
     if WindowGeometry.isFilled(frame, in: visible) {
-      let previous = restoreFrame ?? WindowGeometry.defaultFrame(visible: visible, minimum: minSize)
+      let previous = Self.clampedRestoreFrame(
+        restoreFrame,
+        fallbackVisible: visible,
+        visibleFrames: NSScreen.screens.map(\.visibleFrame),
+        minSize: minSize
+      )
       restoreFrame = nil
       arrangement = nil
       apply(previous, animate: true)
@@ -318,8 +341,10 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   }
 
   deinit {
-    removeTitlebarFrameObserver()
-    hostBridgePlugin?.dispose()
+    if let observer = titlebarFrameObserver {
+      NotificationCenter.default.removeObserver(observer)
+      titlebarFrameObserver = nil
+    }
   }
 
   override func sendEvent(_ event: NSEvent) {
@@ -445,7 +470,9 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
       object: titlebarView,
       queue: .main
     ) { [weak self] _ in
-      self?.repositionTrafficLights()
+      MainActor.assumeIsolated {
+        self?.repositionTrafficLights()
+      }
     }
   }
 
@@ -454,6 +481,18 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
       NotificationCenter.default.removeObserver(observer)
       titlebarFrameObserver = nil
     }
+  }
+
+  static func trafficLightOriginX(
+    index: Int,
+    buttonWidth: CGFloat,
+    containerWidth: CGFloat,
+    leftInset: CGFloat,
+    buttonPitch: CGFloat,
+    isRightToLeft: Bool
+  ) -> CGFloat {
+    let offset = leftInset + CGFloat(index) * buttonPitch
+    return isRightToLeft ? containerWidth - offset - buttonWidth : offset
   }
 
   private func repositionTrafficLights() {
@@ -469,13 +508,24 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
           buttons[0].window === self
     else { return }
 
+    let containerWidth = titlebarView.bounds.width
+    let containerHeight = titlebarView.bounds.height
+    let isRTL = windowTitlebarLayoutDirection == .rightToLeft
+    guard !isRTL || containerWidth > 0 else { return }
+
     isRepositioningTrafficLights = true
     defer { isRepositioningTrafficLights = false }
 
-    let containerHeight = titlebarView.bounds.height
     for (index, button) in buttons.enumerated() {
       var frame = button.frame
-      let targetX = trafficLightLeftInset + CGFloat(index) * trafficLightButtonPitch
+      let targetX = Self.trafficLightOriginX(
+        index: index,
+        buttonWidth: frame.width,
+        containerWidth: containerWidth,
+        leftInset: trafficLightLeftInset,
+        buttonPitch: trafficLightButtonPitch,
+        isRightToLeft: isRTL
+      )
       let targetY: CGFloat
       if titlebarView.isFlipped {
         targetY = trafficLightTopInset
@@ -645,17 +695,23 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   // MARK: - Quick Look Panel Responder
 
   override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
-    return hostBridgePlugin != nil
+    return MainActor.assumeIsolated {
+      hostBridgePlugin != nil
+    }
   }
 
   override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-    guard let controller = hostBridgePlugin?.quickLookController else { return }
-    panel.dataSource = controller
-    panel.delegate = controller
+    MainActor.assumeIsolated {
+      guard let controller = hostBridgePlugin?.quickLookController else { return }
+      panel.dataSource = controller
+      panel.delegate = controller
+    }
   }
 
   override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-    panel.dataSource = nil
-    panel.delegate = nil
+    MainActor.assumeIsolated {
+      panel.dataSource = nil
+      panel.delegate = nil
+    }
   }
 }

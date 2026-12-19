@@ -5230,7 +5230,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       } catch (e) {
         // Ignore if binding is unavailable.
         AppLogger.instance.info(
-          'GalleryController',
+          'AppState',
           'Skipping WidgetsBinding observer removal: $e',
         );
       }

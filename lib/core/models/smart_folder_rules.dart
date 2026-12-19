@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'drive_models.dart';
 import '../platform/path_utils.dart';
 
+/// Logical combinator joining predicates inside a [SmartFolderGroup].
 enum SmartRuleCombinator {
   and('and', 'All (AND)'),
   or('or', 'Any (OR)');
@@ -21,6 +22,7 @@ enum SmartRuleCombinator {
   }
 }
 
+/// Library column or attribute targeted by a [SmartFolderRule].
 enum SmartRuleField {
   name('name', 'Name'),
   path('path', 'Folder Path'),
@@ -50,6 +52,7 @@ enum SmartRuleField {
   }
 }
 
+/// Comparison operator applied by a [SmartFolderRule].
 enum SmartRuleOperator {
   contains('contains', 'contains'),
   notContains('not_contains', 'does not contain'),
@@ -562,7 +565,13 @@ class SmartFolderSqlCompiler {
         args.add('%${escapeSqlLike(lower)}%');
         return "$folded NOT LIKE ? ESCAPE '\\'";
       case SmartRuleOperator.contains:
-      default:
+      case SmartRuleOperator.greaterThan:
+      case SmartRuleOperator.greaterOrEqual:
+      case SmartRuleOperator.lessThan:
+      case SmartRuleOperator.lessOrEqual:
+      case SmartRuleOperator.isTrue:
+      case SmartRuleOperator.isFalse:
+      case SmartRuleOperator.inLastDays:
         if (raw.isEmpty) return null;
         args.add('%${escapeSqlLike(lower)}%');
         return "$folded LIKE ? ESCAPE '\\'";
@@ -718,7 +727,13 @@ class SmartFolderSqlCompiler {
         args.add('%${escapeSqlLike(lower)}');
         return _tagNameLike;
       case SmartRuleOperator.equals:
-      default:
+      case SmartRuleOperator.greaterThan:
+      case SmartRuleOperator.greaterOrEqual:
+      case SmartRuleOperator.lessThan:
+      case SmartRuleOperator.lessOrEqual:
+      case SmartRuleOperator.isTrue:
+      case SmartRuleOperator.isFalse:
+      case SmartRuleOperator.inLastDays:
         if (raw.isEmpty) return null;
         args.add(lower);
         return _tagNameEquals;
@@ -966,7 +981,13 @@ bool? _evalText(String actual, SmartRuleOperator op, String raw) {
     case SmartRuleOperator.notContains:
       return raw.isEmpty ? null : !actualLower.contains(rawLower);
     case SmartRuleOperator.contains:
-    default:
+    case SmartRuleOperator.greaterThan:
+    case SmartRuleOperator.greaterOrEqual:
+    case SmartRuleOperator.lessThan:
+    case SmartRuleOperator.lessOrEqual:
+    case SmartRuleOperator.isTrue:
+    case SmartRuleOperator.isFalse:
+    case SmartRuleOperator.inLastDays:
       return raw.isEmpty ? null : actualLower.contains(rawLower);
   }
 }

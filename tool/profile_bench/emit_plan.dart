@@ -39,7 +39,8 @@ void main(List<String> args) {
       stderr.writeln(
         'usage: emit_plan.dart flags <${_names.values.join('|')}>',
       );
-      exit(2);
+      exitCode = 64;
+      return;
     }
     stdout.writeln(flagsOf(p.first.key));
     return;

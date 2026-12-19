@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/drive_models.dart' show formatBytes;
 import '../../core/platform/host_platform_bridge.dart';
 import '../theme/drive_glass_theme.dart';
+import 'conflict_comparison_card.dart' show stemSelectionForFilename;
 import 'glass_controls.dart';
 
 enum FileSyncState { synced, saving, uploading, webOnly, inTrash }
@@ -117,14 +118,10 @@ class _FileDetailsPanelState extends State<FileDetailsPanel> {
   }
 
   void _startRename() {
-    final name = widget.item!.name;
-    final dot = name.lastIndexOf('.');
+    final item = widget.item!;
     _name.value = TextEditingValue(
-      text: name,
-      selection: TextSelection(
-        baseOffset: 0,
-        extentOffset: dot > 0 ? dot : name.length,
-      ),
+      text: item.name,
+      selection: stemSelectionForFilename(item.name, isFolder: item.isFolder),
     );
     setState(() => _editing = true);
   }

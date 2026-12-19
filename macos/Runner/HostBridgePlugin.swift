@@ -1,9 +1,9 @@
 import AppKit
 import Darwin
-import FlutterMacOS
+@preconcurrency import FlutterMacOS
 import Quartz
 import UniformTypeIdentifiers
-import UserNotifications
+@preconcurrency import UserNotifications
 
 final class QuickLookPreviewController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
   var previewURLs: [URL] = []
@@ -49,20 +49,33 @@ final class QuickLookPreviewController: NSObject, QLPreviewPanelDataSource, QLPr
     guard let event = event, event.type == .keyDown, previewURLs.count > 1 else {
       return false
     }
-    if let panel = panel, previewURLs.indices.contains(panel.currentPreviewItemIndex) {
-      currentPreviewItemIndex = panel.currentPreviewItemIndex
+    if let panel = panel {
+      let panelIndex = MainActor.assumeIsolated { panel.currentPreviewItemIndex }
+      if previewURLs.indices.contains(panelIndex) {
+        currentPreviewItemIndex = panelIndex
+      }
     }
     switch event.keyCode {
     case 123, 126:  // Left Arrow, Up Arrow
       if currentPreviewItemIndex > 0 {
         currentPreviewItemIndex -= 1
-        panel?.currentPreviewItemIndex = currentPreviewItemIndex
+        if let panel {
+          let index = currentPreviewItemIndex
+          MainActor.assumeIsolated {
+            panel.currentPreviewItemIndex = index
+          }
+        }
       }
       return true
     case 124, 125:  // Right Arrow, Down Arrow
       if currentPreviewItemIndex < previewURLs.count - 1 {
         currentPreviewItemIndex += 1
-        panel?.currentPreviewItemIndex = currentPreviewItemIndex
+        if let panel {
+          let index = currentPreviewItemIndex
+          MainActor.assumeIsolated {
+            panel.currentPreviewItemIndex = index
+          }
+        }
       }
       return true
     default:
@@ -79,49 +92,55 @@ final class MenuSelectionTarget: NSObject {
   }
 }
 
+@MainActor
 final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
   private weak var window: NSWindow?
   private var eventSink: FlutterEventSink?
-  private var becomeKeyObserver: NSObjectProtocol?
-  private var resignKeyObserver: NSObjectProtocol?
+  nonisolated(unsafe) private var becomeKeyObserver: NSObjectProtocol?
+  nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
 
   init(window: NSWindow?) {
     self.window = window
     super.init()
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
-    removeObservers()
-    self.eventSink = events
-    let center = NotificationCenter.default
-    becomeKeyObserver = center.addObserver(
-      forName: NSWindow.didBecomeKeyNotification,
-      object: window,
-      queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated {
-        self?.eventSink?(true)
+  nonisolated func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    nonisolated(unsafe) let sink = events
+    return MainActor.assumeIsolated {
+      removeObservers()
+      self.eventSink = sink
+      let center = NotificationCenter.default
+      becomeKeyObserver = center.addObserver(
+        forName: NSWindow.didBecomeKeyNotification,
+        object: window,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.eventSink?(true)
+        }
       }
-    }
-    resignKeyObserver = center.addObserver(
-      forName: NSWindow.didResignKeyNotification,
-      object: window,
-      queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated {
-        self?.eventSink?(false)
+      resignKeyObserver = center.addObserver(
+        forName: NSWindow.didResignKeyNotification,
+        object: window,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.eventSink?(false)
+        }
       }
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else { return }
+        self.eventSink?(self.window?.isKeyWindow ?? true)
+      }
+      return nil
     }
-    DispatchQueue.main.async { [weak self] in
-      guard let self = self else { return }
-      self.eventSink?(self.window?.isKeyWindow ?? true)
-    }
-    return nil
   }
 
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    dispose()
-    return nil
+  nonisolated func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    MainActor.assumeIsolated {
+      dispose()
+      return nil
+    }
   }
 
   func dispose() {
@@ -129,7 +148,7 @@ final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
     eventSink = nil
   }
 
-  private func removeObservers() {
+  nonisolated func removeObservers() {
     let center = NotificationCenter.default
     if let observer = becomeKeyObserver {
       center.removeObserver(observer)
@@ -142,48 +161,54 @@ final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
   }
 
   deinit {
-    dispose()
+    removeObservers()
   }
 }
 
 /// Reports what the Window menu items have to know: whether the window is in
 /// full screen, zoomed between its own size and the visible frame, or sitting in
 /// a fill or tile.
+@MainActor
 final class WindowStateStreamHandler: NSObject, FlutterStreamHandler {
   private weak var window: NSWindow?
   private var eventSink: FlutterEventSink?
-  private var observers: [NSObjectProtocol] = []
+  nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
   init(window: NSWindow?) {
     self.window = window
     super.init()
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
-    removeObservers()
-    self.eventSink = events
-    let center = NotificationCenter.default
-    observers = [
-      MainFlutterWindow.windowStateDidChange,
-      NSWindow.didResizeNotification,
-      NSWindow.didMoveNotification,
-      NSWindow.didEndLiveResizeNotification,
-    ].map { name in
-      center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated {
-          self?.emit()
+  nonisolated func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    nonisolated(unsafe) let sink = events
+    return MainActor.assumeIsolated {
+      removeObservers()
+      self.eventSink = sink
+      let center = NotificationCenter.default
+      observers = [
+        MainFlutterWindow.windowStateDidChange,
+        NSWindow.didResizeNotification,
+        NSWindow.didMoveNotification,
+        NSWindow.didEndLiveResizeNotification,
+      ].map { name in
+        center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated {
+            self?.emit()
+          }
         }
       }
+      DispatchQueue.main.async { [weak self] in
+        self?.emit()
+      }
+      return nil
     }
-    DispatchQueue.main.async { [weak self] in
-      self?.emit()
-    }
-    return nil
   }
 
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    dispose()
-    return nil
+  nonisolated func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    MainActor.assumeIsolated {
+      dispose()
+      return nil
+    }
   }
 
   func dispose() {
@@ -210,7 +235,7 @@ final class WindowStateStreamHandler: NSObject, FlutterStreamHandler {
     )
   }
 
-  private func removeObservers() {
+  nonisolated func removeObservers() {
     let center = NotificationCenter.default
     for observer in observers {
       center.removeObserver(observer)
@@ -219,47 +244,57 @@ final class WindowStateStreamHandler: NSObject, FlutterStreamHandler {
   }
 
   deinit {
-    dispose()
+    removeObservers()
   }
 }
 
+@MainActor
 final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
   private let useDisplayP3: Bool
   private var eventSink: FlutterEventSink?
-  private var observer: NSObjectProtocol?
+  nonisolated(unsafe) private var observer: NSObjectProtocol?
 
   init(useDisplayP3: Bool) {
     self.useDisplayP3 = useDisplayP3
     super.init()
   }
 
-  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
-    self.eventSink = events
-    if let existing = observer {
-      NotificationCenter.default.removeObserver(existing)
+  nonisolated func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    nonisolated(unsafe) let sink = events
+    return MainActor.assumeIsolated {
+      self.eventSink = sink
+      removeObserver()
+      observer = NotificationCenter.default.addObserver(
+        forName: NSColor.systemColorsDidChangeNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.emitCurrentAccentColor()
+        }
+      }
+      emitCurrentAccentColor()
+      return nil
     }
-    observer = NotificationCenter.default.addObserver(
-      forName: NSColor.systemColorsDidChangeNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      self?.emitCurrentAccentColor()
-    }
-    emitCurrentAccentColor()
-    return nil
   }
 
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    dispose()
-    return nil
+  nonisolated func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    MainActor.assumeIsolated {
+      dispose()
+      return nil
+    }
   }
 
   func dispose() {
+    removeObserver()
+    eventSink = nil
+  }
+
+  nonisolated func removeObserver() {
     if let observer = observer {
       NotificationCenter.default.removeObserver(observer)
       self.observer = nil
     }
-    eventSink = nil
   }
 
   private func emitCurrentAccentColor() {
@@ -271,7 +306,7 @@ final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
   }
 
   deinit {
-    dispose()
+    removeObserver()
   }
 }
 
@@ -302,11 +337,12 @@ struct AccessibilityDisplaySettings: Equatable {
   }
 }
 
+@MainActor
 final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
-  private let notificationCenter: NotificationCenter
+  nonisolated private let notificationCenter: NotificationCenter
   private let readSettings: () -> AccessibilityDisplaySettings
   private var eventSink: FlutterEventSink?
-  private var observer: NSObjectProtocol?
+  nonisolated(unsafe) private var observer: NSObjectProtocol?
 
   init(
     notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
@@ -317,25 +353,30 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
     super.init()
   }
 
-  func onListen(withArguments _: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
-    removeObserver()
-    eventSink = events
-    observer = notificationCenter.addObserver(
-      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-      object: nil,
-      queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated {
-        self?.emitCurrentSettings()
+  nonisolated func onListen(withArguments _: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    nonisolated(unsafe) let sink = events
+    return MainActor.assumeIsolated {
+      removeObserver()
+      eventSink = sink
+      observer = notificationCenter.addObserver(
+        forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.emitCurrentSettings()
+        }
       }
+      emitCurrentSettings()
+      return nil
     }
-    emitCurrentSettings()
-    return nil
   }
 
-  func onCancel(withArguments _: Any?) -> FlutterError? {
-    dispose()
-    return nil
+  nonisolated func onCancel(withArguments _: Any?) -> FlutterError? {
+    MainActor.assumeIsolated {
+      dispose()
+      return nil
+    }
   }
 
   func dispose() {
@@ -343,7 +384,7 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
     eventSink = nil
   }
 
-  private func removeObserver() {
+  nonisolated func removeObserver() {
     if let observer = observer {
       notificationCenter.removeObserver(observer)
       self.observer = nil
@@ -355,7 +396,7 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
   }
 
   deinit {
-    dispose()
+    removeObserver()
   }
 }
 
@@ -373,7 +414,7 @@ final class ThumbnailVideoLanes {
   }
 
   func addOperation(
-    videoPath: String, mountBacked: Bool = false, _ operation: @escaping () -> Void
+    videoPath: String, mountBacked: Bool = false, _ operation: @escaping @Sendable () -> Void
   ) {
     let path = URL(fileURLWithPath: videoPath).standardizedFileURL.path
     let onRiskyMount = mountBacked || riskyMounts().contains { root in
@@ -707,11 +748,17 @@ final class HostBridgePlugin: NSObject {
   private let accentP3EventChannel: FlutterEventChannel
   private let windowActiveEventChannel: FlutterEventChannel
   private let accessibilityEventChannel: FlutterEventChannel
-  private let accessibilityStreamHandler = AccessibilityDisplayStreamHandler()
+  private final class FlutterResultBox: @unchecked Sendable {
+    // Always invoked on DispatchQueue.main.
+    let call: FlutterResult
+    init(_ call: @escaping FlutterResult) { self.call = call }
+  }
+
+  private let accessibilityStreamHandler: AccessibilityDisplayStreamHandler
   private let windowStateEventChannel: FlutterEventChannel
   private let windowStateStreamHandler: WindowStateStreamHandler
-  private let accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
-  private let accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
+  private let accentStreamHandler: AccentColorStreamHandler
+  private let accentP3StreamHandler: AccentColorStreamHandler
   private let windowActiveStreamHandler: WindowActiveStreamHandler
   let quickLookController = QuickLookPreviewController()
   static func makeLane(_ name: String, width: Int) -> OperationQueue {
@@ -727,6 +774,7 @@ final class HostBridgePlugin: NSObject {
   let playerOpenCoordinator = PlayerOpenCoordinator()
   private var isDisposed = false
 
+  @MainActor
   init(registrar: any FlutterPluginRegistrar, window: NSWindow) {
     self.window = window
     self.methodChannel = FlutterMethodChannel(
@@ -753,6 +801,9 @@ final class HostBridgePlugin: NSObject {
       name: Self.windowStateEventChannelName,
       binaryMessenger: registrar.messenger
     )
+    self.accessibilityStreamHandler = AccessibilityDisplayStreamHandler()
+    self.accentStreamHandler = AccentColorStreamHandler(useDisplayP3: false)
+    self.accentP3StreamHandler = AccentColorStreamHandler(useDisplayP3: true)
     self.windowActiveStreamHandler = WindowActiveStreamHandler(window: window)
     self.windowStateStreamHandler = WindowStateStreamHandler(window: window)
     super.init()
@@ -764,21 +815,33 @@ final class HostBridgePlugin: NSObject {
     accessibilityEventChannel.setStreamHandler(accessibilityStreamHandler)
     windowStateEventChannel.setStreamHandler(windowStateStreamHandler)
     methodChannel.setMethodCallHandler { [weak self] call, result in
-      self?.handle(call, result: result)
+      MainActor.assumeIsolated {
+        self?.handle(call, result: result)
+      }
     }
   }
 
   deinit {
-    dispose()
+    cancelWorkAndObservers()
   }
 
-  func dispose() {
-    guard !isDisposed else { return }
-    isDisposed = true
+  nonisolated func cancelWorkAndObservers() {
     thumbnailQueue.cancelAllOperations()
     frameExtractQueue.cancelAllOperations()
     scoreQueue.cancelAllOperations()
     playerOpenCoordinator.dispose()
+    accentStreamHandler.removeObserver()
+    accentP3StreamHandler.removeObserver()
+    windowActiveStreamHandler.removeObservers()
+    accessibilityStreamHandler.removeObserver()
+    windowStateStreamHandler.removeObservers()
+  }
+
+  @MainActor
+  func dispose() {
+    guard !isDisposed else { return }
+    isDisposed = true
+    cancelWorkAndObservers()
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
     accentP3EventChannel.setStreamHandler(nil)
@@ -798,6 +861,7 @@ final class HostBridgePlugin: NSObject {
     }
   }
 
+  @MainActor
   static func currentAccentColorArgb() -> Int {
     var resolved: NSColor?
     let appearance = NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
@@ -815,6 +879,7 @@ final class HostBridgePlugin: NSObject {
     return (a << 24) | (r << 16) | (g << 8) | b
   }
 
+  @MainActor
   static func currentAccentColorP3() -> [String: Any] {
     var p3Color: NSColor?
     var fallbackColor: NSColor?
@@ -853,6 +918,7 @@ final class HostBridgePlugin: NSObject {
     ]
   }
 
+  @MainActor
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "getAccentColorArgb":
@@ -1166,11 +1232,12 @@ final class HostBridgePlugin: NSObject {
         result(FlutterError(code: "INVALID_ARGS", message: "Missing path", details: nil))
         return
       }
-      let score = { [scoreQueue] in
+      let resultBox = FlutterResultBox(result)
+      let score: @Sendable () -> Void = { [scoreQueue] in
         scoreQueue.addOperation {
           let scored = ThumbnailQuality.scoreThumbnail(atPath: path).toDictionary()
           DispatchQueue.main.async {
-            result(scored)
+            resultBox.call(scored)
           }
         }
       }
@@ -1193,9 +1260,9 @@ final class HostBridgePlugin: NSObject {
         result(FlutterError(code: "INVALID_ARGS", message: "Missing videoPath or destPath", details: nil))
         return
       }
-      let positions = (args["positions"] as? [NSNumber])?.map { $0.doubleValue }
-        ?? (args["positions"] as? [Double])
+      let positions = (args["positions"] as? [NSNumber])?.map(\.doubleValue)
         ?? ThumbnailQuality.defaultSamplePositions
+      let resultBox = FlutterResultBox(result)
       thumbnailQueue.addOperation(
         videoPath: videoPath, mountBacked: args["mountBacked"] as? Bool ?? false
       ) {
@@ -1205,7 +1272,7 @@ final class HostBridgePlugin: NSObject {
           destPath: destPath
         ).toDictionary()
         DispatchQueue.main.async {
-          result(sampled)
+          resultBox.call(sampled)
         }
       }
 
@@ -1221,6 +1288,7 @@ final class HostBridgePlugin: NSObject {
         return
       }
       let timestampMs = (args["timestampMs"] as? NSNumber)?.intValue ?? 0
+      let resultBox = FlutterResultBox(result)
       frameExtractQueue.addOperation(
         videoPath: videoPath, mountBacked: args["mountBacked"] as? Bool ?? false
       ) {
@@ -1230,7 +1298,7 @@ final class HostBridgePlugin: NSObject {
           destPath: destPath
         ).toDictionary()
         DispatchQueue.main.async {
-          result(extracted)
+          resultBox.call(extracted)
         }
       }
 
@@ -2159,62 +2227,91 @@ final class HostBridgePlugin: NSObject {
 
   static let dragExistenceTimeout: TimeInterval = 3
 
+  @MainActor
   private func beginFileDrag(filePaths: [String], result: @escaping FlutterResult) {
     // No trimming: a Drive name may begin or end with a space.
     let trimmedCandidates = filePaths.filter { !$0.isEmpty }
-    guard !trimmedCandidates.isEmpty else {
+    guard !trimmedCandidates.isEmpty, let window = self.window else {
       result(false)
       return
     }
 
-    DispatchQueue.main.async { [weak self] in
-      guard let self = self,
-            let window = self.window else {
-        result(false)
-        return
-      }
+    // Capture the active NSEvent on the main thread before hopping off main for fileExists.
+    let current = NSApp.currentEvent
+    let capturedEvent: NSEvent?
+    if let e = current, e.type == .leftMouseDown || e.type == .leftMouseDragged {
+      capturedEvent = e
+    } else if let tracked = (window as? MainFlutterWindow)?.lastLeftMouseEvent,
+              tracked.type == .leftMouseDown || tracked.type == .leftMouseDragged {
+      capturedEvent = tracked
+    } else {
+      capturedEvent = nil
+    }
 
-      // Capture the active NSEvent on the main thread before hopping off main for fileExists.
-      let current = NSApp.currentEvent
+    // A hung mount must not leave the call unanswered: give up after a
+    // few seconds. Both answers run on main, isolated to DragContext.
+    @MainActor final class DragContext {
+      weak var plugin: HostBridgePlugin?
+      let result: FlutterResult
       let capturedEvent: NSEvent?
-      if let e = current, e.type == .leftMouseDown || e.type == .leftMouseDragged {
-        capturedEvent = e
-      } else if let tracked = (window as? MainFlutterWindow)?.lastLeftMouseEvent,
-                tracked.type == .leftMouseDown || tracked.type == .leftMouseDragged {
-        capturedEvent = tracked
-      } else {
-        capturedEvent = nil
-      }
-      let fallbackPoint = window.mouseLocationOutsideOfEventStream
-      let windowNumber = window.windowNumber
+      let fallbackPoint: NSPoint
+      let windowNumber: Int
+      private var answered = false
 
-      // A hung mount must not leave the call unanswered: give up after a
-      // few seconds. Both answers run on main, so `answered` needs no lock.
-      var answered = false
-      DispatchQueue.main.asyncAfter(deadline: .now() + Self.dragExistenceTimeout) {
-        guard !answered else { return }
-        answered = true
-        result(false)
+      init(
+        plugin: HostBridgePlugin,
+        result: @escaping FlutterResult,
+        capturedEvent: NSEvent?,
+        fallbackPoint: NSPoint,
+        windowNumber: Int
+      ) {
+        self.plugin = plugin
+        self.result = result
+        self.capturedEvent = capturedEvent
+        self.fallbackPoint = fallbackPoint
+        self.windowNumber = windowNumber
       }
-      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-        let existingPaths = Self.filterExistingPaths(trimmedCandidates)
-        DispatchQueue.main.async {
-          guard !answered else { return }
-          answered = true
-          guard let self = self,
+
+      func claim() -> Bool {
+        guard !answered else { return false }
+        answered = true
+        return true
+      }
+    }
+
+    let context = DragContext(
+      plugin: self,
+      result: result,
+      capturedEvent: capturedEvent,
+      fallbackPoint: window.mouseLocationOutsideOfEventStream,
+      windowNumber: window.windowNumber
+    )
+
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.dragExistenceTimeout) {
+      MainActor.assumeIsolated {
+        guard context.claim() else { return }
+        context.result(false)
+      }
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+      let existingPaths = Self.filterExistingPaths(trimmedCandidates)
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard context.claim() else { return }
+          guard let plugin = context.plugin,
                 !existingPaths.isEmpty,
-                let window = self.window,
+                let window = plugin.window,
                 let contentView = window.contentView else {
-            result(false)
+            context.result(false)
             return
           }
 
-          let dragEvent = capturedEvent ?? NSEvent.mouseEvent(
+          let dragEvent = context.capturedEvent ?? NSEvent.mouseEvent(
             with: .leftMouseDragged,
-            location: fallbackPoint,
+            location: context.fallbackPoint,
             modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: windowNumber,
+            windowNumber: context.windowNumber,
             context: nil,
             eventNumber: 0,
             clickCount: 1,
@@ -2224,7 +2321,7 @@ final class HostBridgePlugin: NSObject {
           // meantime the gesture is over, and a session started now would
           // follow a mouse nobody is holding.
           guard let event = dragEvent, NSEvent.pressedMouseButtons & 1 != 0 else {
-            result(false)
+            context.result(false)
             return
           }
 
@@ -2252,11 +2349,11 @@ final class HostBridgePlugin: NSObject {
           let session = contentView.beginDraggingSession(
             with: draggingItems,
             event: event,
-            source: self
+            source: plugin
           )
           session.animatesToStartingPositionsOnCancelOrFail = true
           session.draggingFormation = existingPaths.count > 1 ? .pile : .default
-          result(true)
+          context.result(true)
         }
       }
     }

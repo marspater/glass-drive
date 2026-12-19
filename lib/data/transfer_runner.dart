@@ -184,6 +184,12 @@ int materializeLocalSource(String src) {
 
 final _driveId = RegExp(r'^[A-Za-z0-9_-]+$');
 
+void _validateRemote(String remote) {
+  if (remote.isEmpty || remote.contains(RegExp('[,:]'))) {
+    throw ArgumentError.value(remote, 'remote', 'bad remote name');
+  }
+}
+
 /// `<remote>,root_folder_id=<id>:` addresses a Drive folder by id, so a stale
 /// `rel_path` can never misroute a transfer.
 String driveFolderFs(String remote, String folderId) {
@@ -191,9 +197,7 @@ String driveFolderFs(String remote, String folderId) {
   if (!_driveId.hasMatch(folderId)) {
     throw ArgumentError.value(folderId, 'folderId', 'not a Drive id');
   }
-  if (remote.isEmpty || remote.contains(RegExp('[,:]'))) {
-    throw ArgumentError.value(remote, 'remote', 'bad remote name');
-  }
+  _validateRemote(remote);
   return '$remote,root_folder_id=$folderId:';
 }
 
@@ -216,6 +220,8 @@ String freeName(String name, bool Function(String candidate) taken) {
   }
 }
 
+int _atomicWriteSeq = 0;
+
 /// Writes [bytes] atomically to [path] via a same-directory temp file,
 /// flushing to disk before renaming over [path].
 void atomicWriteBytesSync(String path, List<int> bytes) {
@@ -223,7 +229,7 @@ void atomicWriteBytesSync(String path, List<int> bytes) {
   final tmp = File(
     p.join(
       dir,
-      '.${p.basename(path)}.${pid}_${DateTime.now().microsecondsSinceEpoch}.tmp',
+      '.${p.basename(path)}.${pid}_${DateTime.now().microsecondsSinceEpoch}_${_atomicWriteSeq++}.tmp',
     ),
   );
   try {
@@ -301,7 +307,10 @@ class TransferRunner implements TaskRunner {
   // write there, so the name and partial file stay until it lets go.
   // shortcut: checked only when a download starts, and in memory only (a
   // partial kept at quit stays on disk); add a timer or persist if needed.
-  final _kept = <String, RcJob>{};
+  final _kept = HashMap<String, RcJob>(
+    equals: (a, b) => _claimKey(a) == _claimKey(b),
+    hashCode: (s) => _claimKey(s).hashCode,
+  );
 
   /// Lowercased, with combining marks dropped and Latin letters folded to
   /// their base, so both Unicode forms of a name give one key.
@@ -465,8 +474,10 @@ class TransferRunner implements TaskRunner {
           // A retry fills the same folder; sync/copy skips what is there.
           reusePrevious: true,
         );
-      default:
+      case null:
         final dir = a['dir']! as String;
+        final remote = a['remote']! as String;
+        _validateRemote(remote);
         return _withFreshDst(
           t,
           dir,
@@ -478,8 +489,8 @@ class TransferRunner implements TaskRunner {
             {
               // rclone lists a trashed file only with trashed_only set.
               'srcFs': a['trashed'] == true
-                  ? '${a['remote']},trashed_only=true:'
-                  : '${a['remote']}:',
+                  ? '$remote,trashed_only=true:'
+                  : '$remote:',
               'srcRemote': a['relPath'],
               'dstFs': dir,
               'dstRemote': dst,
@@ -488,6 +499,8 @@ class TransferRunner implements TaskRunner {
             dst: dst,
           ),
         );
+      case final other:
+        throw TaskError('Unknown transfer operation: $other');
     }
   }
 
@@ -698,7 +711,7 @@ class TransferRunner implements TaskRunner {
     if (item is! Map) {
       throw TaskError('"$name" did not reach the destination folder');
     }
-    final local = File(src).statSync();
+    final local = await File(src).stat();
     if (local.type == FileSystemEntityType.notFound) {
       throw TaskError('"$name" no longer exists on this Mac');
     }
@@ -731,7 +744,7 @@ class TransferRunner implements TaskRunner {
               p.relative(e.path, from: src): e.lengthSync(),
         },
       );
-    } on FileSystemException {
+    } on PathNotFoundException {
       // The source moved or went away after rclone reported success: nothing
       // left to compare against, and a re-run could only fail.
       return;

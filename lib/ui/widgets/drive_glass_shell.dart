@@ -5,7 +5,9 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
+import '../../core/logging/app_logger.dart';
 import '../../core/perf/span_probe.dart';
 import '../commands/command_registry.dart';
 import '../../core/models/drive_models.dart';
@@ -63,8 +65,9 @@ const double _trafficLightsInset = 92;
 /// Widest a toast grows.
 const double _toastMaxWidth = 400;
 
-/// Widest the floating HUD grows (its own `maxWidth`).
-const double _hudMaxWidth = 384;
+/// Combined height of the top tab strip, gap, and floating toolbar.
+const double _topChromeHeight =
+    TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
 
 /// Below this width beside the sidebar, toasts stack above the HUD instead of
 /// sitting to its left.
@@ -216,6 +219,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   String? _lastSearchQuery;
   var _settingsKey = GlobalKey<SettingsSheetState>();
   var _settingsKeyFresh = false;
+  Listenable? _boundBrowser;
 
   /// [AppState.isInitializing] swaps the whole grid; no narrower signal has it.
   late bool _initializing;
@@ -244,6 +248,9 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     widget.controller.conflictPrompt = _promptConflict;
     widget.controller.app.conflictReviewPrompt = _promptConflictReview;
     _initializing = widget.controller.isInitializing;
+    _syncSettingsKey();
+    _bindActiveBrowser();
+    widget.controller.app.activeBrowser.addListener(_onActiveBrowserChanged);
     widget.controller.app.addListener(_onAppChanged);
     widget.hostBridge.windowChrome.addListener(_onWindowChromeChanged);
   }
@@ -372,7 +379,59 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     });
   }
 
+  void _bindActiveBrowser() {
+    final next = widget.controller.browser;
+    if (identical(_boundBrowser, next)) return;
+    _boundBrowser?.removeListener(_syncSearchController);
+    _boundBrowser = next;
+    next.addListener(_syncSearchController);
+  }
+
+  void _onActiveBrowserChanged() {
+    _bindActiveBrowser();
+    _syncSearchController();
+  }
+
+  void _syncSearchController() {
+    if (!mounted) return;
+    final activeTab = widget.controller.activeTab;
+    final tabQuery = activeTab.query.searchQuery;
+    if (_lastActiveTabId == activeTab.id && _lastSearchQuery == tabQuery) {
+      return;
+    }
+    final tabChanged = _lastActiveTabId != activeTab.id;
+    _lastActiveTabId = activeTab.id;
+    _lastSearchQuery = tabQuery;
+    final typed = _searchController.text.trim();
+    // A debounce catching up to a prefix of what's being typed must not
+    // eat keystrokes.
+    if (typed != tabQuery &&
+        (tabChanged ||
+            !_searchFocusNode.hasFocus ||
+            // An emptied query is navigation clearing it, not a catch-up.
+            tabQuery.isEmpty ||
+            !typed.startsWith(tabQuery))) {
+      _searchController.value = TextEditingValue(
+        text: tabQuery,
+        selection: TextSelection.collapsed(offset: tabQuery.length),
+      );
+    }
+  }
+
+  void _syncSettingsKey() {
+    // A fresh key per open: the fading-out sheet must not share it on a quick reopen.
+    if (!widget.controller.settingsOpen) {
+      _settingsKeyFresh = false;
+    } else if (!_settingsKeyFresh) {
+      _settingsKeyFresh = true;
+      _settingsKey = GlobalKey<SettingsSheetState>();
+    }
+  }
+
   void _onAppChanged() {
+    _syncSettingsKey();
+    _bindActiveBrowser();
+    _syncSearchController();
     final collapsed = widget.controller.sidebarCollapsed;
     if (!_applyingSidebarRule && collapsed != _lastSeenSidebarCollapsed) {
       _baseSidebarCollapsed = collapsed;
@@ -394,14 +453,13 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
         widget.controller.previewPanelOpen &&
         widget.controller.activeSection == WorkspaceSection.browser &&
         width < GlassWindow.sidebarAutoCollapseWidth;
-    if (narrow != _narrowSidebarClass) {
-      _narrowSidebarClass = narrow;
-      _manualNarrowSidebarChoice = null;
-    }
-    final want = narrow
-        ? (_manualNarrowSidebarChoice ?? true)
-        : _baseSidebarCollapsed;
-    if (want == widget.controller.sidebarCollapsed || _sidebarRuleScheduled) {
+    final manualChoice = narrow == _narrowSidebarClass
+        ? _manualNarrowSidebarChoice
+        : null;
+    final want = narrow ? (manualChoice ?? true) : _baseSidebarCollapsed;
+    if ((narrow == _narrowSidebarClass &&
+            want == widget.controller.sidebarCollapsed) ||
+        _sidebarRuleScheduled) {
       return;
     }
     // The change notifies listeners that rebuild this shell, so it cannot run
@@ -449,9 +507,16 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       }
       widget.controller.app.conflictReviewPrompt = _promptConflictReview;
       widget.controller.conflictPrompt = _promptConflict;
+      old.controller.app.activeBrowser.removeListener(_onActiveBrowserChanged);
       old.controller.app.removeListener(_onAppChanged);
+      _boundBrowser?.removeListener(_syncSearchController);
+      _boundBrowser = null;
+      widget.controller.app.activeBrowser.addListener(_onActiveBrowserChanged);
       widget.controller.app.addListener(_onAppChanged);
       _initializing = widget.controller.isInitializing;
+      _syncSettingsKey();
+      _bindActiveBrowser();
+      _syncSearchController();
     }
     if (old.hostBridge != widget.hostBridge) {
       unawaited(_droppedFilesSub?.cancel());
@@ -469,7 +534,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     if (widget.controller.app.conflictReviewPrompt == _promptConflictReview) {
       widget.controller.app.conflictReviewPrompt = null;
     }
+    widget.controller.app.activeBrowser.removeListener(_onActiveBrowserChanged);
     widget.controller.app.removeListener(_onAppChanged);
+    _boundBrowser?.removeListener(_syncSearchController);
+    _boundBrowser = null;
     widget.hostBridge.windowChrome.removeListener(_onWindowChromeChanged);
     for (final c in _conflicts) {
       c.answer.complete(null);
@@ -1242,12 +1310,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
           span?.end();
         }
       },
-      child: ValueListenableBuilder<bool>(
-        valueListenable: widget.hostBridge.windowActive,
-        child: _buildShell(controller),
-        builder: (context, windowActive, shell) =>
-            MotionScope(isWindowActive: windowActive, child: shell!),
-      ),
+      child: _buildShell(controller),
     );
   }
 
@@ -1257,31 +1320,34 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       builder: (context, _) {
         final browser = controller.browser;
         return ListenableBuilder(
-          listenable: Listenable.merge(<Listenable>[controller.app, browser]),
-          // An identical child: app chrome changes never rebuild the grid.
-          child: ListenableBuilder(
-            listenable: Listenable.merge(<Listenable>[
-              browser,
-              browser.cardMinWidth,
-              controller.app.density,
-              controller.app.activeSectionNotifier,
-              controller.app.phase7DataVersion,
-            ]),
-            builder: (context, _) => _buildGridLayer(controller),
-          ),
-          // The panel inset lives here, where app and browser changes are
-          // both heard, so toggling the preview panel re-lays out the grid.
-          builder: (context, grid) => _buildChrome(
-            context,
-            Padding(
-              padding: EdgeInsets.only(
-                right: _detailsReserveSpace(context, controller)
-                    ? _detailsInset
-                    : 0,
-              ),
+          listenable: browser,
+          builder: (context, _) {
+            final grid = ListenableBuilder(
+              listenable: Listenable.merge(<Listenable>[
+                browser.cardMinWidth,
+                controller.app.density,
+                controller.app.activeSectionNotifier,
+                controller.app.phase7DataVersion,
+              ]),
+              builder: (context, _) => _buildGridLayer(controller),
+            );
+            return ListenableBuilder(
+              listenable: controller.app,
+              // An identical child: app chrome changes never rebuild the grid.
               child: grid,
-            ),
-          ),
+              builder: (context, gridChild) => _buildChrome(
+                context,
+                Padding(
+                  padding: EdgeInsets.only(
+                    right: _detailsReserveSpace(context, controller)
+                        ? _detailsInset
+                        : 0,
+                  ),
+                  child: gridChild,
+                ),
+              ),
+            );
+          },
         );
       },
     );
@@ -1301,13 +1367,11 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
       final viewKey = controller.browser.viewKey;
       final switchKey =
           'tab_${activeTab.id}:$viewKey:${controller.query.smartFolderId ?? ''}';
-      const double topChromeHeight =
-          TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
       content = _GalleryContentGrid(
         key: ValueKey<String>(switchKey),
         viewKey: viewKey,
         tabId: activeTab.id,
-        topChromeHeight: topChromeHeight,
+        topChromeHeight: _topChromeHeight,
         controller: controller,
         hostBridge: widget.hostBridge,
         keyboardFocusEpoch: _keyboardFocusEpoch,
@@ -1616,32 +1680,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     final controller = widget.controller;
     final palette = DriveGlassPalette.of(context);
     final details = _detailsPanel(controller, palette);
-    final activeTab = controller.activeTab;
-    final tabQuery = activeTab.query.searchQuery;
-    if (_lastActiveTabId != activeTab.id || _lastSearchQuery != tabQuery) {
-      final tabChanged = _lastActiveTabId != activeTab.id;
-      _lastActiveTabId = activeTab.id;
-      _lastSearchQuery = tabQuery;
-      final typed = _searchController.text.trim();
-      // A debounce catching up to a prefix of what's being typed must not
-      // eat keystrokes.
-      if (typed != tabQuery &&
-          (tabChanged ||
-              !_searchFocusNode.hasFocus ||
-              // An emptied query is navigation clearing it, not a catch-up.
-              tabQuery.isEmpty ||
-              !typed.startsWith(tabQuery))) {
-        _searchController.value = TextEditingValue(
-          text: tabQuery,
-          selection: TextSelection.collapsed(offset: tabQuery.length),
-        );
-      }
-    }
     final currentLocationName = controller.breadcrumbs.isNotEmpty
         ? controller.breadcrumbs.last.name
         : scopeDisplayName(controller.query.scope);
-    const double topChromeHeight =
-        TabStrip.height + GlassSpace.xsPlus + GlassToolbar.height;
+    const double topChromeHeight = _topChromeHeight;
 
     Widget? activeModal;
     VoidCallback? modalDismiss;
@@ -1654,13 +1696,6 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
     final shareId = _shareId;
     final moveIds = _moveIds;
     final customThumbFile = _customThumbFile;
-    // A fresh key per open: the fading-out sheet must not share it on a quick reopen.
-    if (!controller.settingsOpen) {
-      _settingsKeyFresh = false;
-    } else if (!_settingsKeyFresh) {
-      _settingsKeyFresh = true;
-      _settingsKey = GlobalKey<SettingsSheetState>();
-    }
     if (_commandPaletteOpen) {
       modalKey = 'command_palette';
       modalDismiss = _closeCommandPalette;
@@ -2304,7 +2339,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                         curve: GlassMotion.standard,
                         left: toastLeft,
                         right: hudVisible && !narrowForBoth
-                            ? _hudMaxWidth + GlassSpace.xl
+                            ? GlassControl.hudMaxWidth + GlassSpace.xl
                             : GlassSpace.lg,
                         bottom: narrowForBoth
                             ? _toastAboveHudBottom
@@ -2722,11 +2757,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
 
   String _mountedFolderPath(SubfolderCard folder) {
     final mountRoot = widget.controller.libraryService.mountDirPath;
-    final cleanRoot = mountRoot.endsWith('/')
-        ? mountRoot.substring(0, mountRoot.length - 1)
-        : mountRoot;
-    if (folder.relPath.isEmpty) return cleanRoot;
-    return '$cleanRoot/${folder.relPath}';
+    if (folder.relPath.isEmpty) return p.normalize(mountRoot);
+    return p.join(mountRoot, folder.relPath);
   }
 
   @override
@@ -3844,11 +3876,23 @@ class _CustomThumbnailSheetHostState extends State<_CustomThumbnailSheetHost> {
   final List<String> _sampledPaths = <String>[];
 
   void _discardSampled() {
-    final dir =
-        '${widget.controller.libraryService.thumbsDirPath}/.candidates/';
+    final dir = p.join(
+      widget.controller.libraryService.thumbsDirPath,
+      '.candidates',
+    );
     for (final path in _sampledPaths) {
-      if (!path.startsWith(dir)) continue;
-      unawaited(File(path).delete().then((_) {}, onError: (Object _) {}));
+      if (!p.isWithin(dir, path)) continue;
+      unawaited(
+        File(path).delete().then(
+          (_) {},
+          onError: (Object error, StackTrace st) {
+            AppLogger.instance.warn(
+              'CustomThumbnailSheet',
+              'Could not delete sampled frame "$path": $error',
+            );
+          },
+        ),
+      );
     }
     _sampledPaths.clear();
   }
@@ -3984,9 +4028,11 @@ class _ShareSheetHostState extends State<_ShareSheetHost> {
 
   Future<void> _run(Future<bool> Function() change) async {
     setState(() => _busy = true);
-    if (await change()) {
+    final ok = await change();
+    if (!mounted) return;
+    if (ok) {
       await _load();
-    } else if (mounted) {
+    } else {
       setState(() => _busy = false);
     }
   }
@@ -4375,7 +4421,9 @@ class _EmptyGalleryState extends StatelessWidget {
 
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
+        constraints: const BoxConstraints(
+          maxWidth: GlassControl.emptyStateMaxWidth,
+        ),
         child: Padding(
           padding: const EdgeInsets.all(GlassSpace.xxl),
           child: Column(
@@ -4662,7 +4710,7 @@ class _AnimatedToastItem extends StatelessWidget {
               onTap: () => onAction(toast.id),
               builder: (context, _, _) => Text(
                 toast.actionLabel!,
-                style: GlassText.calloutStrong(color: palette.accent),
+                style: GlassText.calloutStrong(color: palette.toastActionText),
               ),
             ),
           ],
@@ -4808,9 +4856,26 @@ class _AnimatedSidebarSlotState extends State<_AnimatedSidebarSlot>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     value: widget.collapsed ? 0.0 : 1.0,
-    duration: GlassEnvironment.motionOf(context).slow,
-    reverseDuration: GlassEnvironment.motionOf(context).base,
   );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final motion = GlassEnvironment.motionOf(context);
+    _controller
+      ..duration = motion.slow
+      ..reverseDuration = motion.base;
+    final target = widget.collapsed ? 0.0 : 1.0;
+    if (motion.reduced && _controller.value != target) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !GlassEnvironment.motionOf(context).reduced) return;
+        final currentTarget = widget.collapsed ? 0.0 : 1.0;
+        if (_controller.value != currentTarget) {
+          _controller.value = currentTarget;
+        }
+      });
+    }
+  }
 
   final GlobalKey _childKey = GlobalKey();
   double? _fullWidth;

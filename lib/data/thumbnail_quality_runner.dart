@@ -13,6 +13,7 @@ import 'drive_write_client.dart' show DriveWriteClient;
 import 'library_database.dart';
 import '../core/platform/path_utils.dart';
 import 'task_centre.dart';
+import 'thumbnail_fetcher.dart' show isValidDriveId;
 
 const String thumbQualityKind = 'thumb_quality';
 const double badThumbnailScoreThreshold = 0.45;
@@ -112,9 +113,11 @@ class ThumbnailQualityRunner implements TaskRunner {
     if (!force && t.args['force'] == true) await _run(t, ctx, true);
   }
 
+  static int _tmpCounter = 0;
+
   Future<void> _run(TaskRecord t, TaskContext ctx, bool force) async {
     final fileId = t.args['fileId'] as String?;
-    if (fileId == null || fileId.isEmpty) return;
+    if (fileId == null || !isValidDriveId(fileId)) return;
 
     final thumbPath = p.join(thumbsDirPath, '$fileId.jpg');
     final thumbFile = File(thumbPath);
@@ -216,7 +219,12 @@ class ThumbnailQualityRunner implements TaskRunner {
       return;
     }
 
-    final tmpPath = p.join(thumbsDirPath, '.$fileId.quality.jpg.tmp');
+    final tmpSuffix =
+        '${pid}_${DateTime.now().microsecondsSinceEpoch}_${_tmpCounter++}';
+    final tmpPath = p.join(
+      thumbsDirPath,
+      '.$fileId.$tmpSuffix.quality.jpg.tmp',
+    );
     final tmpFile = File(tmpPath);
     try {
       final sampled = await hostBridge.sampleVideoFrames(
@@ -400,6 +408,7 @@ class ThumbnailQualityService {
   }
 
   Future<ThumbnailScoreInfo?> getThumbnailScore(String fileId) async {
+    if (!isValidDriveId(fileId)) return null;
     final row = withSqliteBusyRetry(
       () => db.database.select(
         '''
@@ -565,6 +574,7 @@ class ThumbnailQualityService {
     String? sourceImagePath,
     int? timestampMs,
   }) async {
+    if (!isValidDriveId(fileId)) return null;
     if ((sourceImagePath == null || sourceImagePath.isEmpty) &&
         timestampMs == null) {
       throw ArgumentError(
@@ -580,7 +590,9 @@ class ThumbnailQualityService {
     final destPath = p.join(thumbsDirPath, '$fileId.jpg');
     // Ends in .jpg so the scorer sees an image type; the leading dot keeps
     // the cache prune and cleanup scans away from it.
-    final tmpPath = p.join(thumbsDirPath, '.$fileId.custom.tmp.jpg');
+    final tmpSuffix =
+        '${pid}_${DateTime.now().microsecondsSinceEpoch}_${_candidateSequence++}';
+    final tmpPath = p.join(thumbsDirPath, '.$fileId.$tmpSuffix.custom.tmp.jpg');
     final tmpFile = File(tmpPath);
 
     try {
@@ -678,12 +690,13 @@ class ThumbnailQualityService {
 
   /// Deletes [fileId]'s candidate frames, for a sheet closed without Apply.
   void discardCandidates(String fileId) {
+    if (!isValidDriveId(fileId)) return;
     final dir = Directory(_candidatesDir);
     if (!dir.existsSync()) return;
-    final prefix = '${fileId}_';
+    final pattern = RegExp('^${RegExp.escape(fileId)}_\\d+_\\d+_\\d+\\.jpg\$');
     try {
       for (final entity in dir.listSync(followLinks: false)) {
-        if (entity is File && p.basename(entity.path).startsWith(prefix)) {
+        if (entity is File && pattern.hasMatch(p.basename(entity.path))) {
           _deleteIfExists(entity);
         }
       }

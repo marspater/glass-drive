@@ -14,6 +14,7 @@ class RcException implements Exception {
 
 typedef RcJob = ({int id, String executeId});
 
+/// Status snapshot returned by rclone's `job/status` endpoint.
 class RcJobStatus {
   const RcJobStatus({
     required this.id,
@@ -28,11 +29,26 @@ class RcJobStatus {
   factory RcJobStatus.fromJson(Map<String, dynamic> j) => switch (j) {
     {'id': final num id} => RcJobStatus(
       id: id.toInt(),
-      executeId: j['executeId'] is String ? j['executeId'] as String : '',
-      group: j['group'] is String ? j['group'] as String : '',
-      finished: j['finished'] is bool ? j['finished'] as bool : false,
-      success: j['success'] is bool ? j['success'] as bool : false,
-      error: j['error'] is String ? j['error'] as String : '',
+      executeId: switch (j['executeId']) {
+        final String s => s,
+        _ => '',
+      },
+      group: switch (j['group']) {
+        final String s => s,
+        _ => '',
+      },
+      finished: switch (j['finished']) {
+        final bool b => b,
+        _ => false,
+      },
+      success: switch (j['success']) {
+        final bool b => b,
+        _ => false,
+      },
+      error: switch (j['error']) {
+        final String s => s,
+        _ => '',
+      },
       output: j['output'],
     ),
     _ => throw const FormatException('Missing or invalid job status id'),
@@ -50,14 +66,33 @@ class RcJobStatus {
   final Object? output;
 }
 
+/// Transfer statistics returned by rclone's `core/stats` endpoint.
 class RcStats {
   RcStats.fromJson(Map<String, dynamic> j)
-    : bytes = (j['bytes'] as num?)?.toInt() ?? 0,
-      totalBytes = (j['totalBytes'] as num?)?.toInt() ?? 0,
-      speed = (j['speed'] as num?)?.toDouble() ?? 0,
-      errors = (j['errors'] as num?)?.toInt() ?? 0,
-      transfers = (j['transfers'] as num?)?.toInt() ?? 0,
-      lastError = j['lastError'] as String? ?? '',
+    : bytes = switch (j['bytes']) {
+        final num n => n.toInt(),
+        _ => 0,
+      },
+      totalBytes = switch (j['totalBytes']) {
+        final num n => n.toInt(),
+        _ => 0,
+      },
+      speed = switch (j['speed']) {
+        final num n => n.toDouble(),
+        _ => 0,
+      },
+      errors = switch (j['errors']) {
+        final num n => n.toInt(),
+        _ => 0,
+      },
+      transfers = switch (j['transfers']) {
+        final num n => n.toInt(),
+        _ => 0,
+      },
+      lastError = switch (j['lastError']) {
+        final String s => s,
+        _ => '',
+      },
       fatalError = j['fatalError'] == true;
 
   final int bytes;
@@ -161,29 +196,45 @@ class RcloneRcClient {
   ) async {
     HttpClientRequest? req;
     StreamSubscription<String>? reading;
-    final Map<String, dynamic> map;
+    var timedOut = false;
+    final work = (() async {
+      final request = await _http.postUrl(Uri.parse('http://rc/$method'));
+      req = request;
+      if (timedOut) {
+        request.abort();
+        return const <String, dynamic>{};
+      }
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(params));
+      final res = await request.close();
+      if (timedOut) {
+        request.abort();
+        return const <String, dynamic>{};
+      }
+      final body = StringBuffer();
+      // A malformed byte in rclone's reply must not fail the request.
+      final sub = res
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .listen(body.write);
+      reading = sub;
+      try {
+        await sub.asFuture<void>();
+      } finally {
+        await sub.cancel();
+      }
+      return _readReply(res, '$body');
+    })();
     try {
-      map = await (() async {
-        req = await _http.postUrl(Uri.parse('http://rc/$method'));
-        req!.headers.contentType = ContentType.json;
-        req!.write(jsonEncode(params));
-        final res = await req!.close();
-        final body = StringBuffer();
-        // A malformed byte in rclone's reply must not fail the request.
-        reading = res
-            .transform(const Utf8Decoder(allowMalformed: true))
-            .listen(body.write);
-        await reading!.asFuture<void>();
-        return _readReply(res, '$body');
-      })().timeout(limit);
+      return await work.timeout(limit);
     } on TimeoutException {
+      timedOut = true;
       // A bare Future.timeout leaves the socket open on a hung rclone; abort
       // is a no-op once headers are in, so a stalled body is cancelled too.
       req?.abort();
       unawaited(reading?.cancel());
+      work.ignore();
       rethrow;
     }
-    return map;
   }
 
   Map<String, dynamic> _readReply(HttpClientResponse res, String body) {
@@ -192,10 +243,10 @@ class RcloneRcClient {
         ? decoded
         : <String, dynamic>{'result': decoded};
     if (res.statusCode != 200) {
-      throw RcException(
-        res.statusCode,
-        map['error'] as String? ?? 'HTTP ${res.statusCode}',
-      );
+      throw RcException(res.statusCode, switch (map['error']) {
+        final String s => s,
+        _ => 'HTTP ${res.statusCode}',
+      });
     }
     return map;
   }
@@ -204,7 +255,7 @@ class RcloneRcClient {
   Future<bool> isAvailable({
     Duration within = const Duration(seconds: 1),
   }) async {
-    if (FileSystemEntity.typeSync(socketPath) ==
+    if (await FileSystemEntity.type(socketPath) ==
         FileSystemEntityType.notFound) {
       return false;
     }
@@ -233,8 +284,10 @@ class RcloneRcClient {
       _ => throw RcException(0, '$method: reply missing numeric jobid'),
     };
     // rclone 1.76 returns executeId in the async reply; older ones may not.
-    final executeId =
-        reply['executeId'] as String? ?? (await jobStatus(id))?.executeId ?? '';
+    final executeId = switch (reply['executeId']) {
+      final String s => s,
+      _ => (await jobStatus(id))?.executeId ?? '',
+    };
     return (id: id, executeId: executeId);
   }
 
@@ -252,7 +305,10 @@ class RcloneRcClient {
 
   /// The executeId of the running rclone process.
   Future<String> executeId() async =>
-      (await call('job/list'))['executeId'] as String? ?? '';
+      switch ((await call('job/list'))['executeId']) {
+        final String s => s,
+        _ => '',
+      };
 
   Future<RcStats> stats(String group) async => RcStats.fromJson(
     await call('core/stats', <String, Object?>{'group': group}),
