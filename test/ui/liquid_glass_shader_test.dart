@@ -249,147 +249,133 @@ void main() {
   tearDown(() => _messenger.setMockStreamHandler(a11yChannel, null));
   tearDownAll(() => _messenger.setMockStreamHandler(windowStateChannel, null));
 
-  for (final (label, asset) in <(String, String)>[
-    ('shaded', LiquidGlass.shadedAsset),
-    ('path traced', LiquidGlass.pathTracedAsset),
-  ]) {
-    testWidgets('$label glass paints a lit slab, pointer light and shadow', (
-      tester,
-    ) async {
-      await _check(tester, label.replaceAll(' ', '_'), asset);
-    });
+  const label = 'shaded';
+  const asset = LiquidGlass.asset;
+  testWidgets('$label glass paints a lit slab, pointer light and shadow', (
+    tester,
+  ) async {
+    await _check(tester, label, asset);
+  });
 
-    testWidgets('$label glass stays finite at zero or negative thickness', (
-      tester,
-    ) async {
-      await tester.runAsync(() async {
-        final program = await ui.FragmentProgram.fromAsset(asset);
-        final input = await _translucentBackdrop();
-        // An 8-bit target cannot hold NaN or Inf, so this checks what they
-        // leave behind: a divide by a zero thickness in the path tracer
-        // drops slab coverage by about 20 levels. Every slab pixel must keep
-        // the coverage a barely positive thickness gives (the backdrop is at
-        // half alpha there and the tint only adds), and the shaded program,
-        // whose optics scale smoothly with thickness, must also look the same.
-        Future<Uint8List> at(double thickness, double mode) => _rawOutput(
-          _configure(
-            program,
-            dark: true,
-            thickness: thickness,
-            mode: mode,
-            pointer: _rect.centerRight,
-          ),
-          input,
-        );
-        int minSlabAlpha(Uint8List px) {
-          var low = 255;
-          for (var y = _rect.top.toInt() + 1; y < _rect.bottom - 1; y++) {
-            for (var x = _rect.left.toInt() + 1; x < _rect.right - 1; x++) {
-              low = math.min(low, px[(y * _w + x) * 4 + 3]);
-            }
-          }
-          return low;
-        }
-
-        for (final mode in <double>[0, 1]) {
-          final reference = await at(0.01, mode);
-          final floor = minSlabAlpha(reference);
-          expect(floor, greaterThan(127));
-          for (final thickness in <double>[0, -4]) {
-            final px = await at(thickness, mode);
-            final why = 'thickness $thickness, mode $mode';
-            expect(
-              minSlabAlpha(px),
-              greaterThanOrEqualTo(floor - 3),
-              reason: why,
-            );
-            if (asset == LiquidGlass.shadedAsset) {
-              var worstDiff = 0;
-              for (var y = _rect.top.toInt(); y < _rect.bottom; y++) {
-                for (
-                  var i = (y * _w + _rect.left.toInt()) * 4;
-                  i < (y * _w + _rect.right.toInt()) * 4;
-                  i++
-                ) {
-                  worstDiff = math.max(worstDiff, (px[i] - reference[i]).abs());
-                }
-              }
-              expect(worstDiff, lessThan(20), reason: why);
-            }
+  testWidgets('$label glass stays finite at zero or negative thickness', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final program = await ui.FragmentProgram.fromAsset(asset);
+      final input = await _translucentBackdrop();
+      // An 8-bit target cannot hold NaN or Inf, so this checks what they
+      // leave behind: a divide by a zero thickness would drop slab coverage.
+      // Every slab pixel must keep the coverage a barely positive thickness
+      // gives (the backdrop is at half alpha there and the tint only adds),
+      // and since the optics scale smoothly with thickness, the output must
+      // also look the same.
+      Future<Uint8List> at(double thickness, double mode) => _rawOutput(
+        _configure(
+          program,
+          dark: true,
+          thickness: thickness,
+          mode: mode,
+          pointer: _rect.centerRight,
+        ),
+        input,
+      );
+      int minSlabAlpha(Uint8List px) {
+        var low = 255;
+        for (var y = _rect.top.toInt() + 1; y < _rect.bottom - 1; y++) {
+          for (var x = _rect.left.toInt() + 1; x < _rect.right - 1; x++) {
+            low = math.min(low, px[(y * _w + x) * 4 + 3]);
           }
         }
-        input.dispose();
-      });
-    });
+        return low;
+      }
 
-    testWidgets('$label glass output stays premultiplied in [0, alpha]', (
-      tester,
-    ) async {
-      await tester.runAsync(() async {
-        final program = await ui.FragmentProgram.fromAsset(asset);
-        final input = await _translucentBackdrop();
-        for (final dark in <bool>[true, false]) {
-          for (final mode in <double>[0, 1, 3]) {
-            final px = await _rawOutput(
-              _configure(
-                program,
-                dark: dark,
-                shadow: mode == 3,
-                mode: mode,
-                pointer: Offset(_rect.right + 20, _rect.center.dy),
-                tintColor: dark ? null : const Color(0xFFF0F4FF),
-              ),
-              input,
-            );
-            // Premultiplied storage would hide an overflow by clamping, so
-            // an over-range colour shows up as a channel above alpha.
-            var worst = 0;
-            for (var i = 0; i < px.length; i += 4) {
-              for (var c = 0; c < 3; c++) {
-                worst = math.max(worst, px[i + c] - px[i + 3]);
-              }
+      for (final mode in <double>[0, 1]) {
+        final reference = await at(0.01, mode);
+        final floor = minSlabAlpha(reference);
+        expect(floor, greaterThan(127));
+        for (final thickness in <double>[0, -4]) {
+          final px = await at(thickness, mode);
+          final why = 'thickness $thickness, mode $mode';
+          expect(
+            minSlabAlpha(px),
+            greaterThanOrEqualTo(floor - 3),
+            reason: why,
+          );
+          var worstDiff = 0;
+          for (var y = _rect.top.toInt(); y < _rect.bottom; y++) {
+            for (
+              var i = (y * _w + _rect.left.toInt()) * 4;
+              i < (y * _w + _rect.right.toInt()) * 4;
+              i++
+            ) {
+              worstDiff = math.max(worstDiff, (px[i] - reference[i]).abs());
             }
-            expect(
-              worst,
-              lessThanOrEqualTo(1),
-              reason: 'dark $dark, mode $mode',
-            );
           }
+          expect(worstDiff, lessThan(20), reason: why);
         }
-        input.dispose();
-      });
+      }
+      input.dispose();
     });
+  });
 
-    testWidgets('$label mode 2 draws the coordinate diagnostic', (
-      tester,
-    ) async {
-      await tester.runAsync(() async {
-        final program = await ui.FragmentProgram.fromAsset(asset);
-        final input = await _translucentBackdrop();
-        final px = await _rawOutput(
-          _configure(program, dark: true, mode: 2),
-          input,
-        );
-        for (final (x, y) in <(int, int)>[(150, 250), (5, 5), (719, 419)]) {
-          final i = (y * _w + x) * 4;
-          // FlutterFragCoord is the pixel centre.
-          expect(px[i] / 255, closeTo(((x + 0.5) / 100) % 1, 1 / 255));
-          expect(px[i + 1] / 255, closeTo(((y + 0.5) / 100) % 1, 1 / 255));
-          expect(px[i + 2] / 255, closeTo(_w / 4000, 1 / 255));
-          expect(px[i + 3], 255);
+  testWidgets('$label glass output stays premultiplied in [0, alpha]', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final program = await ui.FragmentProgram.fromAsset(asset);
+      final input = await _translucentBackdrop();
+      for (final dark in <bool>[true, false]) {
+        for (final mode in <double>[0, 1, 3]) {
+          final px = await _rawOutput(
+            _configure(
+              program,
+              dark: dark,
+              shadow: mode == 3,
+              mode: mode,
+              pointer: Offset(_rect.right + 20, _rect.center.dy),
+              tintColor: dark ? null : const Color(0xFFF0F4FF),
+            ),
+            input,
+          );
+          // Premultiplied storage would hide an overflow by clamping, so
+          // an over-range colour shows up as a channel above alpha.
+          var worst = 0;
+          for (var i = 0; i < px.length; i += 4) {
+            for (var c = 0; c < 3; c++) {
+              worst = math.max(worst, px[i + c] - px[i + 3]);
+            }
+          }
+          expect(worst, lessThanOrEqualTo(1), reason: 'dark $dark, mode $mode');
         }
-        input.dispose();
-      });
+      }
+      input.dispose();
     });
-  }
+  });
 
+  testWidgets('$label mode 2 draws the coordinate diagnostic', (tester) async {
+    await tester.runAsync(() async {
+      final program = await ui.FragmentProgram.fromAsset(asset);
+      final input = await _translucentBackdrop();
+      final px = await _rawOutput(
+        _configure(program, dark: true, mode: 2),
+        input,
+      );
+      for (final (x, y) in <(int, int)>[(150, 250), (5, 5), (719, 419)]) {
+        final i = (y * _w + x) * 4;
+        // FlutterFragCoord is the pixel centre.
+        expect(px[i] / 255, closeTo(((x + 0.5) / 100) % 1, 1 / 255));
+        expect(px[i + 1] / 255, closeTo(((y + 0.5) / 100) % 1, 1 / 255));
+        expect(px[i + 2] / 255, closeTo(_w / 4000, 1 / 255));
+        expect(px[i + 3], 255);
+      }
+      input.dispose();
+    });
+  });
   testWidgets('rim and face are one blur field with one continuous tint', (
     tester,
   ) async {
     await tester.runAsync(() async {
-      final program = await ui.FragmentProgram.fromAsset(
-        LiquidGlass.shadedAsset,
-      );
+      final program = await ui.FragmentProgram.fromAsset(LiquidGlass.asset);
       // Vertical bars along the top edge: the rim bends light across them,
       // not along, so stripe contrast reads blur and the mean reads tint.
       const period = 100;
@@ -461,9 +447,7 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(() async {
-      final program = await ui.FragmentProgram.fromAsset(
-        LiquidGlass.shadedAsset,
-      );
+      final program = await ui.FragmentProgram.fromAsset(LiquidGlass.asset);
       // Flat grey in, so every step in the output is the shader's own. In
       // 2x pixels: a 32 pt capsule with toolbar proportions, whose mid-line
       // runs between its two arc centres, and the popover-sized slab, whose
@@ -542,9 +526,7 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(() async {
-      final program = await ui.FragmentProgram.fromAsset(
-        LiquidGlass.shadedAsset,
-      );
+      final program = await ui.FragmentProgram.fromAsset(LiquidGlass.asset);
       final backdrops = <Color>[
         for (var v = 0.0; v <= 1.0001; v += 0.05)
           Color.from(alpha: 1, red: v, green: v, blue: v),
@@ -607,7 +589,7 @@ void main() {
     Future<void> load(WidgetTester tester) => loadShader(
       tester,
       LiquidGlass.debugUse,
-      LiquidGlass.shadedAsset,
+      LiquidGlass.asset,
       LiquidGlass.ready,
     );
 

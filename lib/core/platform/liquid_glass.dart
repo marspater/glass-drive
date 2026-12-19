@@ -81,15 +81,7 @@ class LiquidGlassStyle {
 /// only renderer that can use a shader as a backdrop filter, so [ready] stays
 /// false elsewhere (tests included) and callers keep the plain frost.
 abstract final class LiquidGlass {
-  static const String shadedAsset = 'shaders/liquid_glass.frag';
-
-  /// Experiment: the same surface as a small path tracer. Same uniforms.
-  static const String pathTracedAsset = 'shaders/liquid_glass_rt.frag';
-
-  /// Dev builds opt in with `--dart-define=GLASS_RT=true`.
-  static const bool pathTraced = bool.fromEnvironment('GLASS_RT');
-
-  static const String asset = pathTraced ? pathTracedAsset : shadedAsset;
+  static const String asset = 'shaders/liquid_glass.frag';
 
   /// Default rim scatter; see [LiquidGlassStyle.scatterSigma].
   static const double _scatter = 3;
