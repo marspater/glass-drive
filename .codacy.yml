@@ -1,0 +1,9 @@
+---
+# Codacy runs its Dart analyzer without `flutter pub get`, so every package
+# import is unresolved and every new Dart file reports false errors. The
+# `flutter analyze` job in .github/workflows/flutter.yml is the Dart analysis.
+# A config file cannot disable a tool, only exclude paths from it.
+engines:
+  dartanalyzer:
+    exclude_paths:
+      - "**.dart"
