@@ -81,7 +81,7 @@ class LiquidGlassStyle {
 /// only renderer that can use a shader as a backdrop filter, so [ready] stays
 /// false elsewhere (tests included) and callers keep the plain frost.
 abstract final class LiquidGlass {
-  static const String shadedAsset = 'shaders/liquid_glass.frag';
+  static const String asset = 'shaders/liquid_glass.frag';
 
   /// Default rim scatter; see [LiquidGlassStyle.scatterSigma].
   static const double _scatter = 3;
@@ -115,7 +115,7 @@ abstract final class LiquidGlass {
       if (_program == null)
         () async {
           try {
-            _program = await ui.FragmentProgram.fromAsset(shadedAsset);
+            _program = await ui.FragmentProgram.fromAsset(asset);
             _ensurePointerRoute();
             ready.value = true;
           } on Object catch (e) {

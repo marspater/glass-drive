@@ -119,7 +119,7 @@ Future<MacosHostBridge> _shaderGlassBridge(WidgetTester tester) async {
         .setMockMethodCallHandler(SystemChannels.platform_views, null);
     LiquidGlass.ready.value = false;
   });
-  final loading = LiquidGlass.debugUse(LiquidGlass.shadedAsset);
+  final loading = LiquidGlass.debugUse(LiquidGlass.asset);
   await tester.pump();
   await tester.runAsync(() => loading);
   final bridge = MacosHostBridge();

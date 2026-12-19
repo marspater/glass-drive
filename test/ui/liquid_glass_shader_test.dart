@@ -250,7 +250,7 @@ void main() {
   tearDownAll(() => _messenger.setMockStreamHandler(windowStateChannel, null));
 
   const label = 'shaded';
-  const asset = LiquidGlass.shadedAsset;
+  const asset = LiquidGlass.asset;
   testWidgets('$label glass paints a lit slab, pointer light and shadow', (
     tester,
   ) async {
@@ -375,9 +375,7 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(() async {
-      final program = await ui.FragmentProgram.fromAsset(
-        LiquidGlass.shadedAsset,
-      );
+      final program = await ui.FragmentProgram.fromAsset(LiquidGlass.asset);
       // Vertical bars along the top edge: the rim bends light across them,
       // not along, so stripe contrast reads blur and the mean reads tint.
       const period = 100;
@@ -449,9 +447,7 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(() async {
-      final program = await ui.FragmentProgram.fromAsset(
-        LiquidGlass.shadedAsset,
-      );
+      final program = await ui.FragmentProgram.fromAsset(LiquidGlass.asset);
       // Flat grey in, so every step in the output is the shader's own. In
       // 2x pixels: a 32 pt capsule with toolbar proportions, whose mid-line
       // runs between its two arc centres, and the popover-sized slab, whose
@@ -530,9 +526,7 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(() async {
-      final program = await ui.FragmentProgram.fromAsset(
-        LiquidGlass.shadedAsset,
-      );
+      final program = await ui.FragmentProgram.fromAsset(LiquidGlass.asset);
       final backdrops = <Color>[
         for (var v = 0.0; v <= 1.0001; v += 0.05)
           Color.from(alpha: 1, red: v, green: v, blue: v),
@@ -595,7 +589,7 @@ void main() {
     Future<void> load(WidgetTester tester) => loadShader(
       tester,
       LiquidGlass.debugUse,
-      LiquidGlass.shadedAsset,
+      LiquidGlass.asset,
       LiquidGlass.ready,
     );
 
