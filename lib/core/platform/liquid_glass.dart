@@ -83,14 +83,6 @@ class LiquidGlassStyle {
 abstract final class LiquidGlass {
   static const String shadedAsset = 'shaders/liquid_glass.frag';
 
-  /// Experiment: the same surface as a small path tracer. Same uniforms.
-  static const String pathTracedAsset = 'shaders/liquid_glass_rt.frag';
-
-  /// Dev builds opt in with `--dart-define=GLASS_RT=true`.
-  static const bool pathTraced = bool.fromEnvironment('GLASS_RT');
-
-  static const String asset = pathTraced ? pathTracedAsset : shadedAsset;
-
   /// Default rim scatter; see [LiquidGlassStyle.scatterSigma].
   static const double _scatter = 3;
 
@@ -123,7 +115,7 @@ abstract final class LiquidGlass {
       if (_program == null)
         () async {
           try {
-            _program = await ui.FragmentProgram.fromAsset(asset);
+            _program = await ui.FragmentProgram.fromAsset(shadedAsset);
             _ensurePointerRoute();
             ready.value = true;
           } on Object catch (e) {
