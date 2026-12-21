@@ -55,6 +55,7 @@ class TaskPanel extends StatefulWidget {
 class _TaskPanelState extends State<TaskPanel> {
   List<TaskRecord> _history = const <TaskRecord>[];
   String _signature = '';
+  bool _isFixing = false;
 
   TaskCentre get _centre => widget.controller.taskCentre;
 
@@ -102,6 +103,16 @@ class _TaskPanelState extends State<TaskPanel> {
     if (mounted && _centre.live.every(isThumbnailTask)) widget.onClose();
   }
 
+  Future<void> _autoFix() async {
+    if (_isFixing) return;
+    setState(() => _isFixing = true);
+    try {
+      await widget.controller.autoFixTasks();
+    } finally {
+      if (mounted) setState(() => _isFixing = false);
+    }
+  }
+
   /// Where a finished download landed.
   String _downloadPath(TaskRecord t) => p.join(
     t.args['dir']! as String,
@@ -133,7 +144,15 @@ class _TaskPanelState extends State<TaskPanel> {
         .toList();
     final attention = others.where(_needsAttention).toList();
     final thumbsActive = thumbs.where(_isActive).toList();
-    final thumbsRunning = thumbsActive.any((t) => t.state == TaskState.running);
+    // Keep the aggregated Thumbnails row pinned in Running while the queue is
+    // active (not paused/offline) so it never bounces between Running and
+    // Queued between individual fetches or retry timers.
+    final thumbsPausedOrOffline =
+        _centre.queuePaused ||
+        _centre.offline ||
+        (thumbsActive.isNotEmpty &&
+            thumbsActive.every((t) => t.state == TaskState.paused));
+    final thumbsInRunning = thumbsActive.isNotEmpty && !thumbsPausedOrOffline;
     final thumbsFailed = thumbs
         .where((t) => t.state == TaskState.failed)
         .toList();
@@ -152,15 +171,29 @@ class _TaskPanelState extends State<TaskPanel> {
         issues.isEmpty &&
         history.isEmpty;
 
+    final thumbCount = thumbsActive.length;
+    final thumbSubtitle = _centre.offline
+        ? 'Waiting for network · $thumbCount remaining'
+        : thumbsPausedOrOffline
+        ? 'Paused · $thumbCount remaining'
+        : '$thumbCount remaining';
     final thumbRow = thumbsActive.isEmpty
         ? null
         : _TaskRow(
             key: const Key('task_thumbnails_row'),
             title: 'Thumbnails',
-            subtitle: '${thumbsActive.length} remaining',
+            subtitle: thumbSubtitle,
             icon: Icons.photo_library_rounded,
             palette: palette,
           );
+    final hasFixableTasks = attention.any(
+      (t) => t.canRetry || t.kind == TransferRunner.uploadKind,
+    );
+    final showPauseAll =
+        running.isNotEmpty ||
+        queued.isNotEmpty ||
+        thumbsActive.isNotEmpty ||
+        _centre.queuePaused;
 
     return ConstrainedBox(
       constraints: BoxConstraints(
@@ -178,38 +211,60 @@ class _TaskPanelState extends State<TaskPanel> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: GlassSpace.xs,
+                runSpacing: GlassSpace.xs,
                 children: <Widget>[
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        'Tasks',
-                        style: GlassText.title(color: palette.textPrimary),
-                      ),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Tasks',
+                      style: GlassText.title(color: palette.textPrimary),
                     ),
                   ),
-                  if (attention.isNotEmpty ||
-                      thumbsFailed.isNotEmpty ||
-                      issues.isNotEmpty ||
-                      history.isNotEmpty) ...<Widget>[
-                    GlassPill(
-                      key: const Key('task_panel_clear_all'),
-                      chip: true,
-                      action: true,
-                      label: 'Clear all',
-                      onTap: () => unawaited(_clearAll()),
-                    ),
-                    const SizedBox(width: GlassSpace.xs),
-                  ],
-                  GlassPill(
-                    key: const Key('task_panel_close'),
-                    icon: Icons.close_rounded,
-                    chip: true,
-                    borderless: true,
-                    action: true,
-                    tooltip: 'Close',
-                    onTap: widget.onClose,
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: GlassSpace.xs,
+                    runSpacing: GlassSpace.xs,
+                    children: <Widget>[
+                      if (showPauseAll)
+                        GlassPill(
+                          key: const Key('task_panel_toggle_queue'),
+                          chip: true,
+                          action: true,
+                          label: _centre.queuePaused
+                              ? 'Resume all'
+                              : 'Pause all',
+                          semanticHint: _centre.queuePaused
+                              ? 'Resumes paused transfers and thumbnail work'
+                              : 'Pauses active and queued transfers and thumbnail work',
+                          onTap: _centre.queuePaused
+                              ? _centre.resumeQueue
+                              : _centre.pauseQueue,
+                        ),
+                      if (attention.isNotEmpty ||
+                          thumbsFailed.isNotEmpty ||
+                          issues.isNotEmpty ||
+                          history.isNotEmpty)
+                        GlassPill(
+                          key: const Key('task_panel_clear_all'),
+                          chip: true,
+                          action: true,
+                          label: 'Clear all',
+                          onTap: () => unawaited(_clearAll()),
+                        ),
+                      GlassPill(
+                        key: const Key('task_panel_close'),
+                        icon: Icons.close_rounded,
+                        chip: true,
+                        borderless: true,
+                        action: true,
+                        tooltip: 'Close',
+                        onTap: widget.onClose,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -232,44 +287,31 @@ class _TaskPanelState extends State<TaskPanel> {
                             ),
                           ),
                         ),
-                      if (running.isNotEmpty || thumbsRunning)
+                      if (running.isNotEmpty || thumbsInRunning)
                         _Section(
                           key: const Key('task_section_running'),
                           title: 'Running',
-                          count: running.length + (thumbsRunning ? 1 : 0),
+                          count: running.length + (thumbsInRunning ? 1 : 0),
                           palette: palette,
                           children: <Widget>[
                             for (final t in running) _taskRow(t, palette),
-                            if (thumbsRunning) ?thumbRow,
+                            if (thumbsInRunning) ?thumbRow,
                           ],
                         ),
                       if (queued.isNotEmpty ||
-                          (thumbsActive.isNotEmpty && !thumbsRunning))
+                          (thumbsActive.isNotEmpty && !thumbsInRunning))
                         _Section(
                           key: const Key('task_section_queued'),
                           title: 'Queued',
                           count:
                               queued.length +
-                              (thumbsActive.isNotEmpty && !thumbsRunning
+                              (thumbsActive.isNotEmpty && !thumbsInRunning
                                   ? 1
                                   : 0),
                           palette: palette,
-                          trailing: GlassPill(
-                            key: _centre.queuePaused
-                                ? const Key('task_panel_resume_all')
-                                : const Key('task_panel_pause_all'),
-                            chip: true,
-                            action: true,
-                            label: _centre.queuePaused
-                                ? 'Resume all'
-                                : 'Pause all',
-                            onTap: _centre.queuePaused
-                                ? _centre.resumeQueue
-                                : _centre.pauseQueue,
-                          ),
                           children: <Widget>[
                             for (final t in queued) _taskRow(t, palette),
-                            if (!thumbsRunning) ?thumbRow,
+                            if (!thumbsInRunning) ?thumbRow,
                           ],
                         ),
                       if (attention.isNotEmpty || thumbsFailed.isNotEmpty)
@@ -280,6 +322,21 @@ class _TaskPanelState extends State<TaskPanel> {
                               attention.length +
                               (thumbsFailed.isNotEmpty ? 1 : 0),
                           palette: palette,
+                          trailing: attention.isNotEmpty
+                              ? GlassPill(
+                                  key: const Key('task_panel_fix_all'),
+                                  chip: true,
+                                  action: true,
+                                  label: _isFixing ? 'Fixing…' : 'Fix all',
+                                  semanticLabel: 'Fix all retryable tasks',
+                                  semanticHint:
+                                      'Reconciles failed uploads and retries '
+                                      'retryable failures; skips thumbnails',
+                                  onTap: (!_isFixing && hasFixableTasks)
+                                      ? () => unawaited(_autoFix())
+                                      : null,
+                                )
+                              : null,
                           children: <Widget>[
                             for (final t in attention) _taskRow(t, palette),
                             if (thumbsFailed.isNotEmpty)
@@ -296,6 +353,7 @@ class _TaskPanelState extends State<TaskPanel> {
                                     chip: true,
                                     action: true,
                                     label: 'Retry',
+                                    semanticLabel: 'Retry failed thumbnails',
                                     onTap: () => thumbsFailed
                                         .map((t) => t.id)
                                         .forEach(_centre.retry),
@@ -315,6 +373,7 @@ class _TaskPanelState extends State<TaskPanel> {
                             chip: true,
                             action: true,
                             label: 'Dismiss',
+                            semanticLabel: 'Dismiss all issues',
                             onTap: widget.controller.dismissIssueToasts,
                           ),
                           children: <Widget>[
@@ -322,6 +381,7 @@ class _TaskPanelState extends State<TaskPanel> {
                               _TaskRow(
                                 key: Key('task_issue_${issue.id}'),
                                 title: issue.message,
+                                titleMaxLines: 2,
                                 subtitle: 'Failed',
                                 icon: Icons.error_outline_rounded,
                                 iconColor: palette.statusRed,
@@ -332,6 +392,8 @@ class _TaskPanelState extends State<TaskPanel> {
                                     chip: true,
                                     action: true,
                                     label: 'Dismiss',
+                                    semanticLabel:
+                                        'Dismiss issue: ${issue.message}',
                                     onTap: () => widget.controller.app
                                         .dismissToast(issue.id),
                                   ),
@@ -375,6 +437,8 @@ class _TaskPanelState extends State<TaskPanel> {
                                       chip: true,
                                       action: true,
                                       label: 'Show in Finder',
+                                      semanticLabel:
+                                          'Show ${_titleOf(t)} in Finder',
                                       onTap: () => unawaited(
                                         widget.hostBridge.revealInFinder(
                                           _downloadPath(t),
@@ -420,9 +484,11 @@ class _TaskPanelState extends State<TaskPanel> {
         ? pr.bytes / pr.total
         : t.progress;
 
+    final title = _titleOf(t);
+    final isFailed = t.state == TaskState.failed;
     return _TaskRow(
       key: Key('task_row_${t.id}'),
-      title: _titleOf(t),
+      title: title,
       subtitle: subtitle,
       icon: switch (t.kind) {
         TransferRunner.kindName => Icons.download_rounded,
@@ -431,7 +497,7 @@ class _TaskPanelState extends State<TaskPanel> {
       },
       iconColor: attention ? palette.statusRed : null,
       palette: palette,
-      progress: isRunning ? (fraction ?? 0) : null,
+      progress: isRunning ? fraction : null,
       showProgress: isRunning,
       actions: <Widget>[
         if (attention && (isPaused || t.canRetry))
@@ -440,6 +506,7 @@ class _TaskPanelState extends State<TaskPanel> {
             chip: true,
             action: true,
             label: isPaused ? 'Resume' : 'Retry',
+            semanticLabel: '${isPaused ? 'Resume' : 'Retry'} $title',
             onTap: () => isPaused ? _centre.resume(t.id) : _centre.retry(t.id),
           )
         else if (isPaused)
@@ -447,6 +514,7 @@ class _TaskPanelState extends State<TaskPanel> {
             key: Key('task_resume_${t.id}'),
             icon: Icons.play_arrow_rounded,
             tooltip: 'Resume',
+            semanticLabel: 'Resume $title',
             onTap: () => _centre.resume(t.id),
           )
         else if (t.state == TaskState.queued || t.state == TaskState.retrying)
@@ -454,12 +522,14 @@ class _TaskPanelState extends State<TaskPanel> {
             key: Key('task_pause_${t.id}'),
             icon: Icons.pause_rounded,
             tooltip: 'Pause',
+            semanticLabel: 'Pause $title',
             onTap: () => _centre.pause(t.id),
           ),
         _IconAction(
           key: Key('task_cancel_${t.id}'),
-          icon: Icons.cancel_rounded,
-          tooltip: 'Cancel',
+          icon: isFailed ? Icons.close_rounded : Icons.cancel_rounded,
+          tooltip: isFailed ? 'Dismiss' : 'Cancel',
+          semanticLabel: '${isFailed ? 'Dismiss' : 'Cancel'} $title',
           onTap: () => _centre.cancel(t.id),
         ),
       ],
@@ -490,21 +560,28 @@ class _Section extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Semantics(
-                header: true,
-                child: Text(
-                  '${title.toUpperCase()} · $count',
-                  style: GlassText.overline(
-                    color: palette.textTertiary,
-                    tabular: true,
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 28),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: GlassSpace.sm,
+              runSpacing: GlassSpace.xs,
+              children: <Widget>[
+                Semantics(
+                  header: true,
+                  child: Text(
+                    '${title.toUpperCase()} · $count',
+                    semanticsLabel: '$title, $count',
+                    style: GlassText.overline(
+                      color: palette.textTertiary,
+                      tabular: true,
+                    ),
                   ),
                 ),
-              ),
-              const Spacer(),
-              ?trailing,
-            ],
+                ?trailing,
+              ],
+            ),
           ),
           for (final c in children) ...<Widget>[
             const SizedBox(height: GlassSpace.sm),
@@ -523,6 +600,7 @@ class _TaskRow extends StatelessWidget {
     required this.subtitle,
     required this.icon,
     required this.palette,
+    this.titleMaxLines = 1,
     this.iconColor,
     this.actions = const <Widget>[],
     this.progress,
@@ -531,6 +609,7 @@ class _TaskRow extends StatelessWidget {
 
   final String title;
   final String subtitle;
+  final int titleMaxLines;
   final IconData icon;
   final Color? iconColor;
   final DriveGlassPalette palette;
@@ -568,28 +647,30 @@ class _TaskRow extends StatelessWidget {
               ),
               const SizedBox(width: GlassSpace.sm),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GlassText.callout(
-                        weight: FontWeight.w500,
-                        color: palette.textPrimary,
+                child: MergeSemantics(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        title,
+                        maxLines: titleMaxLines,
+                        overflow: TextOverflow.ellipsis,
+                        style: GlassText.callout(
+                          weight: FontWeight.w500,
+                          color: palette.textPrimary,
+                        ),
                       ),
-                    ),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GlassText.caption(
-                        color: palette.textSecondary,
-                        tabular: true,
+                      Text(
+                        subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GlassText.caption(
+                          color: palette.textSecondary,
+                          tabular: true,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               for (final a in actions) ...<Widget>[
@@ -600,11 +681,19 @@ class _TaskRow extends StatelessWidget {
           ),
           if (showProgress) ...<Widget>[
             const SizedBox(height: GlassSpace.xsPlus),
-            SheenProgressBar(
-              progress: progress,
-              color: palette.accent,
-              trackColor: palette.controlHoverSurface,
-              height: 4,
+            Semantics(
+              label: '$title progress',
+              value: progress == null
+                  ? 'In progress'
+                  : '${(progress!.clamp(0.0, 1.0) * 100).round()}%',
+              child: ExcludeSemantics(
+                child: SheenProgressBar(
+                  progress: progress,
+                  color: palette.accentText,
+                  trackColor: palette.cardInsetSurface,
+                  height: 4,
+                ),
+              ),
             ),
           ],
         ],
@@ -619,11 +708,13 @@ class _IconAction extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onTap,
+    this.semanticLabel,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -633,6 +724,7 @@ class _IconAction extends StatelessWidget {
       borderless: true,
       action: true,
       tooltip: tooltip,
+      semanticLabel: semanticLabel,
       onTap: onTap,
     );
   }

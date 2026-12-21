@@ -6,7 +6,7 @@ Google Drive's power, macOS Liquid Glass craft.
 
 ## Requirements
 
-- macOS 27 (verified on macOS 27.3)
+- macOS 27 (verified on macOS 27.3), Apple Silicon (`arm64`) only
 - Xcode 27 (macOS 27.3 SDK)
 - Flutter 3.50.3, Dart 3.14
 - rclone at `/opt/homebrew/bin/rclone`, with the Drive remote configured in `~/.config/rclone/rclone.conf`
@@ -47,6 +47,7 @@ To skip it for a single push, use git's own bypass: `git push --no-verify`.
 ## Project rules
 
 - No CocoaPods. macOS plugins use Flutter Swift Package Manager.
+- Production and debug builds target Apple Silicon (`arm64`) only; universal and `x86_64` builds are out of scope.
 - App Sandbox is disabled. This is a personal app and it needs `rclone.conf`, `~/RcloneDrive` and `~/Library/Application Support/DriveGallery/`.
 - Checks run locally in the pre-push hook and on GitHub Actions (`.github/workflows`), which runs the same format, analyze and test gate.
 - File operations go to the Trash only. Nothing is permanently deleted.

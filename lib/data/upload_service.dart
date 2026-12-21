@@ -684,6 +684,28 @@ class UploadService {
     final claimed = {
       for (final u in placeholders(destFolderId)) u.name.toLowerCase(),
     };
+    final inFlightSources = <String>{};
+    if (moveSources) {
+      final candidateSrcs = [
+        for (final t in _tasks.live)
+          if (t.kind == TransferRunner.uploadKind &&
+              !t.state.isTerminal &&
+              t.args['destFolderId'] == destFolderId &&
+              t.args['src'] is String)
+            t.args['src']! as String,
+      ];
+      if (candidateSrcs.isNotEmpty) {
+        try {
+          inFlightSources.addAll(
+            await Future.wait(candidateSrcs.map(_sourceKey))
+                .timeout(_resolveWait),
+          );
+        } on TimeoutException {
+          inFlightSources.addAll(candidateSrcs.map(p.normalize));
+        }
+      }
+    }
+    var skippedDuplicateMoves = 0;
     bool taken(String c) =>
         existing.containsKey(c.toLowerCase()) ||
         claimed.contains(c.toLowerCase());
@@ -730,6 +752,15 @@ class UploadService {
         );
         continue;
       }
+      // Dropping or moving the exact same local source into the same folder
+      // while its move-upload is already queued would rename it to "(2)" and
+      // then fail once the first upload trashes the source.
+      if (moveSources &&
+          (inFlightSources.contains(real) ||
+              inFlightSources.contains(p.normalize(src)))) {
+        skippedDuplicateMoves++;
+        continue;
+      }
       final st = FileStat.statSync(src);
       if (st.type == FileSystemEntityType.notFound) {
         _onMessage?.call(
@@ -756,6 +787,11 @@ class UploadService {
         name = freeName(name, taken);
       }
       claimed.add(name.toLowerCase());
+      if (moveSources) {
+        inFlightSources
+          ..add(real)
+          ..add(p.normalize(src));
+      }
       immediatePlanned.add((
         origIndex: i,
         src: src,
@@ -774,6 +810,13 @@ class UploadService {
         _enqueueSimplePlanned(immediatePlanned, moveSources: moveSources),
       );
       onNonConflictingEnqueued?.call(List.unmodifiable(immediateOut));
+    }
+    if (skippedDuplicateMoves > 0) {
+      _onMessage?.call(
+        skippedDuplicateMoves == 1
+            ? 'Skipped 1 item already queued to move here.'
+            : 'Skipped $skippedDuplicateMoves items already queued to move here.',
+      );
     }
 
     final conflictPlanned =
@@ -1818,6 +1861,130 @@ class UploadService {
     [a['destFolderId'], a['name'], a['destFolderId'], a['name']],
   ).isNotEmpty;
 
+  /// Reconciles failed upload tasks against local disk and the Drive index.
+  ///
+  /// - Missing-source uploads already confirmed on Drive (matching destination
+  ///   folder, size, and remote name or original local basename) are resolved
+  ///   as `done`.
+  /// - Missing-source uploads whose local file reappeared are requeued.
+  /// - Missing-source or already-exists failures that still cannot proceed are
+  ///   marked non-retryable so the UI does not offer a dead Retry button.
+  Future<({int resolved, int requeued, int markedNonRetryable})>
+  reconcileFailedUploads() async {
+    if (_disposed) return (resolved: 0, requeued: 0, markedNonRetryable: 0);
+    final failed = [
+      for (final t in _tasks.live)
+        if (t.kind == TransferRunner.uploadKind && t.state == TaskState.failed)
+          t,
+    ];
+    if (failed.isEmpty) {
+      return (resolved: 0, requeued: 0, markedNonRetryable: 0);
+    }
+    final srcPaths = <String>{
+      for (final t in failed)
+        if (t.args['src'] is String && (t.args['src']! as String).isNotEmpty)
+          t.args['src']! as String,
+    }.toList(growable: false);
+    final existsMap = srcPaths.isEmpty
+        ? const <String, bool>{}
+        : await _checkPathsExistAsync(srcPaths);
+    if (_disposed) return (resolved: 0, requeued: 0, markedNonRetryable: 0);
+
+    var resolved = 0;
+    var requeued = 0;
+    var markedNonRetryable = 0;
+    _tasks.batch(() {
+      for (final t in failed) {
+        final src = t.args['src'];
+        final name = t.args['name'];
+        final destId = t.args['destFolderId'];
+        if (src is! String ||
+            name is! String ||
+            destId is! String ||
+            src.isEmpty) {
+          continue;
+        }
+        final err = t.error ?? '';
+        final isMissingLocal = err.contains('no longer exists on this Mac');
+        final isAlreadyExists = err.contains(
+          'already exists in the destination folder',
+        );
+        final existsLocally = existsMap[src] ?? false;
+
+        if (isMissingLocal) {
+          if (existsLocally) {
+            _tasks.retry(t.id);
+            requeued++;
+            continue;
+          }
+          final size = t.args['size'];
+          final localBasename = p.basename(src);
+          final confirmedOnDrive =
+              (t.args['moveSource'] == true && t.resume['verified'] == true) ||
+              _isUploadConfirmedInIndex(
+                destFolderId: destId,
+                remoteName: name,
+                localBasename: localBasename,
+                expectedSize: size is int ? size : 0,
+              );
+          if (confirmedOnDrive) {
+            if (_tasks.resolveFailed(t.id)) resolved++;
+          } else {
+            final normalizedErr =
+                '"$localBasename" no longer exists on this Mac';
+            if (_tasks.markNonRetryable(t.id, error: normalizedErr)) {
+              markedNonRetryable++;
+            }
+          }
+        } else if (isAlreadyExists) {
+          if (_tasks.markNonRetryable(t.id)) markedNonRetryable++;
+        }
+      }
+    });
+    if (resolved > 0 || requeued > 0) {
+      AppLogger.instance.info(
+        'UploadService',
+        'Reconciled failed uploads: $resolved resolved, $requeued requeued, '
+            '$markedNonRetryable marked non-retryable',
+      );
+    }
+    return (
+      resolved: resolved,
+      requeued: requeued,
+      markedNonRetryable: markedNonRetryable,
+    );
+  }
+
+  static Future<Map<String, bool>> _checkPathsExistAsync(List<String> paths) =>
+      Isolate.run(() => _checkPathsExist(paths));
+
+  static Map<String, bool> _checkPathsExist(List<String> paths) {
+    final out = <String, bool>{};
+    for (final path in paths) {
+      out[path] =
+          FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
+    }
+    return out;
+  }
+
+  bool _isUploadConfirmedInIndex({
+    required String destFolderId,
+    required String remoteName,
+    required String localBasename,
+    required int expectedSize,
+  }) {
+    if (expectedSize <= 0) return false;
+    return withSqliteBusyRetry(
+      () => _db.select(
+        'SELECT 1 FROM files '
+        'WHERE trashed = 0 AND parent_id = ? '
+        'AND (lower(name) = lower(?) OR lower(name) = lower(?)) '
+        'AND size = ? LIMIT 1',
+        [destFolderId, remoteName, localBasename, expectedSize],
+      ),
+    ).isNotEmpty;
+  }
+
   void _onTasks() {
     for (final t in _tasks.live) {
       if (t.kind == TransferRunner.uploadKind && !t.state.isTerminal) {
@@ -1885,9 +2052,11 @@ class UploadService {
       }
     }
     // A failed or stopped folder upload may still have landed some files.
-    unawaited(
-      _refresh({for (final t in ended) t.args['destRelPath']! as String}),
-    );
+    final relPaths = ended
+        .map((t) => t.args['destRelPath'])
+        .whereType<String>()
+        .toSet();
+    if (relPaths.isNotEmpty) unawaited(_refresh(relPaths));
   }
 
   /// Strips one-shot replacement metadata once [t] has settled so a manual

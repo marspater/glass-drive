@@ -167,6 +167,12 @@ abstract class HostPlatformBridge {
   Future<void> setWindowTitle(String title);
   Future<void> performWindowDrag();
 
+  /// Updates whether macOS should keep timers active for queued background work.
+  ///
+  /// When [active] is `true`, the host holds a process activity assertion so
+  /// App Nap does not throttle transfers or thumbnails while unfocused.
+  Future<void> setBackgroundWorkActive(bool active);
+
   /// Fills the screen or takes half of it. The arrangement is [WindowArrangement]
   /// values the window's own minimum allows; a frame below it is not applied.
   Future<void> arrangeWindow(WindowArrangement arrangement);

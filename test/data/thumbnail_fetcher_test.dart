@@ -480,4 +480,46 @@ void main() {
       );
     });
   });
+
+  test(
+    'a recent video without a thumbnail link cools down instead of looping',
+    () async {
+      final noLinkClient = MockClient((req) async {
+        if (req.url.host == 'oauth2.googleapis.com') {
+          return http.Response(
+            jsonEncode({'access_token': 'at', 'expires_in': 3600}),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+      final conf = p.join(tmp.path, 'rclone.conf');
+      final coolingRunner = ThumbnailRunner(
+        dbPath: p.join(tmp.path, 'library.db'),
+        thumbsDirPath: thumbs,
+        auth: () => (conf, 'gdrive'),
+        client: noLinkClient,
+      );
+      addTearDown(coolingRunner.close);
+      final freshTime = DateTime.now()
+          .subtract(const Duration(hours: 1))
+          .toUtc()
+          .toIso8601String();
+      upsertFiles(db, [
+        {
+          'id': 'fresh1',
+          'name': 'fresh1.mp4',
+          'mime_type': 'video/mp4',
+          'created_time': freshTime,
+          'modified_time': freshTime,
+        },
+      ]);
+      upsertThumbStates(db, [('fresh1', 'pending', '')]);
+
+      await coolingRunner.run(task('fresh1', link: false), _Ctx());
+      expect(state('fresh1').$1, 'pending');
+      expect(coolingRunner.isLinkCheckCoolingDown('fresh1'), isTrue);
+      expect(coolingRunner.isLinkCheckCoolingDown('v1'), isFalse);
+    },
+  );
 }

@@ -27,6 +27,7 @@ class FakeRc extends RcloneRcClient {
   final timeouts = <String, Duration?>{};
   int bytes = 0;
   Map<String, dynamic> statReply = {'item': null};
+  Map<String, Map<String, dynamic>>? statReplies;
   Map<String, dynamic> listReply = {'list': <Object?>[]};
   Object? startError;
   void Function(String method, Map<String, Object?> params)? onCall;
@@ -106,7 +107,7 @@ class FakeRc extends RcloneRcClient {
     final gate = statGate;
     if (method == 'operations/stat' && gate != null) return gate.future;
     return switch (method) {
-      'operations/stat' => statReply,
+      'operations/stat' => statReplies?[params['remote']] ?? statReply,
       'operations/list' => listReply,
       _ => {},
     };
@@ -624,7 +625,50 @@ void main() {
     final t = upload(c, '${dir.path}/gone.mov', 'gone.mov');
     await waitFor(() => t.state == TaskState.failed);
     expect(t.error, contains('no longer exists'));
+    expect(t.canRetry, isFalse);
     expect(t.attempts, 1);
+  });
+
+  test(
+    'a missing source renamed as duplicate auto-resolves when Drive holds it',
+    () async {
+      final (c, _) = uploadCentre();
+      rc.statReplies = {
+        'clip (2).mp4': {'item': null},
+        'clip.mp4': {
+          'item': {'Name': 'clip.mp4', 'Size': 4096},
+        },
+      };
+      final t = c.enqueue(
+        TransferRunner.uploadKind,
+        key: 'upload:F1/clip (2).mp4',
+        cls: TaskClass.transfer,
+        args: uploadArgs(
+          src: '${dir.path}/clip.mp4',
+          name: 'clip (2).mp4',
+          isFolder: false,
+          destFolderId: 'F1',
+          destRelPath: 'Work',
+          settings: settings(),
+          size: 4096,
+          moveSource: true,
+        ),
+      );
+      await waitFor(() => t.state == TaskState.done);
+      expect(rc.copies, 0);
+    },
+  );
+
+  test('already-exists upload conflict is marked non-retryable', () async {
+    final src = File('${dir.path}/dup.mp4')..writeAsBytesSync([1, 2, 3]);
+    rc.statReply = {
+      'item': {'Name': 'dup.mp4', 'Size': 99},
+    };
+    final (c, _) = uploadCentre();
+    final t = upload(c, src.path, 'dup.mp4');
+    await waitFor(() => t.state == TaskState.failed);
+    expect(t.error, contains('already exists'));
+    expect(t.canRetry, isFalse);
   });
 
   String md5Hex(List<int> bytes) => md5.convert(bytes).toString();

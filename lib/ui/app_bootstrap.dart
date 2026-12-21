@@ -130,6 +130,8 @@ class AppBootstrap {
       tasks: _taskCentre,
       power: _power,
       netPath: _netPath,
+      setBackgroundWorkActive: (active) =>
+          unawaited(hostBridge.setBackgroundWorkActive(active)),
     );
   }
 
@@ -387,15 +389,19 @@ class AppBootstrap {
 
   late final VoidCallback _unwireGate;
 
-  /// Gates background polling ([PowerSource], [NetworkPathSource]) on host
-  /// window activity. The network poll stays on while a transfer is live so
-  /// [NetworkWatch] still sees changes in the background. Returns the unwire.
+  /// Gates background polling and macOS App Nap assertions on host activity.
+  ///
+  /// Keeps [PowerSource] and [NetworkPathSource] aligned with [windowActive]
+  /// (keeping network polling on while a transfer is live), and notifies
+  /// [setBackgroundWorkActive] while unpaused non-terminal tasks exist.
+  /// Returns the unwire callback.
   @visibleForTesting
   static VoidCallback wirePollGate({
     required ValueListenable<bool> windowActive,
     required TaskCentre tasks,
     PowerSource? power,
     NetworkPathSource? netPath,
+    void Function(bool active)? setBackgroundWorkActive,
   }) {
     void update() {
       final active = windowActive.value;
@@ -406,6 +412,13 @@ class AppBootstrap {
               (t) => GalleryController.isTransferTask(t) && !t.state.isTerminal,
             ),
       );
+      final hasActiveWork =
+          !tasks.queuePaused &&
+          !tasks.offline &&
+          tasks.live.any(
+            (t) => !t.state.isTerminal && t.state != TaskState.paused,
+          );
+      setBackgroundWorkActive?.call(hasActiveWork);
     }
 
     windowActive.addListener(update);
@@ -414,6 +427,7 @@ class AppBootstrap {
     return () {
       windowActive.removeListener(update);
       tasks.removeListener(update);
+      setBackgroundWorkActive?.call(false);
     };
   }
 

@@ -362,9 +362,29 @@ class ThumbnailRunner implements TaskRunner {
   Database? _db;
   GoogleTokenManager? _tokens;
   (DateTime, TaskError)? _authFailure;
+  final _nextLinkCheck = <String, (DateTime at, int misses)>{};
   var _closed = false;
 
   static const _authBackoff = Duration(minutes: 1);
+  static const _linkCheckBackoffs = <Duration>[
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+    Duration(minutes: 15),
+    Duration(minutes: 30),
+    Duration(minutes: 60),
+  ];
+  static const _maxLinkCooldownEntries = 5000;
+
+  /// Returns whether [fileId] is waiting out a missing-link cooldown.
+  ///
+  /// Clears expired entries when checked.
+  bool isLinkCheckCoolingDown(String fileId) {
+    final entry = _nextLinkCheck[fileId];
+    if (entry == null) return false;
+    if (DateTime.now().isBefore(entry.$1)) return true;
+    _nextLinkCheck.remove(fileId);
+    return false;
+  }
 
   @override
   String get kind => thumbnailKind;
@@ -431,6 +451,7 @@ class ThumbnailRunner implements TaskRunner {
         return;
       }
       if (status == 200) {
+        _nextLinkCheck.remove(id);
         if (_hasProtectedCustomThumb(id)) return;
         _record(id, 'ok', modTime);
         onLanded?.call(id);
@@ -448,17 +469,24 @@ class ThumbnailRunner implements TaskRunner {
   }
 
   /// No link from Drive: final, unless a new video may still get one. Then
-  /// the task centre's backoff asks again; after the last attempt the task
-  /// ends quietly with the row still `pending` for the next sync (`failed`
-  /// would block a later link, and a failed task would stay listed).
+  /// record a progressive per-file cooldown and end the task quietly with the
+  /// row still `pending`, so the queue does not spin or stay stuck retrying.
   void _noLink(String id, int attempts) {
     if (_mayGetLink(id)) {
-      if (attempts >= maxTaskAttempts) return;
-      throw const TaskError(
-        'Drive has not made a thumbnail yet',
-        retryable: true,
-      );
+      final prev = _nextLinkCheck.remove(id);
+      final misses = (prev?.$2 ?? 0) + 1;
+      final wait =
+          _linkCheckBackoffs[math.min(
+            misses - 1,
+            _linkCheckBackoffs.length - 1,
+          )];
+      _nextLinkCheck[id] = (DateTime.now().add(wait), misses);
+      while (_nextLinkCheck.length > _maxLinkCooldownEntries) {
+        _nextLinkCheck.remove(_nextLinkCheck.keys.first);
+      }
+      return;
     }
+    _nextLinkCheck.remove(id);
     _record(id, 'none', '');
   }
 
@@ -488,6 +516,7 @@ class ThumbnailRunner implements TaskRunner {
 
   void close() {
     _closed = true;
+    _nextLinkCheck.clear();
     _db?.close();
     _db = null;
     if (_ownsClient) _client.close();
@@ -599,6 +628,7 @@ class ThumbnailRunner implements TaskRunner {
       return t;
     }
     _authFailure = null;
+    _nextLinkCheck.clear();
     return _tokens = GoogleTokenManager(
       rcloneConfPath: conf,
       remoteName: remote,

@@ -51,7 +51,7 @@ void main() {
       expect(script, isNot(contains(r'" on ${MOUNT_DIR} "')));
       expect(
         RegExp(r'grep -Fq " on \$\{MOUNT_DIR\} \("').allMatches(script).length,
-        2,
+        3,
       );
     });
 
@@ -116,6 +116,44 @@ void main() {
       final n = power.calls.length;
       active.value = false;
       expect(power.calls.length, n);
+    });
+
+    test('background work assertion follows active non-paused tasks', () {
+      final calls = <bool>[];
+      final unwireWork = AppBootstrap.wirePollGate(
+        windowActive: active,
+        tasks: tasks,
+        setBackgroundWorkActive: calls.add,
+      );
+      expect(calls.last, isFalse);
+
+      // Metadata cap is 1: t1 runs, t2 stays queued so pause(t2) settles at once.
+      tasks.enqueue(
+        'download',
+        key: 'bg1',
+        cls: TaskClass.metadata,
+        persistent: false,
+      );
+      final t2 = tasks.enqueue(
+        'download',
+        key: 'bg2',
+        cls: TaskClass.metadata,
+        persistent: false,
+      );
+      active.value = false;
+      expect(calls.last, isTrue);
+
+      tasks.pauseQueue();
+      expect(calls.last, isFalse);
+      tasks.resumeQueue();
+      expect(calls.last, isTrue);
+
+      expect(tasks.pause(t2.id), isTrue);
+      expect(t2.state, TaskState.paused);
+      expect(calls.last, isTrue); // t1 is still active
+
+      unwireWork();
+      expect(calls.last, isFalse);
     });
   });
 }

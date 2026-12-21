@@ -161,16 +161,29 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
   });
 
   test('mount_nfs locks locally so Finder xattr writes work (-8058)', () {
-    final line = ctl
-        .renderMountScript(base)
+    final script = ctl.renderMountScript(base);
+    final line = script
         .split('\n')
         .singleWhere((l) => l.startsWith('/sbin/mount_nfs '));
     final opts = RegExp(r'-o "([^"]+)"').firstMatch(line)!.group(1)!.split(',');
     expect(
       opts,
-      containsAll(['tcp', 'actimeo=1', 'nonegnamecache', 'locallocks']),
+      containsAll([
+        'tcp',
+        'actimeo=1',
+        'nonegnamecache',
+        'locallocks',
+        'soft',
+        'intr',
+        'timeo=50',
+        'retrans=6',
+        'mutejukebox',
+      ]),
     );
     expect(opts, isNot(contains('nolocks')));
+    expect(script, contains('--nfs-cache-type disk'));
+    expect(script, contains('--nfs-cache-dir "\${NFS_CACHE_DIR}"'));
+    expect(script, contains('for _ in {1..10}; do'));
   });
 
   test(

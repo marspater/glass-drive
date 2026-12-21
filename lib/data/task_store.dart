@@ -101,6 +101,7 @@ class TaskStore {
     'attempts': t.attempts,
     'notBefore': t.notBefore?.millisecondsSinceEpoch,
     'error': t.error,
+    if (!t.canRetry) 'canRetry': false,
     'args': t.args,
     'rc': t.resume,
   });
@@ -136,30 +137,32 @@ class TaskStore {
     final notBefore = p['notBefore'];
     final updated = r['updated_at'];
     return TaskRecord(
-      kind: kind,
-      key: key,
-      cls: cls,
-      createdAt: DateTime.fromMillisecondsSinceEpoch(createdAt),
-      updatedAt: updated is int
-          ? DateTime.fromMillisecondsSinceEpoch(updated)
-          : null,
-      priority: p['priority'] is int ? p['priority'] as int : 0,
-      args:
-          (p['args'] is Map ? p['args'] as Map : null)
-              ?.cast<String, Object?>() ??
-          const {},
-      state: state,
-      attempts: p['attempts'] is int ? p['attempts'] as int : 0,
-      notBefore: notBefore is int
-          ? DateTime.fromMillisecondsSinceEpoch(notBefore)
-          : null,
-      error: p['error'] is String ? p['error'] as String : null,
-      resume:
-          (p['rc'] is Map ? p['rc'] as Map : null)?.cast<String, Object?>() ??
-          const {},
-      progress: (r['progress'] is num
-          ? (r['progress'] as num).toDouble()
-          : null),
-    )..id = id;
+        kind: kind,
+        key: key,
+        cls: cls,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(createdAt),
+        updatedAt: updated is int
+            ? DateTime.fromMillisecondsSinceEpoch(updated)
+            : null,
+        priority: p['priority'] is int ? p['priority'] as int : 0,
+        args:
+            (p['args'] is Map ? p['args'] as Map : null)
+                ?.cast<String, Object?>() ??
+            const {},
+        state: state,
+        attempts: p['attempts'] is int ? p['attempts'] as int : 0,
+        notBefore: notBefore is int
+            ? DateTime.fromMillisecondsSinceEpoch(notBefore)
+            : null,
+        error: p['error'] is String ? p['error'] as String : null,
+        resume:
+            (p['rc'] is Map ? p['rc'] as Map : null)?.cast<String, Object?>() ??
+            const {},
+        progress: (r['progress'] is num
+            ? (r['progress'] as num).toDouble()
+            : null),
+      )
+      ..id = id
+      ..canRetry = p['canRetry'] is bool ? p['canRetry'] as bool : true;
   }
 }

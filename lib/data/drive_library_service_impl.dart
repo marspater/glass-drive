@@ -490,6 +490,10 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     if (centre != null && !_disposed) {
       centre.batch(() {
         for (final t in status.pendingThumbs) {
+          if (t.link.isEmpty &&
+              (_thumbnails?.isLinkCheckCoolingDown(t.id) ?? false)) {
+            continue;
+          }
           enqueueThumbnail(
             centre,
             t.id,

@@ -772,6 +772,7 @@ final class HostBridgePlugin: NSObject {
   let frameExtractQueue = ThumbnailVideoLanes(name: "com.driveglass.thumbnail_extract")
   let scoreQueue = makeLane("com.driveglass.thumbnail_score", width: 2)
   let playerOpenCoordinator = PlayerOpenCoordinator()
+  @MainActor private var backgroundActivity: NSObjectProtocol?
   private var isDisposed = false
 
   @MainActor
@@ -841,6 +842,7 @@ final class HostBridgePlugin: NSObject {
   func dispose() {
     guard !isDisposed else { return }
     isDisposed = true
+    updateBackgroundWorkActivity(active: false)
     cancelWorkAndObservers()
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
@@ -858,6 +860,20 @@ final class HostBridgePlugin: NSObject {
        let panel = QLPreviewPanel.shared() {
       panel.dataSource = nil
       panel.delegate = nil
+    }
+  }
+
+  @MainActor
+  private func updateBackgroundWorkActivity(active: Bool) {
+    if active {
+      guard backgroundActivity == nil else { return }
+      backgroundActivity = ProcessInfo.processInfo.beginActivity(
+        options: .userInitiatedAllowingIdleSystemSleep,
+        reason: "Processing queued Glass Drive tasks and thumbnails"
+      )
+    } else if let activity = backgroundActivity {
+      ProcessInfo.processInfo.endActivity(activity)
+      backgroundActivity = nil
     }
   }
 
@@ -1199,6 +1215,12 @@ final class HostBridgePlugin: NSObject {
         self?.window?.title = title
         result(nil)
       }
+
+    case "setBackgroundWorkActive":
+      let args = call.arguments as? [String: Any]
+      let active = (args?["active"] as? Bool) ?? false
+      updateBackgroundWorkActivity(active: active)
+      result(nil)
 
     case "performWindowDrag":
       DispatchQueue.main.async { [weak self] in

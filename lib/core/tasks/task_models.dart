@@ -76,8 +76,7 @@ class TaskRecord {
   DateTime? notBefore;
   String? error;
 
-  /// False when the last failure left nothing for Retry to do. In memory
-  /// only: op tasks, the only ones that clear it, are never persisted.
+  /// Whether a manual Retry can do more work after the last failure.
   bool canRetry = true;
 
   /// Runner-owned recovery data, such as `{executeId, jobId, group}`.

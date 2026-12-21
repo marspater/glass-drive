@@ -1120,6 +1120,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         e,
       );
     }
+    try {
+      await _files?.uploads?.reconcileFailedUploads();
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Failed upload reconciliation failed',
+        e,
+      );
+    }
   }
 
   @override
@@ -3364,6 +3373,38 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     });
     _transfers.removeWhere((_, t) => t.state.isTerminal);
     taskCentre.clearFinished();
+  }
+
+  /// Reconciles failed uploads and retries retryable non-thumbnail failures.
+  Future<({int resolved, int requeued, int retried})> autoFixTasks() async {
+    var resolved = 0;
+    var requeued = 0;
+    try {
+      final result = await _files?.uploads?.reconcileFailedUploads();
+      if (result != null) {
+        resolved = result.resolved;
+        requeued = result.requeued;
+      }
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Task auto-fix reconciliation failed',
+        e,
+      );
+    }
+    final retried = taskCentre.retryAllRetryable(
+      where: (t) => !t.key.startsWith('thumb:'),
+    );
+    final parts = <String>[
+      if (resolved > 0) '$resolved already on Drive',
+      if (requeued + retried > 0) '${requeued + retried} retrying',
+    ];
+    showToast(
+      parts.isEmpty
+          ? 'No automatically fixable tasks found'
+          : 'Auto-fix: ${parts.join(', ')}',
+    );
+    return (resolved: resolved, requeued: requeued, retried: retried);
   }
 
   /// Resumes a failed or paused download, or queues a new one. A running or

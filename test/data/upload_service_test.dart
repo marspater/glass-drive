@@ -955,4 +955,102 @@ void main() {
       expect(restored, isEmpty);
     },
   );
+
+  test(
+    'duplicate move-upload of the same source in flight is skipped',
+    () async {
+      final src = local('move_me.mp4');
+      final first = await svc.plan([src], 'F1', never, moveSources: true);
+      final second = await svc.plan([src], 'F1', never, moveSources: true);
+      expect(first.map((t) => t.args['name']), ['move_me.mp4']);
+      expect(second, isEmpty);
+      expect(tasks.live.where((t) => !t.state.isTerminal), hasLength(1));
+    },
+  );
+
+  test(
+    'reconcileFailedUploads resolves confirmed missing-source moves, '
+    'requeues reappeared sources, and marks unresolved ones non-retryable',
+    () async {
+      db.execute(
+        'INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, '
+        'mime_type, size, modified_time, trashed) '
+        'VALUES (?, ?, ?, ?, 1, ?, ?, ?, 0)',
+        [
+          'D_DONE',
+          'Stockholm.mp4',
+          'F1',
+          'Stockholm.mp4',
+          'video/mp4',
+          1234,
+          '2026-12-20T12:00:00Z',
+        ],
+      );
+      final reappeared = local('back.mp4');
+      TaskRecord addFailed(String key, String src, String name, int size) {
+        final t = tasks.enqueue(
+          TransferRunner.uploadKind,
+          key: key,
+          cls: TaskClass.transfer,
+          args: {
+            'op': 'uploadFile',
+            'src': src,
+            'name': name,
+            'destFolderId': 'F1',
+            'size': size,
+            'moveSource': true,
+          },
+        );
+        return t;
+      }
+
+      final onDrive = addFailed(
+        'upload:F1/stockholm (2).mp4',
+        '${dir.path}/Stockholm.mp4',
+        'Stockholm (2).mp4',
+        1234,
+      );
+      final back = addFailed('upload:F1/back.mp4', reappeared, 'back.mp4', 1);
+      final gone = addFailed(
+        'upload:F1/gone (2).mp4',
+        '${dir.path}/gone.mp4',
+        'gone (2).mp4',
+        50,
+      );
+      await waitFor(
+        () =>
+            runner.started.contains(onDrive.id) &&
+            runner.started.contains(back.id),
+      );
+      runner.fail(
+        onDrive.id,
+        const TaskError('"Stockholm (2).mp4" no longer exists on this Mac'),
+      );
+      runner.fail(
+        back.id,
+        const TaskError('"back.mp4" no longer exists on this Mac'),
+      );
+      await waitFor(() => runner.started.contains(gone.id));
+      runner.fail(
+        gone.id,
+        const TaskError('"gone (2).mp4" no longer exists on this Mac'),
+      );
+      await waitFor(
+        () =>
+            onDrive.state == TaskState.failed &&
+            back.state == TaskState.failed &&
+            gone.state == TaskState.failed,
+      );
+
+      final result = await svc.reconcileFailedUploads();
+      expect(result.resolved, 1);
+      expect(result.requeued, 1);
+      expect(result.markedNonRetryable, 1);
+      expect(onDrive.state, TaskState.done);
+      expect(back.state, anyOf(TaskState.queued, TaskState.running));
+      expect(gone.state, TaskState.failed);
+      expect(gone.canRetry, isFalse);
+      expect(gone.error, '"gone.mp4" no longer exists on this Mac');
+    },
+  );
 }

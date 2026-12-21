@@ -7,7 +7,8 @@ import 'package:drive_glass/data/task_store.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
-import 'package:drive_glass/ui/widgets/task_panel.dart' show isThumbnailTask;
+import 'package:drive_glass/ui/widgets/task_panel.dart'
+    show TaskPanel, isThumbnailTask;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -338,10 +339,10 @@ void main() {
     await settle(tester);
     expect(q.state, TaskState.queued);
 
-    await tester.tap(find.byKey(const Key('task_panel_pause_all')));
+    await tester.tap(find.byKey(const Key('task_panel_toggle_queue')));
     await settle(tester);
     expect(centre.queuePaused, isTrue);
-    await tester.tap(find.byKey(const Key('task_panel_resume_all')));
+    await tester.tap(find.byKey(const Key('task_panel_toggle_queue')));
     await settle(tester);
     expect(centre.queuePaused, isFalse);
 
@@ -426,4 +427,134 @@ void main() {
     await settle(tester);
     expect(find.byKey(const Key('task_panel')), findsNothing);
   });
+
+  testWidgets(
+    'thumbnails stay in Running until paused and Pause all is fixed',
+    (tester) async {
+      await pumpShell(tester);
+      // Queue 3 thumbnails so at least 1 is queued while 2 are running (or all
+      // queued/retrying): Pause all lives in the panel header and Thumbnails
+      // never jumps into Queued unless paused/offline.
+      final t1 = thumb('t1');
+      final t2 = thumb('t2');
+      thumb('t3');
+      await settle(tester);
+      thumbs.fail(t1.id, const TaskError('temp', retryable: true));
+      thumbs.fail(t2.id, const TaskError('temp', retryable: true));
+      await settle(tester);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await settle(tester);
+      expect(find.byKey(const Key('task_section_running')), findsOneWidget);
+      expect(find.byKey(const Key('task_section_queued')), findsNothing);
+      expect(find.byKey(const Key('task_panel_toggle_queue')), findsOneWidget);
+      expect(find.text('Pause all'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('task_panel_toggle_queue')));
+      await settle(tester);
+      expect(find.byKey(const Key('task_section_running')), findsNothing);
+      expect(find.byKey(const Key('task_section_queued')), findsOneWidget);
+      expect(find.byKey(const Key('task_panel_toggle_queue')), findsOneWidget);
+      expect(find.text('Resume all'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Needs attention Fix all retries retryable tasks', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    final dead = download('dead');
+    final retryable = download('retryable');
+    await settle(tester);
+    downloads.fail(dead.id, const TaskError('gone', canRetry: false));
+    downloads.fail(retryable.id, const TaskError('temporary'));
+    await settle(tester);
+
+    await openPanel(tester);
+    expect(find.byKey(const Key('task_panel_fix_all')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('task_panel_fix_all')));
+    await settle(tester);
+
+    expect(dead.state, TaskState.failed);
+    expect(retryable.state, anyOf(TaskState.queued, TaskState.running));
+  });
+
+  testWidgets(
+    'task panel passes labeledTapTargetGuideline and avoids overflow at 2x text',
+    (tester) async {
+      final host = FakeHostPlatformBridge();
+      final lib = FakeDriveLibraryService();
+      final dl = FakeRunner('download');
+      final th = FakeRunner('thumb');
+      final memDb = sqlite3.openInMemory();
+      runLibraryMigrations(memDb);
+      final tc = TaskCentre(runners: [dl, th], store: TaskStore(memDb));
+      final ctrl = GalleryController(
+        libraryService: lib,
+        hostBridge: host,
+        mountController: FakeMountController(),
+        taskCentre: tc,
+      );
+      addTearDown(() async {
+        ctrl.dispose();
+        tc.dispose();
+        memDb.close();
+        await lib.dispose();
+        await host.dispose();
+      });
+      final handle = tester.ensureSemantics();
+      try {
+        TaskRecord addDl(String id) => tc.enqueue(
+          'download',
+          key: 'download:$id',
+          cls: TaskClass.transfer,
+          args: args(id),
+        );
+        final r = addDl('run');
+        final f = addDl('fail');
+        tc.enqueue(
+          'thumb',
+          key: 'thumb:t1',
+          cls: TaskClass.maintenance,
+          persistent: false,
+        );
+        await tester.pump();
+        dl.fail(f.id, const TaskError('missing locally', canRetry: false));
+        dl.fail(r.id, const TaskError('temporary'));
+        addDl('run2');
+        await tester.pump();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DriveGlassTheme.build(
+              brightness: Brightness.dark,
+              accentColor: const Color(0xFF007AFF),
+            ),
+            home: Scaffold(
+              body: Center(
+                child: TaskPanel(
+                  controller: ctrl,
+                  hostBridge: host,
+                  onClose: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
 }

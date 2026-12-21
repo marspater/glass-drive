@@ -65,5 +65,5 @@ jobs:
 
       - run: |
           xcodebuild test -workspace macos/Runner.xcworkspace -scheme Runner \
-            -destination 'platform=macOS' \
+            -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO

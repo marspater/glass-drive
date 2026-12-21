@@ -275,6 +275,61 @@ class TaskCentre extends ChangeNotifier {
     _requeue(t);
   }
 
+  /// Marks a failed task as resolved (`done`).
+  ///
+  /// Returns `true` when task [id] was `failed` with no active run and was
+  /// transitioned to `done` after reconciliation confirmed it already succeeded.
+  bool resolveFailed(int id) {
+    final t = _all[id];
+    if (t == null || _runs.containsKey(id) || t.state != TaskState.failed) {
+      return false;
+    }
+    _finish(t, TaskState.done, null);
+    _changed();
+    return true;
+  }
+
+  /// Marks a failed task non-retryable and persists that state.
+  ///
+  /// Optionally replaces task [id]'s failure message with [error]. Returns
+  /// `true` if the task changed.
+  bool markNonRetryable(int id, {String? error}) {
+    final t = _all[id];
+    if (t == null || _runs.containsKey(id) || t.state != TaskState.failed) {
+      return false;
+    }
+    final nextError = error ?? t.error;
+    if (!t.canRetry && nextError == t.error) return false;
+    t
+      ..canRetry = false
+      ..error = nextError;
+    _persist(t);
+    _changed();
+    return true;
+  }
+
+  /// Requeues every retryable failed task matching [where].
+  ///
+  /// Returns the number of tasks requeued. When [where] is `null`, every
+  /// retryable failed task with no active run is requeued.
+  int retryAllRetryable({bool Function(TaskRecord t)? where}) {
+    final targets = [
+      for (final t in _all.values)
+        if (t.state == TaskState.failed &&
+            t.canRetry &&
+            !_runs.containsKey(t.id) &&
+            (where == null || where(t)))
+          t.id,
+    ];
+    if (targets.isEmpty) return 0;
+    batch(() {
+      for (final id in targets) {
+        retry(id);
+      }
+    });
+    return targets.length;
+  }
+
   /// Holds new Transfer, Metadata and Maintenance starts. Interactive work
   /// and running tasks are unaffected.
   void pauseQueue() {

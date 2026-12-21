@@ -117,6 +117,7 @@ class MacosHostBridge implements HostPlatformBridge {
   Stream<P3ColorData>? _accentColorP3Stream;
   Stream<bool>? _windowActiveStream;
   bool _hasMethodCallHandler = false;
+  bool _backgroundWorkActive = false;
 
   Future<void> dispose() async {
     if (_hasMethodCallHandler) {
@@ -792,6 +793,24 @@ class MacosHostBridge implements HostPlatformBridge {
     } on MissingPluginException {
       return;
     } on PlatformException {
+      return;
+    }
+  }
+
+  @override
+  Future<void> setBackgroundWorkActive(bool active) async {
+    if (!_useNativePlatformViews || _backgroundWorkActive == active) return;
+    _backgroundWorkActive = active;
+    try {
+      await _methodChannel.invokeMethod<void>(
+        'setBackgroundWorkActive',
+        <String, dynamic>{'active': active},
+      );
+    } on MissingPluginException {
+      _backgroundWorkActive = false;
+      return;
+    } on PlatformException {
+      _backgroundWorkActive = !active;
       return;
     }
   }

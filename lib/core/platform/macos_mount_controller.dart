@@ -116,6 +116,8 @@ class MacosMountController implements MountController {
       p.join(_homeDir, 'Library', 'LaunchAgents', '$launchAgentLabel.plist');
   String get vfsCacheDirPath =>
       p.normalize(p.join(_homeDir, 'Library', 'Caches', 'rclone', 'vfs'));
+  String get nfsCacheDirPath =>
+      p.normalize(p.join(_homeDir, 'Library', 'Caches', 'rclone', 'nfs'));
   String get settingsFilePath => p.join(
     _homeDir,
     'Library',
@@ -1323,6 +1325,8 @@ class MacosMountController implements MountController {
 
     final flags = <String>[
       '--addr "127.0.0.1:\${PORT}"',
+      '--nfs-cache-type disk',
+      '--nfs-cache-dir "\${NFS_CACHE_DIR}"',
       if (includeCustomConfig) '--config ${shellQuote(s.rcloneConfigPath)}',
       '--vfs-cache-mode ${s.vfsCacheMode}',
       '--vfs-cache-max-size ${s.vfsCacheMaxSize}',
@@ -1370,7 +1374,8 @@ setopt NO_BG_NICE
 
 MOUNT_DIR=$escapedMountDir
 MOUNT_HOST=$escapedHost
-mkdir -p "\$MOUNT_DIR"
+NFS_CACHE_DIR=${shellQuote(nfsCacheDirPath)}
+mkdir -p "\$MOUNT_DIR" "\$NFS_CACHE_DIR"
 
 # Clean up a stale mount if one was left behind
 if /sbin/mount | grep -Fq " on \${MOUNT_DIR} ("; then
@@ -1407,7 +1412,13 @@ log_lines() {
 RCLONE_PID=""
 cleanup() {
   if /sbin/mount | grep -Fq " on \${MOUNT_DIR} ("; then
-    /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
+    for _ in {1..10}; do
+      /sbin/umount "\$MOUNT_DIR" 2>/dev/null && break
+      sleep 0.2
+    done
+    if /sbin/mount | grep -Fq " on \${MOUNT_DIR} ("; then
+      /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
+    fi
   fi
   if [[ -n "\${RCLONE_PID}" ]] && kill -0 "\${RCLONE_PID}" 2>/dev/null; then
     kill -TERM "\${RCLONE_PID}" 2>/dev/null || true
@@ -1439,7 +1450,9 @@ fi
 
 # locallocks: rclone serves no NLM, so forwarded locks fail and every
 # xattr/FinderInfo write fails with EPERM.
-/sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT},actimeo=1,nonegnamecache,locallocks" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
+# soft,intr,timeo=50,retrans=6,mutejukebox: avoid indefinite hangs and
+# spurious "Server connections interrupted" alerts during transient delays.
+/sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT},actimeo=1,nonegnamecache,locallocks,soft,intr,timeo=50,retrans=6,mutejukebox" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
 
 wait "\${RCLONE_PID}"
 ''';

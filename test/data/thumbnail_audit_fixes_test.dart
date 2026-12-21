@@ -165,18 +165,22 @@ void _runnerGroup() {
     });
     tearDown(() => runner.close());
 
-    test('retries a fresh video with backoff and leaves it pending', () async {
-      await expectLater(
-        runner.run(_task(_newId, 1), _Ctx()),
-        throwsA(isA<TaskError>().having((e) => e.retryable, 'retryable', true)),
-      );
-      expect(_status(_newId), _pending);
-      // The last attempt ends quietly: no failed task left listed, and
-      // the row stays pending so the next sync asks again.
-      await runner.run(_task(_newId, maxTaskAttempts), _Ctx());
-      expect(_status(_newId), _pending);
-      expect(fileGets, hasLength(2));
-    });
+    test(
+      'cools down a fresh video with no link yet and leaves it pending',
+      () async {
+        // Ends quietly instead of looping in TaskCentre retries so the Tasks
+        // panel never stalls or flickers while Drive finishes rendering.
+        await runner.run(_task(_newId, 1), _Ctx());
+        expect(_status(_newId), _pending);
+        expect(runner.isLinkCheckCoolingDown(_newId), isTrue);
+        expect(fileGets, hasLength(1));
+
+        await runner.run(_task(_newId, maxTaskAttempts), _Ctx());
+        expect(_status(_newId), _pending);
+        expect(runner.isLinkCheckCoolingDown(_newId), isTrue);
+        expect(fileGets, hasLength(2));
+      },
+    );
 
     test('a transient error on the last attempt keeps a fresh video pending, '
         'an old one failed', () async {

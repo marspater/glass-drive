@@ -846,4 +846,48 @@ void main() {
     });
     db.close();
   });
+
+  test('canRetry=false persists across restore and auto-fix skips it', () {
+    final db = _db();
+    final store = TaskStore(db);
+    late int deadId, retryableId, resolvedId;
+    _withCentre(store: store, (async, centre, runner) {
+      deadId = _add(centre, 'dead', TaskClass.interactive, persistent: true).id;
+      retryableId = _add(
+        centre,
+        'retryable',
+        TaskClass.interactive,
+        persistent: true,
+      ).id;
+      resolvedId = _add(
+        centre,
+        'resolved',
+        TaskClass.interactive,
+        persistent: true,
+      ).id;
+      async.flushMicrotasks();
+      runner.fail(deadId, const TaskError('missing', canRetry: false));
+      runner.fail(retryableId, const TaskError('temporary'));
+      runner.fail(resolvedId, const TaskError('already done'));
+      async.flushMicrotasks();
+      expect(centre.resolveFailed(resolvedId), isTrue);
+      expect(centre.markNonRetryable(deadId, error: 'gone locally'), isTrue);
+      final liveById = {for (final t in centre.live) t.id: t};
+      expect(liveById.containsKey(resolvedId), isFalse);
+      expect(liveById[deadId]!.canRetry, isFalse);
+      expect(liveById[deadId]!.error, 'gone locally');
+      expect(liveById[retryableId]!.canRetry, isTrue);
+      expect(centre.retryAllRetryable(), 1);
+      async.flushMicrotasks();
+      expect(liveById[retryableId]!.state, TaskState.running);
+      expect(liveById[deadId]!.state, TaskState.failed);
+    });
+    final historyById = {for (final t in store.history()) t.id: t};
+    expect(historyById[deadId]!.canRetry, isFalse);
+    expect(historyById[deadId]!.error, 'gone locally');
+    expect(historyById[resolvedId]!.state, TaskState.done);
+    final liveReloaded = {for (final t in store.loadLive()) t.id: t};
+    expect(liveReloaded[retryableId]!.state, TaskState.running);
+    db.close();
+  });
 }
