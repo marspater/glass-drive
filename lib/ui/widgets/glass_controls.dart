@@ -746,6 +746,7 @@ class GlassPill extends StatelessWidget {
     this.focusable = true,
     this.focusNode,
     this.skipTraversal = false,
+    this.minHitTarget,
   }) : assert(icon != null || label != null || child != null),
        assert(
          selected == null || toggled == null,
@@ -808,6 +809,10 @@ class GlassPill extends StatelessWidget {
   /// See [GlassPressable.skipTraversal].
   final bool skipTraversal;
 
+  /// Minimum interactive hit area passed to [GlassPressable.minHitTarget].
+  /// Defaults to [GlassControl.minHitTarget] (24pt) when interactive.
+  final double? minHitTarget;
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
@@ -866,6 +871,7 @@ class GlassPill extends StatelessWidget {
       focusable: focusable,
       focusNode: focusNode,
       skipTraversal: skipTraversal,
+      minHitTarget: minHitTarget,
       semanticLabel: effectiveLabel,
       semanticHint: semanticHint,
       // A toggle reports [toggled]; otherwise an explicit [active] (either
@@ -2414,6 +2420,9 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                   child: GestureDetector(
                     key: const Key('modal_scrim'),
                     behavior: HitTestBehavior.opaque,
+                    // The Semantics above owns the tap; a second tap action
+                    // here creates a nameless full-screen button node.
+                    excludeFromSemantics: true,
                     onTap: widget.dismissOnBarrierTap ? widget.onDismiss : null,
                     child: ClipRect(
                       child: BackdropFilter(

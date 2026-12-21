@@ -56,12 +56,17 @@ class _TaskPanelState extends State<TaskPanel> {
   List<TaskRecord> _history = const <TaskRecord>[];
   String _signature = '';
   bool _isFixing = false;
+  late bool _lastQueuePaused;
+  late bool _lastOffline;
+  String _statusAnnouncement = '';
 
   TaskCentre get _centre => widget.controller.taskCentre;
 
   @override
   void initState() {
     super.initState();
+    _lastQueuePaused = _centre.queuePaused;
+    _lastOffline = _centre.offline;
     _centre.addListener(_onCentreChanged);
     widget.controller.app.toasts.addListener(_onIssuesChanged);
     unawaited(_loadHistory());
@@ -82,9 +87,33 @@ class _TaskPanelState extends State<TaskPanel> {
   String _liveSignature() =>
       _centre.live.map((t) => '${t.id}:${t.state.index}').join(',');
 
-  // Progress ticks notify too; only reload history when a task changed state.
+  // Progress ticks notify too; only reload history when a task changed state
+  // and only announce discrete queue/network transitions.
   void _onCentreChanged() {
     if (_liveSignature() != _signature) unawaited(_loadHistory());
+    final queuePaused = _centre.queuePaused;
+    final offline = _centre.offline;
+    final messages = <String>[];
+    if (queuePaused != _lastQueuePaused) {
+      _lastQueuePaused = queuePaused;
+      messages.add(queuePaused ? 'Queue paused' : 'Queue resumed');
+    }
+    if (offline != _lastOffline) {
+      _lastOffline = offline;
+      final hasThumbs = _centre.live.any(
+        (t) => isThumbnailTask(t) && _isActive(t),
+      );
+      messages.add(
+        offline
+            ? (hasThumbs
+                  ? 'Thumbnails waiting for network'
+                  : 'Waiting for network')
+            : 'Back online',
+      );
+    }
+    if (messages.isNotEmpty && mounted) {
+      setState(() => _statusAnnouncement = messages.join('. '));
+    }
   }
 
   Future<void> _loadHistory() async {
@@ -211,6 +240,14 @@ class _TaskPanelState extends State<TaskPanel> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (_statusAnnouncement.isNotEmpty)
+                Semantics(
+                  key: const Key('task_panel_live_announcement'),
+                  container: true,
+                  liveRegion: true,
+                  label: _statusAnnouncement,
+                  child: const SizedBox.shrink(),
+                ),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -234,6 +271,7 @@ class _TaskPanelState extends State<TaskPanel> {
                           key: const Key('task_panel_toggle_queue'),
                           chip: true,
                           action: true,
+                          minHitTarget: GlassControl.minExpandedHitTarget,
                           label: _centre.queuePaused
                               ? 'Resume all'
                               : 'Pause all',
@@ -252,6 +290,7 @@ class _TaskPanelState extends State<TaskPanel> {
                           key: const Key('task_panel_clear_all'),
                           chip: true,
                           action: true,
+                          minHitTarget: GlassControl.minExpandedHitTarget,
                           label: 'Clear all',
                           onTap: () => unawaited(_clearAll()),
                         ),
@@ -261,6 +300,7 @@ class _TaskPanelState extends State<TaskPanel> {
                         chip: true,
                         borderless: true,
                         action: true,
+                        minHitTarget: GlassControl.minExpandedHitTarget,
                         tooltip: 'Close',
                         onTap: widget.onClose,
                       ),
@@ -327,6 +367,8 @@ class _TaskPanelState extends State<TaskPanel> {
                                   key: const Key('task_panel_fix_all'),
                                   chip: true,
                                   action: true,
+                                  minHitTarget:
+                                      GlassControl.minExpandedHitTarget,
                                   label: _isFixing ? 'Fixing…' : 'Fix all',
                                   semanticLabel: 'Fix all retryable tasks',
                                   semanticHint:
@@ -352,6 +394,8 @@ class _TaskPanelState extends State<TaskPanel> {
                                     key: const Key('task_thumbnails_retry'),
                                     chip: true,
                                     action: true,
+                                    minHitTarget:
+                                        GlassControl.minExpandedHitTarget,
                                     label: 'Retry',
                                     semanticLabel: 'Retry failed thumbnails',
                                     onTap: () => thumbsFailed
@@ -372,6 +416,7 @@ class _TaskPanelState extends State<TaskPanel> {
                             key: const Key('task_issues_clear'),
                             chip: true,
                             action: true,
+                            minHitTarget: GlassControl.minExpandedHitTarget,
                             label: 'Dismiss',
                             semanticLabel: 'Dismiss all issues',
                             onTap: widget.controller.dismissIssueToasts,
@@ -391,6 +436,8 @@ class _TaskPanelState extends State<TaskPanel> {
                                     key: Key('task_issue_dismiss_${issue.id}'),
                                     chip: true,
                                     action: true,
+                                    minHitTarget:
+                                        GlassControl.minExpandedHitTarget,
                                     label: 'Dismiss',
                                     semanticLabel:
                                         'Dismiss issue: ${issue.message}',
@@ -436,6 +483,8 @@ class _TaskPanelState extends State<TaskPanel> {
                                       key: Key('task_reveal_${t.id}'),
                                       chip: true,
                                       action: true,
+                                      minHitTarget:
+                                          GlassControl.minExpandedHitTarget,
                                       label: 'Show in Finder',
                                       semanticLabel:
                                           'Show ${_titleOf(t)} in Finder',
@@ -502,16 +551,17 @@ class _TaskPanelState extends State<TaskPanel> {
       actions: <Widget>[
         if (attention && (isPaused || t.canRetry))
           GlassPill(
-            key: Key(isPaused ? 'task_resume_${t.id}' : 'task_retry_${t.id}'),
+            key: Key('task_primary_action_${t.id}'),
             chip: true,
             action: true,
+            minHitTarget: GlassControl.minExpandedHitTarget,
             label: isPaused ? 'Resume' : 'Retry',
             semanticLabel: '${isPaused ? 'Resume' : 'Retry'} $title',
             onTap: () => isPaused ? _centre.resume(t.id) : _centre.retry(t.id),
           )
         else if (isPaused)
           _IconAction(
-            key: Key('task_resume_${t.id}'),
+            key: Key('task_primary_action_${t.id}'),
             icon: Icons.play_arrow_rounded,
             tooltip: 'Resume',
             semanticLabel: 'Resume $title',
@@ -519,7 +569,7 @@ class _TaskPanelState extends State<TaskPanel> {
           )
         else if (t.state == TaskState.queued || t.state == TaskState.retrying)
           _IconAction(
-            key: Key('task_pause_${t.id}'),
+            key: Key('task_primary_action_${t.id}'),
             icon: Icons.pause_rounded,
             tooltip: 'Pause',
             semanticLabel: 'Pause $title',
@@ -723,6 +773,7 @@ class _IconAction extends StatelessWidget {
       chip: true,
       borderless: true,
       action: true,
+      minHitTarget: GlassControl.minExpandedHitTarget,
       tooltip: tooltip,
       semanticLabel: semanticLabel,
       onTap: onTap,

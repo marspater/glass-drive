@@ -62,10 +62,17 @@ void main() {
 
     expect(find.byKey(Key('task_row_${dead.id}')), findsOneWidget);
     expect(find.text('undone'), findsOneWidget);
-    expect(find.byKey(Key('task_retry_${dead.id}')), findsNothing);
+    expect(find.byKey(Key('task_primary_action_${dead.id}')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(Key('task_row_${dead.id}')),
+        matching: find.text('Retry'),
+      ),
+      findsNothing,
+    );
     expect(find.byKey(Key('task_cancel_${dead.id}')), findsOneWidget);
 
-    await tester.tap(find.byKey(Key('task_retry_${live.id}')));
+    await tester.tap(find.byKey(Key('task_primary_action_${live.id}')));
     await tester.pump();
     expect(live.state, isNot(TaskState.failed));
     expect(live.canRetry, isTrue);
