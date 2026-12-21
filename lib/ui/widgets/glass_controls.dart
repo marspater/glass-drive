@@ -2223,10 +2223,13 @@ class GlassDivider extends StatelessWidget {
 /// - `FocusScope(traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop)`
 /// - Automatic focus restoration back to the triggering control on dismiss.
 class GlassModalHost extends StatefulWidget {
-  const GlassModalHost({super.key, required this.modal});
+  const GlassModalHost({super.key, required this.modal, this.blocked = false});
 
   /// Active modal widget (wrapped in [GlassModalScrim]), or `null` when none.
   final Widget? modal;
+
+  /// True when a higher-layer modal owns focus, suppressing focus restoration.
+  final bool blocked;
 
   @override
   State<GlassModalHost> createState() => _GlassModalHostState();
@@ -2249,6 +2252,7 @@ class _GlassModalHostState extends State<GlassModalHost> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted &&
               widget.modal == null &&
+              !widget.blocked &&
               restore.canRequestFocus &&
               restore.context != null) {
             restore.requestFocus();

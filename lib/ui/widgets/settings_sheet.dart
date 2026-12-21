@@ -679,12 +679,13 @@ class SettingsSheetState extends State<SettingsSheet> {
                                 padding: const EdgeInsets.only(
                                   bottom: GlassSpace.smPlus,
                                 ),
-                                child: Semantics(
-                                  liveRegion: true,
-                                  child: Row(
-                                    key: const Key('settings_discard_bar'),
-                                    children: <Widget>[
-                                      Expanded(
+                                child: Row(
+                                  key: const Key('settings_discard_bar'),
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Semantics(
+                                        container: true,
+                                        liveRegion: true,
                                         child: Text(
                                           'Discard changes?',
                                           style: GlassText.calloutStrong(
@@ -692,28 +693,26 @@ class SettingsSheetState extends State<SettingsSheet> {
                                           ),
                                         ),
                                       ),
-                                      GlassPill(
-                                        key: const Key(
-                                          'settings_keep_editing_button',
-                                        ),
-                                        label: 'Keep Editing',
-                                        action: true,
-                                        onTap: () => setState(
-                                          () => _confirmingDiscard = false,
-                                        ),
+                                    ),
+                                    GlassPill(
+                                      key: const Key(
+                                        'settings_keep_editing_button',
                                       ),
-                                      const SizedBox(width: GlassSpace.sm),
-                                      GlassPill(
-                                        key: const Key(
-                                          'settings_discard_button',
-                                        ),
-                                        prominent: true,
-                                        tint: palette.statusRed,
-                                        label: 'Discard',
-                                        onTap: controller.closeSettings,
+                                      label: 'Keep Editing',
+                                      action: true,
+                                      onTap: () => setState(
+                                        () => _confirmingDiscard = false,
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                    const SizedBox(width: GlassSpace.sm),
+                                    GlassPill(
+                                      key: const Key('settings_discard_button'),
+                                      prominent: true,
+                                      tint: palette.statusRed,
+                                      label: 'Discard',
+                                      onTap: controller.closeSettings,
+                                    ),
+                                  ],
                                 ),
                               )
                             : const SizedBox.shrink(),
@@ -740,6 +739,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                               child: Align(
                                 alignment: Alignment.centerRight,
                                 child: Semantics(
+                                  container: true,
                                   liveRegion: true,
                                   child: Container(
                                     key: const Key(

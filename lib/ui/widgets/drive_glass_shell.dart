@@ -2291,6 +2291,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                   // closed-loop focus trapping, and focus restoration.
                   Positioned.fill(
                     child: GlassModalHost(
+                      blocked: pendingConflict != null,
                       modal: activeModal != null
                           ? GlassModalScrim(
                               key: ValueKey<String>(modalKey),
@@ -2346,15 +2347,21 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                     },
                     child: FocusTraversalOrder(
                       order: const NumericFocusOrder(6),
-                      child: IgnorePointer(
-                        ignoring: pendingConflict != null,
-                        child: ValueListenableBuilder<List<GalleryToast>>(
-                          valueListenable: controller.app.toasts,
-                          builder: (context, toasts, _) => _ToastStack(
-                            toasts: toasts,
-                            palette: palette,
-                            onDismiss: controller.dismissToast,
-                            onAction: controller.runToastAction,
+                      child: ExcludeFocus(
+                        excluding: pendingConflict != null,
+                        child: ExcludeSemantics(
+                          excluding: pendingConflict != null,
+                          child: IgnorePointer(
+                            ignoring: pendingConflict != null,
+                            child: ValueListenableBuilder<List<GalleryToast>>(
+                              valueListenable: controller.app.toasts,
+                              builder: (context, toasts, _) => _ToastStack(
+                                toasts: toasts,
+                                palette: palette,
+                                onDismiss: controller.dismissToast,
+                                onAction: controller.runToastAction,
+                              ),
+                            ),
                           ),
                         ),
                       ),

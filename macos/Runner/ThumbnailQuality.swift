@@ -147,7 +147,7 @@ enum ThumbnailQuality {
   static func isIntroCard(cgImage: CGImage) -> Bool {
     let request = VNRecognizeTextRequest()
     if #available(macOS 27.0, *) {
-      // On macOS 27.3, Vision's .accurate text recognizer stalls in
+      // On macOS 27.3+, Vision's .accurate text recognizer stalls in
       // VNCRImageReaderDetector and fails; .fast completes in <1s.
       request.recognitionLevel = .fast
     } else {

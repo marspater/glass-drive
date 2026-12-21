@@ -234,7 +234,9 @@ class _TaskPanelState extends State<TaskPanel> {
             palette: palette,
           );
     final hasFixableTasks = attention.any(
-      (t) => t.state == TaskState.failed && t.canRetry,
+      (t) =>
+          t.state == TaskState.failed &&
+          (t.canRetry || t.kind == TransferRunner.uploadKind),
     );
     final showPauseAll =
         running.isNotEmpty ||
@@ -267,11 +269,13 @@ class _TaskPanelState extends State<TaskPanel> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          'Tasks',
-                          style: GlassText.title(color: palette.textPrimary),
+                      Flexible(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            'Tasks',
+                            style: GlassText.title(color: palette.textPrimary),
+                          ),
                         ),
                       ),
                       if (_statusAnnouncement.isNotEmpty)
