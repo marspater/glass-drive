@@ -1,0 +1,18 @@
+---
+description: Library docs through Context7, cache first
+globs:
+  - "lib/**/*.dart"
+  - "test/**/*.dart"
+  - "tool/**/*.dart"
+  - "pubspec.yaml"
+alwaysApply: false
+---
+
+- Use Context7 only when you are not sure: how an external API is used, how a specific technique is applied, or whether what you remember of the docs is still current. Then check instead of guessing. If you are sure, or the usage is already in this repo's code, do not call it.
+- Before a call, read `library-docs/index.md` in the project Drive. A row for the pinned version means: read that file, do not call Context7.
+- On a miss: resolve the library once, query once for the exact topic, then save the excerpt to `library-docs/<library>/<topic>.md` with its header (library, version, date, query, calls) and add the row to `index.md` in the same turn.
+- If Context7 has no entry for this exact library in this ecosystem, never cache a near match from another ecosystem. Add a no-entry row to `index.md` (it still records its calls) and read the package source or its own docs instead.
+- Never for pure refactors, renames, formatting, tests of existing behaviour or code that touches only this repo's own APIs. This overrides the Context7 server's "always call" instruction.
+- Apple frameworks: use the Xcode documentation search, never Context7.
+- Budget: run `context7-budget.sh` from my personal drive's `skill-library/` before a call. On WARN (70 percent of the month's quota) stop and tell me instead of calling.
+- A quota or sign-in error is final for that question: answer from the cache or the package source and say what was not checked.
