@@ -18,6 +18,21 @@ import 'liquid_glass.dart';
 /// Impeller BackdropFilter frost so one run can measure its cost.
 const bool _perfNoFrost = bool.fromEnvironment('GD_PERF_NO_FROST');
 
+class _StaticFalseListenable implements ValueListenable<bool> {
+  const _StaticFalseListenable();
+
+  @override
+  bool get value => false;
+
+  @override
+  void addListener(VoidCallback listener) {}
+
+  @override
+  void removeListener(VoidCallback listener) {}
+}
+
+const ValueListenable<bool> _alwaysFalseListenable = _StaticFalseListenable();
+
 Widget _frost(ImageFilter filter, Widget child, {bool enabled = true}) =>
     _perfNoFrost
     ? child
@@ -804,7 +819,7 @@ class MacosHostBridge implements HostPlatformBridge {
     try {
       await _methodChannel.invokeMethod<void>(
         'setBackgroundWorkActive',
-        <String, dynamic>{'active': active},
+        <String, bool>{'active': active},
       );
     } on MissingPluginException {
       _backgroundWorkActive = false;
@@ -973,13 +988,24 @@ class MacosHostBridge implements HostPlatformBridge {
             : RoundedSuperellipseBorder(borderRadius: borderRadius),
       );
 
-      final Widget nativeGlass = AppKitView(
+      // The content layer (sheets, inspectors) is frost only: no shader, no
+      // Apple material, no refraction under long text.
+      final bool frostOnly = !spec.shaderEligible;
+      final bool needsForegroundWash =
+          child != null &&
+          (frostOnly ||
+              reduceTransparency ||
+              variant != GlassVariant.sidebar ||
+              !isDark ||
+              highContrast);
+
+      Widget buildNativeGlass() => AppKitView(
         key: ValueKey<String>(
           'glass_${variant.name}_${isDark ? 'dark' : 'light'}_${elevated ? 'elev' : 'base'}_${highContrast ? 'hc' : 'std'}_${cornerRadius.toStringAsFixed(1)}',
         ),
         viewType: _glassViewType,
         hitTestBehavior: PlatformViewHitTestBehavior.transparent,
-        creationParams: <String, dynamic>{
+        creationParams: <String, Object>{
           'variant': variant.name,
           'cornerRadius': cornerRadius,
           'brightness': isDark ? 'dark' : 'light',
@@ -993,90 +1019,6 @@ class MacosHostBridge implements HostPlatformBridge {
         creationParamsCodec: const StandardMessageCodec(),
       );
 
-      // The content layer (sheets, inspectors) is frost only: no shader, no
-      // Apple material, no refraction under long text.
-      final bool frostOnly = !spec.shaderEligible;
-
-      // Sidebar sits over the desktop backdrop where AppKit's NSGlassEffectView
-      // refracts behind-window content directly (in Light or High Contrast
-      // mode, add a clean frosted wash so text remains crisp).
-      // In-window floating chrome (toolbar, HUD, popover) sits above Flutter's
-      // Impeller canvas, so layer an Impeller BackdropFilter frost underneath.
-      // Reduce Transparency needs a wash even over the desktop: there is no
-      // material behind it to carry the tint.
-      // The content goes in as it is unless a wash replaces it: the dark
-      // sidebar over the desktop material has neither, so its widgets must
-      // still be painted or the panel comes up empty.
-      Widget? foreground = child;
-      if (child == null) {
-        if (reduceTransparency) {
-          foreground = DecoratedBox(decoration: fill);
-        }
-      } else if (frostOnly ||
-          reduceTransparency ||
-          variant != GlassVariant.sidebar ||
-          !isDark ||
-          highContrast) {
-        final Widget frost = _frost(
-          ImageFilter.blur(
-            sigmaX: spec.fallbackBlurSigma,
-            sigmaY: spec.fallbackBlurSigma,
-            tileMode: TileMode.clamp,
-          ),
-          DecoratedBox(decoration: fill, child: child),
-          enabled: !reduceTransparency,
-        );
-        // Refracting glass where the renderer can run it; the frost otherwise.
-        // The sidebar keeps its wash: what shows through it is the desktop
-        // behind the window, which a backdrop filter cannot sample.
-        foreground =
-            frostOnly ||
-                reduceTransparency ||
-                _perfNoFrost ||
-                variant == GlassVariant.sidebar
-            ? frost
-            : ValueListenableBuilder<bool>(
-                valueListenable: LiquidGlass.ready,
-                child: child,
-                builder: (context, ready, content) => !ready
-                    ? frost
-                    : LiquidGlassBackdrop(
-                        radius: cornerRadius,
-                        dark: isDark,
-                        reduced: GlassEnvironment.motionOf(context).reduced,
-                        style: LiquidGlassStyle(
-                          tint: spec.tintOpacity,
-                          tintColor: spec.tintColor,
-                          blurSigma: spec.blurSigma,
-                          scatterSigma: spec.scatterSigma,
-                          bevel: spec.bevel,
-                          thickness: spec.thickness,
-                          ior: spec.ior,
-                          specularAmbient: spec.specularAmbient,
-                        ),
-                        // High contrast keeps the spec border; the shader
-                        // draws only its own bevel. The box stays either way
-                        // so a contrast change doesn't remount the content,
-                        // and paints over it so a focused tab can't cover it.
-                        child: DecoratedBox(
-                          position: DecorationPosition.foreground,
-                          decoration: ShapeDecoration(
-                            shape: RoundedSuperellipseBorder(
-                              borderRadius: borderRadius,
-                              side: highContrast
-                                  ? BorderSide(
-                                      color: spec.borderColor,
-                                      width: spec.borderWidth,
-                                    )
-                                  : BorderSide.none,
-                            ),
-                          ),
-                          child: content!,
-                        ),
-                      ),
-              );
-      }
-
       // A native view under Flutter content splits that content into a
       // separate layer above it, and a backdrop filter there can only see its
       // own layer: nothing. So where the shader is the glass, the native view
@@ -1089,9 +1031,76 @@ class MacosHostBridge implements HostPlatformBridge {
           spec.shaderEligible &&
           variant != GlassVariant.sidebar &&
           !_perfNoFrost;
-      final Widget surface = ValueListenableBuilder<bool>(
-        valueListenable: LiquidGlass.ready,
-        builder: (context, ready, _) => ClipPath(
+      final bool adaptiveShadow =
+          (variant == GlassVariant.popover || variant == GlassVariant.hud) &&
+          !reduceTransparency;
+
+      Widget buildSurface(bool ready, Widget? content) {
+        // Sidebar sits over the desktop backdrop where AppKit's
+        // NSGlassEffectView refracts behind-window content directly (in Light
+        // or High Contrast mode, add a clean frosted wash so text remains
+        // crisp). In-window floating chrome (toolbar, HUD, popover) sits above
+        // Flutter's Impeller canvas, so layer an Impeller BackdropFilter frost
+        // underneath. Reduce Transparency needs a wash even over the desktop:
+        // there is no material behind it to carry the tint.
+        // The content goes in as it is unless a wash replaces it: the dark
+        // sidebar over the desktop material has neither, so its widgets must
+        // still be painted or the panel comes up empty.
+        Widget? foreground = content;
+        if (content == null) {
+          if (reduceTransparency) {
+            foreground = DecoratedBox(decoration: fill);
+          }
+        } else if (needsForegroundWash) {
+          if (ready && shaderIsGlass) {
+            foreground = LiquidGlassBackdrop(
+              radius: cornerRadius,
+              dark: isDark,
+              reduced: GlassEnvironment.motionOf(context).reduced,
+              style: LiquidGlassStyle(
+                tint: spec.tintOpacity,
+                tintColor: spec.tintColor,
+                blurSigma: spec.blurSigma,
+                scatterSigma: spec.scatterSigma,
+                bevel: spec.bevel,
+                thickness: spec.thickness,
+                ior: spec.ior,
+                specularAmbient: spec.specularAmbient,
+              ),
+              // High contrast keeps the spec border; the shader draws only its
+              // own bevel. The box stays either way so a contrast change
+              // doesn't remount the content, and paints over it so a focused
+              // tab can't cover it.
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: ShapeDecoration(
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: borderRadius,
+                    side: highContrast
+                        ? BorderSide(
+                            color: spec.borderColor,
+                            width: spec.borderWidth,
+                          )
+                        : BorderSide.none,
+                  ),
+                ),
+                child: content,
+              ),
+            );
+          } else {
+            foreground = _frost(
+              ImageFilter.blur(
+                sigmaX: spec.fallbackBlurSigma,
+                sigmaY: spec.fallbackBlurSigma,
+                tileMode: TileMode.clamp,
+              ),
+              DecoratedBox(decoration: fill, child: content),
+              enabled: !reduceTransparency,
+            );
+          }
+        }
+
+        final Widget surface = ClipPath(
           clipper: ShapeBorderClipper(shape: squircle),
           child: Stack(
             fit: StackFit.passthrough,
@@ -1102,34 +1111,41 @@ class MacosHostBridge implements HostPlatformBridge {
               if (!reduceTransparency &&
                   !frostOnly &&
                   !(ready && shaderIsGlass))
-                Positioned.fill(child: nativeGlass)
+                Positioned.fill(child: buildNativeGlass())
               else
                 const SizedBox.shrink(),
               ?foreground,
             ],
           ),
-        ),
-      );
-      // The sidebar is flush with the window edge and casts nothing in it.
-      if (variant == GlassVariant.sidebar || _perfNoFrost) return surface;
-      return ValueListenableBuilder<bool>(
-        valueListenable: LiquidGlass.ready,
-        child: surface,
-        builder: (context, _, surface) => LiquidGlassShadow(
+        );
+        // The sidebar is flush with the window edge and casts nothing in it.
+        if (variant == GlassVariant.sidebar || _perfNoFrost) return surface;
+        return LiquidGlassShadow(
           radius: cornerRadius,
           dark: isDark,
           // Sheets, popovers and the HUD rest over content: their shadow
           // reads it. The toolbar and tabs ride over the scrolling grid and
           // keep a plain one, which costs no second pass per frame.
-          adaptive:
-              (variant == GlassVariant.popover ||
-                  variant == GlassVariant.hud) &&
-              !reduceTransparency,
+          adaptive: adaptiveShadow,
           extent: spec.shadowExtent,
           drop: spec.shadowDrop,
           strength: spec.shadowStrength,
-          child: surface!,
-        ),
+          child: surface,
+        );
+      }
+
+      if (frostOnly || variant == GlassVariant.sidebar || _perfNoFrost) {
+        return buildSurface(false, child);
+      }
+      // Keep the builder element in the tree when Reduce Transparency toggles
+      // so focused chrome keeps its Element; pass a no-op listenable so no
+      // listener is registered on LiquidGlass.ready while transparency is off.
+      return ValueListenableBuilder<bool>(
+        valueListenable: reduceTransparency
+            ? _alwaysFalseListenable
+            : LiquidGlass.ready,
+        child: child,
+        builder: (context, ready, content) => buildSurface(ready, content),
       );
     },
   );

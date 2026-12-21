@@ -890,4 +890,23 @@ void main() {
     expect(liveReloaded[retryableId]!.state, TaskState.running);
     db.close();
   });
+
+  test(
+    'retry returns false and retryAllRetryable skips tasks superseded by key',
+    () {
+      _withCentre((async, centre, runner) {
+        final first = _add(centre, 'dup', TaskClass.interactive);
+        async.flushMicrotasks();
+        runner.fail(first.id, const TaskError('boom'));
+        async.flushMicrotasks();
+
+        final replacement = _add(centre, 'dup', TaskClass.interactive);
+        async.flushMicrotasks();
+        expect(replacement.id, isNot(first.id));
+        expect(centre.retry(first.id), isFalse);
+        expect(centre.retryAllRetryable(), 0);
+        expect(first.state, TaskState.failed);
+      });
+    },
+  );
 }

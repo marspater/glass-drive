@@ -515,7 +515,10 @@ void main() {
     await pumpSheet(tester);
     await typePlayer(tester, '/Applications/VLC.app');
     mount.applyGate = Completer<void>();
-    await tap(tester, 'settings_apply_remount_button');
+    final applyBtn = find.byKey(const Key('settings_apply_remount_button'));
+    await tester.ensureVisible(applyBtn);
+    await tester.tap(applyBtn);
+    await tester.pump();
     await typePlayer(tester, '/Applications/mpv.app');
     mount.applyGate!.complete();
     await tester.pumpAndSettle();

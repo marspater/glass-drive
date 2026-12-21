@@ -2247,7 +2247,10 @@ class _GlassModalHostState extends State<GlassModalHost> {
       _previousFocus = null;
       if (restore != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (restore.canRequestFocus && restore.context != null) {
+          if (mounted &&
+              widget.modal == null &&
+              restore.canRequestFocus &&
+              restore.context != null) {
             restore.requestFocus();
           }
         });
@@ -2395,6 +2398,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
   @override
   Widget build(BuildContext context) {
     final (:scale, :opacity) = _ModalTransitionScope.of(context);
+    final reduceTransparency = GlassEnvironment.reduceTransparencyOf(context);
     return BlockSemantics(
       // Above the scope, so Escape arrives whether the scope itself or a
       // control inside it holds focus.
@@ -2425,14 +2429,20 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                     excludeFromSemantics: true,
                     onTap: widget.dismissOnBarrierTap ? widget.onDismiss : null,
                     child: ClipRect(
-                      child: BackdropFilter(
-                        filter: _scrimBlur,
-                        child: ColoredBox(
-                          color: GlassMedia.scrimSoft.withValues(
-                            alpha: GlassMedia.scrimSoft.a * opacity,
-                          ),
-                        ),
-                      ),
+                      child: reduceTransparency
+                          ? ColoredBox(
+                              color: GlassMedia.scrimStrong.withValues(
+                                alpha: GlassMedia.scrimStrong.a * opacity,
+                              ),
+                            )
+                          : BackdropFilter(
+                              filter: _scrimBlur,
+                              child: ColoredBox(
+                                color: GlassMedia.scrimSoft.withValues(
+                                  alpha: GlassMedia.scrimSoft.a * opacity,
+                                ),
+                              ),
+                            ),
                     ),
                   ),
                 ),
@@ -2444,7 +2454,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                     scale: scale,
                     child: Padding(
                       padding: const EdgeInsets.all(GlassSpace.xl),
-                      child: widget.child,
+                      child: RepaintBoundary(child: widget.child),
                     ),
                   ),
                 ),

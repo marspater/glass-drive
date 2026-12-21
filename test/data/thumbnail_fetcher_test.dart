@@ -520,6 +520,16 @@ void main() {
       expect(state('fresh1').$1, 'pending');
       expect(coolingRunner.isLinkCheckCoolingDown('fresh1'), isTrue);
       expect(coolingRunner.isLinkCheckCoolingDown('v1'), isFalse);
+      // Re-checking after expiry must not drop the miss count; the second miss
+      // escalates from 2 minutes to 5 minutes.
+      coolingRunner.expireLinkCheckForTest('fresh1');
+      expect(coolingRunner.isLinkCheckCoolingDown('fresh1'), isFalse);
+      await coolingRunner.run(task('fresh1', link: false), _Ctx());
+      final nextCheck = coolingRunner.nextLinkCheckAtForTest('fresh1')!;
+      expect(
+        nextCheck.difference(DateTime.now()),
+        greaterThan(const Duration(minutes: 4)),
+      );
     },
   );
 }

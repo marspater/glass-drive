@@ -403,6 +403,7 @@ class AppBootstrap {
     NetworkPathSource? netPath,
     void Function(bool active)? setBackgroundWorkActive,
   }) {
+    bool? lastActiveWork;
     void update() {
       final active = windowActive.value;
       power?.setWindowActive(active);
@@ -412,13 +413,16 @@ class AppBootstrap {
               (t) => GalleryController.isTransferTask(t) && !t.state.isTerminal,
             ),
       );
-      final hasActiveWork =
-          !tasks.queuePaused &&
-          !tasks.offline &&
-          tasks.live.any(
-            (t) => !t.state.isTerminal && t.state != TaskState.paused,
-          );
-      setBackgroundWorkActive?.call(hasActiveWork);
+      final hasActiveWork = tasks.live.any((t) {
+        if (t.state.isTerminal || t.state == TaskState.paused) return false;
+        if (t.state == TaskState.running) return true;
+        return t.cls == TaskClass.interactive ||
+            (!tasks.queuePaused && !tasks.offline);
+      });
+      if (hasActiveWork != lastActiveWork) {
+        lastActiveWork = hasActiveWork;
+        setBackgroundWorkActive?.call(hasActiveWork);
+      }
     }
 
     windowActive.addListener(update);
@@ -427,7 +431,10 @@ class AppBootstrap {
     return () {
       windowActive.removeListener(update);
       tasks.removeListener(update);
-      setBackgroundWorkActive?.call(false);
+      if (lastActiveWork != false) {
+        lastActiveWork = false;
+        setBackgroundWorkActive?.call(false);
+      }
     };
   }
 

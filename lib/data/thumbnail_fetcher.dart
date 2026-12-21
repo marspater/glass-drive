@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -153,10 +154,11 @@ Future<int> fetchThumbnailOnce({
         // bytes so a retry never mistakes them for a locked pick.
         if (renamed) {
           try {
+            if (destFile.existsSync()) {
+              destFile.renameSync(tmp.path);
+            }
             if (backedUp && backup.existsSync()) {
               backup.renameSync(dest);
-            } else if (destFile.existsSync()) {
-              destFile.renameSync(tmp.path);
             }
           } on FileSystemException catch (e) {
             AppLogger.instance.warn(
@@ -234,12 +236,15 @@ Future<int> fetchThumbnailOnce({
 }
 
 /// Whether [fileId] carries the custom-thumbnail lock in [db].
-bool customThumbLocked(Database db, String fileId) {
-  final row = withSqliteBusyRetry(
-    () => db.select(
-      'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
-      [fileId],
-    ),
+bool customThumbLocked(Database db, String fileId) =>
+    withSqliteBusyRetry(() => _isCustomThumbLocked(db, fileId));
+
+/// Unlocked variant of [customThumbLocked] for use inside an active
+/// transaction / outer [withSqliteBusyRetry] boundary.
+bool _isCustomThumbLocked(Database db, String fileId) {
+  final row = db.select(
+    'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
+    [fileId],
   ).firstOrNull;
   return ((row?['is_custom_thumb'] as int?) ?? 0) != 0;
 }
@@ -247,7 +252,7 @@ bool customThumbLocked(Database db, String fileId) {
 /// Inside a write transaction: whether a download may replace [fileId]'s
 /// JPEG. A lock whose file is gone is released first.
 bool mayReplaceThumbnail(Database db, String thumbsDirPath, String fileId) =>
-    !customThumbLocked(db, fileId) ||
+    !_isCustomThumbLocked(db, fileId) ||
     releaseLostCustomThumbs(db, thumbsDirPath, [fileId]) > 0;
 
 /// Drops the custom-thumbnail lock of each of [fileIds] whose `<id>.jpg` is
@@ -262,6 +267,7 @@ int releaseLostCustomThumbs(
   var released = 0;
   for (final id in fileIds) {
     if (!isValidDriveId(id)) continue;
+    if (!_isCustomThumbLocked(db, id)) continue;
     final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
     if (thumb.existsSync() && thumb.lengthSync() > 200) continue;
     db.execute(
@@ -377,14 +383,25 @@ class ThumbnailRunner implements TaskRunner {
 
   /// Returns whether [fileId] is waiting out a missing-link cooldown.
   ///
-  /// Clears expired entries when checked.
+  /// Keeps expired entries so progressive backoff continues on the next miss.
   bool isLinkCheckCoolingDown(String fileId) {
     final entry = _nextLinkCheck[fileId];
     if (entry == null) return false;
-    if (DateTime.now().isBefore(entry.$1)) return true;
-    _nextLinkCheck.remove(fileId);
-    return false;
+    return DateTime.now().isBefore(entry.$1);
   }
+
+  @visibleForTesting
+  void expireLinkCheckForTest(String fileId) {
+    final entry = _nextLinkCheck[fileId];
+    if (entry == null) return;
+    _nextLinkCheck[fileId] = (
+      DateTime.now().subtract(const Duration(seconds: 1)),
+      entry.$2,
+    );
+  }
+
+  @visibleForTesting
+  DateTime? nextLinkCheckAtForTest(String fileId) => _nextLinkCheck[fileId]?.$1;
 
   @override
   String get kind => thumbnailKind;

@@ -1022,7 +1022,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
     try {
       try {
-        await loadBackendSettings();
+        await loadBackendSettings(refreshRemount: false);
         await libraryService.initialize();
         await _loadTabsSession();
         await _loadUiPreferences();
@@ -1041,19 +1041,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       await Future.wait<void>(<Future<void>>[
         refreshFolderTree(),
         refreshStats(),
-        refreshMountStatus(),
-        refreshDriveQuota(),
         loadRecentSearches(),
         refreshTags(),
         refreshSmartFolders(),
         browser.requery(),
         taskCentre.restore(),
       ]);
-      // The grid is ready; unfinished ops from the last run still go to
-      // Drive before the first sync (recovery may wait on the network).
+      // The grid is ready; fire mount/quota/remount checks asynchronously so
+      // slow filesystem or network probes never hold back startup readiness.
       _isInitializing = false;
       if (!startupReady.isCompleted) startupReady.complete();
       _notify();
+      if (!_disposed) {
+        unawaited(refreshMountStatus());
+        unawaited(refreshDriveQuota());
+        unawaited(_refreshDeployedNeedsRemount());
+      }
       await _recoverOps();
 
       if (!_disposed &&
@@ -2153,8 +2156,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _allowsBackendIdentity(RcloneBackendSettings next) {
     if (_files == null) return true;
-    return next.remoteName.trim() == _backendSettings.remoteName.trim() &&
-        next.rcloneConfigPath == _backendSettings.rcloneConfigPath;
+    if (next.remoteName.trim() != _backendSettings.remoteName.trim()) {
+      return false;
+    }
+    final nextRaw = next.rcloneConfigPath.trim();
+    final curRaw = _backendSettings.rcloneConfigPath.trim();
+    if (nextRaw == curRaw) return true;
+    if (nextRaw.isEmpty || curRaw.isEmpty) return false;
+    final home = requireHomeDir();
+    return RcloneBackendSettings.expandHome(nextRaw, home) ==
+        RcloneBackendSettings.expandHome(curRaw, home);
   }
 
   void _reportBackendIdentityChange() {
@@ -2165,7 +2176,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-  Future<void> loadBackendSettings() async {
+  Future<void> loadBackendSettings({bool refreshRemount = true}) async {
     final token = ++_settingsToken;
     try {
       final loaded = await mountController.loadSettings();
@@ -2181,7 +2192,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } catch (e) {
       AppLogger.instance.warn('GalleryController', 'Load settings failed', e);
     }
-    await _refreshDeployedNeedsRemount();
+    if (refreshRemount) {
+      await _refreshDeployedNeedsRemount();
+    }
   }
 
   /// [remountCheck] for [next]; true (say Remount) when it fails.
@@ -3845,6 +3858,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       // only when the controller is about to restart it, at its own decision.
       final paused = <int>[];
       try {
+        if (mountController is MacosMountController) {
+          final mountDirError = await RcloneBackendSettings.mountDirErrorAsync(
+            settings.mountDir,
+            requireHomeDir(),
+          );
+          if (_disposed) return null;
+          if (mountDirError != null) {
+            showToast(mountDirError, isError: true);
+            return null;
+          }
+        }
         final result = await mountController.applySettingsAndRemount(
           settings,
           beforeRemount: () => _pauseAndAwaitStop(paused),

@@ -142,7 +142,7 @@ token = {"refresh_token":"1//rt"}
     },
   );
 
-  test('mountDirError resolves symlinks and non-existent children under symlinked parents', () {
+  test('mountDirErrorAsync resolves symlinks and non-existent children under symlinked parents', () async {
     final tmp = Directory.systemTemp.createTempSync('sec_mount_alias');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final home = Directory('${tmp.path}/home')..createSync();
@@ -157,33 +157,42 @@ token = {"refresh_token":"1//rt"}
       ..createSync('/Library');
 
     expect(
-      RcloneBackendSettings.mountDirError(safeDir.path, home.path),
+      await RcloneBackendSettings.mountDirErrorAsync(safeDir.path, home.path),
       isNull,
     );
     expect(
-      RcloneBackendSettings.mountDirError('${home.path}/NewMount', home.path),
+      await RcloneBackendSettings.mountDirErrorAsync(
+        '${home.path}/NewMount',
+        home.path,
+      ),
       isNull,
     );
     expect(
-      RcloneBackendSettings.mountDirError(aliasToLibrary.path, home.path),
+      await RcloneBackendSettings.mountDirErrorAsync(
+        aliasToLibrary.path,
+        home.path,
+      ),
       isNotNull,
     );
     expect(
-      RcloneBackendSettings.mountDirError(
+      await RcloneBackendSettings.mountDirErrorAsync(
         '${aliasToLibrary.path}/NonExistentSubdir',
         home.path,
       ),
       isNotNull,
     );
     expect(
-      RcloneBackendSettings.mountDirError(
+      await RcloneBackendSettings.mountDirErrorAsync(
         danglingAliasToLibrary.path,
         home.path,
       ),
       isNotNull,
     );
     expect(
-      RcloneBackendSettings.mountDirError(aliasToRootLibrary.path, home.path),
+      await RcloneBackendSettings.mountDirErrorAsync(
+        aliasToRootLibrary.path,
+        home.path,
+      ),
       isNotNull,
     );
   });

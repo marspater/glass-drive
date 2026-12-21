@@ -265,14 +265,38 @@ class TaskCentre extends ChangeNotifier {
   }
 
   /// Requeues a failed (or paused) task with a fresh attempt budget.
-  void retry(int id) {
+  ///
+  /// Returns `true` when the task was actually requeued.
+  bool retry(int id) {
     final t = _all[id];
-    if (t == null || _runs.containsKey(id)) return;
-    if (t.state != TaskState.failed && t.state != TaskState.paused) return;
+    if (t == null || _runs.containsKey(id)) return false;
+    if (t.state != TaskState.failed && t.state != TaskState.paused) {
+      return false;
+    }
     final other = _byKey[t.key];
-    if (other != null && other != t) return; // newer task owns the key
+    if (other != null && other != t) return false; // newer task owns the key
     _byKey[t.key] = t;
     _requeue(t);
+    return true;
+  }
+
+  /// Returns persisted failed tasks of [kind] not currently tracked in memory.
+  List<TaskRecord> persistedFailed({String? kind, int limit = 200}) {
+    final store = _store;
+    if (store == null) return const <TaskRecord>[];
+    return [
+      for (final t in store.loadFailed(kind: kind, limit: limit))
+        if (!_all.containsKey(t.id)) t,
+    ];
+  }
+
+  /// Tracks a persisted failed task in memory so recovery can retry, resolve,
+  /// or mark it non-retryable.
+  void adoptFailed(TaskRecord t) {
+    if (t.state != TaskState.failed || _all.containsKey(t.id)) return;
+    _all[t.id] = t;
+    _liveCache = null;
+    _seq[t.id] = _nextSeq++;
   }
 
   /// Marks a failed task as resolved (`done`).
@@ -310,8 +334,8 @@ class TaskCentre extends ChangeNotifier {
 
   /// Requeues every retryable failed task matching [where].
   ///
-  /// Returns the number of tasks requeued. When [where] is `null`, every
-  /// retryable failed task with no active run is requeued.
+  /// Returns the number of tasks actually requeued. When [where] is `null`,
+  /// every retryable failed task with no active run is attempted.
   int retryAllRetryable({bool Function(TaskRecord t)? where}) {
     final targets = [
       for (final t in _all.values)
@@ -322,12 +346,13 @@ class TaskCentre extends ChangeNotifier {
           t.id,
     ];
     if (targets.isEmpty) return 0;
+    var requeued = 0;
     batch(() {
       for (final id in targets) {
-        retry(id);
+        if (retry(id)) requeued++;
       }
     });
-    return targets.length;
+    return requeued;
   }
 
   /// Holds new Transfer, Metadata and Maintenance starts. Interactive work

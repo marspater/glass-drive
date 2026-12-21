@@ -183,7 +183,8 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
     expect(opts, isNot(contains('nolocks')));
     expect(script, contains('--nfs-cache-type disk'));
     expect(script, contains('--nfs-cache-dir "\${NFS_CACHE_DIR}"'));
-    expect(script, contains('for _ in {1..10}; do'));
+    expect(script, contains('for _ in {1..5}; do'));
+    expect(script, contains('kill -KILL "\${RCLONE_PID}"'));
   });
 
   test(
@@ -818,4 +819,32 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
     save(b);
     expect(await c.ensureMounted(), isFalse);
   });
+
+  test(
+    'listRemotes expands ~/ and skips spawning rclone if config is missing',
+    () async {
+      final sentinel = File('${home.path}/spawned');
+      final fakeBin = File('${home.path}/fake-rclone')
+        ..writeAsStringSync(
+          '#!/bin/sh\ntouch "${sentinel.path}"\necho "bad:"\n',
+        );
+      await Process.run('/bin/chmod', ['0755', fakeBin.path]);
+
+      final missing = await ctl.listRemotes(
+        rcloneBinaryPath: fakeBin.path,
+        rcloneConfigPath: '~/missing.conf',
+      );
+      expect(missing, ['gdrive']);
+      expect(sentinel.existsSync(), isFalse);
+
+      File('${home.path}/custom.conf')
+          .writeAsStringSync('[work]\ntype = drive\n');
+      final found = await ctl.listRemotes(
+        rcloneBinaryPath: fakeBin.path,
+        rcloneConfigPath: '~/custom.conf',
+      );
+      expect(found, ['work']);
+      expect(sentinel.existsSync(), isFalse);
+    },
+  );
 }

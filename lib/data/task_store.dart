@@ -45,10 +45,62 @@ class TaskStore {
     ),
   );
 
+  /// Updates [t] only if the stored row is still in [t.state] (a terminal
+  /// state) and no newer than [t.updatedAt]. Prevents a delayed settled-task
+  /// cleanup from overwriting a newer retry or state update.
+  bool updateIfSettledNotNewer(TaskRecord t) => updateSettledSnapshot(
+    id: t.id,
+    state: t.state,
+    progress: t.progress,
+    payload: _payload(t),
+    updatedAtMs: t.updatedAt?.millisecondsSinceEpoch,
+  );
+
+  /// Updates a terminal task snapshot only if the stored row is still in a
+  /// terminal state matching [state] and no newer than [updatedAtMs].
+  bool updateSettledSnapshot({
+    required int id,
+    required TaskState state,
+    required double? progress,
+    required String payload,
+    required int? updatedAtMs,
+  }) {
+    if (!state.isTerminal) return false;
+    return withSqliteBusyRetry(() {
+      _db.execute(
+        'UPDATE tasks SET state = ?, progress = ?, payload = ?, updated_at = ? '
+        'WHERE id = ? AND state IN $_terminal AND state = ? '
+        'AND (updated_at IS NULL OR (? IS NOT NULL AND updated_at <= ?))',
+        [
+          state.name,
+          progress,
+          payload,
+          updatedAtMs,
+          id,
+          state.name,
+          updatedAtMs,
+          updatedAtMs,
+        ],
+      );
+      return _db.updatedRows > 0;
+    });
+  }
+
+  /// Encodes the JSON payload stored in `tasks.payload` for [t].
+  static String encodePayload(TaskRecord t) => _payload(t);
+
   /// Non-terminal rows, oldest first.
   List<TaskRecord> loadLive() => _load(
     'SELECT * FROM tasks WHERE state NOT IN $_terminal ORDER BY id',
     const [],
+  );
+
+  /// Failed rows of [kind] (all kinds when null), newest first.
+  List<TaskRecord> loadFailed({String? kind, int limit = 200}) => _load(
+    "SELECT * FROM tasks WHERE state = 'failed'"
+    "${kind == null ? '' : ' AND kind = ?'} "
+    'ORDER BY COALESCE(updated_at, created_at) DESC, id DESC LIMIT ?',
+    [?kind, limit],
   );
 
   /// Terminal rows, newest first.

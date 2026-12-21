@@ -1,3 +1,4 @@
+import 'dart:async' show TimeoutException;
 import 'dart:convert' show jsonEncode, utf8;
 import 'dart:io'
     show
@@ -8,6 +9,7 @@ import 'dart:io'
         FileSystemException,
         Link,
         Platform;
+import 'dart:isolate' show Isolate;
 import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
@@ -1565,14 +1567,17 @@ class RcloneBackendSettings {
     '/System',
   ];
 
-  /// Resolves symlinks on [path] and its existing ancestors, including dangling
-  /// symlinks whose targets do not yet exist.
-  static String _resolveSymlinksBestEffort(String path, {int depth = 0}) {
+  /// Resolves symlinks on [path] and its existing ancestors asynchronously,
+  /// including dangling symlinks whose targets do not yet exist.
+  static Future<String> _resolveSymlinksBestEffortAsync(
+    String path, {
+    int depth = 0,
+  }) async {
     if (depth > 16) return p.normalize(path);
     var current = p.normalize(path);
     final tail = <String>[];
     while (true) {
-      final type = FileSystemEntity.typeSync(current, followLinks: false);
+      final type = await FileSystemEntity.type(current, followLinks: false);
       if (type == FileSystemEntityType.notFound) {
         final parent = p.dirname(current);
         if (parent == current) break;
@@ -1582,11 +1587,11 @@ class RcloneBackendSettings {
       }
       if (type == FileSystemEntityType.link) {
         try {
-          final target = Link(current).targetSync();
+          final target = await Link(current).target();
           final next = p.isAbsolute(target)
               ? target
               : p.join(p.dirname(current), target);
-          final resolvedTarget = _resolveSymlinksBestEffort(
+          final resolvedTarget = await _resolveSymlinksBestEffortAsync(
             next,
             depth: depth + 1,
           );
@@ -1598,11 +1603,11 @@ class RcloneBackendSettings {
         }
       }
       try {
-        final resolved = Directory(current).resolveSymbolicLinksSync();
+        final resolved = await Directory(current).resolveSymbolicLinks();
         return p.normalize(p.joinAll(<String>[resolved, ...tail.reversed]));
       } on FileSystemException {
         try {
-          final resolved = File(current).resolveSymbolicLinksSync();
+          final resolved = await File(current).resolveSymbolicLinks();
           return p.normalize(p.joinAll(<String>[resolved, ...tail.reversed]));
         } on FileSystemException {
           break;
@@ -1612,53 +1617,89 @@ class RcloneBackendSettings {
     return p.normalize(path);
   }
 
-  /// Why [mountDir] must not be mounted over, or null when it is safe.
+  static String? _checkMountDirPair(
+    String rawMount,
+    String rawHome, {
+    required String expandedMount,
+    required bool resolved,
+  }) {
+    // Lowercased: the Mac volume is case-insensitive.
+    final m = rawMount.toLowerCase();
+    final home = rawHome.toLowerCase();
+    bool atOrUnder(String root) =>
+        m == root.toLowerCase() || p.isWithin(root.toLowerCase(), m);
+
+    if (m.contains('drivegallery')) {
+      return 'Mount folder cannot reference DriveGallery.';
+    }
+    if (m == home || p.isWithin(m, home)) {
+      return 'Mount folder cannot be your home folder or a folder that contains it.';
+    }
+    if (atOrUnder(p.join(home, 'Library'))) {
+      return 'Mount folder cannot be inside ~/Library or a system folder.';
+    }
+    for (final root in _systemRoots) {
+      final r = root.toLowerCase();
+      if (m == r || p.isWithin(r, m)) {
+        // Allow macOS per-user temp directories (/var/folders/... which
+        // resolve to /private/var/folders/...) when homeDir is inside them
+        // or when the input path itself was already under /var/folders/.
+        if (resolved &&
+            (p.isWithin('/private/var/folders', m) &&
+                    p.isWithin('/var/folders', expandedMount.toLowerCase()) ||
+                (p.isWithin(home, m) && p.isWithin(r, home)))) {
+          continue;
+        }
+        return 'Mount folder cannot be inside ~/Library or a system folder.';
+      }
+    }
+    return null;
+  }
+
+  /// Pure lexical check for why [mountDir] must not be mounted over, or null
+  /// when the path syntax is safe. Does not touch the filesystem; use
+  /// [mountDirErrorAsync] before actually mounting to resolve symlinks.
   static String? mountDirError(String mountDir, String homeDir) {
     final expandedMount = expandHome(mountDir, homeDir);
     if (!p.isAbsolute(expandedMount)) {
       return 'Mount folder must be an absolute path (or start with ~/).';
     }
     final normHome = p.normalize(homeDir);
-    final resolvedMount = _resolveSymlinksBestEffort(expandedMount);
-    final resolvedHome = _resolveSymlinksBestEffort(normHome);
+    return _checkMountDirPair(
+      expandedMount,
+      normHome,
+      expandedMount: expandedMount,
+      resolved: false,
+    );
+  }
 
-    String? checkPair(
-      String rawMount,
-      String rawHome, {
-      required bool resolved,
-    }) {
-      // Lowercased: the Mac volume is case-insensitive.
-      final m = rawMount.toLowerCase();
-      final home = rawHome.toLowerCase();
-      bool atOrUnder(String root) =>
-          m == root.toLowerCase() || p.isWithin(root.toLowerCase(), m);
+  /// Checks both lexical rules ([mountDirError]) and symlink resolution off
+  /// the UI isolate so hung network mounts cannot freeze frames.
+  static Future<String?> mountDirErrorAsync(
+    String mountDir,
+    String homeDir,
+  ) async {
+    final lexicalErr = mountDirError(mountDir, homeDir);
+    if (lexicalErr != null) return lexicalErr;
 
-      if (m == home || p.isWithin(m, home)) {
-        return 'Mount folder cannot be your home folder or a folder that contains it.';
-      }
-      if (atOrUnder(p.join(home, 'Library'))) {
-        return 'Mount folder cannot be inside ~/Library or a system folder.';
-      }
-      for (final root in _systemRoots) {
-        final r = root.toLowerCase();
-        if (m == r || p.isWithin(r, m)) {
-          // Allow macOS per-user temp directories (/var/folders/... which
-          // resolve to /private/var/folders/...) when homeDir is inside them
-          // or when the input path itself was already under /var/folders/.
-          if (resolved &&
-              (p.isWithin('/private/var/folders', m) &&
-                      expandedMount.toLowerCase().startsWith('/var/folders/') ||
-                  (p.isWithin(home, m) && p.isWithin(r, home)))) {
-            continue;
-          }
-          return 'Mount folder cannot be inside ~/Library or a system folder.';
-        }
-      }
-      return null;
+    final expandedMount = expandHome(mountDir, homeDir);
+    final normHome = p.normalize(homeDir);
+    final (String resolvedMount, String resolvedHome) resolved;
+    try {
+      resolved = await Isolate.run(() async {
+        final mount = await _resolveSymlinksBestEffortAsync(expandedMount);
+        final home = await _resolveSymlinksBestEffortAsync(normHome);
+        return (mount, home);
+      }).timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      return 'Could not verify mount folder (filesystem did not respond in time).';
     }
-
-    return checkPair(expandedMount, normHome, resolved: false) ??
-        checkPair(resolvedMount, resolvedHome, resolved: true);
+    return _checkMountDirPair(
+      resolved.$1,
+      resolved.$2,
+      expandedMount: expandedMount,
+      resolved: true,
+    );
   }
 
   /// [rcSocketPath] is checked only when [enableRc] is set and it is given.

@@ -690,6 +690,7 @@ class UploadService {
         for (final t in _tasks.live)
           if (t.kind == TransferRunner.uploadKind &&
               !t.state.isTerminal &&
+              t.args['moveSource'] == true &&
               t.args['destFolderId'] == destFolderId &&
               t.args['src'] is String)
             t.args['src']! as String,
@@ -1861,17 +1862,26 @@ class UploadService {
     [a['destFolderId'], a['name'], a['destFolderId'], a['name']],
   ).isNotEmpty;
 
-  /// Reconciles failed upload tasks against local disk and the Drive index.
+  /// Reconciles failed upload tasks against local disk and saved checkpoints.
   ///
-  /// - Missing-source uploads already confirmed on Drive (matching destination
-  ///   folder, size, and remote name or original local basename) are resolved
-  ///   as `done`.
+  /// - Includes persisted recoverable failed uploads from previous sessions.
+  /// - Missing-source uploads with a verified completion checkpoint are
+  ///   resolved as `done`.
   /// - Missing-source uploads whose local file reappeared are requeued.
-  /// - Missing-source or already-exists failures that still cannot proceed are
-  ///   marked non-retryable so the UI does not offer a dead Retry button.
+  /// - Unverified missing-source or already-exists failures that still cannot
+  ///   proceed are marked non-retryable so the UI does not offer a dead Retry
+  ///   button.
   Future<({int resolved, int requeued, int markedNonRetryable})>
   reconcileFailedUploads() async {
     if (_disposed) return (resolved: 0, requeued: 0, markedNonRetryable: 0);
+    for (final t in _tasks.persistedFailed(kind: TransferRunner.uploadKind)) {
+      final err = t.error ?? '';
+      if (t.canRetry &&
+          (err.contains('no longer exists on this Mac') ||
+              err.contains('already exists in the destination folder'))) {
+        _tasks.adoptFailed(t);
+      }
+    }
     final failed = [
       for (final t in _tasks.live)
         if (t.kind == TransferRunner.uploadKind && t.state == TaskState.failed)
@@ -1895,6 +1905,7 @@ class UploadService {
     var markedNonRetryable = 0;
     _tasks.batch(() {
       for (final t in failed) {
+        if (t.state != TaskState.failed) continue;
         final src = t.args['src'];
         final name = t.args['name'];
         final destId = t.args['destFolderId'];
@@ -1913,21 +1924,13 @@ class UploadService {
 
         if (isMissingLocal) {
           if (existsLocally) {
-            _tasks.retry(t.id);
-            requeued++;
+            if (_tasks.retry(t.id)) requeued++;
             continue;
           }
-          final size = t.args['size'];
           final localBasename = p.basename(src);
-          final confirmedOnDrive =
-              (t.args['moveSource'] == true && t.resume['verified'] == true) ||
-              _isUploadConfirmedInIndex(
-                destFolderId: destId,
-                remoteName: name,
-                localBasename: localBasename,
-                expectedSize: size is int ? size : 0,
-              );
-          if (confirmedOnDrive) {
+          final verifiedCheckpoint =
+              t.args['moveSource'] == true && t.resume['verified'] == true;
+          if (verifiedCheckpoint) {
             if (_tasks.resolveFailed(t.id)) resolved++;
           } else {
             final normalizedErr =
@@ -1956,34 +1959,14 @@ class UploadService {
   }
 
   static Future<Map<String, bool>> _checkPathsExistAsync(List<String> paths) =>
-      Isolate.run(() => _checkPathsExist(paths));
-
-  static Map<String, bool> _checkPathsExist(List<String> paths) {
-    final out = <String, bool>{};
-    for (final path in paths) {
-      out[path] =
-          FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
-    }
-    return out;
-  }
-
-  bool _isUploadConfirmedInIndex({
-    required String destFolderId,
-    required String remoteName,
-    required String localBasename,
-    required int expectedSize,
-  }) {
-    if (expectedSize <= 0) return false;
-    return withSqliteBusyRetry(
-      () => _db.select(
-        'SELECT 1 FROM files '
-        'WHERE trashed = 0 AND parent_id = ? '
-        'AND (lower(name) = lower(?) OR lower(name) = lower(?)) '
-        'AND size = ? LIMIT 1',
-        [destFolderId, remoteName, localBasename, expectedSize],
-      ),
-    ).isNotEmpty;
-  }
+      Isolate.run(() {
+        final existsMap = <String, bool>{};
+        for (final path in paths) {
+          existsMap[path] =
+              FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
+        }
+        return existsMap;
+      });
 
   void _onTasks() {
     for (final t in _tasks.live) {
@@ -2080,7 +2063,7 @@ class UploadService {
 
   void _persistSettledTask(TaskRecord t) {
     try {
-      TaskStore(_db).update(t);
+      TaskStore(_db).updateIfSettledNotNewer(t);
     } on SqliteException catch (e) {
       AppLogger.instance.warn(
         'UploadService',
@@ -2091,11 +2074,23 @@ class UploadService {
   }
 
   Future<void> _persistSettledTaskOffUi(String path, TaskRecord t) async {
+    final id = t.id;
+    final state = t.state;
+    final progress = t.progress;
+    final payload = TaskStore.encodePayload(t);
+    final updatedAtMs = t.updatedAt?.millisecondsSinceEpoch;
+    if (!state.isTerminal) return;
     try {
       await Isolate.run(() {
         final db = openLibraryDatabase(path);
         try {
-          TaskStore(db).update(t);
+          TaskStore(db).updateSettledSnapshot(
+            id: id,
+            state: state,
+            progress: progress,
+            payload: payload,
+            updatedAtMs: updatedAtMs,
+          );
         } finally {
           db.close();
         }
@@ -2103,7 +2098,7 @@ class UploadService {
     } on Object catch (e) {
       AppLogger.instance.warn(
         'UploadService',
-        'Could not clear replacement args for task ${t.id}',
+        'Could not clear replacement args for task $id',
         e,
       );
     }

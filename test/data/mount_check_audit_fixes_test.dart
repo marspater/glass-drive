@@ -144,13 +144,16 @@ void main() {
       expect(calls.last, isTrue);
 
       tasks.pauseQueue();
-      expect(calls.last, isFalse);
+      expect(calls.last, isTrue); // t1 is still running
       tasks.resumeQueue();
       expect(calls.last, isTrue);
 
       expect(tasks.pause(t2.id), isTrue);
       expect(t2.state, TaskState.paused);
       expect(calls.last, isTrue); // t1 is still active
+      final callsBeforeNoop = calls.length;
+      active.value = true;
+      expect(calls.length, callsBeforeNoop); // unchanged active state deduped
 
       unwireWork();
       expect(calls.last, isFalse);

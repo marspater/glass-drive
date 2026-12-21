@@ -40,14 +40,21 @@ final class DriveGlassSurfaceFactory: NSObject, FlutterPlatformViewFactory {
       root.wantsLayer = true
       root.autoresizesSubviews = true
       if clampedRadius > 0 {
-        root.layer?.cornerRadius = clampedRadius
-        root.layer?.masksToBounds = true
-        if #available(macOS 10.15, *) {
-          root.layer?.cornerCurve = .continuous
+        if #unavailable(macOS 26.0) {
+          root.layer?.cornerRadius = clampedRadius
+          root.layer?.masksToBounds = true
+          if #available(macOS 10.15, *) {
+            root.layer?.cornerCurve = .continuous
+          }
         }
       }
-      if let brightness {
-        root.appearance = NSAppearance(named: brightness == "light" ? .aqua : .darkAqua)
+      switch brightness {
+      case "light":
+        root.appearance = NSAppearance(named: .aqua)
+      case "dark":
+        root.appearance = NSAppearance(named: .darkAqua)
+      default:
+        break
       }
 
       if #available(macOS 26.0, *) {

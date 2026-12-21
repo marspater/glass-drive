@@ -48,26 +48,59 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    if !flag { mainFlutterWindow?.makeKeyAndOrderFront(nil) }
+    if !flag, let window = mainFlutterWindow {
+      if window.isMiniaturized {
+        window.deminiaturize(nil)
+      }
+      window.makeKeyAndOrderFront(nil)
+    }
     return true
   }
 
+  @MainActor private var isStoppingBackend = false
+
   // The rclone backend lives only as long as the app: unload its LaunchAgent on
   // quit; the mount script's trap unmounts, and unfinished uploads stay cached.
-  override func applicationWillTerminate(_ notification: Notification) {
+  override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     // A dev build may leave the mount active for the next production run.
     // A process without ownership must never stop another process's mount.
-    guard Self.backendLockFD >= 0 else { return }
-    if Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true { return }
-    let task = Process()
-    task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-    task.arguments = ["bootout", "gui/\(getuid())/com.marspater.rclone-gdrive"]
-    do {
-      try task.run()
-      task.waitUntilExit()
-    } catch {
-      NSLog("Could not stop Glass Drive backend: %@", String(describing: error))
+    guard Self.backendLockFD >= 0,
+          Bundle.main.bundleIdentifier?.hasSuffix(".dev") != true
+    else {
+      return .terminateNow
     }
+    guard !isStoppingBackend else {
+      return .terminateLater
+    }
+    isStoppingBackend = true
+
+    let uid = getuid()
+    DispatchQueue.global(qos: .userInitiated).async {
+      let task = Process()
+      task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+      task.arguments = ["bootout", "gui/\(uid)/com.marspater.rclone-gdrive"]
+      let done = DispatchSemaphore(value: 0)
+      task.terminationHandler = { _ in done.signal() }
+      do {
+        try task.run()
+        if done.wait(timeout: .now() + 3.0) == .timedOut {
+          NSLog("Timed out stopping Glass Drive backend; continuing termination")
+          if task.isRunning {
+            task.terminate()
+          }
+        }
+      } catch {
+        NSLog("Could not stop Glass Drive backend: %@", String(describing: error))
+      }
+      DispatchQueue.main.async {
+        NSApp.reply(toApplicationShouldTerminate: true)
+      }
+    }
+    return .terminateLater
+  }
+
+  override func applicationWillTerminate(_ notification: Notification) {
+    (mainFlutterWindow as? MainFlutterWindow)?.prepareForTermination()
   }
 
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {

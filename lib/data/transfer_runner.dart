@@ -540,21 +540,9 @@ class TransferRunner implements TaskRunner {
         );
       }
     }
-    if (FileSystemEntity.typeSync(src) == FileSystemEntityType.notFound) {
+    if (await FileSystemEntity.type(src) == FileSystemEntityType.notFound) {
       // A move verified and trashed just before the app (and rclone) quit.
       if (a['moveSource'] == true && t.resume['verified'] == true) return;
-      // Another upload (or an earlier run) may have already landed the exact
-      // same file on Drive and moved the local source to Trash.
-      if (await _orStop(
-        t,
-        _alreadyOnDrive(client, dstFs, name, src, a['size']),
-      )) {
-        AppLogger.instance.info(
-          'TransferRunner',
-          'Auto-resolved missing-source upload "$name": matching file already on Drive',
-        );
-        return;
-      }
       final localName = p.basename(src);
       throw TaskError(
         '"$localName" no longer exists on this Mac',
@@ -619,7 +607,7 @@ class TransferRunner implements TaskRunner {
     // Verified and trashed by a run the app quit after: already finished.
     if (move &&
         t.resume['verified'] == true &&
-        FileSystemEntity.typeSync(src) == FileSystemEntityType.notFound) {
+        await FileSystemEntity.type(src) == FileSystemEntityType.notFound) {
       return;
     }
     // Abandoned on Cancel: a late answer then never reaches the trash below.
@@ -747,33 +735,6 @@ class TransferRunner implements TaskRunner {
       '"$name" already exists in the destination folder',
       canRetry: false,
     );
-  }
-
-  /// True when Drive already holds a file matching [expectedSize] under [name]
-  /// or under the original local basename of [src] (for renamed duplicates).
-  Future<bool> _alreadyOnDrive(
-    RcloneRcClient client,
-    String dstFs,
-    String name,
-    String src,
-    Object? expectedSize,
-  ) async {
-    if (expectedSize is! int || expectedSize <= 0) return false;
-    final localBasename = p.basename(src);
-    final candidates = <String>[
-      name,
-      if (localBasename.toLowerCase() != name.toLowerCase()) localBasename,
-    ];
-    for (final candidate in candidates) {
-      try {
-        final st = await _stat(client, dstFs, candidate);
-        final item = st['item'];
-        if (item is Map && item['Size'] == expectedSize) return true;
-      } on RcException {
-        return false;
-      }
-    }
-    return false;
   }
 
   Future<void> _checkFolderUploaded(RcloneRcClient client, TaskRecord t) async {

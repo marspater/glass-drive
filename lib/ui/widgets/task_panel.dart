@@ -53,6 +53,7 @@ class TaskPanel extends StatefulWidget {
 }
 
 class _TaskPanelState extends State<TaskPanel> {
+  int _historyLoadSeq = 0;
   List<TaskRecord> _history = const <TaskRecord>[];
   String _signature = '';
   bool _isFixing = false;
@@ -70,6 +71,20 @@ class _TaskPanelState extends State<TaskPanel> {
     _centre.addListener(_onCentreChanged);
     widget.controller.app.toasts.addListener(_onIssuesChanged);
     unawaited(_loadHistory());
+  }
+
+  @override
+  void didUpdateWidget(covariant TaskPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.app.toasts.removeListener(_onIssuesChanged);
+      oldWidget.controller.taskCentre.removeListener(_onCentreChanged);
+      _lastQueuePaused = _centre.queuePaused;
+      _lastOffline = _centre.offline;
+      _centre.addListener(_onCentreChanged);
+      widget.controller.app.toasts.addListener(_onIssuesChanged);
+      unawaited(_loadHistory());
+    }
   }
 
   @override
@@ -117,9 +132,12 @@ class _TaskPanelState extends State<TaskPanel> {
   }
 
   Future<void> _loadHistory() async {
+    final seq = ++_historyLoadSeq;
     _signature = _liveSignature();
     final rows = await _centre.history();
-    if (mounted) setState(() => _history = rows);
+    if (mounted && seq == _historyLoadSeq) {
+      setState(() => _history = rows);
+    }
   }
 
   /// Clears everything over or waiting on the user (all of it, not only the
@@ -216,7 +234,7 @@ class _TaskPanelState extends State<TaskPanel> {
             palette: palette,
           );
     final hasFixableTasks = attention.any(
-      (t) => t.canRetry || t.kind == TransferRunner.uploadKind,
+      (t) => t.state == TaskState.failed && t.canRetry,
     );
     final showPauseAll =
         running.isNotEmpty ||
@@ -240,26 +258,31 @@ class _TaskPanelState extends State<TaskPanel> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (_statusAnnouncement.isNotEmpty)
-                Semantics(
-                  key: const Key('task_panel_live_announcement'),
-                  container: true,
-                  liveRegion: true,
-                  label: _statusAnnouncement,
-                  child: const SizedBox.shrink(),
-                ),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 spacing: GlassSpace.xs,
                 runSpacing: GlassSpace.xs,
                 children: <Widget>[
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      'Tasks',
-                      style: GlassText.title(color: palette.textPrimary),
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          'Tasks',
+                          style: GlassText.title(color: palette.textPrimary),
+                        ),
+                      ),
+                      if (_statusAnnouncement.isNotEmpty)
+                        Semantics(
+                          key: const Key('task_panel_live_announcement'),
+                          container: true,
+                          liveRegion: true,
+                          label: _statusAnnouncement,
+                          child: const SizedBox(width: 1, height: 1),
+                        ),
+                    ],
                   ),
                   Wrap(
                     crossAxisAlignment: WrapCrossAlignment.center,
@@ -276,8 +299,8 @@ class _TaskPanelState extends State<TaskPanel> {
                               ? 'Resume all'
                               : 'Pause all',
                           semanticHint: _centre.queuePaused
-                              ? 'Resumes paused transfers and thumbnail work'
-                              : 'Pauses active and queued transfers and thumbnail work',
+                              ? 'Releases held queued transfers and thumbnail work'
+                              : 'Holds queued transfers and thumbnail work; running tasks finish',
                           onTap: _centre.queuePaused
                               ? _centre.resumeQueue
                               : _centre.pauseQueue,
@@ -560,17 +583,25 @@ class _TaskPanelState extends State<TaskPanel> {
             onTap: () => isPaused ? _centre.resume(t.id) : _centre.retry(t.id),
           )
         else if (isPaused)
-          _IconAction(
+          GlassPill(
             key: Key('task_primary_action_${t.id}'),
             icon: Icons.play_arrow_rounded,
+            chip: true,
+            borderless: true,
+            action: true,
+            minHitTarget: GlassControl.minExpandedHitTarget,
             tooltip: 'Resume',
             semanticLabel: 'Resume $title',
             onTap: () => _centre.resume(t.id),
           )
         else if (t.state == TaskState.queued || t.state == TaskState.retrying)
-          _IconAction(
+          GlassPill(
             key: Key('task_primary_action_${t.id}'),
             icon: Icons.pause_rounded,
+            chip: true,
+            borderless: true,
+            action: true,
+            minHitTarget: GlassControl.minExpandedHitTarget,
             tooltip: 'Pause',
             semanticLabel: 'Pause $title',
             onTap: () => _centre.pause(t.id),

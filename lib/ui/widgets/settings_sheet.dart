@@ -44,6 +44,46 @@ class SettingsSheet extends StatefulWidget {
   State<SettingsSheet> createState() => SettingsSheetState();
 }
 
+typedef _MountSnapshot = ({
+  bool mounted,
+  String mountDir,
+  String mountHost,
+  int vfsCacheBytes,
+  String vfsCachePolicy,
+  bool launchAgentLoaded,
+  String? error,
+  int freeDiskBytes,
+  bool rcloneBinaryExists,
+  bool rcloneConfigExists,
+});
+
+typedef _StatsSnapshot = ({
+  int totalVideos,
+  int thumbsOk,
+  int thumbDiskBytes,
+  String? lastSync,
+});
+
+typedef _ControllerSnapshot = ({
+  RcloneBackendSettings backendSettings,
+  _MountSnapshot? mount,
+  _StatsSnapshot? stats,
+  String recentMountLogs,
+  MountApplyResult? lastApplyResult,
+  bool isLoadingLogs,
+  bool isMountBusy,
+  bool isClearingCache,
+  bool isUpdatingHost,
+  bool isApplyingSettings,
+  bool isResettingSettings,
+  bool rcRemountNeeded,
+  bool backendIdentityLocked,
+  bool fixThumbnails,
+  bool useGenericFolderArt,
+  String availableRemotesKey,
+  bool remountNeeded,
+});
+
 /// Public so the host can route Esc and scrim clicks through [requestClose].
 class SettingsSheetState extends State<SettingsSheet> {
   _SettingsTab _activeTab = _SettingsTab.mountAndPaths;
@@ -55,6 +95,12 @@ class SettingsSheetState extends State<SettingsSheet> {
   bool _commandPreviewExpanded = true;
   bool _advancedExpanded = false;
 
+  String? _validationError;
+  String? _mountDirAsyncError;
+  bool _remountNeeded = false;
+  List<String> _warnings = const <String>[];
+  _ControllerSnapshot? _lastSnapshot;
+
   bool _remountCompleted = false;
   bool _clearCacheCompleted = false;
   bool _applyCompleted = false;
@@ -62,6 +108,8 @@ class SettingsSheetState extends State<SettingsSheet> {
   Timer? _remountFeedbackTimer;
   Timer? _clearFeedbackTimer;
   Timer? _applyFeedbackTimer;
+  Timer? _mountDirValidationTimer;
+  int _mountDirValidationSeq = 0;
 
   late final TextEditingController _mountHostCtrl;
   late final TextEditingController _mountDirCtrl;
@@ -111,6 +159,8 @@ class SettingsSheetState extends State<SettingsSheet> {
     _timeoutCtrl = TextEditingController(text: _draft.timeout);
     _conTimeoutCtrl = TextEditingController(text: _draft.connectTimeout);
 
+    _recomputeDerivedState();
+    _lastSnapshot = _captureSnapshot(widget.controller, _remountNeeded);
     widget.controller.addListener(_syncFromController);
   }
 
@@ -120,18 +170,123 @@ class SettingsSheetState extends State<SettingsSheet> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_syncFromController);
       widget.controller.addListener(_syncFromController);
-      _syncFromController();
+      _syncFromController(forceRecompute: true);
     }
   }
 
-  void _syncFromController() {
-    if (_dirty) return;
-    final latest = widget.controller.backendSettings;
-    _loadDraftIntoFields(latest);
+  _ControllerSnapshot _captureSnapshot(
+    GalleryController controller,
+    bool remountNeeded,
+  ) {
+    final mount = controller.mountStatus;
+    final stats = controller.stats;
+    return (
+      backendSettings: controller.backendSettings,
+      mount: mount == null
+          ? null
+          : (
+              mounted: mount.mounted,
+              mountDir: mount.mountDir,
+              mountHost: mount.mountHost,
+              vfsCacheBytes: mount.vfsCacheBytes,
+              vfsCachePolicy: mount.vfsCachePolicy,
+              launchAgentLoaded: mount.launchAgentLoaded,
+              error: mount.error,
+              freeDiskBytes: mount.freeDiskBytes,
+              rcloneBinaryExists: mount.rcloneBinaryExists,
+              rcloneConfigExists: mount.rcloneConfigExists,
+            ),
+      stats: stats == null
+          ? null
+          : (
+              totalVideos: stats.totalVideos,
+              thumbsOk: stats.thumbsOk,
+              thumbDiskBytes: stats.thumbDiskBytes,
+              lastSync: stats.lastSync,
+            ),
+      recentMountLogs: controller.recentMountLogs,
+      lastApplyResult: controller.lastApplyResult,
+      isLoadingLogs: controller.isLoadingLogs,
+      isMountBusy: controller.isMountBusy,
+      isClearingCache: controller.isClearingCache,
+      isUpdatingHost: controller.isUpdatingHost,
+      isApplyingSettings: controller.isApplyingSettings,
+      isResettingSettings: controller.isResettingSettings,
+      rcRemountNeeded: controller.rcRemountNeeded,
+      backendIdentityLocked: controller.backendIdentityLocked,
+      fixThumbnails: controller.fixThumbnails,
+      useGenericFolderArt: controller.useGenericFolderArt,
+      availableRemotesKey: controller.availableRemotes.join('\u0000'),
+      remountNeeded: remountNeeded,
+    );
   }
 
-  void _loadDraftIntoFields(RcloneBackendSettings next) {
-    _draft = next;
+  void _recomputeDerivedState() {
+    _validationError = _draft.validate();
+    _remountNeeded = widget.controller.settingsNeedRemount(_draft);
+    _warnings = settingsWarnings(_draft);
+  }
+
+  void _scheduleMountDirAsyncValidation(String mountDir) {
+    _mountDirValidationTimer?.cancel();
+    final seq = ++_mountDirValidationSeq;
+    _mountDirAsyncError = null;
+    if (_validationError != null) return;
+    _mountDirValidationTimer = Timer(const Duration(milliseconds: 250), () {
+      unawaited(_runMountDirAsyncValidation(mountDir, seq));
+    });
+  }
+
+  Future<void> _runMountDirAsyncValidation(String mountDir, int seq) async {
+    final error = await RcloneBackendSettings.mountDirErrorAsync(
+      mountDir,
+      requireHomeDir(),
+    );
+    if (!mounted || seq != _mountDirValidationSeq) return;
+    if (error != _mountDirAsyncError) {
+      setState(() => _mountDirAsyncError = error);
+    }
+  }
+
+  void _syncFromController({bool forceRecompute = false}) {
+    final controller = widget.controller;
+    final latest = controller.backendSettings;
+    final shouldSyncDraft =
+        !_dirty && !identical(latest, _lastSnapshot?.backendSettings);
+    final prevMountDir = _draft.mountDir;
+
+    if (shouldSyncDraft) {
+      _draft = latest;
+      _setDraftFields(latest);
+    }
+
+    final nextRemount = controller.settingsNeedRemount(_draft);
+    final nextSnapshot = _captureSnapshot(controller, nextRemount);
+    if (!forceRecompute && !shouldSyncDraft && nextSnapshot == _lastSnapshot) {
+      return;
+    }
+
+    _lastSnapshot = nextSnapshot;
+    if (mounted) {
+      setState(() {
+        if (shouldSyncDraft || forceRecompute) {
+          _recomputeDerivedState();
+        } else {
+          _remountNeeded = nextRemount;
+        }
+      });
+    } else if (shouldSyncDraft || forceRecompute) {
+      _recomputeDerivedState();
+    } else {
+      _remountNeeded = nextRemount;
+    }
+
+    if (shouldSyncDraft && latest.mountDir != prevMountDir) {
+      _scheduleMountDirAsyncValidation(latest.mountDir);
+    }
+  }
+
+  void _setDraftFields(RcloneBackendSettings next) {
     _setText(_mountHostCtrl, next.mountHost);
     _setText(_mountDirCtrl, next.mountDir);
     _setText(_downloadsDirCtrl, next.downloadsDir);
@@ -152,7 +307,6 @@ class SettingsSheetState extends State<SettingsSheet> {
     _setText(_pacerCtrl, next.drivePacerMinSleep);
     _setText(_timeoutCtrl, next.timeout);
     _setText(_conTimeoutCtrl, next.connectTimeout);
-    if (mounted) setState(() {});
   }
 
   void _setText(TextEditingController ctrl, String value) {
@@ -162,11 +316,17 @@ class SettingsSheetState extends State<SettingsSheet> {
   }
 
   void _updateDraft(RcloneBackendSettings next) {
+    final prevMountDir = _draft.mountDir;
     setState(() {
       _draft = next;
       _dirty = true;
       _applyCompleted = false;
+      _recomputeDerivedState();
     });
+    _lastSnapshot = _captureSnapshot(widget.controller, _remountNeeded);
+    if (next.mountDir != prevMountDir) {
+      _scheduleMountDirAsyncValidation(next.mountDir);
+    }
   }
 
   @override
@@ -175,6 +335,7 @@ class SettingsSheetState extends State<SettingsSheet> {
     _remountFeedbackTimer?.cancel();
     _clearFeedbackTimer?.cancel();
     _applyFeedbackTimer?.cancel();
+    _mountDirValidationTimer?.cancel();
     _mountHostCtrl.dispose();
     _mountDirCtrl.dispose();
     _downloadsDirCtrl.dispose();
@@ -202,7 +363,7 @@ class SettingsSheetState extends State<SettingsSheet> {
   /// picker show Custom, because the profile is matched, never stored.
   void _applyProfile(RcloneProfile p) {
     final next = p.applyTo(_draft);
-    _loadDraftIntoFields(next);
+    _setDraftFields(next);
     _updateDraft(next);
   }
 
@@ -275,7 +436,7 @@ class SettingsSheetState extends State<SettingsSheet> {
       remoteName: current.remoteName,
       rcloneConfigPath: current.rcloneConfigPath,
     );
-    _loadDraftIntoFields(defaults);
+    _setDraftFields(defaults);
     _updateDraft(defaults);
   }
 
@@ -295,10 +456,10 @@ class SettingsSheetState extends State<SettingsSheet> {
     final controller = widget.controller;
     final mount = controller.mountStatus;
     final stats = controller.stats;
-    final validationError = _draft.validate();
+    final validationError = _validationError ?? _mountDirAsyncError;
     final applyResult = controller.lastApplyResult;
-    final remount = controller.settingsNeedRemount(_draft);
-    final warnings = settingsWarnings(_draft);
+    final remount = _remountNeeded;
+    final warnings = _warnings;
 
     return Semantics(
       container: true,
@@ -1854,13 +2015,15 @@ class SettingsSheetState extends State<SettingsSheet> {
   }
 }
 
+final RegExp _sizeBytesRegex = RegExp(
+  r'^(\d+(?:\.\d+)?)([KMGTP]?)$',
+  caseSensitive: false,
+);
+
 /// Bytes in an rclone size (`8M`, `1.5G`, binary units; bare numbers are
 /// KiB), or null.
 int? _bytes(String s) {
-  final m = RegExp(
-    r'^(\d+(?:\.\d+)?)([KMGTP]?)$',
-    caseSensitive: false,
-  ).firstMatch(s.trim());
+  final m = _sizeBytesRegex.firstMatch(s.trim());
   if (m == null) return null;
   final unit = m[2]!.toUpperCase();
   final exp = unit.isEmpty ? 1 : 'KMGTP'.indexOf(unit) + 1;

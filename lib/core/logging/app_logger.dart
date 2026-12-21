@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -63,8 +65,14 @@ class AppLogger {
   final int _maxLogBytes;
   final bool _inTest;
 
+  static const int _maxPendingEntries = 2000;
+
   String? _logFilePath;
   bool _initialized = false;
+  bool _dirEnsured = false;
+  int _currentBytes = -1;
+  final List<String> _pending = <String>[];
+  Future<void>? _flushFuture;
 
   bool get _isFlutterTest =>
       !_inTest &&
@@ -81,16 +89,7 @@ class AppLogger {
   void initialize() {
     if (_initialized || _isFlutterTest) return;
     _initialized = true;
-    try {
-      final file = File(logFilePath);
-      if (!file.parent.existsSync()) {
-        file.parent.createSync(recursive: true);
-      }
-      if (file.existsSync() && file.lengthSync() > _maxLogBytes) _rotate(file);
-      info('AppLogger', 'Glass Drive logger initialized');
-    } catch (_) {
-      // Never crash app startup due to log directory permissions.
-    }
+    info('AppLogger', 'Glass Drive logger initialized');
   }
 
   void info(String tag, String message) => _write('INFO', tag, message);
@@ -105,6 +104,19 @@ class AppLogger {
     StackTrace? stackTrace,
   ]) => _write('ERROR', tag, message, error: error, stackTrace: stackTrace);
 
+  /// Waits until all queued log entries have been written to disk.
+  Future<void> flush() async {
+    while (true) {
+      final active = _flushFuture;
+      if (active != null) {
+        await active;
+        continue;
+      }
+      if (_pending.isEmpty) return;
+      _scheduleFlush();
+    }
+  }
+
   void _write(
     String level,
     String tag,
@@ -113,35 +125,90 @@ class AppLogger {
     StackTrace? stackTrace,
   }) {
     if (_isFlutterTest) return;
-    try {
-      final ts = DateTime.now().toIso8601String();
-      final buf = StringBuffer(
-        '[$ts] [$level] [$tag] ${redactSecrets(message)}',
-      );
-      if (error != null) {
-        buf.write(' | error=${redactAndCap('$error')}');
+    final ts = DateTime.now().toIso8601String();
+    final buf = StringBuffer('[$ts] [$level] [$tag] ${redactSecrets(message)}');
+    if (error != null) {
+      buf.write(' | error=${redactAndCap('$error')}');
+    }
+    if (stackTrace != null) {
+      buf.write('\n${redactSecrets('$stackTrace')}');
+    }
+    buf.writeln();
+    if (_pending.length >= _maxPendingEntries) {
+      _pending.removeAt(0);
+    }
+    _pending.add(buf.toString());
+    _scheduleFlush();
+  }
+
+  void _scheduleFlush() {
+    if (_flushFuture != null || _pending.isEmpty) return;
+    final future = _drainQueue();
+    _flushFuture = future;
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_flushFuture, future)) {
+          _flushFuture = null;
+        }
+        if (_pending.isNotEmpty) {
+          _scheduleFlush();
+        }
+      }),
+    );
+  }
+
+  Future<void> _drainQueue() async {
+    while (_pending.isNotEmpty) {
+      final batch = List<String>.of(_pending);
+      _pending.clear();
+      try {
+        final file = File(logFilePath);
+        if (!_dirEnsured) {
+          if (!await file.parent.exists()) {
+            await file.parent.create(recursive: true);
+          }
+          _dirEnsured = true;
+        }
+        if (_currentBytes < 0) {
+          _currentBytes = await file.exists() ? await file.length() : 0;
+        }
+        final chunk = StringBuffer();
+        var chunkBytes = 0;
+        for (final entry in batch) {
+          final entryBytes = utf8.encode(entry).length;
+          if (_currentBytes + chunkBytes + entryBytes > _maxLogBytes) {
+            if (chunk.isNotEmpty) {
+              await file.writeAsString(chunk.toString(), mode: FileMode.append);
+              _currentBytes += chunkBytes;
+              chunk.clear();
+              chunkBytes = 0;
+            }
+            if (_currentBytes > 0 && await file.exists()) {
+              await _rotateAsync(file);
+            }
+            _currentBytes = 0;
+          }
+          chunk.write(entry);
+          chunkBytes += entryBytes;
+        }
+        if (chunk.isNotEmpty) {
+          await file.writeAsString(chunk.toString(), mode: FileMode.append);
+          _currentBytes += chunkBytes;
+        }
+      } on Object catch (e) {
+        _dirEnsured = false;
+        _currentBytes = -1;
+        if (kDebugMode) {
+          debugPrint('AppLogger: write failed: $e');
+        }
       }
-      if (stackTrace != null) {
-        buf.write('\n${redactSecrets('$stackTrace')}');
-      }
-      buf.writeln();
-      final file = File(logFilePath);
-      if (!file.parent.existsSync()) {
-        file.parent.createSync(recursive: true);
-      }
-      if (file.existsSync() && file.lengthSync() + buf.length > _maxLogBytes) {
-        _rotate(file);
-      }
-      file.writeAsStringSync(buf.toString(), mode: FileMode.append);
-    } catch (_) {
-      // Swallow logging I/O failures.
     }
   }
 
   /// Keeps one previous log as `<log>.1`.
-  void _rotate(File file) {
+  Future<void> _rotateAsync(File file) async {
     final backup = File('$logFilePath.1');
-    if (backup.existsSync()) backup.deleteSync();
-    file.renameSync(backup.path);
+    if (await backup.exists()) await backup.delete();
+    await file.rename(backup.path);
   }
 }

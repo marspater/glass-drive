@@ -297,4 +297,39 @@ void main() {
       _customPickKeepsScore,
     );
   });
+
+  test(
+    'ThumbnailQualityRunner ensures schema on a fresh unmigrated database',
+    () async {
+      final freshDbPath = p.join(_tmp.path, 'fresh.db');
+      File(p.join(_thumbs, 'v_fresh.jpg')).writeAsBytesSync(_jpeg);
+      final bridge = FakeHostPlatformBridge();
+      final runner = ThumbnailQualityRunner(
+        dbPath: freshDbPath,
+        thumbsDirPath: _thumbs,
+        mountDir: () => _tmp.path,
+        hostBridge: bridge,
+      );
+      addTearDown(runner.close);
+      await runner.run(
+        TaskRecord(
+          kind: thumbQualityKind,
+          key: 'q_fresh',
+          cls: TaskClass.maintenance,
+          createdAt: DateTime(2026),
+          persistent: false,
+          args: {'fileId': 'v_fresh'},
+        ),
+        _Ctx(),
+      );
+      final opened = openLibraryDatabase(freshDbPath);
+      addTearDown(opened.close);
+      expect(
+        opened
+            .select("SELECT name FROM sqlite_master WHERE name = 'file_local'")
+            .isNotEmpty,
+        isTrue,
+      );
+    },
+  );
 }
