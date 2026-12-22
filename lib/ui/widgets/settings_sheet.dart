@@ -262,6 +262,9 @@ class SettingsSheetState extends State<SettingsSheet> {
       error = await RcloneBackendSettings.mountDirErrorAsync(
         mountDir,
         requireHomeDir(),
+        activeMountDir: widget.controller.mountStatus?.mounted == true
+            ? widget.controller.mountStatus?.mountDir
+            : null,
       );
     } on Object catch (e) {
       AppLogger.instance.warn(

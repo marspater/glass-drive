@@ -102,4 +102,31 @@ void main() {
       isNotNull,
     );
   });
+
+  test('mountDirErrorAsync with activeMountDir checks parent symlinks without probing mountpoint', () async {
+    final tmp = Directory.systemTemp.createTempSync('mount_dir_active_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final home = Directory('${tmp.path}/home')..createSync();
+    final library = Directory('${home.path}/Library')..createSync();
+    final safeDir = Directory('${home.path}/RcloneDrive')..createSync();
+    final aliasToLibrary = Link('${home.path}/ParentAlias')
+      ..createSync(library.path);
+
+    expect(
+      await RcloneBackendSettings.mountDirErrorAsync(
+        safeDir.path,
+        home.path,
+        activeMountDir: safeDir.path,
+      ),
+      isNull,
+    );
+    expect(
+      await RcloneBackendSettings.mountDirErrorAsync(
+        '${aliasToLibrary.path}/ActiveChild',
+        home.path,
+        activeMountDir: '${aliasToLibrary.path}/ActiveChild',
+      ),
+      isNotNull,
+    );
+  });
 }

@@ -3862,6 +3862,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           final mountDirError = await RcloneBackendSettings.mountDirErrorAsync(
             settings.mountDir,
             requireHomeDir(),
+            activeMountDir: _mountStatus?.mounted == true
+                ? _mountStatus?.mountDir
+                : null,
           );
           if (_disposed) return null;
           if (mountDirError != null) {

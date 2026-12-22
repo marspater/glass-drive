@@ -864,6 +864,7 @@ class MacosMountController implements MountController {
     final mountDirError = await RcloneBackendSettings.mountDirErrorAsync(
       settings.mountDir,
       _homeDir,
+      activeMountDir: _mountConfirmed?.dir,
     );
     if (mountDirError != null) {
       return MountApplyResult(

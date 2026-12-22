@@ -1675,30 +1675,68 @@ class RcloneBackendSettings {
 
   /// Checks both lexical rules ([mountDirError]) and symlink resolution off
   /// the UI isolate so hung network mounts cannot freeze frames.
+  ///
+  /// When [activeMountDir] matches [mountDir], only its parent directory and
+  /// [homeDir] are resolved on local APFS — avoiding an NFS RPC against the
+  /// mounted root vnode itself.
   static Future<String?> mountDirErrorAsync(
     String mountDir,
-    String homeDir,
-  ) async {
+    String homeDir, {
+    String? activeMountDir,
+  }) async {
     final lexicalErr = mountDirError(mountDir, homeDir);
     if (lexicalErr != null) return lexicalErr;
 
     final expandedMount = expandHome(mountDir, homeDir);
     final normHome = p.normalize(homeDir);
-    final (String resolvedMount, String resolvedHome) resolved;
+    final normActive = activeMountDir == null
+        ? null
+        : p.normalize(expandHome(activeMountDir, homeDir)).toLowerCase();
+    final isActiveMount =
+        normActive != null && normActive == expandedMount.toLowerCase();
+    final parentDir = p.dirname(expandedMount);
+    final baseName = p.basename(expandedMount);
+
+    final String resolvedHome;
+    final String resolvedParent;
     try {
-      resolved = await Isolate.run(() async {
-        final mount = await _resolveSymlinksBestEffortAsync(expandedMount);
+      (resolvedParent, resolvedHome) = await Isolate.run(() async {
+        final parent = await _resolveSymlinksBestEffortAsync(parentDir);
         final home = await _resolveSymlinksBestEffortAsync(normHome);
-        return (mount, home);
+        return (parent, home);
       }).timeout(const Duration(seconds: 3));
     } on TimeoutException {
       return 'Could not verify mount folder (filesystem did not respond in time).';
     } on Object catch (e) {
       return 'Could not verify mount folder: $e';
     }
+
+    final parentResolvedMount = p.normalize(p.join(resolvedParent, baseName));
+    if (isActiveMount) {
+      return _checkMountDirPair(
+        parentResolvedMount,
+        resolvedHome,
+        expandedMount: expandedMount,
+        resolved: true,
+      );
+    }
+
+    String resolvedMount;
+    try {
+      resolvedMount = await Isolate.run(
+        () => _resolveSymlinksBestEffortAsync(expandedMount),
+      ).timeout(const Duration(milliseconds: 1500));
+    } on TimeoutException {
+      // A local APFS symlink resolves in <1ms; a timeout means the leaf itself
+      // is likely an active or stalled network mountpoint, so validate using
+      // the resolved parent path instead of returning a false error.
+      resolvedMount = parentResolvedMount;
+    } on Object catch (e) {
+      return 'Could not verify mount folder: $e';
+    }
     return _checkMountDirPair(
-      resolved.$1,
-      resolved.$2,
+      resolvedMount,
+      resolvedHome,
       expandedMount: expandedMount,
       resolved: true,
     );
