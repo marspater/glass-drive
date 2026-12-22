@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
@@ -663,9 +664,13 @@ void main() {
     }
     expect(tester.widget<GlassPill>(applyBtn).onTap, isNotNull);
 
-    // A path that passes lexical checks but resolves into /private/tmp must
-    // disable Apply during the debounce AND show the async error afterwards.
-    await tester.enterText(field, '/tmp/glass-drive-symlink-escape');
+    // A path that passes lexical checks but resolves into a system folder
+    // must disable Apply during the debounce AND show the async error
+    // afterwards. Own symlink: /tmp only links to /private/tmp on macOS.
+    final tmp = Directory.systemTemp.createTempSync('settings_symlink_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    Link('${tmp.path}/alias').createSync('/usr');
+    await tester.enterText(field, '${tmp.path}/alias/glass-drive-escape');
     await tester.pump();
     expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
     await tester.pump(const Duration(milliseconds: 260));
