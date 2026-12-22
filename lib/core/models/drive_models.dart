@@ -1712,7 +1712,13 @@ class RcloneBackendSettings {
     }
 
     final parentResolvedMount = p.normalize(p.join(resolvedParent, baseName));
-    if (isActiveMount) {
+    // lstat only, so a live mount is never probed through. A remembered
+    // mountpoint that has since become a link takes the full check below; a
+    // timeout means the leaf is a stalled mountpoint, not a link.
+    if (isActiveMount &&
+        !await FileSystemEntity.isLink(
+          expandedMount,
+        ).timeout(const Duration(milliseconds: 1500), onTimeout: () => false)) {
       return _checkMountDirPair(
         parentResolvedMount,
         resolvedHome,

@@ -829,7 +829,7 @@ Future<void> _flushFile(File file) async {
 void _deleteIfExists(File file) {
   try {
     if (file.existsSync()) file.deleteSync();
-  } on FileSystemException {
-    // Ignore transient file cleanup error.
+  } on FileSystemException catch (e) {
+    AppLogger.instance.warn('ThumbQuality', 'Could not delete ${file.path}', e);
   }
 }

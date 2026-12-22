@@ -64,7 +64,11 @@ void main() {
       final tmp = Directory.systemTemp.createTempSync('dg_rclone_dispose_');
       addTearDown(() => tmp.deleteSync(recursive: true));
       final bin = File(p.join(tmp.path, 'rclone'));
-      bin.writeAsStringSync('#!/bin/sh\nsleep 30\n');
+      final pidFile = File(p.join(tmp.path, 'pid'))..writeAsStringSync('');
+      // exec: the recorded pid is the process dispose must have reaped.
+      bin.writeAsStringSync(
+        '#!/bin/sh\necho \$\$ > "${pidFile.path}"\nexec sleep 30\n',
+      );
       Process.runSync('chmod', ['+x', bin.path]);
       final downloads = Directory(p.join(tmp.path, 'Downloads'))..createSync();
       final downloader = RcloneDownloader(
@@ -73,12 +77,17 @@ void main() {
       );
 
       await downloader.startDownload(_video('long.mp4'));
-      // Give the process a moment to start and register in _processes.
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(downloader.activeCount, 1);
+      for (var i = 0; i < 500 && pidFile.readAsStringSync().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final pid = int.parse(pidFile.readAsStringSync().trim());
+      addTearDown(() => Process.killPid(pid, ProcessSignal.sigkill));
+      bool alive() => Process.runSync('kill', ['-0', '$pid']).exitCode == 0;
+      expect(alive(), isTrue);
 
       await downloader.dispose();
-      expect(downloader.activeCount, 0);
+      // Reaped, not merely signalled: the run was awaited.
+      expect(alive(), isFalse);
     },
   );
 }

@@ -385,6 +385,7 @@ class ThumbnailRunner implements TaskRunner {
   ///
   /// Keeps expired entries so progressive backoff continues on the next miss.
   bool isLinkCheckCoolingDown(String fileId) {
+    _tokenMgr(); // a backend switch drops the old account's cooldowns
     final entry = _nextLinkCheck[fileId];
     if (entry == null) return false;
     return DateTime.now().isBefore(entry.$1);
@@ -442,6 +443,9 @@ class ThumbnailRunner implements TaskRunner {
         // Gone, or settled since the card saw it pending.
         if (row == null || (row['s'] ?? 'pending') != 'pending') return;
         modTime = (row['m'] as String?) ?? '';
+        // A card scrolled back into view must not re-ask Drive, nor count
+        // another miss, before the cooldown ends.
+        if (isLinkCheckCoolingDown(id)) return;
         try {
           link = await _link(id, modTime);
         } on TaskError catch (e) {

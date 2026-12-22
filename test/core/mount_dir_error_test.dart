@@ -128,5 +128,15 @@ void main() {
       ),
       isNotNull,
     );
+    // A remembered mountpoint that has since become a link is resolved.
+    final leafAlias = Link('${home.path}/WasMounted')..createSync(library.path);
+    expect(
+      await RcloneBackendSettings.mountDirErrorAsync(
+        leafAlias.path,
+        home.path,
+        activeMountDir: leafAlias.path,
+      ),
+      isNotNull,
+    );
   });
 }

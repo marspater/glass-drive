@@ -662,7 +662,6 @@ class _Sync {
       for (final f in transient) _transientRow(f, resolve),
     ];
     final transientIds = {for (final r in transientRows) r['id'] as String};
-    final lostCustomCandidates = _missingCustomThumbs(batch.lostCustom);
 
     final written = _inTransaction(db, () {
       final n =
@@ -673,7 +672,7 @@ class _Sync {
           upsertTransientArtifacts(db, transientRows) +
           deleteMissing(db, 'transient_artifacts', transientIds) +
           // Before the states: a held lock would keep them from landing.
-          releaseLostCustomThumbs(db, thumbsDirPath, lostCustomCandidates) +
+          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom) +
           upsertThumbStates(db, batch.thumbStates);
       upsertMeta(db, {
         'root_id': rootId,
@@ -775,7 +774,6 @@ class _Sync {
       ...removed,
       for (final r in batch.rows) r['id'] as String,
     };
-    final lostCustomCandidates = _missingCustomThumbs(batch.lostCustom);
 
     final written = _inTransaction(db, () {
       var n =
@@ -784,7 +782,7 @@ class _Sync {
           deleteIds(db, 'transient_artifacts', transientGone) +
           upsertTransientArtifacts(db, transientRows) +
           upsertFiles(db, batch.rows) +
-          releaseLostCustomThumbs(db, thumbsDirPath, lostCustomCandidates) +
+          releaseLostCustomThumbs(db, thumbsDirPath, batch.lostCustom) +
           upsertThumbStates(db, batch.thumbStates);
       if (foldersChanged) {
         // Drive sends no changes for the contents of a renamed/moved folder.
@@ -929,15 +927,6 @@ class _Sync {
           (id: r['id'] as String, link: '', modTime: (r['m'] as String?) ?? ''),
     ];
   }
-
-  /// Filters [fileIds] down to valid IDs whose cached thumbnail is still
-  /// missing before opening a write transaction. Callers still pass the result
-  /// to [releaseLostCustomThumbs] inside the transaction to guard against a
-  /// custom thumbnail committing concurrently.
-  List<String> _missingCustomThumbs(Iterable<String> fileIds) => [
-    for (final id in fileIds)
-      if (isValidDriveId(id) && !_hasLocalThumb(id)) id,
-  ];
 
   bool _hasLocalThumb(String id) {
     final thumb = File(p.join(thumbsDirPath, '$id.jpg'));

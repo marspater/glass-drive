@@ -688,6 +688,43 @@ void main() {
     }
     expect(find.byKey(const Key('settings_validation_error')), findsOneWidget);
     expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
+
+    // Leaving the rejected path and returning while another field is invalid
+    // discards that result; repairing the other field must check it again.
+    final otherFinder = find.byWidgetPredicate(
+      (w) =>
+          w is TextField &&
+          w.controller?.text == c.backendSettings.downloadsDir,
+    );
+    expect(otherFinder, findsOneWidget);
+    final otherController = tester.widget<TextField>(otherFinder).controller!;
+    final other = find.byWidgetPredicate(
+      (w) => w is TextField && identical(w.controller, otherController),
+    );
+    await tester.enterText(other, 'not-absolute');
+    await tester.pump();
+    await tester.enterText(field, '~/glass-drive-elsewhere');
+    await tester.pump();
+    await tester.enterText(field, '${tmp.path}/alias/glass-drive-escape');
+    await tester.pump();
+    await tester.enterText(other, c.backendSettings.downloadsDir);
+    await tester.pump();
+    expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
+    await tester.pump(const Duration(milliseconds: 260));
+    for (var i = 0; i < 40; i++) {
+      if (find
+          .byKey(const Key('settings_validation_error'))
+          .evaluate()
+          .isNotEmpty) {
+        break;
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump();
+    }
+    expect(find.byKey(const Key('settings_validation_error')), findsOneWidget);
+    expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
   });
 
   testWidgets(

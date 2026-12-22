@@ -431,7 +431,9 @@ class TransferRunner implements TaskRunner {
             return TaskState.done;
           } on TaskError catch (e) {
             if (e.retryable) return TaskState.paused; // rc hiccup: ask later
-            t.error = e.message;
+            t
+              ..error = e.message
+              ..canRetry = e.canRetry;
             return TaskState.failed;
           }
         }

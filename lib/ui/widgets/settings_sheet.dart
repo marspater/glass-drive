@@ -247,6 +247,8 @@ class SettingsSheetState extends State<SettingsSheet> {
     _mountDirAsyncError = null;
     if (_validationError != null) {
       _mountDirValidationPending = false;
+      // The result was just discarded, so this path counts as unchecked.
+      _lastAsyncValidatedMountDir = null;
       return;
     }
     _mountDirValidationPending = true;

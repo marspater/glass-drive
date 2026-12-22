@@ -27,7 +27,7 @@ class FakeRc extends RcloneRcClient {
   final timeouts = <String, Duration?>{};
   int bytes = 0;
   Map<String, dynamic> statReply = {'item': null};
-  Map<String, Map<String, dynamic>>? statReplies;
+  Map<String, Map<String, Object?>>? statReplies;
   Map<String, dynamic> listReply = {'list': <Object?>[]};
   Object? startError;
   void Function(String method, Map<String, Object?> params)? onCall;
@@ -1272,6 +1272,37 @@ void main() {
       expect(rc.of('operations/list'), isEmpty);
     },
   );
+
+  test('a reattached upload that fails for good offers no Retry', () async {
+    rc.jobs[1] = {'executeId': 'exec-1', 'finished': true, 'success': true};
+    rc.statReply = {
+      'item': {'Name': 'gone.mov', 'Size': 1},
+    };
+    final o = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/gone.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+      state: TaskState.running,
+      attempts: 1,
+      resume: {'jobId': 1, 'executeId': 'exec-1', 'group': 'task/9'},
+      args: uploadArgs(
+        src: '${dir.path}/gone.mov',
+        name: 'gone.mov',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+      ),
+    );
+    o.id = TaskStore(db).insert(o);
+    final c = centre();
+    await c.restore();
+    final t = live(c, o.id)!;
+    expect(t.state, TaskState.failed);
+    expect(t.error, contains('no longer exists'));
+    expect(t.canRetry, isFalse);
+  });
 
   test(
     'downloadFolder: sync/copy from the folder id into a free local name',

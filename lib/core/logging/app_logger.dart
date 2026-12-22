@@ -70,7 +70,6 @@ class AppLogger {
   String? _logFilePath;
   bool _initialized = false;
   bool _dirEnsured = false;
-  int _currentBytes = -1;
   final List<String> _pending = <String>[];
   Future<void>? _flushFuture;
 
@@ -169,35 +168,33 @@ class AppLogger {
           }
           _dirEnsured = true;
         }
-        if (_currentBytes < 0) {
-          _currentBytes = await file.exists() ? await file.length() : 0;
-        }
+        // Per batch, not cached: the sync isolate appends to this file too.
+        var currentBytes = await file.exists() ? await file.length() : 0;
         final chunk = StringBuffer();
         var chunkBytes = 0;
         for (final entry in batch) {
           final entryBytes = utf8.encode(entry).length;
-          if (_currentBytes + chunkBytes + entryBytes > _maxLogBytes) {
+          if (currentBytes + chunkBytes + entryBytes > _maxLogBytes) {
             if (chunk.isNotEmpty) {
               await file.writeAsString(chunk.toString(), mode: FileMode.append);
-              _currentBytes += chunkBytes;
+              currentBytes += chunkBytes;
               chunk.clear();
               chunkBytes = 0;
             }
-            if (_currentBytes > 0 && await file.exists()) {
+            if (currentBytes > 0 && await file.exists()) {
               await _rotateAsync(file);
             }
-            _currentBytes = 0;
+            currentBytes = 0;
           }
           chunk.write(entry);
           chunkBytes += entryBytes;
         }
         if (chunk.isNotEmpty) {
           await file.writeAsString(chunk.toString(), mode: FileMode.append);
-          _currentBytes += chunkBytes;
+          currentBytes += chunkBytes;
         }
       } on Object catch (e) {
         _dirEnsured = false;
-        _currentBytes = -1;
         if (kDebugMode) {
           debugPrint('AppLogger: write failed: $e');
         }

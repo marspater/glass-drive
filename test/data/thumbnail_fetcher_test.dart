@@ -494,10 +494,11 @@ void main() {
         return http.Response('{}', 200);
       });
       final conf = p.join(tmp.path, 'rclone.conf');
+      var remote = 'gdrive';
       final coolingRunner = ThumbnailRunner(
         dbPath: p.join(tmp.path, 'library.db'),
         thumbsDirPath: thumbs,
-        auth: () => (conf, 'gdrive'),
+        auth: () => (conf, remote),
         client: noLinkClient,
       );
       addTearDown(coolingRunner.close);
@@ -520,6 +521,11 @@ void main() {
       expect(state('fresh1').$1, 'pending');
       expect(coolingRunner.isLinkCheckCoolingDown('fresh1'), isTrue);
       expect(coolingRunner.isLinkCheckCoolingDown('v1'), isFalse);
+      // A card asking again inside the cooldown neither re-asks Drive nor
+      // counts another miss.
+      final firstCheck = coolingRunner.nextLinkCheckAtForTest('fresh1');
+      await coolingRunner.run(task('fresh1', link: false), _Ctx());
+      expect(coolingRunner.nextLinkCheckAtForTest('fresh1'), firstCheck);
       // Re-checking after expiry must not drop the miss count; the second miss
       // escalates from 2 minutes to 5 minutes.
       coolingRunner.expireLinkCheckForTest('fresh1');
@@ -530,6 +536,9 @@ void main() {
         nextCheck.difference(DateTime.now()),
         greaterThan(const Duration(minutes: 4)),
       );
+      // Another account's cooldowns do not outlive a backend switch.
+      remote = 'other';
+      expect(coolingRunner.isLinkCheckCoolingDown('fresh1'), isFalse);
     },
   );
 }

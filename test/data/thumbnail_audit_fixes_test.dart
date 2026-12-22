@@ -175,6 +175,11 @@ void _runnerGroup() {
         expect(runner.isLinkCheckCoolingDown(_newId), isTrue);
         expect(fileGets, hasLength(1));
 
+        // Inside the cooldown a re-request does not ask Drive again.
+        await runner.run(_task(_newId, 2), _Ctx());
+        expect(fileGets, hasLength(1));
+
+        runner.expireLinkCheckForTest(_newId);
         await runner.run(_task(_newId, maxTaskAttempts), _Ctx());
         expect(_status(_newId), _pending);
         expect(runner.isLinkCheckCoolingDown(_newId), isTrue);
