@@ -65,9 +65,12 @@ void main() {
       addTearDown(() => tmp.deleteSync(recursive: true));
       final bin = File(p.join(tmp.path, 'rclone'));
       final pidFile = File(p.join(tmp.path, 'pid'))..writeAsStringSync('');
-      // exec: the recorded pid is the process dispose must have reaped.
+      // Outlives SIGTERM by 300ms, so a dispose that only signals returns
+      // while the process is still alive.
       bin.writeAsStringSync(
-        '#!/bin/sh\necho \$\$ > "${pidFile.path}"\nexec sleep 30\n',
+        '#!/bin/sh\ntrap "sleep 0.3; exit 0" TERM\n'
+        'echo \$\$ > "${pidFile.path}"\n'
+        'while :; do sleep 0.05; done\n',
       );
       Process.runSync('chmod', ['+x', bin.path]);
       final downloads = Directory(p.join(tmp.path, 'Downloads'))..createSync();
@@ -86,7 +89,7 @@ void main() {
       expect(alive(), isTrue);
 
       await downloader.dispose();
-      // Reaped, not merely signalled: the run was awaited.
+      // Still pending while the process wound down: the run was awaited.
       expect(alive(), isFalse);
     },
   );
