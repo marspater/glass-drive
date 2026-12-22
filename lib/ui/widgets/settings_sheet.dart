@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/logging/app_logger.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
@@ -238,10 +239,20 @@ class SettingsSheetState extends State<SettingsSheet> {
   }
 
   Future<void> _runMountDirAsyncValidation(String mountDir, int seq) async {
-    final error = await RcloneBackendSettings.mountDirErrorAsync(
-      mountDir,
-      requireHomeDir(),
-    );
+    String? error;
+    try {
+      error = await RcloneBackendSettings.mountDirErrorAsync(
+        mountDir,
+        requireHomeDir(),
+      );
+    } on Object catch (e) {
+      AppLogger.instance.warn(
+        'SettingsSheet',
+        'Async mount folder validation failed',
+        e,
+      );
+      error = 'Could not verify mount folder: $e';
+    }
     if (!mounted || seq != _mountDirValidationSeq) return;
     if (error != _mountDirAsyncError) {
       setState(() => _mountDirAsyncError = error);

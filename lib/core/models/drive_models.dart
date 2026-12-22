@@ -1693,6 +1693,8 @@ class RcloneBackendSettings {
       }).timeout(const Duration(seconds: 3));
     } on TimeoutException {
       return 'Could not verify mount folder (filesystem did not respond in time).';
+    } on Object catch (e) {
+      return 'Could not verify mount folder: $e';
     }
     return _checkMountDirPair(
       resolved.$1,
