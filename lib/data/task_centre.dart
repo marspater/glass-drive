@@ -137,6 +137,15 @@ class TaskCentre extends ChangeNotifier {
           break; // paused stays paused
       }
     }
+    // Restore retryable failed tasks into Needs attention without running them,
+    // so downloads and network-failed uploads remain retryable after restart.
+    for (final t in store.loadFailed()) {
+      if (_disposed) return;
+      if (!t.canRetry || _all.containsKey(t.id)) continue;
+      _seq[t.id] = _nextSeq++;
+      _all[t.id] = t;
+      _liveCache = null;
+    }
     // Cleaned up while a runner was still answering its reattach.
     if (_disposed) return;
     _changed();

@@ -909,4 +909,55 @@ void main() {
       });
     },
   );
+
+  test('restore keeps retryable failed tasks in live without auto-running', () {
+    final db = _db();
+    final store = TaskStore(db);
+    final now = DateTime(2026);
+    final retryableDownloadId = store.insert(
+      TaskRecord(
+        kind: 'download',
+        key: 'dl:1',
+        cls: TaskClass.transfer,
+        createdAt: now,
+        updatedAt: now,
+        state: TaskState.failed,
+        error: 'network timeout',
+      )..canRetry = true,
+    );
+    final nonRetryableId = store.insert(
+      TaskRecord(
+        kind: 'download',
+        key: 'dl:2',
+        cls: TaskClass.transfer,
+        createdAt: now,
+        updatedAt: now,
+        state: TaskState.failed,
+        error: 'gone',
+      )..canRetry = false,
+    );
+
+    fakeAsync((async) {
+      final runner = FakeRunner('download');
+      final centre = TaskCentre(
+        runners: [runner],
+        store: store,
+        now: () => now,
+      );
+      centre.restore().ignore();
+      async.flushMicrotasks();
+
+      final liveById = {for (final t in centre.live) t.id: t};
+      expect(liveById.containsKey(retryableDownloadId), isTrue);
+      expect(liveById[retryableDownloadId]!.state, TaskState.failed);
+      expect(liveById.containsKey(nonRetryableId), isFalse);
+      expect(runner.started, isEmpty);
+
+      expect(centre.retryAllRetryable(), 1);
+      async.flushMicrotasks();
+      expect(liveById[retryableDownloadId]!.state, TaskState.running);
+      centre.dispose();
+    });
+    db.close();
+  });
 }

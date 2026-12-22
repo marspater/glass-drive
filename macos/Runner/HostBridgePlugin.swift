@@ -551,6 +551,7 @@ final class PlayerOpenCoordinator {
   private var coalesceScheduled = false
   private var isDisposed = false
   private var activeBatchID: UInt64 = 0
+  private var activeBatchState: BatchState?
   private var activeTimeoutWorkItem: DispatchWorkItem?
 
   init(
@@ -612,9 +613,12 @@ final class PlayerOpenCoordinator {
     pending.removeAll()
     let activeTimeout = activeTimeoutWorkItem
     activeTimeoutWorkItem = nil
+    let activeBatch = activeBatchState
+    activeBatchState = nil
     lock.unlock()
 
     activeTimeout?.cancel()
+    activeBatch?.complete(success: false)
 
     guard !remaining.isEmpty else { return }
     DispatchQueue.main.async {
@@ -632,6 +636,7 @@ final class PlayerOpenCoordinator {
     if activeBatchID == state.id {
       timer = activeTimeoutWorkItem
       activeTimeoutWorkItem = nil
+      activeBatchState = nil
     }
     lock.unlock()
     timer?.cancel()
@@ -750,6 +755,7 @@ final class PlayerOpenCoordinator {
         guard !self.isDisposed, self.activeBatchID == state.id else {
           return false
         }
+        self.activeBatchState = state
         self.activeTimeoutWorkItem = timer
         return true
       }()

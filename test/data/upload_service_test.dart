@@ -1233,7 +1233,10 @@ void main() {
       );
       addTearDown(secondTasks.dispose);
       await secondTasks.restore();
-      expect(secondTasks.live.where((t) => t.id == savedId), isEmpty);
+      expect(
+        secondTasks.live.singleWhere((t) => t.id == savedId).state,
+        TaskState.failed,
+      );
 
       final secondSvc = UploadService(
         db: db,

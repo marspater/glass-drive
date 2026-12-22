@@ -1392,7 +1392,10 @@ private func playerTestFile(_ name: String) -> URL {
       )
       weakCoordinator = coordinator
 
-      coordinator.enqueue(fileURL: testFile, appURL: iinaURL) { _ in }
+      var results: [Bool] = []
+      coordinator.enqueue(fileURL: testFile, appURL: iinaURL) { ok in
+        lock.withLock { results.append(ok) }
+      }
       let deadline = Date().addingTimeInterval(2.0)
       while Date() < deadline {
         if lock.withLock({ openedOnMain != nil }) {
@@ -1404,12 +1407,23 @@ private func playerTestFile(_ name: String) -> URL {
       #expect(lock.withLock { openedOnMain } == true)
 
       coordinator.dispose()
+      let disposeDeadline = Date().addingTimeInterval(1.0)
+      while Date() < disposeDeadline {
+        if lock.withLock({ !results.isEmpty }) {
+          break
+        }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+      }
+      #expect(lock.withLock { results } == [false])
+
       let completion = lock.withLock {
         let cb = hungCompletion
         hungCompletion = nil
         return cb
       }
-      completion?(false)
+      completion?(true)
+      try? await Task.sleep(nanoseconds: 50_000_000)
+      #expect(lock.withLock { results } == [false])
     }
 
     let releaseDeadline = Date().addingTimeInterval(1.0)
