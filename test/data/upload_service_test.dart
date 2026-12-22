@@ -1258,6 +1258,58 @@ void main() {
     },
   );
 
+  test(
+    'reconcileFailedUploads looks up persisted failures once per service',
+    () async {
+      final store = TaskStore(db);
+      final centre = TaskCentre(
+        runners: [FakeRunner(TransferRunner.uploadKind)],
+        store: store,
+        now: () => now,
+      );
+      addTearDown(centre.dispose);
+      await centre.restore();
+      final service = UploadService(
+        db: db,
+        tasks: centre,
+        settings: () => settings,
+        trashExisting: (id) async {},
+        kickSync: () async => true,
+        rc: rc,
+        now: () => now,
+      );
+      addTearDown(service.dispose);
+
+      // Written after restore(), so only the persisted lookup can find it.
+      int insertFailed(String name) => store.insert(
+        TaskRecord(
+          kind: TransferRunner.uploadKind,
+          key: 'upload:F1/$name',
+          cls: TaskClass.transfer,
+          createdAt: now,
+          updatedAt: now,
+          state: TaskState.failed,
+          error: '"$name" no longer exists on this Mac',
+          args: {
+            'op': 'uploadFile',
+            'src': local(name),
+            'name': name,
+            'destFolderId': 'F1',
+            'size': 7,
+          },
+        )..canRetry = true,
+      );
+
+      final first = insertFailed('late_one.mp4');
+      expect((await service.reconcileFailedUploads()).requeued, 1);
+      expect(centre.live.any((t) => t.id == first), isTrue);
+
+      final second = insertFailed('late_two.mp4');
+      expect((await service.reconcileFailedUploads()).requeued, 0);
+      expect(centre.live.any((t) => t.id == second), isFalse);
+    },
+  );
+
   test('in-flight copy does not suppress a move of the same source', () async {
     final src = local('dup_move.mp4');
     final copyTasks = await svc.plan([src], 'F1', never);
