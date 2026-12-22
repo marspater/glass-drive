@@ -684,6 +684,34 @@ class UploadService {
     final claimed = {
       for (final u in placeholders(destFolderId)) u.name.toLowerCase(),
     };
+    final inFlightSources = <String>{};
+    // Source key -> the live move already bringing that source here.
+    final liveMoves = <String, TaskRecord>{};
+    if (moveSources) {
+      final candidates = [
+        for (final t in _tasks.live)
+          if (t.kind == TransferRunner.uploadKind &&
+              !t.state.isTerminal &&
+              t.args['moveSource'] == true &&
+              t.args['destFolderId'] == destFolderId &&
+              t.args['src'] is String)
+            t,
+      ];
+      if (candidates.isNotEmpty) {
+        final srcs = [for (final t in candidates) t.args['src']! as String];
+        List<String> keys;
+        try {
+          keys = await Future.wait(srcs.map(_sourceKey)).timeout(_resolveWait);
+        } on TimeoutException {
+          keys = srcs.map(p.normalize).toList();
+        }
+        for (var i = 0; i < keys.length; i++) {
+          liveMoves[keys[i]] = candidates[i];
+        }
+      }
+    }
+    final resumedMoves = <TaskRecord>[];
+    var skippedDuplicateMoves = 0;
     bool taken(String c) =>
         existing.containsKey(c.toLowerCase()) ||
         claimed.contains(c.toLowerCase());
@@ -730,6 +758,23 @@ class UploadService {
         );
         continue;
       }
+      // Dropping or moving the exact same local source into the same folder
+      // while its move-upload is already queued would rename it to "(2)" and
+      // then fail once the first upload trashes the source.
+      final liveMove = liveMoves[real] ?? liveMoves[p.normalize(src)];
+      if (liveMove != null && liveMove.state == TaskState.paused) {
+        // Dropping it again means "carry on", as Resume in the task panel.
+        _tasks.resume(liveMove.id);
+        resumedMoves.add(liveMove);
+        continue;
+      }
+      if (liveMove != null ||
+          (moveSources &&
+              (inFlightSources.contains(real) ||
+                  inFlightSources.contains(p.normalize(src))))) {
+        skippedDuplicateMoves++;
+        continue;
+      }
       final st = FileStat.statSync(src);
       if (st.type == FileSystemEntityType.notFound) {
         _onMessage?.call(
@@ -756,6 +801,11 @@ class UploadService {
         name = freeName(name, taken);
       }
       claimed.add(name.toLowerCase());
+      if (moveSources) {
+        inFlightSources
+          ..add(real)
+          ..add(p.normalize(src));
+      }
       immediatePlanned.add((
         origIndex: i,
         src: src,
@@ -768,12 +818,19 @@ class UploadService {
       ));
     }
 
-    final immediateOut = <TaskRecord>[];
+    final immediateOut = <TaskRecord>[...resumedMoves];
     if (nonBlocking && immediatePlanned.isNotEmpty && !_disposed) {
       immediateOut.addAll(
         _enqueueSimplePlanned(immediatePlanned, moveSources: moveSources),
       );
       onNonConflictingEnqueued?.call(List.unmodifiable(immediateOut));
+    }
+    if (skippedDuplicateMoves > 0) {
+      _onMessage?.call(
+        skippedDuplicateMoves == 1
+            ? 'Skipped 1 item already queued to move here.'
+            : 'Skipped $skippedDuplicateMoves items already queued to move here.',
+      );
     }
 
     final conflictPlanned =
@@ -1818,6 +1875,145 @@ class UploadService {
     [a['destFolderId'], a['name'], a['destFolderId'], a['name']],
   ).isNotEmpty;
 
+  bool _adoptedPersistedFailed = false;
+
+  /// Non-retryable missing-source failures of earlier sessions, not live.
+  final _dormantMissing = <TaskRecord>[];
+
+  /// Reconciles failed upload tasks against local disk and saved checkpoints.
+  ///
+  /// - Includes persisted recoverable failed uploads from previous sessions.
+  /// - Missing-source uploads with a verified completion checkpoint are
+  ///   resolved as `done`.
+  /// - Missing-source uploads whose local file reappeared are requeued.
+  /// - Unverified missing-source or already-exists failures that still cannot
+  ///   proceed are marked non-retryable so the UI does not offer a dead Retry
+  ///   button.
+  Future<({int resolved, int requeued, int markedNonRetryable})>
+  reconcileFailedUploads() async {
+    if (_disposed) return (resolved: 0, requeued: 0, markedNonRetryable: 0);
+    // Once: rows failed in earlier sessions cannot change later, and this is
+    // a synchronous SQLite read that would otherwise run on every sync end.
+    if (!_adoptedPersistedFailed) {
+      _adoptedPersistedFailed = true;
+      for (final t in _tasks.persistedFailed(kind: TransferRunner.uploadKind)) {
+        final err = t.error ?? '';
+        final missing = err.contains('no longer exists on this Mac');
+        if (t.canRetry &&
+            (missing ||
+                err.contains('already exists in the destination folder'))) {
+          _tasks.adoptFailed(t);
+        } else if (missing && t.args['src'] is String) {
+          _dormantMissing.add(t);
+        }
+      }
+    }
+    await _adoptReappearedSources();
+    if (_disposed) return (resolved: 0, requeued: 0, markedNonRetryable: 0);
+    final failed = [
+      for (final t in _tasks.live)
+        if (t.kind == TransferRunner.uploadKind && t.state == TaskState.failed)
+          t,
+    ];
+    if (failed.isEmpty) {
+      return (resolved: 0, requeued: 0, markedNonRetryable: 0);
+    }
+    final srcPaths = <String>{
+      for (final t in failed)
+        if (t.args['src'] is String && (t.args['src']! as String).isNotEmpty)
+          t.args['src']! as String,
+    }.toList(growable: false);
+    final existsMap = srcPaths.isEmpty
+        ? const <String, bool>{}
+        : await _checkPathsExistAsync(srcPaths);
+    if (_disposed) return (resolved: 0, requeued: 0, markedNonRetryable: 0);
+
+    var resolved = 0;
+    var requeued = 0;
+    var markedNonRetryable = 0;
+    _tasks.batch(() {
+      for (final t in failed) {
+        if (t.state != TaskState.failed) continue;
+        final src = t.args['src'];
+        final name = t.args['name'];
+        final destId = t.args['destFolderId'];
+        if (src is! String ||
+            name is! String ||
+            destId is! String ||
+            src.isEmpty) {
+          continue;
+        }
+        final err = t.error ?? '';
+        final isMissingLocal = err.contains('no longer exists on this Mac');
+        final isAlreadyExists = err.contains(
+          'already exists in the destination folder',
+        );
+        final existsLocally = existsMap[src] ?? false;
+
+        if (isMissingLocal) {
+          if (existsLocally) {
+            if (_tasks.retry(t.id)) requeued++;
+            continue;
+          }
+          final localBasename = p.basename(src);
+          final verifiedCheckpoint =
+              t.args['moveSource'] == true && t.resume['verified'] == true;
+          if (verifiedCheckpoint) {
+            if (_tasks.resolveFailed(t.id)) resolved++;
+          } else {
+            final normalizedErr =
+                '"$localBasename" no longer exists on this Mac';
+            if (_tasks.markNonRetryable(t.id, error: normalizedErr)) {
+              markedNonRetryable++;
+            }
+          }
+        } else if (isAlreadyExists) {
+          if (_tasks.markNonRetryable(t.id)) markedNonRetryable++;
+        }
+      }
+    });
+    if (resolved > 0 || requeued > 0) {
+      AppLogger.instance.info(
+        'UploadService',
+        'Reconciled failed uploads: $resolved resolved, $requeued requeued, '
+            '$markedNonRetryable marked non-retryable',
+      );
+    }
+    return (
+      resolved: resolved,
+      requeued: requeued,
+      markedNonRetryable: markedNonRetryable,
+    );
+  }
+
+  /// Adopts each dormant row whose source is back, so the pass above requeues
+  /// it; the rest stay out of the task panel, where Retry could do nothing.
+  Future<void> _adoptReappearedSources() async {
+    if (_dormantMissing.isEmpty) return;
+    final exists = await _checkPathsExistAsync([
+      for (final t in _dormantMissing) t.args['src']! as String,
+    ]);
+    if (_disposed) return;
+    final liveKeys = {for (final t in _tasks.live) t.key};
+    _dormantMissing.removeWhere((t) {
+      // A newer task owns the name: retry would refuse, so let the row go.
+      if (liveKeys.contains(t.key)) return true;
+      if (exists[t.args['src']] != true) return false;
+      _tasks.adoptFailed(t);
+      return true;
+    });
+  }
+
+  static Future<Map<String, bool>> _checkPathsExistAsync(List<String> paths) =>
+      Isolate.run(() {
+        final existsMap = <String, bool>{};
+        for (final path in paths) {
+          existsMap[path] =
+              FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
+        }
+        return existsMap;
+      });
+
   void _onTasks() {
     for (final t in _tasks.live) {
       if (t.kind == TransferRunner.uploadKind && !t.state.isTerminal) {
@@ -1885,9 +2081,11 @@ class UploadService {
       }
     }
     // A failed or stopped folder upload may still have landed some files.
-    unawaited(
-      _refresh({for (final t in ended) t.args['destRelPath']! as String}),
-    );
+    final relPaths = ended
+        .map((t) => t.args['destRelPath'])
+        .whereType<String>()
+        .toSet();
+    if (relPaths.isNotEmpty) unawaited(_refresh(relPaths));
   }
 
   /// Strips one-shot replacement metadata once [t] has settled so a manual
@@ -1911,7 +2109,7 @@ class UploadService {
 
   void _persistSettledTask(TaskRecord t) {
     try {
-      TaskStore(_db).update(t);
+      TaskStore(_db).updateIfSettledNotNewer(t);
     } on SqliteException catch (e) {
       AppLogger.instance.warn(
         'UploadService',
@@ -1922,11 +2120,23 @@ class UploadService {
   }
 
   Future<void> _persistSettledTaskOffUi(String path, TaskRecord t) async {
+    final id = t.id;
+    final state = t.state;
+    final progress = t.progress;
+    final payload = TaskStore.encodePayload(t);
+    final updatedAtMs = t.updatedAt?.millisecondsSinceEpoch;
+    if (!state.isTerminal) return;
     try {
       await Isolate.run(() {
         final db = openLibraryDatabase(path);
         try {
-          TaskStore(db).update(t);
+          TaskStore(db).updateSettledSnapshot(
+            id: id,
+            state: state,
+            progress: progress,
+            payload: payload,
+            updatedAtMs: updatedAtMs,
+          );
         } finally {
           db.close();
         }
@@ -1934,7 +2144,7 @@ class UploadService {
     } on Object catch (e) {
       AppLogger.instance.warn(
         'UploadService',
-        'Could not clear replacement args for task ${t.id}',
+        'Could not clear replacement args for task $id',
         e,
       );
     }

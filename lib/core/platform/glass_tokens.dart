@@ -185,6 +185,10 @@ abstract final class GlassAmbientMotion {
 
   /// How long a toast with an action button stays, so it can be read and used.
   static const Duration toastDwellWithAction = Duration(milliseconds: 6000);
+
+  /// How long an error toast stays before auto-fading so failures do not
+  /// accumulate indefinitely on screen.
+  static const Duration toastDwellError = Duration(seconds: 9);
 }
 
 /// Springs for velocity-carrying animations (`SpringScale`, `GlassPressable`):
@@ -306,7 +310,14 @@ abstract final class GlassControl {
   }
 
   static const double focusRing = 2.0;
+
+  /// Minimum interactive hit area for compact macOS desktop chrome (meets
+  /// WCAG 2.2 SC 2.5.8 AA 24×24pt pointer target minimum).
   static const double minHitTarget = 24.0;
+
+  /// Opt-in 44×44pt hit area for controls targeting HIG / WCAG 2.5.5 comfort
+  /// benchmarks without inflating visual chip chrome.
+  static const double minExpandedHitTarget = 44.0;
   static const double minIconTarget = 26.0;
 
   /// One command-palette row: a label plus an optional subtitle. The list
@@ -811,11 +822,17 @@ class GlassMaterialSpec {
       GlassVariant.toolbar => (isDark ? 0.72 : 0.86) + (elevated ? 0.04 : 0.0),
       GlassVariant.hud => (isDark ? 0.76 : 0.88) + (elevated ? 0.04 : 0.0),
       GlassVariant.popover => (isDark ? 0.84 : 0.94) + (elevated ? 0.03 : 0.0),
-      GlassVariant.sheet || GlassVariant.inspector => isDark ? 0.88 : 0.94,
+      GlassVariant.sheet => isDark ? 0.94 : 0.96,
+      GlassVariant.inspector => isDark ? 0.88 : 0.94,
     };
 
     final double fallbackTintOpacity = highContrast
-        ? math.max(rawFallbackTintOpacity, 0.94).clamp(0.0, 0.98)
+        ? math
+              .max(
+                rawFallbackTintOpacity,
+                variant == GlassVariant.sheet ? 0.97 : 0.94,
+              )
+              .clamp(0.0, 0.98)
         : rawFallbackTintOpacity.clamp(0.0, 0.97);
 
     final bool shaderEligible = switch (variant) {

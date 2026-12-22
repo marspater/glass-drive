@@ -5,6 +5,7 @@ import 'package:drive_glass/data/drive_api_client.dart';
 import 'package:drive_glass/data/index_writer.dart';
 import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/operation_journal.dart';
+import 'package:drive_glass/data/rclone_config.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -501,4 +502,60 @@ void main() {
     }
     DriveApiClient.checkDelete('files/a/permissions/p');
   });
+
+  test('close closes owned GoogleTokenManager when ownsTokens is true', () {
+    var nonOwnedClosed = false;
+    var ownedClosed = false;
+    final nonOwnedClient = _SpyCloseClient(() => nonOwnedClosed = true);
+    final sharedClient = _SpyCloseClient(() {});
+
+    final nonOwningApi = DriveApiClient(
+      tokens: _SpyTokenManager(
+        rcloneConfPath: p.join(tmp.path, 'rclone.conf'),
+        onClose: () => nonOwnedClosed = true,
+      ),
+      gate: gate,
+      client: nonOwnedClient,
+    );
+    nonOwningApi.close();
+    expect(nonOwnedClosed, isFalse);
+
+    final owningApi = DriveApiClient(
+      tokens: _SpyTokenManager(
+        rcloneConfPath: p.join(tmp.path, 'rclone.conf'),
+        onClose: () => ownedClosed = true,
+      ),
+      gate: gate,
+      client: sharedClient,
+      ownsTokens: true,
+    );
+    owningApi.close();
+    expect(ownedClosed, isTrue);
+  });
+}
+
+class _SpyCloseClient extends http.BaseClient {
+  _SpyCloseClient(this._onClose);
+  final void Function() _onClose;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      throw UnimplementedError();
+
+  @override
+  void close() {
+    _onClose();
+    super.close();
+  }
+}
+
+class _SpyTokenManager extends GoogleTokenManager {
+  _SpyTokenManager({required super.rcloneConfPath, required this.onClose});
+  final void Function() onClose;
+
+  @override
+  void close() {
+    onClose();
+    super.close();
+  }
 }

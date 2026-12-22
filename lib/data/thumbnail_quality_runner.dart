@@ -128,18 +128,19 @@ class ThumbnailQualityRunner implements TaskRunner {
     if (!hasThumb && !force) return;
 
     final db = _conn();
-    Row? readRow() => withSqliteBusyRetry(
-      () => db.select(
-        '''
-        SELECT f.rel_path, f.mime_type, f.modified_time, l.thumb_modified,
-               COALESCE(l.is_custom_thumb, 0) AS is_custom_thumb
-        FROM files f
-        LEFT JOIN file_local l ON l.file_id = f.id
-        WHERE f.id = ?
-        ''',
-        [fileId],
-      ),
-    ).firstOrNull;
+    Row? readRowUnlocked() => db
+        .select(
+          '''
+      SELECT f.rel_path, f.mime_type, f.modified_time, l.thumb_modified,
+             COALESCE(l.is_custom_thumb, 0) AS is_custom_thumb
+      FROM files f
+      LEFT JOIN file_local l ON l.file_id = f.id
+      WHERE f.id = ?
+      ''',
+          [fileId],
+        )
+        .firstOrNull;
+    Row? readRow() => withSqliteBusyRetry(readRowUnlocked);
     // The image a score describes: a custom pick or a new download while
     // scoring changes it.
     String identity(Row? r) {
@@ -169,8 +170,8 @@ class ThumbnailQualityRunner implements TaskRunner {
       } else {
         final saved = withSqliteBusyRetry(
           () => inImmediateTransaction(db, () {
-            if (identity(readRow()) != scored) return false;
-            _saveQuality(
+            if (identity(readRowUnlocked()) != scored) return false;
+            _saveQualityUnlocked(
               db,
               fileId: fileId,
               score: score.score,
@@ -249,25 +250,80 @@ class ThumbnailQualityRunner implements TaskRunner {
         // background quality scan.
         await _flushFile(tmpFile);
         // The guard, the lock, then the file, in one write transaction, as
-        // the picker does: a failed lock write leaves the old JPEG untouched.
-        final committed = withSqliteBusyRetry(
-          () => inImmediateTransaction(db, () {
-            if (!force && _hasCustomThumbOnDisk(db, fileId, thumbPath)) {
-              return false;
-            }
-            _saveQuality(
-              db,
-              fileId: fileId,
-              score: sampled.bestScore,
-              phash: sampled.phash,
-              status: 'ok',
-              modifiedTime: row['modified_time'] as String?,
-              isCustomThumb: force ? true : null,
-            );
-            tmpFile.renameSync(thumbPath);
-            return true;
-          }),
+        // the picker does: a failed lock write or COMMIT restores the old JPEG.
+        final backupPath = p.join(
+          thumbsDirPath,
+          '.$fileId.$tmpSuffix.quality.jpg.bak',
         );
+        final backupFile = File(backupPath);
+        final destFile = File(thumbPath);
+        var renamed = false;
+        var backedUp = false;
+        bool guardedCommit() {
+          renamed = false;
+          backedUp = false;
+          try {
+            return inImmediateTransaction(db, () {
+              if (!force &&
+                  _hasCustomThumbOnDiskUnlocked(db, fileId, thumbPath)) {
+                return false;
+              }
+              _saveQualityUnlocked(
+                db,
+                fileId: fileId,
+                score: sampled.bestScore,
+                phash: sampled.phash,
+                status: 'ok',
+                modifiedTime: row['modified_time'] as String?,
+                isCustomThumb: force ? true : null,
+              );
+              if (destFile.existsSync()) {
+                destFile.renameSync(backupPath);
+                backedUp = true;
+              }
+              tmpFile.renameSync(thumbPath);
+              renamed = true;
+              return true;
+            });
+          } catch (_) {
+            // Preserve the new sample at tmpPath so a busy retry can re-apply
+            // it, and restore the previous thumbnail if one existed.
+            if (renamed) {
+              try {
+                if (destFile.existsSync()) {
+                  destFile.renameSync(tmpPath);
+                }
+                if (backedUp && backupFile.existsSync()) {
+                  backupFile.renameSync(thumbPath);
+                }
+              } on FileSystemException catch (e) {
+                AppLogger.instance.warn(
+                  'ThumbnailQuality',
+                  'Failed to roll back thumbnail rename for $fileId',
+                  e,
+                );
+              }
+            } else if (backedUp &&
+                backupFile.existsSync() &&
+                !destFile.existsSync()) {
+              try {
+                backupFile.renameSync(thumbPath);
+              } on FileSystemException catch (e) {
+                AppLogger.instance.warn(
+                  'ThumbnailQuality',
+                  'Failed to restore backed-up thumbnail for $fileId',
+                  e,
+                );
+              }
+            }
+            rethrow;
+          }
+        }
+
+        final committed = withSqliteBusyRetry(guardedCommit);
+        if (backedUp) {
+          _deleteIfExists(backupFile);
+        }
         if (!committed) {
           _deleteIfExists(tmpFile);
           ctx.progress(1.0);
@@ -303,19 +359,25 @@ class ThumbnailQualityRunner implements TaskRunner {
     return Isolate.run(() => resolveLocalFilePathSync(mount, relPath));
   }
 
-  bool _hasCustomThumbOnDisk(Database db, String fileId, String thumbPath) {
-    final row = withSqliteBusyRetry(
-      () => db.select(
-        'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
-        [fileId],
-      ),
+  /// Checks whether [fileId] has a valid custom thumbnail lock on disk.
+  /// Must run inside an outer transaction / busy-retry boundary.
+  bool _hasCustomThumbOnDiskUnlocked(
+    Database db,
+    String fileId,
+    String thumbPath,
+  ) {
+    final row = db.select(
+      'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
+      [fileId],
     ).firstOrNull;
     if (((row?['is_custom_thumb'] as int?) ?? 0) == 0) return false;
     final f = File(thumbPath);
     return f.existsSync() && f.lengthSync() > 200;
   }
 
-  void _saveQuality(
+  /// Persists thumbnail quality metadata. Must run inside an outer transaction
+  /// / busy-retry boundary.
+  void _saveQualityUnlocked(
     Database db, {
     required String fileId,
     required double score,
@@ -325,28 +387,36 @@ class ThumbnailQualityRunner implements TaskRunner {
     bool? isCustomThumb,
   }) {
     final customFlag = isCustomThumb == null ? null : (isCustomThumb ? 1 : 0);
-    withSqliteBusyRetry(() {
-      db.execute(
-        '''
-        INSERT INTO file_local(
-          file_id, thumb_status, thumb_modified, thumb_score, phash,
-          is_custom_thumb
-        ) VALUES (?, ?, ?, ?, ?, COALESCE(?, 0))
-        ON CONFLICT(file_id) DO UPDATE SET
-          thumb_status = excluded.thumb_status,
-          thumb_modified = COALESCE(excluded.thumb_modified, file_local.thumb_modified),
-          thumb_score = excluded.thumb_score,
-          phash = excluded.phash,
-          is_custom_thumb = COALESCE(?, file_local.is_custom_thumb)
-        ''',
-        [fileId, status, modifiedTime, score, phash, customFlag, customFlag],
-      );
-    });
+    db.execute(
+      '''
+      INSERT INTO file_local(
+        file_id, thumb_status, thumb_modified, thumb_score, phash,
+        is_custom_thumb
+      ) VALUES (?, ?, ?, ?, ?, COALESCE(?, 0))
+      ON CONFLICT(file_id) DO UPDATE SET
+        thumb_status = excluded.thumb_status,
+        thumb_modified = COALESCE(excluded.thumb_modified, file_local.thumb_modified),
+        thumb_score = excluded.thumb_score,
+        phash = excluded.phash,
+        is_custom_thumb = COALESCE(?, file_local.is_custom_thumb)
+      ''',
+      [fileId, status, modifiedTime, score, phash, customFlag, customFlag],
+    );
   }
 
   Database _conn() {
     if (_closed) throw const TaskError('Closed');
-    return _db ??= openLibraryDatabase(dbPath);
+    final existing = _db;
+    if (existing != null) return existing;
+    final opened = openLibraryDatabase(dbPath);
+    try {
+      // A restored task can run before the app's own migration succeeded.
+      ensureLibrarySchema(opened);
+    } catch (_) {
+      opened.close();
+      rethrow;
+    }
+    return _db = opened;
   }
 
   @override
@@ -759,7 +829,7 @@ Future<void> _flushFile(File file) async {
 void _deleteIfExists(File file) {
   try {
     if (file.existsSync()) file.deleteSync();
-  } on FileSystemException {
-    // Ignore transient file cleanup error.
+  } on FileSystemException catch (e) {
+    AppLogger.instance.warn('ThumbQuality', 'Could not delete ${file.path}', e);
   }
 }

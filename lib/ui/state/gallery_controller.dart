@@ -610,6 +610,8 @@ class GalleryController extends ChangeNotifier {
   Future<void> retryDownload(DownloadJob job) => app.retryDownload(job);
   Future<void> cancelDownload(String videoId) => app.cancelDownload(videoId);
   void clearFinishedTasks() => app.clearFinishedTasks();
+  Future<({int resolved, int requeued, int retried})> autoFixTasks() =>
+      app.autoFixTasks();
   void dismissHud() => app.dismissHud();
   bool isHudDismissed(TaskRecord t) => app.isHudDismissed(t);
   Future<void> refreshRcRemountNotice() => app.refreshRcRemountNotice();

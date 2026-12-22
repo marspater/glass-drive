@@ -283,40 +283,49 @@ void main() {
     });
   });
 
-  testWidgets('an error toast stays until it is dismissed', (tester) async {
-    final lib = FakeDriveLibraryService();
-    final host = FakeHostPlatformBridge();
-    final centre = TaskCentre(runners: const []);
-    final c = GalleryController(
-      libraryService: lib,
-      hostBridge: host,
-      mountController: FakeMountController(),
-      taskCentre: centre,
-    );
-    addTearDown(() async {
-      c.dispose();
-      centre.dispose();
-      await lib.dispose();
-      await host.dispose();
-    });
-    unawaited(c.initialize());
-    await tester.pumpWidget(const SizedBox.shrink());
+  testWidgets(
+    'an error toast outlives notes, resists note eviction, and auto-dismisses',
+    (tester) async {
+      final lib = FakeDriveLibraryService();
+      final host = FakeHostPlatformBridge();
+      final centre = TaskCentre(runners: const []);
+      final c = GalleryController(
+        libraryService: lib,
+        hostBridge: host,
+        mountController: FakeMountController(),
+        taskCentre: centre,
+      );
+      addTearDown(() async {
+        c.dispose();
+        centre.dispose();
+        await lib.dispose();
+        await host.dispose();
+      });
+      unawaited(c.initialize());
+      await tester.pumpWidget(const SizedBox.shrink());
 
-    c.showToast('Could not save the rename', isError: true);
-    c.showToast('Copied link');
-    await tester.pump(const Duration(seconds: 10));
-    // The note went away on its timer; the failure outlives it.
-    expect(c.app.toasts.value.map((t) => t.message), <String>[
-      'Could not save the rename',
-    ]);
+      c.showToast('Could not save the rename', isError: true);
+      c.showToast('Copied link');
+      await tester.pump(const Duration(seconds: 6));
+      // The note went away on its timer; the failure outlives it.
+      expect(c.app.toasts.value.map((t) => t.message), <String>[
+        'Could not save the rename',
+      ]);
 
-    // Further notes never evict it.
-    for (var i = 0; i < 5; i++) {
-      c.showToast('note $i');
-    }
-    expect(c.app.toasts.value.first.message, 'Could not save the rename');
+      // Further notes never evict it.
+      for (var i = 0; i < 5; i++) {
+        c.showToast('note $i');
+      }
+      expect(c.app.toasts.value.first.message, 'Could not save the rename');
 
-    c.app.dismissIssues();
-    expect(c.app.toasts.value.where((t) => t.isError), isEmpty);
-  });
+      // Auto-dismisses once its error dwell passes.
+      await tester.pump(const Duration(seconds: 4));
+      expect(c.app.toasts.value.where((t) => t.isError), isEmpty);
+
+      c.showToast('Another failure', isError: true);
+      expect(c.app.toasts.value.where((t) => t.isError), hasLength(1));
+      c.app.dismissIssues();
+      expect(c.app.toasts.value.where((t) => t.isError), isEmpty);
+    },
+  );
 }

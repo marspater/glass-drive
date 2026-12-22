@@ -10,6 +10,8 @@ import 'package:drive_glass/data/library_database.dart';
 import 'package:drive_glass/data/storage_analytics.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -277,6 +279,44 @@ void main() {
     expect(await svc.getDriveQuota(), isNull);
     expect(StorageAnalyticsService(db).getCachedQuota(), isNull);
   });
+
+  test(
+    'in-flight getDriveQuota does not poison cache after remote switch',
+    () async {
+      final a = RcloneBackendSettings.defaults(homeDir: tmp.path);
+      svc.updateBackendSettings(a);
+
+      final quotaStarted = Completer<void>();
+      final quotaRelease = Completer<void>();
+      final slowClient = MockClient((req) async {
+        if (req.url.path.endsWith('/about')) {
+          quotaStarted.complete();
+          await quotaRelease.future;
+          return http.Response(
+            '{"storageQuota":{"limit":"999","usage":"111","usageInDrive":"111","usageInDriveTrash":"0"}}',
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      svc.driveApiClient = DriveApiClient(
+        tokens: fakeDrive.tokens(tmp),
+        gate: SpyGate(),
+        client: slowClient,
+      );
+
+      final inflight = svc.getDriveQuota(forceRefresh: true);
+      await quotaStarted.future;
+
+      // Switch remote while the old remote's quota request is still in flight.
+      svc.updateBackendSettings(a.copyWith(remoteName: 'work'));
+      quotaRelease.complete();
+
+      expect(await inflight, isNull);
+      expect(StorageAnalyticsService(db).getCachedQuota(), isNull);
+    },
+  );
 
   test(
     'daily snapshots run through TaskCentre and persist idempotently',

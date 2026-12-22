@@ -92,12 +92,45 @@ final class MenuSelectionTarget: NSObject {
   }
 }
 
+private final class NotificationObserverBag: @unchecked Sendable {
+  private let center: NotificationCenter
+  private let lock = NSLock()
+  private var observers: [NSObjectProtocol] = []
+
+  init(center: NotificationCenter = .default) {
+    self.center = center
+  }
+
+  func replace(with newObservers: [NSObjectProtocol]) {
+    lock.lock()
+    let previous = observers
+    observers = newObservers
+    lock.unlock()
+    for observer in previous {
+      center.removeObserver(observer)
+    }
+  }
+
+  func removeAll() {
+    lock.lock()
+    let previous = observers
+    observers.removeAll()
+    lock.unlock()
+    for observer in previous {
+      center.removeObserver(observer)
+    }
+  }
+
+  deinit {
+    removeAll()
+  }
+}
+
 @MainActor
 final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
   private weak var window: NSWindow?
   private var eventSink: FlutterEventSink?
-  nonisolated(unsafe) private var becomeKeyObserver: NSObjectProtocol?
-  nonisolated(unsafe) private var resignKeyObserver: NSObjectProtocol?
+  private let observerBag = NotificationObserverBag()
 
   init(window: NSWindow?) {
     self.window = window
@@ -110,7 +143,7 @@ final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
       removeObservers()
       self.eventSink = sink
       let center = NotificationCenter.default
-      becomeKeyObserver = center.addObserver(
+      let becomeKey = center.addObserver(
         forName: NSWindow.didBecomeKeyNotification,
         object: window,
         queue: .main
@@ -119,7 +152,7 @@ final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
           self?.eventSink?(true)
         }
       }
-      resignKeyObserver = center.addObserver(
+      let resignKey = center.addObserver(
         forName: NSWindow.didResignKeyNotification,
         object: window,
         queue: .main
@@ -128,6 +161,7 @@ final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
           self?.eventSink?(false)
         }
       }
+      observerBag.replace(with: [becomeKey, resignKey])
       DispatchQueue.main.async { [weak self] in
         guard let self = self else { return }
         self.eventSink?(self.window?.isKeyWindow ?? true)
@@ -149,15 +183,7 @@ final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
   }
 
   nonisolated func removeObservers() {
-    let center = NotificationCenter.default
-    if let observer = becomeKeyObserver {
-      center.removeObserver(observer)
-      becomeKeyObserver = nil
-    }
-    if let observer = resignKeyObserver {
-      center.removeObserver(observer)
-      resignKeyObserver = nil
-    }
+    observerBag.removeAll()
   }
 
   deinit {
@@ -172,7 +198,7 @@ final class WindowActiveStreamHandler: NSObject, FlutterStreamHandler {
 final class WindowStateStreamHandler: NSObject, FlutterStreamHandler {
   private weak var window: NSWindow?
   private var eventSink: FlutterEventSink?
-  nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+  private let observerBag = NotificationObserverBag()
 
   init(window: NSWindow?) {
     self.window = window
@@ -185,7 +211,7 @@ final class WindowStateStreamHandler: NSObject, FlutterStreamHandler {
       removeObservers()
       self.eventSink = sink
       let center = NotificationCenter.default
-      observers = [
+      let added = [
         MainFlutterWindow.windowStateDidChange,
         NSWindow.didResizeNotification,
         NSWindow.didMoveNotification,
@@ -197,6 +223,7 @@ final class WindowStateStreamHandler: NSObject, FlutterStreamHandler {
           }
         }
       }
+      observerBag.replace(with: added)
       DispatchQueue.main.async { [weak self] in
         self?.emit()
       }
@@ -236,11 +263,7 @@ final class WindowStateStreamHandler: NSObject, FlutterStreamHandler {
   }
 
   nonisolated func removeObservers() {
-    let center = NotificationCenter.default
-    for observer in observers {
-      center.removeObserver(observer)
-    }
-    observers.removeAll()
+    observerBag.removeAll()
   }
 
   deinit {
@@ -252,7 +275,7 @@ final class WindowStateStreamHandler: NSObject, FlutterStreamHandler {
 final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
   private let useDisplayP3: Bool
   private var eventSink: FlutterEventSink?
-  nonisolated(unsafe) private var observer: NSObjectProtocol?
+  private let observerBag = NotificationObserverBag()
 
   init(useDisplayP3: Bool) {
     self.useDisplayP3 = useDisplayP3
@@ -264,7 +287,7 @@ final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
     return MainActor.assumeIsolated {
       self.eventSink = sink
       removeObserver()
-      observer = NotificationCenter.default.addObserver(
+      let added = NotificationCenter.default.addObserver(
         forName: NSColor.systemColorsDidChangeNotification,
         object: nil,
         queue: .main
@@ -273,6 +296,7 @@ final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
           self?.emitCurrentAccentColor()
         }
       }
+      observerBag.replace(with: [added])
       emitCurrentAccentColor()
       return nil
     }
@@ -291,10 +315,7 @@ final class AccentColorStreamHandler: NSObject, FlutterStreamHandler {
   }
 
   nonisolated func removeObserver() {
-    if let observer = observer {
-      NotificationCenter.default.removeObserver(observer)
-      self.observer = nil
-    }
+    observerBag.removeAll()
   }
 
   private func emitCurrentAccentColor() {
@@ -342,7 +363,7 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
   nonisolated private let notificationCenter: NotificationCenter
   private let readSettings: () -> AccessibilityDisplaySettings
   private var eventSink: FlutterEventSink?
-  nonisolated(unsafe) private var observer: NSObjectProtocol?
+  private let observerBag: NotificationObserverBag
 
   init(
     notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
@@ -350,6 +371,7 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
   ) {
     self.notificationCenter = notificationCenter
     self.readSettings = readSettings
+    self.observerBag = NotificationObserverBag(center: notificationCenter)
     super.init()
   }
 
@@ -358,7 +380,7 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
     return MainActor.assumeIsolated {
       removeObserver()
       eventSink = sink
-      observer = notificationCenter.addObserver(
+      let added = notificationCenter.addObserver(
         forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
         object: nil,
         queue: .main
@@ -367,6 +389,7 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
           self?.emitCurrentSettings()
         }
       }
+      observerBag.replace(with: [added])
       emitCurrentSettings()
       return nil
     }
@@ -385,10 +408,7 @@ final class AccessibilityDisplayStreamHandler: NSObject, FlutterStreamHandler {
   }
 
   nonisolated func removeObserver() {
-    if let observer = observer {
-      notificationCenter.removeObserver(observer)
-      self.observer = nil
-    }
+    observerBag.removeAll()
   }
 
   private func emitCurrentSettings() {
@@ -431,7 +451,12 @@ final class ThumbnailVideoLanes {
 
   static func currentRiskyMounts() -> [String] {
     var mounts: UnsafeMutablePointer<statfs>?
-    let count = getmntinfo(&mounts, MNT_NOWAIT)
+    let count = getmntinfo_r_np(&mounts, MNT_NOWAIT)
+    defer {
+      if let mounts {
+        free(mounts)
+      }
+    }
     guard count > 0, let mounts else { return ["/"] }
     return (0..<Int(count)).compactMap { index in
       var entry = mounts[index]
@@ -481,10 +506,53 @@ final class PlayerOpenCoordinator {
   private let isApplicationRunning: RunningCheck
   private let openHandler: OpenHandler
 
+  private final class BatchState: @unchecked Sendable {
+    let id: UInt64
+    let batch: [PendingRequest]
+    let wasRunning: Bool
+    private let lock = NSLock()
+    private var finished = false
+    private var timedOut = false
+    private var completed = false
+
+    init(id: UInt64, batch: [PendingRequest], wasRunning: Bool) {
+      self.id = id
+      self.batch = batch
+      self.wasRunning = wasRunning
+    }
+
+    func complete(success: Bool) {
+      lock.lock()
+      let already = completed
+      completed = true
+      lock.unlock()
+      if already { return }
+      PlayerOpenCoordinator.deliver(batch, success: success)
+    }
+
+    func markFinished() -> Bool? {
+      lock.lock()
+      defer { lock.unlock() }
+      guard !finished else { return nil }
+      finished = true
+      return timedOut
+    }
+
+    func markTimedOutAndShouldArmHard() -> Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      timedOut = true
+      return !finished
+    }
+  }
+
   private var pending: [PendingRequest] = []
   private var isProcessing = false
   private var coalesceScheduled = false
   private var isDisposed = false
+  private var activeBatchID: UInt64 = 0
+  private var activeBatchState: BatchState?
+  private var activeTimeoutWorkItem: DispatchWorkItem?
 
   init(
     coalesceDelay: TimeInterval = 0.04,
@@ -543,7 +611,14 @@ final class PlayerOpenCoordinator {
     isDisposed = true
     let remaining = pending
     pending.removeAll()
+    let activeTimeout = activeTimeoutWorkItem
+    activeTimeoutWorkItem = nil
+    let activeBatch = activeBatchState
+    activeBatchState = nil
     lock.unlock()
+
+    activeTimeout?.cancel()
+    activeBatch?.complete(success: false)
 
     guard !remaining.isEmpty else { return }
     DispatchQueue.main.async {
@@ -551,6 +626,25 @@ final class PlayerOpenCoordinator {
         request.completion(false)
       }
     }
+  }
+
+  private func finishBatch(_ state: BatchState, success: Bool) {
+    guard let late = state.markFinished() else { return }
+
+    lock.lock()
+    var timer: DispatchWorkItem?
+    if activeBatchID == state.id {
+      timer = activeTimeoutWorkItem
+      activeTimeoutWorkItem = nil
+      activeBatchState = nil
+    }
+    lock.unlock()
+    timer?.cancel()
+
+    state.complete(success: success)
+
+    let settleDelay = (!success || (state.wasRunning && !late)) ? warmSettleDelay : coldLaunchSettleDelay
+    scheduleFinishProcessing(after: settleDelay)
   }
 
   private func drainNextBatch() {
@@ -574,6 +668,8 @@ final class PlayerOpenCoordinator {
       return
     }
     isProcessing = true
+    activeBatchID &+= 1
+    let batchID = activeBatchID
 
     let targetAppKey = pending[0].appURL?.standardizedFileURL
     var splitIndex = 1
@@ -595,80 +691,86 @@ final class PlayerOpenCoordinator {
       }
     }
 
-    let appURL = batch[0].appURL
+    // Resolve the target app, bundle identifier, and running state off main
+    // before hopping to DispatchQueue.main to invoke NSWorkspace.shared.open.
+    let finalUniqueURLs = uniqueURLs
+    let rawAppURL = batch[0].appURL
+    let resolvedAppURL = rawAppURL ?? finalUniqueURLs.first.flatMap {
+      NSWorkspace.shared.urlForApplication(toOpen: $0)
+    }
+    let wasRunning = resolvedAppURL.map { self.isApplicationRunning($0) } ?? true
+    let state = BatchState(id: batchID, batch: batch, wasRunning: wasRunning)
+
     DispatchQueue.main.async { [weak self] in
       guard let self = self else {
-        for request in batch {
-          request.completion(false)
-        }
+        state.complete(success: false)
         return
       }
-      let wasRunning = appURL.map { self.isApplicationRunning($0) } ?? true
-      let stateLock = NSLock()
-      var finished = false
-      var timedOut = false
-      var timeoutWorkItem: DispatchWorkItem?
-
-      // The Dart result is sent once; on timeout it goes out early (false) but the queue
-      // stays busy until the open handler really returns, so a second open never overlaps.
-      var completed = false
-      let complete: (Bool) -> Void = { success in
-        stateLock.lock()
-        let already = completed
-        completed = true
-        stateLock.unlock()
-        if already { return }
-        Self.deliver(batch, success: success)
+      let disposedNow: Bool = {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        return self.isDisposed || self.activeBatchID != state.id
+      }()
+      guard !disposedNow else {
+        state.complete(success: false)
+        return
       }
 
-      let finishBatch: (Bool) -> Void = { [weak self] success in
-        stateLock.lock()
-        guard !finished else {
-          stateLock.unlock()
+      let timer = DispatchWorkItem { [weak self] in
+        guard let self = self else {
+          state.complete(success: false)
           return
         }
-        finished = true
-        let late = timedOut
-        let timer = timeoutWorkItem
-        timeoutWorkItem = nil
-        stateLock.unlock()
-        timer?.cancel()
-
-        complete(success)
-
-        guard let self = self else { return }
-        let settleDelay = (!success || (wasRunning && !late)) ? self.warmSettleDelay : self.coldLaunchSettleDelay
-        self.scheduleFinishProcessing(after: settleDelay)
-      }
-
-      // Hard cap (~AppleEvent timeout) so a handler that never returns cannot wedge the queue.
-      let hard = DispatchWorkItem { finishBatch(false) }
-      let timer = DispatchWorkItem {
         NSLog(
           "Glass Drive: openInPlayer timed out after %.1fs for %@",
           self.openTimeout,
-          appURL?.path ?? "default handler"
+          resolvedAppURL?.path ?? "default handler"
         )
-        stateLock.lock()
-        timedOut = true
-        let armHard = !finished
-        if armHard { timeoutWorkItem = hard }
-        stateLock.unlock()
-        complete(false)
+        let armHard = state.markTimedOutAndShouldArmHard()
+        state.complete(success: false)
         // An infinite cap is never armed: only the open's own completion releases.
-        if armHard, self.hardCap.isFinite {
+        guard armHard, self.hardCap.isFinite else { return }
+
+        // Hard cap (~AppleEvent timeout) so a handler that never returns cannot wedge the queue.
+        let hard = DispatchWorkItem { [weak self] in
+          self?.finishBatch(state, success: false)
+        }
+        let shouldScheduleHard: Bool = {
+          self.lock.lock()
+          defer { self.lock.unlock() }
+          guard !self.isDisposed, self.activeBatchID == state.id else {
+            return false
+          }
+          self.activeTimeoutWorkItem = hard
+          return true
+        }()
+        if shouldScheduleHard {
           self.queue.asyncAfter(deadline: .now() + self.hardCap, execute: hard)
         }
       }
-      stateLock.lock()
-      if !finished {
-        timeoutWorkItem = timer
+
+      let shouldArmTimer: Bool = {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard !self.isDisposed, self.activeBatchID == state.id else {
+          return false
+        }
+        self.activeBatchState = state
+        self.activeTimeoutWorkItem = timer
+        return true
+      }()
+      guard shouldArmTimer else {
+        state.complete(success: false)
+        return
       }
-      stateLock.unlock()
       self.queue.asyncAfter(deadline: .now() + self.openTimeout, execute: timer)
 
-      self.openHandler(uniqueURLs, appURL) { success in
-        finishBatch(success)
+      self.openHandler(finalUniqueURLs, resolvedAppURL) { [weak self] success in
+        guard let self = self else {
+          state.complete(success: success)
+          return
+        }
+        self.finishBatch(state, success: success)
       }
     }
   }
@@ -721,7 +823,7 @@ final class PlayerOpenCoordinator {
     }
     let config = NSWorkspace.OpenConfiguration()
     config.activates = true
-    if let resolvedAppURL = appURL ?? NSWorkspace.shared.urlForApplication(toOpen: firstURL) {
+    if let resolvedAppURL = appURL {
       NSWorkspace.shared.open(urls, withApplicationAt: resolvedAppURL, configuration: config) { app, error in
         completion(error == nil && app != nil)
       }
@@ -772,7 +874,9 @@ final class HostBridgePlugin: NSObject {
   let frameExtractQueue = ThumbnailVideoLanes(name: "com.driveglass.thumbnail_extract")
   let scoreQueue = makeLane("com.driveglass.thumbnail_score", width: 2)
   let playerOpenCoordinator = PlayerOpenCoordinator()
-  private var isDisposed = false
+  private let stateLock = NSLock()
+  nonisolated(unsafe) private var backgroundActivity: NSObjectProtocol?
+  nonisolated(unsafe) private var isDisposed = false
 
   @MainActor
   init(registrar: any FlutterPluginRegistrar, window: NSWindow) {
@@ -825,7 +929,24 @@ final class HostBridgePlugin: NSObject {
     cancelWorkAndObservers()
   }
 
+  nonisolated private func isPluginDisposed() -> Bool {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return isDisposed
+  }
+
+  nonisolated private func endBackgroundWorkActivity() {
+    stateLock.lock()
+    let activity = backgroundActivity
+    backgroundActivity = nil
+    stateLock.unlock()
+    if let activity {
+      ProcessInfo.processInfo.endActivity(activity)
+    }
+  }
+
   nonisolated func cancelWorkAndObservers() {
+    endBackgroundWorkActivity()
     thumbnailQueue.cancelAllOperations()
     frameExtractQueue.cancelAllOperations()
     scoreQueue.cancelAllOperations()
@@ -839,8 +960,13 @@ final class HostBridgePlugin: NSObject {
 
   @MainActor
   func dispose() {
-    guard !isDisposed else { return }
+    stateLock.lock()
+    guard !isDisposed else {
+      stateLock.unlock()
+      return
+    }
     isDisposed = true
+    stateLock.unlock()
     cancelWorkAndObservers()
     methodChannel.setMethodCallHandler(nil)
     accentEventChannel.setStreamHandler(nil)
@@ -858,6 +984,33 @@ final class HostBridgePlugin: NSObject {
        let panel = QLPreviewPanel.shared() {
       panel.dataSource = nil
       panel.delegate = nil
+    }
+  }
+
+  @MainActor
+  private func updateBackgroundWorkActivity(active: Bool) {
+    if active {
+      stateLock.lock()
+      let shouldBegin = !isDisposed && backgroundActivity == nil
+      stateLock.unlock()
+      guard shouldBegin else { return }
+      let activity = ProcessInfo.processInfo.beginActivity(
+        options: .userInitiatedAllowingIdleSystemSleep,
+        reason: "Processing queued Glass Drive tasks and thumbnails"
+      )
+      var staleActivity: NSObjectProtocol?
+      stateLock.lock()
+      if isDisposed || backgroundActivity != nil {
+        staleActivity = activity
+      } else {
+        backgroundActivity = activity
+      }
+      stateLock.unlock()
+      if let staleActivity {
+        ProcessInfo.processInfo.endActivity(staleActivity)
+      }
+    } else {
+      endBackgroundWorkActivity()
     }
   }
 
@@ -1200,6 +1353,12 @@ final class HostBridgePlugin: NSObject {
         result(nil)
       }
 
+    case "setBackgroundWorkActive":
+      let args = call.arguments as? [String: Any]
+      let active = (args?["active"] as? Bool) ?? false
+      updateBackgroundWorkActivity(active: active)
+      result(nil)
+
     case "performWindowDrag":
       DispatchQueue.main.async { [weak self] in
         guard let window = self?.window else {
@@ -1404,9 +1563,9 @@ final class HostBridgePlugin: NSObject {
   }
 
   func notifyFilesDropped(_ filePaths: [String], operation: String = "copy") {
-    guard !isDisposed, !filePaths.isEmpty else { return }
+    guard !isPluginDisposed(), !filePaths.isEmpty else { return }
     DispatchQueue.main.async { [weak self] in
-      guard let self = self, !self.isDisposed else { return }
+      guard let self = self, !self.isPluginDisposed() else { return }
       self.methodChannel.invokeMethod(
         "onFilesDropped",
         arguments: [
@@ -1900,7 +2059,7 @@ final class HostBridgePlugin: NSObject {
     openWithApps: [[String: Any]],
     result: @escaping FlutterResult
   ) {
-    let showMenu: (Set<String>) -> Void = { [weak self] existingAppPaths in
+    let showMenu: (Set<String>, [String: NSImage]) -> Void = { [weak self] existingAppPaths, appIcons in
       DispatchQueue.main.async { [weak self] in
         guard let self = self,
               let window = self.window,
@@ -1913,7 +2072,8 @@ final class HostBridgePlugin: NSObject {
           items: items,
           openWithApps: openWithApps,
           target: target,
-          existingAppPaths: existingAppPaths
+          existingAppPaths: existingAppPaths,
+          appIcons: appIcons
         )
         let localY = contentView.isFlipped ? CGFloat(y) : (contentView.bounds.height - CGFloat(y))
         let location = NSPoint(x: CGFloat(x), y: localY)
@@ -1926,14 +2086,21 @@ final class HostBridgePlugin: NSObject {
     }
 
     if openWithApps.isEmpty {
-      showMenu([])
+      showMenu([], [:])
       return
     }
 
     DispatchQueue.global(qos: .userInitiated).async {
       let appPaths = openWithApps.compactMap { $0["path"] as? String }.filter { !$0.isEmpty }
       let existingAppPaths = Set(Self.filterExistingPaths(appPaths))
-      showMenu(existingAppPaths)
+      var appIcons: [String: NSImage] = [:]
+      appIcons.reserveCapacity(existingAppPaths.count)
+      for path in appPaths where existingAppPaths.contains(path) {
+        let icon = NSWorkspace.shared.icon(forFile: path)
+        icon.size = NSSize(width: 16, height: 16)
+        appIcons[path] = icon
+      }
+      showMenu(existingAppPaths, appIcons)
     }
   }
 
@@ -1941,7 +2108,8 @@ final class HostBridgePlugin: NSObject {
     items: [[String: Any]],
     openWithApps: [[String: Any]],
     target: MenuSelectionTarget,
-    existingAppPaths: Set<String>? = nil
+    existingAppPaths: Set<String>? = nil,
+    appIcons: [String: NSImage]? = nil
   ) -> NSMenu {
     let menu = NSMenu()
     menu.autoenablesItems = false
@@ -1968,7 +2136,8 @@ final class HostBridgePlugin: NSObject {
           items: children,
           openWithApps: [],
           target: target,
-          existingAppPaths: existingAppPaths
+          existingAppPaths: existingAppPaths,
+          appIcons: appIcons
         )
         menu.addItem(parentItem)
         continue
@@ -1985,7 +2154,8 @@ final class HostBridgePlugin: NSObject {
         openWithItem.submenu = buildOpenWithSubmenu(
           openWithApps: openWithApps,
           target: target,
-          existingAppPaths: existingAppPaths
+          existingAppPaths: existingAppPaths,
+          appIcons: appIcons
         )
         menu.addItem(openWithItem)
         continue
@@ -2010,7 +2180,8 @@ final class HostBridgePlugin: NSObject {
       openWithItem.submenu = buildOpenWithSubmenu(
         openWithApps: openWithApps,
         target: target,
-        existingAppPaths: existingAppPaths
+        existingAppPaths: existingAppPaths,
+        appIcons: appIcons
       )
       let insertIndex = menu.items.first.map {
         (($0.representedObject as? String) == "open" || ($0.representedObject as? String) == "play") ? 1 : 0
@@ -2024,7 +2195,8 @@ final class HostBridgePlugin: NSObject {
   private static func buildOpenWithSubmenu(
     openWithApps: [[String: Any]],
     target: MenuSelectionTarget,
-    existingAppPaths: Set<String>? = nil
+    existingAppPaths: Set<String>? = nil,
+    appIcons: [String: NSImage]? = nil
   ) -> NSMenu {
     let submenu = NSMenu(title: "Open With")
     submenu.autoenablesItems = false
@@ -2060,9 +2232,10 @@ final class HostBridgePlugin: NSObject {
       subItem.isEnabled = existingAppPaths?.contains(appPath)
         ?? FileManager.default.fileExists(atPath: appPath)
 
-      let icon = NSWorkspace.shared.icon(forFile: appPath)
-      icon.size = NSSize(width: 16, height: 16)
-      subItem.image = icon
+      if let icon = appIcons?[appPath] ?? (appIcons == nil ? NSWorkspace.shared.icon(forFile: appPath) : nil) {
+        icon.size = NSSize(width: 16, height: 16)
+        subItem.image = icon
+      }
       submenu.addItem(subItem)
 
       if isDefault && !insertedDefaultSeparator && index < openWithApps.count - 1 {
@@ -2542,12 +2715,6 @@ final class HostBridgePlugin: NSObject {
   ) {
     let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    guard let appURL = NSWorkspace.shared.urlForApplication(
-      withBundleIdentifier: "com.apple.Terminal"
-    ) else {
-      result(false)
-      return
-    }
     let scriptName = "glass_drive_cmd_\(UUID().uuidString.prefix(8)).command"
     let scriptURL = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent(scriptName)
@@ -2559,6 +2726,12 @@ final class HostBridgePlugin: NSObject {
     """
 
     DispatchQueue.global(qos: .userInitiated).async {
+      guard let appURL = NSWorkspace.shared.urlForApplication(
+        withBundleIdentifier: "com.apple.Terminal"
+      ) else {
+        DispatchQueue.main.async { result(false) }
+        return
+      }
       let fm = FileManager.default
       do {
         try scriptBody.write(to: scriptURL, atomically: true, encoding: .utf8)

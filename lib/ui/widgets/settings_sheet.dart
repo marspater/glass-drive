@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/logging/app_logger.dart';
 import '../../core/models/drive_models.dart';
 import '../../core/platform/host_platform_bridge.dart';
 import '../state/gallery_controller.dart';
@@ -44,6 +45,46 @@ class SettingsSheet extends StatefulWidget {
   State<SettingsSheet> createState() => SettingsSheetState();
 }
 
+typedef _MountSnapshot = ({
+  bool mounted,
+  String mountDir,
+  String mountHost,
+  int vfsCacheBytes,
+  String vfsCachePolicy,
+  bool launchAgentLoaded,
+  String? error,
+  int freeDiskBytes,
+  bool rcloneBinaryExists,
+  bool rcloneConfigExists,
+});
+
+typedef _StatsSnapshot = ({
+  int totalVideos,
+  int thumbsOk,
+  int thumbDiskBytes,
+  String? lastSync,
+});
+
+typedef _ControllerSnapshot = ({
+  RcloneBackendSettings backendSettings,
+  _MountSnapshot? mount,
+  _StatsSnapshot? stats,
+  String recentMountLogs,
+  MountApplyResult? lastApplyResult,
+  bool isLoadingLogs,
+  bool isMountBusy,
+  bool isClearingCache,
+  bool isUpdatingHost,
+  bool isApplyingSettings,
+  bool isResettingSettings,
+  bool rcRemountNeeded,
+  bool backendIdentityLocked,
+  bool fixThumbnails,
+  bool useGenericFolderArt,
+  String availableRemotesKey,
+  bool remountNeeded,
+});
+
 /// Public so the host can route Esc and scrim clicks through [requestClose].
 class SettingsSheetState extends State<SettingsSheet> {
   _SettingsTab _activeTab = _SettingsTab.mountAndPaths;
@@ -55,6 +96,12 @@ class SettingsSheetState extends State<SettingsSheet> {
   bool _commandPreviewExpanded = true;
   bool _advancedExpanded = false;
 
+  String? _validationError;
+  String? _mountDirAsyncError;
+  bool _remountNeeded = false;
+  List<String> _warnings = const <String>[];
+  _ControllerSnapshot? _lastSnapshot;
+
   bool _remountCompleted = false;
   bool _clearCacheCompleted = false;
   bool _applyCompleted = false;
@@ -62,6 +109,10 @@ class SettingsSheetState extends State<SettingsSheet> {
   Timer? _remountFeedbackTimer;
   Timer? _clearFeedbackTimer;
   Timer? _applyFeedbackTimer;
+  Timer? _mountDirValidationTimer;
+  int _mountDirValidationSeq = 0;
+  bool _mountDirValidationPending = false;
+  String? _lastAsyncValidatedMountDir;
 
   late final TextEditingController _mountHostCtrl;
   late final TextEditingController _mountDirCtrl;
@@ -111,6 +162,9 @@ class SettingsSheetState extends State<SettingsSheet> {
     _timeoutCtrl = TextEditingController(text: _draft.timeout);
     _conTimeoutCtrl = TextEditingController(text: _draft.connectTimeout);
 
+    _recomputeDerivedState();
+    _lastAsyncValidatedMountDir = _draft.mountDir;
+    _lastSnapshot = _captureSnapshot(widget.controller, _remountNeeded);
     widget.controller.addListener(_syncFromController);
   }
 
@@ -119,19 +173,158 @@ class SettingsSheetState extends State<SettingsSheet> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_syncFromController);
+      _mountDirValidationTimer?.cancel();
+      _mountDirValidationTimer = null;
+      _mountDirValidationSeq++;
+      _mountDirValidationPending = false;
+      _mountDirAsyncError = null;
+      _lastAsyncValidatedMountDir = null;
       widget.controller.addListener(_syncFromController);
-      _syncFromController();
+      _syncFromController(forceRecompute: true);
+      if (!_mountDirValidationPending && _validationError == null) {
+        _scheduleMountDirAsyncValidation(_draft.mountDir);
+      }
     }
   }
 
-  void _syncFromController() {
-    if (_dirty) return;
-    final latest = widget.controller.backendSettings;
-    _loadDraftIntoFields(latest);
+  _ControllerSnapshot _captureSnapshot(
+    GalleryController controller,
+    bool remountNeeded,
+  ) {
+    final mount = controller.mountStatus;
+    final stats = controller.stats;
+    return (
+      backendSettings: controller.backendSettings,
+      mount: mount == null
+          ? null
+          : (
+              mounted: mount.mounted,
+              mountDir: mount.mountDir,
+              mountHost: mount.mountHost,
+              vfsCacheBytes: mount.vfsCacheBytes,
+              vfsCachePolicy: mount.vfsCachePolicy,
+              launchAgentLoaded: mount.launchAgentLoaded,
+              error: mount.error,
+              freeDiskBytes: mount.freeDiskBytes,
+              rcloneBinaryExists: mount.rcloneBinaryExists,
+              rcloneConfigExists: mount.rcloneConfigExists,
+            ),
+      stats: stats == null
+          ? null
+          : (
+              totalVideos: stats.totalVideos,
+              thumbsOk: stats.thumbsOk,
+              thumbDiskBytes: stats.thumbDiskBytes,
+              lastSync: stats.lastSync,
+            ),
+      recentMountLogs: controller.recentMountLogs,
+      lastApplyResult: controller.lastApplyResult,
+      isLoadingLogs: controller.isLoadingLogs,
+      isMountBusy: controller.isMountBusy,
+      isClearingCache: controller.isClearingCache,
+      isUpdatingHost: controller.isUpdatingHost,
+      isApplyingSettings: controller.isApplyingSettings,
+      isResettingSettings: controller.isResettingSettings,
+      rcRemountNeeded: controller.rcRemountNeeded,
+      backendIdentityLocked: controller.backendIdentityLocked,
+      fixThumbnails: controller.fixThumbnails,
+      useGenericFolderArt: controller.useGenericFolderArt,
+      availableRemotesKey: controller.availableRemotes.join('\u0000'),
+      remountNeeded: remountNeeded,
+    );
   }
 
-  void _loadDraftIntoFields(RcloneBackendSettings next) {
-    _draft = next;
+  void _recomputeDerivedState() {
+    _validationError = _draft.validate();
+    _remountNeeded = widget.controller.settingsNeedRemount(_draft);
+    _warnings = settingsWarnings(_draft);
+  }
+
+  void _scheduleMountDirAsyncValidation(String mountDir) {
+    _mountDirValidationTimer?.cancel();
+    _mountDirValidationTimer = null;
+    final seq = ++_mountDirValidationSeq;
+    _mountDirAsyncError = null;
+    if (_validationError != null) {
+      _mountDirValidationPending = false;
+      // The result was just discarded, so this path counts as unchecked.
+      _lastAsyncValidatedMountDir = null;
+      return;
+    }
+    _mountDirValidationPending = true;
+    _mountDirValidationTimer = Timer(const Duration(milliseconds: 250), () {
+      unawaited(_runMountDirAsyncValidation(mountDir, seq));
+    });
+  }
+
+  Future<void> _runMountDirAsyncValidation(String mountDir, int seq) async {
+    _mountDirValidationTimer = null;
+    String? error;
+    try {
+      error = await RcloneBackendSettings.mountDirErrorAsync(
+        mountDir,
+        requireHomeDir(),
+        activeMountDir: widget.controller.mountStatus?.mounted == true
+            ? widget.controller.mountStatus?.mountDir
+            : null,
+      );
+    } on Object catch (e) {
+      AppLogger.instance.warn(
+        'SettingsSheet',
+        'Async mount folder validation failed',
+        e,
+      );
+      error = 'Could not verify mount folder: $e';
+    }
+    if (!mounted || seq != _mountDirValidationSeq) return;
+    _lastAsyncValidatedMountDir = mountDir;
+    if (_mountDirValidationPending || error != _mountDirAsyncError) {
+      setState(() {
+        _mountDirValidationPending = false;
+        _mountDirAsyncError = error;
+      });
+    }
+  }
+
+  void _syncFromController({bool forceRecompute = false}) {
+    final controller = widget.controller;
+    final latest = controller.backendSettings;
+    final shouldSyncDraft =
+        !_dirty && !identical(latest, _lastSnapshot?.backendSettings);
+    final prevMountDir = _draft.mountDir;
+    final mountDirChanged = shouldSyncDraft && latest.mountDir != prevMountDir;
+
+    if (shouldSyncDraft) {
+      _draft = latest;
+      _setDraftFields(latest);
+    }
+
+    final nextRemount = controller.settingsNeedRemount(_draft);
+    final nextSnapshot = _captureSnapshot(controller, nextRemount);
+    if (!forceRecompute && !shouldSyncDraft && nextSnapshot == _lastSnapshot) {
+      return;
+    }
+
+    _lastSnapshot = nextSnapshot;
+    if (mounted) {
+      setState(() {
+        if (shouldSyncDraft || forceRecompute) {
+          _recomputeDerivedState();
+        } else {
+          _remountNeeded = nextRemount;
+        }
+        if (mountDirChanged) {
+          _scheduleMountDirAsyncValidation(latest.mountDir);
+        }
+      });
+    } else if (shouldSyncDraft || forceRecompute) {
+      _recomputeDerivedState();
+    } else {
+      _remountNeeded = nextRemount;
+    }
+  }
+
+  void _setDraftFields(RcloneBackendSettings next) {
     _setText(_mountHostCtrl, next.mountHost);
     _setText(_mountDirCtrl, next.mountDir);
     _setText(_downloadsDirCtrl, next.downloadsDir);
@@ -152,7 +345,6 @@ class SettingsSheetState extends State<SettingsSheet> {
     _setText(_pacerCtrl, next.drivePacerMinSleep);
     _setText(_timeoutCtrl, next.timeout);
     _setText(_conTimeoutCtrl, next.connectTimeout);
-    if (mounted) setState(() {});
   }
 
   void _setText(TextEditingController ctrl, String value) {
@@ -162,11 +354,28 @@ class SettingsSheetState extends State<SettingsSheet> {
   }
 
   void _updateDraft(RcloneBackendSettings next) {
+    final prevMountDir = _draft.mountDir;
+    final mountDirChanged = next.mountDir != prevMountDir;
+    final prevValidationError = _validationError;
     setState(() {
       _draft = next;
       _dirty = true;
       _applyCompleted = false;
+      _recomputeDerivedState();
+      if (mountDirChanged) {
+        _scheduleMountDirAsyncValidation(next.mountDir);
+      } else if (_validationError != null && _mountDirValidationPending) {
+        _mountDirValidationTimer?.cancel();
+        _mountDirValidationTimer = null;
+        _mountDirValidationSeq++;
+        _mountDirValidationPending = false;
+      } else if (prevValidationError != null &&
+          _validationError == null &&
+          _draft.mountDir != _lastAsyncValidatedMountDir) {
+        _scheduleMountDirAsyncValidation(_draft.mountDir);
+      }
     });
+    _lastSnapshot = _captureSnapshot(widget.controller, _remountNeeded);
   }
 
   @override
@@ -175,6 +384,10 @@ class SettingsSheetState extends State<SettingsSheet> {
     _remountFeedbackTimer?.cancel();
     _clearFeedbackTimer?.cancel();
     _applyFeedbackTimer?.cancel();
+    _mountDirValidationTimer?.cancel();
+    _mountDirValidationTimer = null;
+    _mountDirValidationSeq++;
+    _mountDirValidationPending = false;
     _mountHostCtrl.dispose();
     _mountDirCtrl.dispose();
     _downloadsDirCtrl.dispose();
@@ -202,7 +415,7 @@ class SettingsSheetState extends State<SettingsSheet> {
   /// picker show Custom, because the profile is matched, never stored.
   void _applyProfile(RcloneProfile p) {
     final next = p.applyTo(_draft);
-    _loadDraftIntoFields(next);
+    _setDraftFields(next);
     _updateDraft(next);
   }
 
@@ -248,6 +461,19 @@ class SettingsSheetState extends State<SettingsSheet> {
   }
 
   Future<void> _handleApplyAndRemount() async {
+    if (_validationError != null || _mountDirAsyncError != null) return;
+    if (_mountDirValidationPending) {
+      _mountDirValidationTimer?.cancel();
+      _mountDirValidationTimer = null;
+      final seq = ++_mountDirValidationSeq;
+      await _runMountDirAsyncValidation(_draft.mountDir, seq);
+      if (!mounted ||
+          seq != _mountDirValidationSeq ||
+          _validationError != null ||
+          _mountDirAsyncError != null) {
+        return;
+      }
+    }
     final sent = _draft;
     final result = await widget.controller.applyBackendSettingsAndRemount(sent);
     if (!mounted || result == null) return;
@@ -275,7 +501,7 @@ class SettingsSheetState extends State<SettingsSheet> {
       remoteName: current.remoteName,
       rcloneConfigPath: current.rcloneConfigPath,
     );
-    _loadDraftIntoFields(defaults);
+    _setDraftFields(defaults);
     _updateDraft(defaults);
   }
 
@@ -295,10 +521,10 @@ class SettingsSheetState extends State<SettingsSheet> {
     final controller = widget.controller;
     final mount = controller.mountStatus;
     final stats = controller.stats;
-    final validationError = _draft.validate();
+    final validationError = _validationError ?? _mountDirAsyncError;
     final applyResult = controller.lastApplyResult;
-    final remount = controller.settingsNeedRemount(_draft);
-    final warnings = settingsWarnings(_draft);
+    final remount = _remountNeeded;
+    final warnings = _warnings;
 
     return Semantics(
       container: true,
@@ -518,12 +744,13 @@ class SettingsSheetState extends State<SettingsSheet> {
                                 padding: const EdgeInsets.only(
                                   bottom: GlassSpace.smPlus,
                                 ),
-                                child: Semantics(
-                                  liveRegion: true,
-                                  child: Row(
-                                    key: const Key('settings_discard_bar'),
-                                    children: <Widget>[
-                                      Expanded(
+                                child: Row(
+                                  key: const Key('settings_discard_bar'),
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Semantics(
+                                        container: true,
+                                        liveRegion: true,
                                         child: Text(
                                           'Discard changes?',
                                           style: GlassText.calloutStrong(
@@ -531,28 +758,26 @@ class SettingsSheetState extends State<SettingsSheet> {
                                           ),
                                         ),
                                       ),
-                                      GlassPill(
-                                        key: const Key(
-                                          'settings_keep_editing_button',
-                                        ),
-                                        label: 'Keep Editing',
-                                        action: true,
-                                        onTap: () => setState(
-                                          () => _confirmingDiscard = false,
-                                        ),
+                                    ),
+                                    GlassPill(
+                                      key: const Key(
+                                        'settings_keep_editing_button',
                                       ),
-                                      const SizedBox(width: GlassSpace.sm),
-                                      GlassPill(
-                                        key: const Key(
-                                          'settings_discard_button',
-                                        ),
-                                        prominent: true,
-                                        tint: palette.statusRed,
-                                        label: 'Discard',
-                                        onTap: controller.closeSettings,
+                                      label: 'Keep Editing',
+                                      action: true,
+                                      onTap: () => setState(
+                                        () => _confirmingDiscard = false,
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                    const SizedBox(width: GlassSpace.sm),
+                                    GlassPill(
+                                      key: const Key('settings_discard_button'),
+                                      prominent: true,
+                                      tint: palette.statusRed,
+                                      label: 'Discard',
+                                      onTap: controller.closeSettings,
+                                    ),
+                                  ],
                                 ),
                               )
                             : const SizedBox.shrink(),
@@ -579,6 +804,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                               child: Align(
                                 alignment: Alignment.centerRight,
                                 child: Semantics(
+                                  container: true,
                                   liveRegion: true,
                                   child: Container(
                                     key: const Key(
@@ -650,6 +876,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                                             : 'Apply')),
                             onTap:
                                 validationError != null ||
+                                    _mountDirValidationPending ||
                                     controller.isApplyingSettings
                                 ? null
                                 : () => unawaited(_handleApplyAndRemount()),
@@ -1854,13 +2081,15 @@ class SettingsSheetState extends State<SettingsSheet> {
   }
 }
 
+final RegExp _sizeBytesRegex = RegExp(
+  r'^(\d+(?:\.\d+)?)([KMGTP]?)$',
+  caseSensitive: false,
+);
+
 /// Bytes in an rclone size (`8M`, `1.5G`, binary units; bare numbers are
 /// KiB), or null.
 int? _bytes(String s) {
-  final m = RegExp(
-    r'^(\d+(?:\.\d+)?)([KMGTP]?)$',
-    caseSensitive: false,
-  ).firstMatch(s.trim());
+  final m = _sizeBytesRegex.firstMatch(s.trim());
   if (m == null) return null;
   final unit = m[2]!.toUpperCase();
   final exp = unit.isEmpty ? 1 : 'KMGTP'.indexOf(unit) + 1;
@@ -2134,6 +2363,7 @@ class _InlineNoticeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
     return GlassBadge(
       label: message,
       color: color,
@@ -2143,7 +2373,7 @@ class _InlineNoticeBanner extends StatelessWidget {
         horizontal: GlassSpace.smPlus,
         vertical: GlassSpace.sm,
       ),
-      textStyle: GlassText.caption(color: color),
+      textStyle: GlassText.caption(color: palette.textPrimary),
       liveRegion: true,
     );
   }

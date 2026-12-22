@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../core/logging/app_logger.dart';
 import '../core/platform/network_path.dart';
 import '../core/tasks/task_models.dart';
 import '../core/platform/rclone_rc_client.dart';
@@ -55,7 +56,12 @@ class NetworkWatch extends ChangeNotifier {
        _timer = timer ?? Timer.new,
        _random = random ?? math.Random(),
        _now = now ?? DateTime.now {
-    _sub = paths.listen(_onPath);
+    _sub = paths.listen(
+      _onPath,
+      onError: (Object e, StackTrace st) {
+        AppLogger.instance.warn('NetworkWatch', 'Network path stream error', e);
+      },
+    );
     tasks.onNetworkError = _onTaskNetworkError;
   }
 
@@ -93,6 +99,7 @@ class NetworkWatch extends ChangeNotifier {
   DateTime? get lastProbe => _lastProbe;
 
   void _onPath(NetworkPath p) {
+    if (_disposed) return;
     final first = _path == null;
     _path = p;
     notifyListeners();
@@ -103,6 +110,7 @@ class NetworkWatch extends ChangeNotifier {
   }
 
   void _onTaskNetworkError() {
+    if (_disposed) return;
     _pollPath?.call();
     if (_probing) {
       _taskAgain = true; // it may have failed after the probe's request
@@ -246,6 +254,7 @@ class NetworkWatch extends ChangeNotifier {
     _stallTimer?.cancel();
     _stallTimer = _timer(stallCheck, () {
       _stallTimer = null;
+      if (_disposed) return;
       final runs = {
         for (final t in _tasks.live)
           if (t.state == TaskState.running) _runOf(t),
@@ -271,6 +280,7 @@ class NetworkWatch extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
     _probeTimer?.cancel();
     _stallTimer?.cancel();

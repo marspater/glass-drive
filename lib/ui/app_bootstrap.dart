@@ -130,6 +130,8 @@ class AppBootstrap {
       tasks: _taskCentre,
       power: _power,
       netPath: _netPath,
+      setBackgroundWorkActive: (active) =>
+          unawaited(hostBridge.setBackgroundWorkActive(active)),
     );
   }
 
@@ -387,16 +389,21 @@ class AppBootstrap {
 
   late final VoidCallback _unwireGate;
 
-  /// Gates background polling ([PowerSource], [NetworkPathSource]) on host
-  /// window activity. The network poll stays on while a transfer is live so
-  /// [NetworkWatch] still sees changes in the background. Returns the unwire.
+  /// Gates background polling and macOS App Nap assertions on host activity.
+  ///
+  /// Keeps [PowerSource] and [NetworkPathSource] aligned with [windowActive]
+  /// (keeping network polling on while a transfer is live), and notifies
+  /// [setBackgroundWorkActive] while unpaused non-terminal tasks exist.
+  /// Returns the unwire callback.
   @visibleForTesting
   static VoidCallback wirePollGate({
     required ValueListenable<bool> windowActive,
     required TaskCentre tasks,
     PowerSource? power,
     NetworkPathSource? netPath,
+    void Function(bool active)? setBackgroundWorkActive,
   }) {
+    bool? lastActiveWork;
     void update() {
       final active = windowActive.value;
       power?.setWindowActive(active);
@@ -406,6 +413,16 @@ class AppBootstrap {
               (t) => GalleryController.isTransferTask(t) && !t.state.isTerminal,
             ),
       );
+      final hasActiveWork = tasks.live.any((t) {
+        if (t.state.isTerminal || t.state == TaskState.paused) return false;
+        if (t.state == TaskState.running) return true;
+        return t.cls == TaskClass.interactive ||
+            (!tasks.queuePaused && !tasks.offline);
+      });
+      if (hasActiveWork != lastActiveWork) {
+        lastActiveWork = hasActiveWork;
+        setBackgroundWorkActive?.call(hasActiveWork);
+      }
     }
 
     windowActive.addListener(update);
@@ -414,6 +431,10 @@ class AppBootstrap {
     return () {
       windowActive.removeListener(update);
       tasks.removeListener(update);
+      if (lastActiveWork != false) {
+        lastActiveWork = false;
+        setBackgroundWorkActive?.call(false);
+      }
     };
   }
 

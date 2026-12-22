@@ -722,7 +722,9 @@ void main() {
       expect(
         find.ancestor(
           of: find.text('Copied'),
-          matching: find.byType(ExcludeFocus),
+          matching: find.byWidgetPredicate(
+            (w) => w is ExcludeFocus && w.excluding,
+          ),
         ),
         findsOneWidget,
       );

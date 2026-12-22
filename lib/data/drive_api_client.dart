@@ -62,6 +62,7 @@ class DriveApiClient implements DriveItemProbe {
     required this._tokens,
     required this._gate,
     http.Client? client,
+    this._ownsTokens = false,
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null;
 
@@ -69,11 +70,15 @@ class DriveApiClient implements DriveItemProbe {
   final DriveRateGate _gate;
   final http.Client _client;
   final bool _ownsClient;
+  final bool _ownsTokens;
   final _rng = math.Random();
 
   void close() {
     if (_ownsClient) {
       _client.close();
+    }
+    if (_ownsTokens) {
+      _tokens.close();
     }
   }
 

@@ -27,6 +27,7 @@ class FakeRc extends RcloneRcClient {
   final timeouts = <String, Duration?>{};
   int bytes = 0;
   Map<String, dynamic> statReply = {'item': null};
+  Map<String, Map<String, Object?>>? statReplies;
   Map<String, dynamic> listReply = {'list': <Object?>[]};
   Object? startError;
   void Function(String method, Map<String, Object?> params)? onCall;
@@ -106,7 +107,7 @@ class FakeRc extends RcloneRcClient {
     final gate = statGate;
     if (method == 'operations/stat' && gate != null) return gate.future;
     return switch (method) {
-      'operations/stat' => statReply,
+      'operations/stat' => statReplies?[params['remote']] ?? statReply,
       'operations/list' => listReply,
       _ => {},
     };
@@ -624,7 +625,49 @@ void main() {
     final t = upload(c, '${dir.path}/gone.mov', 'gone.mov');
     await waitFor(() => t.state == TaskState.failed);
     expect(t.error, contains('no longer exists'));
+    expect(t.canRetry, isFalse);
     expect(t.attempts, 1);
+  });
+
+  test('a missing source renamed as duplicate does not auto-resolve from size only', () async {
+    final (c, _) = uploadCentre();
+    rc.statReplies = {
+      'clip (2).mp4': {'item': null},
+      'clip.mp4': {
+        'item': {'Name': 'clip.mp4', 'Size': 4096},
+      },
+    };
+    final t = c.enqueue(
+      TransferRunner.uploadKind,
+      key: 'upload:F1/clip (2).mp4',
+      cls: TaskClass.transfer,
+      args: uploadArgs(
+        src: '${dir.path}/clip.mp4',
+        name: 'clip (2).mp4',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+        size: 4096,
+        moveSource: true,
+      ),
+    );
+    await waitFor(() => t.state == TaskState.failed);
+    expect(t.error, contains('no longer exists on this Mac'));
+    expect(t.canRetry, isFalse);
+    expect(rc.copies, 0);
+  });
+
+  test('already-exists upload conflict is marked non-retryable', () async {
+    final src = File('${dir.path}/dup.mp4')..writeAsBytesSync([1, 2, 3]);
+    rc.statReply = {
+      'item': {'Name': 'dup.mp4', 'Size': 99},
+    };
+    final (c, _) = uploadCentre();
+    final t = upload(c, src.path, 'dup.mp4');
+    await waitFor(() => t.state == TaskState.failed);
+    expect(t.error, contains('already exists'));
+    expect(t.canRetry, isFalse);
   });
 
   String md5Hex(List<int> bytes) => md5.convert(bytes).toString();
@@ -1229,6 +1272,37 @@ void main() {
       expect(rc.of('operations/list'), isEmpty);
     },
   );
+
+  test('a reattached upload that fails for good offers no Retry', () async {
+    rc.jobs[1] = {'executeId': 'exec-1', 'finished': true, 'success': true};
+    rc.statReply = {
+      'item': {'Name': 'gone.mov', 'Size': 1},
+    };
+    final o = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/gone.mov',
+      cls: TaskClass.transfer,
+      createdAt: DateTime(2026),
+      state: TaskState.running,
+      attempts: 1,
+      resume: {'jobId': 1, 'executeId': 'exec-1', 'group': 'task/9'},
+      args: uploadArgs(
+        src: '${dir.path}/gone.mov',
+        name: 'gone.mov',
+        isFolder: false,
+        destFolderId: 'F1',
+        destRelPath: 'Work',
+        settings: settings(),
+      ),
+    );
+    o.id = TaskStore(db).insert(o);
+    final c = centre();
+    await c.restore();
+    final t = live(c, o.id)!;
+    expect(t.state, TaskState.failed);
+    expect(t.error, contains('no longer exists'));
+    expect(t.canRetry, isFalse);
+  });
 
   test(
     'downloadFolder: sync/copy from the folder id into a free local name',

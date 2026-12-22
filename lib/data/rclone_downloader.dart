@@ -442,10 +442,15 @@ class RcloneDownloader {
     _queue.clear();
     _queuedIds.clear();
     _activeIds.clear();
+    final activeRuns = _runs.values.toList();
     for (final proc in _processes.values) {
       _stopProcess(proc);
     }
     _processes.clear();
+    if (activeRuns.isNotEmpty) {
+      await Future.wait(activeRuns)
+          .timeout(const Duration(seconds: 3), onTimeout: () => <void>[]);
+    }
     await _controller.close();
   }
 }

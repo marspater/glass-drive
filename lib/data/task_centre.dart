@@ -137,6 +137,15 @@ class TaskCentre extends ChangeNotifier {
           break; // paused stays paused
       }
     }
+    // Restore retryable failed tasks into Needs attention without running them,
+    // so downloads and network-failed uploads remain retryable after restart.
+    for (final t in store.loadFailed()) {
+      if (_disposed) return;
+      if (!t.canRetry || _all.containsKey(t.id)) continue;
+      _seq[t.id] = _nextSeq++;
+      _all[t.id] = t;
+      _liveCache = null;
+    }
     // Cleaned up while a runner was still answering its reattach.
     if (_disposed) return;
     _changed();
@@ -265,14 +274,94 @@ class TaskCentre extends ChangeNotifier {
   }
 
   /// Requeues a failed (or paused) task with a fresh attempt budget.
-  void retry(int id) {
+  ///
+  /// Returns `true` when the task was actually requeued.
+  bool retry(int id) {
     final t = _all[id];
-    if (t == null || _runs.containsKey(id)) return;
-    if (t.state != TaskState.failed && t.state != TaskState.paused) return;
+    if (t == null || _runs.containsKey(id)) return false;
+    if (t.state != TaskState.failed && t.state != TaskState.paused) {
+      return false;
+    }
     final other = _byKey[t.key];
-    if (other != null && other != t) return; // newer task owns the key
+    if (other != null && other != t) return false; // newer task owns the key
     _byKey[t.key] = t;
     _requeue(t);
+    return true;
+  }
+
+  /// Returns persisted failed tasks of [kind] not currently tracked in memory.
+  List<TaskRecord> persistedFailed({String? kind, int limit = 200}) {
+    final store = _store;
+    if (store == null) return const <TaskRecord>[];
+    return [
+      for (final t in store.loadFailed(kind: kind, limit: limit))
+        if (!_all.containsKey(t.id)) t,
+    ];
+  }
+
+  /// Tracks a persisted failed task in memory so recovery can retry, resolve,
+  /// or mark it non-retryable.
+  void adoptFailed(TaskRecord t) {
+    if (t.state != TaskState.failed || _all.containsKey(t.id)) return;
+    _all[t.id] = t;
+    _liveCache = null;
+    _seq[t.id] = _nextSeq++;
+  }
+
+  /// Marks a failed task as resolved (`done`).
+  ///
+  /// Returns `true` when task [id] was `failed` with no active run and was
+  /// transitioned to `done` after reconciliation confirmed it already succeeded.
+  bool resolveFailed(int id) {
+    final t = _all[id];
+    if (t == null || _runs.containsKey(id) || t.state != TaskState.failed) {
+      return false;
+    }
+    _finish(t, TaskState.done, null);
+    _changed();
+    return true;
+  }
+
+  /// Marks a failed task non-retryable and persists that state.
+  ///
+  /// Optionally replaces task [id]'s failure message with [error]. Returns
+  /// `true` if the task changed.
+  bool markNonRetryable(int id, {String? error}) {
+    final t = _all[id];
+    if (t == null || _runs.containsKey(id) || t.state != TaskState.failed) {
+      return false;
+    }
+    final nextError = error ?? t.error;
+    if (!t.canRetry && nextError == t.error) return false;
+    t
+      ..canRetry = false
+      ..error = nextError;
+    _persist(t);
+    _changed();
+    return true;
+  }
+
+  /// Requeues every retryable failed task matching [where].
+  ///
+  /// Returns the number of tasks actually requeued. When [where] is `null`,
+  /// every retryable failed task with no active run is attempted.
+  int retryAllRetryable({bool Function(TaskRecord t)? where}) {
+    final targets = [
+      for (final t in _all.values)
+        if (t.state == TaskState.failed &&
+            t.canRetry &&
+            !_runs.containsKey(t.id) &&
+            (where == null || where(t)))
+          t.id,
+    ];
+    if (targets.isEmpty) return 0;
+    var requeued = 0;
+    batch(() {
+      for (final id in targets) {
+        if (retry(id)) requeued++;
+      }
+    });
+    return requeued;
   }
 
   /// Holds new Transfer, Metadata and Maintenance starts. Interactive work

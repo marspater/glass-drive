@@ -746,6 +746,7 @@ class GlassPill extends StatelessWidget {
     this.focusable = true,
     this.focusNode,
     this.skipTraversal = false,
+    this.minHitTarget,
   }) : assert(icon != null || label != null || child != null),
        assert(
          selected == null || toggled == null,
@@ -808,6 +809,10 @@ class GlassPill extends StatelessWidget {
   /// See [GlassPressable.skipTraversal].
   final bool skipTraversal;
 
+  /// Minimum interactive hit area passed to [GlassPressable.minHitTarget].
+  /// Defaults to [GlassControl.minHitTarget] (24pt) when interactive.
+  final double? minHitTarget;
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
@@ -866,6 +871,7 @@ class GlassPill extends StatelessWidget {
       focusable: focusable,
       focusNode: focusNode,
       skipTraversal: skipTraversal,
+      minHitTarget: minHitTarget,
       semanticLabel: effectiveLabel,
       semanticHint: semanticHint,
       // A toggle reports [toggled]; otherwise an explicit [active] (either
@@ -2217,10 +2223,13 @@ class GlassDivider extends StatelessWidget {
 /// - `FocusScope(traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop)`
 /// - Automatic focus restoration back to the triggering control on dismiss.
 class GlassModalHost extends StatefulWidget {
-  const GlassModalHost({super.key, required this.modal});
+  const GlassModalHost({super.key, required this.modal, this.blocked = false});
 
   /// Active modal widget (wrapped in [GlassModalScrim]), or `null` when none.
   final Widget? modal;
+
+  /// True when a higher-layer modal owns focus, suppressing focus restoration.
+  final bool blocked;
 
   @override
   State<GlassModalHost> createState() => _GlassModalHostState();
@@ -2241,7 +2250,11 @@ class _GlassModalHostState extends State<GlassModalHost> {
       _previousFocus = null;
       if (restore != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (restore.canRequestFocus && restore.context != null) {
+          if (mounted &&
+              widget.modal == null &&
+              !widget.blocked &&
+              restore.canRequestFocus &&
+              restore.context != null) {
             restore.requestFocus();
           }
         });
@@ -2373,6 +2386,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
   @override
   void initState() {
     super.initState();
+    LiquidGlass.beginModal();
     // autofocus yields while the opener still holds focus, which would leave
     // Enter on the opener and Escape outside the dialog: take it explicitly.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2382,6 +2396,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
 
   @override
   void dispose() {
+    LiquidGlass.endModal();
     _scopeNode.dispose();
     super.dispose();
   }
@@ -2389,6 +2404,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
   @override
   Widget build(BuildContext context) {
     final (:scale, :opacity) = _ModalTransitionScope.of(context);
+    final reduceTransparency = GlassEnvironment.reduceTransparencyOf(context);
     return BlockSemantics(
       // Above the scope, so Escape arrives whether the scope itself or a
       // control inside it holds focus.
@@ -2414,16 +2430,25 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                   child: GestureDetector(
                     key: const Key('modal_scrim'),
                     behavior: HitTestBehavior.opaque,
+                    // The Semantics above owns the tap; a second tap action
+                    // here creates a nameless full-screen button node.
+                    excludeFromSemantics: true,
                     onTap: widget.dismissOnBarrierTap ? widget.onDismiss : null,
                     child: ClipRect(
-                      child: BackdropFilter(
-                        filter: _scrimBlur,
-                        child: ColoredBox(
-                          color: GlassMedia.scrimSoft.withValues(
-                            alpha: GlassMedia.scrimSoft.a * opacity,
-                          ),
-                        ),
-                      ),
+                      child: reduceTransparency
+                          ? ColoredBox(
+                              color: GlassMedia.scrimStrong.withValues(
+                                alpha: GlassMedia.scrimStrong.a * opacity,
+                              ),
+                            )
+                          : BackdropFilter(
+                              filter: _scrimBlur,
+                              child: ColoredBox(
+                                color: GlassMedia.scrimSoft.withValues(
+                                  alpha: GlassMedia.scrimSoft.a * opacity,
+                                ),
+                              ),
+                            ),
                     ),
                   ),
                 ),
@@ -2435,7 +2460,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                     scale: scale,
                     child: Padding(
                       padding: const EdgeInsets.all(GlassSpace.xl),
-                      child: widget.child,
+                      child: RepaintBoundary(child: widget.child),
                     ),
                   ),
                 ),

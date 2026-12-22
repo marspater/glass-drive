@@ -380,9 +380,16 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     windowTitles.add(title);
   }
 
+  bool backgroundWorkActive = false;
+
   @override
   Future<void> performWindowDrag() async {
     windowDragCalls++;
+  }
+
+  @override
+  Future<void> setBackgroundWorkActive(bool active) async {
+    backgroundWorkActive = active;
   }
 
   @override

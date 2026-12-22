@@ -88,7 +88,7 @@ Database openLibraryDatabase(String dbPath) {
   final db = sqlite3.open(dbPath);
   // First: switching to WAL needs a lock another connection may briefly hold.
   db.execute('PRAGMA busy_timeout=5000;');
-  db.execute('PRAGMA journal_mode=WAL;');
+  withSqliteBusyRetry(() => db.execute('PRAGMA journal_mode=WAL;'));
   db.execute('PRAGMA synchronous=NORMAL;');
   db.execute('PRAGMA foreign_keys=ON;');
   registerSqlFold(db);
@@ -140,11 +140,15 @@ Map<String, Set<String>> siblingNamesIn(Database db, Set<String> ids) {
   };
 }
 
-/// Retries synchronous SQLite operations on `SQLITE_BUSY` / `SQLITE_LOCKED` with jittered backoff.
+/// Retries synchronous SQLite operations on `SQLITE_BUSY` / `SQLITE_LOCKED`
+/// with jittered exponential backoff.
+///
+/// Uses synchronous [sleep], so avoid nesting retries or calling it inside
+/// [inImmediateTransaction] bodies — retry only at the outer boundary.
 T withSqliteBusyRetry<T>(
   T Function() action, {
   int maxAttempts = 5,
-  int baseDelayMs = 15,
+  int baseDelayMs = 10,
 }) {
   final rng = math.Random();
   for (var attempt = 0; attempt < maxAttempts; attempt++) {
@@ -154,7 +158,7 @@ T withSqliteBusyRetry<T>(
       if (!isSqliteBusyError(e) || attempt == maxAttempts - 1) {
         rethrow;
       }
-      final backoffMs = baseDelayMs * (1 << attempt) + rng.nextInt(15);
+      final backoffMs = baseDelayMs * (1 << attempt) + rng.nextInt(10);
       sleep(Duration(milliseconds: backoffMs));
     }
   }

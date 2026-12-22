@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/platform/macos_mount_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   late Directory home;
@@ -161,16 +162,30 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
   });
 
   test('mount_nfs locks locally so Finder xattr writes work (-8058)', () {
-    final line = ctl
-        .renderMountScript(base)
+    final script = ctl.renderMountScript(base);
+    final line = script
         .split('\n')
         .singleWhere((l) => l.startsWith('/sbin/mount_nfs '));
     final opts = RegExp(r'-o "([^"]+)"').firstMatch(line)!.group(1)!.split(',');
     expect(
       opts,
-      containsAll(['tcp', 'actimeo=1', 'nonegnamecache', 'locallocks']),
+      containsAll([
+        'tcp',
+        'actimeo=1',
+        'nonegnamecache',
+        'locallocks',
+        'soft',
+        'intr',
+        'timeo=50',
+        'retrans=6',
+        'mutejukebox',
+      ]),
     );
     expect(opts, isNot(contains('nolocks')));
+    expect(script, contains('--nfs-cache-type disk'));
+    expect(script, contains('--nfs-cache-dir "\${NFS_CACHE_DIR}"'));
+    expect(script, contains('for _ in {1..5}; do'));
+    expect(script, contains('kill -KILL "\${RCLONE_PID}"'));
   });
 
   test(
@@ -804,5 +819,209 @@ wait_for '[[ -e \$LOG_FILE.done ]]'
     // Saved without a remount: B is not mounted, whatever A's check said.
     save(b);
     expect(await c.ensureMounted(), isFalse);
+  });
+
+  test(
+    'listRemotes expands ~/ and skips spawning rclone if config is missing',
+    () async {
+      final sentinel = File('${home.path}/spawned');
+      final fakeBin = File('${home.path}/fake-rclone')
+        ..writeAsStringSync(
+          '#!/bin/sh\ntouch "${sentinel.path}"\necho "bad:"\n',
+        );
+      await Process.run('/bin/chmod', ['0755', fakeBin.path]);
+
+      final missing = await ctl.listRemotes(
+        rcloneBinaryPath: fakeBin.path,
+        rcloneConfigPath: '~/missing.conf',
+      );
+      expect(missing, ['gdrive']);
+      expect(sentinel.existsSync(), isFalse);
+
+      File('${home.path}/custom.conf')
+          .writeAsStringSync('[work]\ntype = drive\n');
+      final found = await ctl.listRemotes(
+        rcloneBinaryPath: fakeBin.path,
+        rcloneConfigPath: '~/custom.conf',
+      );
+      expect(found, ['work']);
+      expect(sentinel.existsSync(), isFalse);
+    },
+  );
+
+  group('status metrics cache TTL and invalidation', () {
+    late Directory vfsDir;
+    late File duLog;
+    late File dfLog;
+    late File rcloneLog;
+    late File fakeMount;
+    late File fakeLaunchctl;
+    late File fakeDu;
+    late File fakeDf;
+    late File fakeRclone;
+    late RcloneBackendSettings settings;
+    late DateTime fakeNow;
+
+    int lineCount(File f) => f.existsSync() ? f.readAsLinesSync().length : 0;
+
+    setUp(() async {
+      fakeNow = DateTime(2026, 12, 22, 1);
+      vfsDir = Directory(
+        p.join(home.path, 'Library', 'Caches', 'rclone', 'vfs'),
+      )..createSync(recursive: true);
+      File(p.join(vfsDir.path, 'gdrive', 'cached.mov'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('cached bytes');
+      final rcloneConf = File(p.join(home.path, 'empty.conf'))
+        ..writeAsStringSync('');
+
+      duLog = File(p.join(home.path, 'du.log'));
+      dfLog = File(p.join(home.path, 'df.log'));
+      rcloneLog = File(p.join(home.path, 'rclone.log'));
+
+      fakeMount = File(p.join(home.path, 'fake-mount'))
+        ..writeAsStringSync('#!/bin/sh\necho "x on ${base.mountDir} (nfs)"\n');
+      fakeLaunchctl = File(p.join(home.path, 'fake-launchctl'))
+        ..writeAsStringSync(
+          '#!/bin/sh\n[ "\$1" = print ] && echo "state = running"\nexit 0\n',
+        );
+      fakeDu = File(p.join(home.path, 'fake-du'))
+        ..writeAsStringSync(
+          '#!/bin/sh\necho hit >> "${duLog.path}"\necho "42\t\$2"\n',
+        );
+      fakeDf = File(p.join(home.path, 'fake-df'))
+        ..writeAsStringSync(
+          '#!/bin/sh\necho hit >> "${dfLog.path}"\n'
+          'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
+          'echo "/dev/disk1 1000 500 250 50% /"\n',
+        );
+      fakeRclone = File(p.join(home.path, 'fake-rclone'))
+        ..writeAsStringSync(
+          '#!/bin/sh\necho hit >> "${rcloneLog.path}"\necho "gdrive:"\n',
+        );
+      await Process.run('/bin/chmod', <String>[
+        '0755',
+        fakeMount.path,
+        fakeLaunchctl.path,
+        fakeDu.path,
+        fakeDf.path,
+        fakeRclone.path,
+      ]);
+
+      settings = base.copyWith(
+        rcloneBinaryPath: fakeRclone.path,
+        rcloneConfigPath: rcloneConf.path,
+      );
+    });
+
+    test('reuses cached vfsCacheBytes and freeDiskBytes for 60s and expires after TTL', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        launchctlBinary: fakeLaunchctl.path,
+        dfBinary: fakeDf.path,
+        duBinary: fakeDu.path,
+        pendingVfsUploads: () async => 0,
+        now: () => fakeNow,
+      );
+      File(c.launchAgentPlistPath)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('<plist/>');
+      File(c.mountScriptPath)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(c.renderMountScript(settings));
+      File(c.settingsFilePath)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode(settings.toJson()));
+
+      final initial = await c.getStatus();
+      expect(initial.vfsCacheBytes, 42 * 1024);
+      expect(initial.freeDiskBytes, 250 * 1024);
+      expect(lineCount(duLog), 1);
+      expect(lineCount(dfLog), 1);
+      expect(lineCount(rcloneLog), 1);
+
+      // Within 60s TTL: getStatus and fast paths reuse cached metrics.
+      fakeNow = fakeNow.add(const Duration(seconds: 59));
+      final cachedGet = await c.getStatus();
+      expect(cachedGet.vfsCacheBytes, 42 * 1024);
+      expect(cachedGet.freeDiskBytes, 250 * 1024);
+      expect(lineCount(duLog), 1);
+      expect(lineCount(dfLog), 1);
+      expect(lineCount(rcloneLog), 2);
+
+      final fastApply = await c.applySettingsAndRemount(
+        settings.copyWith(bwLimit: '8M'),
+      );
+      expect(fastApply.success, isTrue);
+      expect(fastApply.status.vfsCacheBytes, 42 * 1024);
+      expect(fastApply.status.freeDiskBytes, 250 * 1024);
+      expect(lineCount(duLog), 1);
+      expect(lineCount(dfLog), 1);
+      expect(lineCount(rcloneLog), 2);
+
+      final fastRestart = await c.startOrRestartMount();
+      expect(fastRestart.mounted, isTrue);
+      expect(fastRestart.vfsCacheBytes, 42 * 1024);
+      expect(fastRestart.freeDiskBytes, 250 * 1024);
+      expect(lineCount(duLog), 1);
+      expect(lineCount(dfLog), 1);
+      expect(lineCount(rcloneLog), 2);
+
+      // Past 60s TTL: fast path returns 0 without spawning du/df; getStatus refreshes.
+      fakeNow = fakeNow.add(const Duration(seconds: 2));
+      final expiredRestart = await c.startOrRestartMount();
+      expect(expiredRestart.vfsCacheBytes, 0);
+      expect(expiredRestart.freeDiskBytes, 0);
+      expect(lineCount(duLog), 1);
+      expect(lineCount(dfLog), 1);
+      expect(lineCount(rcloneLog), 2);
+
+      final refreshed = await c.getStatus();
+      expect(refreshed.vfsCacheBytes, 42 * 1024);
+      expect(refreshed.freeDiskBytes, 250 * 1024);
+      expect(lineCount(duLog), 2);
+      expect(lineCount(dfLog), 2);
+      expect(lineCount(rcloneLog), 3);
+    });
+
+    test('clearVfsStreamingCache invalidates cached vfsCacheBytes and freeDiskBytes', () async {
+      final c = MacosMountController(
+        homeDir: home.path,
+        mountBinary: fakeMount.path,
+        launchctlBinary: fakeLaunchctl.path,
+        dfBinary: fakeDf.path,
+        duBinary: fakeDu.path,
+        pendingVfsUploads: () async => 0,
+        now: () => fakeNow,
+      );
+      File(c.launchAgentPlistPath)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('<plist/>');
+      File(c.settingsFilePath)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode(settings.toJson()));
+
+      final initial = await c.getStatus();
+      expect(initial.vfsCacheBytes, 42 * 1024);
+      expect(initial.freeDiskBytes, 250 * 1024);
+      expect(lineCount(dfLog), 1);
+
+      await c.clearVfsStreamingCache();
+      expect(vfsDir.listSync(), isEmpty);
+
+      // Within TTL, fast status still reports 0 because clearVfsStreamingCache invalidated it.
+      fakeNow = fakeNow.add(const Duration(seconds: 5));
+      final afterClearFast = await c.startOrRestartMount();
+      expect(afterClearFast.vfsCacheBytes, 0);
+      expect(afterClearFast.freeDiskBytes, 0);
+      expect(lineCount(dfLog), 1);
+
+      // Full getStatus recomputes fresh metrics after invalidation.
+      final afterClearFull = await c.getStatus();
+      expect(afterClearFull.vfsCacheBytes, 42 * 1024);
+      expect(afterClearFull.freeDiskBytes, 250 * 1024);
+      expect(lineCount(dfLog), 2);
+    });
   });
 }

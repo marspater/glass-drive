@@ -955,4 +955,434 @@ void main() {
       expect(restored, isEmpty);
     },
   );
+
+  test(
+    'duplicate move-upload of the same source in flight is skipped',
+    () async {
+      final src = local('move_me.mp4');
+      final first = await svc.plan([src], 'F1', never, moveSources: true);
+      final second = await svc.plan([src], 'F1', never, moveSources: true);
+      expect(first.map((t) => t.args['name']), ['move_me.mp4']);
+      expect(second, isEmpty);
+      expect(tasks.live.where((t) => !t.state.isTerminal), hasLength(1));
+    },
+  );
+
+  test('reconcileFailedUploads resolves verified missing-source moves, '
+      'does not trust size-only matches, requeues reappeared sources, and marks '
+      'unresolved ones non-retryable', () async {
+    db.execute(
+      'INSERT INTO files(id, name, parent_id, rel_path, in_my_drive, '
+      'mime_type, size, modified_time, trashed) '
+      'VALUES (?, ?, ?, ?, 1, ?, ?, ?, 0)',
+      [
+        'D_DONE',
+        'Stockholm.mp4',
+        'F1',
+        'Stockholm.mp4',
+        'video/mp4',
+        1234,
+        '2026-12-20T12:00:00Z',
+      ],
+    );
+    final reappeared = local('back.mp4');
+    TaskRecord addFailed(
+      String key,
+      String src,
+      String name,
+      int size, {
+      Map<String, Object?> resume = const {},
+    }) {
+      final t = tasks.enqueue(
+        TransferRunner.uploadKind,
+        key: key,
+        cls: TaskClass.transfer,
+        args: {
+          'op': 'uploadFile',
+          'src': src,
+          'name': name,
+          'destFolderId': 'F1',
+          'size': size,
+          'moveSource': true,
+        },
+      );
+      if (resume.isNotEmpty) t.resume = resume;
+      return t;
+    }
+
+    final verified = addFailed(
+      'upload:F1/verified.mp4',
+      '${dir.path}/verified.mp4',
+      'verified.mp4',
+      1234,
+      resume: const {'verified': true},
+    );
+    final sizeOnly = addFailed(
+      'upload:F1/stockholm (2).mp4',
+      '${dir.path}/Stockholm.mp4',
+      'Stockholm (2).mp4',
+      1234,
+    );
+    final back = addFailed('upload:F1/back.mp4', reappeared, 'back.mp4', 1);
+    final gone = addFailed(
+      'upload:F1/gone (2).mp4',
+      '${dir.path}/gone.mp4',
+      'gone (2).mp4',
+      50,
+    );
+    await waitFor(
+      () =>
+          runner.started.contains(verified.id) &&
+          runner.started.contains(sizeOnly.id),
+    );
+    runner.fail(
+      verified.id,
+      const TaskError('"verified.mp4" no longer exists on this Mac'),
+    );
+    runner.fail(
+      sizeOnly.id,
+      const TaskError('"Stockholm (2).mp4" no longer exists on this Mac'),
+    );
+    await waitFor(
+      () =>
+          runner.started.contains(back.id) && runner.started.contains(gone.id),
+    );
+    runner.fail(
+      back.id,
+      const TaskError('"back.mp4" no longer exists on this Mac'),
+    );
+    runner.fail(
+      gone.id,
+      const TaskError('"gone (2).mp4" no longer exists on this Mac'),
+    );
+    await waitFor(
+      () =>
+          verified.state == TaskState.failed &&
+          sizeOnly.state == TaskState.failed &&
+          back.state == TaskState.failed &&
+          gone.state == TaskState.failed,
+    );
+
+    final result = await svc.reconcileFailedUploads();
+    expect(result.resolved, 1);
+    expect(result.requeued, 1);
+    expect(result.markedNonRetryable, 2);
+    expect(verified.state, TaskState.done);
+    expect(sizeOnly.state, TaskState.failed);
+    expect(sizeOnly.canRetry, isFalse);
+    expect(back.state, anyOf(TaskState.queued, TaskState.running));
+    expect(gone.state, TaskState.failed);
+    expect(gone.canRetry, isFalse);
+    expect(gone.error, '"gone.mp4" no longer exists on this Mac');
+  });
+
+  test('TaskStore.updateSettledSnapshot refuses to overwrite newer or active rows', () {
+    final store = TaskStore(db);
+    final t = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/snap.mp4',
+      cls: TaskClass.transfer,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(2000),
+      state: TaskState.failed,
+      args: {
+        'name': 'snap.mp4',
+        'replaced': ['OLD_ID'],
+      },
+    );
+    t.id = store.insert(t);
+
+    // Simulate retry: row moves to active 'queued' state with newer timestamp.
+    t
+      ..state = TaskState.queued
+      ..updatedAt = DateTime.fromMillisecondsSinceEpoch(3000);
+    t.args['keep'] = true;
+    store.update(t);
+
+    // Stale failed snapshot from earlier must NOT overwrite queued row.
+    final stale = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/snap.mp4',
+      cls: TaskClass.transfer,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(2000),
+      state: TaskState.failed,
+      args: {'name': 'snap.mp4'},
+    )..id = t.id;
+    expect(store.updateIfSettledNotNewer(stale), isFalse);
+    final afterActive = store.loadLive().single;
+    expect(afterActive.state, TaskState.queued);
+    expect(afterActive.args['keep'], isTrue);
+
+    // Row finishes as 'done' at t=4000.
+    t
+      ..state = TaskState.done
+      ..updatedAt = DateTime.fromMillisecondsSinceEpoch(4000);
+    t.args
+      ..remove('keep')
+      ..['replaced'] = ['OLD_ID'];
+    store.update(t);
+
+    // Older timestamp or mismatched terminal state or null timestamp rejected.
+    final olderDone = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/snap.mp4',
+      cls: TaskClass.transfer,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(3500),
+      state: TaskState.done,
+      args: {'name': 'snap.mp4'},
+    )..id = t.id;
+    final sameMsFailed = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/snap.mp4',
+      cls: TaskClass.transfer,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(4000),
+      state: TaskState.failed,
+      args: {'name': 'snap.mp4'},
+    )..id = t.id;
+    final nullTsDone = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/snap.mp4',
+      cls: TaskClass.transfer,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
+      state: TaskState.done,
+      args: {'name': 'snap.mp4'},
+    )..id = t.id;
+    expect(store.updateIfSettledNotNewer(olderDone), isFalse);
+    expect(store.updateIfSettledNotNewer(sameMsFailed), isFalse);
+    expect(store.updateIfSettledNotNewer(nullTsDone), isFalse);
+    expect(store.history().single.args['replaced'], ['OLD_ID']);
+
+    // Matching terminal state and timestamp succeeds and clears args.
+    final matchingDone = TaskRecord(
+      kind: TransferRunner.uploadKind,
+      key: 'upload:F1/snap.mp4',
+      cls: TaskClass.transfer,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(1000),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(4000),
+      state: TaskState.done,
+      args: {'name': 'snap.mp4'},
+    )..id = t.id;
+    expect(store.updateIfSettledNotNewer(matchingDone), isTrue);
+    expect(store.history().single.args.containsKey('replaced'), isFalse);
+  });
+
+  test(
+    'reconcileFailedUploads does not double-count a task retried during probe',
+    () async {
+      final reappeared = local('race.mp4');
+      final t = tasks.enqueue(
+        TransferRunner.uploadKind,
+        key: 'upload:F1/race.mp4',
+        cls: TaskClass.transfer,
+        args: {
+          'op': 'uploadFile',
+          'src': reappeared,
+          'name': 'race.mp4',
+          'destFolderId': 'F1',
+          'size': 7,
+        },
+      );
+      await waitFor(() => runner.started.contains(t.id));
+      runner.fail(
+        t.id,
+        const TaskError('"race.mp4" no longer exists on this Mac'),
+      );
+      await waitFor(() => t.state == TaskState.failed);
+
+      final fut = svc.reconcileFailedUploads();
+      // Retry synchronously while the off-UI probe isolate is in flight.
+      tasks.retry(t.id);
+      final result = await fut;
+      expect(result.requeued, 0);
+      expect(result.resolved, 0);
+      expect(result.markedNonRetryable, 0);
+    },
+  );
+
+  test(
+    'reconcileFailedUploads adopts persisted failed uploads after restore',
+    () async {
+      final store = TaskStore(db);
+      final reappeared = local('persisted_back.mp4');
+      final persisted = TaskRecord(
+        kind: TransferRunner.uploadKind,
+        key: 'upload:F1/persisted_back.mp4',
+        cls: TaskClass.transfer,
+        createdAt: now,
+        updatedAt: now,
+        state: TaskState.failed,
+        error: '"persisted_back.mp4" no longer exists on this Mac',
+        args: {
+          'op': 'uploadFile',
+          'src': reappeared,
+          'name': 'persisted_back.mp4',
+          'destFolderId': 'F1',
+          'size': 7,
+        },
+      )..canRetry = true;
+      final savedId = store.insert(persisted);
+
+      final secondRunner = FakeRunner(TransferRunner.uploadKind);
+      final secondTasks = TaskCentre(
+        runners: [secondRunner],
+        store: store,
+        now: () => now,
+      );
+      addTearDown(secondTasks.dispose);
+      await secondTasks.restore();
+      expect(
+        secondTasks.live.singleWhere((t) => t.id == savedId).state,
+        TaskState.failed,
+      );
+
+      final secondSvc = UploadService(
+        db: db,
+        tasks: secondTasks,
+        settings: () => settings,
+        trashExisting: (id) async {},
+        kickSync: () async => true,
+        rc: rc,
+        now: () => now,
+      );
+      addTearDown(secondSvc.dispose);
+
+      final result = await secondSvc.reconcileFailedUploads();
+      expect(result.requeued, 1);
+      expect(
+        secondTasks.live.singleWhere((t) => t.id == savedId).state,
+        anyOf(TaskState.queued, TaskState.running),
+      );
+    },
+  );
+
+  test(
+    'reconcileFailedUploads looks up persisted failures once per service',
+    () async {
+      final store = TaskStore(db);
+      final centre = TaskCentre(
+        runners: [FakeRunner(TransferRunner.uploadKind)],
+        store: store,
+        now: () => now,
+      );
+      addTearDown(centre.dispose);
+      await centre.restore();
+      final service = UploadService(
+        db: db,
+        tasks: centre,
+        settings: () => settings,
+        trashExisting: (id) async {},
+        kickSync: () async => true,
+        rc: rc,
+        now: () => now,
+      );
+      addTearDown(service.dispose);
+
+      // Written after restore(), so only the persisted lookup can find it.
+      int insertFailed(String name) => store.insert(
+        TaskRecord(
+          kind: TransferRunner.uploadKind,
+          key: 'upload:F1/$name',
+          cls: TaskClass.transfer,
+          createdAt: now,
+          updatedAt: now,
+          state: TaskState.failed,
+          error: '"$name" no longer exists on this Mac',
+          args: {
+            'op': 'uploadFile',
+            'src': local(name),
+            'name': name,
+            'destFolderId': 'F1',
+            'size': 7,
+          },
+        )..canRetry = true,
+      );
+
+      final first = insertFailed('late_one.mp4');
+      expect((await service.reconcileFailedUploads()).requeued, 1);
+      expect(centre.live.any((t) => t.id == first), isTrue);
+
+      final second = insertFailed('late_two.mp4');
+      expect((await service.reconcileFailedUploads()).requeued, 0);
+      expect(centre.live.any((t) => t.id == second), isFalse);
+    },
+  );
+
+  test('dropping a paused move again resumes it instead of skipping', () async {
+    final src = local('paused_move.mp4');
+    final first = await svc.plan([src], 'F1', never, moveSources: true);
+    expect(tasks.pause(first.single.id), isTrue);
+    await pumpEventQueue();
+    expect(first.single.state, TaskState.paused);
+
+    final second = await svc.plan([src], 'F1', never, moveSources: true);
+    expect(second.map((t) => t.id), [first.single.id]);
+    expect(first.single.state, isNot(TaskState.paused));
+    expect(tasks.live.where((t) => !t.state.isTerminal), hasLength(1));
+  });
+
+  test('a non-retryable missing-source failure is requeued once its source '
+      'is back', () async {
+    final store = TaskStore(db);
+    final src = '${dir.path}/came_back.mp4';
+    final saved = store.insert(
+      TaskRecord(
+        kind: TransferRunner.uploadKind,
+        key: 'upload:F1/came_back.mp4',
+        cls: TaskClass.transfer,
+        createdAt: now,
+        updatedAt: now,
+        state: TaskState.failed,
+        error: '"came_back.mp4" no longer exists on this Mac',
+        args: {
+          'op': 'uploadFile',
+          'src': src,
+          'name': 'came_back.mp4',
+          'destFolderId': 'F1',
+          'size': 7,
+        },
+      )..canRetry = false,
+    );
+    final centre = TaskCentre(
+      runners: [FakeRunner(TransferRunner.uploadKind)],
+      store: store,
+      now: () => now,
+    );
+    addTearDown(centre.dispose);
+    await centre.restore();
+    final service = UploadService(
+      db: db,
+      tasks: centre,
+      settings: () => settings,
+      trashExisting: (id) async {},
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+    );
+    addTearDown(service.dispose);
+
+    // Still missing: stays out of the task panel.
+    expect((await service.reconcileFailedUploads()).requeued, 0);
+    expect(centre.live.any((t) => t.id == saved), isFalse);
+
+    File(src).writeAsStringSync('content');
+    expect((await service.reconcileFailedUploads()).requeued, 1);
+    expect(
+      centre.live.singleWhere((t) => t.id == saved).state,
+      anyOf(TaskState.queued, TaskState.running),
+    );
+  });
+
+  test('in-flight copy does not suppress a move of the same source', () async {
+    final src = local('dup_move.mp4');
+    final copyTasks = await svc.plan([src], 'F1', never);
+    expect(copyTasks, hasLength(1));
+    expect(copyTasks.single.args['moveSource'], isNot(true));
+
+    final moveTasks = await svc.plan([src], 'F1', never, moveSources: true);
+    expect(moveTasks, hasLength(1));
+    expect(moveTasks.single.args['moveSource'], isTrue);
+  });
 }

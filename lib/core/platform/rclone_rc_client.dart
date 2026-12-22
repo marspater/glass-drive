@@ -222,6 +222,7 @@ class RcloneRcClient {
       } finally {
         await sub.cancel();
       }
+      if (timedOut) return const <String, dynamic>{};
       return _readReply(res, '$body');
     })();
     try {

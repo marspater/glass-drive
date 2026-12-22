@@ -1856,302 +1856,314 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                 children: <Widget>[
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(1),
-                    child: ExcludeFocus(
-                      excluding: _modalOpen,
-                      child: FocusTraversalGroup(
-                        policy: OrderedTraversalPolicy(),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            FocusTraversalOrder(
-                              order: const NumericFocusOrder(1),
-                              child: _AnimatedSidebarSlot(
-                                key: _sidebarSlotKey,
-                                collapsed: controller.sidebarCollapsed,
-                                child: GlassSidebar(
-                                  controller: controller,
-                                  hostBridge: widget.hostBridge,
-                                  maxWidth: sidebarMaxW,
-                                  onCreateSmartFolder:
-                                      _openNewSmartFolderDialog,
-                                  onEditSmartFolder: _openEditSmartFolderDialog,
+                    child: TickerMode(
+                      enabled: activeModal == null && pendingConflict == null,
+                      child: ExcludeFocus(
+                        excluding: _modalOpen,
+                        child: FocusTraversalGroup(
+                          policy: OrderedTraversalPolicy(),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              FocusTraversalOrder(
+                                order: const NumericFocusOrder(1),
+                                child: _AnimatedSidebarSlot(
+                                  key: _sidebarSlotKey,
+                                  collapsed: controller.sidebarCollapsed,
+                                  child: GlassSidebar(
+                                    controller: controller,
+                                    hostBridge: widget.hostBridge,
+                                    maxWidth: sidebarMaxW,
+                                    onCreateSmartFolder:
+                                        _openNewSmartFolderDialog,
+                                    onEditSmartFolder:
+                                        _openEditSmartFolderDialog,
+                                  ),
                                 ),
                               ),
-                            ),
-                            _SettledContentPane(
-                              sidebarSlot: _sidebarSlotKey,
-                              child: Stack(
-                                key: _contentStackKey,
-                                children: <Widget>[
-                                  FocusTraversalOrder(
-                                    order: const NumericFocusOrder(3),
-                                    child: Semantics(
-                                      container: true,
-                                      label: 'Library content',
-                                      child: grid,
-                                    ),
-                                  ),
-                                  Positioned(
-                                    top: topChromeHeight + GlassSpace.xl,
-                                    right: GlassSpace.windowInset,
-                                    bottom: GlassSpace.windowInset,
-                                    child: FocusTraversalOrder(
-                                      order: const NumericFocusOrder(4),
-                                      child: AnimatedSwitcher(
-                                        duration: GlassEnvironment.motionOf(
-                                          context,
-                                        ).surface,
-                                        reverseDuration:
-                                            GlassEnvironment.motionOf(context)
-                                                .base,
-                                        // The panel's content fades; its glass
-                                        // stays opaque, so the inspector never
-                                        // paints tint-only while it slides in.
-                                        // The preview panel takes this
-                                        // panel's place at once, so a details
-                                        // panel still on its way out would
-                                        // slide across it: it leaves at once.
-                                        transitionBuilder: (child, animation) =>
-                                            controller.previewPanelOpen &&
-                                                child.key == _detailsOpenKey
-                                            ? const SizedBox.shrink()
-                                            : GlassSurfaceTransition(
-                                                animation: animation,
-                                                slideFrom: const Offset(
-                                                  0.16,
-                                                  0,
-                                                ),
-                                                enterScale: 1.0,
-                                                exitScale: 1.0,
-                                                child: child,
-                                              ),
-                                        layoutBuilder:
-                                            _inputGatedSwitcherLayout,
-                                        child: details == null
-                                            ? const SizedBox.shrink(
-                                                key: ValueKey<String>(
-                                                  'details_closed',
-                                                ),
-                                              )
-                                            : SizedBox(
-                                                key: _detailsOpenKey,
-                                                height: double.infinity,
-                                                child: details,
-                                              ),
+                              _SettledContentPane(
+                                sidebarSlot: _sidebarSlotKey,
+                                child: Stack(
+                                  key: _contentStackKey,
+                                  children: <Widget>[
+                                    FocusTraversalOrder(
+                                      order: const NumericFocusOrder(3),
+                                      child: Semantics(
+                                        container: true,
+                                        label: 'Library content',
+                                        child: grid,
                                       ),
                                     ),
-                                  ),
-                                  // Progressive top fade scrim so scrolled thumbnails melt
-                                  // softly behind the floating Liquid Glass tab strip & toolbar.
-                                  Positioned(
-                                    top: 0,
-                                    left: 0,
-                                    right: 0,
-                                    height: topChromeHeight + GlassSpace.xxl,
-                                    child: IgnorePointer(
-                                      child: ValueListenableBuilder<bool>(
-                                        valueListenable:
-                                            widget.hostBridge.windowActive,
-                                        builder: (context, windowActive, _) => DecoratedBox(
-                                          key: Key(
-                                            windowActive
-                                                ? 'content_top_scroll_scrim'
-                                                : 'inactive_window_chrome',
-                                          ),
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              begin: Alignment.topCenter,
-                                              end: Alignment.bottomCenter,
-                                              colors: <Color>[
-                                                palette.canvasBackground.withValues(
-                                                  alpha: windowActive
-                                                      ? GlassAlpha
-                                                            .chromeScrim
-                                                            .top
-                                                      : (GlassAlpha
-                                                                    .chromeScrim
-                                                                    .top +
-                                                                0.18)
-                                                            .clamp(0.0, 1.0),
-                                                ),
-                                                palette.canvasBackground.withValues(
-                                                  alpha: windowActive
-                                                      ? GlassAlpha
-                                                            .chromeScrim
-                                                            .upper
-                                                      : (GlassAlpha
-                                                                    .chromeScrim
-                                                                    .upper +
-                                                                0.12)
-                                                            .clamp(0.0, 1.0),
-                                                ),
-                                                palette.canvasBackground
-                                                    .withValues(
-                                                      alpha: GlassAlpha
-                                                          .chromeScrim
-                                                          .lower,
+                                    Positioned(
+                                      top: topChromeHeight + GlassSpace.xl,
+                                      right: GlassSpace.windowInset,
+                                      bottom: GlassSpace.windowInset,
+                                      child: FocusTraversalOrder(
+                                        order: const NumericFocusOrder(4),
+                                        child: AnimatedSwitcher(
+                                          duration: GlassEnvironment.motionOf(
+                                            context,
+                                          ).surface,
+                                          reverseDuration:
+                                              GlassEnvironment.motionOf(context)
+                                                  .base,
+                                          // The panel's content fades; its glass
+                                          // stays opaque, so the inspector never
+                                          // paints tint-only while it slides in.
+                                          // The preview panel takes this
+                                          // panel's place at once, so a details
+                                          // panel still on its way out would
+                                          // slide across it: it leaves at once.
+                                          transitionBuilder:
+                                              (child, animation) =>
+                                                  controller.previewPanelOpen &&
+                                                      child.key ==
+                                                          _detailsOpenKey
+                                                  ? const SizedBox.shrink()
+                                                  : GlassSurfaceTransition(
+                                                      animation: animation,
+                                                      slideFrom: const Offset(
+                                                        0.16,
+                                                        0,
+                                                      ),
+                                                      enterScale: 1.0,
+                                                      exitScale: 1.0,
+                                                      child: child,
                                                     ),
-                                                palette.canvasBackground
-                                                    .withValues(alpha: 0.0),
-                                              ],
-                                              stops: const <double>[
-                                                0.0,
-                                                0.48,
-                                                0.78,
-                                                1.0,
-                                              ],
+                                          layoutBuilder:
+                                              _inputGatedSwitcherLayout,
+                                          child: details == null
+                                              ? const SizedBox.shrink(
+                                                  key: ValueKey<String>(
+                                                    'details_closed',
+                                                  ),
+                                                )
+                                              : SizedBox(
+                                                  key: _detailsOpenKey,
+                                                  height: double.infinity,
+                                                  child: details,
+                                                ),
+                                        ),
+                                      ),
+                                    ),
+                                    // Progressive top fade scrim so scrolled thumbnails melt
+                                    // softly behind the floating Liquid Glass tab strip & toolbar.
+                                    Positioned(
+                                      top: 0,
+                                      left: 0,
+                                      right: 0,
+                                      height: topChromeHeight + GlassSpace.xxl,
+                                      child: IgnorePointer(
+                                        child: ValueListenableBuilder<bool>(
+                                          valueListenable:
+                                              widget.hostBridge.windowActive,
+                                          builder: (context, windowActive, _) => DecoratedBox(
+                                            key: Key(
+                                              windowActive
+                                                  ? 'content_top_scroll_scrim'
+                                                  : 'inactive_window_chrome',
+                                            ),
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topCenter,
+                                                end: Alignment.bottomCenter,
+                                                colors: <Color>[
+                                                  palette.canvasBackground
+                                                      .withValues(
+                                                        alpha: windowActive
+                                                            ? GlassAlpha
+                                                                  .chromeScrim
+                                                                  .top
+                                                            : (GlassAlpha
+                                                                          .chromeScrim
+                                                                          .top +
+                                                                      0.18)
+                                                                  .clamp(
+                                                                    0.0,
+                                                                    1.0,
+                                                                  ),
+                                                      ),
+                                                  palette.canvasBackground.withValues(
+                                                    alpha: windowActive
+                                                        ? GlassAlpha
+                                                              .chromeScrim
+                                                              .upper
+                                                        : (GlassAlpha
+                                                                      .chromeScrim
+                                                                      .upper +
+                                                                  0.12)
+                                                              .clamp(0.0, 1.0),
+                                                  ),
+                                                  palette.canvasBackground
+                                                      .withValues(
+                                                        alpha: GlassAlpha
+                                                            .chromeScrim
+                                                            .lower,
+                                                      ),
+                                                  palette.canvasBackground
+                                                      .withValues(alpha: 0.0),
+                                                ],
+                                                stops: const <double>[
+                                                  0.0,
+                                                  0.48,
+                                                  0.78,
+                                                  1.0,
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  // Tap-outside detector to close smart search popover cleanly.
-                                  if (controller.searchPopoverOpen)
-                                    Positioned.fill(
-                                      child: GestureDetector(
-                                        key: const Key(
-                                          'search_popover_backdrop',
+                                    // Tap-outside detector to close smart search popover cleanly.
+                                    if (controller.searchPopoverOpen)
+                                      Positioned.fill(
+                                        child: GestureDetector(
+                                          key: const Key(
+                                            'search_popover_backdrop',
+                                          ),
+                                          behavior: HitTestBehavior.translucent,
+                                          onTap: _closeSearchPopover,
                                         ),
-                                        behavior: HitTestBehavior.translucent,
-                                        onTap: _closeSearchPopover,
+                                      ),
+                                    // Floating Liquid Glass Tab Strip + Toolbar header stack.
+                                    // The strip clears the traffic lights when
+                                    // the sidebar is hidden. Its inset rides the
+                                    // sidebar's own animation, so the tabs and
+                                    // the sidebar edge move as one.
+                                    Positioned(
+                                      top: GlassSpace.windowInset,
+                                      left: GlassSpace.mdPlus,
+                                      right: GlassSpace.mdPlus,
+                                      child: _SidebarLinkedInset(
+                                        sidebarSlot: _sidebarSlotKey,
+                                        collapsed: controller.sidebarCollapsed,
+                                        inset:
+                                            _trafficLightsInset -
+                                            GlassSpace.mdPlus,
+                                        child: FocusTraversalOrder(
+                                          order: const NumericFocusOrder(1.5),
+                                          child: TabStrip(
+                                            tabs: controller.tabs,
+                                            activeTabIndex:
+                                                controller.activeTabIndex,
+                                            canReopenClosedTab:
+                                                controller.canReopenClosedTab,
+                                            hostBridge: widget.hostBridge,
+                                            onSelectTab: controller.selectTab,
+                                            onNewTab: controller.newTab,
+                                            onCloseTab: controller.closeTab,
+                                            onDuplicateTab:
+                                                controller.duplicateTab,
+                                            onReorderTab: controller.reorderTab,
+                                            onReopenClosedTab:
+                                                controller.reopenClosedTab,
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  // Floating Liquid Glass Tab Strip + Toolbar header stack.
-                                  // The strip clears the traffic lights when
-                                  // the sidebar is hidden. Its inset rides the
-                                  // sidebar's own animation, so the tabs and
-                                  // the sidebar edge move as one.
-                                  Positioned(
-                                    top: GlassSpace.windowInset,
-                                    left: GlassSpace.mdPlus,
-                                    right: GlassSpace.mdPlus,
-                                    child: _SidebarLinkedInset(
-                                      sidebarSlot: _sidebarSlotKey,
-                                      collapsed: controller.sidebarCollapsed,
-                                      inset:
-                                          _trafficLightsInset -
-                                          GlassSpace.mdPlus,
+                                    Positioned(
+                                      top:
+                                          GlassSpace.windowInset +
+                                          TabStrip.height +
+                                          GlassSpace.xsPlus,
+                                      left: GlassSpace.mdPlus,
+                                      right: GlassSpace.mdPlus,
                                       child: FocusTraversalOrder(
-                                        order: const NumericFocusOrder(1.5),
-                                        child: TabStrip(
-                                          tabs: controller.tabs,
-                                          activeTabIndex:
-                                              controller.activeTabIndex,
-                                          canReopenClosedTab:
-                                              controller.canReopenClosedTab,
+                                        order: const NumericFocusOrder(2),
+                                        child: GlassToolbar(
+                                          controller: controller,
                                           hostBridge: widget.hostBridge,
-                                          onSelectTab: controller.selectTab,
-                                          onNewTab: controller.newTab,
-                                          onCloseTab: controller.closeTab,
-                                          onDuplicateTab:
-                                              controller.duplicateTab,
-                                          onReorderTab: controller.reorderTab,
-                                          onReopenClosedTab:
-                                              controller.reopenClosedTab,
+                                          searchController: _searchController,
+                                          searchFocusNode: _searchFocusNode,
+                                          onClearSearch: _clearSearch,
+                                          onSubmitSearch: _submitSearch,
+                                          onOpenCommandPalette:
+                                              _toggleCommandPalette,
+                                          searchBarLink: _searchBarLink,
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  Positioned(
-                                    top:
-                                        GlassSpace.windowInset +
-                                        TabStrip.height +
-                                        GlassSpace.xsPlus,
-                                    left: GlassSpace.mdPlus,
-                                    right: GlassSpace.mdPlus,
-                                    child: FocusTraversalOrder(
-                                      order: const NumericFocusOrder(2),
-                                      child: GlassToolbar(
-                                        controller: controller,
-                                        hostBridge: widget.hostBridge,
-                                        searchController: _searchController,
-                                        searchFocusNode: _searchFocusNode,
-                                        onClearSearch: _clearSearch,
-                                        onSubmitSearch: _submitSearch,
-                                        onOpenCommandPalette:
-                                            _toggleCommandPalette,
-                                        searchBarLink: _searchBarLink,
-                                      ),
-                                    ),
-                                  ),
-                                  // Smart search popover under the search capsule's left
-                                  // edge; clamped via ValueListenableBuilder so layout
-                                  // adjustments never rebuild the shell mid-animation.
-                                  Positioned(
-                                    top: 0,
-                                    left: 0,
-                                    child: FocusTraversalOrder(
-                                      order: const NumericFocusOrder(2.5),
-                                      child:
-                                          ValueListenableBuilder<
-                                            ({
-                                              double shift,
-                                              double maxWidth,
-                                              double maxHeight,
-                                            })
-                                          >(
-                                            valueListenable:
-                                                _searchPopoverLayout,
-                                            builder: (context, box, child) =>
-                                                CompositedTransformFollower(
-                                                  link: _searchBarLink,
-                                                  showWhenUnlinked: false,
-                                                  targetAnchor:
-                                                      Alignment.bottomLeft,
-                                                  offset: Offset(
-                                                    box.shift,
-                                                    GlassSpace.sm,
-                                                  ),
-                                                  child: ConstrainedBox(
-                                                    constraints: BoxConstraints(
-                                                      maxWidth: box.maxWidth,
-                                                      maxHeight: box.maxHeight,
-                                                    ),
-                                                    child: child,
-                                                  ),
+                                    // Smart search popover under the search capsule's left
+                                    // edge; clamped via ValueListenableBuilder so layout
+                                    // adjustments never rebuild the shell mid-animation.
+                                    Positioned(
+                                      top: 0,
+                                      left: 0,
+                                      child: FocusTraversalOrder(
+                                        order: const NumericFocusOrder(2.5),
+                                        child: ValueListenableBuilder<({double shift, double maxWidth, double maxHeight})>(
+                                          valueListenable: _searchPopoverLayout,
+                                          builder: (context, box, child) =>
+                                              CompositedTransformFollower(
+                                                link: _searchBarLink,
+                                                showWhenUnlinked: false,
+                                                targetAnchor:
+                                                    Alignment.bottomLeft,
+                                                offset: Offset(
+                                                  box.shift,
+                                                  GlassSpace.sm,
                                                 ),
-                                            child: KeyedSubtree(
-                                              key: _searchPopoverKey,
-                                              child: AnimatedSwitcher(
-                                                duration:
-                                                    GlassEnvironment.motionOf(
-                                                      context,
-                                                    ).base,
-                                                reverseDuration:
-                                                    GlassEnvironment.motionOf(
-                                                      context,
-                                                    ).fast,
-                                                transitionBuilder:
-                                                    (
-                                                      child,
-                                                      animation,
-                                                    ) => reduced
-                                                    ? child
-                                                    : FadeTransition(
-                                                        // Opaque from the first
-                                                        // frame in: under a fade
-                                                        // the glass draws tint
-                                                        // only and pops in when
-                                                        // the fade ends.
-                                                        opacity: animation.drive(
-                                                          CurveTween(
-                                                            curve:
-                                                                const Threshold(
-                                                                  0,
-                                                                ),
-                                                          ),
+                                                child: ConstrainedBox(
+                                                  constraints: BoxConstraints(
+                                                    maxWidth: box.maxWidth,
+                                                    maxHeight: box.maxHeight,
+                                                  ),
+                                                  child: child,
+                                                ),
+                                              ),
+                                          child: KeyedSubtree(
+                                            key: _searchPopoverKey,
+                                            child: AnimatedSwitcher(
+                                              duration:
+                                                  GlassEnvironment.motionOf(
+                                                    context,
+                                                  ).base,
+                                              reverseDuration:
+                                                  GlassEnvironment.motionOf(
+                                                    context,
+                                                  ).fast,
+                                              transitionBuilder:
+                                                  (child, animation) => reduced
+                                                  ? child
+                                                  : FadeTransition(
+                                                      // Opaque from the first
+                                                      // frame in: under a fade
+                                                      // the glass draws tint
+                                                      // only and pops in when
+                                                      // the fade ends.
+                                                      opacity: animation.drive(
+                                                        CurveTween(
+                                                          curve:
+                                                              const Threshold(
+                                                                0,
+                                                              ),
                                                         ),
-                                                        child: SlideTransition(
-                                                          position:
-                                                              Tween<Offset>(
-                                                                begin:
-                                                                    const Offset(
-                                                                      0,
-                                                                      -0.035,
-                                                                    ),
-                                                                end:
-                                                                    Offset.zero,
+                                                      ),
+                                                      child: SlideTransition(
+                                                        position:
+                                                            Tween<Offset>(
+                                                              begin:
+                                                                  const Offset(
+                                                                    0,
+                                                                    -0.035,
+                                                                  ),
+                                                              end: Offset.zero,
+                                                            ).animate(
+                                                              animation.drive(
+                                                                CurveTween(
+                                                                  curve: GlassMotion
+                                                                      .standard,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                        child: ScaleTransition(
+                                                          alignment:
+                                                              Alignment.topLeft,
+                                                          scale:
+                                                              Tween<double>(
+                                                                begin: 0.97,
+                                                                end: 1.0,
                                                               ).animate(
                                                                 animation.drive(
                                                                   CurveTween(
@@ -2160,132 +2172,117 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                                   ),
                                                                 ),
                                                               ),
-                                                          child: ScaleTransition(
-                                                            alignment: Alignment
-                                                                .topLeft,
-                                                            scale:
-                                                                Tween<double>(
-                                                                  begin: 0.97,
-                                                                  end: 1.0,
-                                                                ).animate(
-                                                                  animation.drive(
-                                                                    CurveTween(
-                                                                      curve: GlassMotion
-                                                                          .standard,
-                                                                    ),
-                                                                  ),
-                                                                ),
-                                                            child: child,
+                                                          child: child,
+                                                        ),
+                                                      ),
+                                                    ),
+                                              child:
+                                                  controller.searchPopoverOpen
+                                                  ? RepaintBoundary(
+                                                      key:
+                                                          const ValueKey<
+                                                            String
+                                                          >(
+                                                            'search_popover_open',
                                                           ),
-                                                        ),
-                                                      ),
-                                                child:
-                                                    controller.searchPopoverOpen
-                                                    ? RepaintBoundary(
-                                                        key:
-                                                            const ValueKey<
-                                                              String
-                                                            >(
-                                                              'search_popover_open',
+                                                      child: SearchPopover(
+                                                        controller: controller,
+                                                        hostBridge:
+                                                            widget.hostBridge,
+                                                        searchController:
+                                                            _searchController,
+                                                        onApplyQuery: (q) =>
+                                                            _applySearchQuery(
+                                                              q,
+                                                              saveHistory:
+                                                                  q.isNotEmpty,
                                                             ),
-                                                        child: SearchPopover(
-                                                          controller:
-                                                              controller,
-                                                          hostBridge:
-                                                              widget.hostBridge,
-                                                          searchController:
-                                                              _searchController,
-                                                          onApplyQuery: (q) =>
-                                                              _applySearchQuery(
-                                                                q,
-                                                                saveHistory: q
-                                                                    .isNotEmpty,
-                                                              ),
-                                                          onClose:
-                                                              _closeSearchPopover,
-                                                        ),
-                                                      )
-                                                    : const SizedBox.shrink(
-                                                        key: ValueKey<String>(
-                                                          'search_popover_closed',
-                                                        ),
+                                                        onClose:
+                                                            _closeSearchPopover,
                                                       ),
-                                              ),
+                                                    )
+                                                  : const SizedBox.shrink(
+                                                      key: ValueKey<String>(
+                                                        'search_popover_closed',
+                                                      ),
+                                                    ),
                                             ),
                                           ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  if (controller.previewPanelOpen &&
-                                      controller.activeSection ==
-                                          WorkspaceSection.browser &&
-                                      !previewDocked)
+                                    if (controller.previewPanelOpen &&
+                                        controller.activeSection ==
+                                            WorkspaceSection.browser &&
+                                        !previewDocked)
+                                      Positioned(
+                                        key: const Key('preview_panel_overlay'),
+                                        top: topChromeHeight + GlassSpace.xl,
+                                        right: GlassSpace.windowInset,
+                                        bottom: GlassSpace.windowInset,
+                                        child: FocusTraversalOrder(
+                                          order: const NumericFocusOrder(4.5),
+                                          child: _previewPanel(
+                                            context,
+                                            controller,
+                                          ),
+                                        ),
+                                      ),
                                     Positioned(
-                                      key: const Key('preview_panel_overlay'),
-                                      top: topChromeHeight + GlassSpace.xl,
-                                      right: GlassSpace.windowInset,
-                                      bottom: GlassSpace.windowInset,
+                                      left: GlassSpace.lg,
+                                      right: details == null
+                                          ? GlassSpace.lg
+                                          : _detailsInset + GlassSpace.lg,
+                                      bottom: GlassSpace.lg,
                                       child: FocusTraversalOrder(
-                                        order: const NumericFocusOrder(4.5),
-                                        child: _previewPanel(
-                                          context,
-                                          controller,
+                                        order: const NumericFocusOrder(5),
+                                        child: Align(
+                                          alignment: Alignment.bottomRight,
+                                          child: FloatingHud(
+                                            controller: controller,
+                                            hostBridge: widget.hostBridge,
+                                            onOpenTaskPanel: _openTasks,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  Positioned(
-                                    left: GlassSpace.lg,
-                                    right: details == null
-                                        ? GlassSpace.lg
-                                        : _detailsInset + GlassSpace.lg,
-                                    bottom: GlassSpace.lg,
-                                    child: FocusTraversalOrder(
-                                      order: const NumericFocusOrder(5),
-                                      child: Align(
-                                        alignment: Alignment.bottomRight,
-                                        child: FloatingHud(
-                                          controller: controller,
-                                          hostBridge: widget.hostBridge,
-                                          onOpenTaskPanel: _openTasks,
+                                    // Drop-target visual highlight overlay when files
+                                    // are dropped from Finder.
+                                    Positioned.fill(
+                                      child: IgnorePointer(
+                                        ignoring: !_dropHighlightVisible,
+                                        child: AnimatedSwitcher(
+                                          duration: GlassEnvironment.motionOf(
+                                            context,
+                                          ).base,
+                                          child: _dropHighlightVisible
+                                              ? _DropTargetHighlightOverlay(
+                                                  key: const Key(
+                                                    'drop_target_overlay',
+                                                  ),
+                                                  fileCount: _droppedFileCount,
+                                                  destinationLabel:
+                                                      currentLocationName,
+                                                  topChromeHeight:
+                                                      topChromeHeight,
+                                                  palette: palette,
+                                                  hostBridge: widget.hostBridge,
+                                                )
+                                              : const SizedBox.shrink(),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  // Drop-target visual highlight overlay when files
-                                  // are dropped from Finder.
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      ignoring: !_dropHighlightVisible,
-                                      child: AnimatedSwitcher(
-                                        duration: GlassEnvironment.motionOf(
-                                          context,
-                                        ).base,
-                                        child: _dropHighlightVisible
-                                            ? _DropTargetHighlightOverlay(
-                                                key: const Key(
-                                                  'drop_target_overlay',
-                                                ),
-                                                fileCount: _droppedFileCount,
-                                                destinationLabel:
-                                                    currentLocationName,
-                                                topChromeHeight:
-                                                    topChromeHeight,
-                                                palette: palette,
-                                                hostBridge: widget.hostBridge,
-                                              )
-                                            : const SizedBox.shrink(),
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                            if (previewDocked)
-                              // Never shown with the details panel (order 4).
-                              FocusTraversalOrder(
-                                order: const NumericFocusOrder(4.5),
-                                child: _previewPanel(context, controller),
-                              ),
-                          ],
+                              if (previewDocked)
+                                // Never shown with the details panel (order 4).
+                                FocusTraversalOrder(
+                                  order: const NumericFocusOrder(4.5),
+                                  child: _previewPanel(context, controller),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -2294,6 +2291,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                   // closed-loop focus trapping, and focus restoration.
                   Positioned.fill(
                     child: GlassModalHost(
+                      blocked: pendingConflict != null,
                       modal: activeModal != null
                           ? GlassModalScrim(
                               key: ValueKey<String>(modalKey),
@@ -2349,15 +2347,21 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                     },
                     child: FocusTraversalOrder(
                       order: const NumericFocusOrder(6),
-                      child: IgnorePointer(
-                        ignoring: pendingConflict != null,
-                        child: ValueListenableBuilder<List<GalleryToast>>(
-                          valueListenable: controller.app.toasts,
-                          builder: (context, toasts, _) => _ToastStack(
-                            toasts: toasts,
-                            palette: palette,
-                            onDismiss: controller.dismissToast,
-                            onAction: controller.runToastAction,
+                      child: ExcludeFocus(
+                        excluding: pendingConflict != null,
+                        child: ExcludeSemantics(
+                          excluding: pendingConflict != null,
+                          child: IgnorePointer(
+                            ignoring: pendingConflict != null,
+                            child: ValueListenableBuilder<List<GalleryToast>>(
+                              valueListenable: controller.app.toasts,
+                              builder: (context, toasts, _) => _ToastStack(
+                                toasts: toasts,
+                                palette: palette,
+                                onDismiss: controller.dismissToast,
+                                onAction: controller.runToastAction,
+                              ),
+                            ),
                           ),
                         ),
                       ),

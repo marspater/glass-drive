@@ -1,5 +1,6 @@
 import 'dart:ui' show ColorSpace;
 
+import 'package:drive_glass/core/platform/liquid_glass.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:drive_glass/ui/widgets/motion_scope.dart';
@@ -1057,5 +1058,111 @@ void main() {
         expect(lit.color, isNot(rest.color));
       });
     }
+  });
+
+  group('modal scrim pauses LiquidGlass pointer-light scheduling', () {
+    testWidgets('tracks nested GlassModalScrim mounts symmetrically', (
+      tester,
+    ) async {
+      expect(LiquidGlass.hasActiveModal, isFalse);
+
+      Widget scrims(int count) => host(
+        Stack(
+          children: <Widget>[
+            for (var i = 0; i < count; i++)
+              GlassModalScrim(
+                key: ValueKey<int>(i),
+                onDismiss: () {},
+                child: const SizedBox(width: 40, height: 40),
+              ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(scrims(1));
+      expect(LiquidGlass.hasActiveModal, isTrue);
+
+      await tester.pumpWidget(scrims(2));
+      expect(LiquidGlass.hasActiveModal, isTrue);
+
+      await tester.pumpWidget(scrims(1));
+      expect(
+        LiquidGlass.hasActiveModal,
+        isTrue,
+        reason: 'one modal scrim is still mounted',
+      );
+
+      await tester.pumpWidget(scrims(0));
+      expect(LiquidGlass.hasActiveModal, isFalse);
+    });
+
+    testWidgets(
+      'skips scheduling pointer-light frames while a GlassModalScrim is open',
+      (tester) async {
+        LiquidGlass.ready.value = false;
+        addTearDown(() {
+          LiquidGlass.ready.value = false;
+          LiquidGlass.clearPointersForTest();
+        });
+        final loading = LiquidGlass.debugUse(LiquidGlass.asset);
+        await tester.pump();
+        await tester.runAsync(() => loading);
+        expect(LiquidGlass.ready.value, isTrue);
+        LiquidGlass.clearPointersForTest();
+
+        Widget scene({required bool showModal}) => host(
+          Stack(
+            children: <Widget>[
+              const Center(
+                child: SizedBox(
+                  width: 200,
+                  height: 100,
+                  child: LiquidGlassBackdrop(
+                    radius: 12,
+                    dark: true,
+                    reduced: false,
+                    style: LiquidGlassStyle(tint: 0.5),
+                    child: SizedBox.expand(),
+                  ),
+                ),
+              ),
+              if (showModal)
+                GlassModalScrim(
+                  onDismiss: () {},
+                  child: const SizedBox(width: 60, height: 60),
+                ),
+            ],
+          ),
+        );
+
+        await tester.pumpWidget(scene(showModal: false));
+        await tester.pump();
+        final viewId = tester.view.viewId;
+        final at = tester.getCenter(find.byType(LiquidGlassBackdrop));
+        PointerEvent hover(Offset p) =>
+            PointerHoverEvent(viewId: viewId, position: p);
+
+        // Control: without a modal, hovering schedules a frame.
+        LiquidGlass.handlePointerForTest(hover(at));
+        expect(tester.binding.hasScheduledFrame, isTrue);
+        await tester.pump();
+        LiquidGlass.clearPointersForTest();
+
+        // With a modal scrim mounted, settle its autofocus callback first, then
+        // verify hovering schedules no pointer-light frame.
+        await tester.pumpWidget(scene(showModal: true));
+        await tester.pumpAndSettle();
+        for (var dx = 0.0; dx < 20; dx += 5) {
+          LiquidGlass.handlePointerForTest(hover(at + Offset(dx, 2)));
+        }
+        expect(tester.binding.hasScheduledFrame, isFalse);
+
+        // Closing the modal resumes pointer-light frame scheduling.
+        await tester.pumpWidget(scene(showModal: false));
+        await tester.pump();
+        LiquidGlass.handlePointerForTest(hover(at));
+        expect(tester.binding.hasScheduledFrame, isTrue);
+      },
+    );
   });
 }

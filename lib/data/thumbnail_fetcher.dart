@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
@@ -153,10 +154,11 @@ Future<int> fetchThumbnailOnce({
         // bytes so a retry never mistakes them for a locked pick.
         if (renamed) {
           try {
+            if (destFile.existsSync()) {
+              destFile.renameSync(tmp.path);
+            }
             if (backedUp && backup.existsSync()) {
               backup.renameSync(dest);
-            } else if (destFile.existsSync()) {
-              destFile.renameSync(tmp.path);
             }
           } on FileSystemException catch (e) {
             AppLogger.instance.warn(
@@ -234,12 +236,15 @@ Future<int> fetchThumbnailOnce({
 }
 
 /// Whether [fileId] carries the custom-thumbnail lock in [db].
-bool customThumbLocked(Database db, String fileId) {
-  final row = withSqliteBusyRetry(
-    () => db.select(
-      'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
-      [fileId],
-    ),
+bool customThumbLocked(Database db, String fileId) =>
+    withSqliteBusyRetry(() => _isCustomThumbLocked(db, fileId));
+
+/// Unlocked variant of [customThumbLocked] for use inside an active
+/// transaction / outer [withSqliteBusyRetry] boundary.
+bool _isCustomThumbLocked(Database db, String fileId) {
+  final row = db.select(
+    'SELECT is_custom_thumb FROM file_local WHERE file_id = ?',
+    [fileId],
   ).firstOrNull;
   return ((row?['is_custom_thumb'] as int?) ?? 0) != 0;
 }
@@ -247,7 +252,7 @@ bool customThumbLocked(Database db, String fileId) {
 /// Inside a write transaction: whether a download may replace [fileId]'s
 /// JPEG. A lock whose file is gone is released first.
 bool mayReplaceThumbnail(Database db, String thumbsDirPath, String fileId) =>
-    !customThumbLocked(db, fileId) ||
+    !_isCustomThumbLocked(db, fileId) ||
     releaseLostCustomThumbs(db, thumbsDirPath, [fileId]) > 0;
 
 /// Drops the custom-thumbnail lock of each of [fileIds] whose `<id>.jpg` is
@@ -262,6 +267,7 @@ int releaseLostCustomThumbs(
   var released = 0;
   for (final id in fileIds) {
     if (!isValidDriveId(id)) continue;
+    if (!_isCustomThumbLocked(db, id)) continue;
     final thumb = File(p.join(thumbsDirPath, '$id.jpg'));
     if (thumb.existsSync() && thumb.lengthSync() > 200) continue;
     db.execute(
@@ -362,9 +368,41 @@ class ThumbnailRunner implements TaskRunner {
   Database? _db;
   GoogleTokenManager? _tokens;
   (DateTime, TaskError)? _authFailure;
+  final _nextLinkCheck = <String, (DateTime at, int misses)>{};
   var _closed = false;
 
   static const _authBackoff = Duration(minutes: 1);
+  static const _linkCheckBackoffs = <Duration>[
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+    Duration(minutes: 15),
+    Duration(minutes: 30),
+    Duration(minutes: 60),
+  ];
+  static const _maxLinkCooldownEntries = 5000;
+
+  /// Returns whether [fileId] is waiting out a missing-link cooldown.
+  ///
+  /// Keeps expired entries so progressive backoff continues on the next miss.
+  bool isLinkCheckCoolingDown(String fileId) {
+    _tokenMgr(); // a backend switch drops the old account's cooldowns
+    final entry = _nextLinkCheck[fileId];
+    if (entry == null) return false;
+    return DateTime.now().isBefore(entry.$1);
+  }
+
+  @visibleForTesting
+  void expireLinkCheckForTest(String fileId) {
+    final entry = _nextLinkCheck[fileId];
+    if (entry == null) return;
+    _nextLinkCheck[fileId] = (
+      DateTime.now().subtract(const Duration(seconds: 1)),
+      entry.$2,
+    );
+  }
+
+  @visibleForTesting
+  DateTime? nextLinkCheckAtForTest(String fileId) => _nextLinkCheck[fileId]?.$1;
 
   @override
   String get kind => thumbnailKind;
@@ -405,6 +443,9 @@ class ThumbnailRunner implements TaskRunner {
         // Gone, or settled since the card saw it pending.
         if (row == null || (row['s'] ?? 'pending') != 'pending') return;
         modTime = (row['m'] as String?) ?? '';
+        // A card scrolled back into view must not re-ask Drive, nor count
+        // another miss, before the cooldown ends.
+        if (isLinkCheckCoolingDown(id)) return;
         try {
           link = await _link(id, modTime);
         } on TaskError catch (e) {
@@ -431,6 +472,7 @@ class ThumbnailRunner implements TaskRunner {
         return;
       }
       if (status == 200) {
+        _nextLinkCheck.remove(id);
         if (_hasProtectedCustomThumb(id)) return;
         _record(id, 'ok', modTime);
         onLanded?.call(id);
@@ -448,17 +490,24 @@ class ThumbnailRunner implements TaskRunner {
   }
 
   /// No link from Drive: final, unless a new video may still get one. Then
-  /// the task centre's backoff asks again; after the last attempt the task
-  /// ends quietly with the row still `pending` for the next sync (`failed`
-  /// would block a later link, and a failed task would stay listed).
+  /// record a progressive per-file cooldown and end the task quietly with the
+  /// row still `pending`, so the queue does not spin or stay stuck retrying.
   void _noLink(String id, int attempts) {
     if (_mayGetLink(id)) {
-      if (attempts >= maxTaskAttempts) return;
-      throw const TaskError(
-        'Drive has not made a thumbnail yet',
-        retryable: true,
-      );
+      final prev = _nextLinkCheck.remove(id);
+      final misses = (prev?.$2 ?? 0) + 1;
+      final wait =
+          _linkCheckBackoffs[math.min(
+            misses - 1,
+            _linkCheckBackoffs.length - 1,
+          )];
+      _nextLinkCheck[id] = (DateTime.now().add(wait), misses);
+      while (_nextLinkCheck.length > _maxLinkCooldownEntries) {
+        _nextLinkCheck.remove(_nextLinkCheck.keys.first);
+      }
+      return;
     }
+    _nextLinkCheck.remove(id);
     _record(id, 'none', '');
   }
 
@@ -488,6 +537,7 @@ class ThumbnailRunner implements TaskRunner {
 
   void close() {
     _closed = true;
+    _nextLinkCheck.clear();
     _db?.close();
     _db = null;
     if (_ownsClient) _client.close();
@@ -599,6 +649,7 @@ class ThumbnailRunner implements TaskRunner {
       return t;
     }
     _authFailure = null;
+    _nextLinkCheck.clear();
     return _tokens = GoogleTokenManager(
       rcloneConfPath: conf,
       remoteName: remote,

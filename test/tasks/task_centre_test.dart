@@ -846,4 +846,118 @@ void main() {
     });
     db.close();
   });
+
+  test('canRetry=false persists across restore and auto-fix skips it', () {
+    final db = _db();
+    final store = TaskStore(db);
+    late int deadId, retryableId, resolvedId;
+    _withCentre(store: store, (async, centre, runner) {
+      deadId = _add(centre, 'dead', TaskClass.interactive, persistent: true).id;
+      retryableId = _add(
+        centre,
+        'retryable',
+        TaskClass.interactive,
+        persistent: true,
+      ).id;
+      resolvedId = _add(
+        centre,
+        'resolved',
+        TaskClass.interactive,
+        persistent: true,
+      ).id;
+      async.flushMicrotasks();
+      runner.fail(deadId, const TaskError('missing', canRetry: false));
+      runner.fail(retryableId, const TaskError('temporary'));
+      runner.fail(resolvedId, const TaskError('already done'));
+      async.flushMicrotasks();
+      expect(centre.resolveFailed(resolvedId), isTrue);
+      expect(centre.markNonRetryable(deadId, error: 'gone locally'), isTrue);
+      final liveById = {for (final t in centre.live) t.id: t};
+      expect(liveById.containsKey(resolvedId), isFalse);
+      expect(liveById[deadId]!.canRetry, isFalse);
+      expect(liveById[deadId]!.error, 'gone locally');
+      expect(liveById[retryableId]!.canRetry, isTrue);
+      expect(centre.retryAllRetryable(), 1);
+      async.flushMicrotasks();
+      expect(liveById[retryableId]!.state, TaskState.running);
+      expect(liveById[deadId]!.state, TaskState.failed);
+    });
+    final historyById = {for (final t in store.history()) t.id: t};
+    expect(historyById[deadId]!.canRetry, isFalse);
+    expect(historyById[deadId]!.error, 'gone locally');
+    expect(historyById[resolvedId]!.state, TaskState.done);
+    final liveReloaded = {for (final t in store.loadLive()) t.id: t};
+    expect(liveReloaded[retryableId]!.state, TaskState.running);
+    db.close();
+  });
+
+  test(
+    'retry returns false and retryAllRetryable skips tasks superseded by key',
+    () {
+      _withCentre((async, centre, runner) {
+        final first = _add(centre, 'dup', TaskClass.interactive);
+        async.flushMicrotasks();
+        runner.fail(first.id, const TaskError('boom'));
+        async.flushMicrotasks();
+
+        final replacement = _add(centre, 'dup', TaskClass.interactive);
+        async.flushMicrotasks();
+        expect(replacement.id, isNot(first.id));
+        expect(centre.retry(first.id), isFalse);
+        expect(centre.retryAllRetryable(), 0);
+        expect(first.state, TaskState.failed);
+      });
+    },
+  );
+
+  test('restore keeps retryable failed tasks in live without auto-running', () {
+    final db = _db();
+    final store = TaskStore(db);
+    final now = DateTime(2026);
+    final retryableDownloadId = store.insert(
+      TaskRecord(
+        kind: 'download',
+        key: 'dl:1',
+        cls: TaskClass.transfer,
+        createdAt: now,
+        updatedAt: now,
+        state: TaskState.failed,
+        error: 'network timeout',
+      )..canRetry = true,
+    );
+    final nonRetryableId = store.insert(
+      TaskRecord(
+        kind: 'download',
+        key: 'dl:2',
+        cls: TaskClass.transfer,
+        createdAt: now,
+        updatedAt: now,
+        state: TaskState.failed,
+        error: 'gone',
+      )..canRetry = false,
+    );
+
+    fakeAsync((async) {
+      final runner = FakeRunner('download');
+      final centre = TaskCentre(
+        runners: [runner],
+        store: store,
+        now: () => now,
+      );
+      centre.restore().ignore();
+      async.flushMicrotasks();
+
+      final liveById = {for (final t in centre.live) t.id: t};
+      expect(liveById.containsKey(retryableDownloadId), isTrue);
+      expect(liveById[retryableDownloadId]!.state, TaskState.failed);
+      expect(liveById.containsKey(nonRetryableId), isFalse);
+      expect(runner.started, isEmpty);
+
+      expect(centre.retryAllRetryable(), 1);
+      async.flushMicrotasks();
+      expect(liveById[retryableDownloadId]!.state, TaskState.running);
+      centre.dispose();
+    });
+    db.close();
+  });
 }

@@ -99,6 +99,29 @@ abstract final class LiquidGlass {
   /// Glass layers in the scene, each with where it last sat in the window.
   static final Set<_PointerLitSurface> _surfaces = <_PointerLitSurface>{};
 
+  /// Number of mounted modal scrims obscuring background glass surfaces.
+  static int _activeModalCount = 0;
+
+  /// Marks a modal scrim as mounted so obscured background glass surfaces
+  /// pause pointer-light frame scheduling until [endModal] balances it.
+  static void beginModal() {
+    _activeModalCount++;
+  }
+
+  /// Marks a modal scrim as disposed, balancing a prior [beginModal] call.
+  static void endModal() {
+    assert(
+      _activeModalCount > 0,
+      'LiquidGlass.endModal called without a matching beginModal.',
+    );
+    if (_activeModalCount > 0) {
+      _activeModalCount--;
+    }
+  }
+
+  /// Whether at least one modal scrim is currently mounted.
+  static bool get hasActiveModal => _activeModalCount > 0;
+
   /// How far, in units of a surface's reach, the pointer light carries. The
   /// shaders fade it to nothing at the same distance.
   static const double _lightRange = 2.5;
@@ -178,6 +201,9 @@ abstract final class LiquidGlass {
     } else {
       _pointers[event.viewId] = next;
     }
+    // Pause pointer-light frame scheduling while a modal scrim obscures
+    // background glass surfaces.
+    if (_activeModalCount > 0) return;
     // Nothing is dirty, but the highlights depend on the pointer: composite
     // again, though only while it is close enough to light something.
     if (_lightsForView(event.viewId, prev) ||

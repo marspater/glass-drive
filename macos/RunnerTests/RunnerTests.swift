@@ -1318,6 +1318,8 @@ private func playerTestFile(_ name: String) -> URL {
         let container = try #require(passthrough.subviews.first as? NSGlassEffectContainerView)
         let glassView = try #require(container.contentView as? NSGlassEffectView)
         #expect(glassView.cornerRadius == 16.0)
+        #expect(passthrough.layer?.masksToBounds != true)
+        #expect((passthrough.layer?.cornerRadius ?? 0) == 0)
         #if compiler(>=6.4)
         if #available(macOS 27.0, *) {
           #expect(!glassView.effectIsInteractive)
@@ -1325,6 +1327,131 @@ private func playerTestFile(_ name: String) -> URL {
         #endif
       }
     }
+
+    let unknownBrightness = factory.create(
+      withViewIdentifier: 2,
+      arguments: ["variant": "sidebar", "brightness": "system"]
+    )
+    #expect(unknownBrightness.appearance == nil)
+
+    let lightView = factory.create(
+      withViewIdentifier: 3,
+      arguments: ["variant": "sidebar", "brightness": "light"]
+    )
+    #expect(lightView.appearance?.name == .aqua)
+
+    let darkView = factory.create(
+      withViewIdentifier: 4,
+      arguments: ["variant": "sidebar", "brightness": "dark"]
+    )
+    #expect(darkView.appearance?.name == .darkAqua)
+  }
+
+  @Test func currentRiskyMountsIsSafeUnderConcurrentCalls() async {
+    await withTaskGroup(of: Bool.self) { group in
+      for _ in 0..<8 {
+        group.addTask {
+          let mounts = ThumbnailVideoLanes.currentRiskyMounts()
+          return mounts.allSatisfy { !$0.isEmpty }
+        }
+      }
+      for await ok in group {
+        #expect(ok)
+      }
+    }
+  }
+
+  @Test func playerOpenCoordinatorChecksRunningStateOffMainAndReleasesOnDispose() async {
+    let iinaURL = playerTestAppURL
+    let testFile = playerTestFile("offmain.mp4")
+    var checkedOnMain: Bool?
+    var openedOnMain: Bool?
+    var hungCompletion: ((Bool) -> Void)?
+    let lock = NSLock()
+    weak var weakCoordinator: PlayerOpenCoordinator?
+
+    do {
+      let coordinator = PlayerOpenCoordinator(
+        coalesceDelay: 0.0,
+        warmSettleDelay: 0.0,
+        coldLaunchSettleDelay: 0.0,
+        openTimeout: 1.0,
+        hardCap: 2.0,
+        isApplicationRunning: { _ in
+          let onMain = Thread.isMainThread
+          lock.withLock { checkedOnMain = onMain }
+          return true
+        },
+        openHandler: { _, _, completion in
+          let onMain = Thread.isMainThread
+          lock.withLock {
+            openedOnMain = onMain
+            hungCompletion = completion
+          }
+        }
+      )
+      weakCoordinator = coordinator
+
+      var results: [Bool] = []
+      coordinator.enqueue(fileURL: testFile, appURL: iinaURL) { ok in
+        lock.withLock { results.append(ok) }
+      }
+      let deadline = Date().addingTimeInterval(2.0)
+      while Date() < deadline {
+        if lock.withLock({ openedOnMain != nil }) {
+          break
+        }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+      }
+      #expect(lock.withLock { checkedOnMain } == false)
+      #expect(lock.withLock { openedOnMain } == true)
+
+      coordinator.dispose()
+      let disposeDeadline = Date().addingTimeInterval(1.0)
+      while Date() < disposeDeadline {
+        if lock.withLock({ !results.isEmpty }) {
+          break
+        }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+      }
+      #expect(lock.withLock { results } == [false])
+
+      let completion = lock.withLock {
+        let cb = hungCompletion
+        hungCompletion = nil
+        return cb
+      }
+      completion?(true)
+      try? await Task.sleep(nanoseconds: 50_000_000)
+      #expect(lock.withLock { results } == [false])
+    }
+
+    let releaseDeadline = Date().addingTimeInterval(1.0)
+    while Date() < releaseDeadline && weakCoordinator != nil {
+      try? await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(weakCoordinator == nil)
+  }
+
+  @Test func contextMenuUsesPrecomputedAppIconsWithoutMainThreadFallback() {
+    let target = MenuSelectionTarget()
+    let providedIcon = NSImage(size: NSSize(width: 24, height: 24))
+    let apps: [[String: Any]] = [
+      ["name": "Provided Icon App", "path": "/Applications/Provided.app", "isDefault": true],
+      ["name": "Missing Icon App", "path": "/Applications/Missing.app", "isDefault": false],
+    ]
+    let menu = HostBridgePlugin.buildContextMenu(
+      items: [["id": "openWith", "title": "Open With", "enabled": true]],
+      openWithApps: apps,
+      target: target,
+      existingAppPaths: Set(["/Applications/Provided.app"]),
+      appIcons: ["/Applications/Provided.app": providedIcon]
+    )
+    let submenuItems = menu.items.first?.submenu?.items.filter { !$0.isSeparatorItem } ?? []
+    #expect(submenuItems.count == 2)
+    #expect(submenuItems[0].image === providedIcon)
+    #expect(submenuItems[0].image?.size == NSSize(width: 16, height: 16))
+    #expect(submenuItems[1].image == nil)
   }
 
   private static let quickLookPathA = "/tmp/a.jpg"

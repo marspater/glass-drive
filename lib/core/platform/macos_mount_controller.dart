@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
@@ -17,12 +18,18 @@ class MacosMountController implements MountController {
     this.launchctlBinary = '/bin/launchctl',
     this.idBinary = '/usr/bin/id',
     this.dfBinary = '/bin/df',
+    this.duBinary = '/usr/bin/du',
     Future<int> Function()? pendingVfsUploads,
+    DateTime Function()? now,
   }) : _homeDir = homeDir ?? requireHomeDir(),
-       _pendingVfsUploadsOverride = pendingVfsUploads;
+       _pendingVfsUploadsOverride = pendingVfsUploads,
+       _metricsNow = now ?? DateTime.now;
 
   /// Test seam for [_pendingVfsUploads].
   final Future<int> Function()? _pendingVfsUploadsOverride;
+
+  /// Test seam for disk metrics cache TTL expiration.
+  final DateTime Function() _metricsNow;
 
   static const String launchAgentLabel = 'com.marspater.rclone-gdrive';
 
@@ -46,8 +53,19 @@ class MacosMountController implements MountController {
   final String launchctlBinary;
   final String idBinary;
   final String dfBinary;
+  final String duBinary;
 
   String? _cachedUid;
+  ({int bytes, DateTime at})? _vfsCacheBytesCache;
+  ({int bytes, DateTime at})? _freeDiskBytesCache;
+  int _diskMetricsCacheEpoch = 0;
+
+  void _invalidateDiskMetricsCache() {
+    _diskMetricsCacheEpoch++;
+    _vfsCacheBytesCache = null;
+    _freeDiskBytesCache = null;
+  }
+
   Future<MountStatus>? _restartInFlight;
   Future<MountApplyResult>? _applyInFlight;
   String? _applyInFlightJson;
@@ -75,9 +93,18 @@ class MacosMountController implements MountController {
     _mountConfirmed = mounted ? (dir: dir, at: at) : null;
   }
 
-  /// How long rclone may take to serve the mount on a busy Mac. The mount
-  /// script waits as long.
-  static const Duration _startBudget = Duration(seconds: 30);
+  /// How long rclone may take to serve the mount on a busy Mac. launchd can
+  /// hold a restarted job back for its 10 s ThrottleInterval before the mount
+  /// script starts its 30 s wait, so allow 45 s total.
+  static const Duration _startBudget = Duration(seconds: 45);
+
+  @visibleForTesting
+  static const Duration startBudget = _startBudget;
+
+  static const Duration _diskMetricsCacheTtl = Duration(seconds: 60);
+
+  @visibleForTesting
+  static const Duration diskMetricsCacheTtl = _diskMetricsCacheTtl;
 
   /// When the last start was sent, until its mount is seen.
   DateTime? _startPending;
@@ -116,6 +143,8 @@ class MacosMountController implements MountController {
       p.join(_homeDir, 'Library', 'LaunchAgents', '$launchAgentLabel.plist');
   String get vfsCacheDirPath =>
       p.normalize(p.join(_homeDir, 'Library', 'Caches', 'rclone', 'vfs'));
+  String get nfsCacheDirPath =>
+      p.normalize(p.join(_homeDir, 'Library', 'Caches', 'rclone', 'nfs'));
   String get settingsFilePath => p.join(
     _homeDir,
     'Library',
@@ -138,29 +167,40 @@ class MacosMountController implements MountController {
   Future<MountStatus> _collectStatus({
     required RcloneBackendSettings settings,
     String? error,
+    bool fast = false,
   }) async {
     final activeMountDir = _activeMountDir(settings);
     final epoch = ++_mountProbeEpoch;
     DateTime? checkedAt;
-    final results = await Future.wait<dynamic>(<Future<dynamic>>[
+    final (
+      mountedState,
+      vfsCacheBytes,
+      launchAgentLoaded,
+      freeDiskBytes,
+      availableRemotes,
+      recentLogTail,
+      rcloneBinaryExists,
+      rcloneConfigExists,
+    ) = await (
       // Stamped when the check answers, not after the slower work below.
       _isMounted(mountDir: activeMountDir).then((m) {
         checkedAt = DateTime.now();
         return m;
       }),
-      _computeVfsCacheBytes(),
+      _getVfsCacheBytes(fast: fast),
       _isLaunchAgentLoaded(),
-      _computeLocalFreeDiskBytes(),
-      listRemotes(
-        rcloneBinaryPath: settings.rcloneBinaryPath,
-        rcloneConfigPath: settings.rcloneConfigPath,
-      ),
+      _getFreeDiskBytes(fast: fast),
+      fast
+          ? Future<List<String>>.value(const <String>[])
+          : listRemotes(
+              rcloneBinaryPath: settings.rcloneBinaryPath,
+              rcloneConfigPath: settings.rcloneConfigPath,
+            ),
       readRecentMountLogs(maxLines: 30),
       File(settings.rcloneBinaryPath).exists(),
       File(settings.rcloneConfigPath).exists(),
-    ]);
+    ).wait;
 
-    final mountedState = results[0] as bool?;
     final mounted = mountedState == true;
     _publishMountProbe(epoch, activeMountDir, mounted, checkedAt!);
 
@@ -168,15 +208,15 @@ class MacosMountController implements MountController {
       mounted: mounted,
       mountDir: activeMountDir,
       mountHost: settings.mountHost,
-      vfsCacheBytes: results[1] as int,
+      vfsCacheBytes: vfsCacheBytes,
       vfsCachePolicy: '${settings.vfsCacheMaxAge} sliding',
-      launchAgentLoaded: results[2] == true,
+      launchAgentLoaded: launchAgentLoaded == true,
       error: error,
-      freeDiskBytes: results[3] as int,
-      availableRemotes: results[4] as List<String>,
-      recentLogTail: results[5] as String,
-      rcloneBinaryExists: results[6] as bool,
-      rcloneConfigExists: results[7] as bool,
+      freeDiskBytes: freeDiskBytes,
+      availableRemotes: availableRemotes,
+      recentLogTail: recentLogTail,
+      rcloneBinaryExists: rcloneBinaryExists,
+      rcloneConfigExists: rcloneConfigExists,
     );
   }
 
@@ -347,7 +387,7 @@ class MacosMountController implements MountController {
       mountDir: _activeMountDir(settings),
       join: true,
     );
-    return _collectStatus(settings: settings, error: err);
+    return _collectStatus(settings: settings, error: err, fast: true);
   }
 
   /// Warms rclone's VFS directory cache asynchronously for [relPath] via the
@@ -363,19 +403,22 @@ class MacosMountController implements MountController {
       return;
     }
     if (_warmingVfsDirs.contains(normalized)) return;
-    if (FileSystemEntity.typeSync(rcSocketPath) ==
-        FileSystemEntityType.notFound) {
-      return;
-    }
     _warmingVfsDirs.add(normalized);
     final generation = _vfsGeneration;
-    // Synchronous on rclone's side: the answer says whether the folder was
-    // listed, which an `_async` job id does not. The caller never waits.
-    final client = RcloneRcClient(
-      rcSocketPath,
-      timeout: const Duration(seconds: 30),
-    );
+    RcloneRcClient? client;
     try {
+      final type = await FileSystemEntity.type(rcSocketPath);
+      if (type == FileSystemEntityType.notFound ||
+          _ejected ||
+          generation != _vfsGeneration) {
+        return;
+      }
+      // Synchronous on rclone's side: the answer says whether the folder was
+      // listed, which an `_async` job id does not. The caller never waits.
+      client = RcloneRcClient(
+        rcSocketPath,
+        timeout: const Duration(seconds: 30),
+      );
       final res = await client.call('vfs/refresh', <String, Object?>{
         if (normalized.isNotEmpty) 'dir': normalized,
         'recursive': 'false',
@@ -396,7 +439,7 @@ class MacosMountController implements MountController {
     } on Object {
       // Best-effort warmup: ignore if rc socket is unavailable or busy.
     } finally {
-      client.close();
+      client?.close();
       // A newer instance may already be warming the same folder.
       if (generation == _vfsGeneration) _warmingVfsDirs.remove(normalized);
     }
@@ -526,6 +569,7 @@ class MacosMountController implements MountController {
 
     final dir = Directory(targetPath);
     if (!await dir.exists()) {
+      _invalidateDiskMetricsCache();
       return 0;
     }
 
@@ -592,6 +636,8 @@ class MacosMountController implements MountController {
       guardRecentWrites: mounted && !settings.readOnly,
     );
 
+    _invalidateDiskMetricsCache();
+
     final int bytesAfter = await _computeVfsCacheBytes();
     final int freed = bytesBefore - bytesAfter;
     return freed > 0 ? freed : 0;
@@ -609,7 +655,7 @@ class MacosMountController implements MountController {
     try {
       await for (final entity in dir.list(followLinks: false)) {
         try {
-          final type = FileSystemEntity.typeSync(
+          final type = await FileSystemEntity.type(
             entity.path,
             followLinks: false,
           );
@@ -807,18 +853,27 @@ class MacosMountController implements MountController {
     if (validationError != null) {
       return MountApplyResult(
         success: false,
-        status: await getStatus(),
+        status: await _collectStatus(
+          settings: await loadSettings(),
+          fast: true,
+        ),
         error: validationError,
       );
     }
 
-    if (RcloneBackendSettings.mountDirError(settings.mountDir, _homeDir) !=
-            null ||
-        settings.mountDir.contains('DriveGallery')) {
+    final mountDirError = await RcloneBackendSettings.mountDirErrorAsync(
+      settings.mountDir,
+      _homeDir,
+      activeMountDir: _mountConfirmed?.dir,
+    );
+    if (mountDirError != null) {
       return MountApplyResult(
         success: false,
-        status: await getStatus(),
-        error: 'Invalid mount directory: ${settings.mountDir}',
+        status: await _collectStatus(
+          settings: await loadSettings(),
+          fast: true,
+        ),
+        error: mountDirError,
       );
     }
 
@@ -827,7 +882,10 @@ class MacosMountController implements MountController {
     if (!await File(normalizedSettings.rcloneBinaryPath).exists()) {
       return MountApplyResult(
         success: false,
-        status: await getStatus(),
+        status: await _collectStatus(
+          settings: await loadSettings(),
+          fast: true,
+        ),
         error:
             'rclone binary not found at ${normalizedSettings.rcloneBinaryPath}',
       );
@@ -855,7 +913,10 @@ class MacosMountController implements MountController {
       } on Object catch (e) {
         return MountApplyResult(
           success: false,
-          status: await getStatus(),
+          status: await _collectStatus(
+            settings: await loadSettings(),
+            fast: true,
+          ),
           error: 'Could not back up the mount script: $e',
         );
       }
@@ -881,7 +942,10 @@ class MacosMountController implements MountController {
         return MountApplyResult(
           success: true,
           remounted: false,
-          status: await _collectStatus(settings: normalizedSettings),
+          status: await _collectStatus(
+            settings: normalizedSettings,
+            fast: true,
+          ),
         );
       }
 
@@ -894,7 +958,7 @@ class MacosMountController implements MountController {
       }
       _remountStarted = true;
       var mountErr = await _restartLaunchAgentAndWait(
-        mountDir: normalizedSettings.mountDir,
+        mountDir: _activeMountDir(normalizedSettings),
       );
       if (mountErr == null && normalizedSettings.enableRc) {
         mountErr = await _probeRc(const Duration(seconds: 3));
@@ -904,7 +968,10 @@ class MacosMountController implements MountController {
         await _deleteQuietly(backupFile);
         return MountApplyResult(
           success: true,
-          status: await _collectStatus(settings: normalizedSettings),
+          status: await _collectStatus(
+            settings: normalizedSettings,
+            fast: true,
+          ),
         );
       }
 
@@ -925,6 +992,9 @@ class MacosMountController implements MountController {
       final rollbackErr = await _restartLaunchAgentAndWait(
         mountDir: _activeMountDir(prevSettings),
       );
+      if (rollbackErr == null) {
+        _ejected = false;
+      }
       final baseError = restoreErr == null
           ? 'Remount failed ($mountErr). Rolled back to previous settings.'
           : 'Remount failed ($mountErr). $restoreErr.';
@@ -933,7 +1003,11 @@ class MacosMountController implements MountController {
           : '$baseError Rollback restart failed: $rollbackErr.';
       return MountApplyResult(
         success: false,
-        status: await _collectStatus(settings: prevSettings, error: error),
+        status: await _collectStatus(
+          settings: prevSettings,
+          error: error,
+          fast: true,
+        ),
         rolledBack: restoreErr == null,
         error: error,
       );
@@ -952,11 +1026,37 @@ class MacosMountController implements MountController {
         originalJson: originalJson,
       );
       final prevSettings = await loadSettings();
-      final error = restoreErr == null ? '$e' : '$e. $restoreErr.';
+      String? rollbackErr;
+      if (_remountStarted) {
+        try {
+          rollbackErr = await _restartLaunchAgentAndWait(
+            mountDir: _activeMountDir(prevSettings),
+          );
+          if (rollbackErr == null) {
+            _ejected = false;
+          }
+        } catch (restartError, restartSt) {
+          AppLogger.instance.error(
+            'MountController',
+            'Rollback restart threw exception',
+            restartError,
+            restartSt,
+          );
+          rollbackErr = '$restartError';
+        }
+      }
+      final baseError = restoreErr == null ? '$e' : '$e. $restoreErr.';
+      final error = rollbackErr == null
+          ? baseError
+          : '$baseError Rollback restart failed: $rollbackErr.';
       return MountApplyResult(
         success: false,
-        status: await _collectStatus(settings: prevSettings, error: error),
-        rolledBack: originalScript != null && restoreErr == null,
+        status: await _collectStatus(
+          settings: prevSettings,
+          error: error,
+          fast: true,
+        ),
+        rolledBack: restoreErr == null,
         error: error,
       );
     }
@@ -1005,7 +1105,12 @@ class MacosMountController implements MountController {
       settings.copyWith(
         remoteName: settings.remoteName.trim(),
         rcloneBinaryPath: settings.rcloneBinaryPath.trim(),
-        rcloneConfigPath: settings.rcloneConfigPath.trim(),
+        rcloneConfigPath: settings.rcloneConfigPath.trim().isEmpty
+            ? ''
+            : RcloneBackendSettings.expandHome(
+                settings.rcloneConfigPath,
+                _homeDir,
+              ),
         mountDir: RcloneBackendSettings.expandHome(settings.mountDir, _homeDir),
         mountHost: settings.mountHost.trim(),
         downloadsDir: RcloneBackendSettings.expandHome(
@@ -1043,7 +1148,7 @@ class MacosMountController implements MountController {
   ) async =>
       oldScript == null ||
       requiresRemount(oldScript, newScript) ||
-      (await _isMounted(mountDir: s.mountDir)) == false ||
+      (await _isMounted(mountDir: _activeMountDir(s))) == false ||
       (s.enableRc && await _probeRc(Duration.zero) != null);
 
   Future<void> _deleteQuietly(File f) async {
@@ -1090,12 +1195,13 @@ class MacosMountController implements MountController {
   }) async {
     final configPath =
         (rcloneConfigPath != null && rcloneConfigPath.trim().isNotEmpty)
-        ? rcloneConfigPath.trim()
+        ? RcloneBackendSettings.expandHome(rcloneConfigPath, _homeDir)
         : p.join(_homeDir, '.config', 'rclone', 'rclone.conf');
     final remotes = <String>[];
 
     final confFile = File(configPath);
-    if (await confFile.exists()) {
+    final configExists = await confFile.exists();
+    if (configExists) {
       try {
         final lines = await confFile.readAsLines();
         for (final line in lines) {
@@ -1112,7 +1218,7 @@ class MacosMountController implements MountController {
       }
     }
 
-    if (remotes.isEmpty) {
+    if (remotes.isEmpty && configExists) {
       final bin =
           (rcloneBinaryPath != null && rcloneBinaryPath.trim().isNotEmpty)
           ? rcloneBinaryPath.trim()
@@ -1323,6 +1429,8 @@ class MacosMountController implements MountController {
 
     final flags = <String>[
       '--addr "127.0.0.1:\${PORT}"',
+      '--nfs-cache-type disk',
+      '--nfs-cache-dir "\${NFS_CACHE_DIR}"',
       if (includeCustomConfig) '--config ${shellQuote(s.rcloneConfigPath)}',
       '--vfs-cache-mode ${s.vfsCacheMode}',
       '--vfs-cache-max-size ${s.vfsCacheMaxSize}',
@@ -1370,7 +1478,8 @@ setopt NO_BG_NICE
 
 MOUNT_DIR=$escapedMountDir
 MOUNT_HOST=$escapedHost
-mkdir -p "\$MOUNT_DIR"
+NFS_CACHE_DIR=${shellQuote(nfsCacheDirPath)}
+mkdir -p "\$MOUNT_DIR" "\$NFS_CACHE_DIR"
 
 # Clean up a stale mount if one was left behind
 if /sbin/mount | grep -Fq " on \${MOUNT_DIR} ("; then
@@ -1407,11 +1516,25 @@ log_lines() {
 RCLONE_PID=""
 cleanup() {
   if /sbin/mount | grep -Fq " on \${MOUNT_DIR} ("; then
-    /sbin/umount "\$MOUNT_DIR" 2>/dev/null || /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
+    for _ in {1..5}; do
+      /sbin/umount "\$MOUNT_DIR" 2>/dev/null && break
+      sleep 0.2
+    done
+    if /sbin/mount | grep -Fq " on \${MOUNT_DIR} ("; then
+      /sbin/umount -f "\$MOUNT_DIR" 2>/dev/null || true
+    fi
   fi
   if [[ -n "\${RCLONE_PID}" ]] && kill -0 "\${RCLONE_PID}" 2>/dev/null; then
     kill -TERM "\${RCLONE_PID}" 2>/dev/null || true
-    wait "\${RCLONE_PID}" 2>/dev/null || true
+    for _ in {1..10}; do
+      kill -0 "\${RCLONE_PID}" 2>/dev/null || break
+      sleep 0.2
+    done
+    if kill -0 "\${RCLONE_PID}" 2>/dev/null; then
+      kill -KILL "\${RCLONE_PID}" 2>/dev/null || true
+    else
+      wait "\${RCLONE_PID}" 2>/dev/null || true
+    fi
   fi
 $rcCleanup}
 trap cleanup INT TERM EXIT
@@ -1439,7 +1562,9 @@ fi
 
 # locallocks: rclone serves no NLM, so forwarded locks fail and every
 # xattr/FinderInfo write fails with EPERM.
-/sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT},actimeo=1,nonegnamecache,locallocks" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
+# soft,intr,timeo=50,retrans=6,mutejukebox: avoid indefinite hangs and
+# spurious "Server connections interrupted" alerts during transient delays.
+/sbin/mount_nfs -o "tcp,port=\${PORT},mountport=\${PORT},actimeo=1,nonegnamecache,locallocks,soft,intr,timeo=50,retrans=6,mutejukebox" "\${MOUNT_HOST}:/" "\$MOUNT_DIR"
 
 wait "\${RCLONE_PID}"
 ''';
@@ -1452,6 +1577,7 @@ wait "\${RCLONE_PID}"
     try {
       do {
         if (await client.isAvailable()) return null;
+        if (!DateTime.now().isBefore(deadline)) break;
         await Future<void>.delayed(const Duration(milliseconds: 200));
       } while (DateTime.now().isBefore(deadline));
       return 'rclone remote control did not answer within ${within.inSeconds} s';
@@ -1640,7 +1766,10 @@ wait "\${RCLONE_PID}"
   }
 
   /// launchd may hold a restarted job back for its 10 s throttle interval.
-  static const _respawnDelay = Duration(seconds: 11);
+  static const Duration _respawnDelay = Duration(seconds: 16);
+
+  @visibleForTesting
+  static const Duration respawnDelay = _respawnDelay;
 
   /// Returns `true` if mounted, `false` if confirmed unmounted, or `null` if
   /// mount state could not be determined (timeout or failed `/sbin/mount`).
@@ -1666,11 +1795,58 @@ wait "\${RCLONE_PID}"
       // The " (" ends the path: " on /x/Drive Archive (" must not match /x/Drive.
       if (out.contains(' on $mountDir (')) return true;
       // The mount table shows the real path of a symlinked folder.
-      final real = await Directory(mountDir).resolveSymbolicLinks();
+      final Duration resolveTimeout;
+      if (deadline != null) {
+        final left = deadline.difference(DateTime.now());
+        if (left <= Duration.zero) return null;
+        resolveTimeout = left < const Duration(seconds: 8)
+            ? left
+            : const Duration(seconds: 8);
+      } else {
+        resolveTimeout = const Duration(seconds: 8);
+      }
+      final real = await Isolate.run(
+        () => Directory(mountDir).resolveSymbolicLinks(),
+      ).timeout(resolveTimeout);
       return real != mountDir && out.contains(' on $real (');
-    } on FileSystemException {
-      return false;
+    } on TimeoutException {
+      return null;
+    } on FileSystemException catch (e) {
+      // ENOENT (2) confirms the mount folder does not exist so it cannot be
+      // mounted. Other errors (EIO, ESTALE, EACCES) leave state unknown.
+      if (e.osError?.errorCode == 2) return false;
+      return null;
     }
+  }
+
+  Future<int> _getFreeDiskBytes({required bool fast}) async {
+    final now = _metricsNow();
+    final cached = _freeDiskBytesCache;
+    if (cached != null && now.difference(cached.at) < _diskMetricsCacheTtl) {
+      return cached.bytes;
+    }
+    if (fast) return 0;
+    final epoch = _diskMetricsCacheEpoch;
+    final bytes = await _computeLocalFreeDiskBytes();
+    if (epoch == _diskMetricsCacheEpoch) {
+      _freeDiskBytesCache = (bytes: bytes, at: _metricsNow());
+    }
+    return bytes;
+  }
+
+  Future<int> _getVfsCacheBytes({required bool fast}) async {
+    final now = _metricsNow();
+    final cached = _vfsCacheBytesCache;
+    if (cached != null && now.difference(cached.at) < _diskMetricsCacheTtl) {
+      return cached.bytes;
+    }
+    if (fast) return 0;
+    final epoch = _diskMetricsCacheEpoch;
+    final bytes = await _computeVfsCacheBytes();
+    if (epoch == _diskMetricsCacheEpoch) {
+      _vfsCacheBytesCache = (bytes: bytes, at: _metricsNow());
+    }
+    return bytes;
   }
 
   Future<int> _computeLocalFreeDiskBytes() async {
@@ -1696,11 +1872,12 @@ wait "\${RCLONE_PID}"
     if (!await dir.exists()) return 0;
     // rclone's cache files are sparse: summed lengths read ~10x the space
     // really used, so ask for allocated blocks.
-    final res = await _runWithTimeout('/usr/bin/du', <String>[
+    final res = await _runWithTimeout(duBinary, <String>[
       '-sk',
       dir.path,
     ], timeout: const Duration(seconds: 12));
-    if (res != null && res.exitCode == 0) {
+    if (res == null) return 0;
+    if (res.exitCode == 0) {
       final kb = int.tryParse(
         (res.stdout as String? ?? '').trim().split(RegExp(r'\s+')).first,
       );

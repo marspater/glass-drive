@@ -431,7 +431,9 @@ class TransferRunner implements TaskRunner {
             return TaskState.done;
           } on TaskError catch (e) {
             if (e.retryable) return TaskState.paused; // rc hiccup: ask later
-            t.error = e.message;
+            t
+              ..error = e.message
+              ..canRetry = e.canRetry;
             return TaskState.failed;
           }
         }
@@ -534,13 +536,20 @@ class TransferRunner implements TaskRunner {
         throw _rcError(e);
       }
       if (st['item'] != null) {
-        throw TaskError('"$name" already exists in the destination folder');
+        throw TaskError(
+          '"$name" already exists in the destination folder',
+          canRetry: false,
+        );
       }
     }
-    if (FileSystemEntity.typeSync(src) == FileSystemEntityType.notFound) {
+    if (await FileSystemEntity.type(src) == FileSystemEntityType.notFound) {
       // A move verified and trashed just before the app (and rclone) quit.
       if (a['moveSource'] == true && t.resume['verified'] == true) return;
-      throw TaskError('"$name" no longer exists on this Mac');
+      final localName = p.basename(src);
+      throw TaskError(
+        '"$localName" no longer exists on this Mac',
+        canRetry: false,
+      );
     }
     try {
       // shortcut: a read stuck in File Provider cannot be interrupted, so
@@ -600,7 +609,7 @@ class TransferRunner implements TaskRunner {
     // Verified and trashed by a run the app quit after: already finished.
     if (move &&
         t.resume['verified'] == true &&
-        FileSystemEntity.typeSync(src) == FileSystemEntityType.notFound) {
+        await FileSystemEntity.type(src) == FileSystemEntityType.notFound) {
       return;
     }
     // Abandoned on Cancel: a late answer then never reaches the trash below.
@@ -713,7 +722,10 @@ class TransferRunner implements TaskRunner {
     }
     final local = await File(src).stat();
     if (local.type == FileSystemEntityType.notFound) {
-      throw TaskError('"$name" no longer exists on this Mac');
+      throw TaskError(
+        '"${p.basename(src)}" no longer exists on this Mac',
+        canRetry: false,
+      );
     }
     final mod = DateTime.tryParse('${item['ModTime']}');
     if (item['Size'] == local.size &&
@@ -721,7 +733,10 @@ class TransferRunner implements TaskRunner {
         mod.difference(local.modified).abs() < const Duration(seconds: 1)) {
       return;
     }
-    throw TaskError('"$name" already exists in the destination folder');
+    throw TaskError(
+      '"$name" already exists in the destination folder',
+      canRetry: false,
+    );
   }
 
   Future<void> _checkFolderUploaded(RcloneRcClient client, TaskRecord t) async {
@@ -904,7 +919,14 @@ class TransferRunner implements TaskRunner {
             if (ctx.isCancelled) throw const TaskError('Stopped');
             if (st.error.isEmpty) throw const TaskError('Copy failed');
             final net = isNetworkError(st.error);
-            throw TaskError(st.error, retryable: net, network: net);
+            final transient = net || _isTransientTransferError(st.error);
+            final rateLimited = _isRateLimitError(st.error);
+            throw TaskError(
+              st.error,
+              retryable: transient || rateLimited,
+              rateLimited: rateLimited,
+              network: net,
+            );
           }
         }
         failures = 0;
@@ -917,6 +939,30 @@ class TransferRunner implements TaskRunner {
       }
       await Future<void>.delayed(pollInterval);
     }
+  }
+
+  static bool _isRateLimitError(String message) {
+    final m = message.toLowerCase();
+    return m.contains('ratelimitexceeded') ||
+        m.contains('rate limit') ||
+        m.contains('quota exceeded') ||
+        m.contains('http 429');
+  }
+
+  static bool _isTransientTransferError(String message) {
+    final m = message.toLowerCase();
+    return m.contains('internal error') ||
+        m.contains('backend error') ||
+        m.contains('temporarily unavailable') ||
+        m.contains('service unavailable') ||
+        m.contains('bad gateway') ||
+        m.contains('gateway timeout') ||
+        m.contains('error 500') ||
+        m.contains('error 502') ||
+        m.contains('error 503') ||
+        m.contains('error 504') ||
+        m.contains('googleapi: error 5') ||
+        m.contains('token expired');
   }
 
   /// Retryable; tagged network only by the message of an rclone reply.

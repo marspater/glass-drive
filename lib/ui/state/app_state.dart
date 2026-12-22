@@ -1022,7 +1022,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
     try {
       try {
-        await loadBackendSettings();
+        await loadBackendSettings(refreshRemount: false);
         await libraryService.initialize();
         await _loadTabsSession();
         await _loadUiPreferences();
@@ -1041,19 +1041,22 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       await Future.wait<void>(<Future<void>>[
         refreshFolderTree(),
         refreshStats(),
-        refreshMountStatus(),
-        refreshDriveQuota(),
         loadRecentSearches(),
         refreshTags(),
         refreshSmartFolders(),
         browser.requery(),
         taskCentre.restore(),
       ]);
-      // The grid is ready; unfinished ops from the last run still go to
-      // Drive before the first sync (recovery may wait on the network).
+      // The grid is ready; fire mount/quota/remount checks asynchronously so
+      // slow filesystem or network probes never hold back startup readiness.
       _isInitializing = false;
       if (!startupReady.isCompleted) startupReady.complete();
       _notify();
+      if (!_disposed) {
+        unawaited(refreshMountStatus());
+        unawaited(refreshDriveQuota());
+        unawaited(_refreshDeployedNeedsRemount());
+      }
       await _recoverOps();
 
       if (!_disposed &&
@@ -1117,6 +1120,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       AppLogger.instance.warn(
         'GalleryController',
         'Upload replacement reconciliation failed',
+        e,
+      );
+    }
+    try {
+      await _files?.uploads?.reconcileFailedUploads();
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Failed upload reconciliation failed',
         e,
       );
     }
@@ -2144,8 +2156,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool _allowsBackendIdentity(RcloneBackendSettings next) {
     if (_files == null) return true;
-    return next.remoteName.trim() == _backendSettings.remoteName.trim() &&
-        next.rcloneConfigPath == _backendSettings.rcloneConfigPath;
+    if (next.remoteName.trim() != _backendSettings.remoteName.trim()) {
+      return false;
+    }
+    final nextRaw = next.rcloneConfigPath.trim();
+    final curRaw = _backendSettings.rcloneConfigPath.trim();
+    if (nextRaw == curRaw) return true;
+    if (nextRaw.isEmpty || curRaw.isEmpty) return false;
+    final home = requireHomeDir();
+    return RcloneBackendSettings.expandHome(nextRaw, home) ==
+        RcloneBackendSettings.expandHome(curRaw, home);
   }
 
   void _reportBackendIdentityChange() {
@@ -2156,7 +2176,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
-  Future<void> loadBackendSettings() async {
+  Future<void> loadBackendSettings({bool refreshRemount = true}) async {
     final token = ++_settingsToken;
     try {
       final loaded = await mountController.loadSettings();
@@ -2172,7 +2192,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } catch (e) {
       AppLogger.instance.warn('GalleryController', 'Load settings failed', e);
     }
-    await _refreshDeployedNeedsRemount();
+    if (refreshRemount) {
+      await _refreshDeployedNeedsRemount();
+    }
   }
 
   /// [remountCheck] for [next]; true (say Remount) when it fails.
@@ -3366,6 +3388,38 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     taskCentre.clearFinished();
   }
 
+  /// Reconciles failed uploads and retries retryable non-thumbnail failures.
+  Future<({int resolved, int requeued, int retried})> autoFixTasks() async {
+    var resolved = 0;
+    var requeued = 0;
+    try {
+      final result = await _files?.uploads?.reconcileFailedUploads();
+      if (result != null) {
+        resolved = result.resolved;
+        requeued = result.requeued;
+      }
+    } catch (e) {
+      AppLogger.instance.warn(
+        'GalleryController',
+        'Task auto-fix reconciliation failed',
+        e,
+      );
+    }
+    final retried = taskCentre.retryAllRetryable(
+      where: (t) => !t.key.startsWith('thumb:'),
+    );
+    final parts = <String>[
+      if (resolved > 0) '$resolved already on Drive',
+      if (requeued + retried > 0) '${requeued + retried} retrying',
+    ];
+    showToast(
+      parts.isEmpty
+          ? 'No automatically fixable tasks found'
+          : 'Auto-fix: ${parts.join(', ')}',
+    );
+    return (resolved: resolved, requeued: requeued, retried: retried);
+  }
+
   /// Resumes a failed or paused download, or queues a new one. A running or
   /// queued download of the same file is left as it is.
   bool _enqueueDownload(DriveFile video) {
@@ -3728,6 +3782,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _mountStatus = status;
         _videoPrewarmer.clearCache();
         _resumeEjectedTransfers(status);
+        // The fast status above skips stale disk metrics (reads 0 B).
+        unawaited(refreshMountStatus());
         showToast(
           status.mounted
               ? 'RcloneDrive mount is active'
@@ -3804,6 +3860,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       // only when the controller is about to restart it, at its own decision.
       final paused = <int>[];
       try {
+        if (mountController is MacosMountController) {
+          final mountDirError = await RcloneBackendSettings.mountDirErrorAsync(
+            settings.mountDir,
+            requireHomeDir(),
+            activeMountDir: _mountStatus?.mounted == true
+                ? _mountStatus?.mountDir
+                : null,
+          );
+          if (_disposed) return null;
+          if (mountDirError != null) {
+            showToast(mountDirError, isError: true);
+            return null;
+          }
+        }
         final result = await mountController.applySettingsAndRemount(
           settings,
           beforeRemount: () => _pauseAndAwaitStop(paused),
@@ -3815,6 +3885,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _mountToken++; // a refresh already in flight must not overwrite this
         _mountStatus = result.status;
         _resumeEjectedTransfers(result.status);
+        // The fast status above skips stale disk metrics (reads 0 B).
+        unawaited(refreshMountStatus());
         if (result.success) {
           final previous = _backendSettings;
           _settingsToken++; // a slower load started earlier must not win
@@ -5155,34 +5227,47 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         onAction: onAction,
       ),
     );
-    // Failures stay until they are read: they are the only report of a failed
-    // trash, rename, star or tag write, and they are never evicted silently.
-    if (resolved != ToastSeverity.error) {
+    final isErr = resolved == ToastSeverity.error;
+    // Cap simultaneous error toasts so bursts never cover the window, and
+    // auto-fade every error toast after [GlassAmbientMotion.toastDwellError].
+    if (isErr) {
+      var errors = _toasts.where((t) => t.isError).length;
+      while (errors > 4) {
+        final removed = _toasts.indexWhere((t) => t.isError);
+        if (removed < 0) break;
+        final evicted = _toasts.removeAt(removed);
+        _toastTimers.remove(evicted.id)?.cancel();
+        if (_undoToastId == evicted.id) _undoToastId = null;
+        errors--;
+      }
+    } else {
       var evictable = _toasts.where((t) => !t.isError).length;
       while (evictable > 3) {
         final removed = _toasts.indexWhere((t) => !t.isError);
         if (removed < 0) break;
-        _toastTimers.remove(_toasts.removeAt(removed).id)?.cancel();
+        final evicted = _toasts.removeAt(removed);
+        _toastTimers.remove(evicted.id)?.cancel();
+        if (_undoToastId == evicted.id) _undoToastId = null;
         evictable--;
       }
-      _toastTimers[id] = Timer(
-        onAction == null
-            ? GlassAmbientMotion.toastDwell
-            : GlassAmbientMotion.toastDwellWithAction,
-        () {
-          if (_disposed) return;
-          _toastTimers.remove(id);
-          _toasts.removeWhere((t) => t.id == id);
-          if (_undoToastId == id) _undoToastId = null;
-          _publishToasts();
-        },
-      );
     }
+    final dwell = isErr
+        ? GlassAmbientMotion.toastDwellError
+        : (onAction == null
+              ? GlassAmbientMotion.toastDwell
+              : GlassAmbientMotion.toastDwellWithAction);
+    _toastTimers[id] = Timer(dwell, () {
+      if (_disposed) return;
+      _toastTimers.remove(id);
+      _toasts.removeWhere((t) => t.id == id);
+      if (_undoToastId == id) _undoToastId = null;
+      _publishToasts();
+    });
     _publishToasts();
     return id;
   }
 
-  /// Clears the persistent failure toasts — the Task panel's Issues list
+  /// Clears active failure toasts — the Task panel's Issues list
   /// asks for this when the user has read them.
   void dismissIssues() {
     for (final toast in _toasts.where((t) => t.isError).toList()) {

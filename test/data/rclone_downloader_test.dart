@@ -57,4 +57,40 @@ void main() {
       );
     },
   );
+
+  test(
+    'dispose terminates active download process and awaits run completion',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('dg_rclone_dispose_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final bin = File(p.join(tmp.path, 'rclone'));
+      final pidFile = File(p.join(tmp.path, 'pid'))..writeAsStringSync('');
+      // Outlives SIGTERM by 300ms, so a dispose that only signals returns
+      // while the process is still alive.
+      bin.writeAsStringSync(
+        '#!/bin/sh\ntrap "sleep 0.3; exit 0" TERM\n'
+        'echo \$\$ > "${pidFile.path}"\n'
+        'while :; do sleep 0.05; done\n',
+      );
+      Process.runSync('chmod', ['+x', bin.path]);
+      final downloads = Directory(p.join(tmp.path, 'Downloads'))..createSync();
+      final downloader = RcloneDownloader(
+        downloadsDir: downloads.path,
+        rcloneBin: bin.path,
+      );
+
+      await downloader.startDownload(_video('long.mp4'));
+      for (var i = 0; i < 500 && pidFile.readAsStringSync().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final pid = int.parse(pidFile.readAsStringSync().trim());
+      addTearDown(() => Process.killPid(pid, ProcessSignal.sigkill));
+      bool alive() => Process.runSync('kill', ['-0', '$pid']).exitCode == 0;
+      expect(alive(), isTrue);
+
+      await downloader.dispose();
+      // Still pending while the process wound down: the run was awaited.
+      expect(alive(), isFalse);
+    },
+  );
 }

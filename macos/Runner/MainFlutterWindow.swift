@@ -9,6 +9,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   nonisolated(unsafe) private var titlebarFrameObserver: NSObjectProtocol?
   private var isInFullScreenTransition = false
   private var isRepositioningTrafficLights = false
+  private var trafficLightRepositionScheduled = false
 
   /// Our own frame store. AppKit's `setFrameAutosaveName` also persists the
   /// window's tiling state, and a restored tiling state outlives every attempt
@@ -447,7 +448,17 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   override func layoutIfNeeded() {
     super.layoutIfNeeded()
-    repositionTrafficLights()
+    scheduleRepositionTrafficLights()
+  }
+
+  private func scheduleRepositionTrafficLights() {
+    guard !trafficLightRepositionScheduled else { return }
+    trafficLightRepositionScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.trafficLightRepositionScheduled = false
+      self.repositionTrafficLights()
+    }
   }
 
   /// Only reached when no stored frame exists, so a user's own frame always
@@ -615,11 +626,15 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     return false
   }
 
-  func windowWillClose(_ notification: Notification) {
+  func prepareForTermination() {
     lastLeftMouseEvent = nil
     saveFrameNow()
     removeTitlebarFrameObserver()
     hostBridgePlugin?.dispose()
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    prepareForTermination()
   }
 
   // MARK: - NSDraggingDestination
