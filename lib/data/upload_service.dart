@@ -1862,6 +1862,8 @@ class UploadService {
     [a['destFolderId'], a['name'], a['destFolderId'], a['name']],
   ).isNotEmpty;
 
+  bool _adoptedPersistedFailed = false;
+
   /// Reconciles failed upload tasks against local disk and saved checkpoints.
   ///
   /// - Includes persisted recoverable failed uploads from previous sessions.
@@ -1874,12 +1876,17 @@ class UploadService {
   Future<({int resolved, int requeued, int markedNonRetryable})>
   reconcileFailedUploads() async {
     if (_disposed) return (resolved: 0, requeued: 0, markedNonRetryable: 0);
-    for (final t in _tasks.persistedFailed(kind: TransferRunner.uploadKind)) {
-      final err = t.error ?? '';
-      if (t.canRetry &&
-          (err.contains('no longer exists on this Mac') ||
-              err.contains('already exists in the destination folder'))) {
-        _tasks.adoptFailed(t);
+    // Once: rows failed in earlier sessions cannot change later, and this is
+    // a synchronous SQLite read that would otherwise run on every sync end.
+    if (!_adoptedPersistedFailed) {
+      _adoptedPersistedFailed = true;
+      for (final t in _tasks.persistedFailed(kind: TransferRunner.uploadKind)) {
+        final err = t.error ?? '';
+        if (t.canRetry &&
+            (err.contains('no longer exists on this Mac') ||
+                err.contains('already exists in the destination folder'))) {
+          _tasks.adoptFailed(t);
+        }
       }
     }
     final failed = [

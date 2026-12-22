@@ -3782,6 +3782,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _mountStatus = status;
         _videoPrewarmer.clearCache();
         _resumeEjectedTransfers(status);
+        // The fast status above skips stale disk metrics (reads 0 B).
+        unawaited(refreshMountStatus());
         showToast(
           status.mounted
               ? 'RcloneDrive mount is active'
@@ -3883,6 +3885,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _mountToken++; // a refresh already in flight must not overwrite this
         _mountStatus = result.status;
         _resumeEjectedTransfers(result.status);
+        // The fast status above skips stale disk metrics (reads 0 B).
+        unawaited(refreshMountStatus());
         if (result.success) {
           final previous = _backendSettings;
           _settingsToken++; // a slower load started earlier must not win
