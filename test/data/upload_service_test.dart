@@ -1310,6 +1310,71 @@ void main() {
     },
   );
 
+  test('dropping a paused move again resumes it instead of skipping', () async {
+    final src = local('paused_move.mp4');
+    final first = await svc.plan([src], 'F1', never, moveSources: true);
+    expect(tasks.pause(first.single.id), isTrue);
+    await pumpEventQueue();
+    expect(first.single.state, TaskState.paused);
+
+    final second = await svc.plan([src], 'F1', never, moveSources: true);
+    expect(second.map((t) => t.id), [first.single.id]);
+    expect(first.single.state, isNot(TaskState.paused));
+    expect(tasks.live.where((t) => !t.state.isTerminal), hasLength(1));
+  });
+
+  test('a non-retryable missing-source failure is requeued once its source '
+      'is back', () async {
+    final store = TaskStore(db);
+    final src = '${dir.path}/came_back.mp4';
+    final saved = store.insert(
+      TaskRecord(
+        kind: TransferRunner.uploadKind,
+        key: 'upload:F1/came_back.mp4',
+        cls: TaskClass.transfer,
+        createdAt: now,
+        updatedAt: now,
+        state: TaskState.failed,
+        error: '"came_back.mp4" no longer exists on this Mac',
+        args: {
+          'op': 'uploadFile',
+          'src': src,
+          'name': 'came_back.mp4',
+          'destFolderId': 'F1',
+          'size': 7,
+        },
+      )..canRetry = false,
+    );
+    final centre = TaskCentre(
+      runners: [FakeRunner(TransferRunner.uploadKind)],
+      store: store,
+      now: () => now,
+    );
+    addTearDown(centre.dispose);
+    await centre.restore();
+    final service = UploadService(
+      db: db,
+      tasks: centre,
+      settings: () => settings,
+      trashExisting: (id) async {},
+      kickSync: () async => true,
+      rc: rc,
+      now: () => now,
+    );
+    addTearDown(service.dispose);
+
+    // Still missing: stays out of the task panel.
+    expect((await service.reconcileFailedUploads()).requeued, 0);
+    expect(centre.live.any((t) => t.id == saved), isFalse);
+
+    File(src).writeAsStringSync('content');
+    expect((await service.reconcileFailedUploads()).requeued, 1);
+    expect(
+      centre.live.singleWhere((t) => t.id == saved).state,
+      anyOf(TaskState.queued, TaskState.running),
+    );
+  });
+
   test('in-flight copy does not suppress a move of the same source', () async {
     final src = local('dup_move.mp4');
     final copyTasks = await svc.plan([src], 'F1', never);

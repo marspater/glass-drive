@@ -685,27 +685,32 @@ class UploadService {
       for (final u in placeholders(destFolderId)) u.name.toLowerCase(),
     };
     final inFlightSources = <String>{};
+    // Source key -> the live move already bringing that source here.
+    final liveMoves = <String, TaskRecord>{};
     if (moveSources) {
-      final candidateSrcs = [
+      final candidates = [
         for (final t in _tasks.live)
           if (t.kind == TransferRunner.uploadKind &&
               !t.state.isTerminal &&
               t.args['moveSource'] == true &&
               t.args['destFolderId'] == destFolderId &&
               t.args['src'] is String)
-            t.args['src']! as String,
+            t,
       ];
-      if (candidateSrcs.isNotEmpty) {
+      if (candidates.isNotEmpty) {
+        final srcs = [for (final t in candidates) t.args['src']! as String];
+        List<String> keys;
         try {
-          inFlightSources.addAll(
-            await Future.wait(candidateSrcs.map(_sourceKey))
-                .timeout(_resolveWait),
-          );
+          keys = await Future.wait(srcs.map(_sourceKey)).timeout(_resolveWait);
         } on TimeoutException {
-          inFlightSources.addAll(candidateSrcs.map(p.normalize));
+          keys = srcs.map(p.normalize).toList();
+        }
+        for (var i = 0; i < keys.length; i++) {
+          liveMoves[keys[i]] = candidates[i];
         }
       }
     }
+    final resumedMoves = <TaskRecord>[];
     var skippedDuplicateMoves = 0;
     bool taken(String c) =>
         existing.containsKey(c.toLowerCase()) ||
@@ -756,9 +761,17 @@ class UploadService {
       // Dropping or moving the exact same local source into the same folder
       // while its move-upload is already queued would rename it to "(2)" and
       // then fail once the first upload trashes the source.
-      if (moveSources &&
-          (inFlightSources.contains(real) ||
-              inFlightSources.contains(p.normalize(src)))) {
+      final liveMove = liveMoves[real] ?? liveMoves[p.normalize(src)];
+      if (liveMove != null && liveMove.state == TaskState.paused) {
+        // Dropping it again means "carry on", as Resume in the task panel.
+        _tasks.resume(liveMove.id);
+        resumedMoves.add(liveMove);
+        continue;
+      }
+      if (liveMove != null ||
+          (moveSources &&
+              (inFlightSources.contains(real) ||
+                  inFlightSources.contains(p.normalize(src))))) {
         skippedDuplicateMoves++;
         continue;
       }
@@ -805,7 +818,7 @@ class UploadService {
       ));
     }
 
-    final immediateOut = <TaskRecord>[];
+    final immediateOut = <TaskRecord>[...resumedMoves];
     if (nonBlocking && immediatePlanned.isNotEmpty && !_disposed) {
       immediateOut.addAll(
         _enqueueSimplePlanned(immediatePlanned, moveSources: moveSources),
@@ -1864,6 +1877,9 @@ class UploadService {
 
   bool _adoptedPersistedFailed = false;
 
+  /// Non-retryable missing-source failures of earlier sessions, not live.
+  final _dormantMissing = <TaskRecord>[];
+
   /// Reconciles failed upload tasks against local disk and saved checkpoints.
   ///
   /// - Includes persisted recoverable failed uploads from previous sessions.
@@ -1882,13 +1898,18 @@ class UploadService {
       _adoptedPersistedFailed = true;
       for (final t in _tasks.persistedFailed(kind: TransferRunner.uploadKind)) {
         final err = t.error ?? '';
+        final missing = err.contains('no longer exists on this Mac');
         if (t.canRetry &&
-            (err.contains('no longer exists on this Mac') ||
+            (missing ||
                 err.contains('already exists in the destination folder'))) {
           _tasks.adoptFailed(t);
+        } else if (missing && t.args['src'] is String) {
+          _dormantMissing.add(t);
         }
       }
     }
+    await _adoptReappearedSources();
+    if (_disposed) return (resolved: 0, requeued: 0, markedNonRetryable: 0);
     final failed = [
       for (final t in _tasks.live)
         if (t.kind == TransferRunner.uploadKind && t.state == TaskState.failed)
@@ -1963,6 +1984,24 @@ class UploadService {
       requeued: requeued,
       markedNonRetryable: markedNonRetryable,
     );
+  }
+
+  /// Adopts each dormant row whose source is back, so the pass above requeues
+  /// it; the rest stay out of the task panel, where Retry could do nothing.
+  Future<void> _adoptReappearedSources() async {
+    if (_dormantMissing.isEmpty) return;
+    final exists = await _checkPathsExistAsync([
+      for (final t in _dormantMissing) t.args['src']! as String,
+    ]);
+    if (_disposed) return;
+    final liveKeys = {for (final t in _tasks.live) t.key};
+    _dormantMissing.removeWhere((t) {
+      // A newer task owns the name: retry would refuse, so let the row go.
+      if (liveKeys.contains(t.key)) return true;
+      if (exists[t.args['src']] != true) return false;
+      _tasks.adoptFailed(t);
+      return true;
+    });
   }
 
   static Future<Map<String, bool>> _checkPathsExistAsync(List<String> paths) =>
