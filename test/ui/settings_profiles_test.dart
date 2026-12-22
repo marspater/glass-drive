@@ -626,6 +626,17 @@ void main() {
     expect(c.settingsOpen, isFalse);
   });
 
+  /// Lets the off-isolate mount-folder check finish and show its error.
+  Future<void> untilValidationError(WidgetTester tester) async {
+    final error = find.byKey(const Key('settings_validation_error'));
+    for (var i = 0; i < 40 && error.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump();
+    }
+  }
+
   testWidgets('Apply is disabled during 250ms async mountDir validation gap', (
     tester,
   ) async {
@@ -674,18 +685,7 @@ void main() {
     await tester.pump();
     expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
     await tester.pump(const Duration(milliseconds: 260));
-    for (var i = 0; i < 40; i++) {
-      if (find
-          .byKey(const Key('settings_validation_error'))
-          .evaluate()
-          .isNotEmpty) {
-        break;
-      }
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
-      );
-      await tester.pump();
-    }
+    await untilValidationError(tester);
     expect(find.byKey(const Key('settings_validation_error')), findsOneWidget);
     expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
 
@@ -711,18 +711,7 @@ void main() {
     await tester.pump();
     expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
     await tester.pump(const Duration(milliseconds: 260));
-    for (var i = 0; i < 40; i++) {
-      if (find
-          .byKey(const Key('settings_validation_error'))
-          .evaluate()
-          .isNotEmpty) {
-        break;
-      }
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
-      );
-      await tester.pump();
-    }
+    await untilValidationError(tester);
     expect(find.byKey(const Key('settings_validation_error')), findsOneWidget);
     expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
   });
