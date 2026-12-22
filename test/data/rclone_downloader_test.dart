@@ -57,4 +57,28 @@ void main() {
       );
     },
   );
+
+  test(
+    'dispose terminates active download process and awaits run completion',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('dg_rclone_dispose_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final bin = File(p.join(tmp.path, 'rclone'));
+      bin.writeAsStringSync('#!/bin/sh\nsleep 30\n');
+      Process.runSync('chmod', ['+x', bin.path]);
+      final downloads = Directory(p.join(tmp.path, 'Downloads'))..createSync();
+      final downloader = RcloneDownloader(
+        downloadsDir: downloads.path,
+        rcloneBin: bin.path,
+      );
+
+      await downloader.startDownload(_video('long.mp4'));
+      // Give the process a moment to start and register in _processes.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(downloader.activeCount, 1);
+
+      await downloader.dispose();
+      expect(downloader.activeCount, 0);
+    },
+  );
 }

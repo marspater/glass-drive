@@ -455,7 +455,11 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         retryFailed: retryFailed,
         quiet: quiet,
         fetchThumbnails: taskCentre == null,
-        onStatus: _emitSyncStatus,
+        onStatus: (status) {
+          if (syncEpoch == _settingsEpoch) {
+            _emitSyncStatus(status);
+          }
+        },
         onIsolateSpawned: (isolate) {
           if (_disposed || syncEpoch != _settingsEpoch) {
             isolate.kill(priority: Isolate.immediate);
@@ -465,15 +469,17 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
         },
       );
     } catch (e, st) {
-      AppLogger.instance.error(
-        'DriveLibraryService',
-        'Background sync failed',
-        e,
-        st,
-      );
-      _emitSyncStatus(
-        syncErrorStatus(e, remoteName: _remoteName, quiet: quiet),
-      );
+      if (syncEpoch == _settingsEpoch) {
+        AppLogger.instance.error(
+          'DriveLibraryService',
+          'Background sync failed',
+          e,
+          st,
+        );
+        _emitSyncStatus(
+          syncErrorStatus(e, remoteName: _remoteName, quiet: quiet),
+        );
+      }
     } finally {
       if (syncEpoch == _settingsEpoch) {
         _activeSyncIsolate = null;
@@ -765,6 +771,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
   Future<DriveStorageQuota?> getDriveQuota({bool forceRefresh = false}) async {
     final clearing = _quotaClear;
     if (clearing != null) await clearing;
+    final epoch = _settingsEpoch;
     final worker = await _ensureDbWorker();
     final raw = await worker.getMeta(driveQuotaMetaKey);
     final cached = _parseCachedQuota(raw);
@@ -776,7 +783,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
     if (client == null) {
       final confPath = _rcloneConfPath;
       final confExists = await File(confPath).exists();
-      if (_disposed) return cached;
+      if (_disposed || epoch != _settingsEpoch) return null;
       // Another call may have installed a client while this awaited, and the
       // account may have changed: reuse theirs, and only build for this config.
       client = driveApiClient;
@@ -789,6 +796,7 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
           ),
           gate: rateGate,
           client: _httpClient,
+          ownsTokens: true,
         );
       }
     }
@@ -796,13 +804,9 @@ class DriveLibraryServiceImpl implements DriveLibraryService {
 
     try {
       final fresh = await client.getStorageQuota();
-      if (!_disposed) {
-        final activeWorker = await _ensureDbWorker();
-        await activeWorker.setMeta(
-          driveQuotaMetaKey,
-          jsonEncode(fresh.toJson()),
-        );
-      }
+      if (_disposed || epoch != _settingsEpoch) return null;
+      final activeWorker = await _ensureDbWorker();
+      await activeWorker.setMeta(driveQuotaMetaKey, jsonEncode(fresh.toJson()));
       return fresh;
     } on Object catch (e) {
       AppLogger.instance.warn(

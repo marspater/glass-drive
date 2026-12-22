@@ -445,4 +445,23 @@ void main() {
       expect(runner.cancelled, isEmpty);
     });
   });
+
+  test('ignores path events, stream errors, and task errors after dispose', () {
+    _withWatch((async, watch, centre, runner, paths, results, probes, _) {
+      final t = centre.enqueue('fake', key: 'd', cls: TaskClass.transfer);
+      async.flushMicrotasks();
+
+      var notifications = 0;
+      watch.addListener(() => notifications++);
+
+      watch.dispose();
+      paths.add(_vpn);
+      paths.addError(StateError('path stream error'));
+      runner.fail(t.id, const TaskError('dial tcp', network: true));
+      async.elapse(const Duration(seconds: 30));
+
+      expect(notifications, 0);
+      expect(probes, isEmpty);
+    });
+  });
 }

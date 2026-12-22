@@ -5220,34 +5220,47 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         onAction: onAction,
       ),
     );
-    // Failures stay until they are read: they are the only report of a failed
-    // trash, rename, star or tag write, and they are never evicted silently.
-    if (resolved != ToastSeverity.error) {
+    final isErr = resolved == ToastSeverity.error;
+    // Cap simultaneous error toasts so bursts never cover the window, and
+    // auto-fade every error toast after [GlassAmbientMotion.toastDwellError].
+    if (isErr) {
+      var errors = _toasts.where((t) => t.isError).length;
+      while (errors > 4) {
+        final removed = _toasts.indexWhere((t) => t.isError);
+        if (removed < 0) break;
+        final evicted = _toasts.removeAt(removed);
+        _toastTimers.remove(evicted.id)?.cancel();
+        if (_undoToastId == evicted.id) _undoToastId = null;
+        errors--;
+      }
+    } else {
       var evictable = _toasts.where((t) => !t.isError).length;
       while (evictable > 3) {
         final removed = _toasts.indexWhere((t) => !t.isError);
         if (removed < 0) break;
-        _toastTimers.remove(_toasts.removeAt(removed).id)?.cancel();
+        final evicted = _toasts.removeAt(removed);
+        _toastTimers.remove(evicted.id)?.cancel();
+        if (_undoToastId == evicted.id) _undoToastId = null;
         evictable--;
       }
-      _toastTimers[id] = Timer(
-        onAction == null
-            ? GlassAmbientMotion.toastDwell
-            : GlassAmbientMotion.toastDwellWithAction,
-        () {
-          if (_disposed) return;
-          _toastTimers.remove(id);
-          _toasts.removeWhere((t) => t.id == id);
-          if (_undoToastId == id) _undoToastId = null;
-          _publishToasts();
-        },
-      );
     }
+    final dwell = isErr
+        ? GlassAmbientMotion.toastDwellError
+        : (onAction == null
+              ? GlassAmbientMotion.toastDwell
+              : GlassAmbientMotion.toastDwellWithAction);
+    _toastTimers[id] = Timer(dwell, () {
+      if (_disposed) return;
+      _toastTimers.remove(id);
+      _toasts.removeWhere((t) => t.id == id);
+      if (_undoToastId == id) _undoToastId = null;
+      _publishToasts();
+    });
     _publishToasts();
     return id;
   }
 
-  /// Clears the persistent failure toasts — the Task panel's Issues list
+  /// Clears active failure toasts — the Task panel's Issues list
   /// asks for this when the user has read them.
   void dismissIssues() {
     for (final toast in _toasts.where((t) => t.isError).toList()) {

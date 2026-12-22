@@ -624,4 +624,208 @@ void main() {
     await tap(tester, 'settings_discard_button');
     expect(c.settingsOpen, isFalse);
   });
+
+  testWidgets('Apply is disabled during 250ms async mountDir validation gap', (
+    tester,
+  ) async {
+    await pumpSheet(tester);
+    final initialDir = c.backendSettings.mountDir;
+    final fieldFinder = find.byWidgetPredicate(
+      (w) => w is TextField && w.controller?.text == initialDir,
+    );
+    expect(fieldFinder, findsOneWidget);
+    final mountDirController = tester
+        .widget<TextField>(fieldFinder)
+        .controller!;
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && identical(w.controller, mountDirController),
+    );
+    final applyBtn = find.byKey(const Key('settings_apply_remount_button'));
+    expect(tester.widget<GlassPill>(applyBtn).onTap, isNotNull);
+
+    await tester.ensureVisible(field);
+    await tester.enterText(field, '~/glass-drive-nonexistent-check');
+    await tester.pump();
+    expect(
+      tester.widget<GlassPill>(applyBtn).onTap,
+      isNull,
+      reason: 'Apply stays disabled until async mountDir validation finishes',
+    );
+
+    // Advance past the 250ms debounce so validation runs off-isolate.
+    await tester.pump(const Duration(milliseconds: 260));
+    for (var i = 0; i < 40; i++) {
+      if (tester.widget<GlassPill>(applyBtn).onTap != null) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump();
+    }
+    expect(tester.widget<GlassPill>(applyBtn).onTap, isNotNull);
+
+    // A path that passes lexical checks but resolves into /private/tmp must
+    // disable Apply during the debounce AND show the async error afterwards.
+    await tester.enterText(field, '/tmp/glass-drive-symlink-escape');
+    await tester.pump();
+    expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
+    await tester.pump(const Duration(milliseconds: 260));
+    for (var i = 0; i < 40; i++) {
+      if (find
+          .byKey(const Key('settings_validation_error'))
+          .evaluate()
+          .isNotEmpty) {
+        break;
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump();
+    }
+    expect(find.byKey(const Key('settings_validation_error')), findsOneWidget);
+    expect(tester.widget<GlassPill>(applyBtn).onTap, isNull);
+  });
+
+  testWidgets(
+    'swapping controller resets and reschedules mountDir validation',
+    (tester) async {
+      await pumpSheet(tester);
+      final applyBtn = find.byKey(const Key('settings_apply_remount_button'));
+      expect(tester.widget<GlassPill>(applyBtn).onTap, isNotNull);
+
+      final nextHost = FakeHostPlatformBridge();
+      final nextTasks = TaskCentre(runners: const []);
+      final nextMount = FakeMountController(
+        initialSettings: c.backendSettings.copyWith(
+          mountDir: '~/glass-drive-other-mount',
+        ),
+      );
+      final c2 = GalleryController(
+        libraryService: FakeDriveLibraryService(),
+        hostBridge: nextHost,
+        mountController: nextMount,
+        taskCentre: nextTasks,
+      );
+      addTearDown(() async {
+        c2.dispose();
+        nextTasks.dispose();
+        await nextHost.dispose();
+      });
+      await c2.app.loadBackendSettings();
+      await c2.app.refreshMountStatus();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DriveGlassTheme.build(
+            brightness: Brightness.dark,
+            accentColor: const Color(0xFF007AFF),
+          ),
+          home: Scaffold(
+            body: Center(
+              child: SettingsSheet(controller: c2, hostBridge: nextHost),
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.widget<GlassPill>(applyBtn).onTap,
+        isNull,
+        reason: 'Controller swap reschedules async mountDir validation',
+      );
+
+      await tester.pump(const Duration(milliseconds: 260));
+      for (var i = 0; i < 40; i++) {
+        if (tester.widget<GlassPill>(applyBtn).onTap != null) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+      }
+      expect(tester.widget<GlassPill>(applyBtn).onTap, isNotNull);
+    },
+  );
+
+  testWidgets('inline notice banner uses textPrimary in light and HC modes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    mount = FakeMountController();
+    rc = FakeRcClient();
+    final host = FakeHostPlatformBridge();
+    final tasks = TaskCentre(runners: const []);
+    c = GalleryController(
+      libraryService: FakeDriveLibraryService(),
+      hostBridge: host,
+      mountController: mount,
+      taskCentre: tasks,
+      transfers: TransferRunner(rc: rc),
+    );
+    addTearDown(() async {
+      c.dispose();
+      tasks.dispose();
+      await host.dispose();
+    });
+    await c.app.loadBackendSettings();
+    await c.app.refreshMountStatus();
+
+    for (final (brightness, highContrast) in <(Brightness, bool)>[
+      (Brightness.light, false),
+      (Brightness.light, true),
+      (Brightness.dark, true),
+    ]) {
+      final theme = DriveGlassTheme.build(
+        brightness: brightness,
+        accentColor: const Color(0xFF007AFF),
+        highContrast: highContrast,
+      );
+      final palette = theme.extension<DriveGlassPalette>()!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: MediaQuery(
+            data: MediaQueryData(highContrast: highContrast),
+            child: Scaffold(
+              body: Center(
+                child: SettingsSheet(controller: c, hostBridge: host),
+              ),
+            ),
+          ),
+        ),
+      );
+      await c.applyBackendSettingsAndRemount(
+        c.backendSettings.copyWith(vfsReadChunkStreams: 2),
+      );
+      await tester.pumpAndSettle();
+
+      final banner = find.byKey(const Key('settings_warning_0'));
+      expect(banner, findsOneWidget);
+      final badge = tester.widget<GlassBadge>(
+        find.descendant(of: banner, matching: find.byType(GlassBadge)),
+      );
+      expect(badge.color, palette.statusAmber);
+      expect(badge.textStyle?.color, palette.textPrimary);
+
+      final icon = tester.widget<Icon>(
+        find.descendant(of: banner, matching: find.byType(Icon)),
+      );
+      expect(icon.color, palette.statusAmber);
+
+      final container = tester.widget<Container>(
+        find.descendant(of: banner, matching: find.byType(Container)).first,
+      );
+      final decoration = container.decoration! as BoxDecoration;
+      final effectiveBg = Color.alphaBlend(
+        decoration.color!,
+        brightness == Brightness.dark
+            ? p3Color(0.118, 0.122, 0.141)
+            : p3Color(0.961, 0.965, 0.973),
+      );
+      expect(
+        wcagContrastRatio(badge.textStyle!.color!, effectiveBg),
+        greaterThanOrEqualTo(4.5),
+        reason: 'brightness=$brightness highContrast=$highContrast',
+      );
+    }
+  });
 }

@@ -111,6 +111,8 @@ class SettingsSheetState extends State<SettingsSheet> {
   Timer? _applyFeedbackTimer;
   Timer? _mountDirValidationTimer;
   int _mountDirValidationSeq = 0;
+  bool _mountDirValidationPending = false;
+  String? _lastAsyncValidatedMountDir;
 
   late final TextEditingController _mountHostCtrl;
   late final TextEditingController _mountDirCtrl;
@@ -161,6 +163,7 @@ class SettingsSheetState extends State<SettingsSheet> {
     _conTimeoutCtrl = TextEditingController(text: _draft.connectTimeout);
 
     _recomputeDerivedState();
+    _lastAsyncValidatedMountDir = _draft.mountDir;
     _lastSnapshot = _captureSnapshot(widget.controller, _remountNeeded);
     widget.controller.addListener(_syncFromController);
   }
@@ -170,8 +173,17 @@ class SettingsSheetState extends State<SettingsSheet> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_syncFromController);
+      _mountDirValidationTimer?.cancel();
+      _mountDirValidationTimer = null;
+      _mountDirValidationSeq++;
+      _mountDirValidationPending = false;
+      _mountDirAsyncError = null;
+      _lastAsyncValidatedMountDir = null;
       widget.controller.addListener(_syncFromController);
       _syncFromController(forceRecompute: true);
+      if (!_mountDirValidationPending && _validationError == null) {
+        _scheduleMountDirAsyncValidation(_draft.mountDir);
+      }
     }
   }
 
@@ -230,15 +242,21 @@ class SettingsSheetState extends State<SettingsSheet> {
 
   void _scheduleMountDirAsyncValidation(String mountDir) {
     _mountDirValidationTimer?.cancel();
+    _mountDirValidationTimer = null;
     final seq = ++_mountDirValidationSeq;
     _mountDirAsyncError = null;
-    if (_validationError != null) return;
+    if (_validationError != null) {
+      _mountDirValidationPending = false;
+      return;
+    }
+    _mountDirValidationPending = true;
     _mountDirValidationTimer = Timer(const Duration(milliseconds: 250), () {
       unawaited(_runMountDirAsyncValidation(mountDir, seq));
     });
   }
 
   Future<void> _runMountDirAsyncValidation(String mountDir, int seq) async {
+    _mountDirValidationTimer = null;
     String? error;
     try {
       error = await RcloneBackendSettings.mountDirErrorAsync(
@@ -254,8 +272,12 @@ class SettingsSheetState extends State<SettingsSheet> {
       error = 'Could not verify mount folder: $e';
     }
     if (!mounted || seq != _mountDirValidationSeq) return;
-    if (error != _mountDirAsyncError) {
-      setState(() => _mountDirAsyncError = error);
+    _lastAsyncValidatedMountDir = mountDir;
+    if (_mountDirValidationPending || error != _mountDirAsyncError) {
+      setState(() {
+        _mountDirValidationPending = false;
+        _mountDirAsyncError = error;
+      });
     }
   }
 
@@ -265,6 +287,7 @@ class SettingsSheetState extends State<SettingsSheet> {
     final shouldSyncDraft =
         !_dirty && !identical(latest, _lastSnapshot?.backendSettings);
     final prevMountDir = _draft.mountDir;
+    final mountDirChanged = shouldSyncDraft && latest.mountDir != prevMountDir;
 
     if (shouldSyncDraft) {
       _draft = latest;
@@ -285,15 +308,14 @@ class SettingsSheetState extends State<SettingsSheet> {
         } else {
           _remountNeeded = nextRemount;
         }
+        if (mountDirChanged) {
+          _scheduleMountDirAsyncValidation(latest.mountDir);
+        }
       });
     } else if (shouldSyncDraft || forceRecompute) {
       _recomputeDerivedState();
     } else {
       _remountNeeded = nextRemount;
-    }
-
-    if (shouldSyncDraft && latest.mountDir != prevMountDir) {
-      _scheduleMountDirAsyncValidation(latest.mountDir);
     }
   }
 
@@ -328,16 +350,27 @@ class SettingsSheetState extends State<SettingsSheet> {
 
   void _updateDraft(RcloneBackendSettings next) {
     final prevMountDir = _draft.mountDir;
+    final mountDirChanged = next.mountDir != prevMountDir;
+    final prevValidationError = _validationError;
     setState(() {
       _draft = next;
       _dirty = true;
       _applyCompleted = false;
       _recomputeDerivedState();
+      if (mountDirChanged) {
+        _scheduleMountDirAsyncValidation(next.mountDir);
+      } else if (_validationError != null && _mountDirValidationPending) {
+        _mountDirValidationTimer?.cancel();
+        _mountDirValidationTimer = null;
+        _mountDirValidationSeq++;
+        _mountDirValidationPending = false;
+      } else if (prevValidationError != null &&
+          _validationError == null &&
+          _draft.mountDir != _lastAsyncValidatedMountDir) {
+        _scheduleMountDirAsyncValidation(_draft.mountDir);
+      }
     });
     _lastSnapshot = _captureSnapshot(widget.controller, _remountNeeded);
-    if (next.mountDir != prevMountDir) {
-      _scheduleMountDirAsyncValidation(next.mountDir);
-    }
   }
 
   @override
@@ -347,6 +380,9 @@ class SettingsSheetState extends State<SettingsSheet> {
     _clearFeedbackTimer?.cancel();
     _applyFeedbackTimer?.cancel();
     _mountDirValidationTimer?.cancel();
+    _mountDirValidationTimer = null;
+    _mountDirValidationSeq++;
+    _mountDirValidationPending = false;
     _mountHostCtrl.dispose();
     _mountDirCtrl.dispose();
     _downloadsDirCtrl.dispose();
@@ -420,6 +456,19 @@ class SettingsSheetState extends State<SettingsSheet> {
   }
 
   Future<void> _handleApplyAndRemount() async {
+    if (_validationError != null || _mountDirAsyncError != null) return;
+    if (_mountDirValidationPending) {
+      _mountDirValidationTimer?.cancel();
+      _mountDirValidationTimer = null;
+      final seq = ++_mountDirValidationSeq;
+      await _runMountDirAsyncValidation(_draft.mountDir, seq);
+      if (!mounted ||
+          seq != _mountDirValidationSeq ||
+          _validationError != null ||
+          _mountDirAsyncError != null) {
+        return;
+      }
+    }
     final sent = _draft;
     final result = await widget.controller.applyBackendSettingsAndRemount(sent);
     if (!mounted || result == null) return;
@@ -822,6 +871,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                                             : 'Apply')),
                             onTap:
                                 validationError != null ||
+                                    _mountDirValidationPending ||
                                     controller.isApplyingSettings
                                 ? null
                                 : () => unawaited(_handleApplyAndRemount()),
@@ -2308,6 +2358,7 @@ class _InlineNoticeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
     return GlassBadge(
       label: message,
       color: color,
@@ -2317,7 +2368,7 @@ class _InlineNoticeBanner extends StatelessWidget {
         horizontal: GlassSpace.smPlus,
         vertical: GlassSpace.sm,
       ),
-      textStyle: GlassText.caption(color: color),
+      textStyle: GlassText.caption(color: palette.textPrimary),
       liveRegion: true,
     );
   }

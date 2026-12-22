@@ -2386,6 +2386,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
   @override
   void initState() {
     super.initState();
+    LiquidGlass.beginModal();
     // autofocus yields while the opener still holds focus, which would leave
     // Enter on the opener and Escape outside the dialog: take it explicitly.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2395,6 +2396,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
 
   @override
   void dispose() {
+    LiquidGlass.endModal();
     _scopeNode.dispose();
     super.dispose();
   }

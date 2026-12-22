@@ -1,4 +1,5 @@
 import 'package:drive_glass/core/models/drive_models.dart';
+import 'package:drive_glass/core/platform/glass_tokens.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/data/transfer_runner.dart';
@@ -349,5 +350,43 @@ void main() {
         contains('originals kept: move to Trash requires the upload service'),
       ),
     );
+  });
+
+  testWidgets('error toast stays visible at 5s and auto-dismisses at 9s', (
+    tester,
+  ) async {
+    await start(tester);
+
+    c.app.showToast('Write failed', isError: true);
+    expect(toasts(), contains('Write failed'));
+
+    await tester.pump(const Duration(seconds: 5));
+    expect(toasts(), contains('Write failed'));
+
+    await tester.pump(
+      GlassAmbientMotion.toastDwellError - const Duration(seconds: 5),
+    );
+    expect(toasts(), isNot(contains('Write failed')));
+  });
+
+  testWidgets('error toast burst caps simultaneous errors at 4', (
+    tester,
+  ) async {
+    await start(tester);
+
+    for (var i = 1; i <= 6; i++) {
+      c.app.showToast('Error $i', isError: true);
+    }
+    final active = c.app.toasts.value.where((t) => t.isError).toList();
+    expect(active, hasLength(4));
+    expect(active.map((t) => t.message), <String>[
+      'Error 3',
+      'Error 4',
+      'Error 5',
+      'Error 6',
+    ]);
+
+    await tester.pump(GlassAmbientMotion.toastDwellError);
+    expect(c.app.toasts.value.where((t) => t.isError), isEmpty);
   });
 }

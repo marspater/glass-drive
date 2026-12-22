@@ -185,6 +185,10 @@ abstract final class GlassAmbientMotion {
 
   /// How long a toast with an action button stays, so it can be read and used.
   static const Duration toastDwellWithAction = Duration(milliseconds: 6000);
+
+  /// How long an error toast stays before auto-fading so failures do not
+  /// accumulate indefinitely on screen.
+  static const Duration toastDwellError = Duration(seconds: 9);
 }
 
 /// Springs for velocity-carrying animations (`SpringScale`, `GlassPressable`):
