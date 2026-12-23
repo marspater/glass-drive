@@ -25,6 +25,11 @@ typedef TransferProgress = ({
 String _remoteOf(RcloneBackendSettings s) =>
     s.remoteName.trim().isEmpty ? 'gdrive' : s.remoteName.trim();
 
+/// Why a single-file download is refused: it names its source by path.
+const sharedPathMessage =
+    'Another file in the same folder has this name, so the wrong one could be '
+    'downloaded. Rename one of them and try again.';
+
 /// Task args for a download of [f] into [s]'s downloads folder.
 Map<String, Object?> downloadArgs(DriveFile f, RcloneBackendSettings s) => {
   'fileId': f.id,
@@ -284,6 +289,10 @@ class TransferRunner implements TaskRunner {
   /// not be proven identical: the move became a copy. Set by the app.
   void Function(String path)? sourceKept;
 
+  /// Whether a download's path also names another file. Set by the app.
+  bool Function(String fileId, String relPath, {required bool trashed})?
+  sharesPath;
+
   /// Downloads cloud placeholders under a source before rclone reads it.
   /// Replaceable in tests.
   Future<void> Function(String src) materialize = (src) =>
@@ -361,6 +370,17 @@ class TransferRunner implements TaskRunner {
         } finally {
           if (!_kept.containsKey(path)) _claimed.remove(path);
         }
+      }
+      // Checked at run time, so a Retry or a queued task is covered too.
+      final a = t.args;
+      if (a['op'] == null &&
+          (sharesPath?.call(
+                a['fileId']! as String,
+                a['relPath']! as String,
+                trashed: a['trashed'] == true,
+              ) ??
+              false)) {
+        throw const TaskError(sharedPathMessage);
       }
       if (client != null && await client.isAvailable()) {
         return await _runRc(client, t, ctx);

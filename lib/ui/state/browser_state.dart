@@ -374,6 +374,14 @@ class BrowserState extends ChangeNotifier {
     _isLoadingVideos = true;
     loadError = null;
     app.loadError = null;
+    // Another view's results are still loaded: commands must not act on them.
+    final loaded = _queryResult;
+    if (_resultViewKey != viewKey) {
+      selection.order = const <String>[];
+    } else if (selection.order.isEmpty && loaded != null) {
+      // Back before the other view answered: these results are current again.
+      selection.order = _orderedIds(loaded);
+    }
     _notify();
 
     try {
@@ -399,6 +407,11 @@ class BrowserState extends ChangeNotifier {
       if (_disposed || token != _queryToken) return;
       AppLogger.instance.error('BrowserState', 'Video query error', e, st);
       loadError = e.toString();
+      if (_resultViewKey != viewKey) {
+        _queryResult = null;
+        _resultViewKey = null;
+        selection.clear();
+      }
     } finally {
       if (!_disposed && token == _queryToken) {
         _isLoadingVideos = false;

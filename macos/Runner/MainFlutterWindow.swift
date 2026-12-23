@@ -194,6 +194,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   /// A drag fires `windowDidMove` once per step; the frame is written once the
   /// window comes to rest.
   private func scheduleFrameSave() {
+    guard !isFullScreenOrTransitioning else { return }
     pendingFrameSave?.cancel()
     let frame = self.frame
     let item = DispatchWorkItem { UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.frameDefaultsKey) }
@@ -204,7 +205,13 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   private func saveFrameNow() {
     pendingFrameSave?.cancel()
     pendingFrameSave = nil
+    // The full-screen frame is not the user's window size.
+    guard !isFullScreenOrTransitioning else { return }
     UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.frameDefaultsKey)
+  }
+
+  private var isFullScreenOrTransitioning: Bool {
+    isInFullScreenTransition || styleMask.contains(.fullScreen)
   }
 
   // MARK: - Arrangements
@@ -384,10 +391,8 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
             !(hit is NSControl)
       else { return false }
       if event.type == .leftMouseDown {
-        if event.clickCount == 2 {
-          // Keep the system's double-click on the title bar (zoom or minimize).
-          return false
-        }
+        // Second clicks too: quick clicks on the tab strip must reach it, and
+        // Flutter's empty areas answer the title bar double-click themselves.
         titlebarLeftPress = true
         // super.sendEvent would have made the window key on this press.
         if !isKeyWindow { makeKeyAndOrderFront(nil) }
@@ -593,6 +598,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   }
 
   func windowWillEnterFullScreen(_ notification: Notification) {
+    saveFrameNow()
     isInFullScreenTransition = true
   }
 
@@ -614,6 +620,15 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     DispatchQueue.main.async { [weak self] in
       self?.repositionTrafficLights()
     }
+  }
+
+  // A failed transition sends no "did", which would stop frame saves for good.
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    isInFullScreenTransition = false
+  }
+
+  func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    isInFullScreenTransition = false
   }
 
   // Close hides instead: the Flutter view can't be rebuilt once the window closes.

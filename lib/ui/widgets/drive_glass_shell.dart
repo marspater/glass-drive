@@ -2035,29 +2035,36 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                       top: GlassSpace.windowInset,
                                       left: GlassSpace.mdPlus,
                                       right: GlassSpace.mdPlus,
-                                      child: _SidebarLinkedInset(
-                                        sidebarSlot: _sidebarSlotKey,
-                                        collapsed: controller.sidebarCollapsed,
-                                        inset:
-                                            _trafficLightsInset -
-                                            GlassSpace.mdPlus,
-                                        child: FocusTraversalOrder(
-                                          order: const NumericFocusOrder(1.5),
-                                          child: TabStrip(
-                                            tabs: controller.tabs,
-                                            activeTabIndex:
-                                                controller.activeTabIndex,
-                                            canReopenClosedTab:
-                                                controller.canReopenClosedTab,
-                                            hostBridge: widget.hostBridge,
-                                            onSelectTab: controller.selectTab,
-                                            onNewTab: controller.newTab,
-                                            onCloseTab: controller.closeTab,
-                                            onDuplicateTab:
-                                                controller.duplicateTab,
-                                            onReorderTab: controller.reorderTab,
-                                            onReopenClosedTab:
-                                                controller.reopenClosedTab,
+                                      // The gap beside the traffic lights
+                                      // zooms like the rest of the title bar.
+                                      child: TitlebarDoubleClickRegion(
+                                        hostBridge: widget.hostBridge,
+                                        child: _SidebarLinkedInset(
+                                          sidebarSlot: _sidebarSlotKey,
+                                          collapsed:
+                                              controller.sidebarCollapsed,
+                                          inset:
+                                              _trafficLightsInset -
+                                              GlassSpace.mdPlus,
+                                          child: FocusTraversalOrder(
+                                            order: const NumericFocusOrder(1.5),
+                                            child: TabStrip(
+                                              tabs: controller.tabs,
+                                              activeTabIndex:
+                                                  controller.activeTabIndex,
+                                              canReopenClosedTab:
+                                                  controller.canReopenClosedTab,
+                                              hostBridge: widget.hostBridge,
+                                              onSelectTab: controller.selectTab,
+                                              onNewTab: controller.newTab,
+                                              onCloseTab: controller.closeTab,
+                                              onDuplicateTab:
+                                                  controller.duplicateTab,
+                                              onReorderTab:
+                                                  controller.reorderTab,
+                                              onReopenClosedTab:
+                                                  controller.reopenClosedTab,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -3656,7 +3663,9 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               }, childCount: videos.length),
                             ),
                           )
-                        else if (subfolders.isEmpty)
+                        // A failed query shows its error banner instead.
+                        else if (subfolders.isEmpty &&
+                            controller.loadError == null)
                           SliverFillRemaining(
                             hasScrollBody: false,
                             // Fades and rises in as the last items leave;

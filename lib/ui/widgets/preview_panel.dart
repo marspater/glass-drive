@@ -159,11 +159,15 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      _PreviewPanelHeader(
-                        selectedCount:
-                            selectedFiles.length + selectedFolders.length,
-                        palette: palette,
-                        onClose: controller.togglePreviewPanel,
+                      // Lies in the title bar band when docked.
+                      TitlebarDoubleClickRegion(
+                        hostBridge: widget.hostBridge,
+                        child: _PreviewPanelHeader(
+                          selectedCount:
+                              selectedFiles.length + selectedFolders.length,
+                          palette: palette,
+                          onClose: controller.togglePreviewPanel,
+                        ),
                       ),
                       const GlassDivider(),
                       Expanded(

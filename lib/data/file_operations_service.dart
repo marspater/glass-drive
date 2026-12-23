@@ -237,7 +237,7 @@ class FileOpException implements Exception {
 
 /// The `op` task runner. It exists before the service so it can be handed to
 /// [TaskCentre]'s constructor; the service binds itself to it.
-class FileOpRunner implements TaskRunner {
+class FileOpRunner implements StopAwaited {
   FileOperationsService? _service;
 
   @override
@@ -246,7 +246,8 @@ class FileOpRunner implements TaskRunner {
   @override
   Future<void> run(TaskRecord t, TaskContext ctx) => _service!._run(t, ctx);
 
-  /// The run stops after the Drive call in flight (30 s timeout at most).
+  /// The run stops after the Drive call in flight. [StopAwaited]: settled any
+  /// earlier, a trash still on its way would never be put back.
   @override
   Future<void> cancel(TaskRecord t) async {}
 
@@ -268,13 +269,15 @@ typedef _Intent = ({OpKind kind, String id, Map<String, Object?> after});
 
 /// A dialog's plan: the intents, how many items it placed, the New Folders it
 /// merged into that Drive did not have yet with the conflict each came from,
-/// and every answer given, so a re-plan asks nothing twice.
+/// every answer given and the up-front review, so a re-plan asks nothing twice.
 typedef _Placed = ({
   List<_Intent> intents,
   int applied,
   Set<String> unmadeTargets,
   Map<String, String> unmadeIds,
   Map<String, ConflictResolution> answers,
+  ConflictBatchResolution? batch,
+  Map<String, ConflictResolution> reviewed,
 });
 
 /// `earlier` holds the batches of the same user action committed before
@@ -469,6 +472,15 @@ class FileOperationsService extends ChangeNotifier {
     );
   }
 
+  /// Whether a file other than [id] sits at [relPath] in the same Trash state:
+  /// a download, which names its source by path, could then fetch either.
+  bool sharesPath(String id, String relPath, {required bool trashed}) =>
+      _db.select(
+        'SELECT 1 FROM files WHERE rel_path = ? AND trashed = ? '
+        'AND in_my_drive = 1 AND id != ? LIMIT 1',
+        [relPath, trashed ? 1 : 0, id],
+      ).isNotEmpty;
+
   Future<OpResult> move(
     List<String> ids,
     String destFolderId, {
@@ -562,7 +574,7 @@ class FileOperationsService extends ChangeNotifier {
         final plan = await _replan(
           placed,
           // [names] gained the names the first pass placed: plan afresh.
-          (answers) => _place(
+          (previous) => _place(
             moving,
             destFolderId,
             _names(destFolderId),
@@ -570,7 +582,7 @@ class FileOperationsService extends ChangeNotifier {
             placeAs,
             onBatchConflict: onBatchConflict,
             remainingQuotaBytes: remainingQuotaBytes,
-            answers: answers,
+            previous: previous,
           ),
         );
         if (plan == null) return _cancelled(items.length);
@@ -720,6 +732,7 @@ class FileOperationsService extends ChangeNotifier {
           placed.intents,
           applied: placed.applied,
           joins: firstResult?.batchId,
+          requireFolder: destFolderId,
           newIds: [
             for (final i in placed.intents)
               if (i.kind == OpKind.copy) i.after['newId']! as String,
@@ -756,6 +769,7 @@ class FileOperationsService extends ChangeNotifier {
       intents,
       applied: applied,
       skipped: items.length - applied,
+      requireFolder: destFolderId,
       newIds: [
         for (final i in intents)
           if (i.kind == OpKind.copy) i.after['newId']! as String,
@@ -1161,7 +1175,7 @@ class FileOperationsService extends ChangeNotifier {
         final plan = await _replan(
           placed,
           // [names] gained the names planned so far: plan afresh.
-          (answers) => _place(
+          (previous) => _place(
             conflicting,
             dest,
             _names(dest),
@@ -1169,7 +1183,7 @@ class FileOperationsService extends ChangeNotifier {
             placeAs,
             onBatchConflict: onBatchConflict,
             remainingQuotaBytes: remainingQuotaBytes,
-            answers: answers,
+            previous: previous,
           ),
         );
         if (plan == null || plan.intents.isEmpty) {
@@ -1181,6 +1195,7 @@ class FileOperationsService extends ChangeNotifier {
           applied: plan.applied,
           joins: firstResult?.batchId,
           requireCreated: plan.unmadeTargets,
+          requireFolder: dest,
         );
         final totalApplied = (firstResult?.applied ?? 0) + secondResult.applied;
         return OpResult(
@@ -1207,7 +1222,7 @@ class FileOperationsService extends ChangeNotifier {
     List<_Intent> Function(_Item item, String name) placeAs, {
     BatchConflictResolver? onBatchConflict,
     int? remainingQuotaBytes,
-    Map<String, ConflictResolution> answers = const {},
+    _Placed? previous,
   }) async {
     final resolve = onConflict ?? _resolver;
     ConflictResolution? forAllFile;
@@ -1215,12 +1230,12 @@ class FileOperationsService extends ChangeNotifier {
     final intents = <_Intent>[];
     final unmadeTargets = <String>{};
     final unmadeIds = <String, String>{};
-    final answersOut = <String, ConflictResolution>{...answers};
+    final answersOut = <String, ConflictResolution>{...?previous?.answers};
     var applied = 0;
 
-    ConflictBatchResolution? batch;
-    final batchMap = <String, ConflictResolution>{};
-    if (onBatchConflict != null && answers.isEmpty) {
+    var batch = previous?.batch;
+    final batchMap = <String, ConflictResolution>{...?previous?.reviewed};
+    if (onBatchConflict != null && previous == null) {
       final conflicts = <NameConflict>[];
       final previewTaken = Map<String, String>.from(names);
       final previewNames = <String, Map<String, String>>{};
@@ -1425,6 +1440,8 @@ class FileOperationsService extends ChangeNotifier {
       unmadeTargets: unmadeTargets,
       unmadeIds: unmadeIds,
       answers: answersOut,
+      batch: batch,
+      reviewed: batchMap,
     );
   }
 
@@ -1469,23 +1486,16 @@ class FileOperationsService extends ChangeNotifier {
 
   /// Plans again after the wait, without asking anything twice: a folder the
   /// chosen merge was to enter, which Drive refused meanwhile, is placed
-  /// beside instead of entered.
+  /// beside instead of entered. Conflict ids name the rival, so no answer
+  /// about the refused folder applies to the new plan.
   Future<_Placed?> _replan(
     _Placed placed,
-    Future<_Placed?> Function(Map<String, ConflictResolution> answers) place,
-  ) async {
-    final gone = _foldersWithin(placed)
-        .where((folder) => _find(folder) == null)
-        .toSet();
-    final answers = <String, ConflictResolution>{...placed.answers};
-    for (final folder in gone) {
-      final id = placed.unmadeIds[folder];
-      if (id != null) {
-        answers[id] = const ConflictResolution(action: ConflictAction.keepBoth);
-      }
-    }
-    if (answers.length == placed.answers.length) return Future.value(placed);
-    return place(answers);
+    Future<_Placed?> Function(_Placed previous) place,
+  ) {
+    final changed = _foldersWithin(placed).any(
+      (folder) => placed.unmadeIds.containsKey(folder) && _find(folder) == null,
+    );
+    return changed ? place(placed) : Future.value(placed);
   }
 
   List<_Item> _childrenOf(String folderId) => [

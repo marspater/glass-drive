@@ -151,7 +151,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     uploadTransfers
       ?..trashSource = _trashMovedSource
       ..sourceKept = _keptMovedSource;
+    transfers?.sharesPath = _sharesPath;
   }
+
+  bool _sharesPath(String fileId, String relPath, {required bool trashed}) =>
+      _files?.ops.sharesPath(fileId, relPath, trashed: trashed) ?? false;
 
   /// A move whose Drive copy could not be proven identical keeps its source.
   void _keptMovedSource(String path) {
@@ -3350,6 +3354,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           relPath: job.relPath,
           inMyDrive: true,
           mimeType: 'video/mp4',
+          trashed: rec?.args['trashed'] == true,
           size: job.totalBytes,
           modifiedTime: '',
           durationMs: 0,
@@ -3424,9 +3429,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// queued download of the same file is left as it is.
   bool _enqueueDownload(DriveFile video) {
     try {
+      if (_sharesPath(video.id, video.relPath, trashed: video.trashed)) {
+        showToast(sharedPathMessage, isError: true);
+        return false;
+      }
       final t = _liveTransfer(video.id);
       if (t != null &&
           (t.state == TaskState.failed || t.state == TaskState.paused)) {
+        // The file may have been renamed or moved since that attempt.
+        t.args['relPath'] = video.relPath;
+        t.args['trashed'] = video.trashed;
         taskCentre.retry(t.id);
       } else {
         taskCentre.enqueue(
@@ -5143,14 +5155,18 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get canShare => _drive != null;
 
+  /// Last list each item's sharing loaded, so a failed reload never reads as
+  /// "nobody has access".
+  final _permissions = <String, List<DrivePermission>>{};
+
   Future<List<DrivePermission>> sharePermissions(String id) async {
     final drive = _drive;
     if (drive == null) return const <DrivePermission>[];
     try {
-      return await drive.permissions(id);
+      return _permissions[id] = await drive.permissions(id);
     } catch (e) {
       showToast('Could not load sharing: ${_why(e)}', isError: true);
-      return const <DrivePermission>[];
+      return _permissions[id] ?? const <DrivePermission>[];
     }
   }
 

@@ -49,6 +49,29 @@ private func playerTestFile(_ name: String) -> URL {
   }
 
   @MainActor
+  @Test func terminationInFullScreenKeepsTheWindowedFrame() {
+    let defaults = UserDefaults.standard
+    let key = "GlassDriveWindowFrame"
+    let previous = defaults.string(forKey: key)
+    defer { defaults.set(previous, forKey: key) }
+    let window = MainFlutterWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+      styleMask: [.titled, .resizable],
+      backing: .buffered,
+      defer: true
+    )
+    window.isReleasedWhenClosed = false
+
+    window.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification))
+    let windowed = defaults.string(forKey: key)
+    #expect(windowed == NSStringFromRect(window.frame))
+
+    window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: false)
+    window.prepareForTermination()
+    #expect(defaults.string(forKey: key) == windowed)
+  }
+
+  @MainActor
   @Test func windowButtonsCarryAccessibilityLabels() throws {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
