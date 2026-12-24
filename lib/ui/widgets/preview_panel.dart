@@ -758,22 +758,27 @@ class _PreviewPanelHeader extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          ExcludeSemantics(
-            child: Icon(
-              Icons.info_outline_rounded,
-              size: GlassControl.iconLarge,
-              color: palette.accentText,
+          // The icon and title let a double-click through to the title bar.
+          IgnorePointer(
+            child: ExcludeSemantics(
+              child: Icon(
+                Icons.info_outline_rounded,
+                size: GlassControl.iconLarge,
+                color: palette.accentText,
+              ),
             ),
           ),
           const SizedBox(width: GlassSpace.sm),
           Expanded(
-            child: Semantics(
-              header: true,
-              child: Text(
-                selectedCount > 1 ? 'Bulk Organize' : 'Preview & Organize',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GlassText.bodyStrong(color: palette.textPrimary),
+            child: IgnorePointer(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  selectedCount > 1 ? 'Bulk Organize' : 'Preview & Organize',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GlassText.bodyStrong(color: palette.textPrimary),
+                ),
               ),
             ),
           ),

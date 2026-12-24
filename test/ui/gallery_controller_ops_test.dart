@@ -17,6 +17,7 @@ void main() {
   late TaskCentre centre;
   late FakeFileOps ops;
   late FakeUploads uploads;
+  late FakeShareDrive drive;
   late GalleryController c;
   var chosen = <String>[];
 
@@ -28,14 +29,14 @@ void main() {
     centre = TaskCentre(runners: const []);
     ops = FakeFileOps();
     uploads = FakeUploads();
+    drive = FakeShareDrive();
     chosen = <String>['/tmp/a.mov'];
     c = GalleryController(
       libraryService: lib,
       hostBridge: host,
       mountController: FakeMountController(),
       taskCentre: centre,
-      createFileServices: () =>
-          (ops: ops, uploads: uploads, drive: FakeShareDrive()),
+      createFileServices: () => (ops: ops, uploads: uploads, drive: drive),
       chooseUploadItems: () async => chosen,
     );
     await c.initialize();
@@ -47,6 +48,19 @@ void main() {
     centre.dispose();
     await lib.dispose();
     await host.dispose();
+  });
+
+  test('a failed sharing reload still shows who was just added or '
+      'removed', () async {
+    await c.addSharePermission('a', email: 'old@example.com', role: 'reader');
+    final old = (await c.sharePermissions('a')).single;
+    await c.addSharePermission('a', email: 'new@example.com', role: 'reader');
+    await c.removeSharePermission('a', old.id);
+    drive.permissionsError = StateError('offline');
+    expect(
+      (await c.sharePermissions('a')).single.emailAddress,
+      'new@example.com',
+    );
   });
 
   group('selection', () {

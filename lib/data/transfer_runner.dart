@@ -289,6 +289,10 @@ class TransferRunner implements TaskRunner {
   /// not be proven identical: the move became a copy. Set by the app.
   void Function(String path)? sourceKept;
 
+  /// Where a download's file is now, null if unknown. Set by the app.
+  ({String name, String relPath, bool trashed})? Function(String fileId)?
+  placeOf;
+
   /// Whether a download's path also names another file. Set by the app.
   bool Function(String fileId, String relPath, {required bool trashed})?
   sharesPath;
@@ -373,14 +377,20 @@ class TransferRunner implements TaskRunner {
       }
       // Checked at run time, so a Retry or a queued task is covered too.
       final a = t.args;
-      if (a['op'] == null &&
-          (sharesPath?.call(
-                a['fileId']! as String,
-                a['relPath']! as String,
-                trashed: a['trashed'] == true,
-              ) ??
-              false)) {
-        throw const TaskError(sharedPathMessage);
+      if (a['op'] == null) {
+        final id = a['fileId']! as String;
+        // Renamed, moved or trashed since it was queued: follow the file.
+        if (placeOf?.call(id) case final now?) {
+          a['name'] = now.name;
+          a['relPath'] = now.relPath;
+          a['trashed'] = now.trashed;
+        }
+        final shared = sharesPath?.call(
+          id,
+          a['relPath']! as String,
+          trashed: a['trashed'] == true,
+        );
+        if (shared ?? false) throw const TaskError(sharedPathMessage);
       }
       if (client != null && await client.isAvailable()) {
         return await _runRc(client, t, ctx);

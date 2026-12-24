@@ -949,6 +949,7 @@ class BrowserState extends ChangeNotifier {
         recursive: true,
         offset: 0,
       );
+      selection.clear(); // another view, as in [_applyNavigationTarget]
       unawaited(requery());
       return;
     }

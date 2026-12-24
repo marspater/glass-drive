@@ -151,8 +151,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     uploadTransfers
       ?..trashSource = _trashMovedSource
       ..sourceKept = _keptMovedSource;
-    transfers?.sharesPath = _sharesPath;
+    transfers
+      ?..placeOf = _placeOf
+      ..sharesPath = _sharesPath;
   }
+
+  ({String name, String relPath, bool trashed})? _placeOf(String fileId) =>
+      _files?.ops.placeOf(fileId);
 
   bool _sharesPath(String fileId, String relPath, {required bool trashed}) =>
       _files?.ops.sharesPath(fileId, relPath, trashed: trashed) ?? false;
@@ -3427,8 +3432,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Resumes a failed or paused download, or queues a new one. A running or
   /// queued download of the same file is left as it is.
-  bool _enqueueDownload(DriveFile video) {
+  bool _enqueueDownload(DriveFile file) {
     try {
+      // A Retry carries the path of its first attempt: the index knows better.
+      final now = _placeOf(file.id);
+      final video = now == null
+          ? file
+          : file.copyWith(
+              name: now.name,
+              relPath: now.relPath,
+              trashed: now.trashed,
+            );
       if (_sharesPath(video.id, video.relPath, trashed: video.trashed)) {
         showToast(sharedPathMessage, isError: true);
         return false;
@@ -3437,6 +3451,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (t != null &&
           (t.state == TaskState.failed || t.state == TaskState.paused)) {
         // The file may have been renamed or moved since that attempt.
+        t.args['name'] = video.name;
         t.args['relPath'] = video.relPath;
         t.args['trashed'] = video.trashed;
         taskCentre.retry(t.id);
@@ -5155,8 +5170,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get canShare => _drive != null;
 
-  /// Last list each item's sharing loaded, so a failed reload never reads as
-  /// "nobody has access".
+  /// Last list each item's sharing loaded, with the changes made since, so a
+  /// failed reload never reads as "nobody has access".
   final _permissions = <String, List<DrivePermission>>{};
 
   Future<List<DrivePermission>> sharePermissions(String id) async {
@@ -5188,12 +5203,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final drive = _drive;
     if (drive == null) return false;
     try {
-      await drive.addPermission(
+      final added = await drive.addPermission(
         id,
         emailAddress: email,
         role: role,
         notify: notify,
       );
+      // Drive answers with the same id for someone who already had access.
+      if (_permissions[id] case final known?) {
+        _permissions[id] = [
+          for (final p in known)
+            if (p.id != added.id) p,
+          added,
+        ];
+      }
       showToast('Shared with $email');
       return true;
     } catch (e) {
@@ -5207,6 +5230,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (drive == null) return false;
     try {
       await drive.removePermission(id, permissionId);
+      if (_permissions[id] case final known?) {
+        _permissions[id] = [
+          for (final p in known)
+            if (p.id != permissionId) p,
+        ];
+      }
       return true;
     } catch (e) {
       showToast('Could not remove access: ${_why(e)}', isError: true);

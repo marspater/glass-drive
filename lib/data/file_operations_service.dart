@@ -472,6 +472,21 @@ class FileOperationsService extends ChangeNotifier {
     );
   }
 
+  /// Where the index has file [id] now, or null if it is not in My Drive.
+  ({String name, String relPath, bool trashed})? placeOf(String id) {
+    final r = _db.select(
+      'SELECT name, rel_path, trashed FROM files '
+      'WHERE id = ? AND in_my_drive = 1 AND rel_path IS NOT NULL',
+      [id],
+    ).firstOrNull;
+    if (r == null) return null;
+    return (
+      name: r['name'] as String,
+      relPath: r['rel_path'] as String,
+      trashed: r['trashed'] == 1,
+    );
+  }
+
   /// Whether a file other than [id] sits at [relPath] in the same Trash state:
   /// a download, which names its source by path, could then fetch either.
   bool sharesPath(String id, String relPath, {required bool trashed}) =>

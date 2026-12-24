@@ -2444,9 +2444,16 @@ class FakeShareDrive implements DriveApiClient {
       <String, List<DrivePermission>>{};
   final List<String> calls = <String>[];
 
+  /// When set, [permissions] throws it.
+  Object? permissionsError;
+
   @override
-  Future<List<DrivePermission>> permissions(String fileId) async =>
-      List<DrivePermission>.of(people[fileId] ?? const <DrivePermission>[]);
+  Future<List<DrivePermission>> permissions(String fileId) async {
+    if (permissionsError case final e?) throw e;
+    return List<DrivePermission>.of(
+      people[fileId] ?? const <DrivePermission>[],
+    );
+  }
 
   @override
   Future<String?> webViewLink(String fileId) async =>

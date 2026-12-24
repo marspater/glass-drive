@@ -250,6 +250,50 @@ void _appTests() {
     );
   });
 
+  // The message asks for a rename; both Retry buttons must then follow it.
+  for (final fromPanel in [true, false]) {
+    test('Retry from the ${fromPanel ? 'task panel' : 'transfer list'} follows '
+        'a refused file to its new place', () async {
+      final (c, centre) = await _app();
+      _indexFile('d1');
+      _indexFile('d2');
+      final t = centre.enqueue(
+        TransferRunner.kindName,
+        key: 'download:d1',
+        cls: TaskClass.transfer,
+        args: downloadArgs(_file('d1'), c.app.backendSettings),
+      );
+      await pumpEventQueue();
+      expect(t.error, sharedPathMessage);
+
+      fx.db.execute(
+        "UPDATE files SET name = 'c.mp4', rel_path = 'P1/c.mp4', trashed = 1 "
+        "WHERE id = 'd1'",
+      );
+      if (fromPanel) {
+        centre.retry(t.id);
+      } else {
+        await c.retryDownload(
+          DownloadJob(
+            id: 'd1',
+            name: kAMp4,
+            relPath: 'P1/a.mp4',
+            destPath: '',
+            state: DownloadState.error,
+            startedAt: DateTime(2026),
+            totalBytes: 1,
+          ),
+        );
+      }
+      await pumpEventQueue();
+      expect(t.error, isNot(sharedPathMessage));
+      expect(
+        (t.args['name'], t.args['relPath'], t.args['trashed']),
+        ('c.mp4', 'P1/c.mp4', true),
+      );
+    });
+  }
+
   test('Retry of a cancelled download of a trashed file still looks in the '
       'Trash', () async {
     final (c, centre) = await _app();

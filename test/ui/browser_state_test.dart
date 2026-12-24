@@ -210,6 +210,19 @@ void main() {
     );
   });
 
+  test('leaving Videos by the Type chip drops the selection at once', () async {
+    final browser = c.browser;
+    browser.selectScope(LibraryScope.allVideos);
+    await settle();
+    c.selectItem(browser.videos.first.id);
+    final gate = lib.queryGate = Completer<void>();
+    browser.setKindFilter(FileKindFilter.images);
+    expect(browser.selectedFiles, isEmpty);
+    expect(browser.selectedVideo, isNull);
+    gate.complete();
+    await settle();
+  });
+
   test(
     'going back before the next folder answers keeps items usable',
     () async {
