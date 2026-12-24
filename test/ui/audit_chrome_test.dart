@@ -10,6 +10,7 @@ import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:drive_glass/ui/widgets/glass_sidebar.dart';
+import 'package:drive_glass/ui/widgets/main_pane_header.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -476,6 +477,22 @@ void main() {
       }
     }
     expect(rows, greaterThan(3));
+  });
+
+  test('21: the header leaves out a count it does not have yet', () {
+    final bridge = FakeHostPlatformBridge();
+    addTearDown(bridge.dispose);
+    String line(int? count) => MainPaneHeader(
+      hostBridge: bridge,
+      breadcrumb: const <BreadcrumbSegment>[],
+      title: 'Clips',
+      itemCount: count,
+      totalCount: 9,
+      onTypeChanged: (_) {},
+      onModifiedChanged: (_) {},
+    ).statusLine;
+    expect(line(null), 'Synced');
+    expect(line(3), '3 of 9 items · Synced');
   });
 
   testWidgets('38: the first breadcrumb starts at the title', (tester) async {
