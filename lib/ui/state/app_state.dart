@@ -151,16 +151,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     uploadTransfers
       ?..trashSource = _trashMovedSource
       ..sourceKept = _keptMovedSource;
-    transfers
-      ?..placeOf = _placeOf
-      ..sharesPath = _sharesPath;
+    transfers?.placeOf = (id) async => _files?.ops.placeOf(id);
   }
-
-  ({String name, String relPath, bool trashed})? _placeOf(String fileId) =>
-      _files?.ops.placeOf(fileId);
-
-  bool _sharesPath(String fileId, String relPath, {required bool trashed}) =>
-      _files?.ops.sharesPath(fileId, relPath, trashed: trashed) ?? false;
 
   /// A move whose Drive copy could not be proven identical keeps its source.
   void _keptMovedSource(String path) {
@@ -3432,28 +3424,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Resumes a failed or paused download, or queues a new one. A running or
   /// queued download of the same file is left as it is.
-  bool _enqueueDownload(DriveFile file) {
+  bool _enqueueDownload(DriveFile video) {
     try {
-      // A Retry carries the path of its first attempt: the index knows better.
-      final now = _placeOf(file.id);
-      final video = now == null
-          ? file
-          : file.copyWith(
-              name: now.name,
-              relPath: now.relPath,
-              trashed: now.trashed,
-            );
-      if (_sharesPath(video.id, video.relPath, trashed: video.trashed)) {
-        showToast(sharedPathMessage, isError: true);
-        return false;
-      }
       final t = _liveTransfer(video.id);
       if (t != null &&
           (t.state == TaskState.failed || t.state == TaskState.paused)) {
-        // The file may have been renamed or moved since that attempt.
-        t.args['name'] = video.name;
-        t.args['relPath'] = video.relPath;
-        t.args['trashed'] = video.trashed;
         taskCentre.retry(t.id);
       } else {
         taskCentre.enqueue(

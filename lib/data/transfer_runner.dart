@@ -25,6 +25,14 @@ typedef TransferProgress = ({
 String _remoteOf(RcloneBackendSettings s) =>
     s.remoteName.trim().isEmpty ? 'gdrive' : s.remoteName.trim();
 
+/// Where a download's file is now; `shared` if its path names another too.
+typedef DownloadSource = ({
+  String name,
+  String relPath,
+  bool trashed,
+  bool shared,
+});
+
 /// Why a single-file download is refused: it names its source by path.
 const sharedPathMessage =
     'Another file in the same folder has this name, so the wrong one could be '
@@ -290,12 +298,7 @@ class TransferRunner implements TaskRunner {
   void Function(String path)? sourceKept;
 
   /// Where a download's file is now, null if unknown. Set by the app.
-  ({String name, String relPath, bool trashed})? Function(String fileId)?
-  placeOf;
-
-  /// Whether a download's path also names another file. Set by the app.
-  bool Function(String fileId, String relPath, {required bool trashed})?
-  sharesPath;
+  Future<DownloadSource?> Function(String fileId)? placeOf;
 
   /// Downloads cloud placeholders under a source before rclone reads it.
   /// Replaceable in tests.
@@ -375,22 +378,18 @@ class TransferRunner implements TaskRunner {
           if (!_kept.containsKey(path)) _claimed.remove(path);
         }
       }
-      // Checked at run time, so a Retry or a queued task is covered too.
+      // Checked at run time, so a Retry or a queued task follows a file that
+      // was renamed, moved or trashed since.
       final a = t.args;
-      if (a['op'] == null) {
-        final id = a['fileId']! as String;
-        // Renamed, moved or trashed since it was queued: follow the file.
-        if (placeOf?.call(id) case final now?) {
+      final ask = placeOf;
+      if (a['op'] == null && ask != null) {
+        final now = await _orStop(t, ask(a['fileId']! as String));
+        if (now != null) {
           a['name'] = now.name;
           a['relPath'] = now.relPath;
           a['trashed'] = now.trashed;
+          if (now.shared) throw const TaskError(sharedPathMessage);
         }
-        final shared = sharesPath?.call(
-          id,
-          a['relPath']! as String,
-          trashed: a['trashed'] == true,
-        );
-        if (shared ?? false) throw const TaskError(sharedPathMessage);
       }
       if (client != null && await client.isAvailable()) {
         return await _runRc(client, t, ctx);

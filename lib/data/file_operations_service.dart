@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/logging/app_logger.dart';
+import '../core/platform/path_utils.dart';
 import '../core/platform/rclone_rc_client.dart';
 import '../core/tasks/task_models.dart';
 import 'drive_api_client.dart';
@@ -12,7 +13,7 @@ import 'index_writer.dart';
 import 'library_database.dart' show withSqliteBusyRetry;
 import 'operation_journal.dart';
 import 'task_centre.dart';
-import 'transfer_runner.dart' show freeName;
+import 'transfer_runner.dart' show DownloadSource, freeName;
 
 const _notRestored =
     'An item moved to Trash for a replace could not be restored. '
@@ -472,8 +473,53 @@ class FileOperationsService extends ChangeNotifier {
     );
   }
 
-  /// Where the index has file [id] now, or null if it is not in My Drive.
-  ({String name, String relPath, bool trashed})? placeOf(String id) {
+  /// Where file [id] is and whether another file shares that place: a
+  /// download, which names its source by path, could then fetch either.
+  /// Null if it is not in My Drive.
+  Future<DownloadSource?> placeOf(String id) async {
+    final here = await _placeNow(id);
+    if (here == null) return null;
+    final (:name, :relPath, :trashed) = here;
+    var shared = false;
+    for (final r in _db.select(
+      'SELECT id FROM files WHERE rel_path = ? AND trashed = ? '
+      'AND in_my_drive = 1 AND id != ?',
+      [relPath, trashed ? 1 : 0, id],
+    )) {
+      final other = await _placeNow(r['id'] as String);
+      if (other?.relPath == relPath && other?.trashed == trashed) {
+        shared = true;
+        break;
+      }
+    }
+    return (name: name, relPath: relPath, trashed: trashed, shared: shared);
+  }
+
+  /// Asks Drive, so a change made elsewhere counts before the next sync. The
+  /// index answers when Drive cannot, or for a folder not synced yet.
+  Future<({String name, String relPath, bool trashed})?> _placeNow(
+    String id,
+  ) async {
+    await Future.wait(_unsettled({id})); // our own rename, on its way
+    try {
+      final live = await _drive.get(id);
+      if (live == null) return null;
+      final folder = _mountPath(live.parents.firstOrNull);
+      if (folder != null) {
+        final name = rcloneSanitizeName(live.name);
+        return (
+          name: live.name,
+          relPath: folder.isEmpty ? name : '$folder/$name',
+          trashed: live.trashed,
+        );
+      }
+    } on DriveWriteError catch (e) {
+      AppLogger.instance.warn(
+        'FileOperationsService',
+        'Could not ask Drive where $id is; using the index',
+        e,
+      );
+    }
     final r = _db.select(
       'SELECT name, rel_path, trashed FROM files '
       'WHERE id = ? AND in_my_drive = 1 AND rel_path IS NOT NULL',
@@ -486,15 +532,6 @@ class FileOperationsService extends ChangeNotifier {
       trashed: r['trashed'] == 1,
     );
   }
-
-  /// Whether a file other than [id] sits at [relPath] in the same Trash state:
-  /// a download, which names its source by path, could then fetch either.
-  bool sharesPath(String id, String relPath, {required bool trashed}) =>
-      _db.select(
-        'SELECT 1 FROM files WHERE rel_path = ? AND trashed = ? '
-        'AND in_my_drive = 1 AND id != ? LIMIT 1',
-        [relPath, trashed ? 1 : 0, id],
-      ).isNotEmpty;
 
   Future<OpResult> move(
     List<String> ids,

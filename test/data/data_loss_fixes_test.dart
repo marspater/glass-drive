@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 import '../ui/fakes.dart';
+import 'fake_drive.dart';
 import 'support/fileops_harness.dart';
 
 const _keepBoth = ConflictResolution(action: ConflictAction.keepBoth);
@@ -159,16 +160,20 @@ DriveFile _file(String id, {bool trashed = false}) => DriveFile(
   trashed: trashed,
 );
 
-void _indexFile(String id, {bool trashed = false}) => upsertFiles(fx.db, [
-  {
-    'id': id,
-    'name': kAMp4,
-    kParentId: 'p1',
-    'rel_path': 'P1/a.mp4',
-    kInMyDrive: 1,
-    kTrashed: trashed ? 1 : 0,
-  },
-]);
+/// P1/a.mp4 on Drive and in the index.
+void _twin(String id, {bool trashed = false}) {
+  fx.drive.items[id] = FakeItem(name: kAMp4, parents: ['p1'], trashed: trashed);
+  upsertFiles(fx.db, [
+    {
+      'id': id,
+      'name': kAMp4,
+      kParentId: 'p1',
+      'rel_path': 'P1/a.mp4',
+      kInMyDrive: 1,
+      kTrashed: trashed ? 1 : 0,
+    },
+  ]);
+}
 
 /// An app over the fixture's index and Drive, with its own services: the
 /// controller disposes what it is given.
@@ -213,63 +218,56 @@ Future<(GalleryController, TaskCentre)> _app() async {
 }
 
 void _appTests() {
+  // Without rclone, a download that is not refused waits for a retry.
+  Future<void> ended(TaskRecord t) => fx.until(
+    () => t.state == TaskState.failed || t.state == TaskState.retrying,
+  );
+
+  Future<TaskRecord> download(
+    GalleryController c,
+    TaskCentre centre,
+    String id,
+  ) async {
+    await c.startDownload(_file(id));
+    final t = centre.live.singleWhere((t) => t.args['fileId'] == id);
+    await ended(t);
+    return t;
+  }
+
   test('a file that shares its path with another is not downloaded', () async {
     final (c, centre) = await _app();
-    _indexFile('d1');
-    _indexFile('t1', trashed: true);
-    await c.startDownload(_file('d1'));
+    _twin('d1');
+    _twin('t1', trashed: true);
     // One live and one trashed file at a path are told apart.
-    final accepted = centre.live.single;
-    expect(accepted.args['fileId'], 'd1');
+    final alone = await download(c, centre, 'd1');
+    expect(alone.error, isNot(sharedPathMessage));
 
-    _indexFile('d2');
-    centre.cancel(accepted.id);
-    await pumpEventQueue();
-    centre.clearFinished();
-    await c.startDownload(_file('d1'));
-    expect(centre.live.where((t) => !t.state.isTerminal), isEmpty);
-    expect(c.app.toasts.value.last.message, sharedPathMessage);
-
-    // A queued or retried task is checked when it runs.
-    final queued = centre.enqueue(
-      TransferRunner.kindName,
-      key: 'download:d2',
-      cls: TaskClass.transfer,
-      args: downloadArgs(_file('d2'), c.app.backendSettings),
-    );
-    await pumpEventQueue();
-    expect((queued.state, queued.error), (TaskState.failed, sharedPathMessage));
-
-    // Renamed as the message asks: the failed task takes the new path.
-    fx.db.execute("UPDATE files SET rel_path = 'P1/c.mp4' WHERE id = 'd2'");
-    centre.holdTransfers(true);
-    await c.startDownload(_file('d2').copyWith(relPath: 'P1/c.mp4'));
-    expect(
-      (queued.state, queued.args['relPath']),
-      (TaskState.queued, 'P1/c.mp4'),
-    );
+    centre.cancel(alone.id);
+    _twin('d2');
+    for (final id in ['d1', 'd2']) {
+      final t = await download(c, centre, id);
+      expect((t.state, t.error), (TaskState.failed, sharedPathMessage));
+    }
   });
 
-  // The message asks for a rename; both Retry buttons must then follow it.
-  for (final fromPanel in [true, false]) {
-    test('Retry from the ${fromPanel ? 'task panel' : 'transfer list'} follows '
-        'a refused file to its new place', () async {
+  // The message asks for a rename; made in Drive on the web, it is not in the
+  // index yet, and either file may be the renamed one.
+  for (final (fromPanel, renamed) in [
+    (true, 'd1'),
+    (true, 'd2'),
+    (false, 'd1'),
+    (false, 'd2'),
+  ]) {
+    test('Retry from the ${fromPanel ? 'task panel' : 'transfer list'} sees '
+        '${renamed == 'd1' ? 'the file' : 'its twin'} renamed on Drive before '
+        'the next sync', () async {
       final (c, centre) = await _app();
-      _indexFile('d1');
-      _indexFile('d2');
-      final t = centre.enqueue(
-        TransferRunner.kindName,
-        key: 'download:d1',
-        cls: TaskClass.transfer,
-        args: downloadArgs(_file('d1'), c.app.backendSettings),
-      );
-      await pumpEventQueue();
+      _twin('d1');
+      _twin('d2');
+      final t = await download(c, centre, 'd1');
       expect(t.error, sharedPathMessage);
 
-      fx.db.execute(
-        "UPDATE files SET name = 'c.mp4', rel_path = 'P1/c.mp4', trashed = 1 "
-        "WHERE id = 'd1'",
-      );
+      fx.drive.items[renamed]!.name = 'c.mp4';
       if (fromPanel) {
         centre.retry(t.id);
       } else {
@@ -285,20 +283,37 @@ void _appTests() {
           ),
         );
       }
-      await pumpEventQueue();
+      await ended(t);
       expect(t.error, isNot(sharedPathMessage));
-      expect(
-        (t.args['name'], t.args['relPath'], t.args['trashed']),
-        ('c.mp4', 'P1/c.mp4', true),
-      );
+      final name = renamed == 'd1' ? 'c.mp4' : kAMp4;
+      expect((t.args['name'], t.args['relPath']), (name, 'P1/$name'));
     });
   }
+
+  test('a download follows a file moved and trashed on Drive', () async {
+    final (c, centre) = await _app();
+    _twin('d1');
+    fx.drive.items['d1']!
+      ..parents = ['p2']
+      ..trashed = true;
+    final t = await download(c, centre, 'd1');
+    expect((t.args['relPath'], t.args['trashed']), ('P2/a.mp4', true));
+  });
+
+  test('the index decides when Drive does not answer', () async {
+    final (c, centre) = await _app();
+    _twin('d1');
+    _twin('d2');
+    fx.drive.failNext(403, reason: 'insufficientFilePermissions', times: 2);
+    final t = await download(c, centre, 'd1');
+    expect(t.error, sharedPathMessage);
+  });
 
   test('Retry of a cancelled download of a trashed file still looks in the '
       'Trash', () async {
     final (c, centre) = await _app();
     centre.holdTransfers(true);
-    _indexFile('t1', trashed: true);
+    _twin('t1', trashed: true);
     await c.startDownload(_file('t1', trashed: true));
     final first = centre.live.single;
     await pumpEventQueue();
