@@ -5149,11 +5149,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   /// failed reload never reads as "nobody has access".
   final _permissions = <String, List<DrivePermission>>{};
 
+  /// Sharing changes made per item: a list asked for before one is outdated.
+  final _permissionChanges = <String, int>{};
+
   Future<List<DrivePermission>> sharePermissions(String id) async {
     final drive = _drive;
     if (drive == null) return const <DrivePermission>[];
+    final changes = _permissionChanges[id];
     try {
-      return _permissions[id] = await drive.permissions(id);
+      final loaded = await drive.permissions(id);
+      if (_permissionChanges[id] != changes) return _permissions[id] ?? loaded;
+      return _permissions[id] = loaded;
     } catch (e) {
       showToast('Could not load sharing: ${_why(e)}', isError: true);
       return _permissions[id] ?? const <DrivePermission>[];
@@ -5184,6 +5190,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         role: role,
         notify: notify,
       );
+      _permissionChanges.update(id, (n) => n + 1, ifAbsent: () => 1);
       // Drive answers with the same id for someone who already had access.
       if (_permissions[id] case final known?) {
         _permissions[id] = [
@@ -5205,6 +5212,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (drive == null) return false;
     try {
       await drive.removePermission(id, permissionId);
+      _permissionChanges.update(id, (n) => n + 1, ifAbsent: () => 1);
       if (_permissions[id] case final known?) {
         _permissions[id] = [
           for (final p in known)

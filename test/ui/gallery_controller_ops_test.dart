@@ -63,6 +63,25 @@ void main() {
     );
   });
 
+  for (final (change, left) in [('removed', 0), ('added', 2)]) {
+    test('a sharing list asked for before someone was $change does not undo '
+        'it', () async {
+      await c.addSharePermission('a', email: 'one@example.com', role: 'reader');
+      final one = (await c.sharePermissions('a')).single;
+      final gate = drive.permissionsGate = Completer<void>();
+      final late = c.sharePermissions('a');
+      if (change == 'removed') {
+        await c.removeSharePermission('a', one.id);
+      } else {
+        await c.addSharePermission('a', email: 'b@example.com', role: 'reader');
+      }
+      gate.complete();
+      expect(await late, hasLength(left));
+      drive.permissionsError = StateError('offline');
+      expect(await c.sharePermissions('a'), hasLength(left));
+    });
+  }
+
   group('selection', () {
     test('order is folders then files; navigation clears', () async {
       expect(c.selection.order, <String>[

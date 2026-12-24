@@ -202,10 +202,12 @@ class GoogleTokenManager {
   }
 
   Future<String> _refresh() async {
+    // A stalled volume must not hold up every Drive call, and with it a
+    // stopped file operation, for good.
     final cfg = await RcloneOAuthConfig.loadFromFile(
       rcloneConfPath,
       remoteName: remoteName,
-    );
+    ).timeout(const Duration(seconds: 20));
     final resp = await _client
         .post(
           Uri.parse('https://oauth2.googleapis.com/token'),

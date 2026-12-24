@@ -479,7 +479,11 @@ class FileOperationsService extends ChangeNotifier {
   Future<DownloadSource?> placeOf(String id) async {
     final here = await _placeNow(id);
     if (here == null) return null;
-    final (:name, :relPath, :trashed) = here;
+    final (:name, :relPath, :trashed, :folderId) = here;
+    if (folderId != null && await _hasNamesake(id, folderId, name, trashed)) {
+      return (name: name, relPath: relPath, trashed: trashed, shared: true);
+    }
+    // Two folders can share a path too; only the index knows those.
     var shared = false;
     for (final r in _db.select(
       'SELECT id FROM files WHERE rel_path = ? AND trashed = ? '
@@ -495,22 +499,49 @@ class FileOperationsService extends ChangeNotifier {
     return (name: name, relPath: relPath, trashed: trashed, shared: shared);
   }
 
-  /// Asks Drive, so a change made elsewhere counts before the next sync. The
-  /// index answers when Drive cannot, or for a folder not synced yet.
-  Future<({String name, String relPath, bool trashed})?> _placeNow(
+  /// Asks Drive, as a file that took this name since the last sync is not in
+  /// the index under it. False when Drive cannot say.
+  Future<bool> _hasNamesake(
     String id,
+    String folderId,
+    String name,
+    bool trashed,
   ) async {
+    try {
+      return await _drive.hasNamesake(
+        id,
+        folderId: folderId,
+        leaf: rcloneSanitizeName(name),
+        trashed: trashed,
+      );
+    } on DriveWriteError catch (e) {
+      AppLogger.instance.warn(
+        'FileOperationsService',
+        'Could not ask Drive who shares the name of $id; using the index',
+        e,
+      );
+      return false;
+    }
+  }
+
+  /// Asks Drive, so a change made elsewhere counts before the next sync. The
+  /// index answers, without a folderId, when Drive cannot, or for a folder not
+  /// synced yet.
+  Future<({String name, String relPath, bool trashed, String? folderId})?>
+  _placeNow(String id) async {
     await Future.wait(_unsettled({id})); // our own rename, on its way
     try {
       final live = await _drive.get(id);
       if (live == null) return null;
-      final folder = _mountPath(live.parents.firstOrNull);
+      final folderId = live.parents.firstOrNull;
+      final folder = _mountPath(folderId);
       if (folder != null) {
         final name = rcloneSanitizeName(live.name);
         return (
           name: live.name,
           relPath: folder.isEmpty ? name : '$folder/$name',
           trashed: live.trashed,
+          folderId: folderId,
         );
       }
     } on DriveWriteError catch (e) {
@@ -530,6 +561,7 @@ class FileOperationsService extends ChangeNotifier {
       name: r['name'] as String,
       relPath: r['rel_path'] as String,
       trashed: r['trashed'] == 1,
+      folderId: null,
     );
   }
 

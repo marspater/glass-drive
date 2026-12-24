@@ -178,6 +178,7 @@ void _twin(String id, {bool trashed = false}) {
 /// An app over the fixture's index and Drive, with its own services: the
 /// controller disposes what it is given.
 Future<(GalleryController, TaskCentre)> _app() async {
+  fx.drive.items['a']!.name = 'other.mp4'; // or it is a third [_twin]
   final downloads = TransferRunner();
   final centre = TaskCentre(runners: [downloads]);
   final opRunner = FileOpRunner();
@@ -289,6 +290,50 @@ void _appTests() {
       expect((t.args['name'], t.args['relPath']), (name, 'P1/$name'));
     });
   }
+
+  // Drive tells before the next sync, whoever took the name.
+  for (final (what, name) in [
+    ('its twin was renamed to its name', kAMp4),
+    ('both were renamed to one name', "it's c.mp4"),
+  ]) {
+    test('a download is refused when $what on Drive', () async {
+      final (c, centre) = await _app();
+      _twin('d1');
+      _twin('d2');
+      fx.db.execute(
+        "UPDATE files SET name = 'b.mp4', rel_path = 'P1/b.mp4' "
+        "WHERE id = 'd2'",
+      );
+      for (final id in ['d1', 'd2']) {
+        fx.drive.items[id]!.name = name;
+      }
+      final t = await download(c, centre, 'd1');
+      expect((t.state, t.error), (TaskState.failed, sharedPathMessage));
+    });
+  }
+
+  test('only a file rclone could mistake for it is a namesake', () async {
+    Future<bool> ask() => fx.api.hasNamesake(
+      'd1',
+      folderId: 'p1',
+      leaf: "it's x\uFF0Fy.mp4",
+      trashed: false,
+    );
+    fx.drive.maxPageSize = 1;
+    fx.drive.items
+      ..['d1'] = FakeItem(name: "it's x/y.mp4", parents: ['p1'])
+      ..['d2'] = FakeItem(name: "IT'S x/y.mp4", parents: ['p1'])
+      ..['d3'] = FakeItem(name: "it's x/y.mp4", parents: ['p2'])
+      ..['d4'] = FakeItem(name: "it's x/y.mp4", parents: ['p1'], trashed: true);
+    expect(await ask(), isFalse);
+    expect(
+      fx.drive.log.last.url.queryParameters['q'],
+      "'p1' in parents and trashed = false "
+      "and mimeType != '$kFolderMime' and name = 'it\\'s x/y.mp4'",
+    );
+    fx.drive.items['d4']!.trashed = false;
+    expect(await ask(), isTrue);
+  });
 
   test('a download follows a file moved and trashed on Drive', () async {
     final (c, centre) = await _app();

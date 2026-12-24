@@ -144,6 +144,8 @@ class FakeDrive {
           if (item.parents.any((p) => query.contains("'$p' in parents")))
             {
               'id': id,
+              'name': item.name,
+              'mimeType': item.mimeType,
               'trashed': _inTrash(id),
               'explicitlyTrashed': item.trashed,
             },

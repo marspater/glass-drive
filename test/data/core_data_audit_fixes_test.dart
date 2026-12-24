@@ -27,6 +27,15 @@ class _ClosingClient extends http.BaseClient {
   }
 }
 
+/// On a volume that has stopped answering.
+class _StalledFile implements File {
+  @override
+  Future<bool> exists() => Completer<bool>().future;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   test('classifyMediaHeader handles 64-bit extended box overflow safely', () {
     final buf = Uint8List(48);
@@ -77,6 +86,34 @@ void main() {
       rcloneConfPath: '/nonexistent/rclone.conf',
     );
     owned.close();
+  });
+
+  testWidgets('a stalled rclone.conf fails the Drive call, to be retried', (
+    tester,
+  ) async {
+    final client = MockClient((_) async => fail('no token to send'));
+    final api = DriveApiClient(
+      tokens: GoogleTokenManager(
+        rcloneConfPath: '/stalled/rclone.conf',
+        httpClient: client,
+      ),
+      gate: DriveRateGate(),
+      client: client,
+    );
+    Object? error;
+    IOOverrides.runZoned(
+      () => unawaited(
+        api.get('file1').then((_) {}, onError: (Object e) => error = e),
+      ),
+      createFile: (_) => _StalledFile(),
+    );
+    await tester.pump(const Duration(seconds: 21)); // the first try
+    await tester.pump(const Duration(seconds: 1)); // its retry delay
+    await tester.pump(const Duration(seconds: 21)); // the second
+    expect(
+      error,
+      isA<DriveWriteError>().having((e) => e.retryable, 'retryable', isTrue),
+    );
   });
 
   test('DriveApiClient rejects cyclic nextPageToken on permissions', () async {

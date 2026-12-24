@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
+import '../core/platform/path_utils.dart' show rcloneSanitizeName;
 import 'drive_rate_gate.dart';
 import 'drive_sync_isolate.dart' show isMacSidecar;
 import 'operation_journal.dart';
@@ -429,6 +430,49 @@ class DriveApiClient implements DriveItemProbe {
       }
       page = result['nextPageToken'] as String?;
       pageSize = _sidecarPageSize;
+    } while (page != null && page.isNotEmpty);
+    return false;
+  }
+
+  /// Whether a file other than [fileId] in [folderId] has rclone's path name
+  /// [leaf], in the Trash or out of it as [trashed] says. Fails closed (true)
+  /// on an incomplete listing.
+  Future<bool> hasNamesake(
+    String fileId, {
+    required String folderId,
+    required String leaf,
+    required bool trashed,
+  }) async {
+    String quoted(String s) =>
+        "'${s.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'";
+    // As rclone looks a path up: `\uFF0F` in it stands for a `/` on Drive.
+    final name = leaf.replaceAll('\uFF0F', '/');
+    String? page;
+    do {
+      final result = await _send(
+        'GET',
+        'files',
+        query: {
+          'q':
+              '${quoted(folderId)} in parents and trashed = $trashed '
+              "and mimeType != '$_folderMime' and name = ${quoted(name)}",
+          'fields': 'nextPageToken,incompleteSearch,files(id,name)',
+          'pageSize': '100',
+          'spaces': 'drive',
+          'includeItemsFromAllDrives': 'true',
+          'pageToken': ?page,
+        },
+      );
+      final files = result['files'];
+      if (result['incompleteSearch'] == true || files is! List) return true;
+      // `name =` ignores case; rclone then compares exactly.
+      for (final f in files) {
+        if (f case {'id': final String id, 'name': final String name}
+            when id != fileId && rcloneSanitizeName(name) == leaf) {
+          return true;
+        }
+      }
+      page = result['nextPageToken'] as String?;
     } while (page != null && page.isNotEmpty);
     return false;
   }
