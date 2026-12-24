@@ -575,7 +575,7 @@ void main() {
         (tester) async {
           final env = await pumpGlassDrive(tester);
 
-          // Watched dot & frosted subfolder video count pills.
+          // Watched dot & frosted subfolder item count pills.
           expect(
             find.byKey(const Key('video_watched_dot_vid_root_4k')),
             findsOneWidget,
@@ -584,7 +584,7 @@ void main() {
             find.byKey(const Key('video_watched_dot_vid_root_portrait')),
             findsNothing,
           );
-          expect(find.text('2 videos'), findsOneWidget);
+          expect(find.text('2 items'), findsOneWidget);
 
           // Window dragging from sidebar header & toolbar.
           await tester.drag(

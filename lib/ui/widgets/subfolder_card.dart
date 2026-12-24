@@ -143,7 +143,7 @@ Future<void> showFolderContextMenu(
 
 /// Pure GPU-accelerated Flutter subfolder mosaic card (2x2 thumbnail preview).
 ///
-/// Elevated with subtle hover micro-zoom, frosted video count pill, crisp
+/// Elevated with subtle hover micro-zoom, frosted item count pill, crisp
 /// concentric borders, specular top rim, native macOS NSMenu right-click
 /// context menu, and VoiceOver / keyboard-only navigation — never mounts an
 /// AppKitView.
@@ -312,7 +312,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
     final scale = reduced ? 1.0 : (_pressed ? 0.985 : (_hovered ? 1.018 : 1.0));
     final liftY = reduced ? 0.0 : (_pressed ? 0.0 : (_hovered ? -2.0 : 0.0));
     final countLabel =
-        '${formatIntWithCommas(widget.folder.videoCount)} ${widget.folder.videoCount == 1 ? 'video' : 'videos'}';
+        '${formatIntWithCommas(widget.folder.videoCount)} ${widget.folder.videoCount == 1 ? 'item' : 'items'}';
 
     final isHighlighted = widget.selected;
     final focusRing =
@@ -416,6 +416,22 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                         : palette.cardSurface,
                     shape: RoundedSuperellipseBorder(
                       borderRadius: BorderRadius.circular(GlassRadii.card),
+                    ),
+                    shadows: isHighlighted
+                        ? GlassElevation.cardSelected(
+                            palette.accent,
+                            palette.cardShadow,
+                          )
+                        : GlassElevation.card(
+                            palette.cardShadow,
+                            lifted: _hovered,
+                          ),
+                  ),
+                  // Painted over the content: a border in [decoration] would
+                  // become padding and shift it.
+                  foregroundDecoration: ShapeDecoration(
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: BorderRadius.circular(GlassRadii.card),
                       side: BorderSide(
                         color: isHighlighted
                             ? palette.accent
@@ -431,15 +447,6 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                   : GlassEnvironment.hairlineOf(context)),
                       ),
                     ),
-                    shadows: isHighlighted
-                        ? GlassElevation.cardSelected(
-                            palette.accent,
-                            palette.cardShadow,
-                          )
-                        : GlassElevation.card(
-                            palette.cardShadow,
-                            lifted: _hovered,
-                          ),
                   ),
                   child: ExcludeSemantics(
                     child: CustomPaint(
@@ -458,10 +465,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                             )
                           : null,
                       child: ClipRSuperellipse(
-                        borderRadius: BorderRadius.circular(
-                          GlassRadii.card -
-                              GlassEnvironment.hairlineOf(context),
-                        ),
+                        borderRadius: BorderRadius.circular(GlassRadii.card),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
@@ -492,7 +496,7 @@ class _SubfolderMosaicCardState extends State<SubfolderMosaicCard> {
                                             palette: palette,
                                           ),
                                   ),
-                                  // Frosted video count pill overlaid bottom-right.
+                                  // Frosted item count pill overlaid bottom-right.
                                   Positioned(
                                     right: GlassSpace.sm,
                                     bottom: GlassSpace.sm,

@@ -181,6 +181,7 @@ class _AnalyticsViewState extends State<AnalyticsView> {
     final textScaler = MediaQuery.textScalerOf(context);
     final data = widget.data;
     final showRefresh = widget.isRefreshing && data != null;
+    final retry = widget.isRefreshing ? null : widget.onRefresh;
 
     return GlassOverlayScrollbar(
       controller: _scrollController,
@@ -222,9 +223,23 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                       palette,
                       GlassEnvironment.hairlineOf(context),
                     )
+                  else if (data == null && widget.loadFailed)
+                    GlassLoadFailure(
+                      message: 'Could not load storage analytics',
+                      onRetry: retry,
+                    )
                   else if (data == null)
                     _buildEmpty(palette)
                   else ...<Widget>[
+                    if (widget.loadFailed) ...<Widget>[
+                      GlassLoadFailure(
+                        compact: true,
+                        message:
+                            'Could not refresh. These are earlier figures.',
+                        onRetry: retry,
+                      ),
+                      const SizedBox(height: GlassSpace.md),
+                    ],
                     _buildQuotaSummaryCard(palette, data),
                     const SizedBox(height: GlassSpace.md),
                     _buildCategoryBreakdownCard(palette, data, reduced),
@@ -647,7 +662,11 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                         style: GlassText.callout(color: palette.textTertiary),
                       ),
                     )
-                  : CustomPaint(
+                  : _ChartValueAxis(
+                      topPad: _MonthlyBarChartPainter.topPad,
+                      // The bars stand on zero, not on the smallest month.
+                      min: 0,
+                      max: points.fold(0, (m, p) => math.max(m, p.bytes)),
                       painter: _MonthlyBarChartPainter(
                         points: points,
                         hairline: GlassEnvironment.hairlineOf(context),
@@ -705,7 +724,16 @@ class _AnalyticsViewState extends State<AnalyticsView> {
                         style: GlassText.callout(color: palette.textTertiary),
                       ),
                     )
-                  : CustomPaint(
+                  : _ChartValueAxis(
+                      topPad: _SnapshotTrendPainter.topPad,
+                      min: points.fold(
+                        points.first.totalBytes,
+                        (m, p) => math.min(m, p.totalBytes),
+                      ),
+                      max: points.fold(
+                        points.first.totalBytes,
+                        (m, p) => math.max(m, p.totalBytes),
+                      ),
                       painter: _SnapshotTrendPainter(
                         points: points,
                         hairline: GlassEnvironment.hairlineOf(context),
@@ -1047,6 +1075,66 @@ class _CategoryStackedBarPainter extends CustomPainter {
       old.reveal != reveal;
 }
 
+/// Height under a chart's baseline, for the date labels.
+double _chartBottomAxis(TextScaler textScaler) =>
+    math.max(22.0, textScaler.scale(GlassType.micro) + GlassSpace.md);
+
+/// A chart with the values of its top and bottom gridlines beside it; one
+/// value, level with the line, when the two are equal.
+class _ChartValueAxis extends StatelessWidget {
+  const _ChartValueAxis({
+    required this.painter,
+    required this.topPad,
+    required this.min,
+    required this.max,
+  });
+
+  final CustomPainter painter;
+  final double topPad;
+  final int min;
+  final int max;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = GlassText.micro(
+      color: DriveGlassPalette.of(context).textTertiary,
+      tabular: true,
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Expanded(child: CustomPaint(painter: painter)),
+        const SizedBox(width: GlassSpace.xsPlus),
+        Padding(
+          padding: EdgeInsets.only(
+            top: topPad,
+            bottom: _chartBottomAxis(MediaQuery.textScalerOf(context)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisAlignment: min == max
+                ? MainAxisAlignment.center
+                : MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Text(
+                formatBytes(max),
+                semanticsLabel: 'Maximum ${formatBytes(max)}',
+                style: style,
+              ),
+              if (min != max)
+                Text(
+                  formatBytes(min),
+                  semanticsLabel: 'Minimum ${formatBytes(min)}',
+                  style: style,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _MonthlyBarChartPainter extends CustomPainter {
   const _MonthlyBarChartPainter({
     required this.points,
@@ -1056,6 +1144,8 @@ class _MonthlyBarChartPainter extends CustomPainter {
     required this.labelColor,
     required this.textScaler,
   });
+
+  static const double topPad = GlassSpace.sm;
 
   final List<AnalyticsMonthlyPoint> points;
 
@@ -1069,11 +1159,7 @@ class _MonthlyBarChartPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || points.isEmpty) return;
-    final bottomAxis = math.max(
-      22.0,
-      textScaler.scale(GlassType.micro) + GlassSpace.md,
-    );
-    const topPad = GlassSpace.sm;
+    final bottomAxis = _chartBottomAxis(textScaler);
     final chartHeight = math.max(10.0, size.height - bottomAxis - topPad);
     final maxBytes = points.fold<int>(0, (m, p) => math.max(m, p.bytes));
     final safeMax = maxBytes > 0 ? maxBytes : 1;
@@ -1146,6 +1232,8 @@ class _SnapshotTrendPainter extends CustomPainter {
     required this.textScaler,
   });
 
+  static const double topPad = GlassSpace.smPlus;
+
   final List<DailySnapshotPoint> points;
 
   /// One physical pixel, from the environment.
@@ -1158,11 +1246,7 @@ class _SnapshotTrendPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || points.isEmpty) return;
-    final bottomAxis = math.max(
-      22.0,
-      textScaler.scale(GlassType.micro) + GlassSpace.md,
-    );
-    const topPad = GlassSpace.smPlus;
+    final bottomAxis = _chartBottomAxis(textScaler);
     final chartHeight = math.max(10.0, size.height - bottomAxis - topPad);
     final minVal = points.fold<int>(
       points.first.totalBytes,

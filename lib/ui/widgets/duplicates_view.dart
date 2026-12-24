@@ -549,6 +549,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     final pending = _pendingConfirmItems;
     final showProgress =
         widget.isRescanning || widget.trashProgress != null || _trashing;
+    final failedEmpty =
+        widget.loadFailed && !widget.isLoading && widget.groups.isEmpty;
+    final retry = widget.isRescanning ? null : widget.onRescan;
 
     return Stack(
       children: <Widget>[
@@ -580,10 +583,21 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                         child: _buildProgressStrip(palette, showProgress),
                       ),
                       const SizedBox(height: GlassSpace.md),
-                      _buildReclaimableBanner(palette, groups),
-                      const SizedBox(height: GlassSpace.md),
-                      _buildFilterRow(palette),
-                      const SizedBox(height: GlassSpace.lg),
+                      // Totals of a scan that failed would read as "none".
+                      if (!failedEmpty) ...<Widget>[
+                        if (widget.loadFailed) ...<Widget>[
+                          GlassLoadFailure(
+                            compact: true,
+                            message: 'Could not refresh. These are the results of an earlier scan.',
+                            onRetry: retry,
+                          ),
+                          const SizedBox(height: GlassSpace.md),
+                        ],
+                        _buildReclaimableBanner(palette, groups),
+                        const SizedBox(height: GlassSpace.md),
+                        _buildFilterRow(palette),
+                        const SizedBox(height: GlassSpace.lg),
+                      ],
                     ],
                   ),
                 ),
@@ -598,6 +612,14 @@ class _DuplicatesViewState extends State<DuplicatesView> {
                   ),
                   sliver: SliverToBoxAdapter(
                     child: _buildLoadingSkeleton(palette),
+                  ),
+                )
+              else if (failedEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: GlassLoadFailure(
+                    message: 'Could not scan for duplicates',
+                    onRetry: retry,
                   ),
                 )
               else if (groups.isEmpty)
