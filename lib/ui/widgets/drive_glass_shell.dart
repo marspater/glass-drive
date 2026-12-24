@@ -256,6 +256,12 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
 
   /// Enter Full Screen becomes Exit Full Screen, and the check state of the
   /// arrangements follows the window, so the menu is rebuilt when it moves.
+  /// Why files dropped now would be refused, or null.
+  String? get _dropRefusal {
+    final app = widget.controller.app;
+    return app.uploads == null ? null : app.uploadRefusal;
+  }
+
   final GlobalKey _hudKey = GlobalKey();
   final ValueNotifier<double> _hudHeight = ValueNotifier<double>(0);
 
@@ -2307,7 +2313,10 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                     ).base,
                                                 child:
                                                     hovering > 0 ||
-                                                        _dropHighlightVisible
+                                                        // A refused drop is answered by its toast.
+                                                        (_dropHighlightVisible &&
+                                                            _dropRefusal ==
+                                                                null)
                                                     ? _DropTargetHighlightOverlay(
                                                         key: const Key(
                                                           'drop_target_overlay',
@@ -2316,15 +2325,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
                                                             ? hovering
                                                             : _droppedFileCount,
                                                         hovering: hovering > 0,
-                                                        refusal:
-                                                            controller
-                                                                    .app
-                                                                    .uploads ==
-                                                                null
-                                                            ? null
-                                                            : controller
-                                                                  .app
-                                                                  .uploadRefusal,
+                                                        refusal: _dropRefusal,
                                                         destinationLabel:
                                                             currentLocationName,
                                                         topChromeHeight:
