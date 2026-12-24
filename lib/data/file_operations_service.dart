@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../core/logging/app_logger.dart';
+import '../core/platform/path_utils.dart';
 import '../core/platform/rclone_rc_client.dart';
 import '../core/tasks/task_models.dart';
 import 'drive_api_client.dart';
@@ -12,7 +13,7 @@ import 'index_writer.dart';
 import 'library_database.dart' show withSqliteBusyRetry;
 import 'operation_journal.dart';
 import 'task_centre.dart';
-import 'transfer_runner.dart' show freeName;
+import 'transfer_runner.dart' show DownloadSource, freeName;
 
 const _notRestored =
     'An item moved to Trash for a replace could not be restored. '
@@ -237,7 +238,7 @@ class FileOpException implements Exception {
 
 /// The `op` task runner. It exists before the service so it can be handed to
 /// [TaskCentre]'s constructor; the service binds itself to it.
-class FileOpRunner implements TaskRunner {
+class FileOpRunner implements StopAwaited {
   FileOperationsService? _service;
 
   @override
@@ -246,7 +247,8 @@ class FileOpRunner implements TaskRunner {
   @override
   Future<void> run(TaskRecord t, TaskContext ctx) => _service!._run(t, ctx);
 
-  /// The run stops after the Drive call in flight (30 s timeout at most).
+  /// The run stops after the Drive call in flight. [StopAwaited]: settled any
+  /// earlier, a trash still on its way would never be put back.
   @override
   Future<void> cancel(TaskRecord t) async {}
 
@@ -267,14 +269,14 @@ typedef _Item = ({
 typedef _Intent = ({OpKind kind, String id, Map<String, Object?> after});
 
 /// A dialog's plan: the intents, how many items it placed, the New Folders it
-/// merged into that Drive did not have yet with the conflict each came from,
-/// and every answer given, so a re-plan asks nothing twice.
+/// merged into that Drive did not have yet, every answer given and the up-front review, so a re-plan asks nothing twice.
 typedef _Placed = ({
   List<_Intent> intents,
   int applied,
   Set<String> unmadeTargets,
-  Map<String, String> unmadeIds,
   Map<String, ConflictResolution> answers,
+  ConflictBatchResolution? batch,
+  Map<String, ConflictResolution> reviewed,
 });
 
 /// `earlier` holds the batches of the same user action committed before
@@ -469,6 +471,110 @@ class FileOperationsService extends ChangeNotifier {
     );
   }
 
+  /// Where file [id] is and whether another file shares that place: a
+  /// download, which names its source by path, could then fetch either.
+  /// Null if it is not in My Drive.
+  Future<DownloadSource?> placeOf(String id) async {
+    final here = await _placeNow(id);
+    if (here == null) return null;
+    final (:name, :relPath, :trashed, :folderId) = here;
+    if (folderId != null && await _hasNamesake(id, folderId, name, trashed)) {
+      return (
+        name: name,
+        relPath: relPath,
+        trashed: trashed,
+        folderId: folderId,
+        shared: true,
+      );
+    }
+    // Two folders can share a path too; only the index knows those.
+    var shared = false;
+    for (final r in _db.select(
+      'SELECT id FROM files WHERE rel_path = ? AND trashed = ? '
+      'AND in_my_drive = 1 AND id != ?',
+      [relPath, trashed ? 1 : 0, id],
+    )) {
+      final other = await _placeNow(r['id'] as String);
+      if (other?.relPath == relPath && other?.trashed == trashed) {
+        shared = true;
+        break;
+      }
+    }
+    return (
+      name: name,
+      relPath: relPath,
+      trashed: trashed,
+      folderId: folderId,
+      shared: shared,
+    );
+  }
+
+  /// Asks Drive, as a file that took this name since the last sync is not in
+  /// the index under it. False when Drive cannot say.
+  Future<bool> _hasNamesake(
+    String id,
+    String folderId,
+    String name,
+    bool trashed,
+  ) async {
+    try {
+      return await _drive.hasNamesake(
+        id,
+        folderId: folderId,
+        leaf: rcloneSanitizeName(name),
+        trashed: trashed,
+      );
+    } on DriveWriteError catch (e) {
+      AppLogger.instance.warn(
+        'FileOperationsService',
+        'Could not ask Drive who shares the name of $id; using the index',
+        e,
+      );
+      return false;
+    }
+  }
+
+  /// Asks Drive, so a change made elsewhere counts before the next sync. The
+  /// index answers, without a folderId, when Drive cannot, or for a folder not
+  /// synced yet.
+  Future<({String name, String relPath, bool trashed, String? folderId})?>
+  _placeNow(String id) async {
+    await Future.wait(_unsettled({id})); // our own rename, on its way
+    try {
+      final live = await _drive.get(id);
+      if (live == null) return null;
+      final folderId = live.parents.firstOrNull;
+      final folder = _mountPath(folderId);
+      if (folder != null) {
+        final name = rcloneSanitizeName(live.name);
+        return (
+          name: live.name,
+          relPath: folder.isEmpty ? name : '$folder/$name',
+          trashed: live.trashed,
+          folderId: folderId,
+        );
+      }
+    } on DriveWriteError catch (e) {
+      AppLogger.instance.warn(
+        'FileOperationsService',
+        'Could not ask Drive where $id is; using the index',
+        e,
+      );
+    }
+    final r = _db.select(
+      'SELECT name, rel_path, trashed FROM files '
+      'WHERE id = ? AND in_my_drive = 1 AND rel_path IS NOT NULL',
+      [id],
+    ).firstOrNull;
+    if (r == null) return null;
+    return (
+      name: r['name'] as String,
+      relPath: r['rel_path'] as String,
+      trashed: r['trashed'] == 1,
+      folderId: null,
+    );
+  }
+
   Future<OpResult> move(
     List<String> ids,
     String destFolderId, {
@@ -562,7 +668,7 @@ class FileOperationsService extends ChangeNotifier {
         final plan = await _replan(
           placed,
           // [names] gained the names the first pass placed: plan afresh.
-          (answers) => _place(
+          (previous) => _place(
             moving,
             destFolderId,
             _names(destFolderId),
@@ -570,7 +676,7 @@ class FileOperationsService extends ChangeNotifier {
             placeAs,
             onBatchConflict: onBatchConflict,
             remainingQuotaBytes: remainingQuotaBytes,
-            answers: answers,
+            previous: previous,
           ),
         );
         if (plan == null) return _cancelled(items.length);
@@ -720,6 +826,7 @@ class FileOperationsService extends ChangeNotifier {
           placed.intents,
           applied: placed.applied,
           joins: firstResult?.batchId,
+          requireFolder: destFolderId,
           newIds: [
             for (final i in placed.intents)
               if (i.kind == OpKind.copy) i.after['newId']! as String,
@@ -756,6 +863,7 @@ class FileOperationsService extends ChangeNotifier {
       intents,
       applied: applied,
       skipped: items.length - applied,
+      requireFolder: destFolderId,
       newIds: [
         for (final i in intents)
           if (i.kind == OpKind.copy) i.after['newId']! as String,
@@ -1161,7 +1269,7 @@ class FileOperationsService extends ChangeNotifier {
         final plan = await _replan(
           placed,
           // [names] gained the names planned so far: plan afresh.
-          (answers) => _place(
+          (previous) => _place(
             conflicting,
             dest,
             _names(dest),
@@ -1169,7 +1277,7 @@ class FileOperationsService extends ChangeNotifier {
             placeAs,
             onBatchConflict: onBatchConflict,
             remainingQuotaBytes: remainingQuotaBytes,
-            answers: answers,
+            previous: previous,
           ),
         );
         if (plan == null || plan.intents.isEmpty) {
@@ -1181,6 +1289,7 @@ class FileOperationsService extends ChangeNotifier {
           applied: plan.applied,
           joins: firstResult?.batchId,
           requireCreated: plan.unmadeTargets,
+          requireFolder: dest,
         );
         final totalApplied = (firstResult?.applied ?? 0) + secondResult.applied;
         return OpResult(
@@ -1207,20 +1316,19 @@ class FileOperationsService extends ChangeNotifier {
     List<_Intent> Function(_Item item, String name) placeAs, {
     BatchConflictResolver? onBatchConflict,
     int? remainingQuotaBytes,
-    Map<String, ConflictResolution> answers = const {},
+    _Placed? previous,
   }) async {
     final resolve = onConflict ?? _resolver;
     ConflictResolution? forAllFile;
     ConflictResolution? forAllFolder;
     final intents = <_Intent>[];
     final unmadeTargets = <String>{};
-    final unmadeIds = <String, String>{};
-    final answersOut = <String, ConflictResolution>{...answers};
+    final answersOut = <String, ConflictResolution>{...?previous?.answers};
     var applied = 0;
 
-    ConflictBatchResolution? batch;
-    final batchMap = <String, ConflictResolution>{};
-    if (onBatchConflict != null && answers.isEmpty) {
+    var batch = previous?.batch;
+    final batchMap = <String, ConflictResolution>{...?previous?.reviewed};
+    if (onBatchConflict != null && previous == null) {
       final conflicts = <NameConflict>[];
       final previewTaken = Map<String, String>.from(names);
       final previewNames = <String, Map<String, String>>{};
@@ -1388,15 +1496,11 @@ class FileOperationsService extends ChangeNotifier {
             final existingItem = _find(existing);
             if (item.isFolder && (existingItem?.isFolder ?? false)) {
               if (_unmade(existing)) unmadeTargets.add(existing);
-              if (_settling(existing) || _find(existing) == null) {
-                unmadeIds[existing] = _conflictId(dest, item, existing);
-              }
               final merged = await _mergeFolder(
                 srcFolderId: item.id,
                 destFolderId: existing,
                 namesIn: mergedNames,
                 unmadeInto: unmadeTargets,
-                unmadeIds: unmadeIds,
                 onConflict: asked,
                 batch: batch,
                 forAllFile: () => forAllFile,
@@ -1423,8 +1527,9 @@ class FileOperationsService extends ChangeNotifier {
       intents: intents,
       applied: applied,
       unmadeTargets: unmadeTargets,
-      unmadeIds: unmadeIds,
       answers: answersOut,
+      batch: batch,
+      reviewed: batchMap,
     );
   }
 
@@ -1468,24 +1573,15 @@ class FileOperationsService extends ChangeNotifier {
   };
 
   /// Plans again after the wait, without asking anything twice: a folder the
-  /// chosen merge was to enter, which Drive refused meanwhile, is placed
-  /// beside instead of entered.
+  /// chosen merge was to enter, which Drive refused or a sync removed or
+  /// trashed meanwhile, is placed beside instead of entered. Conflict ids name the rival, so no answer
+  /// about the refused folder applies to the new plan.
   Future<_Placed?> _replan(
     _Placed placed,
-    Future<_Placed?> Function(Map<String, ConflictResolution> answers) place,
-  ) async {
-    final gone = _foldersWithin(placed)
-        .where((folder) => _find(folder) == null)
-        .toSet();
-    final answers = <String, ConflictResolution>{...placed.answers};
-    for (final folder in gone) {
-      final id = placed.unmadeIds[folder];
-      if (id != null) {
-        answers[id] = const ConflictResolution(action: ConflictAction.keepBoth);
-      }
-    }
-    if (answers.length == placed.answers.length) return Future.value(placed);
-    return place(answers);
+    Future<_Placed?> Function(_Placed previous) place,
+  ) {
+    final changed = _foldersWithin(placed).any((f) => !_folderAvailable(f));
+    return changed ? place(placed) : Future.value(placed);
   }
 
   List<_Item> _childrenOf(String folderId) => [
@@ -1561,7 +1657,6 @@ class FileOperationsService extends ChangeNotifier {
     required String destFolderId,
     required Map<String, Map<String, String>> namesIn,
     required Set<String> unmadeInto,
-    required Map<String, String> unmadeIds,
     required ConflictResolver onConflict,
     required ConflictBatchResolution? batch,
     required ConflictResolution? Function() forAllFile,
@@ -1659,15 +1754,11 @@ class FileOperationsService extends ChangeNotifier {
           ));
         case ConflictAction.merge when bothFolders:
           if (_unmade(existingId)) unmadeInto.add(existingId);
-          if (_settling(existingId) || _find(existingId) == null) {
-            unmadeIds[existingId] = id;
-          }
           final sub = await _mergeFolder(
             srcFolderId: child.id,
             destFolderId: existingId,
             namesIn: namesIn,
             unmadeInto: unmadeInto,
-            unmadeIds: unmadeIds,
             onConflict: onConflict,
             batch: batch,
             forAllFile: forAllFile,

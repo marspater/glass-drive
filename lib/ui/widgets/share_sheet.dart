@@ -364,6 +364,7 @@ class _ShareSheetState extends State<ShareSheet> {
                         child: TextField(
                           key: const Key('share_email_field'),
                           controller: _email,
+                          autofocus: true,
                           onChanged: (_) => setState(() {}),
                           onSubmitted: (_) => _add(),
                           cursorColor: palette.accent,

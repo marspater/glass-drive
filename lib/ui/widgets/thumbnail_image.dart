@@ -127,7 +127,10 @@ class ThumbnailImage extends StatefulWidget {
 }
 
 class _ThumbnailImageState extends State<ThumbnailImage> {
-  void _onLanded() => setState(() {});
+  /// A picture has been shown: a new decode size must not fade it out.
+  bool _shown = false;
+
+  void _onLanded() => setState(() => _shown = false);
 
   void _listen(String id) =>
       ThumbnailImage._landedListeners.putIfAbsent(id, () => {}).add(_onLanded);
@@ -149,6 +152,7 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
   void didUpdateWidget(ThumbnailImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.videoId != widget.videoId) {
+      _shown = false;
       _unlisten(oldWidget.videoId);
       _listen(widget.videoId);
     }
@@ -169,7 +173,8 @@ class _ThumbnailImageState extends State<ThumbnailImage> {
   ) {
     final overlay = widget.loadedOverlay;
     if (wasSynchronouslyLoaded && overlay == null) return child;
-    final loaded = wasSynchronouslyLoaded || frame != null;
+    final loaded = wasSynchronouslyLoaded || frame != null || _shown;
+    if (loaded) _shown = true;
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[

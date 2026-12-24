@@ -6,6 +6,7 @@ import 'package:drive_glass/ui/state/gallery_controller.dart';
 import 'package:drive_glass/ui/theme/drive_glass_theme.dart';
 import 'package:drive_glass/ui/widgets/conflict_dialog.dart';
 import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
+import 'package:drive_glass/ui/widgets/glass_controls.dart';
 import 'package:drive_glass/ui/widgets/move_to_sheet.dart';
 import 'package:drive_glass/ui/widgets/rubber_band.dart';
 import 'package:drive_glass/ui/widgets/video_card.dart';
@@ -247,11 +248,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<DropdownButton<String>>(
-            find.descendant(
-              of: find.byKey(const Key('settings_remote_dropdown')),
-              matching: find.byType(DropdownButton<String>),
-            ),
+          .widget<GlassDropdown<String>>(
+            find.byKey(const Key('settings_remote_dropdown')),
           )
           .onChanged,
       isNotNull,
@@ -377,9 +375,9 @@ void main() {
     testWidgets('a capped preview panel reverses from its visible width', (
       tester,
     ) async {
-      // Just above the auto-collapse width: the sidebar still docks and the
-      // window is narrow enough to cap the preview.
-      await pumpShell(tester, size: const Size(1040, 800));
+      // The smallest window with the largest cards caps the preview.
+      await pumpShell(tester, size: const Size(843, 800));
+      c.setCardMinWidth(360);
       c.setPreviewPanelOpen(true);
       c.setPreviewPanelWidth(GalleryController.maxPreviewPanelWidth);
       await tester.pumpAndSettle();

@@ -99,6 +99,7 @@ void main() {
       for (final label in <String>[
         'Zoom',
         'Fill',
+        'Return to Previous Size',
         'Tile Window to Left of Screen',
         'Tile Window to Right of Screen',
         'Enter Full Screen',
@@ -115,11 +116,13 @@ void main() {
       );
 
       menuItem(tester, 'Fill')?.onSelected?.call();
+      menuItem(tester, 'Return to Previous Size')?.onSelected?.call();
       menuItem(tester, 'Tile Window to Left of Screen')?.onSelected?.call();
       menuItem(tester, 'Enter Full Screen')?.onSelected?.call();
       await tester.pumpAndSettle();
       expect(host.windowCommands, <String>[
         'arrange:fill',
+        'restore',
         'arrange:tileLeft',
         'fullScreen',
       ]);
@@ -178,6 +181,31 @@ void main() {
       await tester.tapAt(target);
       await tester.pumpAndSettle();
       expect(host.windowCommands, contains('titlebarDoubleClick'));
+    },
+  );
+
+  testWidgets(
+    'double-clicking the preview panel title asks for the title bar action',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      await pumpShell(tester);
+      c.togglePreviewPanel();
+      await tester.pumpAndSettle();
+      for (final part in [
+        find.text('Preview & Organize'),
+        find.byIcon(Icons.info_outline_rounded),
+      ]) {
+        host.windowCommands.clear();
+        final target = tester.getCenter(part);
+        await tester.tapAt(target);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(target);
+        await tester.pumpAndSettle();
+        expect(host.windowCommands, <String>['titlebarDoubleClick']);
+      }
+      await tester.tap(find.byKey(const Key('preview_panel_close_button')));
+      await tester.pumpAndSettle();
+      expect(c.previewPanelOpen, isFalse);
     },
   );
 

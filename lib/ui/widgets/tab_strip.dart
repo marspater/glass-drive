@@ -58,6 +58,24 @@ class _TabStripState extends State<TabStrip> {
   /// from this, not from positions the first one already changed.
   List<String>? _liveOrder;
 
+  bool _overTabs = false;
+  bool _windowMovable = true;
+
+  /// The tabs lie in the title bar, where macOS drags the window along with
+  /// the pointer: the pointer then never leaves the tab it holds. So the
+  /// window stays put while the pointer is on tabs that can change places.
+  void _syncWindowMovable({bool closing = false}) {
+    final movable = closing || !_overTabs || tabs.length < 2;
+    if (movable == _windowMovable) return;
+    _windowMovable = movable;
+    unawaited(hostBridge.setWindowMovable(movable));
+  }
+
+  void _setOverTabs(bool over) {
+    _overTabs = over;
+    _syncWindowMovable();
+  }
+
   void _moveDraggedOver(String draggedId, String targetId) {
     final order = _liveOrder ??= <String>[for (final tab in tabs) tab.id];
     final from = order.indexOf(draggedId);
@@ -71,6 +89,7 @@ class _TabStripState extends State<TabStrip> {
   void didUpdateWidget(covariant TabStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
     _liveOrder = null;
+    _syncWindowMovable();
     final ids = widget.tabs.map((tab) => tab.id).toSet();
     for (final id in _tabFocusNodes.keys.toList()) {
       if (!ids.contains(id)) _tabFocusNodes.remove(id)?.dispose();
@@ -79,6 +98,7 @@ class _TabStripState extends State<TabStrip> {
 
   @override
   void dispose() {
+    _syncWindowMovable(closing: true);
     for (final node in _tabFocusNodes.values) {
       node.dispose();
     }
@@ -169,119 +189,148 @@ class _TabStripState extends State<TabStrip> {
             key: const Key('tab_strip_drag_region'),
             behavior: HitTestBehavior.translucent,
             onPanStart: (_) => unawaited(hostBridge.performWindowDrag()),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: TabStrip.height),
-              child: Padding(
-                // A tab is a slice of the bar: full height, with a small
-                // horizontal inset so its corner nests into the bar's corner.
-                padding: const EdgeInsets.fromLTRB(
-                  GlassControl.tabInset,
-                  GlassControl.tabInsetVertical,
-                  GlassControl.tabInset,
-                  GlassControl.tabInsetVertical,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            for (var i = 0; i < tabs.length; i++) ...<Widget>[
-                              _DraggableTabPill(
-                                key: Key('tab_item_${tabs[i].id}'),
-                                focusNode: _tabFocusNodes.putIfAbsent(
-                                  tabs[i].id,
-                                  FocusNode.new,
-                                ),
-                                tab: tabs[i],
-                                index: i,
-                                totalTabs: tabs.length,
-                                isActive: i == activeTabIndex,
-                                canClose: tabs.length > 1,
-                                canReopenClosedTab: canReopenClosedTab,
-                                palette: palette,
-                                onSelect: () => onSelectTab(i),
-                                onSelectAdjacent: (delta) {
-                                  if (tabs.isEmpty) return;
-                                  final next =
-                                      (i + delta + tabs.length) % tabs.length;
-                                  _selectAndFocus(next);
-                                },
-                                onSelectBoundary: (end) {
-                                  if (tabs.isEmpty) return;
-                                  _selectAndFocus(end ? tabs.length - 1 : 0);
-                                },
-                                onDuplicate: () => onDuplicateTab(i),
-                                onMoveLeft: i > 0
-                                    ? () {
-                                        onReorderTab(i, i - 1);
-                                        onSelectTab(i - 1);
-                                      }
-                                    : null,
-                                onMoveRight: i < tabs.length - 1
-                                    ? () {
-                                        onReorderTab(i, i + 1);
-                                        onSelectTab(i + 1);
-                                      }
-                                    : null,
-                                onClose: () => onCloseTab(i),
-                                onReopenClosedTab: onReopenClosedTab,
-                                // Live, as browsers do it: the dragged tab
-                                // takes this tab's place the moment it is
-                                // dragged over it, so the strip shows where
-                                // it will land before the button is released.
-                                onDraggedOver: (draggedId) =>
-                                    _moveDraggedOver(draggedId, tabs[i].id),
-                                onSecondaryTap: (pos) =>
-                                    unawaited(_showTabContextMenu(pos, i)),
+            child: TitlebarDoubleClickRegion(
+              hostBridge: hostBridge,
+              detectorKey: const Key('tab_strip_double_click_region'),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: TabStrip.height),
+                child: Padding(
+                  // A tab is a slice of the bar: full height, with a small
+                  // horizontal inset so its corner nests into the bar's corner.
+                  padding: const EdgeInsets.fromLTRB(
+                    GlassControl.tabInset,
+                    GlassControl.tabInsetVertical,
+                    GlassControl.tabInset,
+                    GlassControl.tabInsetVertical,
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        // Only as wide as the tabs, so the empty rest of the
+                        // strip reaches the double-click region.
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          heightFactor: 1,
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: MouseRegion(
+                              onEnter: (_) => _setOverTabs(true),
+                              onExit: (_) => _setOverTabs(false),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  for (
+                                    var i = 0;
+                                    i < tabs.length;
+                                    i++
+                                  ) ...<Widget>[
+                                    _DraggableTabPill(
+                                      key: Key('tab_item_${tabs[i].id}'),
+                                      focusNode: _tabFocusNodes.putIfAbsent(
+                                        tabs[i].id,
+                                        FocusNode.new,
+                                      ),
+                                      tab: tabs[i],
+                                      index: i,
+                                      totalTabs: tabs.length,
+                                      isActive: i == activeTabIndex,
+                                      canClose: tabs.length > 1,
+                                      canReopenClosedTab: canReopenClosedTab,
+                                      palette: palette,
+                                      onSelect: () => onSelectTab(i),
+                                      onSelectAdjacent: (delta) {
+                                        if (tabs.isEmpty) return;
+                                        final next =
+                                            (i + delta + tabs.length) %
+                                            tabs.length;
+                                        _selectAndFocus(next);
+                                      },
+                                      onSelectBoundary: (end) {
+                                        if (tabs.isEmpty) return;
+                                        _selectAndFocus(
+                                          end ? tabs.length - 1 : 0,
+                                        );
+                                      },
+                                      onDuplicate: () => onDuplicateTab(i),
+                                      onMoveLeft: i > 0
+                                          ? () {
+                                              onReorderTab(i, i - 1);
+                                              onSelectTab(i - 1);
+                                            }
+                                          : null,
+                                      onMoveRight: i < tabs.length - 1
+                                          ? () {
+                                              onReorderTab(i, i + 1);
+                                              onSelectTab(i + 1);
+                                            }
+                                          : null,
+                                      onClose: () => onCloseTab(i),
+                                      onReopenClosedTab: onReopenClosedTab,
+                                      // Live, as browsers do it: the dragged tab
+                                      // takes this tab's place the moment it is
+                                      // dragged over it, so the strip shows where
+                                      // it will land before the button is released.
+                                      onDraggedOver: (draggedId) =>
+                                          _moveDraggedOver(
+                                            draggedId,
+                                            tabs[i].id,
+                                          ),
+                                      onSecondaryTap: (pos) => unawaited(
+                                        _showTabContextMenu(pos, i),
+                                      ),
+                                    ),
+                                    if (i < tabs.length - 1)
+                                      const SizedBox(
+                                        width: GlassControl.tabInset,
+                                      ),
+                                  ],
+                                ],
                               ),
-                              if (i < tabs.length - 1)
-                                const SizedBox(width: GlassControl.tabInset),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: GlassSpace.xsPlus),
-                    GlassPressable(
-                      key: const Key('tab_strip_new_tab_button'),
-                      tooltip: 'New Tab (⌘T)',
-                      semanticLabel: 'New tab',
-                      semanticHint: 'Shortcut Command T',
-                      excludeChildSemantics: true,
-                      borderRadius: GlassRadii.pill,
-                      pressScale: GlassMotion.pressScaleIcon,
-                      hoverScale: 1.1,
-                      onTap: onNewTab,
-                      builder: (context, hovered, _) => AnimatedContainer(
-                        duration: GlassEnvironment.motionOf(context).fast,
-                        width: GlassControl.minIconTarget,
-                        height: GlassControl.minIconTarget,
-                        decoration: BoxDecoration(
-                          color: hovered
-                              ? palette.controlHoverSurface
-                              : palette.controlSurface,
-                          // Round like the strip it sits in.
-                          borderRadius: BorderRadius.circular(GlassRadii.pill),
-                          border: Border.all(
-                            color: hovered
-                                ? palette.strongHairline
-                                : palette.hairlineBorder,
-                            width: GlassControl.hairlineOf(context),
+                            ),
                           ),
                         ),
-                        child: Icon(
-                          Icons.add_rounded,
-                          size: GlassControl.iconBody,
-                          color: hovered
-                              ? palette.textPrimary
-                              : palette.textSecondary,
+                      ),
+                      const SizedBox(width: GlassSpace.xsPlus),
+                      GlassPressable(
+                        key: const Key('tab_strip_new_tab_button'),
+                        tooltip: 'New Tab (⌘T)',
+                        semanticLabel: 'New tab',
+                        semanticHint: 'Shortcut Command T',
+                        excludeChildSemantics: true,
+                        borderRadius: GlassRadii.pill,
+                        pressScale: GlassMotion.pressScaleIcon,
+                        hoverScale: 1.1,
+                        onTap: onNewTab,
+                        builder: (context, hovered, _) => AnimatedContainer(
+                          duration: GlassEnvironment.motionOf(context).fast,
+                          width: GlassControl.minIconTarget,
+                          height: GlassControl.minIconTarget,
+                          decoration: BoxDecoration(
+                            color: hovered
+                                ? palette.controlHoverSurface
+                                : palette.controlSurface,
+                            // Round like the strip it sits in.
+                            borderRadius: BorderRadius.circular(
+                              GlassRadii.pill,
+                            ),
+                            border: Border.all(
+                              color: hovered
+                                  ? palette.strongHairline
+                                  : palette.hairlineBorder,
+                              width: GlassControl.hairlineOf(context),
+                            ),
+                          ),
+                          child: Icon(
+                            Icons.add_rounded,
+                            size: GlassControl.iconBody,
+                            color: hovered
+                                ? palette.textPrimary
+                                : palette.textSecondary,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

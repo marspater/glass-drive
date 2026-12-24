@@ -387,10 +387,21 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     windowDragCalls++;
   }
 
+  bool windowMovable = true;
+
+  @override
+  Future<void> setWindowMovable(bool movable) async {
+    windowMovable = movable;
+  }
+
   @override
   Future<void> setBackgroundWorkActive(bool active) async {
     backgroundWorkActive = active;
   }
+
+  @override
+  ValueListenable<int> get hoveringFileCount => hoveringFiles;
+  final ValueNotifier<int> hoveringFiles = ValueNotifier<int>(0);
 
   @override
   ValueListenable<WindowChromeState> get windowChrome => windowChromeNotifier;
@@ -415,6 +426,11 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   @override
   Future<void> zoomWindow() async {
     windowCommands.add('zoom');
+  }
+
+  @override
+  Future<void> restoreWindowSize() async {
+    windowCommands.add('restore');
   }
 
   @override
@@ -522,6 +538,7 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
     await windowActiveController.close();
     windowActiveNotifier.dispose();
     windowChromeNotifier.dispose();
+    hoveringFiles.dispose();
     accessibilityNotifier.dispose();
   }
 }
@@ -2444,9 +2461,21 @@ class FakeShareDrive implements DriveApiClient {
       <String, List<DrivePermission>>{};
   final List<String> calls = <String>[];
 
+  /// When set, [permissions] throws it.
+  Object? permissionsError;
+
+  /// When set, [permissions] waits for it before answering what it read.
+  Completer<void>? permissionsGate;
+
   @override
-  Future<List<DrivePermission>> permissions(String fileId) async =>
-      List<DrivePermission>.of(people[fileId] ?? const <DrivePermission>[]);
+  Future<List<DrivePermission>> permissions(String fileId) async {
+    if (permissionsError case final e?) throw e;
+    final read = List<DrivePermission>.of(
+      people[fileId] ?? const <DrivePermission>[],
+    );
+    await permissionsGate?.future;
+    return read;
+  }
 
   @override
   Future<String?> webViewLink(String fileId) async =>

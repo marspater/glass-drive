@@ -575,7 +575,7 @@ void main() {
         (tester) async {
           final env = await pumpGlassDrive(tester);
 
-          // Watched dot & frosted subfolder video count pills.
+          // Watched dot & frosted subfolder item count pills.
           expect(
             find.byKey(const Key('video_watched_dot_vid_root_4k')),
             findsOneWidget,
@@ -584,7 +584,7 @@ void main() {
             find.byKey(const Key('video_watched_dot_vid_root_portrait')),
             findsNothing,
           );
-          expect(find.text('2 videos'), findsOneWidget);
+          expect(find.text('2 items'), findsOneWidget);
 
           // Window dragging from sidebar header & toolbar.
           await tester.drag(
@@ -824,25 +824,30 @@ void main() {
           phase: SyncPhase.listing,
           quiet: true,
         );
-        final hud = find.byKey(const Key('floating_hud_surface'));
+        final banner = find.byKey(const Key('sync_recovery_banner'));
 
         env.library.emitSyncStatus(quietError(SyncErrorKind.networkOffline));
         await tester.pumpAndSettle();
-        expect(hud, findsOneWidget);
-        await tester.tap(find.byKey(const Key('hud_dismiss_sync_button')));
+        expect(banner, findsOneWidget);
+        await tester.tap(
+          find.descendant(
+            of: banner,
+            matching: find.byIcon(Icons.close_rounded),
+          ),
+        );
         await tester.pumpAndSettle();
-        expect(hud, findsNothing);
+        expect(banner, findsNothing);
 
         for (var i = 0; i < 2; i++) {
           env.library.emitSyncStatus(poll);
           env.library.emitSyncStatus(quietError(SyncErrorKind.networkOffline));
           await tester.pumpAndSettle();
-          expect(hud, findsNothing);
+          expect(banner, findsNothing);
         }
 
         env.library.emitSyncStatus(quietError(SyncErrorKind.rateLimited));
         await tester.pumpAndSettle();
-        expect(hud, findsOneWidget);
+        expect(banner, findsOneWidget);
       },
     );
   });

@@ -159,11 +159,20 @@ class _PreviewPanelState extends State<PreviewPanel> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      _PreviewPanelHeader(
-                        selectedCount:
-                            selectedFiles.length + selectedFolders.length,
-                        palette: palette,
-                        onClose: controller.togglePreviewPanel,
+                      // Lies in the title bar band when docked.
+                      GestureDetector(
+                        key: const Key('preview_panel_drag_region'),
+                        onPanStart: (_) =>
+                            unawaited(widget.hostBridge.performWindowDrag()),
+                        child: TitlebarDoubleClickRegion(
+                          hostBridge: widget.hostBridge,
+                          child: _PreviewPanelHeader(
+                            selectedCount:
+                                selectedFiles.length + selectedFolders.length,
+                            palette: palette,
+                            onClose: controller.togglePreviewPanel,
+                          ),
+                        ),
                       ),
                       const GlassDivider(),
                       Expanded(
@@ -536,18 +545,30 @@ class _PreviewPanelState extends State<PreviewPanel> {
           children: <Widget>[
             _SectionHeading(label: 'RATING', palette: palette),
             const Spacer(),
-            if (mixedRating)
-              Text('Mixed', style: GlassText.micro(color: palette.textTertiary))
-            else if (commonRating > 0)
-              GlassPill(
-                key: const Key('preview_rating_clear'),
-                chip: true,
-                borderless: true,
-                action: true,
-                label: 'Clear',
-                tint: palette.accentText,
-                onTap: () => unawaited(controller.setRating(files, 0)),
-              ),
+            // Clear always holds its place, or rating a file would push the
+            // stars down under the pointer.
+            Stack(
+              alignment: AlignmentDirectional.centerEnd,
+              children: <Widget>[
+                Visibility.maintain(
+                  visible: commonRating > 0,
+                  child: GlassPill(
+                    key: const Key('preview_rating_clear'),
+                    chip: true,
+                    borderless: true,
+                    action: true,
+                    label: 'Clear',
+                    tint: palette.accentText,
+                    onTap: () => unawaited(controller.setRating(files, 0)),
+                  ),
+                ),
+                if (mixedRating)
+                  Text(
+                    'Mixed',
+                    style: GlassText.micro(color: palette.textTertiary),
+                  ),
+              ],
+            ),
           ],
         ),
         const SizedBox(height: GlassSpace.xsPlus),
@@ -754,22 +775,27 @@ class _PreviewPanelHeader extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          ExcludeSemantics(
-            child: Icon(
-              Icons.info_outline_rounded,
-              size: GlassControl.iconLarge,
-              color: palette.accentText,
+          // The icon and title let a double-click through to the title bar.
+          IgnorePointer(
+            child: ExcludeSemantics(
+              child: Icon(
+                Icons.info_outline_rounded,
+                size: GlassControl.iconLarge,
+                color: palette.accentText,
+              ),
             ),
           ),
           const SizedBox(width: GlassSpace.sm),
           Expanded(
-            child: Semantics(
-              header: true,
-              child: Text(
-                selectedCount > 1 ? 'Bulk Organize' : 'Preview & Organize',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GlassText.bodyStrong(color: palette.textPrimary),
+            child: IgnorePointer(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  selectedCount > 1 ? 'Bulk Organize' : 'Preview & Organize',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GlassText.bodyStrong(color: palette.textPrimary),
+                ),
               ),
             ),
           ),

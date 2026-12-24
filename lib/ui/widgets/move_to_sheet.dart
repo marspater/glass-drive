@@ -264,8 +264,8 @@ class _MoveToSheetState extends State<MoveToSheet> {
           ),
           child: Row(
             children: <Widget>[
-              SizedBox(
-                width: GlassControl.minIconTarget,
+              SizedBox.square(
+                dimension: GlassControl.minIconTarget,
                 child: n.children.isEmpty
                     ? null
                     : GlassPill(

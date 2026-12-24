@@ -15,6 +15,7 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   /// window's tiling state, and a restored tiling state outlives every attempt
   /// to move the window out of it.
   private static let frameDefaultsKey = "GlassDriveWindowFrame"
+  private static let freeFrameDefaultsKey = "GlassDriveWindowFreeFrame"
   /// What AppKit's autosave wrote before the frame store was ours.
   private static let legacyAutosaveKey = "NSWindow Frame GlassDriveMainWindow"
   nonisolated static let windowStateDidChange = Notification.Name("GlassDriveWindowStateDidChange")
@@ -194,22 +195,47 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   /// A drag fires `windowDidMove` once per step; the frame is written once the
   /// window comes to rest.
   private func scheduleFrameSave() {
+    guard !isFullScreenOrTransitioning else { return }
     pendingFrameSave?.cancel()
     let frame = self.frame
-    let item = DispatchWorkItem { UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.frameDefaultsKey) }
+    let item = DispatchWorkItem { [weak self] in self?.save(frame) }
     pendingFrameSave = item
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: item)
+  }
+
+  /// The last size and place the user chose, kept while the window is filled
+  /// or tiled and across launches. The saved frame cannot serve: it is the
+  /// fill or tile itself, and would leave no smaller size to return to.
+  private var freeFrame: NSRect? {
+    UserDefaults.standard.string(forKey: Self.freeFrameDefaultsKey)
+      .flatMap(WindowGeometry.frame(fromStored:))
+  }
+
+  private func rememberFreeFrame(_ frame: NSRect) {
+    guard !NSScreen.screens.contains(where: { WindowGeometry.isArranged(frame, in: $0.visibleFrame) })
+    else { return }
+    UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.freeFrameDefaultsKey)
+  }
+
+  private func save(_ frame: NSRect) {
+    UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.frameDefaultsKey)
+    rememberFreeFrame(frame)
   }
 
   private func saveFrameNow() {
     pendingFrameSave?.cancel()
     pendingFrameSave = nil
-    UserDefaults.standard.set(NSStringFromRect(frame), forKey: Self.frameDefaultsKey)
+    // The full-screen frame is not the user's window size.
+    guard !isFullScreenOrTransitioning else { return }
+    save(frame)
+  }
+
+  private var isFullScreenOrTransitioning: Bool {
+    isInFullScreenTransition || styleMask.contains(.fullScreen)
   }
 
   // MARK: - Arrangements
 
-  private var restoreFrame: NSRect?
   private(set) var arrangement: WindowArrangement?
   /// The frame the last arrangement asked for, so the move notifications its
   /// own animation produces are not mistaken for a drag.
@@ -232,9 +258,14 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   func arrange(_ target: WindowArrangement, animate: Bool = true) {
     guard !styleMask.contains(.fullScreen) else { return }
     guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return }
+    rememberFreeFrame(frame)
     arrangement = target
-    restoreFrame = nil
-    apply(WindowGeometry.frame(for: target, in: visible, minimum: minSize), animate: animate)
+    apply(
+      WindowGeometry.frame(
+        for: target, in: visible, minimum: minSize, fillGutter: Self.systemFillGutter
+      ),
+      animate: animate
+    )
     publishWindowState()
   }
 
@@ -254,27 +285,47 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     return clampedWindowFrame(previous, visibleFrames: visibleFrames, minSize: minSize)
   }
 
+  /// The border macOS leaves around a filled window, per "Tiled windows have
+  /// margins" in System Settings; on unless the user turned it off.
+  private static var systemFillGutter: CGFloat {
+    let margins = UserDefaults(suiteName: "com.apple.WindowManager")?
+      .object(forKey: "EnableTiledWindowMargins") as? Bool
+    return margins ?? true ? WindowGeometry.tileGutter : 0
+  }
+
+  private var restoresAfterFullScreen = false
+
+  /// Back to the size before the window was filled, tiled or in full screen.
+  func restoreWindowSize() {
+    if styleMask.contains(.fullScreen) {
+      restoresAfterFullScreen = true
+      toggleFullScreen(nil)
+      return
+    }
+    guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return }
+    arrangement = nil
+    apply(
+      Self.clampedRestoreFrame(
+        freeFrame,
+        fallbackVisible: visible,
+        visibleFrames: NSScreen.screens.map(\.visibleFrame),
+        minSize: minSize
+      ),
+      animate: true
+    )
+    publishWindowState()
+  }
+
   /// Zoom, as the green button and a double-click on the title bar do it: out to
-  /// the visible frame and back to the size the window had before.
+  /// fill the screen and back to the size the window had before.
   func zoomWindow() {
     guard !styleMask.contains(.fullScreen) else { return }
     guard let visible = (screen ?? NSScreen.main)?.visibleFrame else { return }
     if WindowGeometry.isFilled(frame, in: visible) {
-      let previous = Self.clampedRestoreFrame(
-        restoreFrame,
-        fallbackVisible: visible,
-        visibleFrames: NSScreen.screens.map(\.visibleFrame),
-        minSize: minSize
-      )
-      restoreFrame = nil
-      arrangement = nil
-      apply(previous, animate: true)
+      restoreWindowSize()
     } else {
-      restoreFrame = frame
-      arrangement = .fill
-      apply(WindowGeometry.frame(for: .fill, in: visible, minimum: minSize), animate: true)
+      arrange(.fill)
     }
-    publishWindowState()
   }
 
   private func apply(_ target: NSRect, animate: Bool) {
@@ -304,7 +355,9 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   var windowState: WindowStateSnapshot {
     WindowStateSnapshot(
       arrangement: arrangement?.bridgeName,
-      isZoomed: restoreFrame != nil,
+      isZoomed: (screen ?? NSScreen.main).map {
+        WindowGeometry.isFilled(frame, in: $0.visibleFrame)
+      } ?? false,
       isFullScreen: styleMask.contains(.fullScreen)
     )
   }
@@ -373,9 +426,11 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     guard let flutter = contentViewController as? FlutterViewController else { return false }
     switch event.type {
     case .leftMouseDown, .rightMouseDown:
-      // The top edge resizes the window; it lies inside the title bar band on
-      // purpose, so it must not become a drag.
+      // The top edge and the sides beside it resize the window; they lie inside
+      // the title bar band on purpose, so they must not become a drag.
       guard event.locationInWindow.y <= frame.height - Self.resizeMargin,
+            event.locationInWindow.x >= Self.resizeMargin,
+            event.locationInWindow.x <= frame.width - Self.resizeMargin,
             !styleMask.contains(.fullScreen),
             let content = contentView,
             let themeFrame = content.superview,
@@ -384,10 +439,8 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
             !(hit is NSControl)
       else { return false }
       if event.type == .leftMouseDown {
-        if event.clickCount == 2 {
-          // Keep the system's double-click on the title bar (zoom or minimize).
-          return false
-        }
+        // Second clicks too: quick clicks on the tab strip must reach it, and
+        // Flutter's empty areas answer the title bar double-click themselves.
         titlebarLeftPress = true
         // super.sendEvent would have made the window key on this press.
         if !isKeyWindow { makeKeyAndOrderFront(nil) }
@@ -574,9 +627,8 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
 
   private func clearArrangement() {
     expectedFrame = nil
-    guard arrangement != nil || restoreFrame != nil else { return }
+    guard arrangement != nil else { return }
     arrangement = nil
-    restoreFrame = nil
     publishWindowState()
   }
 
@@ -593,13 +645,14 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   }
 
   func windowWillEnterFullScreen(_ notification: Notification) {
+    saveFrameNow()
     isInFullScreenTransition = true
+    toolbar?.isVisible = false
   }
 
   func windowDidEnterFullScreen(_ notification: Notification) {
     isInFullScreenTransition = false
     arrangement = nil
-    restoreFrame = nil
     publishWindowState()
   }
 
@@ -608,12 +661,29 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
   }
 
   func windowDidExitFullScreen(_ notification: Notification) {
+    toolbar?.isVisible = true
     isInFullScreenTransition = false
     installTitlebarFrameObserver()
     publishWindowState()
     DispatchQueue.main.async { [weak self] in
-      self?.repositionTrafficLights()
+      guard let self else { return }
+      self.repositionTrafficLights()
+      if self.restoresAfterFullScreen {
+        self.restoresAfterFullScreen = false
+        self.restoreWindowSize()
+      }
     }
+  }
+
+  // A failed transition sends no "did", which would stop frame saves for good.
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    toolbar?.isVisible = true
+    isInFullScreenTransition = false
+  }
+
+  func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    isInFullScreenTransition = false
+    restoresAfterFullScreen = false
   }
 
   // Close hides instead: the Flutter view can't be rebuilt once the window closes.
@@ -683,12 +753,38 @@ final class MainFlutterWindow: NSWindow, NSWindowDelegate, NSDraggingDestination
     )
   }
 
+  /// Whether Dart shows the drop overlay for the drag over the window.
+  private var showsDropOverlay = false
+
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    return negotiatedDragOperation(for: sender).appKitOperation
+    return draggingUpdated(sender)
   }
 
+  func draggingExited(_ sender: NSDraggingInfo?) {
+    hideDropOverlay()
+  }
+
+  func draggingEnded(_ sender: NSDraggingInfo) {
+    hideDropOverlay()
+  }
+
+  private func hideDropOverlay() {
+    showsDropOverlay = false
+    hostBridgePlugin?.notifyFilesHovering(0)
+  }
+
+  // A modifier key pressed mid-drag can change whether the drop is accepted.
   func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    return negotiatedDragOperation(for: sender).appKitOperation
+    let operation = negotiatedDragOperation(for: sender).appKitOperation
+    if operation == [] {
+      if showsDropOverlay { hideDropOverlay() }
+    } else if !showsDropOverlay {
+      showsDropOverlay = true
+      hostBridgePlugin?.notifyFilesHovering(
+        max(1, sender.draggingPasteboard.pasteboardItems?.count ?? 1)
+      )
+    }
+    return operation
   }
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

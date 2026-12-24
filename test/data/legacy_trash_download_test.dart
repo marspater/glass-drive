@@ -58,10 +58,13 @@ void main() {
           TransferRunner.kindName,
           key: 'download:${file.id}',
           cls: TaskClass.transfer,
-          args: downloadArgs(
-            file,
-            RcloneBackendSettings.defaults(homeDir: dir.path),
-          ),
+          args: {
+            ...downloadArgs(
+              file,
+              RcloneBackendSettings.defaults(homeDir: dir.path),
+            ),
+            if (trashed) 'folderId': 'F1',
+          },
           persistent: false,
         );
         for (var i = 0; i < 500 && !task.state.isTerminal; i++) {
@@ -71,7 +74,14 @@ void main() {
         expect(library.received.single.trashed, trashed);
         final args = argsFile.readAsLinesSync();
         expect(args, contains('copyto'));
-        expect(args, contains('archive:${file.relPath}'));
+        expect(
+          args,
+          contains(
+            trashed
+                ? 'archive,root_folder_id=F1:${file.relPath.split('/').last}'
+                : 'archive:${file.relPath}',
+          ),
+        );
         expect(args.contains('--drive-trashed-only'), trashed);
         expect(args, contains('--ignore-existing'));
       },

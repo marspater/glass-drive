@@ -75,7 +75,10 @@ bool _drawsSelection(WidgetTester tester, Type card) {
         )
         .first,
   );
-  final shape = (container.decoration! as ShapeDecoration).shape;
+  final shape =
+      ((container.foregroundDecoration ?? container.decoration)!
+              as ShapeDecoration)
+          .shape;
   return (shape as RoundedSuperellipseBorder).side.color == _accent;
 }
 

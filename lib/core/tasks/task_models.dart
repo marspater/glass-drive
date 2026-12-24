@@ -166,3 +166,7 @@ abstract class TaskRunner {
   /// (optionally setting [TaskRecord.error]), or a terminal state.
   Future<TaskState> reattach(TaskRecord t);
 }
+
+/// A runner whose calls all end by themselves and whose outcome must be heard:
+/// a stopped run settles only once [run] returns, however long that takes.
+abstract interface class StopAwaited implements TaskRunner {}

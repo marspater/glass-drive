@@ -117,6 +117,7 @@ class CleanupView extends StatefulWidget {
     this.onTrashTransientArtifacts,
     this.onRequestTrashConfirmation,
     this.isLoading = false,
+    this.loadFailed = false,
     this.isRefreshing = false,
     this.isClearingVfs = false,
     this.isClearingThumbs = false,
@@ -144,6 +145,9 @@ class CleanupView extends StatefulWidget {
   })?
   onRequestTrashConfirmation;
   final bool isLoading;
+
+  /// The last load failed: say so and offer a retry.
+  final bool loadFailed;
   final bool isRefreshing;
   final bool isClearingVfs;
   final bool isClearingThumbs;
@@ -167,6 +171,10 @@ class _CleanupViewState extends State<CleanupView> {
   String _pendingConfirmTitle = _emptyFoldersTrashTitle;
   Future<void> Function(List<String> ids)? _pendingConfirmAction;
   bool _trashing = false;
+  bool _confirmingClearThumbs = false;
+  final FocusNode _cancelClearThumbs = FocusNode(
+    debugLabel: 'cancel_clear_thumbs',
+  );
 
   static const String _emptyFoldersTrashTitle = 'Move Empty Folders to Trash?';
   static const String _artifactsTrashTitle =
@@ -175,6 +183,7 @@ class _CleanupViewState extends State<CleanupView> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _cancelClearThumbs.dispose();
     super.dispose();
   }
 
@@ -264,6 +273,7 @@ class _CleanupViewState extends State<CleanupView> {
     final data = widget.data;
     final pending = _pendingConfirmItems;
     final showProgress = (widget.isRefreshing || _trashing) && data != null;
+    final retry = widget.isRefreshing ? null : widget.onRefresh;
 
     return Stack(
       children: <Widget>[
@@ -300,6 +310,11 @@ class _CleanupViewState extends State<CleanupView> {
                       const SizedBox(height: GlassSpace.lg),
                       if (widget.isLoading && data == null)
                         _buildLoadingSkeleton(palette)
+                      else if (data == null && widget.loadFailed)
+                        GlassLoadFailure(
+                          message: 'Could not load cleanup suggestions',
+                          onRetry: retry,
+                        )
                       else if (data == null)
                         Padding(
                           padding: const EdgeInsets.all(GlassSpace.xxl),
@@ -316,6 +331,14 @@ class _CleanupViewState extends State<CleanupView> {
                           ),
                         )
                       else ...<Widget>[
+                        if (widget.loadFailed) ...<Widget>[
+                          GlassLoadFailure(
+                            compact: true,
+                            message: 'Could not refresh. These are earlier suggestions.',
+                            onRetry: retry,
+                          ),
+                          const SizedBox(height: GlassSpace.md),
+                        ],
                         _buildSectionLabel(palette, 'RECOMMENDED CLEANUP'),
                         const SizedBox(height: GlassSpace.sm),
                         _buildDuplicatesCard(palette, data),
@@ -573,7 +596,7 @@ class _CleanupViewState extends State<CleanupView> {
                 '(${formatIntWithCommas(data.duplicateRedundantCount)} redundant '
                 '${data.duplicateRedundantCount == 1 ? 'copy' : 'copies'}) '
                 'using indexed checksums and metadata with zero downloads.'
-          : 'No duplicate files detected in your local index.',
+          : 'No confirmed duplicates in your local index.',
       actions: <Widget>[
         if (hasDups && widget.onReviewDuplicates != null)
           GlassPill(
@@ -796,7 +819,9 @@ class _CleanupViewState extends State<CleanupView> {
                 ? null
                 : widget.onClearVfsCache,
           ),
-        if (widget.onClearThumbnailCache != null)
+        if (_confirmingClearThumbs && widget.onClearThumbnailCache != null)
+          _buildClearThumbsConfirmation(palette, data)
+        else if (widget.onClearThumbnailCache != null)
           GlassPill(
             key: const Key('cleanup_clear_thumb_cache'),
             icon: Icons.photo_library_outlined,
@@ -806,8 +831,55 @@ class _CleanupViewState extends State<CleanupView> {
             action: true,
             onTap: widget.isClearingThumbs || data.thumbCacheBytes <= 0
                 ? null
-                : widget.onClearThumbnailCache,
+                : () {
+                    setState(() => _confirmingClearThumbs = true);
+                    // The pressed button is gone: keep a keyboard user here,
+                    // on the harmless choice.
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _cancelClearThumbs.requestFocus();
+                    });
+                  },
           ),
+      ],
+    );
+  }
+
+  Widget _buildClearThumbsConfirmation(
+    DriveGlassPalette palette,
+    CleanupAssistantData data,
+  ) {
+    final count = data.thumbFileCount;
+    return Wrap(
+      spacing: GlassSpace.sm,
+      runSpacing: GlassSpace.xsPlus,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            'Delete ${formatIntWithCommas(count)} cached '
+            '${count == 1 ? 'thumbnail' : 'thumbnails'} '
+            '(${formatBytes(data.thumbCacheBytes)})?',
+            style: GlassText.callout(color: palette.textPrimary),
+          ),
+        ),
+        GlassPill(
+          key: const Key('cleanup_confirm_clear_thumb_cache'),
+          prominent: true,
+          tint: palette.statusRed,
+          label: 'Delete',
+          onTap: () {
+            setState(() => _confirmingClearThumbs = false);
+            widget.onClearThumbnailCache?.call();
+          },
+        ),
+        GlassPill(
+          key: const Key('cleanup_cancel_clear_thumb_cache'),
+          focusNode: _cancelClearThumbs,
+          borderless: true,
+          label: 'Cancel',
+          onTap: () => setState(() => _confirmingClearThumbs = false),
+        ),
       ],
     );
   }
@@ -917,7 +989,7 @@ class _CleanupViewState extends State<CleanupView> {
                       vertical: GlassSpace.xxs,
                     ),
                     decoration: BoxDecoration(
-                      color: hovered
+                      color: hovered && widget.onInspectFile != null
                           ? palette.controlSurface
                           : Colors.transparent,
                       borderRadius: BorderRadius.circular(GlassRadii.small),

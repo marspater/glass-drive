@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection' show Queue;
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
@@ -151,6 +152,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     uploadTransfers
       ?..trashSource = _trashMovedSource
       ..sourceKept = _keptMovedSource;
+    transfers?.placeOf = (id) async => _files?.ops.placeOf(id);
   }
 
   /// A move whose Drive copy could not be proven identical keeps its source.
@@ -319,12 +321,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   DriveStorageQuota? _driveQuota;
   DuplicateScanResult? _duplicateScan;
   bool _isLoadingDuplicates = false;
+  bool _duplicatesLoadFailed = false;
   final Set<String> _hashCheckQueuedGroupIds = <String>{};
   StorageAnalyticsReport? _storageAnalytics;
   List<StorageSnapshot> _storageSnapshots = const <StorageSnapshot>[];
   bool _isLoadingAnalytics = false;
+  bool _analyticsLoadFailed = false;
   CleanupReport? _cleanupReport;
   bool _isLoadingCleanup = false;
+  bool _cleanupLoadFailed = false;
 
   FolderTreeResult? _folderTree;
   final Set<String> _expandedFolderIds = <String>{};
@@ -336,6 +341,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final Map<int, TaskRecord> _transfers = <int, TaskRecord>{};
   final Map<int, TaskState> _previousTransferStates = <int, TaskState>{};
   int _transfersSig = 0;
+
+  /// Bytes over bytes of every transfer since none was last running or
+  /// waiting, finished ones included, or null while no size is known. It never
+  /// falls: work queued later or a failed row holds it instead.
+  double? get overallTransferProgress => _overallProgress;
+  double? _overallProgress;
+  double _finishedBytes = 0;
+
+  /// Last known size of each transfer in the current run, by task id.
+  final Map<int, double> _transferTotals = <int, double>{};
   int _transfersShape = 0;
   bool _thumbsBusy = false;
   Timer? _thumbsSettledTimer;
@@ -429,12 +444,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _lastBulkRenameInverse!.isNotEmpty &&
       (_lastBulkRenameBatchId == null ||
           fileOps?.latestUndoBatchId == _lastBulkRenameBatchId);
-  List<BrowserTabState> get tabs => List<BrowserTabState>.unmodifiable(
-    <BrowserTabState>[for (final b in _browsers) b.toTabState()],
-  );
+  List<BrowserTabState> get tabs =>
+      List<BrowserTabState>.unmodifiable(<BrowserTabState>[
+        for (final b in _browsers) b.toTabState(includeTransient: false),
+      ]);
   int get activeTabIndex =>
       _browsers.indexOf(activeBrowser.value).clamp(0, _browsers.length - 1);
-  BrowserTabState get activeTab => browser.toTabState();
+  BrowserTabState get activeTab => browser.toTabState(includeTransient: false);
   bool get canReopenClosedTab => _closedTabs.isNotEmpty;
   bool get isAppInBackground =>
       _appLifecycleState == AppLifecycleState.inactive ||
@@ -470,14 +486,23 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   DriveStorageQuota? get driveQuota => _driveQuota;
   DuplicateScanResult? get duplicateScan => _duplicateScan;
   bool get isLoadingDuplicates => _isLoadingDuplicates;
+
+  /// The last load failed, so what is on screen is old or missing.
+  bool get duplicatesLoadFailed => _duplicatesLoadFailed;
   Set<String> get hashCheckQueuedGroupIds =>
       Set<String>.unmodifiable(_hashCheckQueuedGroupIds);
   StorageAnalyticsReport? get storageAnalytics => _storageAnalytics;
   List<StorageSnapshot> get storageSnapshots =>
       List<StorageSnapshot>.unmodifiable(_storageSnapshots);
   bool get isLoadingAnalytics => _isLoadingAnalytics;
+
+  /// The last load failed, so what is on screen is old or missing.
+  bool get analyticsLoadFailed => _analyticsLoadFailed;
   CleanupReport? get cleanupReport => _cleanupReport;
   bool get isLoadingCleanup => _isLoadingCleanup;
+
+  /// The last load failed, so what is on screen is old or missing.
+  bool get cleanupLoadFailed => _cleanupLoadFailed;
 
   FileOperationsService? get fileOps => _files?.ops;
   UploadService? get uploads => _files?.uploads;
@@ -603,31 +628,37 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (_syncStatus.quiet && _syncStatus.phase != SyncPhase.error) return false;
     if (_syncStatus.running) return true;
     if (_syncBannerDismissed) return false;
-    return _syncStatus.phase == SyncPhase.done ||
-        _syncStatus.phase == SyncPhase.error;
+    if (_syncStatus.phase == SyncPhase.done) return true;
+    if (_syncStatus.phase != SyncPhase.error) return false;
+    // The recovery banner shows every failure that has a kind, but only the
+    // file browser holds it: elsewhere this is the one place to see it.
+    return _syncStatus.errorKind == SyncErrorKind.none ||
+        (activeSection != WorkspaceSection.browser &&
+            !_syncRecoveryBannerDismissed);
   }
 
-  /// Transfers that were running when the user closed the HUD: they keep
-  /// running, unshown, until they end or need attention.
-  final Set<int> _hudDismissed = <int>{};
+  /// Transfers listed when the user closed the HUD, by id, with whether each
+  /// needed attention then. They stay unshown until that changes.
+  final Map<int, bool> _hudDismissed = <int, bool>{};
 
-  /// Hidden by the HUD's close button: still running or waiting, or paused
-  /// by the user. A failure or an interruption shows it again.
+  static bool _needsAttention(TaskRecord t) =>
+      t.state == TaskState.failed ||
+      t.state == TaskState.cancelled ||
+      (t.state == TaskState.paused && t.error != null);
+
+  /// Hidden by the HUD's close button. A new failure or interruption, or a
+  /// retry of one, shows it again.
   bool isHudDismissed(TaskRecord t) =>
-      _hudDismissed.contains(t.id) &&
-      (t.state == TaskState.running ||
-          t.state == TaskState.queued ||
-          t.state == TaskState.retrying ||
-          (t.state == TaskState.paused && t.error == null));
+      _hudDismissed[t.id] == _needsAttention(t);
 
   bool get showHud =>
       showSyncInHud || _transfers.values.any((t) => !isHudDismissed(t));
 
-  /// The HUD's close button: clears what is over, hides what is running.
+  /// The HUD's close button: only hides. [clearFinishedTasks] clears.
   void dismissHud() {
-    // First: clearing notifies the HUD, which must already see these hidden.
-    _hudDismissed.addAll(_transfers.keys);
-    clearFinishedTasks();
+    for (final t in _transfers.values) {
+      _hudDismissed[t.id] = _needsAttention(t);
+    }
     if (showSyncInHud && !_syncStatus.running) {
       dismissSyncBanner();
     } else {
@@ -2397,7 +2428,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> triggerSync({bool retryFailed = false}) async {
-    if (_isSyncTriggerBusy || _syncStatus.running) return;
+    if (_isSyncTriggerBusy) return;
+    if (_syncStatus.running) {
+      // The Sync button does not show a quiet check, so say why it waits.
+      if (_syncStatus.quiet) showToast('Already checking Drive for changes');
+      return;
+    }
     _isSyncTriggerBusy = true;
     _syncBannerDismissed = false;
     _syncRecoveryBannerDismissed = false;
@@ -3308,6 +3344,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Downloads every file of [files] that can be, with one toast for all.
+  Future<void> downloadFiles(List<DriveFile> files) async {
+    if (files.length == 1) return startDownload(files.single);
+    final wanted = files.where((f) => f.inMyDrive).toList();
+    final started = <DriveFile>[];
+    taskCentre.batch(() {
+      for (final f in wanted) {
+        if (_enqueueDownload(f)) started.add(f);
+      }
+    });
+    final skipped = files.length - wanted.length;
+    if (started.isNotEmpty) {
+      showToast(
+        'Downloading ${started.length == 1 ? '"${started.single.name}"' : '${started.length} files'} '
+        'to ${_backendSettings.downloadsDir}'
+        '${skipped > 0 ? ' · $skipped not in My Drive skipped' : ''}',
+      );
+    } else if (files.isNotEmpty && wanted.isEmpty) {
+      showToast(
+        'Direct download is only supported for files in My Drive.',
+        isError: true,
+      );
+    }
+  }
+
   Future<void> retryDownload(DownloadJob job) async {
     // Uploads and folder downloads re-run their own task args.
     final rec = _transfers.values
@@ -3350,6 +3411,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           relPath: job.relPath,
           inMyDrive: true,
           mimeType: 'video/mp4',
+          trashed: rec?.args['trashed'] == true,
           size: job.totalBytes,
           modifiedTime: '',
           durationMs: 0,
@@ -3475,6 +3537,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _notifyDownloadIfBackground(t);
       }
     }
+    _trackOverallProgress(live.values);
     // Done rows leave at once; cancelled ones stay (until the same file runs
     // again) so the HUD can offer them under Clear.
     _transfers.removeWhere(
@@ -3487,7 +3550,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _transfers[t.id] = t;
     }
     _previousTransferStates.removeWhere((id, _) => !_transfers.containsKey(id));
-    _hudDismissed.retainAll(_transfers.keys);
+    _hudDismissed.removeWhere((id, attention) {
+      final t = _transfers[id];
+      return t == null || _needsAttention(t) != attention;
+    });
     // Thumbnail tasks churn by the thousand: react only to transfers. Byte
     // progress reaches [transferTicks] only; rows and states reach chrome.
     final shape = Object.hashAll([
@@ -3507,6 +3573,39 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (shape == _transfersShape) return;
     _transfersShape = shape;
     _notify();
+  }
+
+  /// Runs while [_transfers] still holds the rows that just finished.
+  void _trackOverallProgress(Iterable<TaskRecord> live) {
+    double sizeOf(TaskRecord t) => ((t.args['size'] as int?) ?? 0).toDouble();
+    for (final t in _transfers.values) {
+      if (t.state == TaskState.done) {
+        _finishedBytes += _transferTotals.remove(t.id) ?? sizeOf(t);
+      }
+    }
+    var active = false;
+    var done = _finishedBytes;
+    var total = _finishedBytes;
+    for (final t in live) {
+      if (t.state != TaskState.running &&
+          t.state != TaskState.queued &&
+          t.state != TaskState.retrying) {
+        continue;
+      }
+      active = true;
+      final pr = progressOf(t);
+      final size = pr?.total.toDouble() ?? sizeOf(t);
+      _transferTotals[t.id] = size;
+      total += size;
+      done += pr?.bytes.toDouble() ?? (t.progress ?? 0) * size;
+    }
+    if (!active) {
+      _overallProgress = null;
+      _finishedBytes = 0;
+      _transferTotals.clear();
+    } else if (total > 0) {
+      _overallProgress = math.max(_overallProgress ?? 0, done / total);
+    }
   }
 
   DownloadJob _jobFor(TaskRecord t) {
@@ -4765,6 +4864,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final result = await libraryService.scanDuplicates();
       if (_disposed || token != _duplicatesToken) return;
       _duplicateScan = result;
+      _duplicatesLoadFailed = false;
       final groupIds = <String>{for (final g in result.groups) g.id};
       _hashCheckQueuedGroupIds.retainAll(groupIds);
       if (notifyOnComplete) {
@@ -4783,6 +4883,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         e,
         st,
       );
+      if (token == _duplicatesToken) _duplicatesLoadFailed = true;
       if (!_disposed) showToast('Could not scan duplicates: $e', isError: true);
     } finally {
       if (!_disposed && token == _duplicatesToken) {
@@ -4828,6 +4929,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       final report = results[0]! as StorageAnalyticsReport;
       final snaps = results[1]! as List<StorageSnapshot>;
       _storageAnalytics = report;
+      _analyticsLoadFailed = false;
       _storageSnapshots = snaps;
       if (report.quota != null) {
         _driveQuota = report.quota;
@@ -4845,6 +4947,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         e,
         st,
       );
+      if (token == _analyticsToken) _analyticsLoadFailed = true;
       if (!_disposed) {
         showToast('Could not load storage analytics: $e', isError: true);
       }
@@ -4867,6 +4970,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       );
       if (_disposed || token != _cleanupToken) return;
       _cleanupReport = report;
+      _cleanupLoadFailed = false;
       if (notifyOnComplete) {
         showToast(
           'Cleanup suggestions refreshed',
@@ -4880,6 +4984,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         e,
         st,
       );
+      if (token == _cleanupToken) _cleanupLoadFailed = true;
       if (!_disposed) {
         showToast('Could not load cleanup suggestions: $e', isError: true);
       }
@@ -5143,14 +5248,24 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get canShare => _drive != null;
 
+  /// Last list each item's sharing loaded, with the changes made since, so a
+  /// failed reload never reads as "nobody has access".
+  final _permissions = <String, List<DrivePermission>>{};
+
+  /// Sharing changes made per item: a list asked for before one is outdated.
+  final _permissionChanges = <String, int>{};
+
   Future<List<DrivePermission>> sharePermissions(String id) async {
     final drive = _drive;
     if (drive == null) return const <DrivePermission>[];
+    final changes = _permissionChanges[id];
     try {
-      return await drive.permissions(id);
+      final loaded = await drive.permissions(id);
+      if (_permissionChanges[id] != changes) return _permissions[id] ?? loaded;
+      return _permissions[id] = loaded;
     } catch (e) {
       showToast('Could not load sharing: ${_why(e)}', isError: true);
-      return const <DrivePermission>[];
+      return _permissions[id] ?? const <DrivePermission>[];
     }
   }
 
@@ -5172,12 +5287,21 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     final drive = _drive;
     if (drive == null) return false;
     try {
-      await drive.addPermission(
+      final added = await drive.addPermission(
         id,
         emailAddress: email,
         role: role,
         notify: notify,
       );
+      _permissionChanges.update(id, (n) => n + 1, ifAbsent: () => 1);
+      // Drive answers with the same id for someone who already had access.
+      if (_permissions[id] case final known?) {
+        _permissions[id] = [
+          for (final p in known)
+            if (p.id != added.id) p,
+          added,
+        ];
+      }
       showToast('Shared with $email');
       return true;
     } catch (e) {
@@ -5191,6 +5315,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (drive == null) return false;
     try {
       await drive.removePermission(id, permissionId);
+      _permissionChanges.update(id, (n) => n + 1, ifAbsent: () => 1);
+      if (_permissions[id] case final known?) {
+        _permissions[id] = [
+          for (final p in known)
+            if (p.id != permissionId) p,
+        ];
+      }
       return true;
     } catch (e) {
       showToast('Could not remove access: ${_why(e)}', isError: true);

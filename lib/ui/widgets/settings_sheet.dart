@@ -16,7 +16,8 @@ import '../../core/platform/glass_environment.dart';
 
 enum _SettingsTab {
   mountAndPaths('Mount & Paths', Icons.dns_rounded),
-  vfsCache('VFS Streaming Cache', Icons.storage_rounded),
+  // Short enough for a quarter of the tab bar; the pane has the full name.
+  vfsCache('Streaming Cache', Icons.storage_rounded),
   transfersAndSync('Transfers & Sync', Icons.bolt_rounded),
   commandAndLogs('Diagnostics', Icons.terminal_rounded);
 
@@ -1198,6 +1199,7 @@ class SettingsSheetState extends State<SettingsSheet> {
                       const SizedBox(height: GlassSpace.xsPlus),
                       GlassDropdown<String>(
                         key: const Key('settings_remote_dropdown'),
+                        hostBridge: widget.hostBridge,
                         semanticLabel: 'rclone Remote',
                         value: _draft.remoteName,
                         items: remotes

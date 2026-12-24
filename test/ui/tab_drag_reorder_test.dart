@@ -51,6 +51,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the window stays put while the pointer is on the tabs', (
+    tester,
+  ) async {
+    final rig = await pumpGalleryShell(tester);
+    Offset tab() =>
+        tester.getCenter(find.byKey(Key('tab_item_${rig.c.activeTab.id}')));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tab());
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    expect(rig.host.windowMovable, isTrue, reason: 'one tab drags the window');
+
+    rig.c.newTab();
+    await tester.pumpAndSettle();
+    expect(rig.host.windowMovable, isFalse);
+    await mouse.moveTo(const Offset(700, 500));
+    await tester.pump();
+    expect(rig.host.windowMovable, isTrue);
+  });
+
   testWidgets('two places crossed before a frame still move the dragged tab', (
     tester,
   ) async {

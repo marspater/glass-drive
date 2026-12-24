@@ -10,6 +10,7 @@ import '../../core/platform/host_platform_bridge.dart';
 import '../../core/platform/liquid_glass.dart';
 import '../theme/drive_glass_theme.dart';
 import 'motion_scope.dart';
+import 'native_menu_trigger.dart';
 import '../../core/platform/glass_environment.dart';
 
 /// One horizontal resize drag of a panel, accumulating its target from the
@@ -885,12 +886,17 @@ class GlassPill extends StatelessWidget {
       pressScale: isIconOnly
           ? GlassMotion.pressScaleIcon
           : GlassMotion.pressScale,
-      builder: (context, hovered, _) {
+      builder: (context, hovered, pressed) {
         hovered = hovered && !disabled;
+        pressed = pressed && !disabled;
         final Color fill;
         final Color border;
         if (prominent) {
-          fill = hovered ? Color.lerp(fillColor, onFill, 0.08)! : fillColor;
+          fill = pressed
+              ? _lit(fillColor, -0.14)
+              : hovered
+              ? Color.lerp(fillColor, onFill, 0.08)!
+              : fillColor;
           border = GlassMedia.hairline;
         } else if (isActive && activeFill) {
           fill = palette.accentSoft;
@@ -899,7 +905,11 @@ class GlassPill extends StatelessWidget {
           fill = Colors.transparent;
           border = Colors.transparent;
         } else {
-          fill = hovered ? palette.controlHoverSurface : palette.controlSurface;
+          fill = pressed
+              ? palette.strongHairline
+              : hovered
+              ? palette.controlHoverSurface
+              : palette.controlSurface;
           border =
               tint?.withValues(alpha: hovered ? 0.6 : 0.4) ??
               (hovered ? palette.strongHairline : palette.hairlineBorder);
@@ -1480,9 +1490,11 @@ class GlassSlider extends StatelessWidget {
   }
 }
 
-/// Canonical pop-up button: the Material [DropdownButton] (Enter/Space opens
-/// it, arrows move through the menu) inside a [GlassFieldBox], whose 1.8pt
-/// accent border is the focus ring, labelled with [semanticLabel].
+/// Canonical pop-up button: a capsule that opens the host's native menu, with
+/// the current choice ticked, through [NativeMenuTrigger].
+///
+/// Without a [hostBridge], or while disabled (the trigger has no disabled
+/// state), it is a Material [DropdownButton] of the same shape.
 class GlassDropdown<T> extends StatelessWidget {
   const GlassDropdown({
     super.key,
@@ -1493,9 +1505,12 @@ class GlassDropdown<T> extends StatelessWidget {
     this.hint,
     this.isExpanded = true,
     this.focusNode,
+    this.hostBridge,
   });
 
   final T? value;
+
+  /// The native menu titles come from each item's [Text] child.
   final List<DropdownMenuItem<T>> items;
 
   /// Null disables the dropdown.
@@ -1503,10 +1518,80 @@ class GlassDropdown<T> extends StatelessWidget {
   final String semanticLabel;
   final Widget? hint;
   final bool isExpanded;
+
+  /// Only the Material form takes it: [NativeMenuTrigger] owns its node.
   final FocusNode? focusNode;
+
+  /// Shows the native menu.
+  final HostPlatformBridge? hostBridge;
+
+  static String _titleOf<T>(DropdownMenuItem<T> item) => switch (item.child) {
+    Text(:final String data) => data,
+    _ => '${item.value}',
+  };
+
+  Widget _buildNative(
+    BuildContext context,
+    HostPlatformBridge bridge,
+    ValueChanged<T?> onChanged,
+  ) {
+    final palette = DriveGlassPalette.of(context);
+    final current = items.where((i) => i.value == value).firstOrNull;
+    final shown = DefaultTextStyle.merge(
+      style: GlassText.body(color: palette.textPrimary),
+      child: current?.child ?? hint ?? const SizedBox.shrink(),
+    );
+    // One node: the trigger's own focus and tap nodes would be nameless.
+    return MergeSemantics(
+      child: NativeMenuTrigger(
+        hostBridge: bridge,
+        semanticLabel: current == null
+            ? semanticLabel
+            : '$semanticLabel: ${_titleOf(current)}',
+        semanticHint: 'Opens a menu',
+        items: <NativeMenuEntry>[
+          for (final (i, item) in items.indexed)
+            NativeMenuEntry(
+              id: '$i',
+              title: _titleOf(item),
+              enabled: item.enabled,
+              checked: identical(item, current),
+            ),
+        ],
+        onSelected: (id) {
+          final item = items[int.parse(id)];
+          item.onTap?.call();
+          onChanged(item.value);
+        },
+        // A capsule, like the trigger's focus ring.
+        child: GlassFieldBox(
+          borderRadius: GlassRadii.pill,
+          child: ExcludeSemantics(
+            child: Row(
+              mainAxisSize: isExpanded ? MainAxisSize.max : MainAxisSize.min,
+              children: <Widget>[
+                if (isExpanded)
+                  Expanded(child: shown)
+                else
+                  Flexible(child: shown),
+                Icon(
+                  Icons.unfold_more_rounded,
+                  size: GlassControl.pillIcon,
+                  color: palette.textSecondary,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    if ((hostBridge, onChanged) case (final bridge?, final onChanged?)) {
+      return _buildNative(context, bridge, onChanged);
+    }
     final palette = DriveGlassPalette.of(context);
     final alphaScale = onChanged == null ? GlassControl.disabledOpacity : 1.0;
     final textColor = palette.textPrimary.withValues(
@@ -1516,6 +1601,7 @@ class GlassDropdown<T> extends StatelessWidget {
       alpha: palette.textSecondary.a * alphaScale,
     );
     return GlassFieldBox(
+      borderRadius: GlassRadii.pill,
       child: MergeSemantics(
         child: Semantics(
           label: semanticLabel,
@@ -2443,6 +2529,7 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
                             )
                           : BackdropFilter(
                               filter: _scrimBlur,
+                              blendMode: BlendMode.src,
                               child: ColoredBox(
                                 color: GlassMedia.scrimSoft.withValues(
                                   alpha: GlassMedia.scrimSoft.a * opacity,
@@ -2467,6 +2554,79 @@ class _GlassModalScrimState extends State<GlassModalScrim> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Says that a view could not load and offers a retry: centred in place of
+/// the data, or one [compact] line above older data that is still shown.
+class GlassLoadFailure extends StatelessWidget {
+  const GlassLoadFailure({
+    super.key,
+    required this.message,
+    required this.onRetry,
+    this.compact = false,
+  });
+
+  final String message;
+
+  /// Null while a retry already runs.
+  final VoidCallback? onRetry;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = DriveGlassPalette.of(context);
+    final icon = ExcludeSemantics(
+      child: Icon(
+        Icons.error_outline_rounded,
+        size: compact
+            ? GlassControl.iconBody
+            : GlassControl.iconEmptyStateLarge,
+        color: compact ? palette.statusAmber : palette.textTertiary,
+      ),
+    );
+    final text = Semantics(
+      liveRegion: true,
+      child: Text(
+        message,
+        textAlign: compact ? TextAlign.start : TextAlign.center,
+        style: compact
+            ? GlassText.callout(color: palette.textPrimary)
+            : GlassText.headline(color: palette.textPrimary),
+      ),
+    );
+    final retry = GlassPill(
+      icon: Icons.refresh_rounded,
+      label: 'Retry',
+      chip: compact,
+      onTap: onRetry,
+    );
+    if (compact) {
+      return Row(
+        children: <Widget>[
+          icon,
+          const SizedBox(width: GlassSpace.sm),
+          Expanded(child: text),
+          const SizedBox(width: GlassSpace.sm),
+          retry,
+        ],
+      );
+    }
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(GlassSpace.xxl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            icon,
+            const SizedBox(height: GlassSpace.md),
+            text,
+            const SizedBox(height: GlassSpace.lg),
+            retry,
+          ],
         ),
       ),
     );

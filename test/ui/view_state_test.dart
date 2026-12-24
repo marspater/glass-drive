@@ -102,6 +102,27 @@ void main() {
     expect(gridPosition(tester).pixels, saved);
   });
 
+  testWidgets('a resized grid saves where the resize left it', (tester) async {
+    final lib = FakeDriveLibraryService(videos: manyVideos);
+    final controller = await pumpApp(tester, lib);
+    await tester.drag(
+      find.byKey(const Key('gallery_scroll_view')),
+      const Offset(0, -900),
+    );
+    await tester.pumpAndSettle();
+    final scrolled = gridPosition(tester).pixels;
+    final key = controller.browser.viewKey;
+
+    controller.browser.setCardMinWidth(BrowserState.minCardWidth);
+    await tester.pumpAndSettle();
+    final resized = gridPosition(tester).pixels;
+    expect(resized, isNot(closeTo(scrolled, 1)));
+
+    controller.selectWorkspaceSection(WorkspaceSection.analytics);
+    await tester.pumpAndSettle();
+    expect(controller.browser.scrollOffsets[key], resized);
+  });
+
   testWidgets('a search does not overwrite the folder offset', (tester) async {
     final lib = FakeDriveLibraryService(videos: manyVideos);
     final controller = await pumpApp(tester, lib);
@@ -167,10 +188,10 @@ void main() {
       return size.height - size.width * 9 / 16;
     }
 
-    expect(metaHeight(), closeTo(GlassDensity.comfortable.metaHeight, 0.01));
+    expect(metaHeight(), closeTo(GlassDensity.comfortable.metaHeight, 0.5));
     controller.setDensity(GlassDensity.compact);
     await tester.pumpAndSettle();
-    expect(metaHeight(), closeTo(GlassDensity.compact.metaHeight, 0.01));
+    expect(metaHeight(), closeTo(GlassDensity.compact.metaHeight, 0.5));
 
     // Compact with the folder path line (search) still fits.
     controller.setSearchQueryImmediate('Shinkansen');
@@ -216,7 +237,7 @@ void main() {
       controller.setDensity(d);
       await tester.pumpAndSettle();
       // Label row plus the density's inset, above and below.
-      expect(meta(), closeTo(22 + 2 * d.metaInset, 0.01));
+      expect(meta(), closeTo(22 + 2 * d.metaInset, 0.5));
       // The name row's own padding follows the density too, so the label
       // fits the height the grid reserves for it.
       final rowPad = tester

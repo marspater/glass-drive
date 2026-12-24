@@ -14,7 +14,11 @@ void main() {
     const BrowserTabState(id: 'b', title: 'Downloads'),
   ];
 
-  Future<void> pumpStrip(WidgetTester tester, {required double dpr}) async {
+  Future<FakeHostPlatformBridge> pumpStrip(
+    WidgetTester tester, {
+    double dpr = 2,
+    VoidCallback? onNewTab,
+  }) async {
     tester.view.physicalSize = const Size(900, 240);
     tester.view.devicePixelRatio = dpr;
     addTearDown(() {
@@ -39,7 +43,7 @@ void main() {
                 canReopenClosedTab: false,
                 hostBridge: host,
                 onSelectTab: (_) {},
-                onNewTab: () {},
+                onNewTab: onNewTab ?? () {},
                 onCloseTab: (_) {},
                 onDuplicateTab: (_) {},
                 onReorderTab: (_, _) {},
@@ -51,7 +55,31 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    return host;
   }
+
+  testWidgets('only the empty strip answers the title bar double-click', (
+    tester,
+  ) async {
+    var opened = 0;
+    final host = await pumpStrip(tester, onNewTab: () => opened++);
+    Future<void> doubleClick(Offset at) async {
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(at);
+      await tester.pumpAndSettle();
+    }
+
+    final plus = tester.getRect(
+      find.byKey(const Key('tab_strip_new_tab_button')),
+    );
+    await doubleClick(plus.center);
+    expect(opened, 2);
+    expect(host.windowCommands, isEmpty);
+
+    await doubleClick(plus.centerLeft - const Offset(60, 0));
+    expect(host.windowCommands, <String>['titlebarDoubleClick']);
+  });
 
   ShapeDecoration decorationOf(WidgetTester tester, String id) => tester
       .widgetList<Container>(

@@ -410,6 +410,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                         ),
                       );
                       final sortField = _CompactDropdown<VideoSort>(
+                        hostBridge: widget.hostBridge,
                         key: const Key('smart_folder_sort_dropdown'),
                         semanticLabel: 'Sort order',
                         value: _sort,
@@ -475,6 +476,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                             i++
                           ) ...<Widget>[
                             _RuleRowEditor(
+                              hostBridge: widget.hostBridge,
                               key: Key('smart_folder_rule_$i'),
                               rule: _rootRules[i],
                               palette: palette,
@@ -501,6 +503,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
                             g++
                           ) ...<Widget>[
                             _NestedGroupCard(
+                              hostBridge: widget.hostBridge,
                               key: Key('smart_folder_group_$g'),
                               groupIndex: g,
                               group: _subGroups[g],
@@ -647,6 +650,7 @@ class _SmartFolderDialogState extends State<SmartFolderDialog> {
 class _NestedGroupCard extends StatelessWidget {
   const _NestedGroupCard({
     super.key,
+    required this.hostBridge,
     required this.groupIndex,
     required this.group,
     required this.palette,
@@ -655,6 +659,7 @@ class _NestedGroupCard extends StatelessWidget {
     required this.onRemoveGroup,
   });
 
+  final HostPlatformBridge hostBridge;
   final int groupIndex;
   final SmartFolderGroup group;
   final DriveGlassPalette palette;
@@ -739,6 +744,7 @@ class _NestedGroupCard extends StatelessWidget {
           const SizedBox(height: GlassSpace.sm),
           for (var i = 0; i < group.rules.length; i++) ...<Widget>[
             _RuleRowEditor(
+              hostBridge: hostBridge,
               key: Key('smart_folder_group_${groupIndex}_rule_$i'),
               rule: group.rules[i],
               palette: palette,
@@ -767,6 +773,7 @@ class _NestedGroupCard extends StatelessWidget {
 class _RuleRowEditor extends StatefulWidget {
   const _RuleRowEditor({
     super.key,
+    required this.hostBridge,
     required this.rule,
     required this.palette,
     required this.availableTags,
@@ -775,6 +782,7 @@ class _RuleRowEditor extends StatefulWidget {
     required this.onRemove,
   });
 
+  final HostPlatformBridge hostBridge;
   final SmartFolderRule rule;
   final DriveGlassPalette palette;
   final List<String> availableTags;
@@ -823,6 +831,7 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
     final needsValue = _SmartFolderDialogState.operatorNeedsValue(activeOp);
 
     final fieldDropdown = _CompactDropdown<SmartRuleField>(
+      hostBridge: widget.hostBridge,
       semanticLabel: 'Rule field',
       value: rule.field,
       palette: palette,
@@ -836,6 +845,7 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
       },
     );
     final operatorDropdown = _CompactDropdown<SmartRuleOperator>(
+      hostBridge: widget.hostBridge,
       semanticLabel: 'Rule operator',
       value: activeOp,
       palette: palette,
@@ -924,6 +934,7 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
           ? rule.value.toLowerCase()
           : kColorLabelNames.first;
       return _CompactDropdown<String>(
+        hostBridge: widget.hostBridge,
         semanticLabel: 'Color label value',
         value: current,
         palette: palette,
@@ -941,6 +952,7 @@ class _RuleRowEditorState extends State<_RuleRowEditor> {
       const ratingChoices = <String>['1', '2', '3', '4', '5'];
       final current = ratingChoices.contains(rule.value) ? rule.value : '4';
       return _CompactDropdown<String>(
+        hostBridge: widget.hostBridge,
         semanticLabel: 'Rating value',
         value: current,
         palette: palette,
@@ -991,23 +1003,18 @@ class _CombinatorSegmented extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final segWidth = MediaQuery.textScalerOf(context)
-        .scale(116)
-        .clamp(116.0, 200.0);
-    return SizedBox(
-      width: segWidth,
-      child: GlassSegmentedControl<SmartRuleCombinator>(
-        compact: true,
-        selected: value,
-        onChanged: onChanged,
-        options: <GlassSegmentOption<SmartRuleCombinator>>[
-          for (final item in SmartRuleCombinator.values)
-            GlassSegmentOption<SmartRuleCombinator>(
-              value: item,
-              label: item.label,
-            ),
-        ],
-      ),
+    return GlassSegmentedControl<SmartRuleCombinator>(
+      compact: true,
+      expand: false,
+      selected: value,
+      onChanged: onChanged,
+      options: <GlassSegmentOption<SmartRuleCombinator>>[
+        for (final item in SmartRuleCombinator.values)
+          GlassSegmentOption<SmartRuleCombinator>(
+            value: item,
+            label: item.label,
+          ),
+      ],
     );
   }
 }
@@ -1015,6 +1022,7 @@ class _CombinatorSegmented extends StatelessWidget {
 class _CompactDropdown<T> extends StatelessWidget {
   const _CompactDropdown({
     super.key,
+    required this.hostBridge,
     required this.semanticLabel,
     required this.value,
     required this.values,
@@ -1023,6 +1031,7 @@ class _CompactDropdown<T> extends StatelessWidget {
     required this.onChanged,
   });
 
+  final HostPlatformBridge hostBridge;
   final String semanticLabel;
   final T value;
   final List<T> values;
@@ -1033,6 +1042,7 @@ class _CompactDropdown<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GlassDropdown<T>(
+      hostBridge: hostBridge,
       semanticLabel: semanticLabel,
       value: value,
       items: values

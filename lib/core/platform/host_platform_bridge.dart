@@ -122,6 +122,9 @@ abstract class HostPlatformBridge {
   });
   Future<bool> startFileDrag(List<String> filePaths);
   Stream<DroppedFilesEvent> get droppedFilesEvents;
+
+  /// Files being dragged over the window, or 0.
+  ValueListenable<int> get hoveringFileCount;
   ValueListenable<bool> get windowActive;
   Stream<bool> get windowActiveChanges;
 
@@ -167,6 +170,9 @@ abstract class HostPlatformBridge {
   Future<void> setWindowTitle(String title);
   Future<void> performWindowDrag();
 
+  /// Whether a press in the title bar drags the window.
+  Future<void> setWindowMovable(bool movable);
+
   /// Updates whether macOS should keep timers active for queued background work.
   ///
   /// When [active] is `true`, the host holds a process activity assertion so
@@ -179,6 +185,10 @@ abstract class HostPlatformBridge {
 
   /// Expands the window to the visible frame, or back to the size it had.
   Future<void> zoomWindow();
+
+  /// Back to the size the window had before it was filled, tiled or in full
+  /// screen, which it leaves.
+  Future<void> restoreWindowSize();
 
   /// The bordered full screen macOS offers, not a borderless takeover.
   Future<void> toggleWindowFullScreen();

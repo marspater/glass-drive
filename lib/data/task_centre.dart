@@ -214,7 +214,8 @@ class TaskCentre extends ChangeNotifier {
 
   /// Completes once each run [ids] had at the call has settled. Stops
   /// nothing itself: a run nobody stopped is awaited until it ends; a stopped
-  /// one settles when its runner let go or [stopWait] ran out. A task requeued
+  /// one settles when its runner let go or, unless it is [StopAwaited],
+  /// [stopWait] ran out. A task requeued
   /// as it settles can start a new run at once unless [holdTransfers] holds it.
   Future<void> whenStopped(Iterable<int> ids) =>
       Future.wait([for (final id in ids) ?_runs[id]?.settled.future]);
@@ -721,7 +722,9 @@ class TaskCentre extends ChangeNotifier {
     // The deadline runs from the stop, not from the runner's last step: a
     // runner stuck in a native call with no deadline of its own would
     // otherwise hold [whenStopped] open for as long as it likes.
-    run.deadline ??= _timer(stopWait, () => _abandon(t, run));
+    if (runner is! StopAwaited) {
+      run.deadline ??= _timer(stopWait, () => _abandon(t, run));
+    }
     _changed();
   }
 

@@ -17,6 +17,7 @@ void main() {
   late TaskCentre centre;
   late FakeFileOps ops;
   late FakeUploads uploads;
+  late FakeShareDrive drive;
   late GalleryController c;
   var chosen = <String>[];
 
@@ -28,14 +29,14 @@ void main() {
     centre = TaskCentre(runners: const []);
     ops = FakeFileOps();
     uploads = FakeUploads();
+    drive = FakeShareDrive();
     chosen = <String>['/tmp/a.mov'];
     c = GalleryController(
       libraryService: lib,
       hostBridge: host,
       mountController: FakeMountController(),
       taskCentre: centre,
-      createFileServices: () =>
-          (ops: ops, uploads: uploads, drive: FakeShareDrive()),
+      createFileServices: () => (ops: ops, uploads: uploads, drive: drive),
       chooseUploadItems: () async => chosen,
     );
     await c.initialize();
@@ -48,6 +49,38 @@ void main() {
     await lib.dispose();
     await host.dispose();
   });
+
+  test('a failed sharing reload still shows who was just added or '
+      'removed', () async {
+    await c.addSharePermission('a', email: 'old@example.com', role: 'reader');
+    final old = (await c.sharePermissions('a')).single;
+    await c.addSharePermission('a', email: 'new@example.com', role: 'reader');
+    await c.removeSharePermission('a', old.id);
+    drive.permissionsError = StateError('offline');
+    expect(
+      (await c.sharePermissions('a')).single.emailAddress,
+      'new@example.com',
+    );
+  });
+
+  for (final (change, left) in [('removed', 0), ('added', 2)]) {
+    test('a sharing list asked for before someone was $change does not undo '
+        'it', () async {
+      await c.addSharePermission('a', email: 'one@example.com', role: 'reader');
+      final one = (await c.sharePermissions('a')).single;
+      final gate = drive.permissionsGate = Completer<void>();
+      final late = c.sharePermissions('a');
+      if (change == 'removed') {
+        await c.removeSharePermission('a', one.id);
+      } else {
+        await c.addSharePermission('a', email: 'b@example.com', role: 'reader');
+      }
+      gate.complete();
+      expect(await late, hasLength(left));
+      drive.permissionsError = StateError('offline');
+      expect(await c.sharePermissions('a'), hasLength(left));
+    });
+  }
 
   group('selection', () {
     test('order is folders then files; navigation clears', () async {

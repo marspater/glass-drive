@@ -211,12 +211,15 @@ class GalleryController extends ChangeNotifier {
   DriveStorageQuota? get driveQuota => app.driveQuota;
   DuplicateScanResult? get duplicateScan => app.duplicateScan;
   bool get isLoadingDuplicates => app.isLoadingDuplicates;
+  bool get duplicatesLoadFailed => app.duplicatesLoadFailed;
   Set<String> get hashCheckQueuedGroupIds => app.hashCheckQueuedGroupIds;
   StorageAnalyticsReport? get storageAnalytics => app.storageAnalytics;
   List<StorageSnapshot> get storageSnapshots => app.storageSnapshots;
   bool get isLoadingAnalytics => app.isLoadingAnalytics;
+  bool get analyticsLoadFailed => app.analyticsLoadFailed;
   CleanupReport? get cleanupReport => app.cleanupReport;
   bool get isLoadingCleanup => app.isLoadingCleanup;
+  bool get cleanupLoadFailed => app.cleanupLoadFailed;
   String? get loadError => app.initError ?? browser.loadError ?? app.loadError;
   List<GalleryToast> get toasts => app.toasts.value;
 
@@ -282,6 +285,9 @@ class GalleryController extends ChangeNotifier {
 
   /// Byte progress of a running download or upload task.
   TransferProgress? progressOf(TaskRecord t) => app.progressOf(t);
+
+  /// Progress of the whole transfer queue; see [AppState].
+  double? get overallTransferProgress => app.overallTransferProgress;
 
   static bool isTransferTask(TaskRecord t) => AppState.isTransferTask(t);
 
@@ -607,6 +613,7 @@ class GalleryController extends ChangeNotifier {
   Future<void> copyVideoPath(DriveFile video) => app.copyVideoPath(video);
   Future<void> openInDriveWeb(DriveFile video) => app.openInDriveWeb(video);
   Future<void> startDownload(DriveFile video) => app.startDownload(video);
+  Future<void> downloadFiles(List<DriveFile> files) => app.downloadFiles(files);
   Future<void> retryDownload(DownloadJob job) => app.retryDownload(job);
   Future<void> cancelDownload(String videoId) => app.cancelDownload(videoId);
   void clearFinishedTasks() => app.clearFinishedTasks();

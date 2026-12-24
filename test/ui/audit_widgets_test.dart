@@ -83,10 +83,10 @@ void main() {
 
     void setField(WidgetTester tester, SmartRuleField field) {
       tester
-          .widget<DropdownButton<SmartRuleField>>(
+          .widget<GlassDropdown<SmartRuleField>>(
             find.descendant(
               of: find.byKey(const Key('smart_folder_rule_0')),
-              matching: find.byType(DropdownButton<SmartRuleField>),
+              matching: find.byType(GlassDropdown<SmartRuleField>),
             ),
           )
           .onChanged!(field);
@@ -726,6 +726,68 @@ void main() {
       titles.where((t) => t.contains('items') || t.contains('Items')),
       isEmpty,
     );
+  });
+
+  testWidgets('a double-click opens on release; a drag or a ⌃-click does not', (
+    tester,
+  ) async {
+    final host = FakeHostPlatformBridge();
+    addTearDown(host.dispose);
+    final calls = <String>[];
+    await tester.pumpWidget(
+      wrap(
+        SizedBox(
+          width: 220,
+          height: 260,
+          child: VideoGridCard(
+            video: file('v', 'v.mov'),
+            thumbsDirPath: '/tmp',
+            targetCardWidth: 220,
+            selected: true,
+            showFolderPath: false,
+            hostBridge: host,
+            onPlay: () => calls.add('play'),
+            onStartDrag: () => calls.add('drag'),
+            onDownload: () {},
+            onQuickLook: () {},
+            onRevealInFinder: () {},
+            onCopyPath: () {},
+            onOpenInDriveWeb: () {},
+            onSelect: () {},
+          ),
+        ),
+      ),
+    );
+    final card = tester.getCenter(find.byType(VideoGridCard));
+    Future<void> outlastDoubleClick() =>
+        tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 1));
+
+    await tester.tapAt(card);
+    var press = await tester.startGesture(card);
+    expect(calls, isEmpty);
+    await press.up();
+    expect(calls, <String>['play']);
+    await outlastDoubleClick();
+
+    calls.clear();
+    await tester.tapAt(card);
+    press = await tester.startGesture(card);
+    await press.moveBy(const Offset(60, 0));
+    await press.up();
+    expect(calls, <String>['drag']);
+    await outlastDoubleClick();
+
+    calls.clear();
+    await tester.tapAt(card); // the press after a drag is a plain one
+    await outlastDoubleClick();
+    await tester.tapAt(card);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tapAt(card);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(calls, isEmpty);
+    expect(host.contextMenuCalls, hasLength(1));
+    await outlastDoubleClick();
   });
 
   testWidgets('a prominent GlassPill without onTap is dimmed', (tester) async {

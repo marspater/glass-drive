@@ -25,6 +25,22 @@ typedef TransferProgress = ({
 String _remoteOf(RcloneBackendSettings s) =>
     s.remoteName.trim().isEmpty ? 'gdrive' : s.remoteName.trim();
 
+/// Where a download's file is now; `shared` if its path names another too.
+/// `relPath` can hold a folder's name from before the last sync, so
+/// `folderId`, where Drive gave it, says which folder the file is in.
+typedef DownloadSource = ({
+  String name,
+  String relPath,
+  bool trashed,
+  String? folderId,
+  bool shared,
+});
+
+/// Why a single-file download is refused: it names its source by path.
+const sharedPathMessage =
+    'Another file in the same folder has this name, so the wrong one could be '
+    'downloaded. Rename one of them and try again.';
+
 /// Task args for a download of [f] into [s]'s downloads folder.
 Map<String, Object?> downloadArgs(DriveFile f, RcloneBackendSettings s) => {
   'fileId': f.id,
@@ -192,13 +208,15 @@ void _validateRemote(String remote) {
 
 /// `<remote>,root_folder_id=<id>:` addresses a Drive folder by id, so a stale
 /// `rel_path` can never misroute a transfer.
-String driveFolderFs(String remote, String folderId) {
+String driveFolderFs(String remote, String folderId, {bool trashed = false}) {
   // A stray `,` or `:` would change backend options or the path.
   if (!_driveId.hasMatch(folderId)) {
     throw ArgumentError.value(folderId, 'folderId', 'not a Drive id');
   }
   _validateRemote(remote);
-  return '$remote,root_folder_id=$folderId:';
+  // rclone lists a trashed file only with trashed_only set.
+  return '$remote${trashed ? ',trashed_only=true' : ''}'
+      ',root_folder_id=$folderId:';
 }
 
 /// `name (2).ext`, `name (3).ext`, ... for the first name not taken.
@@ -284,6 +302,9 @@ class TransferRunner implements TaskRunner {
   /// not be proven identical: the move became a copy. Set by the app.
   void Function(String path)? sourceKept;
 
+  /// Where a download's file is now, null if unknown. Set by the app.
+  Future<DownloadSource?> Function(String fileId)? placeOf;
+
   /// Downloads cloud placeholders under a source before rclone reads it.
   /// Replaceable in tests.
   Future<void> Function(String src) materialize = (src) =>
@@ -360,6 +381,20 @@ class TransferRunner implements TaskRunner {
           rethrow;
         } finally {
           if (!_kept.containsKey(path)) _claimed.remove(path);
+        }
+      }
+      // Checked at run time, so a Retry or a queued task follows a file that
+      // was renamed, moved or trashed since.
+      final a = t.args;
+      final ask = placeOf;
+      if (a['op'] == null && ask != null) {
+        final now = await _orStop(t, ask(a['fileId']! as String));
+        if (now != null) {
+          a['name'] = now.name;
+          a['relPath'] = now.relPath;
+          a['trashed'] = now.trashed;
+          a['folderId'] = now.folderId;
+          if (now.shared) throw const TaskError(sharedPathMessage);
         }
       }
       if (client != null && await client.isAvailable()) {
@@ -480,6 +515,9 @@ class TransferRunner implements TaskRunner {
         final dir = a['dir']! as String;
         final remote = a['remote']! as String;
         _validateRemote(remote);
+        final trashed = a['trashed'] == true;
+        final relPath = a['relPath']! as String;
+        final folderId = a['folderId'] as String?;
         return _withFreshDst(
           t,
           dir,
@@ -489,11 +527,14 @@ class TransferRunner implements TaskRunner {
             ctx,
             'operations/copyfile',
             {
-              // rclone lists a trashed file only with trashed_only set.
-              'srcFs': a['trashed'] == true
+              'srcFs': folderId != null
+                  ? driveFolderFs(remote, folderId, trashed: trashed)
+                  : trashed
                   ? '$remote,trashed_only=true:'
                   : '$remote:',
-              'srcRemote': a['relPath'],
+              'srcRemote': folderId != null
+                  ? p.posix.basename(relPath)
+                  : relPath,
               'dstFs': dir,
               'dstRemote': dst,
             },
@@ -1010,7 +1051,7 @@ class TransferRunner implements TaskRunner {
         DriveFile(
           id: id,
           name: a['name']! as String,
-          parentId: null,
+          parentId: a['folderId'] as String?,
           relPath: a['relPath']! as String,
           inMyDrive: true,
           mimeType: '',

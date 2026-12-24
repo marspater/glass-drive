@@ -241,6 +241,32 @@ void main() {
     );
   });
 
+  for (final trashed in [false, true]) {
+    test('a ${trashed ? 'trashed ' : ''}file is fetched from its folder by '
+        'id, not by a path that may be stale', () async {
+      final c = centre();
+      c.enqueue(
+        TransferRunner.kindName,
+        key: 'download:id-t.mov',
+        cls: TaskClass.transfer,
+        args: {
+          ...downloadArgs(file('t.mov'), settings()),
+          'relPath': 'Old/t.mov',
+          'folderId': 'F1',
+          'trashed': trashed,
+        },
+      );
+      await waitFor(() => rc.copies == 1);
+      expect(
+        (rc.lastCopy['srcFs'], rc.lastCopy['srcRemote']),
+        (
+          'gdrive${trashed ? ',trashed_only=true' : ''},root_folder_id=F1:',
+          't.mov',
+        ),
+      );
+    });
+  }
+
   test('copyfile on the rc channel, progress from core/stats, done', () async {
     final c = centre();
     final t = enqueue(c, file('a.mov'));

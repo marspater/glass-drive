@@ -197,7 +197,7 @@ class SearchPopover extends StatelessWidget {
               // Scope toggle + live result timing pill.
               Row(
                 children: <Widget>[
-                  Flexible(
+                  Expanded(
                     child: Wrap(
                       spacing: GlassSpace.sm,
                       runSpacing: GlassSpace.xsPlus,

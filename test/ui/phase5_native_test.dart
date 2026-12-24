@@ -1032,7 +1032,8 @@ void main() {
           );
           expect(
             find.bySemanticsLabel(RegExp(r'Folder Trips, \d+ items')),
-            findsOneWidget,
+            findsNWidgets(2),
+            reason: 'the sidebar row and the folder card',
           );
 
           final resizeNode = tester.getSemantics(

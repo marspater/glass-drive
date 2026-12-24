@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drive_glass/core/models/drive_models.dart';
 import 'package:drive_glass/core/tasks/task_models.dart';
 import 'package:drive_glass/data/task_centre.dart';
 import 'package:drive_glass/ui/state/gallery_controller.dart';
@@ -165,4 +166,74 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 2200));
     expect(lib.savedTabsSessionCalls.length, before + 1);
   });
+
+  test('a pending or failed navigation never exposes the old items', () async {
+    final browser = c.browser;
+
+    Future<void> expectHidden(
+      LibraryScope from,
+      void Function() navigate,
+    ) async {
+      browser.selectScope(from);
+      await settle();
+      expect(browser.videos, isNotEmpty);
+
+      final gate = lib.queryGate = Completer<void>();
+      navigate();
+      c.selection.selectAll();
+      expect(browser.selectedIds, isEmpty);
+
+      gate.completeError(StateError('offline'));
+      await settle();
+      expect(browser.loadError, isNotNull);
+      expect(browser.selectedIds, isEmpty);
+      expect(browser.videos, isEmpty);
+
+      // Going back reloads: it must not pass for an empty, settled view.
+      final back = lib.queryGate = Completer<void>();
+      browser.goBack();
+      expect(browser.isLoadingVideos, isTrue);
+      expect(browser.resultViewKey, isNot(browser.viewKey));
+      back.complete();
+      await settle();
+      lib.queryGate = null;
+    }
+
+    await expectHidden(
+      LibraryScope.myDrive,
+      () => browser.navigateToFolder('folder_trips'),
+    );
+    // The Type chip leaves Videos without going through navigation.
+    await expectHidden(
+      LibraryScope.allVideos,
+      () => browser.setKindFilter(FileKindFilter.images),
+    );
+  });
+
+  test('leaving Videos by the Type chip drops the selection at once', () async {
+    final browser = c.browser;
+    browser.selectScope(LibraryScope.allVideos);
+    await settle();
+    c.selectItem(browser.videos.first.id);
+    final gate = lib.queryGate = Completer<void>();
+    browser.setKindFilter(FileKindFilter.images);
+    expect(browser.selectedFiles, isEmpty);
+    expect(browser.selectedVideo, isNull);
+    gate.complete();
+    await settle();
+  });
+
+  test(
+    'going back before the next folder answers keeps items usable',
+    () async {
+      final browser = c.browser;
+      final gate = lib.queryGate = Completer<void>();
+      browser.navigateToFolder('folder_trips');
+      browser.goBack();
+      c.selection.selectAll();
+      expect(browser.selectedIds, isNotEmpty);
+      gate.complete();
+      await settle();
+    },
+  );
 }
