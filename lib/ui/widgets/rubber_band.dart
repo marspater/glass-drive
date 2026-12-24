@@ -58,9 +58,15 @@ class RubberBandArea extends StatefulWidget {
     required this.child,
     required this.onHits,
     this.onEnd,
+    this.onSecondaryDown,
   });
 
   final Widget child;
+
+  /// A secondary press on empty space, at its global position. Not a tap
+  /// handler: held for 100 ms, a press reaches every tap handler under the
+  /// pointer, so an item's menu and this one would both open.
+  final ValueChanged<Offset>? onSecondaryDown;
 
   /// [additive] is true when Cmd or Shift was held at the start. Ctrl is not
   /// a modifier here: Ctrl+click is a secondary click on macOS.
@@ -96,11 +102,17 @@ class _RubberBandAreaState extends State<RubberBandArea> {
   }
 
   void _down(PointerDownEvent e) {
-    if (e.kind != PointerDeviceKind.mouse || e.buttons != kPrimaryButton) {
+    final secondary = e.buttons == kSecondaryButton;
+    if (!secondary &&
+        (e.kind != PointerDeviceKind.mouse || e.buttons != kPrimaryButton)) {
       return;
     }
     final p = _box.globalToLocal(e.position);
     if (_itemRects().any((i) => i.rect.contains(p))) return;
+    if (secondary) {
+      widget.onSecondaryDown?.call(e.position);
+      return;
+    }
     _start = p;
     final keys = HardwareKeyboard.instance;
     _additive = keys.isMetaPressed || keys.isShiftPressed;

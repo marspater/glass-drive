@@ -8,7 +8,7 @@ import 'package:path/path.dart' as p;
 import '../core/logging/app_logger.dart';
 import '../core/models/drive_models.dart';
 import '../core/platform/path_utils.dart';
-import 'transfer_runner.dart' show freeName;
+import 'transfer_runner.dart' show driveFolderFs, freeName;
 
 /// Parsed progress snapshot from a single rclone `--use-json-log` line.
 class RcloneStatsUpdate {
@@ -223,7 +223,12 @@ class RcloneDownloader {
           _rcloneConfigPath,
         ],
         'copyto',
-        '$_remoteName:${video.relPath}',
+        // By folder id where known: a folder's name in the path can be stale.
+        if (video.parentId case final String folder)
+          '${driveFolderFs(_remoteName, folder)}'
+              '${p.posix.basename(video.relPath)}'
+        else
+          '$_remoteName:${video.relPath}',
         initialJob.destPath,
         if (video.trashed) '--drive-trashed-only',
         '--ignore-existing',

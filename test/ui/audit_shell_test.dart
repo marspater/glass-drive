@@ -8,8 +8,10 @@ import 'package:drive_glass/ui/widgets/drive_glass_shell.dart';
 import 'package:drive_glass/ui/widgets/floating_hud.dart';
 import 'package:drive_glass/ui/widgets/main_pane_header.dart';
 import 'package:drive_glass/ui/widgets/preview_panel.dart';
+import 'package:drive_glass/ui/widgets/rubber_band.dart';
 import 'package:drive_glass/ui/widgets/tab_strip.dart';
 import 'package:drive_glass/ui/widgets/video_card.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -226,6 +228,42 @@ void main() {
     rig.host.hoveringFiles.value = 0;
     await tester.pumpAndSettle();
     expect(overlay, findsNothing);
+  });
+
+  testWidgets('a held right-click on an item opens only its own menu', (
+    tester,
+  ) async {
+    final rig = await pumpGalleryShell(tester);
+    final titles = <String>[];
+    Future<void> hold(Offset at) async {
+      rig.host.contextMenuCalls.clear();
+      final press = await tester.startGesture(
+        at,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryButton,
+      );
+      // Past the delay after which every waiting tap handler reports a press.
+      await tester.pump(kPressTimeout * 2);
+      await press.up();
+      await tester.pumpAndSettle();
+      titles
+        ..clear()
+        ..addAll(rig.host.contextMenuCalls.single.items.map((e) => e.title));
+    }
+
+    for (final mode in GalleryViewMode.values) {
+      rig.c.setViewMode(mode);
+      await tester.pumpAndSettle();
+      final items = find.byType(RubberBandItem);
+      expect(items, findsWidgets);
+      for (final item in <Finder>[items.first, items.last]) {
+        await hold(tester.getCenter(item));
+        expect(titles, isNot(contains('Paste Files')), reason: '$mode');
+      }
+      final pane = tester.getRect(find.byKey(const Key('gallery_scroll_view')));
+      await hold(pane.bottomRight - const Offset(4, 4));
+      expect(titles, contains('Paste Files'));
+    }
   });
 
   testWidgets('11: Download on a selected card takes the whole selection', (

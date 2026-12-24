@@ -254,6 +254,8 @@ class _FloatingHudCard extends StatelessWidget {
                     palette: palette,
                     onRetry: () =>
                         unawaited(controller.triggerSync(retryFailed: true)),
+                    onReconnect: () =>
+                        unawaited(controller.openOauthRecoveryTerminal()),
                     onDismiss: controller.dismissSyncBanner,
                   ),
                 if (showSync && showTasks)
@@ -332,17 +334,21 @@ class _SyncHudSection extends StatelessWidget {
     required this.status,
     required this.palette,
     required this.onRetry,
+    required this.onReconnect,
     required this.onDismiss,
   });
 
   final SyncStatus status;
   final DriveGlassPalette palette;
   final VoidCallback onRetry;
+  final VoidCallback onReconnect;
   final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
     final isError = status.phase == SyncPhase.error;
+    // Another sync fails the same way until the user signs in again.
+    final signedOut = isError && status.errorKind == SyncErrorKind.oauthExpired;
     final isDone = !status.running && status.phase == SyncPhase.done;
     final color = isError
         ? palette.statusRed
@@ -425,9 +431,9 @@ class _SyncHudSection extends StatelessWidget {
                   chip: true,
                   borderless: true,
                   action: true,
-                  label: 'Retry',
+                  label: signedOut ? 'Reconnect' : 'Retry',
                   tint: palette.accentText,
-                  onTap: onRetry,
+                  onTap: signedOut ? onReconnect : onRetry,
                 ),
               ),
             GlassPill(

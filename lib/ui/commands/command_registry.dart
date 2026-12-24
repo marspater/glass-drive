@@ -1189,6 +1189,13 @@ class CommandRegistry {
             unawaited(hostBridge.arrangeWindow(WindowArrangement.fill)),
       ),
       AppCommand(
+        id: 'window.restoreSize',
+        label: 'Return to Previous Size',
+        category: CommandCategory.window,
+        keywords: const <String>['restore', 'smaller', 'shrink', 'unfill'],
+        execute: () => unawaited(hostBridge.restoreWindowSize()),
+      ),
+      AppCommand(
         id: 'window.tileLeft',
         label: 'Tile Window to Left of Screen',
         category: CommandCategory.window,
@@ -1956,6 +1963,10 @@ class CommandRegistry {
                     hostBridge.arrangeWindow(WindowArrangement.fill),
                   ),
                 ),
+              ),
+              PlatformMenuItem(
+                label: 'Return to Previous Size',
+                onSelected: _m(() => unawaited(hostBridge.restoreWindowSize())),
               ),
               PlatformMenuItem(
                 label: 'Tile Window to Left of Screen',

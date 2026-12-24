@@ -1482,6 +1482,12 @@ final class HostBridgePlugin: NSObject {
         result(nil)
       }
 
+    case "restoreWindowSize":
+      DispatchQueue.main.async { [weak self] in
+        (self?.window as? MainFlutterWindow)?.restoreWindowSize()
+        result(nil)
+      }
+
     case "toggleWindowFullScreen":
       DispatchQueue.main.async { [weak self] in
         (self?.window as? MainFlutterWindow)?.toggleWindowFullScreen()

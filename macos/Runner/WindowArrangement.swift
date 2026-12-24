@@ -107,11 +107,12 @@ enum WindowGeometry {
   static func frame(
     for arrangement: WindowArrangement,
     in visible: NSRect,
-    minimum: NSSize
+    minimum: NSSize,
+    fillGutter: CGFloat = 0
   ) -> NSRect {
     switch arrangement {
     case .fill:
-      return visible
+      return visible.insetBy(dx: fillGutter, dy: fillGutter)
     case .tileLeft, .tileRight:
       let width = clampedTileWidth(in: visible, minimum: minimum)
       let height = max(minimum.height, visible.height - 2 * tileGutter)
@@ -130,9 +131,38 @@ enum WindowGeometry {
     max(minimum.width, min(halfTileWidth(visible), visible.width))
   }
 
-  /// A window filling the visible frame: zoomed to the screen, not full screen.
+  /// A window filling the visible frame, with or without the system's margins:
+  /// zoomed to the screen, not full screen.
   static func isFilled(_ frame: NSRect, in visible: NSRect) -> Bool {
-    abs(frame.width - visible.width) < 1 && abs(frame.height - visible.height) < 1
+    for gutter in [0, tileGutter] {
+      let size = visible.insetBy(dx: gutter, dy: gutter).size
+      if abs(frame.width - size.width) < 1, abs(frame.height - size.height) < 1 { return true }
+    }
+    return false
+  }
+
+  /// Whether [frame] is a fill, half or quarter of the screen, with or without
+  /// margins: the system's size for the window, not one the user gave it.
+  static func isArranged(_ frame: NSRect, in visible: NSRect) -> Bool {
+    let offset = frame.offsetBy(dx: -visible.minX, dy: -visible.minY)
+    for gutter in [0, tileGutter] {
+      if isSpan(offset.minX, offset.width, of: visible.width, gutter: gutter),
+         isSpan(offset.minY, offset.height, of: visible.height, gutter: gutter) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /// Whether [start] and [length] take the whole of [total] or either half.
+  private static func isSpan(
+    _ start: CGFloat, _ length: CGFloat, of total: CGFloat, gutter: CGFloat
+  ) -> Bool {
+    let half: CGFloat = (total - 3 * gutter) / 2
+    let atStart = abs(start - gutter) <= 2
+    if atStart && abs(length - (total - 2 * gutter)) <= 2 { return true }
+    let atEnd = abs(start + length - (total - gutter)) <= 2
+    return (atStart || atEnd) && abs(length - half) <= 2
   }
 
   // MARK: - Restoring a saved frame

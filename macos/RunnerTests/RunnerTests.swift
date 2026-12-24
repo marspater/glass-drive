@@ -52,8 +52,13 @@ private func playerTestFile(_ name: String) -> URL {
   @Test func terminationInFullScreenKeepsTheWindowedFrame() {
     let defaults = UserDefaults.standard
     let key = "GlassDriveWindowFrame"
+    let freeKey = "GlassDriveWindowFreeFrame"
     let previous = defaults.string(forKey: key)
-    defer { defaults.set(previous, forKey: key) }
+    let previousFree = defaults.string(forKey: freeKey)
+    defer {
+      defaults.set(previous, forKey: key)
+      defaults.set(previousFree, forKey: freeKey)
+    }
     let window = MainFlutterWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
       styleMask: [.titled, .resizable],
@@ -1547,6 +1552,62 @@ private func playerTestFile(_ name: String) -> URL {
     let frame = WindowGeometry.frame(for: .fill, in: display, minimum: NSSize(width: 843, height: 525))
     #expect(frame == display)
     #expect(WindowGeometry.isFilled(frame, in: display))
+  }
+
+  @Test func fillKeepsTheSystemMarginsAndStillCountsAsFilled() {
+    let frame = WindowGeometry.frame(
+      for: .fill, in: display, minimum: NSSize(width: 843, height: 525),
+      fillGutter: WindowGeometry.tileGutter
+    )
+    #expect(frame == display.insetBy(dx: 8, dy: 8))
+    #expect(WindowGeometry.isFilled(frame, in: display))
+  }
+
+  @Test func onlyASystemFrameIsLeftOutOfThePreviousSize() {
+    let minimum = NSSize(width: 843, height: 525)
+    for target in WindowArrangement.allCases {
+      let frame = WindowGeometry.frame(for: target, in: display, minimum: minimum)
+      #expect(WindowGeometry.isArranged(frame, in: display))
+    }
+    #expect(WindowGeometry.isArranged(display.insetBy(dx: 8, dy: 8), in: display))
+    let quarter = NSRect(
+      x: display.minX + 8, y: display.minY + 8,
+      width: WindowGeometry.halfTileWidth(display), height: WindowGeometry.halfTileHeight(display)
+    )
+    #expect(WindowGeometry.isArranged(quarter, in: display))
+
+    let own = WindowGeometry.defaultFrame(visible: display, minimum: minimum)
+    #expect(!WindowGeometry.isArranged(own, in: display))
+    // The size of a tile, but moved off its place by the user.
+    #expect(!WindowGeometry.isArranged(quarter.offsetBy(dx: 60, dy: 40), in: display))
+  }
+
+  @MainActor
+  @Test func aFilledWindowReturnsToItsOwnSizeEvenAfterARelaunch() throws {
+    let visible = try #require(NSScreen.main).visibleFrame
+    let defaults = UserDefaults.standard
+    let keys = ["GlassDriveWindowFrame", "GlassDriveWindowFreeFrame"]
+    let previous = keys.map { defaults.string(forKey: $0) }
+    defer { for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) } }
+    keys.forEach(defaults.removeObject(forKey:))
+    func makeWindow(_ frame: NSRect) -> MainFlutterWindow {
+      let window = MainFlutterWindow(
+        contentRect: frame, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: true
+      )
+      window.isReleasedWhenClosed = false
+      window.setFrame(frame, display: false)
+      return window
+    }
+    let own = NSRect(x: visible.minX + 60, y: visible.minY + 50, width: 900, height: 600)
+
+    let first = makeWindow(own)
+    first.arrange(.fill, animate: false)
+    #expect(WindowGeometry.isFilled(first.frame, in: visible))
+    first.prepareForTermination()
+
+    let relaunched = makeWindow(first.frame)
+    relaunched.zoomWindow()
+    #expect(MainFlutterWindow.framesMatch(relaunched.frame, own))
   }
 
   @Test func tilesTakeHalfEachWithAGutter() {

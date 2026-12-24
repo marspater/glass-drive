@@ -433,6 +433,10 @@ class _VideoGridCardState extends State<VideoGridCard> {
   Offset _lastDownPosition = Offset.zero;
   bool _pressOnButton = false;
 
+  /// The second press of a double-click is down: its release opens the file,
+  /// unless it became a drag.
+  bool _playOnRelease = false;
+
   void _handlePointerDown(PointerDownEvent event) {
     // The inner listener runs first: this press belongs to a card button.
     if (_pressOnButton) {
@@ -440,15 +444,22 @@ class _VideoGridCardState extends State<VideoGridCard> {
       _pointerDownPosition = null;
       return;
     }
+    _playOnRelease = false;
     if ((event.buttons & kPrimaryButton) != 0) {
+      final keys = HardwareKeyboard.instance;
       final again =
+          !keys.isControlPressed &&
           (_doubleClickWindow?.isActive ?? false) &&
           (event.position - _lastDownPosition).distance < kDoubleTapSlop;
       _doubleClickWindow?.cancel();
-      _doubleClickWindow = again ? null : Timer(kDoubleTapTimeout, () {});
+      _doubleClickWindow = again || keys.isControlPressed
+          ? null
+          : Timer(kDoubleTapTimeout, () {});
       _lastDownPosition = event.position;
       if (again && !_dragTriggered) {
-        widget.onPlay();
+        _playOnRelease = true;
+        _selectedOnPointerDown = true;
+        _pointerDownPosition = event.position;
         return;
       }
       _focusFromNav = true;
@@ -460,7 +471,6 @@ class _VideoGridCardState extends State<VideoGridCard> {
       }
       _pointerDownPosition = event.position;
       _dragTriggered = false;
-      final keys = HardwareKeyboard.instance;
       // Ctrl+click is a secondary click on macOS, not a selection toggle.
       if (keys.isControlPressed) {
         _pointerDownPosition = null; // this press is a menu, not a drag
@@ -496,7 +506,17 @@ class _VideoGridCardState extends State<VideoGridCard> {
     }
   }
 
+  void _handlePointerUp(PointerUpEvent event) {
+    final play =
+        _playOnRelease &&
+        !_dragTriggered &&
+        (event.position - _lastDownPosition).distance < kDoubleTapTouchSlop;
+    _playOnRelease = false;
+    if (play) widget.onPlay();
+  }
+
   void _handlePointerCancel(PointerCancelEvent event) {
+    _playOnRelease = false;
     _pointerDownPosition = null;
     _dragTriggered = false;
   }
@@ -701,6 +721,7 @@ class _VideoGridCardState extends State<VideoGridCard> {
         child: Listener(
           onPointerDown: _handlePointerDown,
           onPointerMove: _handlePointerMove,
+          onPointerUp: _handlePointerUp,
           onPointerCancel: _handlePointerCancel,
           child: ScrollHoverRegion(
             onHoverChanged: (hovered) {

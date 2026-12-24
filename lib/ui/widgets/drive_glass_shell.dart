@@ -259,6 +259,7 @@ class _DriveGlassShellState extends State<DriveGlassShell> {
   /// Why files dropped now would be refused, or null.
   String? get _dropRefusal {
     final app = widget.controller.app;
+    // Without an UploadService a drop still copies into the mount.
     return app.uploads == null ? null : app.uploadRefusal;
   }
 
@@ -2831,7 +2832,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         : 0.0;
     final position = _scrollController.position;
     if (position.pixels <= lead) return;
-    position.correctPixels(
+    _correctTo(
       lead +
           (position.pixels - lead) /
               oldStride *
@@ -2839,6 +2840,17 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
               columns *
               rowStride,
     );
+  }
+
+  /// Moves the list during a build. That sends no scroll notification, so
+  /// [_offset] is read again once the layout has settled it.
+  void _correctTo(double pixels) {
+    _scrollController.position.correctPixels(pixels);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _canSave && _scrollController.hasClients) {
+        _offset = _scrollController.offset;
+      }
+    });
   }
 
   bool _onScroll(ScrollNotification n) {
@@ -2963,7 +2975,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
         if (search != _search && !controller.isLoadingVideos) {
           _search = search;
           if (_scrollController.hasClients) {
-            _scrollController.position.correctPixels(0);
+            _correctTo(0);
           }
         }
 
@@ -3047,6 +3059,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
             );
           },
           child: RubberBandArea(
+            onSecondaryDown: (position) =>
+                unawaited(_showBackgroundMenu(position)),
             onHits: selection.rubberBand,
             onEnd: selection.endRubberBand,
             child: NotificationListener<ScrollNotification>(
@@ -3055,8 +3069,6 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
               child: GestureDetector(
                 key: const Key('gallery_background'),
                 onTap: controller.clearSelection,
-                onSecondaryTapDown: (details) =>
-                    unawaited(_showBackgroundMenu(details.globalPosition)),
                 child: KeyboardRevealScope(
                   reveal: _reveal,
                   child: CustomScrollView(

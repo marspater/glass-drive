@@ -429,6 +429,11 @@ class FakeHostPlatformBridge implements HostPlatformBridge {
   }
 
   @override
+  Future<void> restoreWindowSize() async {
+    windowCommands.add('restore');
+  }
+
+  @override
   Future<void> toggleWindowFullScreen() async {
     windowCommands.add('fullScreen');
     windowChromeNotifier.value = WindowChromeState(

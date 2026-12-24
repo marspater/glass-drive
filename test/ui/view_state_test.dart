@@ -102,6 +102,27 @@ void main() {
     expect(gridPosition(tester).pixels, saved);
   });
 
+  testWidgets('a resized grid saves where the resize left it', (tester) async {
+    final lib = FakeDriveLibraryService(videos: manyVideos);
+    final controller = await pumpApp(tester, lib);
+    await tester.drag(
+      find.byKey(const Key('gallery_scroll_view')),
+      const Offset(0, -900),
+    );
+    await tester.pumpAndSettle();
+    final scrolled = gridPosition(tester).pixels;
+    final key = controller.browser.viewKey;
+
+    controller.browser.setCardMinWidth(BrowserState.minCardWidth);
+    await tester.pumpAndSettle();
+    final resized = gridPosition(tester).pixels;
+    expect(resized, isNot(closeTo(scrolled, 1)));
+
+    controller.selectWorkspaceSection(WorkspaceSection.analytics);
+    await tester.pumpAndSettle();
+    expect(controller.browser.scrollOffsets[key], resized);
+  });
+
   testWidgets('a search does not overwrite the folder offset', (tester) async {
     final lib = FakeDriveLibraryService(videos: manyVideos);
     final controller = await pumpApp(tester, lib);

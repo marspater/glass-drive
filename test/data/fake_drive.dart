@@ -151,6 +151,7 @@ class FakeDrive {
             },
       ];
       return _page('files', children, q, (f) {
+        if (query.contains("mimeType != '${f['mimeType']}'")) return false;
         if (query.contains('trashed = false')) return f['trashed'] == false;
         if (query.contains('trashed = true')) return f['trashed'] == true;
         return true;

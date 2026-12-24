@@ -99,6 +99,7 @@ void main() {
       for (final label in <String>[
         'Zoom',
         'Fill',
+        'Return to Previous Size',
         'Tile Window to Left of Screen',
         'Tile Window to Right of Screen',
         'Enter Full Screen',
@@ -115,11 +116,13 @@ void main() {
       );
 
       menuItem(tester, 'Fill')?.onSelected?.call();
+      menuItem(tester, 'Return to Previous Size')?.onSelected?.call();
       menuItem(tester, 'Tile Window to Left of Screen')?.onSelected?.call();
       menuItem(tester, 'Enter Full Screen')?.onSelected?.call();
       await tester.pumpAndSettle();
       expect(host.windowCommands, <String>[
         'arrange:fill',
+        'restore',
         'arrange:tileLeft',
         'fullScreen',
       ]);

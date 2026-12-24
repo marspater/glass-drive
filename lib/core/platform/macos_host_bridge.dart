@@ -490,6 +490,12 @@ class MacosHostBridge implements HostPlatformBridge {
   }
 
   @override
+  Future<void> restoreWindowSize() async {
+    if (!_useNativePlatformViews) return;
+    await _invokeWindowCommand('restoreWindowSize');
+  }
+
+  @override
   Future<void> toggleWindowFullScreen() async {
     if (!_useNativePlatformViews) return;
     await _invokeWindowCommand('toggleWindowFullScreen');

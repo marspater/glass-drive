@@ -354,6 +354,25 @@ void main() {
     expect(card, findsOneWidget);
   });
 
+  testWidgets('24: an expired sign-in offers Reconnect where no banner is', (
+    tester,
+  ) async {
+    await pumpShell(tester);
+    c.selectWorkspaceSection(WorkspaceSection.analytics);
+    lib.emitSyncStatus(
+      const SyncStatus(
+        phase: SyncPhase.error,
+        errorKind: SyncErrorKind.oauthExpired,
+        error: 'invalid_grant',
+      ),
+    );
+    await settle(tester);
+    expect(find.text('Retry'), findsNothing);
+    await tester.tap(find.text('Reconnect'));
+    await settle(tester);
+    expect(host.openedTerminalCommands, hasLength(1));
+  });
+
   testWidgets('29: × hides failed and interrupted transfers, keeps them', (
     tester,
   ) async {

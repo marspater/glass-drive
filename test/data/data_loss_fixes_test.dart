@@ -105,6 +105,40 @@ void _replanTests() {
     expect(fx.drive.items['s']!.parents, ['e']);
   });
 
+  for (final gone in [true, false]) {
+    test('a merge whose target a sync ${gone ? 'removed' : 'trashed'} during '
+        'a later question moves the folder itself', () async {
+      fx.addFolder('e', kPhotos, 'p2');
+      fx.addFolder('m', kPhotos, 'p1');
+      fx.addFile('eg', 'g.txt', 'e');
+      fx.addFile('mg', 'g.txt', 'm');
+      fx.addFile('mh', 'h.txt', 'm');
+      final moving = await fx.svc.move(
+        ['m'],
+        'p2',
+        onConflict: (c) async {
+          if (c.name != 'g.txt') return _merge;
+          if (gone) {
+            fx.drive.items
+              ..remove('e')
+              ..remove('eg');
+            fx.db
+              ..execute("DELETE FROM files WHERE id = 'eg'")
+              ..execute("DELETE FROM folders WHERE id = 'e'");
+          } else {
+            fx.drive.items['e']!.trashed = true;
+            fx.db.execute("UPDATE folders SET trashed = 1 WHERE id = 'e'");
+          }
+          return _keepBoth;
+        },
+      );
+      await fx.settleAll();
+      expect(await moving.settled, isTrue);
+      expect(fx.drive.items['m']!.parents, ['p2']);
+      expect(fx.drive.items['mh']!.parents, ['m']);
+    });
+  }
+
   test('planning again keeps every answer of the conflict review', () async {
     fx.addFolder('e', kPhotos, 'p2');
     fx.addFolder('m', kPhotos, 'p1');
@@ -331,6 +365,13 @@ void _appTests() {
       "'p1' in parents and trashed = false "
       "and mimeType != '$kFolderMime' and name = 'it\\'s x/y.mp4'",
     );
+    // A folder of that name is never what a file download fetches.
+    fx.drive.items['d5'] = FakeItem(
+      name: "it's x/y.mp4",
+      parents: ['p1'],
+      mimeType: kFolderMime,
+    );
+    expect(await ask(), isFalse);
     fx.drive.items['d4']!.trashed = false;
     expect(await ask(), isTrue);
   });
@@ -343,6 +384,15 @@ void _appTests() {
       ..trashed = true;
     final t = await download(c, centre, 'd1');
     expect((t.args['relPath'], t.args['trashed']), ('P2/a.mp4', true));
+  });
+
+  test('a download names its folder by id: a renamed one still has its old '
+      'path in the index', () async {
+    final (c, centre) = await _app();
+    _twin('d1');
+    fx.drive.items['p1']!.name = 'Renamed';
+    final t = await download(c, centre, 'd1');
+    expect(t.args['folderId'], 'p1');
   });
 
   test('the index decides when Drive does not answer', () async {
