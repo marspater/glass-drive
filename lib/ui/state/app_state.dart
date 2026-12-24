@@ -628,10 +628,13 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (_syncStatus.quiet && _syncStatus.phase != SyncPhase.error) return false;
     if (_syncStatus.running) return true;
     if (_syncBannerDismissed) return false;
-    // The recovery banner already shows every failure that has a kind.
-    return _syncStatus.phase == SyncPhase.done ||
-        (_syncStatus.phase == SyncPhase.error &&
-            _syncStatus.errorKind == SyncErrorKind.none);
+    if (_syncStatus.phase == SyncPhase.done) return true;
+    if (_syncStatus.phase != SyncPhase.error) return false;
+    // The recovery banner shows every failure that has a kind, but only the
+    // file browser holds it: elsewhere this is the one place to see it.
+    return _syncStatus.errorKind == SyncErrorKind.none ||
+        (activeSection != WorkspaceSection.browser &&
+            !_syncRecoveryBannerDismissed);
   }
 
   /// Transfers listed when the user closed the HUD, by id, with whether each

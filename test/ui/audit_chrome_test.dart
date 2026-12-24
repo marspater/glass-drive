@@ -330,6 +330,20 @@ void main() {
     expect(c.hasActionableRecoveryBanner, isTrue);
     expect(card, findsNothing);
 
+    // Analytics has no banner, so there the card shows it, until dismissed.
+    c.selectWorkspaceSection(WorkspaceSection.analytics);
+    await settle(tester);
+    expect(card, findsOneWidget);
+    c.selectWorkspaceSection(WorkspaceSection.browser);
+    await settle(tester);
+    expect(card, findsNothing);
+    c
+      ..dismissSyncRecoveryBanner()
+      ..selectWorkspaceSection(WorkspaceSection.analytics);
+    await settle(tester);
+    expect(card, findsNothing);
+    c.selectWorkspaceSection(WorkspaceSection.browser);
+
     // The banner skips a failure without a kind: the card must keep it.
     lib.emitSyncStatus(
       const SyncStatus(phase: SyncPhase.error, error: 'odd one'),
@@ -499,8 +513,16 @@ void main() {
     // Edges, not overflow errors: those are reported only once.
     final bar = find.byKey(const Key('toolbar_drag_region'));
     final last = find.byKey(const Key('toolbar_upload_button'));
+    // What the window holds beside the toolbar's own content width.
+    final chrome = 843 - (tester.getSize(bar).width - 2 * GlassSpace.md);
     Future<void> sweep() async {
-      for (var width = 770.0; width <= 965; width += 15) {
+      for (final width in <double>[
+        // Where the row gains a control, the tightest points.
+        chrome + GlassWindow.toolbarHistoryWidth,
+        chrome + GlassWindow.toolbarNarrowWidth,
+        chrome + 620,
+        for (var w = 770.0; w <= 965; w += 15) w,
+      ]) {
         tester.view.physicalSize = Size(width, 533);
         await settle(tester);
         final right = tester.getTopRight(bar).dx - GlassSpace.md;
@@ -515,7 +537,10 @@ void main() {
 
     await sweep();
     // Narrow first, so the capsule is not still shrinking from a wide window.
-    tester.view.physicalSize = const Size(770, 533);
+    tester.view.physicalSize = Size(
+      chrome + GlassWindow.toolbarHistoryWidth,
+      533,
+    );
     await settle(tester);
     await tester.enterText(
       find.byKey(const Key('toolbar_search_field')),

@@ -46,7 +46,7 @@ class GlassToolbar extends StatelessWidget {
   static const double height = 56.0;
 
   /// Narrower than this, Back and Forward need the size slider's room.
-  static const double _sliderMinWidth = 600;
+  static const double _sliderMinWidth = 620;
 
   @override
   Widget build(BuildContext context) {
