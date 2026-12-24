@@ -955,7 +955,7 @@ class LibraryDatabase {
             case LibraryScope.recentlyWatched:
               where.add('$_lastOpened > 0');
               breadcrumbs = const <BreadcrumbItem>[
-                BreadcrumbItem(id: '', name: 'Recently Watched'),
+                BreadcrumbItem(id: '', name: 'Recent'),
               ];
               sortSql = '$_lastOpened DESC';
             case LibraryScope.allVideos:

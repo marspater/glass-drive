@@ -51,7 +51,10 @@ class FloatingHud extends StatefulWidget {
 class _FloatingHudState extends State<FloatingHud> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.controller.taskCentre,
+    listenable: Listenable.merge(<Listenable>[
+      widget.controller.taskCentre,
+      widget.controller.app.hudVisible,
+    ]),
     builder: (context, _) => _buildHud(context),
   );
 
@@ -85,11 +88,6 @@ class _FloatingHudState extends State<FloatingHud> {
               t.state == TaskState.retrying,
         )
         .toList();
-    bool hidden(DownloadJob j) {
-      final t = byFile[j.id];
-      return t != null && controller.isHudDismissed(t);
-    }
-
     // What Clear removes: cancelled, failed or interrupted rows. A row the
     // user paused stays until they resume or cancel it.
     final clearable = attention.where((j) {
@@ -98,12 +96,6 @@ class _FloatingHudState extends State<FloatingHud> {
           t.state == TaskState.failed ||
           (t.state == TaskState.paused && t.error != null);
     });
-    // Closed transfers keep running; new work or a failure brings it back.
-    final visible =
-        controller.showSyncInHud ||
-        attention.any((j) => !hidden(j)) ||
-        active.any((t) => !controller.isHudDismissed(t));
-
     return AnimatedSwitcher(
       duration: GlassEnvironment.motionOf(context).surface,
       reverseDuration: GlassEnvironment.motionOf(context).base,
@@ -117,7 +109,7 @@ class _FloatingHudState extends State<FloatingHud> {
         alignment: Alignment.bottomRight,
         child: child,
       ),
-      child: visible
+      child: controller.showHud
           ? _FloatingHudCard(
               key: const ValueKey<String>('floating_hud_visible'),
               controller: controller,
@@ -164,20 +156,6 @@ class _FloatingHudCard extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback onOpenTaskPanel;
 
-  /// Bytes over bytes of every running or queued download, or null while no
-  /// size is known.
-  double? _aggregateProgress() {
-    var done = 0.0;
-    var total = 0.0;
-    for (final t in active) {
-      final size = ((t.args['size'] as int?) ?? 0).toDouble();
-      final pr = controller.progressOf(t);
-      total += (pr?.total ?? size).toDouble();
-      done += pr?.bytes.toDouble() ?? (t.progress ?? 0) * size;
-    }
-    return total > 0 ? done / total : null;
-  }
-
   String _header() {
     final running = active.where((t) => t.state == TaskState.running);
     final downloading = running.where((t) => t.kind == TransferRunner.kindName);
@@ -208,7 +186,7 @@ class _FloatingHudCard extends StatelessWidget {
     final palette = DriveGlassPalette.of(context);
     final showSync = controller.showSyncInHud;
     final showTasks = rows.isNotEmpty || active.isNotEmpty;
-    final aggregate = active.isEmpty ? null : _aggregateProgress();
+    final aggregate = controller.overallTransferProgress;
     // One download already shows its own strip; an overall one would only
     // repeat it.
     final soleJobShown =
@@ -247,7 +225,7 @@ class _FloatingHudCard extends StatelessWidget {
           chip: true,
           borderless: true,
           action: true,
-          tooltip: 'Close and clear finished',
+          tooltip: 'Hide activity',
           onTap: onClose,
         ),
       ],
@@ -276,8 +254,6 @@ class _FloatingHudCard extends StatelessWidget {
                     palette: palette,
                     onRetry: () =>
                         unawaited(controller.triggerSync(retryFailed: true)),
-                    onReconnectOauth: () =>
-                        unawaited(controller.openOauthRecoveryTerminal()),
                     onDismiss: controller.dismissSyncBanner,
                   ),
                 if (showSync && showTasks)
@@ -356,21 +332,17 @@ class _SyncHudSection extends StatelessWidget {
     required this.status,
     required this.palette,
     required this.onRetry,
-    required this.onReconnectOauth,
     required this.onDismiss,
   });
 
   final SyncStatus status;
   final DriveGlassPalette palette;
   final VoidCallback onRetry;
-  final VoidCallback onReconnectOauth;
   final VoidCallback onDismiss;
 
   @override
   Widget build(BuildContext context) {
     final isError = status.phase == SyncPhase.error;
-    final isOauthExpired =
-        isError && status.errorKind == SyncErrorKind.oauthExpired;
     final isDone = !status.running && status.phase == SyncPhase.done;
     final color = isError
         ? palette.statusRed
@@ -380,9 +352,7 @@ class _SyncHudSection extends StatelessWidget {
         ? (status.phase == SyncPhase.listing
               ? 'Scanning Google Drive…'
               : 'Syncing Thumbnails')
-        : (isOauthExpired
-              ? 'Google Drive Session Expired'
-              : (isError ? 'Sync Failed' : 'Library Up to Date'));
+        : (isError ? 'Sync Failed' : 'Library Up to Date');
 
     final message = status.error?.isNotEmpty == true
         ? status.error!
@@ -448,19 +418,7 @@ class _SyncHudSection extends StatelessWidget {
                 ),
               ),
             ),
-            if (isOauthExpired)
-              Padding(
-                padding: const EdgeInsets.only(right: GlassSpace.xs),
-                child: GlassPill(
-                  chip: true,
-                  borderless: true,
-                  action: true,
-                  label: 'Reconnect',
-                  tint: palette.accentText,
-                  onTap: onReconnectOauth,
-                ),
-              )
-            else if (isError)
+            if (isError)
               Padding(
                 padding: const EdgeInsets.only(right: GlassSpace.xs),
                 child: GlassPill(

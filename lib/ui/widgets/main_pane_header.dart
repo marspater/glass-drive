@@ -71,8 +71,8 @@ class MainPaneHeader extends StatelessWidget {
   final List<BreadcrumbSegment> breadcrumb;
   final String title;
 
-  /// Items the grid can show.
-  final int itemCount;
+  /// Items the grid can show, or null while they are still loading.
+  final int? itemCount;
 
   /// Items the query matched, when that is larger than [itemCount]: the grid
   /// pages what it can reach and the header says so instead of showing a
@@ -111,7 +111,8 @@ class MainPaneHeader extends StatelessWidget {
 
   String get statusLine {
     final parts = <String>[
-      itemCountLabel(itemCount: itemCount, totalCount: totalCount),
+      if (itemCount case final count?)
+        itemCountLabel(itemCount: count, totalCount: totalCount),
       switch (status) {
         HeaderSyncStatus.syncing => 'Syncing…',
         HeaderSyncStatus.offline => 'Offline',
@@ -207,8 +208,10 @@ class MainPaneHeader extends StatelessWidget {
                     ? null
                     : SystemMouseCursors.click,
                 builder: (_, hovered, _) => Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: GlassSpace.xs,
+                  // The first one starts where the title does.
+                  padding: EdgeInsets.only(
+                    left: i == 0 ? 0 : GlassSpace.xs,
+                    right: GlassSpace.xs,
                   ),
                   child: Text(
                     breadcrumb[i].label,

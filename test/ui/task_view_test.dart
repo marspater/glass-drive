@@ -265,7 +265,7 @@ void main() {
     expect(find.byKey(const Key('floating_hud_surface')), findsNothing);
     expect(controller.showHud, isFalse, reason: 'no space kept when hidden');
     expect(a.state, TaskState.running);
-    expect(centre.live, isNot(contains(b)));
+    expect(centre.live, contains(b), reason: 'only Clear clears');
 
     download('c');
     await settle(tester);

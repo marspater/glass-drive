@@ -120,14 +120,24 @@ class _GlassSidebarState extends State<GlassSidebar> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: <Widget>[
-                              const SizedBox(
-                                key: Key('sidebar_traffic_light_spacer'),
-                                height: GlassSidebar.trafficLightTopClearance,
+                              // Full screen has no traffic lights to clear.
+                              ValueListenableBuilder<WindowChromeState>(
+                                valueListenable: hostBridge.windowChrome,
+                                builder: (context, chrome, _) => SizedBox(
+                                  key: const Key(
+                                    'sidebar_traffic_light_spacer',
+                                  ),
+                                  height: chrome.isFullScreen
+                                      ? GlassSpace.md
+                                      : GlassSidebar.trafficLightTopClearance,
+                                ),
                               ),
                               _BrandHeader(
                                 palette: palette,
                                 totalVideos: totalAll,
-                                isSyncing: controller.syncStatus.running,
+                                isSyncing:
+                                    controller.syncStatus.running &&
+                                    !controller.syncStatus.quiet,
                                 onCollapse: controller.toggleSidebarCollapsed,
                               ),
                             ],
@@ -1168,41 +1178,51 @@ class _ScopeTile extends StatelessWidget {
               Icon(icon, size: GlassControl.iconBody, color: iconColor),
               const SizedBox(width: GlassSpace.smPlus),
               Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GlassText.body(
-                    weight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: palette.textPrimary,
-                  ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GlassText.body(
+                          weight: selected ? FontWeight.w600 : FontWeight.w500,
+                          color: palette.textPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: GlassSpace.xsPlus),
+                    if (count != null)
+                      AnimatedContainer(
+                        duration: GlassEnvironment.motionOf(context).fast,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: GlassSpace.xsPlus,
+                          vertical: GlassSpace.xxs,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? palette.accentSelectedFill
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(GlassRadii.pill),
+                        ),
+                        child: Text(
+                          formatIntWithCommas(count!),
+                          style: GlassText.caption(
+                            weight: selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: selected
+                                ? palette.accentText
+                                : palette.textTertiary,
+                            tabular: true,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              const SizedBox(width: GlassSpace.xsPlus),
-              if (count != null)
-                AnimatedContainer(
-                  duration: GlassEnvironment.motionOf(context).fast,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: GlassSpace.xsPlus,
-                    vertical: GlassSpace.xxs,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? palette.accentSelectedFill
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(GlassRadii.pill),
-                  ),
-                  child: Text(
-                    formatIntWithCommas(count!),
-                    style: GlassText.caption(
-                      weight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: selected
-                          ? palette.accentText
-                          : palette.textTertiary,
-                      tabular: true,
-                    ),
-                  ),
-                ),
             ],
           ),
         );
@@ -1408,33 +1428,41 @@ class _FolderTreeRowState extends State<_FolderTreeRow> {
                       ),
                       const SizedBox(width: GlassSpace.sm),
                       Expanded(
-                        child: ExcludeSemantics(
-                          child: Text(
-                            widget.folder.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GlassText.body(
-                              weight: widget.selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color: palette.textPrimary,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: <Widget>[
+                            Expanded(
+                              child: ExcludeSemantics(
+                                child: Text(
+                                  widget.folder.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GlassText.body(
+                                    weight: widget.selected
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color: palette.textPrimary,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: GlassSpace.xsPlus),
-                      ExcludeSemantics(
-                        child: Text(
-                          formatIntWithCommas(widget.folder.totalCount),
-                          style: GlassText.caption(
-                            weight: widget.selected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: widget.selected
-                                ? palette.accentText
-                                : palette.textTertiary,
-                            tabular: true,
-                          ),
+                            const SizedBox(width: GlassSpace.xsPlus),
+                            ExcludeSemantics(
+                              child: Text(
+                                formatIntWithCommas(widget.folder.totalCount),
+                                style: GlassText.caption(
+                                  weight: widget.selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: widget.selected
+                                      ? palette.accentText
+                                      : palette.textTertiary,
+                                  tabular: true,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
