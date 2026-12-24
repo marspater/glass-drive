@@ -103,6 +103,10 @@ class CommandMenuState {
     required this.canTrash,
     required this.canNewFolder,
     required this.canPasteFiles,
+    required this.inBrowser,
+    required this.canUpload,
+    required this.downloadCount,
+    required this.viewMode,
     required this.scope,
     required this.recursive,
     required this.foldersFirst,
@@ -170,6 +174,10 @@ class CommandMenuState {
           controller.query.scope != LibraryScope.trash,
       canNewFolder: inBrowser && controller.newFolderRefusal == null,
       canPasteFiles: inBrowser && pasteAllowed(controller),
+      inBrowser: inBrowser,
+      canUpload: inBrowser && controller.uploadRefusal == null,
+      downloadCount: files.where((f) => f.inMyDrive).length,
+      viewMode: controller.viewMode,
       scope: controller.query.scope,
       recursive: controller.query.recursive,
       foldersFirst: controller.foldersFirst,
@@ -201,7 +209,7 @@ class CommandMenuState {
   /// Any selected file is in My Drive (Copy File).
   final bool selectedInMyDrive;
 
-  /// The focused file is in My Drive (Download, Reveal).
+  /// The focused file is in My Drive (Reveal).
   final bool selectedVideoInMyDrive;
   final bool selectedIsVideo;
   final bool selectedStarred;
@@ -214,6 +222,14 @@ class CommandMenuState {
   final bool canTrash;
   final bool canNewFolder;
   final bool canPasteFiles;
+
+  /// The files are on screen, not Duplicates, Analytics or Cleanup.
+  final bool inBrowser;
+  final bool canUpload;
+
+  /// Selected files Download can fetch.
+  final int downloadCount;
+  final GalleryViewMode viewMode;
   final LibraryScope scope;
   final bool recursive;
   final bool foldersFirst;
@@ -258,6 +274,10 @@ class CommandMenuState {
         other.canTrash == canTrash &&
         other.canNewFolder == canNewFolder &&
         other.canPasteFiles == canPasteFiles &&
+        other.inBrowser == inBrowser &&
+        other.canUpload == canUpload &&
+        other.downloadCount == downloadCount &&
+        other.viewMode == viewMode &&
         other.scope == scope &&
         other.recursive == recursive &&
         other.foldersFirst == foldersFirst &&
@@ -299,6 +319,10 @@ class CommandMenuState {
     canTrash,
     canNewFolder,
     canPasteFiles,
+    inBrowser,
+    canUpload,
+    downloadCount,
+    viewMode,
     scope,
     recursive,
     foldersFirst,
@@ -342,6 +366,22 @@ const List<LogicalKeyboardKey> _tabDigitKeys = <LogicalKeyboardKey>[
   LogicalKeyboardKey.digit7,
   LogicalKeyboardKey.digit8,
 ];
+
+const List<(GalleryViewMode, String)> _viewModes = <(GalleryViewMode, String)>[
+  (GalleryViewMode.grid, 'Icons'),
+  (GalleryViewMode.list, 'List'),
+];
+
+const List<(int, String, SingleActivator, String)> _tabSteps =
+    <(int, String, SingleActivator, String)>[
+      (1, 'Next', SingleActivator(LogicalKeyboardKey.tab, control: true), '⌃⇥'),
+      (
+        -1,
+        'Previous',
+        SingleActivator(LogicalKeyboardKey.tab, control: true, shift: true),
+        '⌃⇧⇥',
+      ),
+    ];
 
 /// Single source of truth for Glass Drive commands, native macOS menu bar
 /// generation, keyboard shortcuts, and Phase 6 Command Palette lookup.
@@ -481,11 +521,19 @@ class CommandRegistry {
   }
 
   void _downloadSelected() {
-    final selected = controller.selectedVideo;
-    if (selected != null && selected.inMyDrive) {
-      unawaited(controller.startDownload(selected));
-    }
+    unawaited(controller.downloadFiles(controller.selectedFiles));
   }
+
+  static String _downloadLabel(int count) => count > 1
+      ? 'Fast Download $count Files to ~/Downloads'
+      : 'Fast Download to ~/Downloads';
+
+  void _upload() => unawaited(controller.uploadItems());
+
+  /// The tab [delta] places along, wrapping at either end.
+  void _stepTab(int delta) => controller.selectTab(
+    (controller.activeTabIndex + delta) % controller.tabs.length,
+  );
 
   void _revealSelectedInFinder() {
     final selected = controller.selectedVideo;
@@ -700,13 +748,22 @@ class CommandRegistry {
       ),
       AppCommand(
         id: 'file.download',
-        label: 'Fast Download to ~/Downloads',
+        label: _downloadLabel(state.downloadCount),
         category: CommandCategory.file,
         keywords: const <String>['save', 'rclone', 'transfer'],
         shortcut: const SingleActivator(LogicalKeyboardKey.keyD, meta: true),
         shortcutLabel: '⌘D',
-        enabled: canDownloadOrReveal,
-        execute: canDownloadOrReveal ? _downloadSelected : null,
+        enabled: state.downloadCount > 0,
+        execute: state.downloadCount > 0 ? _downloadSelected : null,
+      ),
+      AppCommand(
+        id: 'file.upload',
+        label: 'Upload…',
+        category: CommandCategory.file,
+        subtitle: 'Upload files or folders to this folder',
+        keywords: const <String>['add', 'import', 'send', 'transfer'],
+        enabled: state.canUpload,
+        execute: state.canUpload ? _upload : null,
       ),
       AppCommand(
         id: 'file.revealInFinder',
@@ -869,6 +926,16 @@ class CommandRegistry {
       ),
 
       // View
+      for (final (mode, name) in _viewModes)
+        AppCommand(
+          id: 'view.mode.${mode.name}',
+          label: 'View as $name',
+          category: CommandCategory.view,
+          keywords: <String>['layout', 'grid', 'icons', 'list', 'rows'],
+          enabled: state.inBrowser,
+          checked: state.viewMode == mode,
+          execute: state.inBrowser ? () => controller.setViewMode(mode) : null,
+        ),
       AppCommand(
         id: 'view.toggleSidebar',
         label: state.sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar',
@@ -1205,6 +1272,17 @@ class CommandRegistry {
         enabled: state.canReopenClosedTab,
         execute: state.canReopenClosedTab ? controller.reopenClosedTab : null,
       ),
+      for (final (delta, name, shortcut, label) in _tabSteps)
+        AppCommand(
+          id: 'window.${name.toLowerCase()}Tab',
+          label: '$name Tab',
+          category: CommandCategory.window,
+          keywords: const <String>['tab', 'switch', 'cycle'],
+          shortcut: shortcut,
+          shortcutLabel: label,
+          enabled: state.tabCount > 1,
+          execute: state.tabCount > 1 ? () => _stepTab(delta) : null,
+        ),
       for (var i = 0; i < _tabDigitKeys.length; i++)
         AppCommand(
           id: 'window.tab.${i + 1}',
@@ -1435,12 +1513,18 @@ class CommandRegistry {
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(
-                label: 'Fast Download to ~/Downloads',
+                label: _downloadLabel(state.downloadCount),
                 shortcut: const SingleActivator(
                   LogicalKeyboardKey.keyD,
                   meta: true,
                 ),
-                onSelected: _m(canDownloadOrReveal ? _downloadSelected : null),
+                onSelected: _m(
+                  state.downloadCount > 0 ? _downloadSelected : null,
+                ),
+              ),
+              PlatformMenuItem(
+                label: 'Upload…',
+                onSelected: _m(state.canUpload ? _upload : null),
               ),
               PlatformMenuItem(
                 label: 'Reveal in Finder',
@@ -1586,6 +1670,17 @@ class CommandRegistry {
       PlatformMenu(
         label: 'View',
         menus: <PlatformMenuItem>[
+          PlatformMenuItemGroup(
+            members: <PlatformMenuItem>[
+              for (final (mode, name) in _viewModes)
+                PlatformMenuItem(
+                  label: _checkedLabel('View as $name', state.viewMode == mode),
+                  onSelected: _m(
+                    state.inBrowser ? () => controller.setViewMode(mode) : null,
+                  ),
+                ),
+            ],
+          ),
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
               PlatformMenuItem(
@@ -1909,6 +2004,14 @@ class CommandRegistry {
           ),
           PlatformMenuItemGroup(
             members: <PlatformMenuItem>[
+              for (final (delta, name, shortcut, _) in _tabSteps)
+                PlatformMenuItem(
+                  label: '$name Tab',
+                  shortcut: shortcut,
+                  onSelected: _m(
+                    state.tabCount > 1 ? () => _stepTab(delta) : null,
+                  ),
+                ),
               PlatformMenuItem(
                 label: 'Move Tab Left',
                 shortcut: const SingleActivator(

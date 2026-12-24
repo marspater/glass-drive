@@ -824,25 +824,30 @@ void main() {
           phase: SyncPhase.listing,
           quiet: true,
         );
-        final hud = find.byKey(const Key('floating_hud_surface'));
+        final banner = find.byKey(const Key('sync_recovery_banner'));
 
         env.library.emitSyncStatus(quietError(SyncErrorKind.networkOffline));
         await tester.pumpAndSettle();
-        expect(hud, findsOneWidget);
-        await tester.tap(find.byKey(const Key('hud_dismiss_sync_button')));
+        expect(banner, findsOneWidget);
+        await tester.tap(
+          find.descendant(
+            of: banner,
+            matching: find.byIcon(Icons.close_rounded),
+          ),
+        );
         await tester.pumpAndSettle();
-        expect(hud, findsNothing);
+        expect(banner, findsNothing);
 
         for (var i = 0; i < 2; i++) {
           env.library.emitSyncStatus(poll);
           env.library.emitSyncStatus(quietError(SyncErrorKind.networkOffline));
           await tester.pumpAndSettle();
-          expect(hud, findsNothing);
+          expect(banner, findsNothing);
         }
 
         env.library.emitSyncStatus(quietError(SyncErrorKind.rateLimited));
         await tester.pumpAndSettle();
-        expect(hud, findsOneWidget);
+        expect(banner, findsOneWidget);
       },
     );
   });

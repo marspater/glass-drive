@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection' show Queue;
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
@@ -340,6 +341,16 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final Map<int, TaskRecord> _transfers = <int, TaskRecord>{};
   final Map<int, TaskState> _previousTransferStates = <int, TaskState>{};
   int _transfersSig = 0;
+
+  /// Bytes over bytes of every transfer since none was last running or
+  /// waiting, finished ones included, or null while no size is known. It never
+  /// falls: work queued later or a failed row holds it instead.
+  double? get overallTransferProgress => _overallProgress;
+  double? _overallProgress;
+  double _finishedBytes = 0;
+
+  /// Last known size of each transfer in the current run, by task id.
+  final Map<int, double> _transferTotals = <int, double>{};
   int _transfersShape = 0;
   bool _thumbsBusy = false;
   Timer? _thumbsSettledTimer;
@@ -617,31 +628,34 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (_syncStatus.quiet && _syncStatus.phase != SyncPhase.error) return false;
     if (_syncStatus.running) return true;
     if (_syncBannerDismissed) return false;
+    // The recovery banner already shows every failure that has a kind.
     return _syncStatus.phase == SyncPhase.done ||
-        _syncStatus.phase == SyncPhase.error;
+        (_syncStatus.phase == SyncPhase.error &&
+            _syncStatus.errorKind == SyncErrorKind.none);
   }
 
-  /// Transfers that were running when the user closed the HUD: they keep
-  /// running, unshown, until they end or need attention.
-  final Set<int> _hudDismissed = <int>{};
+  /// Transfers listed when the user closed the HUD, by id, with whether each
+  /// needed attention then. They stay unshown until that changes.
+  final Map<int, bool> _hudDismissed = <int, bool>{};
 
-  /// Hidden by the HUD's close button: still running or waiting, or paused
-  /// by the user. A failure or an interruption shows it again.
+  static bool _needsAttention(TaskRecord t) =>
+      t.state == TaskState.failed ||
+      t.state == TaskState.cancelled ||
+      (t.state == TaskState.paused && t.error != null);
+
+  /// Hidden by the HUD's close button. A new failure or interruption, or a
+  /// retry of one, shows it again.
   bool isHudDismissed(TaskRecord t) =>
-      _hudDismissed.contains(t.id) &&
-      (t.state == TaskState.running ||
-          t.state == TaskState.queued ||
-          t.state == TaskState.retrying ||
-          (t.state == TaskState.paused && t.error == null));
+      _hudDismissed[t.id] == _needsAttention(t);
 
   bool get showHud =>
       showSyncInHud || _transfers.values.any((t) => !isHudDismissed(t));
 
-  /// The HUD's close button: clears what is over, hides what is running.
+  /// The HUD's close button: only hides. [clearFinishedTasks] clears.
   void dismissHud() {
-    // First: clearing notifies the HUD, which must already see these hidden.
-    _hudDismissed.addAll(_transfers.keys);
-    clearFinishedTasks();
+    for (final t in _transfers.values) {
+      _hudDismissed[t.id] = _needsAttention(t);
+    }
     if (showSyncInHud && !_syncStatus.running) {
       dismissSyncBanner();
     } else {
@@ -2411,7 +2425,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> triggerSync({bool retryFailed = false}) async {
-    if (_isSyncTriggerBusy || _syncStatus.running) return;
+    if (_isSyncTriggerBusy) return;
+    if (_syncStatus.running) {
+      // The Sync button does not show a quiet check, so say why it waits.
+      if (_syncStatus.quiet) showToast('Already checking Drive for changes');
+      return;
+    }
     _isSyncTriggerBusy = true;
     _syncBannerDismissed = false;
     _syncRecoveryBannerDismissed = false;
@@ -3322,6 +3341,31 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Downloads every file of [files] that can be, with one toast for all.
+  Future<void> downloadFiles(List<DriveFile> files) async {
+    if (files.length == 1) return startDownload(files.single);
+    final wanted = files.where((f) => f.inMyDrive).toList();
+    final started = <DriveFile>[];
+    taskCentre.batch(() {
+      for (final f in wanted) {
+        if (_enqueueDownload(f)) started.add(f);
+      }
+    });
+    final skipped = files.length - wanted.length;
+    if (started.isNotEmpty) {
+      showToast(
+        'Downloading ${started.length == 1 ? '"${started.single.name}"' : '${started.length} files'} '
+        'to ${_backendSettings.downloadsDir}'
+        '${skipped > 0 ? ' · $skipped not in My Drive skipped' : ''}',
+      );
+    } else if (files.isNotEmpty && wanted.isEmpty) {
+      showToast(
+        'Direct download is only supported for files in My Drive.',
+        isError: true,
+      );
+    }
+  }
+
   Future<void> retryDownload(DownloadJob job) async {
     // Uploads and folder downloads re-run their own task args.
     final rec = _transfers.values
@@ -3490,6 +3534,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _notifyDownloadIfBackground(t);
       }
     }
+    _trackOverallProgress(live.values);
     // Done rows leave at once; cancelled ones stay (until the same file runs
     // again) so the HUD can offer them under Clear.
     _transfers.removeWhere(
@@ -3502,7 +3547,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       _transfers[t.id] = t;
     }
     _previousTransferStates.removeWhere((id, _) => !_transfers.containsKey(id));
-    _hudDismissed.retainAll(_transfers.keys);
+    _hudDismissed.removeWhere((id, attention) {
+      final t = _transfers[id];
+      return t == null || _needsAttention(t) != attention;
+    });
     // Thumbnail tasks churn by the thousand: react only to transfers. Byte
     // progress reaches [transferTicks] only; rows and states reach chrome.
     final shape = Object.hashAll([
@@ -3522,6 +3570,39 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (shape == _transfersShape) return;
     _transfersShape = shape;
     _notify();
+  }
+
+  /// Runs while [_transfers] still holds the rows that just finished.
+  void _trackOverallProgress(Iterable<TaskRecord> live) {
+    double sizeOf(TaskRecord t) => ((t.args['size'] as int?) ?? 0).toDouble();
+    for (final t in _transfers.values) {
+      if (t.state == TaskState.done) {
+        _finishedBytes += _transferTotals.remove(t.id) ?? sizeOf(t);
+      }
+    }
+    var active = false;
+    var done = _finishedBytes;
+    var total = _finishedBytes;
+    for (final t in live) {
+      if (t.state != TaskState.running &&
+          t.state != TaskState.queued &&
+          t.state != TaskState.retrying) {
+        continue;
+      }
+      active = true;
+      final pr = progressOf(t);
+      final size = pr?.total.toDouble() ?? sizeOf(t);
+      _transferTotals[t.id] = size;
+      total += size;
+      done += pr?.bytes.toDouble() ?? (t.progress ?? 0) * size;
+    }
+    if (!active) {
+      _overallProgress = null;
+      _finishedBytes = 0;
+      _transferTotals.clear();
+    } else if (total > 0) {
+      _overallProgress = math.max(_overallProgress ?? 0, done / total);
+    }
   }
 
   DownloadJob _jobFor(TaskRecord t) {

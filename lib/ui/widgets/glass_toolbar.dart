@@ -45,11 +45,18 @@ class GlassToolbar extends StatelessWidget {
 
   static const double height = 56.0;
 
+  /// Narrower than this, Back and Forward need the size slider's room.
+  static const double _sliderMinWidth = 600;
+
   @override
   Widget build(BuildContext context) {
     final palette = DriveGlassPalette.of(context);
-    final uploadRefusal = controller.uploadRefusal;
-    final folderRefusal = controller.newFolderRefusal;
+    // Analytics, Duplicates and Cleanup hide the browser: nothing here may
+    // act on a folder that is not on screen.
+    final inBrowser = controller.activeSection == WorkspaceSection.browser;
+    const notHere = 'Go back to your files to use this';
+    final uploadRefusal = inBrowser ? controller.uploadRefusal : notHere;
+    final folderRefusal = inBrowser ? controller.newFolderRefusal : notHere;
     final listMode = controller.viewMode == GalleryViewMode.list;
 
     return Semantics(
@@ -204,7 +211,9 @@ class GlassToolbar extends StatelessWidget {
                               active: controller.query.recursive,
                               toggled: controller.query.recursive,
                               action: true,
-                              onTap: controller.toggleRecursive,
+                              onTap: inBrowser
+                                  ? controller.toggleRecursive
+                                  : null,
                             ),
                           ],
                           if (maxWidth >=
@@ -218,15 +227,17 @@ class GlassToolbar extends StatelessWidget {
                                   'Toggle showing folders before files',
                               tooltip: 'Keep Folders First',
                               icon: controller.foldersFirst
-                                  ? Icons.create_new_folder_rounded
-                                  : Icons.folder_off_outlined,
+                                  ? Icons.folder_copy_rounded
+                                  : Icons.folder_copy_outlined,
                               label: showFoldersFirstLabel
                                   ? 'Folders First'
                                   : null,
                               active: controller.foldersFirst,
                               toggled: controller.foldersFirst,
                               action: true,
-                              onTap: controller.toggleFoldersFirst,
+                              onTap: inBrowser
+                                  ? controller.toggleFoldersFirst
+                                  : null,
                             ),
                           ],
                           if (maxWidth >=
@@ -234,6 +245,7 @@ class GlassToolbar extends StatelessWidget {
                             SizedBox(width: gap),
                             _SortDropdownButton(
                               hostBridge: hostBridge,
+                              enabled: inBrowser,
                               currentSort: controller.query.sort,
                               foldersFirst: controller.foldersFirst,
                               compact: ultraCompact || compact,
@@ -243,8 +255,9 @@ class GlassToolbar extends StatelessWidget {
                                   controller.toggleFoldersFirst,
                             ),
                           ],
-                          if (maxWidth >=
-                              GlassWindow.toolbarNarrowWidth) ...<Widget>[
+                          // Rows have no size to change.
+                          if (!listMode &&
+                              maxWidth >= _sliderMinWidth) ...<Widget>[
                             SizedBox(width: gap),
                             ValueListenableBuilder<double>(
                               valueListenable: controller.browser.cardMinWidth,
@@ -257,7 +270,9 @@ class GlassToolbar extends StatelessWidget {
                                         : (tightDesktop
                                               ? GlassControl.sliderTight
                                               : GlassControl.sliderWide),
-                                    onChanged: controller.setCardMinWidth,
+                                    onChanged: inBrowser
+                                        ? controller.setCardMinWidth
+                                        : null,
                                   ),
                             ),
                           ],
@@ -278,7 +293,9 @@ class GlassToolbar extends StatelessWidget {
                               active: controller.previewPanelOpen,
                               toggled: controller.previewPanelOpen,
                               action: true,
-                              onTap: controller.togglePreviewPanel,
+                              onTap: inBrowser
+                                  ? controller.togglePreviewPanel
+                                  : null,
                             ),
                           ],
                           // Below this the view toggle yields to the search
@@ -298,7 +315,9 @@ class GlassToolbar extends StatelessWidget {
                                   ? Icons.grid_view_rounded
                                   : Icons.view_list_rounded,
                               action: true,
-                              onTap: controller.toggleViewMode,
+                              onTap: inBrowser
+                                  ? controller.toggleViewMode
+                                  : null,
                             ),
                           ],
                           if (maxWidth >=
@@ -615,6 +634,7 @@ class _SearchPillState extends State<_SearchPill> {
 class _SortDropdownButton extends StatelessWidget {
   const _SortDropdownButton({
     required this.hostBridge,
+    required this.enabled,
     required this.currentSort,
     required this.foldersFirst,
     required this.compact,
@@ -626,6 +646,7 @@ class _SortDropdownButton extends StatelessWidget {
   static const String _foldersFirstAction = 'folders_first';
 
   final HostPlatformBridge hostBridge;
+  final bool enabled;
   final VideoSort currentSort;
   final bool foldersFirst;
   final bool compact;
@@ -635,6 +656,42 @@ class _SortDropdownButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final pill = GlassPill(
+      focusable: false,
+      staticLabel: enabled,
+      semanticLabel: enabled ? null : 'Sort by ${currentSort.label}',
+      child: ExcludeSemantics(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              Icons.swap_vert_rounded,
+              size: GlassControl.iconSmall,
+              color: enabled ? palette.textSecondary : null,
+            ),
+            if (!compact) ...<Widget>[
+              const SizedBox(width: GlassSpace.xsPlus),
+              Text(
+                currentSort.label,
+                style: GlassText.callout(
+                  weight: FontWeight.w500,
+                  color: enabled ? palette.textPrimary : null,
+                ),
+              ),
+            ],
+            const SizedBox(width: GlassSpace.xs),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: GlassControl.iconSmall,
+              color: enabled ? palette.textTertiary : null,
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!enabled) {
+      return KeyedSubtree(key: const Key('toolbar_sort_button'), child: pill);
+    }
     return NativeMenuTrigger(
       key: const Key('toolbar_sort_button'),
       hostBridge: hostBridge,
@@ -667,38 +724,7 @@ class _SortDropdownButton extends StatelessWidget {
             .firstOrNull;
         if (picked != null) onSelected(picked);
       },
-      child: GlassPill(
-        focusable: false,
-        staticLabel: true,
-        child: ExcludeSemantics(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(
-                Icons.swap_vert_rounded,
-                size: GlassControl.iconSmall,
-                color: palette.textSecondary,
-              ),
-              if (!compact) ...<Widget>[
-                const SizedBox(width: GlassSpace.xsPlus),
-                Text(
-                  currentSort.label,
-                  style: GlassText.callout(
-                    weight: FontWeight.w500,
-                    color: palette.textPrimary,
-                  ),
-                ),
-              ],
-              const SizedBox(width: GlassSpace.xs),
-              Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: GlassControl.iconSmall,
-                color: palette.textTertiary,
-              ),
-            ],
-          ),
-        ),
-      ),
+      child: pill,
     );
   }
 }
@@ -714,7 +740,9 @@ class _ThumbnailSizeSlider extends StatelessWidget {
   final double value;
   final DriveGlassPalette palette;
   final double width;
-  final ValueChanged<double> onChanged;
+
+  /// Null disables the slider.
+  final ValueChanged<double>? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -824,13 +852,16 @@ class _SyncButtonState extends State<_SyncButton>
   @override
   void didUpdateWidget(covariant _SyncButton oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.status.running != widget.status.running) {
+    if (_shown(oldWidget.status) != _shown(widget.status)) {
       _syncSpin();
     }
   }
 
+  /// A quiet background check changes nothing on screen.
+  static bool _shown(SyncStatus s) => s.running && !s.quiet;
+
   void _syncSpin() {
-    if (widget.status.running && _ambientEnabled) {
+    if (_shown(widget.status) && _ambientEnabled) {
       _spinController ??= AnimationController(
         vsync: this,
         duration: GlassAmbientMotion.spin,
@@ -864,7 +895,7 @@ class _SyncButtonState extends State<_SyncButton>
 
   @override
   Widget build(BuildContext context) {
-    final running = widget.status.running;
+    final running = _shown(widget.status);
     final pct = (widget.status.progress * 100).round();
 
     Widget syncIcon = const Icon(Icons.sync_rounded);

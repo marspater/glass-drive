@@ -207,8 +207,10 @@ class MainPaneHeader extends StatelessWidget {
                     ? null
                     : SystemMouseCursors.click,
                 builder: (_, hovered, _) => Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: GlassSpace.xs,
+                  // The first one starts where the title does.
+                  padding: EdgeInsets.only(
+                    left: i == 0 ? 0 : GlassSpace.xs,
+                    right: GlassSpace.xs,
                   ),
                   child: Text(
                     breadcrumb[i].label,

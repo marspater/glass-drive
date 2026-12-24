@@ -286,6 +286,9 @@ class GalleryController extends ChangeNotifier {
   /// Byte progress of a running download or upload task.
   TransferProgress? progressOf(TaskRecord t) => app.progressOf(t);
 
+  /// Progress of the whole transfer queue; see [AppState].
+  double? get overallTransferProgress => app.overallTransferProgress;
+
   static bool isTransferTask(TaskRecord t) => AppState.isTransferTask(t);
 
   /// The id a transfer row goes by: the Drive id for downloads (file or
@@ -610,6 +613,7 @@ class GalleryController extends ChangeNotifier {
   Future<void> copyVideoPath(DriveFile video) => app.copyVideoPath(video);
   Future<void> openInDriveWeb(DriveFile video) => app.openInDriveWeb(video);
   Future<void> startDownload(DriveFile video) => app.startDownload(video);
+  Future<void> downloadFiles(List<DriveFile> files) => app.downloadFiles(files);
   Future<void> retryDownload(DownloadJob job) => app.retryDownload(job);
   Future<void> cancelDownload(String videoId) => app.cancelDownload(videoId);
   void clearFinishedTasks() => app.clearFinishedTasks();

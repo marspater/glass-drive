@@ -561,7 +561,7 @@ abstract final class GlassWindow {
   static const double toolbarSyncButtonWidth = 320;
   static const double toolbarSortButtonWidth = 380;
   static const double toolbarNarrowWidth = 540;
-  static const double toolbarHistoryWidth = 600;
+  static const double toolbarHistoryWidth = 440;
   static const double toolbarUltraCompactWidth = 740;
   static const double toolbarFoldersFirstToggleWidth = 760;
   static const double toolbarCompactWidth = 960;
