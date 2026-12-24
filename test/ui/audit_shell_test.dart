@@ -92,6 +92,7 @@ void main() {
       find.byType(MainPaneHeader),
     );
     expect(headers.last.title, 'Trips');
+    expect(headers.last.itemCount, isNull);
     gate.complete();
     rig.lib.queryGate = null;
     await tester.pumpAndSettle();
@@ -225,6 +226,29 @@ void main() {
     rig.host.hoveringFiles.value = 0;
     await tester.pumpAndSettle();
     expect(overlay, findsNothing);
+  });
+
+  testWidgets('11: Download on a selected card takes the whole selection', (
+    tester,
+  ) async {
+    final rig = await pumpGalleryShell(tester);
+    rig.c.setRecursive(true);
+    await tester.pumpAndSettle();
+    rig.c.selectItem('vid_root_4k');
+    rig.c.selectItem('vid_root_portrait', toggle: true);
+    await tester.pumpAndSettle();
+    VideoGridCard card(String id) => tester.widget<VideoGridCard>(
+      find.byWidgetPredicate((w) => w is VideoGridCard && w.video.id == id),
+    );
+    card('vid_root_4k').onDownload();
+    await tester.pump();
+    expect(find.textContaining('Downloading 2 files'), findsOneWidget);
+    card('vid_trips_main').onDownload();
+    await tester.pump();
+    expect(
+      find.textContaining('"${card('vid_trips_main').video.name}"'),
+      findsWidgets,
+    );
   });
 
   testWidgets('19: toasts clear the activity card', (tester) async {

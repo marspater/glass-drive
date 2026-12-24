@@ -3001,7 +3001,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
               unawaited(controller.copySelectedFilesToPasteboard()),
           onBulkRename: widget.onOpenBulkRename,
           onPlay: () => unawaited(controller.openFile(file)),
-          onDownload: () => unawaited(controller.startDownload(file)),
+          onDownload: () => _download(controller, file),
           onQuickLook: () => unawaited(controller.quickLookVideo(file)),
           onRevealInFinder: () =>
               unawaited(controller.revealVideoInFinder(file)),
@@ -3482,6 +3482,7 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                               valueListenable: widget.keyboardFocusEpoch,
                               builder: (context, epoch, _) => FileListView(
                                 key: const Key('gallery_file_list'),
+                                pinnedHeaderInset: widget.topChromeHeight,
                                 asSliver: true,
                                 files: videos,
                                 selection: selection,
@@ -3786,9 +3787,8 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
                                       selectedVideoCount: look.videos,
                                       onPlay: () =>
                                           unawaited(controller.openFile(video)),
-                                      onDownload: () => unawaited(
-                                        controller.startDownload(video),
-                                      ),
+                                      onDownload: () =>
+                                          _download(controller, video),
                                       onQuickLook: () => unawaited(
                                         controller.quickLookVideo(video),
                                       ),
@@ -3879,6 +3879,17 @@ class _GalleryContentGridState extends State<_GalleryContentGrid> {
       },
     );
   }
+}
+
+/// Downloads the whole selection when [file] is part of it, as its menu's
+/// other actions do.
+void _download(GalleryController controller, DriveFile file) {
+  final files = controller.selectedFiles;
+  unawaited(
+    controller.downloadFiles(
+      files.any((f) => f.id == file.id) ? files : <DriveFile>[file],
+    ),
+  );
 }
 
 /// What a card shows of the selection. The counts are 1 while it is not
@@ -4086,7 +4097,7 @@ class _PaneHeader extends StatelessWidget {
       title: crumbs.isNotEmpty
           ? crumbs.last.name
           : pendingName ?? scopeDisplayName(c.query.scope),
-      itemCount: c.subfolders.length + c.videos.length,
+      itemCount: own ? c.subfolders.length + c.videos.length : null,
       totalCount: c.subfolders.length + (c.queryResult?.total ?? 0),
       status: sync.running && !sync.quiet
           ? HeaderSyncStatus.syncing

@@ -152,7 +152,9 @@ Future<void> showFileContextMenu(
     const NativeMenuEntry.separator(),
     NativeMenuEntry(
       id: 'fast_download',
-      title: 'Fast Download to ~/Downloads',
+      title: many
+          ? 'Fast Download $count Files to ~/Downloads'
+          : 'Fast Download to ~/Downloads',
       enabled: video.inMyDrive,
       shortcut: '⌘D',
     ),
@@ -979,8 +981,17 @@ class _VideoGridCardState extends State<VideoGridCard> {
                                                           'video_download_${video.id}',
                                                         ),
                                                         semanticLabel:
-                                                            'Fast download ${video.name}',
-                                                        tooltip: 'Fast multi-stream download to ~/Downloads',
+                                                            widget.selected &&
+                                                                widget.selectedCount >
+                                                                    1
+                                                            ? 'Fast download ${widget.selectedCount} files'
+                                                            : 'Fast download ${video.name}',
+                                                        tooltip:
+                                                            widget.selected &&
+                                                                widget.selectedCount >
+                                                                    1
+                                                            ? 'Fast download ${widget.selectedCount} files to ~/Downloads'
+                                                            : 'Fast multi-stream download to ~/Downloads',
                                                         icon: Icons
                                                             .download_rounded,
                                                         accentColor:
